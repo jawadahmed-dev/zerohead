@@ -354,8 +354,10 @@ describe("one run", () => {
     expect(back).toHaveAttribute("href", "/tasks");
     expect(back).toHaveClass("back-link");
     expect(back.closest(".page-state-stack")).not.toBeNull();
-    expect(within(main()).getByText("Could not load run")).toBeInTheDocument();
-    expect(within(main()).getByText("no such run")).toBeInTheDocument();
+    expect(within(main()).getByText("This run is gone.")).toBeInTheDocument();
+    // The computer's own words, with an ID in them, are not for the owner, and there is nothing to try again.
+    expect(within(main()).queryByText("no such run")).toBeNull();
+    expect(within(main()).queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows the Back link and offline state when disconnected", async () => {

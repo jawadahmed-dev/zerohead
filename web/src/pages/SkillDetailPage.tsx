@@ -18,7 +18,7 @@ import { SlashFields, type SlashFieldsValue } from "../components/skills/SlashFi
 import { VoiceDictateButton } from "../components/voice/VoiceDictateButton";
 import { hasPersonalSkills, hasSkills } from "../api/serverInfo";
 import { ConfirmSheet } from "../components/ConfirmSheet";
-import { Button, Card, ErrorState, InlineAlert, LoadingState } from "../components/ui";
+import { Button, Card, LoadProblem, InlineAlert, LoadingState } from "../components/ui";
 import { formatErrorMessage } from "../lib/errors";
 import { decodeMemoryPageSplat } from "../lib/memory";
 import { useMemoryScope } from "../lib/memoryScope";
@@ -118,11 +118,13 @@ export function SkillDetailPage() {
   if (detailQuery.isLoading) return <LoadingState label="Loading skill…" />;
   if (detailQuery.isError || !skill) {
     return (
-      <ErrorState
-        title="Could not load skill"
-        message={formatErrorMessage(detailQuery.error, "Skill not found.")}
-        onRetry={() => void detailQuery.refetch()}
-      />
+      <div className="space-y-4">
+        <Link to={back} className="back-link">
+          <ArrowLeft className="icon" aria-hidden="true" />
+          Back to Skills
+        </Link>
+        <LoadProblem what="skill" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />
+      </div>
     );
   }
 

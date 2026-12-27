@@ -6,6 +6,8 @@ import type {
   SelectHTMLAttributes,
 } from "react";
 import { AlertCircle, Loader2, RefreshCw, WifiOff } from "lucide-react";
+import { isApiError } from "../api/types";
+import { formatErrorMessage } from "../lib/errors";
 import { useInSheet } from "./sheetSlot";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -346,6 +348,18 @@ export function ErrorState({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Something asked for by its address that could not be shown. One that is gone says so, and has nothing to try again. */
+export function LoadProblem({ what, error, onRetry }: { what: string; error: unknown; onRetry: () => void }) {
+  const code = isApiError(error) ? error.code : null;
+  return code === "not_found" ? (
+    <ErrorState title={`This ${what} is gone.`} message="It was deleted, or it is in another company." />
+  ) : code === "invalid" ? (
+    <ErrorState title={`There is no ${what} here.`} message="The address is not right. Open it from its list instead." />
+  ) : (
+    <ErrorState title={`Could not load the ${what}`} message={formatErrorMessage(error, "Something went wrong on the computer.")} onRetry={onRetry} />
   );
 }
 

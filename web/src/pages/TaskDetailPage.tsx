@@ -56,7 +56,7 @@ import { BrowserViewerDrawer } from "../components/browser/BrowserViewerDrawer";
 import {
   Button,
   Card,
-  ErrorState,
+  LoadProblem,
   Field,
   InlineAlert,
   Input,
@@ -394,11 +394,7 @@ export function TaskDetailPage() {
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back to tasks
           </Link>
-          <ErrorState
-            title="Could not load task"
-            message={formatErrorMessage(taskQuery.error, "This task may not exist.")}
-            onRetry={() => void taskQuery.refetch()}
-          />
+          <LoadProblem what="task" error={taskQuery.error} onRetry={() => void taskQuery.refetch()} />
         </div>
       </Frame>
     );

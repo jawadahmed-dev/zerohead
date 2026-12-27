@@ -293,8 +293,8 @@ describe("TaskDetailPage", () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText("Could not load task")).toBeInTheDocument();
-      expect(screen.getByText("task does-not-exist not found")).toBeInTheDocument();
+      expect(screen.getByText("This task is gone.")).toBeInTheDocument();
+      expect(screen.queryByText(/does-not-exist/)).toBeNull();
     });
   });
 

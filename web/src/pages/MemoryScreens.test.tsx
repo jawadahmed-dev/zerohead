@@ -144,7 +144,7 @@ describe("One memory page", () => {
     await user.click(history.getByRole("button", { name: "Undo" }));
     await user.click(await within(await screen.findByRole("dialog", { name: "Undo this change?" })).findByRole("button", { name: "Undo change" }));
     expect(await screen.findByText(/removed this page/i)).toBeInTheDocument();
-    expect(screen.queryByText("Could not load memory page")).toBeNull();
+    expect(screen.queryByText(/Could not load the page|This page is gone/)).toBeNull();
     expect(main().getByRole("link", { name: /Memory/ })).toBeInTheDocument();
   });
 });
