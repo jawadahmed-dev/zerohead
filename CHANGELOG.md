@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.3] - 2026-12-27
+
 ### Changed
 
 - **Your first bot is the lead:** The first bot of a company is now its lead from the start, so it is always at the top of **Chats**. In a company with no lead yet, your oldest bot becomes it. You can still give the lead to another bot in its panel, under **Settings**.

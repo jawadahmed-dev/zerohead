@@ -1,11 +1,27 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.33.2, including updates to the local server, web app, terminal UI, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.33.3, including updates to the local server, web app, terminal UI, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.33.3 — 2026-12-27
+
+### Changed
+
+- **Your first bot is the lead:** The first bot of a company is now its lead from the start, so it is always at the top of **Chats**. In a company with no lead yet, your oldest bot becomes it. You can still give the lead to another bot in its panel, under **Settings**.
+
+### Fixed
+
+- **Managed browser:** When a page closes its own tab, as many sign-in pages do, the browser moves on to the next tab. Before, every click failed with "Session with given id not found".
+- **Managed browser:** The live view no longer stops at "Waiting for the next browser frame…" when the bot starts another run in the same conversation.
+- **Managed browser:** A popup or a link that opens a new tab, such as "Sign in with Google", now shows as a tab you and the bot can use. When it closes, the browser goes back to the page that opened it. Before, the popup was hidden and the page behind it stopped answering.
+- **Managed browser:** Popups now follow the same rules as every other page. Before, a page could use a popup to open an address your browser rules block, such as one on your own network.
+- A tab left open during an update no longer shows an "Unexpected Application Error" when you open another screen. It loads the new version by itself.
+- The notice **A new version of zerohead is ready** no longer comes back after you reload the page yourself, and no longer shows when the page is already up to date.
+- Selecting **Reload** in one tab no longer reloads your other zerohead tabs, so words you have not sent there stay.
 
 ## 0.33.2 — 2026-12-26
 
