@@ -28,6 +28,7 @@ data class Agent(
     val trust: String = "",
     val holds: List<AgentHold> = emptyList(),
     val independent: Boolean = false,
+    @SerialName("full_subagent_control") val fullSubagentControl: Boolean? = null,
     @SerialName("reports_to") val reportsTo: String? = null,
     @SerialName("team_id") val teamId: String? = null,
     @SerialName("limited_until") val limitedUntil: Long? = null,
