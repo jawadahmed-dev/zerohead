@@ -13,6 +13,9 @@ cryptography = "0.6.0"
 markdown = "0.46.0"
 activity = "1.13.1"
 core = "1.18.0"
+firebaseMessaging = "26.0.3"
+firebaseInstallations = "20.0.0"
+googleServices = "4.6.0"
 compileSdk = "37"
 # Compose 1.13 asks for 37.1 or newer. Only what the code is compiled against, not what phones need.
 compileSdkMinor = "2"
@@ -47,8 +50,11 @@ cryptography-cryptokit = { module = "dev.whyoleg.cryptography:cryptography-provi
 markdown = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-core = { module = "androidx.core:core-ktx", version.ref = "core" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
+firebase-installations = { module = "com.google.firebase:firebase-installations", version.ref = "firebaseInstallations" }
 
 [plugins]
+google-services = { id = "com.google.gms.google-services", version.ref = "googleServices" }
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

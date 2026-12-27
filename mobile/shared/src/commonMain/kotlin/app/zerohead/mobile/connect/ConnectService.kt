@@ -144,6 +144,22 @@ class ConnectService(private val platform: Platform) {
         }
     }
 
+    /** Where the service delivers this phone's notifications: the app's Firebase installation ID. */
+    suspend fun setPushAddress(signIn: SignIn, fid: String) {
+        parse(send(HttpMethod.Put, pushPath(signIn), signIn.token, buildJsonObject { put("fid", fid) }))
+    }
+
+    /** From here on the service delivers nothing. Without an address there it is as good as done. */
+    suspend fun removePushAddress(signIn: SignIn) {
+        try {
+            parse(send(HttpMethod.Delete, pushPath(signIn), signIn.token))
+        } catch (error: ServiceError) {
+            if (error.status != 404 && error.status != 401) throw error
+        }
+    }
+
+    private fun pushPath(signIn: SignIn) = "/v1/devices/${checkNotNull(signIn.device).id.encodeURLPathPart()}/push-subscription"
+
     /**
      * Opens the encrypted channel to a computer (PROTOCOL.md §9.3). Every call gets a new pass,
      * because the computer takes each one once. Fails with [ChannelClosed].

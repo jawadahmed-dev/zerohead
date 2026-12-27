@@ -100,7 +100,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("voice") { VoiceCard(here) },
         )
         SettingsSection.NOTIFICATIONS -> listOf(
-            SettingsItem("notifications") { NotificationsCard() },
+            SettingsItem("notifications") { NotificationsCard(here) },
             SettingsItem("chat-bridge") { ChatBridgeCard(here) },
         )
         SettingsSection.DEVICES -> listOf(

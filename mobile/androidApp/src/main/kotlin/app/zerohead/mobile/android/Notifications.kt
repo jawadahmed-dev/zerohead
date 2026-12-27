@@ -1,0 +1,157 @@
+package app.zerohead.mobile.android
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import app.zerohead.mobile.data.Notifications
+import app.zerohead.mobile.lib.PushNotice
+import app.zerohead.mobile.lib.unreadableNotice
+import app.zerohead.mobile.platform.AndroidKeys
+import app.zerohead.mobile.platform.PhoneNotifications
+import app.zerohead.mobile.platform.Pressed
+import com.google.android.gms.tasks.Task
+import com.google.firebase.installations.FirebaseInstallations
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+private const val ALERTS = "alerts"
+private const val LIVE = "live"
+private const val PATH = "app.zerohead.mobile.PATH"
+private const val COMPANY = "app.zerohead.mobile.COMPANY"
+
+/** The ones that take the place of the one before. Every alert has a number of its own instead. */
+private const val REPLACED = 1
+
+/** Firebase Cloud Messaging and Android's own notifications. */
+class AndroidNotifications(private val context: Context) : PhoneNotifications {
+    private val manager = context.getSystemService(NotificationManager::class.java)
+    private val next = AtomicInteger((System.currentTimeMillis() / 100 % 1_000_000_000).toInt() + 2)
+
+    override val key = AndroidKeys("zerohead.notifications")
+    override val pressed = MutableStateFlow<Pressed?>(null)
+    override val allowed: Boolean get() = manager.areNotificationsEnabled()
+
+    init {
+        manager.createNotificationChannels(
+            listOf(
+                NotificationChannel(ALERTS, context.getString(R.string.channel_alerts), NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(LIVE, context.getString(R.string.channel_live), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+            ),
+        )
+    }
+
+    override suspend fun register(): String = try {
+        // Registered already, Firebase waits for its own work here, and refuses to on the main thread.
+        withContext(Dispatchers.IO) {
+            val messaging = FirebaseMessaging.getInstance()
+            // Off until here (in the manifest), so an app without notifications tells Google nothing.
+            messaging.isAutoInitEnabled = true
+            messaging.register().done()
+            FirebaseInstallations.getInstance().id.done()
+        }
+    } catch (error: java.util.concurrent.CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        throw IllegalStateException("Google’s notification service did not answer. Check your connection, and that Google Play services is on, then try again.", error)
+    }
+
+    override suspend fun unregister(): Unit = withContext(Dispatchers.IO) {
+        val messaging = FirebaseMessaging.getInstance()
+        messaging.isAutoInitEnabled = false
+        messaging.unregister().done()
+        FirebaseInstallations.getInstance().delete().done()
+        Unit
+    }
+
+    override fun clear() = manager.cancelAll()
+
+    override fun openSettings() = context.startActivity(
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+
+    fun show(notice: PushNotice) {
+        if (notice.close) return manager.cancel(notice.tag, REPLACED)
+        if (!allowed) return
+        val live = notice.tag != null
+        val tag = notice.tag ?: "unreadable".takeIf { notice === unreadableNotice }
+        val id = if (tag == null) next.getAndIncrement() else REPLACED
+        val open = Intent(context, MainActivity::class.java).putExtra(PATH, notice.path).putExtra(COMPANY, notice.company)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val request = if (tag == null) id else tag.hashCode()
+        fun build(title: String, body: String) = Notification.Builder(context, if (live) LIVE else ALERTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(!live)
+            .setOnlyAlertOnce(tag != null)
+        // What a locked phone shows is the owner's choice in Android. Without it only that there is something.
+        manager.notify(
+            tag, id,
+            build(notice.title, notice.body.replace('\n', ' '))
+                .setStyle(Notification.BigTextStyle().bigText(notice.body))
+                .setContentIntent(PendingIntent.getActivity(context, request, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(build("zerohead", if (live) "Your agents are at work." else unreadableNotice.body).build())
+                .build(),
+        )
+    }
+
+    /** Called with what started the app or brought it back. The app checks the path itself. */
+    fun opened(intent: Intent) {
+        val path = intent.getStringExtra(PATH) ?: return
+        pressed.value = Pressed(path, intent.getStringExtra(COMPANY))
+        intent.removeExtra(PATH)
+    }
+}
+
+/** What Google hands over, also while the app is closed. It has about ten seconds for each. */
+// The address is an installation ID (onRegistered). The check only knows the older onNewToken.
+@SuppressLint("MissingFirebaseInstanceTokenRefresh")
+class ZeroheadMessages : FirebaseMessagingService() {
+    private val app get() = application as ZeroheadApplication
+
+    override fun onMessageReceived(message: RemoteMessage) {
+        show(message.data["m"])
+    }
+
+    /** Too many waited while the phone was away, and Google dropped them. */
+    override fun onDeletedMessages() {
+        show(null)
+    }
+
+    private fun show(message: String?) {
+        // The phone's key storage can fail. That is no reason for the app to stop.
+        val notice = runCatching { runBlocking { app.inbox?.open(message) } }.getOrDefault(unreadableNotice)
+        if (notice != null) app.notifications?.show(notice)
+    }
+
+    override fun onRegistered(installationId: String) {
+        // Without the service it is told again the next time the app opens.
+        app.scope.launch {
+            val _ = runCatching { app.inbox?.moved(installationId) }
+        }
+    }
+}
+
+private suspend fun <T> Task<T>.done(): T = suspendCancellableCoroutine { waiting ->
+    addOnCompleteListener { task ->
+        val error = task.exception
+        if (!waiting.isActive) return@addOnCompleteListener
+        if (error != null) waiting.resumeWithException(error) else waiting.resume(task.result)
+    }
+}

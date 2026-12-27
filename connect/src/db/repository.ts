@@ -446,11 +446,13 @@ export async function upsertPushSubscription(
     userId: string;
     deviceId: string;
     endpoint: unknown;
+    /** The address of a phone app, already checked, in place of `endpoint`. */
+    app?: string;
     extraAllowedHosts?: string;
     allowLoopback?: boolean;
   },
 ): Promise<PushSubscriptionRecord> {
-  const endpoint = validatePushEndpoint(
+  const endpoint = input.app ?? validatePushEndpoint(
     input.endpoint,
     input.extraAllowedHosts,
     input.allowLoopback === true,

@@ -4,10 +4,12 @@
  *
  *   pnpm --dir connect interop:mobile          runs `LiveTest` of the shared code
  *   pnpm --dir connect interop:mobile --hold   keeps both running, to try an app by hand:
- *                                              press Enter for a pairing code, Ctrl-C to stop
+ *                                              press Enter for a pairing code, Ctrl-C to stop.
+ *                                              ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE=<service account
+ *                                              .json> also sends real notifications through Google
  *
  * Needs, for the first, what `mobile/README.md` lists. Local only, not part of CI.
- * Nothing is deployed, nothing outside this machine is contacted, and no real agent runs: every
+ * Nothing is deployed, nothing outside this machine is contacted (without that file), and no real agent runs: every
  * agent is the stand-in program, in a home folder of its own.
  */
 import { spawn } from "node:child_process";
@@ -85,7 +87,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   await run("pnpm", ["--dir", webDir, "build:hosted"], { cwd: repoRoot });
 
   console.log("starting the service and the computer");
-  const { origin } = await startService(tmp, cleanups);
+  // Real notifications in the Android app, when a file with the Firebase project's key is named.
+  const firebase = process.env["ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE"];
+  const { origin } = await startService(tmp, cleanups, firebase
+    ? [`FCM_SERVICE_ACCOUNT='${JSON.stringify(JSON.parse(fs.readFileSync(firebase, "utf8")))}'`]
+    : []);
   const home = path.join(tmp, "zerohead-home");
   const userHome = path.join(tmp, "user-home");
   fs.mkdirSync(userHome, { recursive: true });

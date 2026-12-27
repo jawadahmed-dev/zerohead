@@ -807,6 +807,23 @@ To prevent SSRF and outbound-proxy abuse, Connect accepts a push subscription `e
   - Missing subscription: `404 push_subscription_not_found`.
   - Other upstream failures: `502 push_delivery_failed` with `details.upstream_status`.
 
+A computer may add `"replaces": true` for a message that takes the place of the one before, such as the live status. It changes nothing for a browser (§8.3 for the app). An older computer leaves it out.
+
+### 8.3 The Android app (Firebase Cloud Messaging)
+
+An Android app has no Web Push endpoint. It uses the same encryption (RFC 8291) with a key pair and an `auth` secret of its own, and another address:
+
+1. The app gets a Firebase installation ID (FID) from Google and registers it with **`PUT /v1/devices/:deviceId/push-subscription`** and `{"fid": "<16..64 characters of A-Z a-z 0-9 _ ->"}` in place of `endpoint`. The answer is the same as in §8.1, with `endpoint` as `fcm:<fid>`. An `endpoint` that starts with `fcm:` is refused.
+   - `400 invalid_push_endpoint`: not an installation ID. `503 app_push_unavailable`: this service has no `FCM_SERVICE_ACCOUNT`.
+2. Over the E2EE channel it sends the computer `push.subscribe` with its `p256dh` and `auth`. The `endpoint` there is `<CONNECT_URL>/v1/devices/<device_id>`: the computer never contacts it and only needs it to stay the same when Google gives the app another FID. The computer never learns the FID.
+3. For `POST /v1/push/send` the service signs in at Google with its service account (`https://oauth2.googleapis.com/token`, scope `firebase.messaging`, the token kept in memory only) and calls FCM's `messages:send` with `data: {"m": "<ciphertext, base64url>"}`.
+   - `android.priority` is `HIGH`, so that a sleeping phone gets an alert at once. It is `NORMAL` for urgency `low` or `very-low` and with `replaces`.
+   - `replaces` also sets one `collapse_key`: only the newest live status waits for a phone that is away. Google drops everything that waits once more than 100 messages do, and the app then says that something needs attention.
+   - A ciphertext of more than 3900 base64url characters does not fit. The app then gets `data: {"long": "1"}` and says that something needs attention.
+4. The subscription is deleted, with `410 push_subscription_gone`, only when Google's answer has the `errorCode` `UNREGISTERED` or `SENDER_ID_MISMATCH`. Any other failure is `502`, also a plain `404`, which a wrong project gives too.
+
+Google sees the service's project, the FID, the time and the size of each message, and whether it is a live status. It cannot read it.
+
 ---
 
 ## 9. Device

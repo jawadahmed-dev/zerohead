@@ -2,7 +2,9 @@ name: Mobile
 
 # The phone apps (mobile/): that both compile and that the iPhone app starts. Like ci.yml it runs no
 # tests by itself: they take a minute on the developer's machine (mobile/README.md). "Run workflow"
-# runs them here too, on the JVM and in the iPhone simulator. It has no secret and publishes nothing.
+# runs them here too, on the JVM and in the iPhone simulator. It publishes nothing. Its one
+# secret, GOOGLE_SERVICES_JSON, names the Firebase project. Without it, as in a fork, the app is built
+# without notifications.
 on:
   pull_request:
     paths: ["mobile/**", "!**.md", ".github/workflows/mobile.yml"]
@@ -36,6 +38,12 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: The Firebase project of the notifications
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > androidApp/google-services.json; fi
 
       - name: Build the debug and the release app
         run: ./gradlew :androidApp:assembleDebug :androidApp:assembleRelease

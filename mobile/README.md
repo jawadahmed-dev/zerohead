@@ -41,6 +41,12 @@ It needs iOS 17 or newer.
 
 The tests in `contract/` fail when a field, method, event, level or colour used here is not in the generated types, `web/src/api` or `design/tokens.css` any more.
 
+## Notifications (Android)
+
+`androidApp/google-services.json` names the Firebase project for both app IDs. Git ignores it: get it from the Firebase console (Project settings, Your apps), and never commit it. Without it the app builds and has no notifications, so check that it is there before a release. GitHub builds with the repository secret `GOOGLE_SERVICES_JSON`. The key that may *send* is another file, a secret of the Connect service (`connect/README.md`). Never put it here.
+
+An emulator needs a system image with Google Play. `pnpm --dir connect interop:mobile --hold` sends real ones when `ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE` names a service account file. Without it, turning them on there says that it is not possible yet.
+
 ## Release builds
 
 - **Version:** `zerohead.version` and `zerohead.build` in `gradle.properties`, and the same two in `iosApp/Configuration/Config.xcconfig`. The build number goes up with every upload.

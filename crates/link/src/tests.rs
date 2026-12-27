@@ -2018,6 +2018,11 @@ async fn push_payload_encrypts_enforces_bounds_and_maps_every_outcome_and_error(
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let urgency = if mode == "gone" {
+            Urgency::Status
+        } else {
+            Urgency::High
+        };
         let config = ConnectConfig::new(url.parse().unwrap()).unwrap();
         let result = send_push(
             &config,
@@ -2026,14 +2031,20 @@ async fn push_payload_encrypts_enforces_bounds_and_maps_every_outcome_and_error(
             &subscription,
             b"private notice",
             ttl,
-            Urgency::High,
+            urgency,
         )
         .await;
         assert_eq!(result, expected, "mode={mode} ttl={ttl}");
         let body = state.body.lock().unwrap().clone().unwrap();
         assert_eq!(body["device_id"], "device-id");
         assert_eq!(body["ttl"], ttl);
-        assert_eq!(body["urgency"], "high");
+        // A live status says that only the newest one has to wait for a phone.
+        let (words, replaces) = match urgency {
+            Urgency::Status => ("normal", Some(true)),
+            _ => ("high", None),
+        };
+        assert_eq!(body["urgency"], words);
+        assert_eq!(body.get("replaces").and_then(|v| v.as_bool()), replaces);
         if mode == "ok" && ttl == 0 {
             let encrypted = URL_SAFE_NO_PAD
                 .decode(body["ciphertext"].as_str().unwrap())

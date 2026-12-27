@@ -251,6 +251,12 @@ and the tests override the address (`.dev.vars`, the test bindings). Sign-up is 
 `CLOUDFLARE_API_TOKEN` needs the permission **Account, D1, Edit** besides the template "Edit Cloudflare
 Workers" (Cloudflare dashboard, My Profile, API Tokens, edit the token, add the permission).
 
+**Notifications for the Android app** need one more secret, `FCM_SERVICE_ACCOUNT`: the JSON of a Google service
+account of the Firebase project that the app is built with (`mobile/README.md`, PROTOCOL.md §8.3). Without it
+the app says that it cannot get notifications yet, and browsers are not affected. Give it from the file, so that it is
+in no command line: `pnpm --dir connect exec wrangler secret put FCM_SERVICE_ACCOUNT < service-account.json`. To
+replace it, make a new key in the Firebase console, put it, and delete the old one there.
+
 **To link a computer:** `zerohead connect --url https://connect.zerohead.app`, then approve the code at
 `https://connect.zerohead.app/device`.
 

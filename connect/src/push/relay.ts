@@ -7,6 +7,7 @@ import {
 import type { Env } from "../env.js";
 import { ConnectError } from "../errors.js";
 import { allowPushLoopback, validatePushEndpoint } from "./endpoint.js";
+import { fidOf, sendFcm } from "./fcm.js";
 
 export type PushFetch = (
   input: string | URL | Request,
@@ -34,6 +35,8 @@ export interface SendPushInput {
   ciphertext: unknown;
   ttl: unknown;
   urgency: unknown;
+  /** True: it takes the place of the one before, such as a live status. */
+  replaces?: unknown;
   pushFetch?: PushFetch;
 }
 
@@ -109,6 +112,36 @@ export async function sendPushNotification(
     );
   }
 
+  const outboundFetch: PushFetch = input.pushFetch ?? ((req, init) => fetch(req, init));
+  const gone = async (status: number) => {
+    await deletePushSubscription(input.env.DB, input.userId, input.deviceId as string);
+    return new ConnectError(
+      410,
+      "push_subscription_gone",
+      "Push subscription is no longer valid and has been deleted",
+      { upstream_status: status },
+    );
+  };
+
+  const fid = fidOf(sub.endpoint);
+  if (fid) {
+    const sent = await sendFcm(
+      input.env,
+      { fid, ciphertext: input.ciphertext, ttl, urgency: urgency as PushUrgency, replaces: input.replaces === true },
+      outboundFetch,
+    );
+    if (sent.gone) throw await gone(sent.status);
+    if (sent.status < 200 || sent.status >= 300) {
+      throw new ConnectError(
+        502,
+        "push_delivery_failed",
+        `Push service returned status ${sent.status}`,
+        { upstream_status: sent.status },
+      );
+    }
+    return { delivered: true, status: sent.status };
+  }
+
   // Re-validate the stored endpoint at send time to prevent SSRF via
   // tampered or legacy database rows.
   const validatedEndpoint = validatePushEndpoint(
@@ -123,7 +156,6 @@ export async function sendPushNotification(
     endpoint: validatedEndpoint,
   });
 
-  const outboundFetch: PushFetch = input.pushFetch ?? ((req, init) => fetch(req, init));
   const upstream = await outboundFetch(validatedEndpoint, {
     method: "POST",
     redirect: "manual",
@@ -150,13 +182,7 @@ export async function sendPushNotification(
   }
 
   if (upstream.status === 404 || upstream.status === 410) {
-    await deletePushSubscription(input.env.DB, input.userId, input.deviceId);
-    throw new ConnectError(
-      410,
-      "push_subscription_gone",
-      "Push subscription is no longer valid and has been deleted",
-      { upstream_status: upstream.status },
-    );
+    throw await gone(upstream.status);
   }
 
   if (!upstream.ok) {

@@ -23,6 +23,9 @@ interface Platform {
 
     val settings: SettingsStore
 
+    /** Null where the app cannot get notifications. */
+    val notifications: PhoneNotifications? get() = null
+
     fun httpClient(configure: HttpClientConfig<*>.() -> Unit): HttpClient
 }
 

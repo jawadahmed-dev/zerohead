@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+// Names the Firebase project, and is not in this public repository (README.md, "Notifications").
+if (file("google-services.json").exists()) apply(plugin = libs.plugins.google.services.get().pluginId)
+else logger.warn("androidApp/google-services.json is missing, so this app has no notifications.")
+
 android {
     namespace = "app.zerohead.mobile.android"
     compileSdk {
@@ -53,4 +57,8 @@ kotlin { jvmToolchain(21) }
 dependencies {
     implementation(projects.shared)
     implementation(libs.activity.compose)
+    implementation(libs.androidx.core)
+    implementation(libs.coroutines.core)
+    implementation(libs.firebase.messaging)
+    implementation(libs.firebase.installations)
 }

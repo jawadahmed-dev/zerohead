@@ -1,22 +1,44 @@
 package app.zerohead.mobile.android
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import app.zerohead.mobile.ZeroheadApp
+import app.zerohead.mobile.connect.ConnectService
+import app.zerohead.mobile.data.Notifications
 import app.zerohead.mobile.platform.AndroidPlatform
+import com.google.firebase.FirebaseApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class ZeroheadApplication : Application() {
     /** One for the process, so the activity can be made again without another connection's key or store. */
-    val platform by lazy { AndroidPlatform(this, BuildConfig.CONNECT_URL, BuildConfig.VERSION_NAME) }
+    val platform by lazy { AndroidPlatform(this, BuildConfig.CONNECT_URL, BuildConfig.VERSION_NAME, notifications) }
+
+    /** Null in a build without the Firebase project's file (mobile/README.md). */
+    val notifications by lazy { if (FirebaseApp.getApps(this).isEmpty()) null else AndroidNotifications(this) }
+
+    /** Reads messages when there is no screen. */
+    val inbox by lazy { notifications?.let { Notifications(platform, it) { ConnectService(platform) } } }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // A turned phone or a return from Recents is no press.
+        if (savedInstanceState == null) (application as ZeroheadApplication).notifications?.opened(intent)
         setContent { ZeroheadApp((application as ZeroheadApplication).platform) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        (application as ZeroheadApplication).notifications?.opened(intent)
     }
 }

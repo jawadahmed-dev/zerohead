@@ -87,7 +87,7 @@ private fun InputStream.readBounded(limit: Int): ByteArray {
     return out.toByteArray()
 }
 
-private class RequestPermission {
+internal class RequestPermission {
     var result: ((Boolean) -> Unit)? = null
 
     suspend fun ask(request: () -> Unit): Boolean = suspendCancellableCoroutine { waiting ->

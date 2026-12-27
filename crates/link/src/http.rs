@@ -380,6 +380,8 @@ struct PushRequest<'a> {
     ciphertext: String,
     ttl: u32,
     urgency: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    replaces: bool,
 }
 pub async fn send_push(
     cfg: &ConnectConfig,
@@ -414,6 +416,7 @@ pub async fn send_push(
         ciphertext: b64(&encrypted),
         ttl,
         urgency: urgency.as_str(),
+        replaces: matches!(urgency, crate::Urgency::Status),
     };
     let url = cfg.endpoint("v1/push/send")?;
     let response = cfg

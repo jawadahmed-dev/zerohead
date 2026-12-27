@@ -962,6 +962,7 @@ pub(crate) fn push(
     connect_device_id: &str,
     subscription: &StoredSubscription,
     payload: &[u8],
+    audience: crate::push::Audience,
 ) {
     let Some(active) = state.connect.lock().active.clone() else {
         tracing::info!("a Connect device's notification was not sent: Connect is not running");
@@ -990,7 +991,10 @@ pub(crate) fn push(
         &keys,
         payload,
         PUSH_TTL,
-        Urgency::Normal,
+        match audience {
+            crate::push::Audience::Everyone => Urgency::Normal,
+            crate::push::Audience::LiveOnly => Urgency::Status,
+        },
     ));
     match sent {
         Ok(PushOutcome::Sent { .. }) => {}
