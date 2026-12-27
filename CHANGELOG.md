@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.4] - 2026-12-27
+
 ### Changed
 
 - **Shorter updates:** zerohead now copies its data before it stops, and after that only what changed since. On a slow or busy disk it used to be away for the whole copy. The version that is installed now makes the copy, so this helps from the update after this one.
