@@ -20,6 +20,8 @@ const ROUTES = [
   { path: "memory/page/*", element: <div>Memory page</div> },
 ];
 
+// At noon: just after midnight "20 minutes ago" is another day, and is said with its date.
+vi.useFakeTimers({ toFake: ["Date"], now: new Date().setHours(12, 0, 0, 0) });
 const NOW = Date.now();
 const MIN = 60_000;
 
