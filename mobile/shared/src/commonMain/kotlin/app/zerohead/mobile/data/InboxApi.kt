@@ -17,6 +17,28 @@ class InboxApi internal constructor(private val company: CompanyApi) {
         company.change("inbox.mark_read") { put("item_id", item) }
     }
 
+    suspend fun markTarget(task: String? = null, run: String? = null) {
+        require(task != null || run != null)
+        company.change("inbox.mark_read") {
+            task?.let { put("task_id", it) }
+            run?.let { put("run_id", it) }
+        }
+    }
+
+    suspend fun markAllRead() {
+        company.change("inbox.mark_all_read")
+    }
+
+    suspend fun decideProposal(proposal: String, agent: String?, approve: Boolean) {
+        if (approve) company.change("memory.approve") {
+            put("proposal_id", proposal)
+            agent?.let { put("agent_id", it) }
+        } else company.change("memory.reject") {
+            put("proposal_id", proposal)
+            agent?.let { put("agent_id", it) }
+        }
+    }
+
     /** Also closes the item. A decision needs one of its options as [choice]. */
     suspend fun answer(item: String, choice: String?, body: String?): InboxItem = company.change("inbox.answer") {
         put("item_id", item)

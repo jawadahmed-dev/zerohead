@@ -16,6 +16,7 @@ data class InboxItem(
     @SerialName("run_id") val runId: String? = null,
     @SerialName("connector_id") val connectorId: String? = null,
     @SerialName("routine_id") val routineId: String? = null,
+    @SerialName("proposal_id") val proposalId: String? = null,
     /** `soul.md` or `memory.md`, for a question about an agent's own file. */
     @SerialName("bot_file_path") val botFilePath: String? = null,
     @SerialName("root_id") val rootId: String? = null,
@@ -23,6 +24,7 @@ data class InboxItem(
     @SerialName("read_at") val readAt: Long? = null,
     @SerialName("done_at") val doneAt: Long? = null,
     @SerialName("created_at") val createdAt: Long,
+    @SerialName("updated_at") val updatedAt: Long? = null,
 )
 
 @Serializable

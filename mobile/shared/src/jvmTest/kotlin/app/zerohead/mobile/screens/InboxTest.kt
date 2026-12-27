@@ -10,11 +10,25 @@ class InboxTest {
     private fun TestPhone.inbox() {
         see("needs you")
         press("Inbox, 2 unread")
-        see("From a newer computer")
+        scrollTo("From a newer computer")
     }
 
     @Test
-    fun theInbox() = everyLook("inbox") { inbox() }
+    fun theInbox() = everyLook("inbox") {
+        press("Inbox, 2 unread")
+        see("Search inbox items")
+    }
+
+    @Test
+    fun searchAndMarkAll() = openApp(ANSWERS + ("inbox.mark_all_read" to "{}")) {
+        press("Inbox, 2 unread")
+        type("Search inbox items", "supplier")
+        see("Showing 1 of 5 items.")
+        assertFalse(has("From a newer computer"))
+        press("Reset filters")
+        press("Mark all read")
+        assertEquals("c1", sent("inbox.mark_all_read").word("company_id"))
+    }
 
     @Test
     fun anItemTheAppDoesNotKnowIsOnlyToRead() = openApp {
@@ -35,18 +49,20 @@ class InboxTest {
     @Test
     fun aDecisionIsConfirmedAndSentOnce() = openApp {
         inbox()
+        scrollTo("Ship now or wait for the new label?")
         press("Ship now or wait for the new label?")
         press("Wait")
         see("Answer “Wait”?")
         assertTrue(computer.params("inbox.answer").isEmpty())
         press("Answer")
         assertEquals("Wait", sent("inbox.answer").word("choice"))
-        see("From a newer computer")
+        scrollTo("From a newer computer")
     }
 
     @Test
     fun everyWordIsThereBeforeApprove() = openApp {
         inbox()
+        scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         see("Please send 30 housings to our workshop.")
         picture("approval")
@@ -59,11 +75,10 @@ class InboxTest {
     @Test
     fun withoutTheExactWordsThereIsNoApproval() = openApp(ANSWERS - "approvals.payload") {
         inbox()
+        scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         see("so you can’t approve it yet.")
-        press("Approve")
-        assertFalse(enabled("Confirm approval"))
-        press("Back")
+        assertFalse(has("Approve"))
         press("Reject")
         assertTrue(enabled("Confirm rejection"))
     }
@@ -73,6 +88,7 @@ class InboxTest {
         ANSWERS + ("approvals.get" to """{"approval":{"id":"p1","kind":"tracker_write","title":"Close ENG-4","details":"{}","agent_id":"a2","status":"pending","created_at":$NOW}}"""),
     ) {
         inbox()
+        scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         see("Answer this one in zerohead on your computer")
         assertFalse(has("Approve"))
@@ -86,6 +102,7 @@ class InboxTest {
         ),
     ) {
         inbox()
+        scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         see("Test the housing.")
         press("Allow once")
