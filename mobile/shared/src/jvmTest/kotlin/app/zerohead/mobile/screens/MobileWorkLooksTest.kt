@@ -30,6 +30,23 @@ class MobileWorkLooksTest {
     }
 
     @Test
+    fun aBotFileSuggestionKeepsTheReviewedRevision() = openApp(ANSWERS + mapOf(
+        "inbox.list" to """{"items":[{"id":"file-inbox","kind":"bot_file","title":"Ada suggested a change to its notes","agent_id":"a1","bot_file_path":"memory.md","created_at":$NOW}],"unread_count":1,"needs_count":1}""",
+        "bot_files.get" to """{"agent_id":"a1","revision":4,"company_read":false,"files":[{"path":"memory.md","approved":"Saved notes.","state":"waiting","proposal":{"review_id":"proposal-1","message":"Keep the latest preference.","text":"New notes.","created_at":$NOW}}]}""",
+        "bot_files.resolve" to """{"agent_id":"a1","revision":5,"company_read":false,"files":[]}""",
+    )) {
+        press("Inbox, 1 unread")
+        scrollTo("Ada suggested a change to its notes")
+        press("Ada suggested a change to its notes")
+        scrollTo("New notes.")
+        press("Use it")
+        val result = sent("bot_files.resolve")
+        assertEquals("proposal-1", result.word("review_id"))
+        assertEquals("4", result.word("expected_revision"))
+        assertEquals("use", result.word("decision"))
+    }
+
+    @Test
     fun taskForm() = everyLook("new-task-form") {
         type("New task", "Print the labels")
         press("Add details")
