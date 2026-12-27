@@ -30,8 +30,9 @@ internal fun UpdatesCard(here: Here) {
             Text(current.line(here.all.now))
             if (current.phase.state !in setOf("restarting", "ready")) current.detail?.let { Note(it) }
             if (!current.canUpdate) current.whyNot?.let { Note(it) }
-            if (available != null) NotesDisclosure(current.availableNotes, available)
-            NotesDisclosure(current.installedNotes, current.running)
+            // Update now shows what changed in its dialog, which an older computer does not offer here.
+            if (available == null) NotesDisclosure(current.installedNotes, current.running)
+            else if (!here.levels.hasRemoteSettings) NotesDisclosure(current.availableNotes, available)
             if (here.levels.hasRemoteSettings) {
                 for ((mode, words) in updateModes) {
                     Choice(words.first, words.second, current.mode == mode, enabled = !work.busy) {

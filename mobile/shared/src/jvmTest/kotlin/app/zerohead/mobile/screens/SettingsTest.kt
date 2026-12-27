@@ -48,7 +48,7 @@ class SettingsTest {
     @Test
     fun cardsFollowTheWebOrder() = openApp(SETTINGS_ANSWERS) {
         openSettings()
-        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Ada", "What's new in 0.36.0")) scrollTo(label)
+        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Ada", "Update now")) scrollTo(label)
         scrollTo("Settings")
         press("Company")
         for (label in listOf("Instructions", "Hiring", "Company skills", "Sub-agent control", "Connectors for agents", "Outside tools",

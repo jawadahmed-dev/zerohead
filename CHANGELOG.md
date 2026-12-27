@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Paired devices can change the computer’s settings, including run limits, updates, connected apps, voice and the managed browser.
+- **Settings → Updates** only says that a new version is available. What changed is in the dialog that **Update now** opens, and no longer in both places.
 
 ## [0.33.4] - 2026-12-27
 
