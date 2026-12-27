@@ -34,6 +34,8 @@ sealed interface Stage {
 /** Who is signed in on this phone and which computer is open. Runs on the main thread. */
 @Stable
 class Account(private val platform: Platform, private val scope: CoroutineScope) {
+    internal val phoneSettings get() = platform.settings
+
     private val service = ConnectService(platform)
     private var connection: Job? = null
 

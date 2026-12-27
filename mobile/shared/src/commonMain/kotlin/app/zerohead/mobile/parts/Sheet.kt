@@ -3,12 +3,15 @@ package app.zerohead.mobile.parts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +52,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import app.zerohead.mobile.icons.Lucide
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -63,7 +68,7 @@ import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.theme.ticketSky
 
 /** The picture follows the stakes: BIG for a first start, CALM for what stops, deletes or removes. */
-enum class SheetTone { BIG, NORMAL, CALM }
+enum class SheetTone { BIG, NORMAL, CALM, PICKER }
 
 /** A longer title is set smaller, so it never pushes the line under it out of the window. */
 private const val LONG_TITLE_CHARS = 90
@@ -139,6 +144,14 @@ fun Sheet(
             Alignment.Center,
         ) {
             val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            if (tone == SheetTone.PICKER) {
+                PickerPanel(title, close, busy, error, out, main,
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
+                        .heightIn(max = if (typing) maxHeight else maxHeight * 0.72f).widthIn(max = 560.dp),
+                    content,
+                )
+                return@BoxWithConstraints
+            }
             val sky = when {
                 typing || maxHeight <= 430.dp -> Sky.NONE
                 maxHeight <= 560.dp -> Sky.LOW
@@ -150,6 +163,35 @@ fun Sheet(
                     Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
                     content,
                 )
+            }
+        }
+    }
+}
+
+/** The model picker follows the bottom edge and keeps its actions in reach. */
+@Composable
+private fun PickerPanel(
+    title: String, close: () -> Unit, busy: Boolean, error: String?,
+    out: (@Composable () -> Unit)?, main: (@Composable () -> Unit)?, modifier: Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = Zh.colors
+    CompositionLocalProvider(LocalMainButtons provides null) {
+        Column(modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+            .background(colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
+            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
+                .width(36.dp).height(3.dp).background(colors.line, RoundedCornerShape(3.dp)))
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
+                IconButton(Lucide.X, "Close model picker", enabled = !busy, onClick = close)
+            }
+            Hairline()
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                .fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), content = content)
+            Hairline()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                if (error != null) Alert(error, Modifier.padding(bottom = 6.dp))
+                Decision(out, main)
             }
         }
     }
@@ -242,6 +284,7 @@ private fun Picture(sky: Color, tone: SheetTone, large: Boolean, low: Boolean, r
             SheetTone.BIG -> 0.9f
             SheetTone.NORMAL -> 0.34f
             SheetTone.CALM -> 0.74f
+            SheetTone.PICKER -> 0.34f
         },
         Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier.aspectRatio(shape)),
         wide = if (calm) 820.dp else null,
