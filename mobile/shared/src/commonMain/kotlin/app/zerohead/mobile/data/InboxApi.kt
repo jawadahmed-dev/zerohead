@@ -5,6 +5,7 @@ import app.zerohead.mobile.model.ApprovalPayload
 import app.zerohead.mobile.model.Inbox
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.rpc.ServerEvent
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
 val CompanyApi.inbox get() = InboxApi(this)
@@ -28,6 +29,17 @@ class InboxApi internal constructor(private val company: CompanyApi) {
     suspend fun markAllRead() {
         company.change("inbox.mark_all_read")
     }
+
+    suspend fun botFiles(agent: String): JsonObject = company.read("bot_files.get") { put("agent_id", agent) }.whole()
+
+    suspend fun resolveBotFile(agent: String, review: String, revision: Long, observed: String?, decision: String): JsonObject =
+        company.change("bot_files.resolve") {
+            put("agent_id", agent)
+            put("review_id", review)
+            put("expected_revision", revision)
+            observed?.let { put("observed_hash", it) }
+            put("decision", decision)
+        }.whole()
 
     suspend fun decideProposal(proposal: String, agent: String?, approve: Boolean) {
         if (approve) company.change("memory.approve") {

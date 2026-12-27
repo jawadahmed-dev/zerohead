@@ -69,7 +69,6 @@ import app.zerohead.mobile.screens.tasks.RunFeedback
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.tasks.appendDictation
-import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.UiBlocks
@@ -242,7 +241,7 @@ private fun openInboxTarget(here: Here, item: InboxItem) {
         item.runId != null -> here.go(RunRoute(item.runId))
         item.routineId != null -> here.go(RoutineRoute(item.routineId))
         item.connectorId != null -> here.go(ConnectorRoute(item.connectorId))
-        item.kind == "bot_file" && item.agentId != null -> here.go(AgentRoute(item.agentId))
+        item.kind == "bot_file" && item.agentId != null -> here.go(ItemRoute(item.id))
         item.kind == "spend_anomaly" -> here.go(SpendingRoute)
     }
 }
@@ -393,9 +392,10 @@ fun ItemScreen(here: Here, id: String) {
                     if (!isTrackerBody(item, null) && body.isNotBlank() && body != title) MarkdownText(body)
                     UiBlocks(here, shown)
                     if (item.needsYou && item.proposalId != null) InboxProposal(here, item)
+                    if (item.needsYou && item.kind == "bot_file") InboxBotFile(here, item)
                     if (shown.none { it.kind == "decision_card" && it.status == "active" }) InboxAnswer(here, item, here::back)
                     item.runId?.takeUnless { item.kind == "skill_proposal" }?.let { RunFeedback(here, it, item.agentId, title, body, item.id) }
-                    InboxTarget(here, item, !work.busy) { openInboxTarget(here, item) }
+                    if (item.kind != "bot_file") InboxTarget(here, item, !work.busy) { openInboxTarget(here, item) }
                 }
             }
         }
