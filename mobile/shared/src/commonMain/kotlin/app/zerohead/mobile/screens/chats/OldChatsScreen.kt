@@ -75,7 +75,7 @@ internal fun OldChatsScreen(here: Here) {
             if (matches.isEmpty()) item { Note("No matching chats.") }
             items(matches, { it.id }) { chat ->
                 ListRow(chat.title, listOfNotNull(chat.lastPreview ?: "Empty chat", if (chat.archivedAt != null) "Archived" else null,
-                    chat.companyName ?: "Independent", clockTime(chat.lastMessageAt, here.all.now)).joinToString(" · "),
+                    chat.companyName ?: if (chat.companyId == null) "Independent" else here.company.name, clockTime(chat.lastMessageAt, here.all.now)).joinToString(" · "),
                     { here.go(OldChatRoute(chat.id)) }, noteLines = 3)
             }
         }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.ProjectChanges
 import app.zerohead.mobile.data.chats
+import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
@@ -29,6 +31,9 @@ import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.ChatBotFile
 import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.parts.Exact
+import app.zerohead.mobile.parts.Dot
+import app.zerohead.mobile.parts.Tone
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
@@ -64,6 +69,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     val bot = bots.value?.bots?.firstOrNull { it.agentId == agent } ?: summary
     val results = rememberLive(here.computer, here.key("bot/$agent/results"), BotChatChanges::list) { api.results(agent) }
     var open by rememberSaveable(agent) { mutableStateOf("") }
+    var threadKey by rememberSaveable(agent) { mutableStateOf(newKey()) }
     var filePath by rememberSaveable(agent) { mutableStateOf("") }
     var filesOpen by rememberSaveable(agent) { mutableStateOf(false) }
     var settings by rememberSaveable(agent) { mutableStateOf(false) }
@@ -95,9 +101,9 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
         }
         Screen {
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
-            if (asks.isNotEmpty()) item { Label("Needs you") }
+            if (asks.isNotEmpty()) item { Label("Needs you", top = 0.dp) }
             items(asks, { "ask/${it.id}" }) { ask ->
-                ListRow(ask.title, null, { here.go(ask.approvalId?.let(::ApprovalRoute) ?: ItemRoute(ask.id)) }, line = false)
+                PanelLine(ask.title, null, Tone.YOU) { here.go(ask.approvalId?.let(::ApprovalRoute) ?: ItemRoute(ask.id)) }
             }
             val waiting = tasks.filter { it.open }
             if (waiting.isNotEmpty()) item { Label("Work") }
@@ -106,14 +112,27 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
             }
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Label("Threads")
-                    if (bot != null && bot.closed == null) IconButton(Lucide.Plus, "New thread") { open = "thread" }
+                    Label("Threads", top = 10.dp)
+                    if (bot != null && bot.closed == null) IconButton(Lucide.Plus, "New thread", enabled = !work.busy) {
+                        work.run {
+                            val thread = api.createThread(agent, threadKey, "now")
+                            threadKey = newKey()
+                            refresh()
+                            here.go(ChatRoute(thread.taskId, name, focus = true))
+                        }
+                    }
                 }
             }
             val threads = orderedThreads(bot?.threads.orEmpty().filter { it.state != "not_sent" || it.titleSource == "owner" })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
-                ListRow(thread.title, threadWord(thread), { here.go(ChatRoute(thread.taskId, name)) }, line = false)
+                val tone = when (thread.state) {
+                    "needs", "failed" -> Tone.YOU
+                    "working" -> Tone.ALIVE
+                    "done" -> Tone.DONE
+                    else -> Tone.NONE
+                }
+                PanelLine(thread.title, threadWord(thread), tone) { here.go(ChatRoute(thread.taskId, name)) }
             }
             if ((bot?.moreThreads ?: 0) > 0 && bots.value == null) item {
                 PlainButton("Show more threads", onClick = bots::refresh)
@@ -207,7 +226,6 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     }
     val close = { open = "" }
     when (open) {
-        "thread" -> NewThreadSheet(here, agent, name, null, close)
         "results" -> ResultsSheet(here, agent, name, close)
         "archived" -> ArchivedThreadsSheet(here, agent, name, close)
         "character" -> if (bot != null) CharacterSheet(here, bot, close, ::refresh)
@@ -228,6 +246,16 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     val view = files.value
     val chosen = view?.files?.firstOrNull { it.path == filePath }
     if (view != null && chosen != null) BotFileSheet(here, bot, agent, name, view, chosen, { filePath = "" }, files::refresh)
+}
+
+@Composable
+private fun PanelLine(title: String, detail: String?, tone: Tone, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().press(onClick = open).heightIn(min = 44.dp).padding(vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dot(tone)
+        Text(title, Modifier.weight(1f))
+        detail?.let { Note(it, Modifier.weight(0.5f, fill = false)) }
+    }
 }
 
 @Composable

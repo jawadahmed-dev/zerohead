@@ -9,14 +9,14 @@ import kotlinx.serialization.Serializable
 @Serializable data object ChatsRoute
 
 /** A bot's main chat or one of its threads: [task] is the conversation. [bot] is its name until it is loaded. */
-@Serializable data class ChatRoute(val task: String, val bot: String, val at: Long? = null)
+@Serializable data class ChatRoute(val task: String, val bot: String, val at: Long? = null, val focus: Boolean = false)
 @Serializable data class BotPanelRoute(val agent: String, val name: String)
 @Serializable data object OldChatsRoute
 @Serializable data class OldChatRoute(val id: String)
 
 fun NavGraphBuilder.chatScreens(here: Here) {
     screen<ChatsRoute>(null) { ChatsScreen(here) }
-    screen<ChatRoute>(null) { entry -> entry.toRoute<ChatRoute>().let { ChatScreen(here, it.task, it.bot, it.at) } }
+    screen<ChatRoute>(null) { entry -> entry.toRoute<ChatRoute>().let { ChatScreen(here, it.task, it.bot, it.at, it.focus) } }
     screen<OldChatsRoute>(null) { OldChatsScreen(here) }
     screen<OldChatRoute>(null) { OldChatScreen(here, it.toRoute<OldChatRoute>().id) }
     screen<BotPanelRoute>(null) { it.toRoute<BotPanelRoute>().let { route -> BotPanel(here, route.agent, route.name) } }

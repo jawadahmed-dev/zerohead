@@ -63,7 +63,6 @@ internal fun ChatDialogs(
     close: () -> Unit,
     openWork: JsonObject?,
     actionSeq: Long?,
-    threadFrom: Long?,
     refresh: () -> Unit,
     afterClear: () -> Unit,
     onHit: (BotSearchHit) -> Unit,
@@ -74,7 +73,6 @@ internal fun ChatDialogs(
     when (dialog) {
         "search" -> SearchChatSheet(here, chat, close, onHit)
         "results" -> ResultsSheet(here, chat.agentId, name, close)
-        "thread" -> NewThreadSheet(here, chat.agentId, name, threadFrom, close)
         "old-thread" -> ThreadFromOldSheet(here, chat.agentId, name, close)
         "model" -> ChatModelSheet(here, chat, name, bot, close, refresh, onNotice)
         "rename" -> EditChatWord("Rename thread", "Name", chat.title, close) {
@@ -143,31 +141,6 @@ internal fun EditChatWord(title: String, label: String, before: String, close: (
                 }
             }
         }) { Field(label) { Input(word, { word = it }, label, enabled = !work.busy) } }
-}
-
-@Composable
-internal fun NewThreadSheet(here: Here, agent: String, name: String, afterEntry: Long?, close: () -> Unit) {
-    var title by rememberSaveable(agent) { mutableStateOf("") }
-    val key = rememberSaveable(agent, afterEntry) { newKey() }
-    var from by rememberSaveable(agent, afterEntry) { mutableStateOf(if (afterEntry == null) "now" else "entry") }
-    val work = rememberWork()
-    val open = if (afterEntry == null) "now" else "entry"
-    Sheet("New thread", close, busy = work.busy, error = work.error, out = { PlainButton("Cancel", onClick = close) },
-        main = {
-            MainButton("Start thread", enabled = !work.busy) {
-                work.run {
-                    val chat = here.api.chats.createThread(agent, key, from, afterEntry.takeIf { from == "entry" }, title = title.trim().ifBlank { null })
-                    here.all.bots.refresh()
-                    close()
-                    here.openChat(chat.taskId, name)
-                }
-            }
-        }) {
-        Field("Name") { Input(title, { title = it }, "Name", placeholder = "Named after your first message", enabled = !work.busy) }
-        PickRow("Start from", listOf(Option(open, if (afterEntry == null) "This chat" else "This message"), Option("nothing", "Nothing")),
-            from, { from = it }, enabled = !work.busy)
-        Note("Nothing runs until you send a message.")
-    }
 }
 
 @Composable

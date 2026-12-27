@@ -68,6 +68,10 @@ class ChatsTest {
         computer.event("bot_chat.delta", """{"task_id":"ch1","run_id":"wrong","seq":9,"text":"Wrong run"}""")
         computer.event("bot_chat.delta", """{"task_id":"ch1","run_id":"r9","seq":6,"text":"🙂"}""")
         see("é🙂")
+        computer.answers["bot_chats.live"] = """{"seq":12,"text":"follow","more":false}"""
+        computer.event("bot_chat.delta", """{"task_id":"ch1","run_id":"r9","seq":12,"text":"w"}""")
+        see("é🙂follow")
+        assertEquals("6", computer.params("bot_chats.live").last().word("offset"))
         assertEquals(reads, computer.params("bot_chats.entries").size)
         assertTrue(!has("Wrong run"))
     }
@@ -102,8 +106,11 @@ class ChatsTest {
         press("Chats, 1 with something new")
         press("Ada")
         press("More for Ada")
+        computer.answers["bot_chats.entries"] = """{"entries":[],"chat":{"task_id":"ch2","agent_id":"a1","title":"New thread","is_main":false,"generation":1,"state":"not_sent","start":{"source":"summary","source_task_id":"ch1","up_to":$NOW,"can_return":false}}}"""
         press("New thread")
-        see("Nothing runs until you send a message.")
+        see("Write in this thread")
+        see("starts with a short summary")
+        assertTrue(computer.params("bot_chats.send").isEmpty())
     }
 
     @Test

@@ -68,7 +68,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 
 @Composable
-fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
+fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocus: Boolean = false) {
     val api = here.api.chats
     val scope = here.key("chat/$task")
     val livePage = rememberLive(here.computer, scope, { BotChatChanges.one(it, task) }) { api.entries(task) }
@@ -86,7 +86,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
     val draft = rememberTextFieldState()
     var key by rememberSaveable(scope) { mutableStateOf(newKey()) }
     var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
-    var focusBox by remember(scope) { mutableStateOf(false) }
+    var focusBox by remember(scope) { mutableStateOf(autofocus) }
+    val threadKeys = remember(scope) { mutableMapOf<Long?, String>() }
     var quote by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var quoteText by rememberSaveable(scope) { mutableStateOf("") }
     var dialog by rememberSaveable(scope) { mutableStateOf("") }
@@ -101,7 +102,6 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
     var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
-    var threadFrom by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     var actionSeq by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
     val atBottom by remember(list) { derivedStateOf { list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset < 80 } }
     val reading = !atBottom || center != null
@@ -181,6 +181,16 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
         list.requestScrollToItem(0)
     }
 
+    fun newThread(from: Long? = null) {
+        if (chat == null) return
+        work.run {
+            val thread = api.createThread(chat.agentId, threadKeys.getOrPut(from, ::newKey), if (from == null) "now" else "entry", from)
+            threadKeys.remove(from)
+            here.all.bots.refresh()
+            here.go(ChatRoute(thread.taskId, name, focus = true))
+        }
+    }
+
     fun send(body: String) {
         if (!writable || work.busy || files.busy || files.failed || sending.busy) return
         val message = body.trim()
@@ -192,8 +202,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
         }
         if (message == "/thread" && files.empty && chat.isMain) {
             draft.setTextAndPlaceCursorAtEnd("")
-            threadFrom = null
-            dialog = "thread"
+            newThread()
             return
         }
         val uploads = files.ids
@@ -277,7 +286,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
                                 }, note = if (row.muted) null else "You still hear when $name needs you")
                             }
                             if (chat.isMain) {
-                                MenuItem("New thread", { threadFrom = null; choose("thread") })
+                                MenuItem("New thread", { menu = false; newThread() }, enabled = !work.busy)
                                 MenuItem("New thread from an old chat", { choose("old-thread") })
                                 MenuItem("Start fresh", { choose("fresh") })
                             } else {
@@ -381,7 +390,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
                             latest()
                             focusBox = true
                         },
-                        onThread = { threadFrom = entry.seq; dialog = "thread" },
+                        onThread = { newThread(entry.seq) },
                         onBring = { bring(task, entry.seq) },
                         onTakeBack = {
                             work.run {
@@ -435,8 +444,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
             }
             ChatComposer(here, chat, label, draft, files, focus,
                 sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, ::send)
-            LaunchedEffect(focusBox) {
-                if (focusBox) {
+            LaunchedEffect(focusBox, chat?.taskId) {
+                if (focusBox && chat != null) {
                     val _ = runCatching { focus.requestFocus() }
                     focusBox = false
                 }
@@ -451,7 +460,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
     }
     if (chat == null) return
     val close = { dialog = "" }
-    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, threadFrom, refresh = ::refresh,
+    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, refresh = ::refresh,
         afterClear = {
             cleared = chat.generation
             kept = emptyList()
