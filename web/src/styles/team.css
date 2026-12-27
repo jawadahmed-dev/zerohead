@@ -8,11 +8,12 @@
 /* The header of each screen: the sentence on the left, the buttons on the right. */
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 16px;
 }
 .top-text {
-  flex: 1;
+  flex: 1 1 260px;
   min-width: 0;
 }
 .top-acts {

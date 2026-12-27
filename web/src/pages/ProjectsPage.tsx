@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { FolderGit2, FolderOpen, Pencil, Plus } from "lucide-react";
+import { ChevronRight, FolderGit2, FolderOpen, Pencil, Plus } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import {
   useCheckEnvironment,
@@ -196,7 +196,7 @@ export function ProjectsPage() {
         if (!editing) {
           setWorkspaceMode("in_place");
         }
-        setGitHint("Not a git repository. Tasks will run in place.");
+        setGitHint("Folder found. Agents work directly on the files in it.");
       }
     } catch (err) {
       setGitHint(formatErrorMessage(err, "Could not inspect folder."));
@@ -283,7 +283,7 @@ export function ProjectsPage() {
     <div>
       <PageHeader
         title="Projects"
-        subtitle="Working folders on this machine where agents run tasks."
+        subtitle="Folders on this computer that your agents work in."
         actions={
           <Button variant="primary" size="sm" onClick={openCreate}>
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -308,7 +308,7 @@ export function ProjectsPage() {
         <EmptyState
           icon={<FolderGit2 className="h-5 w-5" aria-hidden="true" />}
           title="No projects yet"
-          description="Add a working folder so tasks can run inside your repository."
+          description="Add a folder, and give it to a task. The agent then works on the files in it."
           action={
             <Button variant="primary" onClick={openCreate}>
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -371,7 +371,7 @@ export function ProjectsPage() {
         open={sheetOpen}
         onOpenChange={setSheetOpen}
         title={editing ? `Edit ${editing.name}` : "New project"}
-        description="Agents run inside this folder whenever a task belongs to the project."
+        description="Agents work in this folder whenever a task belongs to the project."
       >
         <form id="project-form" onSubmit={handleSubmit}>
           <Field label="Name" htmlFor="project-name">
@@ -390,8 +390,10 @@ export function ProjectsPage() {
             htmlFor="project-path"
             hint={
               localOnlyBlocked
-                ? "Type an absolute path on that computer (folder browsing is only available on the computer itself)."
-                : "Must be an absolute path on the machine running zerohead (e.g. /home/you/projects/app or C:\\dev\\app)."
+                ? "Type the folder’s full path on that computer. Browsing only works on the computer itself."
+                : pickerSupported
+                  ? "Choose it with Browse, or type its full path."
+                  : "Type its full path on the computer that runs zerohead, such as /home/you/projects/app or C:\\projects\\app."
             }
           >
             <Input
@@ -427,7 +429,11 @@ export function ProjectsPage() {
           </Field>
 
           {worktreesSupported ? (
-            <>
+            <details className="group mt-2 min-w-0" open={sandboxMode !== "local" ? true : undefined}>
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] [&::-webkit-details-marker]:hidden">
+                <ChevronRight aria-hidden="true" className="h-4 w-4 transition-transform group-open:rotate-90" />
+                Advanced
+              </summary>
               <PickRow
                 label="Workspace mode"
                 id="project-workspace-mode"
@@ -547,7 +553,7 @@ export function ProjectsPage() {
                   ) : null}
                 </div>
               ) : null}
-            </>
+            </details>
           ) : null}
 
           <SheetStub

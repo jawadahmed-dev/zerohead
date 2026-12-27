@@ -112,7 +112,7 @@ describe("Approvals screens", () => {
       titles.findIndex((t) => t.includes("Older request")),
     );
     const newest = items.find((li) => li.textContent?.includes("Newest request"))!;
-    expect(within(newest).getByText("plan")).toBeInTheDocument();
+    expect(within(newest).getByText("Plan")).toBeInTheDocument();
     expect(newest).toHaveTextContent("Ada");
     expect(newest).toHaveTextContent("1m ago");
     expect(within(newest).getByRole("link", { name: /Task #7 Migrate the database/ })).toHaveAttribute(
@@ -369,7 +369,7 @@ describe("Approvals screens", () => {
       routes: ROUTES,
       handlers: baseHandlers({ approvals: [] }),
     });
-    expect(await screen.findByText("Could not load approval")).toBeInTheDocument();
+    expect(await screen.findByText("This request is gone.")).toBeInTheDocument();
   });
 
   it("a reason being typed is unsaved text: leaving asks first, and keeping the text keeps it", async () => {

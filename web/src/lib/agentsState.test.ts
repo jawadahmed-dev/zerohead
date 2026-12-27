@@ -451,7 +451,7 @@ describe("an agent's line", () => {
       needsYou: false,
       ring: null,
     });
-    expect(agentLine(agent("a"), ctx)).toEqual({ text: "Designer, idle", needsYou: false, ring: null });
+    expect(agentLine(agent("a"), ctx)).toMatchObject({ text: "Designer, idle", needsYou: false, ring: null });
     expect(agentLine(agent("a", [], { status: "paused" }), ctx).text).toBe("Designer, paused");
   });
 

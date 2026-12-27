@@ -13,6 +13,7 @@ import {
   useMarkAllInboxRead,
   useMarkInboxRead,
   useRejectMemoryProposal,
+  useTasks,
   useUiBlocks,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
@@ -135,6 +136,13 @@ export function InboxPage() {
     }
     return map;
   }, [known.data]);
+  const failedRuns = Boolean(inbox.data?.items.some((i) => i.kind === "failed_run" && i.task_id));
+  const tasks = useTasks(failedRuns ? activeCompanyId : null).data;
+  const taskTitles = useMemo(() => new Map((tasks ?? []).map((t) => [t.id, t.title])), [tasks]);
+  /** The computer calls every one of them "Run failed", as its kind says already. */
+  const titleOf = (item: InboxItem) =>
+    (item.kind === "failed_run" && item.task_id && taskTitles.get(item.task_id)) ||
+    cleanInboxText(item.title, entityNames, { fallbackIfEmpty: true });
 
   const independentAgentIds = useMemo(
     () => new Set((known.data ?? []).filter((a) => a.independent).map((a) => a.id)),
@@ -215,7 +223,7 @@ export function InboxPage() {
         ? trackerWriteActorName(trackerWrite, agentsById)
         : "";
     const plainBody = item.kind === "approval" ? "" : cleanInboxText(item.body, entityNames);
-    const title = cleanInboxText(item.title, entityNames, { fallbackIfEmpty: true });
+    const title = titleOf(item);
     return normalizeInboxSearchText([title, who, plainBody].filter(Boolean).join(" "));
   };
   const items = inbox.data.items.filter((i) => i.kind !== "run_limit" || (canContinue && i.done_at == null));
@@ -374,7 +382,7 @@ export function InboxPage() {
     const canAnswerInline =
       isNeeds &&
       (item.kind === "question" || item.kind === "action_needed" || item.kind === "decision");
-    const displayTitle = cleanInboxText(item.title, entityNames, { fallbackIfEmpty: true });
+    const displayTitle = titleOf(item);
     const suppressRawBody =
       Boolean(trackerWrite) || malformedVerifiedTracker || unresolvedSerializedTracker;
     const plainBody = suppressRawBody ? "" : cleanInboxText(item.body, entityNames);

@@ -434,6 +434,9 @@ describe("the transcript around its entries", () => {
     expect(onRetry).toHaveBeenCalled();
     again({ entries: [] });
     expect(screen.getByText("Say hello to Ada. Nothing runs until you write.")).toBeInTheDocument();
+    // A new bot has its introduction to run, so that would not be true.
+    again({ entries: [], begins: true });
+    expect(screen.getByText("Ada introduces itself first. You can write already.")).toBeInTheDocument();
   });
 
   it("says a new reply once and whole, and nothing of what was there or is loaded later", () => {
