@@ -14,7 +14,7 @@ val Computer.usage get() = UsageApi(this)
 
 class SpendingApi internal constructor(private val company: CompanyApi) {
     suspend fun budgets(): Budgets = company.read("budgets.list").whole()
- 
+
     suspend fun incidents(before: String? = null): IncidentPage = company.read("budgets.incidents") {
         put("limit", 25)
         before?.let { put("before", it) }
