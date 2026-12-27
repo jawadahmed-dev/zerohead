@@ -2,7 +2,8 @@ package app.zerohead.mobile.screens.search
 
 import androidx.navigation.NavGraphBuilder
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.notHere
+import app.zerohead.mobile.shell.screen
+import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 
 @Serializable data object SearchRoute
@@ -13,7 +14,7 @@ import kotlinx.serialization.Serializable
 
 /** What the row at the top of a screen opens over it. */
 fun NavGraphBuilder.searchScreens(here: Here) {
-    notHere<SearchRoute>(here, "Search workspace", null)
-    notHere<CaptureRoute>(here, "Quick capture", null)
-    notHere<OperatorRoute>(here, "Ask or plan", null)
+    screen<SearchRoute>(null) { SearchScreen(here) }
+    screen<CaptureRoute>(null) { CaptureScreen(here) }
+    screen<OperatorRoute>(null) { OperatorScreen(here, it.toRoute<OperatorRoute>().text) }
 }

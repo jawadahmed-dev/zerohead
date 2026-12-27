@@ -1,0 +1,141 @@
+package app.zerohead.mobile.screens
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class KnowledgeScreensTest {
+    private val answers = ANSWERS + mapOf(
+        "app_sign_in.apps" to """{"apps":[{"id":"linear","name":"Linear","summary":"Your team’s issues and projects.","can":["Read issues."]}]}""",
+        "companies.settings" to """{"settings":{"granular_connector_access":false}}""",
+        "composio.status" to """{"key":{"set":false}}""",
+        "composio.cli_status" to """{"phase":"signed_out"}""",
+        "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Print shop","enabled":true}]}""",
+        "connectors.calls" to """{"calls":[]}""",
+        "memory.list" to """{"pages":[{"path":"decisions/paper.md","title":"Paper for the notebook","changed_at":$NOW}]}""",
+        "memory.read" to """{"page":{"path":"decisions/paper.md","title":"Paper for the notebook","content":"# Paper for the notebook\n\nUse cream stock.","revision":"revision-one"}}""",
+        "memory.changes" to """{"changes":[]}""",
+        "memory.graph" to """{"pages":[{"path":"decisions/paper.md","title":"Paper for the notebook","folder":"decisions"}],"links":[]}""",
+        "memory.search" to """{"hits":[]}""",
+        "skills.list" to """{"skills":[{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter","description":"Review the week."}]}""",
+        "personal_skills.list" to """{"skills":[]}""",
+        "skills.get" to """{"skill":{"summary":{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter"},"frontmatter":{"name":"Weekly letter"},"body":"Review the week.","raw":"Review the week.","revision":"r1"}}""",
+        "lenses.list" to """[{"id":"v1","title":"Workshop this week","description":"A saved view","sections":[{"kind":"agent_roster","filter":"all"}]}]""",
+        "lenses.evaluate" to """[{"kind":"metric_table","title":"Team budgets","columns":["Spent"],"rows":[["$5.00"]]}]""",
+        "attachments.list_company" to """{"items":[],"total_count":0}""",
+        "bot_chats.search" to """{"hits":[]}""",
+        "routines.list" to """{"routines":[]}""",
+        "operator.config_get" to """{"config":{"enabled":true,"adapter":"pi","model":"openrouter/vendor/model"}}""",
+        "people.resolve" to """{"results":[]}""",
+        "capture.create" to """{"note_path":"notes/saved.md"}""",
+    )
+
+    private fun TestPhone.section(name: String) {
+        press("More")
+        press(name)
+    }
+
+    @Test
+    fun connectors() = everyLook("knowledge-connectors", answers) {
+        section("Connectors")
+        see("The apps your bots can use.")
+        see("Linear")
+    }
+
+    @Test
+    fun signInCompletesWithoutSavingAddress() = openApp(answers + mapOf(
+        "app_sign_in.start" to """{"sign_in":{"id":"s1","state":"waiting"}}""",
+        "app_sign_in.get" to """{"sign_in":{"id":"s1","state":"waiting"}}""",
+    )) {
+        section("Connectors")
+        press("Linear")
+        see("Read issues.")
+        picture("knowledge-sign-in")
+        press("Sign in to Linear")
+        assertEquals("linear", sent("app_sign_in.start").word("app_id"))
+        computer.answers["app_sign_in.get"] = """{"sign_in":{"id":"s1","state":"connected","connector_id":"k1"}}"""
+        computer.event("app_sign_in.changed", """{"sign_in_id":"s1"}""")
+        see("Linear is connected.")
+        press("Done")
+        see("Print shop")
+        picture("knowledge-connector-detail")
+    }
+
+    @Test
+    fun memory() = everyLook("knowledge-memory", answers) {
+        section("Memory")
+        see("One page in memory.")
+        see("Search memory")
+    }
+
+    @Test
+    fun memoryEditKeepsItsRevision() = openApp(answers + ("memory.write" to "{}")) {
+        section("Memory")
+        scrollTo("Paper for the notebook")
+        press("Paper for the notebook")
+        see("Use cream stock.")
+        picture("knowledge-memory-page")
+        press("Edit")
+        type("Markdown content", "Use warm white stock.")
+        scrollTo("Save page")
+        picture("knowledge-memory-edit")
+        press("Save page")
+        val write = sent("memory.write")
+        assertEquals("revision-one", write.word("base_revision"))
+        assertEquals("Use warm white stock.", write.word("content"))
+    }
+
+    @Test
+    fun skills() = everyLook("knowledge-skills", answers) {
+        section("Skills")
+        see("New skill")
+        see("Weekly letter")
+    }
+
+    @Test
+    fun graph() = everyLook("knowledge-graph", answers) {
+        section("Graph")
+        see("Acme Robotics has three agents.")
+        see("Search the graph")
+    }
+
+    @Test
+    fun views() = everyLook("knowledge-views", answers) {
+        section("Views")
+        see("Workshop this week")
+        press("Workshop this week")
+        see("Team budgets")
+    }
+
+    @Test
+    fun media() = everyLook("knowledge-media", answers) {
+        section("Media")
+        see("No media in this company yet")
+    }
+
+    @Test
+    fun search() = everyLook("knowledge-search", answers) {
+        press("Search workspace")
+        type("Search workspace", "Compare the prices")
+        see("#2 Compare the prices of three suppliers")
+    }
+
+    @Test
+    fun capture() = everyLook("knowledge-capture", answers) {
+        press("Capture")
+        see("Quick Capture")
+        type("Note", "Try a paper cover.")
+        assertTrue(enabled("Save"))
+    }
+
+    @Test
+    fun noteIsSavedOnce() = openApp(answers) {
+        press("Capture")
+        type("Note", "Try a paper cover.")
+        press("Save")
+        see("Note saved")
+        val request = sent("capture.create")
+        assertEquals("Try a paper cover.", request.word("text"))
+        assertEquals("c1", request.word("company_id"))
+    }
+}
