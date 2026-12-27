@@ -17,6 +17,10 @@ import app.zerohead.mobile.model.ChatCard
 import app.zerohead.mobile.model.ChatFileProposal
 import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.model.ChatRoutine
+import app.zerohead.mobile.model.ChatRunLog
+import app.zerohead.mobile.model.ChatSummary
+import app.zerohead.mobile.model.ChatModelCatalog
+import app.zerohead.mobile.model.ChatModelOption
 import app.zerohead.mobile.model.ChatSlash
 import app.zerohead.mobile.model.HandoffView
 import app.zerohead.mobile.model.OldChat
@@ -63,4 +67,8 @@ class ChatsContract : Contract(
     "BotFileInfo" to ChatBotFile.serializer(),
     "BotFileProposal" to ChatFileProposal.serializer(),
     "Routine" to ChatRoutine.serializer(),
+    "RunLogEntry" to ChatRunLog.serializer(),
+    "BotSummary" to ChatSummary.serializer(),
+    "HarnessModels" to ChatModelCatalog.serializer(),
+    "ModelOption" to ChatModelOption.serializer(),
 )

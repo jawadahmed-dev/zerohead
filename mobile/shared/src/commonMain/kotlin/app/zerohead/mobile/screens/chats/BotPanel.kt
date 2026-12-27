@@ -1,0 +1,305 @@
+package app.zerohead.mobile.screens.chats
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.data.BotChatChanges
+import app.zerohead.mobile.data.ProjectChanges
+import app.zerohead.mobile.data.chats
+import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.chatModelForPicker
+import app.zerohead.mobile.lib.chatModelFromPicker
+import app.zerohead.mobile.lib.money
+import app.zerohead.mobile.lib.orderedThreads
+import app.zerohead.mobile.lib.threadWord
+import app.zerohead.mobile.model.BotRow
+import app.zerohead.mobile.model.ChatBotFile
+import app.zerohead.mobile.model.ChatFilesView
+import app.zerohead.mobile.parts.Exact
+import app.zerohead.mobile.parts.IconButton
+import app.zerohead.mobile.parts.Label
+import app.zerohead.mobile.parts.ListRow
+import app.zerohead.mobile.parts.Loaded
+import app.zerohead.mobile.parts.MainButton
+import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Screen
+import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.approvals.ApprovalRoute
+import app.zerohead.mobile.screens.inbox.ItemRoute
+import app.zerohead.mobile.screens.memory.MemoryRoute
+import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.team.AgentRoute
+import app.zerohead.mobile.screens.work.RoutineRoute
+import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Section
+import app.zerohead.mobile.theme.Zh
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+@Composable
+internal fun BotPanel(here: Here, agent: String, name: String) {
+    val api = here.api.chats
+    val bots = rememberLive(here.computer, here.key("bot/$agent"), BotChatChanges::list) { api.list(agent) }
+    val summary = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }
+    val bot = bots.value?.bots?.firstOrNull { it.agentId == agent } ?: summary
+    val results = rememberLive(here.computer, here.key("bot/$agent/results"), BotChatChanges::list) { api.results(agent) }
+    var open by rememberSaveable(agent) { mutableStateOf("") }
+    var filePath by rememberSaveable(agent) { mutableStateOf("") }
+    var filesOpen by rememberSaveable(agent) { mutableStateOf(false) }
+    var settings by rememberSaveable(agent) { mutableStateOf(false) }
+    var finished by rememberSaveable(agent) { mutableStateOf(false) }
+    var routinesOpen by rememberSaveable(agent) { mutableStateOf(false) }
+    val files = rememberLive(here.computer, here.key("bot/$agent/files"), { it.name == "bot_files.changed" }, ask = filesOpen) { api.files(agent) }
+    val routines = rememberLive(here.computer, here.key("bot/$agent/routines"), ProjectChanges::routines, ask = routinesOpen) { api.routines(agent) }
+    val member = here.all.agentList.firstOrNull { it.id == agent }
+    val asks = here.all.inbox.value?.items.orEmpty().filter { it.agentId == agent && it.doneAt == null && it.kind in
+        setOf("approval", "question", "action_needed", "decision", "bot_file", "run_limit") }
+    val tasks = here.all.tasks.value.orEmpty().filter { it.assigneeAgentId == agent && it.kind in setOf("work", "routine_run") }
+        .sortedByDescending { it.updatedAt }
+    val done = tasks.filterNot { it.open }
+    val work = rememberWork()
+    val config = member?.adapterConfig as? JsonObject
+    val model = (config?.get("model") as? JsonPrimitive)?.contentOrNull
+    val effort = (config?.get("effort") as? JsonPrimitive)?.contentOrNull
+    val provider = (config?.get("provider") as? JsonPrimitive)?.contentOrNull.takeIf { member?.adapter == "pi" }
+    val spent = here.all.costs.value.orEmpty().filter { it.agentId == agent }
+    val cost = spent.sumOf { it.costE7 + it.estimatedCostE7 }
+    val unpriced = spent.any { it.unpricedInputTokens > 0 || it.unpricedOutputTokens > 0 }
+    val budget = here.all.budgets.value?.budgets?.firstOrNull { it.agentId == agent }
+    fun refresh() { bots.refresh(); here.all.bots.refresh() }
+
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
+            Text(bot?.name ?: name, style = Zh.type.strong)
+        }
+        Screen {
+            if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
+            if (asks.isNotEmpty()) item { Label("Needs you") }
+            items(asks, { "ask/${it.id}" }) { ask ->
+                ListRow(ask.title, null, { here.go(ask.approvalId?.let(::ApprovalRoute) ?: ItemRoute(ask.id)) }, line = false)
+            }
+            val waiting = tasks.filter { it.open }
+            if (waiting.isNotEmpty()) item { Label("Work") }
+            items(waiting, { "work/${it.id}" }) { task ->
+                ListRow(task.title, task.status.replace('_', ' ').replaceFirstChar { it.titlecase() }, { here.go(TaskRoute(task.id)) }, line = false)
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Label("Threads")
+                    if (bot != null && bot.closed == null) IconButton(Lucide.Plus, "New thread") { open = "thread" }
+                }
+            }
+            val threads = orderedThreads(bot?.threads.orEmpty().filter { it.state != "not_sent" || it.titleSource == "owner" })
+            if (threads.isEmpty()) item { Note("No threads yet.") }
+            items(threads, { "thread/${it.taskId}" }) { thread ->
+                ListRow(thread.title, threadWord(thread), { here.go(ChatRoute(thread.taskId, name)) }, line = false)
+            }
+            if ((bot?.moreThreads ?: 0) > 0 && bots.value == null) item {
+                PlainButton("Show more threads", onClick = bots::refresh)
+            }
+            if ((bot?.archivedThreads ?: 0) > 0) item {
+                PlainButton("Archived threads · ${bot?.archivedThreads}") { open = "archived" }
+            }
+            item { Label("Results") }
+            live(results, "Loading results…") { page ->
+                if (page.items.isEmpty()) item { Note("No results yet.") }
+                items(page.items.take(5)) { result -> ChatResult(here, result, name) }
+                if (page.next != null || page.items.size > 5) item { PlainButton("Show more results") { open = "results" } }
+            }
+            if (done.isNotEmpty()) item {
+                Fold("Finished work · ${done.size}", finished) { finished = !finished }
+            }
+            if (finished) items(done, { "done/${it.id}" }) { task ->
+                ListRow(task.title, (if (task.status == "done") "Done" else "Cancelled") + " · " + clockTime(task.updatedAt, here.all.now),
+                    { here.go(TaskRoute(task.id)) }, line = false)
+            }
+            item { Fold("Files and memory", filesOpen) { filesOpen = !filesOpen } }
+            if (filesOpen) {
+                live(files, "Loading files…") { view ->
+                    items(view.files, { "file/${it.path}" }) { file ->
+                        ListRow(file.path, if (file.state != "saved" || file.proposal != null) "${file.path} waits for you" else null,
+                            { filePath = file.path }, line = false)
+                    }
+                    item {
+                        PlainButton("Notes, people, skills", icon = Lucide.Folder) { here.sections.open(Section.MEMORY, MemoryRoute(agent)) }
+                        if (member?.independent == true) {
+                            ListRow("Company memory", if (view.companyRead) "On" else "Off", {
+                                filePath = ""
+                                open = "access"
+                            }, line = false)
+                        }
+                        if (member?.independent != true || view.companyRead) {
+                            PlainButton("Company memory", icon = Lucide.Folder) { here.sections.open(Section.MEMORY) }
+                        }
+                        Note("A bot that can run commands on this computer could open another bot’s files. Undo puts a page back, but cannot take back what a bot has already read.")
+                    }
+                }
+            }
+            item { Fold("Routines", routinesOpen) { routinesOpen = !routinesOpen } }
+            if (routinesOpen) live(routines, "Loading routines…") { rows ->
+                if (rows.isEmpty()) item { Note("No routines yet.") }
+                items(rows, { "routine/${it.id}" }) { routine ->
+                    ListRow(routine.title, if (routine.paused) "Paused" else routine.nextDueAt?.let { clockTime(it, here.all.now) },
+                        { here.sections.open(Section.ROUTINES, RoutineRoute(routine.id)) }, line = false)
+                }
+            }
+            item { Fold("Settings", settings) { settings = !settings } }
+            if (settings && bot != null) item {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (member != null) {
+                        val (tool, slug) = chatModelForPicker(member.adapter, model, provider)
+                        app.zerohead.mobile.shared.ModelRow(here, "Model", tool, app.zerohead.mobile.shared.ModelChoice(slug, effort),
+                            enabled = here.levels.hasRemoteSettings && !work.busy && bot.closed == null) { choice ->
+                            work.run {
+                                api.botModel(member.id, config ?: JsonObject(emptyMap()), chatModelFromPicker(tool, choice.model, provider), choice.effort)
+                                here.all.agents.refresh()
+                                refresh()
+                            }
+                        }
+                        if (!here.levels.hasRemoteSettings) Note(app.zerohead.mobile.parts.ON_THE_COMPUTER)
+                    }
+                    val enabled = !work.busy && bot.closed == null
+                    SettingToggle("Lead", "First in the list. Only one bot has it.", bot.lead, enabled) {
+                        work.run { api.settings(agent) { put("lead", !bot.lead) }; refresh() }
+                    }
+                    SettingToggle("Pinned", "Stays at the top", bot.pinned, enabled) {
+                        work.run { api.settings(agent) { put("pinned", !bot.pinned) }; refresh() }
+                    }
+                    SettingToggle("Muted", "You still hear when $name needs you", bot.muted, enabled) {
+                        work.run { api.settings(agent) { put("muted", !bot.muted) }; refresh() }
+                    }
+                    if (bot.threadsReturn == "always" || bot.threads.any { it.byBot }) {
+                        SettingToggle("Bring results over by themselves", "Of the threads $name starts", bot.threadsReturn == "always", enabled) {
+                            work.run { api.settings(agent) { put("threads_return", if (bot.threadsReturn == "always") "ask" else "always") }; refresh() }
+                        }
+                    }
+                    ListRow("Your messages an hour", "The most $name answers · ${bot.ownerPerHour}", { open = "rate" }.takeIf { enabled }, line = false)
+                    if (here.levels.hasBotCharacter && bot.closed == null) {
+                        PlainButton("Look and voice") { open = "character" }
+                    }
+                    ListRow("Spending", listOfNotNull(money(cost).takeIf { cost > 0 || !unpriced }, budget?.let { "of ${money(it.limitE7)}" },
+                        "Some cost unknown".takeIf { unpriced }).joinToString(" "), { here.sections.open(Section.SPENDING) }, line = false)
+                    PlainButton("Open in Workspace") { here.sections.open(Section.TEAM, AgentRoute(agent)) }
+                }
+            }
+        }
+    }
+    val close = { open = "" }
+    when (open) {
+        "thread" -> NewThreadSheet(here, agent, name, null, close)
+        "results" -> ResultsSheet(here, agent, name, close)
+        "archived" -> ArchivedThreadsSheet(here, agent, name, close)
+        "character" -> if (bot != null) CharacterSheet(here, bot, close, ::refresh)
+        "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), close) { text ->
+            val rate = text.toIntOrNull()?.takeIf { it in 0..600 && text.all(Char::isDigit) } ?: error("Use a number from 0 to 600.")
+            api.settings(agent) { put("owner_per_hour", rate) }
+            refresh()
+        }
+        "access" -> files.value?.let { view ->
+            app.zerohead.mobile.parts.ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
+                else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", close) {
+                api.fileAccess(agent, view.revision, !view.companyRead)
+                files.refresh()
+                close()
+            }
+        }
+    }
+    val view = files.value
+    val chosen = view?.files?.firstOrNull { it.path == filePath }
+    if (view != null && chosen != null) BotFileSheet(here, bot, agent, name, view, chosen, { filePath = "" }, files::refresh)
+}
+
+@Composable
+private fun Fold(text: String, open: Boolean, toggle: () -> Unit) {
+    PlainButton(text, icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight, onClick = toggle)
+}
+
+@Composable
+private fun SettingToggle(title: String, note: String, on: Boolean, enabled: Boolean, change: () -> Unit) {
+    ListRow(title, note, change.takeIf { enabled }, line = false, noteLines = 2, trailing = { Note(if (on) "On" else "Off") })
+}
+
+@Composable
+private fun ArchivedThreadsSheet(here: Here, agent: String, name: String, close: () -> Unit) {
+    val threads = rememberLive(here.computer, here.key("bot/$agent/archived"), BotChatChanges::list) { here.api.chats.archived(agent) }
+    Sheet("Archived threads", close, out = { PlainButton("Close", onClick = close) }) {
+        Loaded(threads, "Loading archived threads…") { rows ->
+            if (rows.isEmpty()) Note("No archived threads.")
+            for (thread in rows) ListRow(thread.title, threadWord(thread), { close(); here.go(ChatRoute(thread.taskId, name)) }, line = false)
+        }
+    }
+}
+
+@Composable
+private fun BotFileSheet(here: Here, bot: BotRow?, agent: String, name: String, view: ChatFilesView, file: ChatBotFile, close: () -> Unit, refresh: () -> Unit) {
+    val work = rememberWork()
+    val proposal = file.proposal
+    val review = file.reviewId ?: proposal?.reviewId
+    val complete = !file.shortened && (file.observed != null || file.diff != null)
+    val canUse = review != null && (proposal != null || file.state == "deleted" || complete)
+    val canRestore = file.reviewId != null && (file.state == "deleted" || file.observedHash != null)
+    fun decide(decision: String) {
+        if (review == null) return
+        work.run {
+            try {
+                here.api.chats.resolveFile(agent, view.revision, review, decision, file.observedHash.takeIf { file.reviewId != null })
+                close()
+            } finally {
+                refresh()
+            }
+        }
+    }
+    Sheet(file.path, close, busy = work.busy, error = work.error,
+        out = { PlainButton(if (review == null) "Close" else "Not now", onClick = close) },
+        more = {
+            when {
+                proposal != null -> PlainButton("Ignore", enabled = !work.busy) { decide("ignore") }
+                file.state == "deleted" && canUse -> PlainButton("Leave it empty", enabled = !work.busy) { decide("use") }
+                canRestore && canUse -> PlainButton("Put it back", enabled = !work.busy) { decide("restore") }
+            }
+        },
+        main = {
+            when {
+                file.state == "deleted" && canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
+                canUse -> MainButton("Use it", enabled = !work.busy) { decide("use") }
+                canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
+            }
+        }) {
+        Note(if (file.path == "soul.md") "$name’s instructions, read in every run." else "What $name always remembers, read in every run.")
+        if (file.approved.isNotBlank()) Exact(file.approved)
+        else Note("No saved text.")
+        file.problem?.let { Note(it) }
+        if (proposal != null) {
+            Note(proposal.message)
+            Exact(proposal.text)
+        } else if (complete) {
+            Note("What changed")
+            Exact(file.diff ?: file.observed.orEmpty())
+        } else if (file.shortened) Note("The change is too long to show here. Open ${file.path} on the computer before you decide.")
+        if (review == null && bot != null) PlainButton("Open in Workspace") {
+            close()
+            here.sections.open(Section.TEAM, AgentRoute(agent))
+        }
+    }
+}

@@ -1,6 +1,8 @@
 package app.zerohead.mobile.screens.chats
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,232 +11,463 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.chats
+import app.zerohead.mobile.data.field
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
-import app.zerohead.mobile.lib.clockTime
-import app.zerohead.mobile.lib.errorFirst
+import app.zerohead.mobile.lib.botLine
+import app.zerohead.mobile.lib.chatDay
+import app.zerohead.mobile.lib.orderedThreads
+import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.lib.waitWords
+import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
-import app.zerohead.mobile.model.needsYou
-import app.zerohead.mobile.parts.ConfirmSheet
-import app.zerohead.mobile.parts.Dock
+import app.zerohead.mobile.model.BotWork
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
-import app.zerohead.mobile.parts.ListRow
-import app.zerohead.mobile.parts.MarkdownText
+import app.zerohead.mobile.parts.Menu
+import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
-import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
-import app.zerohead.mobile.parts.Work
-import app.zerohead.mobile.parts.WriteBox
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.screens.approvals.ApprovalRoute
-import app.zerohead.mobile.screens.inbox.InboxRow
+import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.TopSurface
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 
-/** One conversation. The newest is at the bottom, and stays in view while the reader is there. */
 @Composable
-fun ChatScreen(here: Here, task: String, bot: String) {
+fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null) {
     val api = here.api.chats
-    val page = rememberLive(here.computer, here.key("chat/$task"), { BotChatChanges.one(it, task) }) { api.entries(task) }
-    // Pages the reader went back to. The newest page keeps changing, these do not.
-    var older by remember(task) { mutableStateOf<List<BotEntry>>(emptyList()) }
-    var hasOlder by remember(task) { mutableStateOf<Boolean?>(null) }
-    var text by rememberSaveable(task) { mutableStateOf("") }
-    // Of the message in the box. It changes only when that one is through, so trying again after a
-    // lost answer never sends it twice.
-    var key by rememberSaveable(task) { mutableStateOf(newKey()) }
-    var stopping by remember { mutableStateOf(false) }
-    val sending = rememberWork()
-    val loading = rememberWork()
+    val scope = here.key("chat/$task")
+    val livePage = rememberLive(here.computer, scope, { BotChatChanges.one(it, task) }) { api.entries(task) }
+    val live = livePage.value
+    val chat = live?.chat
+    val row = here.all.bots.value?.bots?.firstOrNull { it.agentId == chat?.agentId }
+    val name = row?.name ?: bot
     val list = rememberLazyListState()
-    val now = page.value
+    val work = rememberWork()
+    val paging = rememberWork()
+    val sending = rememberWork()
+    val files = rememberFiles(here, task)
+    val focus = remember { FocusRequester() }
 
-    // The first entry of the list is the newest, so a place of 0 is the bottom.
-    val newest = now?.entries?.lastOrNull()?.seq
-    LaunchedEffect(newest) {
-        if (newest == null) return@LaunchedEffect
-        if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0)
-        val chat = page.value?.chat ?: return@LaunchedEffect
-        if (chat.lastSeq > chat.lastReadSeq) {
+    val draft = rememberTextFieldState()
+    var key by rememberSaveable(scope) { mutableStateOf(newKey()) }
+    var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
+    var focusBox by remember(scope) { mutableStateOf(false) }
+    var quote by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
+    var quoteText by rememberSaveable(scope) { mutableStateOf("") }
+    var dialog by rememberSaveable(scope) { mutableStateOf("") }
+    var menu by rememberSaveable(scope) { mutableStateOf(false) }
+    var notice by rememberSaveable(scope) { mutableStateOf<String?>(null) }
+    var cleared by remember(scope) { mutableStateOf<Long?>(null) }
+    var archivedWork by remember(scope) { mutableStateOf<JsonObject?>(null) }
+    var kept by remember(scope) { mutableStateOf<List<BotEntry>>(emptyList()) }
+    var center by remember(scope) { mutableStateOf<BotPage?>(null) }
+    var older by remember(scope) { mutableStateOf<Boolean?>(null) }
+    var jump by rememberSaveable(scope) { mutableStateOf(at ?: api.place(task)) }
+    var through by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
+    var unreadAt by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
+    var bringing by remember(scope) { mutableStateOf<BringTarget?>(null) }
+    var threadFrom by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
+    var actionSeq by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
+    val atBottom by remember(list) { derivedStateOf { list.firstVisibleItemIndex <= 1 && list.firstVisibleItemScrollOffset < 80 } }
+    val reading = !atBottom || center != null
+    val newest = live?.entries?.lastOrNull()?.seq
+    val archive = chat?.archivedAt != null
+    val writable = chat != null && !archive && chat.closed == null && row?.closed == null
+
+    // A newest page that has a beginning replaces it completely, including after a remote clear.
+    LaunchedEffect(live) {
+        if (live == null) return@LaunchedEffect
+        if (unreadAt == null) unreadAt = live.chat.lastReadSeq
+        // A remote clear leaves a single reset marker in the new generation.
+        if (center != null && !live.hasBefore && live.entries.all { it.kind == "reset" } && live.chat.generation != center?.chat?.generation) {
+            center = null
+            kept = emptyList()
+            older = null
+            api.keepPlace(task, null)
+        } else if (center == null) {
+            val first = live.entries.firstOrNull()?.seq
+            kept = if (!live.hasBefore || first == null) live.entries else kept.filter { it.seq < first } + live.entries
+        }
+    }
+    val page = center ?: live?.let { if (it.chat.generation == cleared) it.copy(entries = emptyList(), hasBefore = false) else it }
+    val entries = remember(kept, page) {
+        (kept + page?.entries.orEmpty()).associateBy { it.seq }.values
+            .filter { it.kind != "taken_back" }.sortedByDescending { it.seq }
+    }
+
+    LaunchedEffect(jump, live?.chat?.taskId) {
+        val seq = jump ?: return@LaunchedEffect
+        if (live == null) return@LaunchedEffect
+        paging.run {
+            val visible = entries.indexOfFirst { it.seq == seq }
+            if (visible >= 0) {
+                list.scrollToItem(visible + 1)
+            } else {
+                val target = api.entries(task, around = seq)
+                kept = emptyList()
+                center = target
+                older = null
+                val index = target.entries.asReversed().filter { it.kind != "taken_back" }.indexOfFirst { it.seq == seq }
+                if (index >= 0) list.requestScrollToItem(index + 1)
+            }
+            jump = null
+            dialog = ""
+        }
+    }
+
+    LaunchedEffect(list, task, jump) {
+        if (jump != null) return@LaunchedEffect
+        snapshotFlow {
+            if (atBottom && center == null) null
+            else list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { (it.key as? String)?.removePrefix("entry/")?.toLongOrNull() }
+        }.collect { api.keepPlace(task, it) }
+    }
+
+    LaunchedEffect(newest, atBottom, center, chat?.generation) {
+        val latest = newest ?: return@LaunchedEffect
+        if (!atBottom || center != null || chat == null) return@LaunchedEffect
+        if (latest <= chat.lastReadSeq || through?.let { latest <= it } == true) return@LaunchedEffect
+        try {
+            api.read(task, latest)
+            through = latest
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // It stays unread until the next visible message.
+        }
+    }
+
+    fun latest() {
+        center = null
+        older = null
+        kept = live?.entries.orEmpty()
+        jump = null
+        api.keepPlace(task, null)
+        list.requestScrollToItem(0)
+    }
+
+    fun send(body: String) {
+        if (!writable || work.busy || files.busy || files.failed || sending.busy) return
+        val message = body.trim()
+        if (message.isEmpty() && files.empty) return
+        if (message == "/clear" && files.empty) {
+            draft.setTextAndPlaceCursorAtEnd("")
+            dialog = "clear"
+            return
+        }
+        if (message == "/thread" && files.empty && chat.isMain) {
+            draft.setTextAndPlaceCursorAtEnd("")
+            threadFrom = null
+            dialog = "thread"
+            return
+        }
+        val uploads = files.ids
+        val fingerprint = listOf(chat.generation.toString(), quote.toString(), uploads.joinToString(","), message).joinToString("\n")
+        if (lastSubmission != fingerprint) {
+            key = newKey()
+            lastSubmission = fingerprint
+        }
+        sending.run {
+            files.locked = true
             try {
-                api.read(task, newest)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // It stays unread.
+                api.send(task, chat.generation, key, message, quote, uploads)
+                draft.setTextAndPlaceCursorAtEnd("")
+                quote = null
+                lastSubmission = null
+                files.clear()
+                latest()
+            } finally {
+                files.locked = false
+                livePage.refresh()
             }
         }
     }
 
+    fun refresh() {
+        livePage.refresh()
+        here.all.bots.refresh()
+    }
+
+    fun bring(target: String, seq: Long? = null, result: String? = null) {
+        work.run {
+            val source = if (target == task) live ?: api.entries(target) else api.entries(target)
+            val selected = seq?.let { id -> source.entries.firstOrNull { it.seq == id } ?: api.entries(target, around = id).entries.firstOrNull { it.seq == id } }
+                ?: source.entries.lastOrNull { it.kind == "reply" || it.kind == "result" }
+            val words = when {
+                selected == null -> ""
+                selected.more -> api.entryText(target, selected.seq)
+                else -> selected.text.orEmpty()
+            }
+            bringing = BringTarget(target, source.chat.agentId, source.chat.lastSeq, words, result)
+        }
+    }
+
+    ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
     Column(Modifier.fillMaxSize()) {
-        TopSurface {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (!reading) TopSurface {
+            Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(horizontal = 6.dp, vertical = 7.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-                now?.chat?.agentId?.let { AgentFace(it, bot, ring = if (now.chat.reply != null) Ring.WORKING else null, size = 30.dp) }
+                chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 32.dp) }
                 Column(Modifier.weight(1f)) {
-                    Text(bot, Modifier.semantics { heading() }, Zh.type.strong, maxLines = 1)
-                    if (now?.chat?.isMain == false) Text(now.chat.title, style = Zh.type.small, maxLines = 1)
+                    Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
+                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let(::botLine)
+                    val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
+                        "With $name".takeIf { chat?.isMain == false }, chat?.model?.model, state).joinToString(" · ")
+                    if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
                 }
-                if (now?.chat?.reply != null) IconButton(Lucide.Square, "Stop $bot") { stopping = true }
+                if (writable) IconButton(Lucide.PencilOff, "Answer only", enabled = !work.busy && chat.reply == null,
+                    color = if (chat.answerOnly) Zh.colors.water else Zh.colors.textMuted) {
+                    work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
+                }
+                if (chat != null) Box {
+                    IconButton(Lucide.Ellipsis, "More for $name") { menu = true }
+                    if (menu) Menu("More for $name", { menu = false }, fromTop = true) {
+                        fun choose(action: String) { menu = false; dialog = action }
+                        MenuItem("Find in this chat", { choose("search") }, Lucide.Search)
+                        MenuItem("Results", { choose("results") })
+                        if (writable) {
+                            MenuItem("Tool and model", { choose("model") }, note = chat.model.model)
+                            if (chat.reply == null) MenuItem(if (chat.answerOnly) "Turn off Answer only" else "Answer only", {
+                                menu = false
+                                work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
+                            })
+                            if (chat.isMain && row != null) {
+                                MenuItem(if (row.pinned) "Unpin" else "Pin", {
+                                    menu = false
+                                    work.run { api.settings(row.agentId) { put("pinned", !row.pinned) }; refresh() }
+                                }, note = if (row.pinned) null else "Keeps it at the top of the list")
+                                MenuItem(if (row.muted) "Unmute" else "Mute", {
+                                    menu = false
+                                    work.run { api.settings(row.agentId) { put("muted", !row.muted) }; refresh() }
+                                }, note = if (row.muted) null else "You still hear when $name needs you")
+                            }
+                            if (chat.isMain) {
+                                MenuItem("New thread", { threadFrom = null; choose("thread") })
+                                MenuItem("New thread from an old chat", { choose("old-thread") })
+                                MenuItem("Start fresh", { choose("fresh") })
+                            } else {
+                                MenuItem("Bring over", { menu = false; bring(task, result = chat.work?.id?.takeIf { chat.work.held }) })
+                                MenuItem("Rename", { choose("rename") })
+                                MenuItem("Archive thread", {
+                                    menu = false
+                                    work.run {
+                                        val result = api.archive(task)
+                                        if (result.field<Boolean>("archived")) { refresh(); here.back() }
+                                        else { archivedWork = result.field("open"); dialog = "archive" }
+                                    }
+                                })
+                            }
+                            if (entries.isNotEmpty()) MenuItem("Delete the messages", { choose("clear") })
+                        }
+                        if (!chat.isMain && archive) {
+                            if (chat.closed == null) MenuItem("Restore", { menu = false; work.run { api.restore(task); refresh() } })
+                            MenuItem("Delete thread", { choose("delete") })
+                        }
+                        if (chat.reply != null) MenuItem("Stop $name", { choose("stop") }, Lucide.Square)
+                    }
+                }
+                chat?.let { IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name)) } }
             }
             Hairline()
         }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), list, PaddingValues(Sides, 16.dp), reverseLayout = true, verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
-        ) {
-            if (now == null) {
-                live(page) {}
+        if (!reading && chat?.answerOnly == true) {
+            Row(Modifier.fillMaxWidth().background(Zh.colors.hover).padding(horizontal = Sides), verticalAlignment = Alignment.CenterVertically) {
+                Note("Answer only. $name reads its memory and what you send here, and changes nothing.", Modifier.weight(1f))
+                if (writable) PlainButton("Turn off", enabled = !work.busy && chat.reply == null) {
+                    work.run { api.options(task) { put("answer_only", false) }; refresh() }
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, PaddingValues(Sides, 12.dp),
+            reverseLayout = true, verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Top)) {
+            if (page == null || chat == null) {
+                live(livePage, "Loading the chat…") {}
                 return@LazyColumn
             }
-            item(key = "now") { ChatNow(here, now, bot, page.error, sending) { seq -> sending.run { api.retry(task, seq); page.refresh() } } }
-            val known = now.entries.map { it.seq }.toSet()
-            val all = (older.filter { it.seq !in known } + now.entries).filter { it.kind != "taken_back" }.asReversed()
-            items(all, { it.seq }) { Entry(here, task, it, bot) }
-            val first = (older.firstOrNull() ?: now.entries.firstOrNull())?.seq
-            if ((hasOlder ?: now.hasBefore) && first != null) {
-                item(key = "older") {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        PlainButton("Show older messages", enabled = !loading.busy) {
-                            loading.run {
-                                val before: BotPage = api.entries(task, first)
-                                // The newest page moves on, so what it held is kept here too.
-                                older = (before.entries + older + now.entries).associateBy { it.seq }.values.sortedBy { it.seq }
-                                hasOlder = before.hasBefore
+            item("now") {
+                if (center != null && page.hasAfter) {
+                    PlainButton("Show newer messages", enabled = !paging.busy) {
+                        val last = page.entries.lastOrNull()?.seq ?: return@PlainButton
+                        paging.run {
+                            val newer = api.entries(task, after = last)
+                            center = page.copy(entries = (page.entries + newer.entries).distinctBy { it.seq }, hasAfter = newer.hasAfter)
+                        }
+                    }
+                }
+                if (center == null) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val finished = remember(page.entries) { page.entries.filter { it.kind in setOf("reply", "failure") }.mapNotNull { it.run?.id }.toSet() }
+                    ChatLiveWords(here, task, chat.generation, chat.reply?.id, finished)
+                    when {
+                        chat.reply != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Dot(Tone.ALIVE)
+                            Note("$name is working on an answer.")
+                        }
+                        chat.wait != null -> Note(waitWords(chat.wait.why, name))
+                    }
+                    val requests = entries.mapNotNull { it.approvalId }.toSet()
+                    for (ask in chat.asks.filter { it.doneAt == null && it.approvalId !in requests }) {
+                        ChatQuestion(here, ask, name, ::refresh)
+                    }
+                    chat.retrySeq?.let { seq ->
+                        OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
+                    }
+                    if (chat.isMain) {
+                        val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
+                        for (thread in orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }) {
+                            val threadWork = thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
+                                state = thread.state, answer = if (thread.brought) "brought" else null)
+                            ChatWorkCard(here, threadWork, name, ::refresh, ::bring)
+                        }
+                    }
+                    Trouble(livePage.error)
+                }
+            }
+            entries.forEachIndexed { index, entry ->
+                item("entry/${entry.seq}") {
+                    val now = here.all.now
+                    val day = chatDay(entry.at, now)
+                    val prior = entries.getOrNull(index + 1)
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (prior == null || chatDay(prior.at, now) != day) {
+                        Note(day, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp))
+                    }
+                    val unread = unreadAt ?: chat.lastReadSeq
+                    if (prior != null && prior.seq <= unread && entry.seq > unread) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Hairline(Modifier.weight(1f))
+                            Note("New")
+                            Hairline(Modifier.weight(1f))
+                        }
+                    }
+                    ChatEntry(here, chat, entry, name, writable, work, ::refresh, onJump = { jump = it },
+                        onReply = {
+                            quote = entry.seq
+                            quoteText = entry.text?.take(200)?.ifBlank { "Your files" } ?: "Your files"
+                            latest()
+                            focusBox = true
+                        },
+                        onThread = { threadFrom = entry.seq; dialog = "thread" },
+                        onBring = { bring(task, entry.seq) },
+                        onTakeBack = {
+                            work.run {
+                                val body = api.takeBack(task, entry.seq)
+                                val text = listOf(body, draft.text).filter { it.isNotBlank() }.joinToString("\n\n")
+                                draft.setTextAndPlaceCursorAtEnd(text)
+                                latest()
+                                focusBox = true
+                                kept = kept.filter { it.seq != entry.seq }
+                                lastSubmission = null
+                                if (entry.attachments.isNotEmpty()) notice = "The files of this message are gone. Add them again to send them."
+                                refresh()
                             }
-                        }
-                        Trouble(loading.error)
+                        },
+                        onTask = { actionSeq = entry.seq; dialog = "task" },
+                        bringWork = ::bring)
                     }
                 }
             }
-        }
-        Dock(Modifier.navigationBarsPadding()) {
-            val closed = now?.chat?.closed
-            if (closed != null) {
-                Note(if (closed == "archived") "$bot is archived. You can read this chat, but not write in it." else "You can read this chat, but not write in it.")
-            } else {
-                WriteBox(text, { text = it }, "Message $bot", "Message $bot", "Send", enabled = now != null, busy = sending.busy) {
-                    val generation = now?.chat?.generation ?: return@WriteBox
-                    sending.run {
-                        try {
-                            api.send(task, generation, key, text.trim())
-                            text = ""
-                            key = newKey()
-                            list.scrollToItem(0)
-                        } finally {
-                            page.refresh()
-                        }
+            val first = entries.lastOrNull()?.seq ?: page.entries.firstOrNull()?.seq
+            if ((older ?: page.hasBefore) && first != null) item("older") {
+                PlainButton("Show older messages", enabled = !paging.busy) {
+                    paging.run {
+                        val before = api.entries(task, first)
+                        kept = (before.entries + kept).distinctBy { it.seq }
+                        older = before.hasBefore
                     }
+                }
+                Trouble(paging.error)
+            }
+            if (page.entries.isEmpty() && chat.isMain) item("hello") { Note("Say hello to $name.") }
+            if (!chat.isMain && chat.start != null) item("start") {
+                ThreadStart(here, chat, name, writable, ::refresh)
+            }
+        }
+        if (reading) {
+            val new = (newest ?: 0) > (through ?: chat?.lastReadSeq ?: newest ?: 0)
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Sides)) {
+                PlainButton(if (new) "New messages" else "Back to latest", modifier = Modifier.fillMaxWidth(), icon = Lucide.ArrowDown) { latest() }
+            }
+        } else if (archive || chat?.closed != null || row?.closed != null) {
+            Note(if (archive) "This thread is archived." else "You can read this chat, but not write in it.",
+                Modifier.navigationBarsPadding().padding(Sides))
+        } else {
+            val label = if (chat?.isMain == false) "Write in this thread" else "Message $name"
+            if (chat?.isMain == false && writable && entries.any { it.kind == "reply" }) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Sides), verticalAlignment = Alignment.CenterVertically) {
+                    Note("This stays in the thread.", Modifier.weight(1f))
+                    PlainButton("Bring over", enabled = !work.busy) { bring(task, result = chat.work?.id?.takeIf { chat.work.held }) }
+                }
+            }
+            ChatComposer(here, chat, label, draft, files, focus,
+                sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, ::send)
+            LaunchedEffect(focusBox) {
+                if (focusBox) {
+                    val _ = runCatching { focus.requestFocus() }
+                    focusBox = false
                 }
             }
         }
-    }
-    if (stopping) {
-        ConfirmSheet("Stop $bot?", "What it wrote and did so far stays.", "Stop", { stopping = false }, calm = true) {
-            api.stop(task)
-            stopping = false
-            page.refresh()
-        }
-    }
-}
-
-/** What stands under the newest message: what the bot does now, or what it waits for. */
-@Composable
-private fun ChatNow(here: Here, page: BotPage, bot: String, error: String?, sending: Work, onRetry: (Long) -> Unit) {
-    val chat = page.chat
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val wait = chat.wait
-        when {
-            chat.reply != null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Dot(Tone.ALIVE)
-                Note("$bot is working on an answer.")
+        if (work.error != null || sending.error != null || notice != null || paging.error != null) {
+            Column(Modifier.padding(horizontal = Sides, vertical = 4.dp)) {
+                Trouble(work.error ?: sending.error ?: paging.error)
+                notice?.let { Note(it) }
             }
-            wait != null -> Note(waitWords(wait.why, bot))
-        }
-        for (ask in chat.asks.filter { it.needsYou }) InboxRow(here, ask)
-        chat.retrySeq?.let { seq -> OutlineButton("Try again", enabled = !sending.busy) { onRetry(seq) } }
-        Trouble(sending.error)
-        Trouble(error)
-    }
-}
-
-@Composable
-private fun Entry(here: Here, task: String, entry: BotEntry, bot: String) {
-    var whole by remember(entry.seq) { mutableStateOf<String?>(null) }
-    val work = rememberWork()
-    val text = whole ?: entry.text
-    val at = clockTime(entry.at, here.all.now)
-    val body: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!text.isNullOrBlank()) MarkdownText(text)
-            if (entry.more && whole == null) {
-                PlainButton("Show all of it", enabled = !work.busy) { work.run { whole = here.api.chats.entryText(task, entry.seq) } }
-                Trouble(work.error)
-            }
-            for (file in entry.attachments) Note("File: ${file.title}. Open it on the computer.")
         }
     }
-    when (entry.kind) {
-        "owner" -> Raised {
-            Note("You · $at" + if (entry.waiting) " · not read yet" else "")
-            body()
-        }
-        "reply", "message", "brought", "result" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Note("${if (entry.kind == "reply") bot else entryWords(entry.kind, bot)} · $at")
-            body()
-            if (text.isNullOrBlank() && entry.attachments.isEmpty()) Note("Finished without a message.")
-        }
-        "failure" -> Column {
-            Note(if (entry.run?.status == "cancelled") "You stopped it · $at" else "It failed · $at")
-            entry.run?.error?.takeIf { entry.run.status != "cancelled" }?.let { Note(errorFirst(it)) }
-        }
-        "request" -> ListRow("A request for you", at, entry.approvalId?.let { { here.go(ApprovalRoute(it)) } }, line = false)
-        else -> Column {
-            Note("${entryWords(entry.kind, bot)} · $at")
-            body()
+    if (chat == null) return
+    val close = { dialog = "" }
+    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, threadFrom, refresh = ::refresh,
+        afterClear = {
+            cleared = chat.generation
+            kept = emptyList()
+            center = null
+            older = null
+            through = null
+            unreadAt = null
+            api.keepPlace(task, null)
+            list.requestScrollToItem(0)
+        },
+        onHit = { hit -> close(); if (hit.taskId == task) jump = hit.seq else here.go(ChatRoute(hit.taskId, name, hit.seq)) },
+        onNotice = { notice = it })
+    bringing?.let {
+        BringOverSheet(here, name, it, { bringing = null }) { message ->
+            notice = message
+            refresh()
         }
     }
-}
-
-/** An entry this app has no drawing for still says what it is. */
-private fun entryWords(kind: String, bot: String): String = when (kind) {
-    "message" -> "Sent here by an agent"
-    "brought" -> "Brought over from a thread"
-    "result" -> "A result"
-    "card" -> "$bot showed a card. Open it on the computer"
-    "work" -> "$bot started work"
-    "handoff" -> "$bot asked another bot"
-    "summary" -> "Older messages were summarised up to here"
-    "reset" -> "$bot started fresh here"
-    else -> "zerohead"
 }

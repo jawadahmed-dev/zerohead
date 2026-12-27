@@ -163,7 +163,17 @@ data class BotChatModel(
 )
 
 @Serializable
-data class BotStart(val source: String, val text: String? = null, @SerialName("can_return") val canReturn: Boolean = false)
+data class BotStart(
+    val source: String,
+    val text: String? = null,
+    @SerialName("can_return") val canReturn: Boolean = false,
+    @SerialName("source_task_id") val sourceTaskId: String? = null,
+    @SerialName("up_to") val upTo: Long? = null,
+    val summary: ChatSummary? = null,
+)
+
+@Serializable
+data class ChatSummary(val id: Long, val state: String, val problem: String? = null)
 
 @Serializable
 data class BotQuote(val seq: Long, val kind: String, val text: String)
@@ -310,4 +320,19 @@ data class ChatRoutine(
     val id: String, val title: String, val paused: Boolean,
     @SerialName("agent_id") val agentId: String,
     @SerialName("next_due_at") val nextDueAt: Long? = null,
+)
+
+@Serializable
+data class ChatRunLog(val event: JsonObject)
+
+@Serializable
+data class ChatModelCatalog(val harness: String, val models: List<ChatModelOption>)
+
+@Serializable
+data class ChatModelOption(
+    val id: String,
+    val label: String,
+    @SerialName("resolved_id") val resolved: String? = null,
+    @SerialName("effort_levels") val efforts: List<String> = emptyList(),
+    @SerialName("is_default") val default: Boolean = false,
 )
