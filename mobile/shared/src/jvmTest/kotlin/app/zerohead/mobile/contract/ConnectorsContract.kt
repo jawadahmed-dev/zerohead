@@ -1,12 +1,27 @@
 package app.zerohead.mobile.contract
 
-import app.zerohead.mobile.model.Connector
-import app.zerohead.mobile.model.ConnectorComposio
-import app.zerohead.mobile.model.ConnectorSignIn
-import app.zerohead.mobile.model.Trigger
-import app.zerohead.mobile.model.TriggerHold
+import app.zerohead.mobile.model.*
 
 class ConnectorsContract : Contract(
-    "Connector" to Connector.serializer(), "ConnectorComposio" to ConnectorComposio.serializer(), "ConnectorSignIn" to ConnectorSignIn.serializer(),
-    "Trigger" to Trigger.serializer(), "TriggerHold" to TriggerHold.serializer(),
+    "Connector" to Connector.serializer(),
+    "ConnectorComposio" to ConnectorComposio.serializer(),
+    "ConnectorSignIn" to ConnectorSignIn.serializer(),
+    "Trigger" to Trigger.serializer(),
+    "TriggerHold" to TriggerHold.serializer(),
+    "ConnectorApproval" to ConnectorRule.serializer(),
+    "ConnectorAuth" to ConnectorAuth.serializer(),
+    "ConnectorGrant" to ConnectorGrant.serializer(),
+    "ConnectorToolInfo" to ConnectorToolInfo.serializer(),
+    "ConnectorTestResult" to ConnectorToolList.serializer(),
+    "ComposioToolkitToolsResult" to ComposioTools.serializer(),
+    "ConnectorCall" to ConnectorCall.serializer(),
+    "ConnectorsCallsResult" to ConnectorCallPage.serializer(),
+    "SignInApp" to SignInApp.serializer(),
+    "AppSignIn" to AppSignIn.serializer(),
+    "AppSignInAppsResult" to AppSignInCatalog.serializer(),
+    "ComposioToolkit" to ComposioToolkit.serializer(),
+    "ComposioAccount" to ComposioAccount.serializer(),
+    "ComposioAccountsResult" to ComposioAccounts.serializer(),
+    "TriggerType" to TriggerType.serializer(),
+    "TriggerEvent" to TriggerEvent.serializer(),
 )

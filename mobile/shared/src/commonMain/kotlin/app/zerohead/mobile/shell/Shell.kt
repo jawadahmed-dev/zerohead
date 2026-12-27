@@ -62,15 +62,22 @@ fun Shell(phone: Phone) {
     val current = rememberSaveable(saver = keepSection) { mutableStateOf(if (phone.appearance.view == ViewChoice.CHATS) Section.CHATS else Section.HOME) }
     val lastWork = rememberSaveable(saver = keepSection) { mutableStateOf(Section.HOME) }
     val sections = remember { Sections(current, lastWork) }
+    var startingFirst by remember(computer) { mutableStateOf(false) }
     val all = companies.value
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
-    if (company != null) {
+    if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
         key(company.id) { CompanyShell(phone, company, all, sections, connection) { chosen = it } }
         return
     }
-    if (all != null) return FirstCompanyScreen(phone)
+    if (all != null) return FirstCompanyScreen(phone, { startingFirst = true }) { made, chat ->
+        companies.value = all.filterNot { it.id == made.id } + made
+        chosen = made.id
+        if (chat != null) sections.open(Section.CHATS, chat)
+        startingFirst = false
+        companies.refresh()
+    }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Screen { item { companies.error?.let { Failed(it, onRetry = companies::refresh) } ?: Loading("Loading your companies…") } }
     }

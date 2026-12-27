@@ -2,9 +2,10 @@ package app.zerohead.mobile.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
-data class ConnectorComposio(val toolkit: String, @SerialName("account_status") val accountStatus: String)
+data class ConnectorComposio(val toolkit: String, @SerialName("account_status") val accountStatus: String, val version: String = "")
 
 @Serializable
 data class ConnectorSignIn(@SerialName("app_id") val appId: String, val account: String? = null, @SerialName("needs_sign_in") val needsSignIn: Boolean)
@@ -17,6 +18,14 @@ data class Connector(
     val enabled: Boolean,
     val composio: ConnectorComposio? = null,
     @SerialName("sign_in") val signIn: ConnectorSignIn? = null,
+    val slug: String = "",
+    val url: String = "",
+    val approval: ConnectorRule = ConnectorRule("always"),
+    val auth: ConnectorAuth = ConnectorAuth(),
+    val headers: Map<String, String> = emptyMap(),
+    val preset: String? = null,
+    @SerialName("disabled_tools") val disabledTools: List<String> = emptyList(),
+    @SerialName("credential_set") val credentialSet: Boolean = false,
 )
 
 @Serializable
@@ -32,4 +41,126 @@ data class Trigger(
     val resume: String,
     val paused: Boolean,
     val held: TriggerHold? = null,
+    val config: JsonObject = JsonObject(emptyMap()),
+    @SerialName("agent_id") val agentId: String? = null,
+    val template: String? = null,
+    @SerialName("per_hour") val perHour: Int = 1,
+    @SerialName("per_day") val perDay: Int = 5,
+    @SerialName("open_task_id") val openTaskId: String? = null,
+)
+
+@Serializable
+data class ConnectorRule(val type: String, val tools: List<String> = emptyList()) {
+    fun asks(tool: String) = when (type) {
+        "never" -> false
+        "only" -> tool in tools
+        "all_except" -> tool !in tools
+        else -> true
+    }
+}
+
+@Serializable
+data class ConnectorAuth(val type: String = "none", val name: String? = null)
+
+@Serializable
+data class ConnectorGrant(
+    @SerialName("agent_id") val agentId: String,
+    val scope: ConnectorRule,
+)
+
+@Serializable
+data class ConnectorToolInfo(
+    val name: String,
+    val description: String = "",
+    @SerialName("needs_approval") val needsApproval: Boolean = true,
+    @SerialName("read_only") val readOnly: Boolean = false,
+)
+
+@Serializable
+data class ConnectorToolList(
+    val ok: Boolean = true,
+    val tools: List<ConnectorToolInfo> = emptyList(),
+    @SerialName("skipped_total") val skippedTotal: Int = 0,
+)
+
+@Serializable
+data class ComposioTools(
+    val tools: List<ConnectorToolInfo>,
+    @SerialName("skipped_total") val skippedTotal: Int = 0,
+    @SerialName("pinned_version") val pinnedVersion: String,
+    @SerialName("latest_version") val latestVersion: String? = null,
+)
+
+@Serializable
+data class ConnectorCall(
+    val id: String,
+    @SerialName("agent_id") val agentId: String,
+    @SerialName("exposed_name") val exposedName: String,
+    @SerialName("started_at") val startedAt: Long,
+    val status: String,
+    val detail: String? = null,
+    @SerialName("arguments_summary") val argumentsSummary: String = "",
+    @SerialName("result_summary") val resultSummary: String? = null,
+)
+
+@Serializable
+data class ConnectorCallPage(val calls: List<ConnectorCall>, @SerialName("next_before") val older: String? = null)
+
+@Serializable
+data class SignInApp(
+    val id: String,
+    val name: String,
+    val summary: String,
+    val can: List<String> = emptyList(),
+    val note: String? = null,
+    @SerialName("sign_in") val waiting: AppSignIn? = null,
+)
+
+/** Only the status is retained. The sign-in address is passed straight to the phone browser. */
+@Serializable
+data class AppSignIn(
+    val id: String,
+    val state: String,
+    @SerialName("connector_id") val connectorId: String? = null,
+    @SerialName("only_on_computer") val onlyOnComputer: Boolean = false,
+)
+
+@Serializable
+data class AppSignInCatalog(val apps: List<SignInApp>, val unavailable: String? = null)
+
+@Serializable
+data class ComposioToolkit(
+    val slug: String,
+    val name: String,
+    val description: String = "",
+    @SerialName("auth_schemes") val authSchemes: List<String> = emptyList(),
+    @SerialName("managed_auth_schemes") val managed: List<String> = emptyList(),
+) {
+    val needsKey get() = managed.isEmpty() && authSchemes.any { it.equals("api_key", true) }
+}
+
+@Serializable
+data class ComposioAccount(
+    @SerialName("connector_id") val connectorId: String,
+    val status: String,
+    @SerialName("pinned_version") val pinnedVersion: String,
+    @SerialName("latest_version") val latestVersion: String? = null,
+)
+
+@Serializable
+data class ComposioAccounts(
+    val accounts: List<ComposioAccount>,
+    @SerialName("calls_this_month") val callsThisMonth: Int = 0,
+)
+
+@Serializable
+data class TriggerType(val slug: String, val name: String, val description: String = "", val config: JsonObject = JsonObject(emptyMap()))
+
+@Serializable
+data class TriggerEvent(
+    val id: String,
+    val summary: String,
+    val outcome: String,
+    val detail: String? = null,
+    @SerialName("task_id") val taskId: String? = null,
 )

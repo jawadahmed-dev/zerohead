@@ -66,7 +66,10 @@ class StartTest {
 
     @Test
     fun aComputerWithoutACompany() = openApp(ANSWERS + ("companies.list" to """{"companies":[]}""")) {
-        see("Make your first company on the computer")
-        picture("no-company")
+        see("Start with one bot")
+        picture("knowledge-no-company")
+        press("Only a company")
+        see("Create your first company")
+        picture("knowledge-first-blank")
     }
 }

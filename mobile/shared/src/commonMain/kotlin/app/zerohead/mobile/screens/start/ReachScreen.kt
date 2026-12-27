@@ -86,21 +86,3 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
     }
     if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
 }
-
-/** The computer has no company yet. Making the first one is still done there. */
-@Composable
-fun FirstCompanyScreen(phone: Phone) {
-    var leaving by remember { mutableStateOf(false) }
-    val paired = phone.stage.signIn.paired
-    Frame(phone.stage.computer.name, "No company yet", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
-        Card(pad = 20.dp) {
-            Text("Make your first company on the computer", Modifier.semantics { heading() }, Zh.type.field.copy(fontWeight = Zh.type.button.fontWeight))
-            Text(
-                "Open zerohead there, or connect.zerohead.app in a browser, and make your first bot or company. It then shows up here by itself. This phone cannot make it yet.",
-                color = Zh.colors.textSecondary,
-            )
-        }
-        if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
-    }
-    if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
-}

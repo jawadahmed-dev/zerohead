@@ -1,0 +1,260 @@
+package app.zerohead.mobile.screens.connectors
+
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.model.*
+import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.settings.SettingsRoute
+import app.zerohead.mobile.shell.Here
+import kotlinx.serialization.json.*
+
+@Composable
+internal fun ConnectorDetailScreen(here: Here, id: String) {
+    val connector = here.all.connectors.value.orEmpty().firstOrNull { it.id == id }
+    val canChange = here.levels.hasRemoteSettings
+    val api = here.api.connectors
+    val work = rememberWork()
+    var direct by remember { mutableStateOf<String?>(null) }
+    var composio by remember { mutableStateOf(false) }
+    var disconnect by remember { mutableStateOf(false) }
+    var remove by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    val catalog = if (connector?.signIn != null) rememberLive(here.computer, here.key("apps/catalog"), ConnectorChanges::signIn) { api.apps() } else null
+    val account = connector?.signIn
+    val toolkit = connector?.composio
+    val app = account?.let { found ->
+        catalog?.value?.apps?.firstOrNull { it.id == found.appId } ?: SignInApp(found.appId, connector.name, "")
+    }
+    var tested by remember(id) { mutableStateOf<ConnectorToolList?>(null) }
+    val tools = if (toolkit != null) rememberLive(
+        here.computer, here.key("composio/tools/$id/${toolkit.version}"), ConnectorChanges::list, ask = canChange,
+    ) { api.composioTools(id) } else null
+    val discovered = tools?.value?.let { ConnectorToolList(tools = it.tools, skippedTotal = it.skippedTotal) } ?: tested
+    Screen(here.onBack, "Connectors") {
+        live(here.all.connectors, "Loading connector…") {
+            if (connector == null) item { Note("This connector is unavailable.") }
+            else {
+                item {
+                    Say(connector.name, connector.stateWords())
+                    Actions {
+                        if (app != null) {
+                            OutlineButton("Sign in again") { direct = "again" }
+                            OutlineButton("Add another account") { direct = "add" }
+                        }
+                        if (canChange) {
+                            if (toolkit != null) {
+                                OutlineButton(if (toolkit.accountStatus == "active") "Reconnect" else "Connect account") { composio = true }
+                                if (toolkit.accountStatus in listOf("active", "pending", "expired")) PlainButton("Disconnect") { disconnect = true }
+                            }
+                            OutlineButton(if (connector.enabled) "Turn off" else "Turn on", enabled = !work.busy) {
+                                work.run { api.update(id) { put("enabled", !connector.enabled) }; here.all.connectors.refresh() }
+                            }
+                            PlainButton("Edit") { edit = true }
+                            PlainButton("Remove") { remove = true }
+                        }
+                    }
+                    if (!canChange) Note(ON_THE_COMPUTER)
+                    Trouble(work.error)
+                    here.all.connectors.value.orEmpty().filter {
+                        it.id != id && (account != null && it.signIn?.appId == account.appId || toolkit != null && it.composio?.toolkit == toolkit.toolkit)
+                    }.forEach { other -> TextLink(other.name) { here.go(ConnectorRoute(other.id)) } }
+                }
+                item { ConnectorAccess(here, connector, discovered?.tools.orEmpty()) }
+                item {
+                    Label("What your bots may do")
+                    Note(if (connector.approval.type == "always") "Every call needs your approval."
+                        else if (connector.approval.type == "never") "Calls do not ask for approval."
+                        else "Some calls need your approval.")
+                    if (toolkit == null && canChange) OutlineButton(if (work.busy) "Checking…" else "Test connection", enabled = !work.busy) {
+                        work.run { tested = api.test(id) }
+                    }
+                    if (tested?.ok == false) Alert("Could not connect to ${connector.name}.")
+                    if (tools?.error != null) Failed("Could not load tools.", onRetry = tools::refresh)
+                    val latest = tools?.value?.latestVersion
+                    if (canChange && latest != null && latest != tools.value?.pinnedVersion) OutlineButton("Update version", enabled = !work.busy) {
+                        work.run { api.composioVersion(id); here.all.connectors.refresh(); tools.refresh() }
+                    }
+                    discovered?.let { ConnectorTools(here, connector, it, tested != null) }
+                }
+                if (toolkit != null) item { ConnectorTriggers(here, connector) }
+                item { ConnectorCalls(here, id) }
+                item {
+                    PlainButton(if (advanced) "Close Advanced" else "Advanced") { advanced = !advanced }
+                    if (advanced) Facts(listOf(Fact("Address", connector.url, long = true), Fact("Its tools are named", "x_${connector.slug}_…")))
+                }
+            }
+        }
+    }
+    if (direct != null && app != null) DirectSignIn(here, app, id.takeIf { direct == "again" }, catalog?.value?.unavailable, { direct = null }) {
+        direct = null
+        if (it != id) here.go(ConnectorRoute(it))
+    }
+    if (connector != null && canChange) {
+        if (composio && toolkit != null) {
+            val detail = rememberLive(here.computer, here.key("composio/catalog/${toolkit.toolkit}"), ConnectorChanges::list) {
+                api.toolkits(toolkit.toolkit)
+            }
+            val selected = detail.value?.firstOrNull { it.slug == toolkit.toolkit }
+            if (selected == null) Sheet("Connect ${connector.name}", { composio = false }, out = { PlainButton("Close") { composio = false } }, main = {}) {
+                Loaded(detail, "Looking for the app…") { Note("This app is unavailable in the catalog.") }
+            } else ComposioSignIn(here, selected, id, { composio = false }) { composio = false }
+        }
+        if (disconnect) ConfirmSheet("Disconnect ${connector.name}?", "Your bots can no longer use this account.", "Disconnect", { disconnect = false }, calm = true) {
+            api.composioDisconnect(id)
+            disconnect = false
+            here.all.connectors.refresh()
+        }
+        if (remove) ConfirmSheet(
+            "Remove ${connector.name}?",
+            "Your bots can no longer use it, and requests that wait for you stop working. The call history stays.",
+            "Remove ${connector.name}", { remove = false }, calm = true,
+        ) {
+            api.delete(id)
+            here.all.connectors.refresh()
+            remove = false
+            here.back()
+        }
+        if (edit) CustomConnector(here, connector, { edit = false }) {
+            edit = false
+            here.all.connectors.refresh()
+        }
+    }
+}
+
+@Composable
+private fun ConnectorTools(here: Here, connector: Connector, result: ConnectorToolList, verified: Boolean) {
+    val api = here.api.connectors
+    val work = rememberWork()
+    var descriptions by rememberSaveable { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    val canChange = here.levels.hasRemoteSettings
+    val disabled = connector.disabledTools.toSet()
+    val names = result.tools.mapTo(mutableSetOf()) { it.name }
+    val matches = result.tools.filter { it.name.contains(filter.trim(), true) || it.description.contains(filter.trim(), true) }
+    val update: (Set<String>) -> Unit = { next ->
+        work.run {
+            api.update(connector.id) { put("disabled_tools", JsonArray(next.sorted().map(::JsonPrimitive))) }
+            here.all.connectors.refresh()
+        }
+    }
+    Label("Tools")
+    if (verified && result.ok) Note("Connected. ${result.tools.size} tools found.")
+    if (result.skippedTotal > 0) Note("${result.skippedTotal} tools were skipped.")
+    if (result.tools.isEmpty()) return
+    Input(filter, { filter = it }, "Search tools", placeholder = "Search tools")
+    Check("Show descriptions", descriptions, { descriptions = it })
+    if (canChange) Actions {
+        OutlineButton("Enable all", enabled = !work.busy && names.any { it in disabled }) { update(disabled - names) }
+        OutlineButton("Disable all", enabled = !work.busy && names.any { it !in disabled }) { update(disabled + names) }
+        if (connector.approval.type != "always") PlainButton("Require approval for every tool", enabled = !work.busy) {
+            work.run {
+                api.update(connector.id) { putJsonObject("approval") { put("type", "always") } }
+                here.all.connectors.refresh()
+            }
+        }
+    }
+    Trouble(work.error)
+    for (readOnly in listOf(true, false)) {
+        val group = matches.filter { it.readOnly == readOnly }.sortedBy { it.name }
+        if (group.isNotEmpty()) Label(if (readOnly) "Read" else "Write")
+        group.forEach { tool ->
+            Card {
+                Text(tool.name)
+                if (descriptions) Note(tool.description.take(500))
+                Switch("Use ${tool.name}", tool.name !in disabled, {
+                    update(if (it) disabled - tool.name else disabled + tool.name)
+                }, enabled = canChange && !work.busy)
+                Check("Needs my approval", connector.approval.asks(tool.name), { ask ->
+                    work.run { api.approval(connector.id, tool.name, ask); here.all.connectors.refresh() }
+                }, enabled = canChange && !work.busy && tool.name !in disabled)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorAccess(here: Here, connector: Connector, tools: List<ConnectorToolInfo>) {
+    val api = here.api.connectors
+    val granular = rememberConnectorAccess(here)
+    val grants = rememberLive(here.computer, here.key("connectors/grants/${connector.id}"), ConnectorChanges::grants,
+        ask = granular.value == true) { api.grants(connector.id) }
+    var agent by remember { mutableStateOf<Agent?>(null) }
+    Label("Who may use it")
+    Loaded(granular, "Loading access…") { enabled ->
+        if (!enabled) {
+            Note("All your bots.")
+            PlainButton("Choose for each bot") { here.go(SettingsRoute("company")) }
+        } else Loaded(grants, "Loading grants…") { list ->
+            if (here.all.agentList.isEmpty()) Note("No bots yet.")
+            here.all.agentList.forEach { bot ->
+                val grant = list.firstOrNull { it.agentId == bot.id }
+                ListRow(bot.name, when (grant?.scope?.type) {
+                    "connector" -> "All enabled tools"
+                    "tools" -> "${grant.scope.tools.size} selected tools"
+                    else -> "No access"
+                }, if (here.levels.hasRemoteSettings) ({ agent = bot }) else null)
+            }
+        }
+    }
+    agent?.let { bot ->
+        val previous = grants.value.orEmpty().firstOrNull { it.agentId == bot.id }?.scope
+        var scope by remember(bot.id) { mutableStateOf(previous?.type ?: "none") }
+        var selected by remember(bot.id) { mutableStateOf(previous?.tools.orEmpty().toSet()) }
+        val work = rememberWork()
+        Sheet("Access for ${bot.name}", { agent = null }, busy = work.busy, error = work.error,
+            out = { PlainButton("Cancel", enabled = !work.busy) { agent = null } },
+            main = {
+                MainButton("Save access", enabled = !work.busy && (scope != "tools" || selected.isNotEmpty())) {
+                    work.run { api.grant(connector.id, bot.id, scope, selected); grants.refresh(); agent = null }
+                }
+            },
+        ) {
+            Select("Access", listOf(Option("none", "No access"), Option("connector", "All enabled tools"), Option("tools", "Selected tools")), scope, { scope = it }, enabled = !work.busy)
+            if (scope == "tools") {
+                val choices = (tools.map { it.name } + selected).distinct().filterNot { it in connector.disabledTools && it !in selected }
+                if (choices.isEmpty()) Note("Test the connection to see its tools.")
+                choices.forEach { tool ->
+                    Check(tool, tool in selected, { checked -> selected = if (checked) selected + tool else selected - tool }, enabled = !work.busy)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorCalls(here: Here, id: String) {
+    val api = here.api.connectors
+    val log = rememberLive(here.computer, here.key("connectors/calls/$id"), ConnectorChanges::calls) { api.calls(id) }
+    Label("What your bots did with it")
+    Loaded(log, "Loading calls…") { first ->
+        var calls by remember(first) { mutableStateOf(first.calls) }
+        var older by remember(first) { mutableStateOf(first.older) }
+        var viewing by remember { mutableStateOf<ConnectorCall?>(null) }
+        val work = rememberWork()
+        if (calls.isEmpty()) Note("No calls yet.")
+        calls.forEach { call ->
+            ListRow(call.exposedName, "${here.all.nameOf(call.agentId)} · ${call.status} · ${agoWords(call.startedAt, here.all.now)}", { viewing = call })
+        }
+        older?.let { next ->
+            PlainButton("Load older calls", enabled = !work.busy) {
+                work.run {
+                    val page = api.calls(id, next)
+                    calls = (calls + page.calls).distinctBy { it.id }
+                    older = page.older
+                }
+            }
+        }
+        Trouble(work.error)
+        viewing?.let { call ->
+            Sheet(call.exposedName, { viewing = null }, out = { PlainButton("Close") { viewing = null } }, main = {}) {
+                Text(call.status)
+                call.detail?.let { Note(it) }
+                if (call.argumentsSummary.isNotBlank()) { Label("Arguments"); Exact(call.argumentsSummary) }
+                call.resultSummary?.let { Label("Result"); Exact(it) }
+            }
+        }
+    }
+}
