@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { queryKeys } from "../api/events";
-import { useCreateAgent, useCreateCompany, useHarnesses } from "../api/hooks";
+import { useCheckHarness, useCreateAgent, useCreateCompany, useHarnesses } from "../api/hooks";
 import { useApi } from "../api/provider";
 import type { CompanyId } from "../api/types";
 import { chatPath } from "../lib/botChats/address";
@@ -11,6 +11,7 @@ import { formatErrorMessage } from "../lib/errors";
 import { changeFirstStart, computerKey, endFirstStart, setStarting, useFirstStart } from "../lib/firstStart";
 import { ADAPTER_LABELS } from "../lib/format";
 import { AGENT_TOOLS_PATH, firstTool } from "../lib/harness";
+import { ToolSignIn } from "./agent/ToolSignIn";
 import { SheetStub } from "./Sheet";
 import { TicketPage } from "./TicketPage";
 import { Button, Field, Input, Textarea } from "./ui";
@@ -43,6 +44,15 @@ export function FirstStartForm() {
 
   const tool = firstTool(harnesses.data);
   const signedOut = tool?.check?.sign_in === "not_signed_in";
+  // The computer forgets what it found when it starts again, so a tool is looked at once.
+  const { mutate: check } = useCheckHarness();
+  const unchecked = tool && !tool.check ? tool.harness : null;
+  const looked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!unchecked || looked.current.has(unchecked)) return;
+    looked.current.add(unchecked);
+    check({ harness: unchecked });
+  }, [unchecked, check]);
   const none = harnesses.data !== undefined && !tool;
   const made = start.company_id !== undefined;
 
@@ -102,6 +112,8 @@ export function FirstStartForm() {
           <Link to={AGENT_TOOLS_PATH} className="btn btn-main">Open Agent tools</Link>
         </div>
       ) : null}
+      {/* Outside the form: it has a field and a button of its own. */}
+      {tool && signedOut ? <ToolSignIn info={tool} /> : null}
       <form id={id} onSubmit={submit} noValidate>
         <Field label="Bot’s name" htmlFor={`${id}-name`}>
           <Input
@@ -135,10 +147,7 @@ export function FirstStartForm() {
           />
         </Field>
         {tool && signedOut ? (
-          <p className="tk-note" role="status">
-            {ADAPTER_LABELS[tool.harness]} is not signed in on this computer, so the bot could not answer yet.{" "}
-            <Link to={AGENT_TOOLS_PATH} className="tk-link">See what to do</Link>
-          </p>
+          <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}, once you are signed in to it.</p>
         ) : tool ? (
           <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}. Nothing runs until you write.</p>
         ) : harnesses.isError ? (
@@ -157,7 +166,7 @@ export function FirstStartForm() {
             ) : undefined
           }
         >
-          <Button type="submit" form={id} variant={none ? "secondary" : "primary"} disabled={working || !tool}>
+          <Button type="submit" form={id} variant={none ? "secondary" : "primary"} disabled={working || !tool || signedOut}>
             {working ? "Starting…" : "Start chatting"}
           </Button>
         </SheetStub>

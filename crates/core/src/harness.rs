@@ -87,6 +87,39 @@ pub struct HarnessInstallRun {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HarnessSignInState {
+    /// The tool was asked, and has given no address yet.
+    Starting,
+    /// It waits for the owner, who has the address.
+    Waiting,
+    /// It has the code, or it ended and is being checked.
+    Finishing,
+    Failed,
+}
+
+/// A sign-in to a harness, from the owner pressing Sign in until it ends. One that worked is gone:
+/// `check` says that the tool is signed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSignIn {
+    pub state: HarnessSignInState,
+    /// The vendor's page to sign in on, always `https`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// A code the owner types on that page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The page may show a code instead, which goes to `harness.sign_in_code`.
+    pub takes_code: bool,
+    /// Why it did not work and what to do, in words, when `state` is `failed`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub started_at: i64,
+}
+
 /// How a harness is installed, as shown before anything runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -129,6 +162,13 @@ pub struct HarnessInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional = nullable, type = "boolean")]
     pub missing: bool,
+    /// Whether zerohead can sign the owner in to it (`harness.sign_in_start`, API level 81).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional = nullable, type = "boolean")]
+    pub can_sign_in: bool,
+    /// The sign-in that is going, or how the last one failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_in: Option<HarnessSignIn>,
     pub install: HarnessInstall,
 }
 

@@ -161,6 +161,8 @@ export type ChatEntry = Base &
         error?: string;
         /** `false`: a stopped or failed one that cannot be tried again from here. */
         retry?: boolean;
+        /** The tool that is not signed in, which is why it failed. */
+        signed_out?: string;
         /** It ran out of time and can go on as a task. */
         as_work?: boolean;
       }

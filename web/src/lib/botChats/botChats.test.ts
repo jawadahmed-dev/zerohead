@@ -178,6 +178,7 @@ describe("entries", () => {
     ["a stopped reply", botEntry(1, "failure", { text: "Half", run: botRun("r", { status: "cancelled" }) }), { kind: "reply", state: "stopped", body: "Half", retry: false }],
     ["a failed reply", botEntry(1, "failure", { run: botRun("r", { status: "failed", error: "lost the connection" }) }), { kind: "reply", state: "failed", error: "Lost the connection.", retry: false }],
     ["a failed reply whose answer is its reason", botEntry(1, "failure", { text: "Lost it", run: botRun("r", { status: "failed", error: "Lost it" }) }), { kind: "reply", state: "failed", body: "", error: "Lost it." }],
+    ["one whose tool is not signed in", botEntry(1, "failure", { run: botRun("r", { status: "failed", adapter: "claude_code", error: "Not logged in · Please run /login" }) }), { state: "failed", error: "Claude Code is not signed in on your computer.", signed_out: "Claude Code" }],
     ["one that another model answered", botEntry(1, "failure", { run: botRun("r", { status: "failed", retried: true }) }), { kind: "note", body: expect.stringContaining("so another one was tried") }],
     ["a failure without a reply", botEntry(1, "failure"), { kind: "failure", body: "Ada could not answer." }],
     ["words of the main chat", botEntry(1, "message", { text: "Look here" }), { kind: "from_main", body: "Look here" }],

@@ -20,6 +20,16 @@ class AgentToolsSettingsApi internal constructor(private val computer: Computer)
     suspend fun install(id: String, command: String): SettingsHarnessResult =
         computer.change("harness.install") { put("harness", id); put("confirm", command) }.whole()
 
+    suspend fun startSignIn(id: String): SettingsHarnessResult =
+        computer.change("harness.sign_in_start") { put("harness", id) }.whole()
+
+    /** The code the tool's page showed the owner. */
+    suspend fun giveCode(id: String, code: String): SettingsHarnessResult =
+        computer.change("harness.sign_in_code") { put("harness", id); put("code", code) }.whole()
+
+    suspend fun cancelSignIn(id: String): SettingsHarnessResult =
+        computer.change("harness.sign_in_cancel") { put("harness", id) }.whole()
+
     suspend fun disconnect(id: String): SettingsHarnessResult =
         computer.change("harness.disconnect") { put("harness", id) }.whole()
 

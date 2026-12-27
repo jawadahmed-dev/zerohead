@@ -65,7 +65,7 @@ test("picks skills at the caret on every message box", async ({ page }) => {
     const surfaces = [
       { name: "Chats", path: `/chats/${agent.id}/${thread.id}`, label: /^(Message Sol|Write in this thread)/,
         write: "bot_chats.send", body: "body" },
-      { name: "New task", path: "/", label: "New task", write: "tasks.create", body: "title" },
+      { name: "New task", path: "/tasks", label: "New task", write: "tasks.create", body: "title" },
       { name: "Task reply", path: `/tasks/${task.id}`, label: "Write a comment on this task",
         write: "tasks.comment", body: "body" },
     ];
@@ -116,7 +116,7 @@ test("picks skills at the caret on every message box", async ({ page }) => {
             { method: surface.write, text: edited },
           ]);
 
-          // Home and Chats send the text itself, and the computer resolves the skill as it writes it.
+          // Tasks and Chats send the text itself, and the computer resolves the skill as it writes it.
           const stored = async (title: string) => {
             const { tasks } = await rpc<{ tasks: { title: string; invocation?: unknown }[] }>(
               page, "tasks.list", { company_id });

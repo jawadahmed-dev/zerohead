@@ -269,6 +269,7 @@ import type {
   HarnessInstallParams,
   HarnessModels,
   HarnessParams,
+  HarnessSignInCodeParams,
   HarnessWaiting,
   TaskCostRow,
   MemoryApproveParams,
@@ -1851,7 +1852,11 @@ export function useHarnesses() {
     queryFn: async () => (await client.rpc("harness.list")).harnesses,
     enabled: connected && supported,
     refetchInterval: (query) =>
-      query.state.data?.some((h) => h.install.run?.state === "running") ? 1_000 : false,
+      query.state.data?.some(
+        (h) => h.install.run?.state === "running" || (h.signing_in && h.signing_in.state !== "failed"),
+      )
+        ? 1_000
+        : false,
   });
 }
 
@@ -1895,6 +1900,23 @@ export function useConnectHarness() {
 export function useDisconnectHarness() {
   const { client } = useApi();
   return useHarnessMutation<HarnessParams>((params) => client.rpc("harness.disconnect", params));
+}
+
+/** The computer asks the tool for its sign-in page, which `useHarnesses` has a moment later (level 81). */
+export function useStartHarnessSignIn() {
+  const { client } = useApi();
+  return useHarnessMutation<HarnessParams>((params) => client.rpc("harness.sign_in_start", params));
+}
+
+/** The code the tool's page showed him. */
+export function useGiveHarnessCode() {
+  const { client } = useApi();
+  return useHarnessMutation<HarnessSignInCodeParams>((params) => client.rpc("harness.sign_in_code", params));
+}
+
+export function useCancelHarnessSignIn() {
+  const { client } = useApi();
+  return useHarnessMutation<HarnessParams>((params) => client.rpc("harness.sign_in_cancel", params));
 }
 
 /** `confirm` is the exact command the owner was shown; the computer refuses an install without it. */

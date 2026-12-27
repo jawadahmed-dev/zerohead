@@ -140,6 +140,16 @@ export function signInWords(signIn: SignIn): string {
   }
 }
 
+/** The tools whose own words for a missing sign-in are known. The others run on keys. */
+const SIGNS_IN: readonly AdapterKind[] = ["claude_code", "codex", "cursor", "antigravity"];
+const SIGNED_OUT =
+  /not (logged|signed) in|not authenticated|authentication required|login required|run \/login|agy login|(token|session) (has )?expired/i;
+
+/** Whether a run failed because its tool is not signed in, by the words of the tool (as `fallback.rs` reads them). */
+export function saysSignedOut(adapter: AdapterKind | null | undefined, error: string | null | undefined): boolean {
+  return Boolean(adapter && error && SIGNS_IN.includes(adapter) && SIGNED_OUT.test(error));
+}
+
 /** What to do about a tool that is not signed in: zerohead has no way to sign in for him. */
 export function signInAdvice(info: HarnessInfo): string | null {
   if (info.check?.sign_in !== "not_signed_in") return null;

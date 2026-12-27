@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router";
 import {
   Bell,
   Building2,
+  ChevronRight,
   Cpu,
   Laptop,
   SlidersHorizontal,
@@ -53,6 +54,7 @@ import { UpdatesCard } from "../components/UpdatesCard";
 import { WorkspaceSettingsCard } from "../components/WorkspaceSettingsCard";
 import { useHosted } from "../hosted/context";
 import {
+  OPERATOR_SETTINGS_PATH,
   parseSettingsSection,
   sectionForSettingsHash,
   SETTINGS_PATHS,
@@ -85,6 +87,25 @@ const SECTION_ICONS: Record<SettingsSection, ComponentType<{ className?: string;
   notifications: Bell,
   devices: Laptop,
 };
+
+/** What most owners never need. A link to something in it opens it. */
+function Advanced({ open, children }: { open: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(open);
+  const [linked, setLinked] = useState(open);
+  if (linked !== open) {
+    setLinked(open);
+    if (open) setShown(true);
+  }
+  return (
+    <details className="settings-advanced" open={shown} onToggle={(event) => setShown(event.currentTarget.open)}>
+      <summary>
+        <ChevronRight aria-hidden="true" />
+        Advanced
+      </summary>
+      <div className="settings-cards">{children}</div>
+    </details>
+  );
+}
 
 export interface SettingsPageProps {
   /** Overrides the URL `:section` param when mounting a specific section directly. */
@@ -183,7 +204,6 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
   const meta = settingsSectionMeta(activeSection);
   const toolsSubtitle = [
     ...(hasHarnesses(server) ? ["Agent tools"] : []),
-    ...(hasOperator(server) ? ["operator"] : []),
     ...(hasOpenRouter(server) ? ["OpenRouter"] : []),
     ...(hasManagedBrowser(server) ? ["browser"] : []),
     ...(hasTrackers(server) ? ["project trackers"] : []),
@@ -325,12 +345,16 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
               hasToolsCards ? (
                 <div className="settings-cards">
                   <AgentToolsSummaryCard />
-                  <OperatorCard />
                   <OpenRouterCard />
                   <BrowserCard />
                   <TrackersCard />
                   <ComposioCard />
                   <VoiceCard />
+                  {hasOperator(server) ? (
+                    <Advanced open={location.pathname + location.hash === OPERATOR_SETTINGS_PATH}>
+                      <OperatorCard />
+                    </Advanced>
+                  ) : null}
                 </div>
               ) : (
                 <div className="settings-empty" data-testid="settings-tools-unsupported">

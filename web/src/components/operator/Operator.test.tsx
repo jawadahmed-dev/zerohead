@@ -256,6 +256,14 @@ async function reconnectingSocket(sockets: FakeWebSocket[]): Promise<FakeWebSock
   return sockets[1]!;
 }
 
+/** Search in the bar above, then Ask / Plan, with what was typed there. */
+async function openOperator(user: ReturnType<typeof userEvent.setup>, words = "") {
+  await user.click(await screen.findByRole("button", { name: "Search workspace" }));
+  const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+  if (words) await user.type(within(dialog).getByRole("searchbox"), words);
+  await user.click(await within(dialog).findByTestId("command-bar-ask-plan"));
+}
+
 describe("Command bar local flows and API level gating", () => {
   it("hides Operator UI and makes zero operator RPCs below API level 65", async () => {
     const { calls } = await renderInShell({
@@ -268,7 +276,6 @@ describe("Command bar local flows and API level gating", () => {
       },
     });
 
-    expect(screen.queryByTestId("home-ask-plan-toggle")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Search workspace" }));
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
     expect(within(dialog).queryByTestId("command-bar-ask-plan")).toBeNull();
@@ -885,7 +892,7 @@ describe("Command bar local flows and API level gating", () => {
     expect(window.localStorage.getItem("zerohead.active_company_id")).toBe("comp-2");
   });
 
-  it("clears Home Ask / Plan open request on consume so switching companies after dismiss, reset, or promote never replays draft", async () => {
+  it("never carries a draft or an open drawer to another company after dismiss, reset or promote", async () => {
     const user = userEvent.setup();
     const secondCompany: Company = { id: "comp-2", name: "Beta Labs", created_at: 2, updated_at: 2 };
     const promotedChat: StandaloneChatSummary = {
@@ -918,11 +925,10 @@ describe("Command bar local flows and API level gating", () => {
       },
     });
 
-    // 1. Open Home Ask / Plan with a draft in Acme -> Dismiss -> switch to Beta Labs -> no reopened drawer or leaked draft.
-    const homeInput = await screen.findByLabelText("New task");
-    await user.type(homeInput, "Acme secret draft");
-    await user.click(screen.getByTestId("home-ask-plan-toggle"));
+    // 1. Open Ask / Plan with a draft in Acme -> Dismiss -> switch to Beta Labs -> no reopened drawer or leaked draft.
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
+    await user.type(within(panel).getByRole("textbox"), "Acme secret draft");
     expect(within(panel).getByRole("textbox")).toHaveValue("Acme secret draft");
     await user.click(within(panel).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByTestId("operator-panel")).toBeNull();
@@ -935,11 +941,11 @@ describe("Command bar local flows and API level gating", () => {
     expect(screen.queryByTestId("operator-panel")).toBeNull();
     expect(calls.filter((c) => c.method === "operator.ask")).toHaveLength(0);
 
-    // 2. Switch back to Acme, open from Home dock, ask, Reset, Dismiss, switch to Beta Labs -> no replay.
+    // 2. Switch back to Acme, open it again, ask, Reset, Dismiss, switch to Beta Labs -> no replay.
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const searchDlg2 = await screen.findByRole("dialog", { name: "Search workspace" });
     await user.type(within(searchDlg2).getByRole("searchbox"), "Acme{Enter}");
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel2 = await screen.findByTestId("operator-panel");
     await user.type(within(panel2).getByRole("textbox"), "Check Acme{Enter}");
     await emitInstall("operator.completed", {
@@ -1328,15 +1334,15 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    // Open Operator from Home dock's Ask / Plan toggle carrying draft text!
-    const homeInput = await screen.findByLabelText("New task");
-    await user.type(homeInput, "Draft a $15 budget and QA team");
-    await user.click(screen.getByTestId("home-ask-plan-toggle"));
+    // What was typed in Search is asked at once.
+    await openOperator(user, "Draft a $15 budget and QA team");
 
     const panel = await screen.findByTestId("operator-panel");
-    const opInput = within(panel).getByLabelText("Ask or plan with operator");
-    expect(opInput).toHaveValue("Draft a $15 budget and QA team");
-    await user.click(within(panel).getByRole("button", { name: "Ask" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === "operator.ask")?.params).toMatchObject({
+        prompt: "Draft a $15 budget and QA team",
+      }),
+    );
 
     await emitInstall("operator.completed", {
       session_id: "sess-plan",
@@ -1419,7 +1425,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
 
     // Run all 6 ephemeral turns reusing the same session_id.
@@ -1478,7 +1484,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
         },
       },
     });
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "What is late?{Enter}");
     await emitInstall("operator.completed", {
@@ -1496,9 +1502,9 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
     });
   });
 
-  it("handles operator.ask failure, Reset, and preserves Home task creation", async () => {
+  it("says why a question failed, and Reset clears it", async () => {
     const user = userEvent.setup();
-    const { calls } = await renderInShell({
+    await renderInShell({
       entry: "/",
       routes: ROUTES,
       serverApiLevel: OPERATOR_API_LEVEL,
@@ -1509,38 +1515,11 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
         "operator.ask": () => {
           throw new RpcFailure("conflict", "Hourly operator limit reached.");
         },
-        "tasks.create": (params) => ({
-          task: {
-            id: "task-99",
-            company_id: COMPANY.id,
-            number: 99,
-            title: String(params.title),
-            description: "",
-            status: "todo",
-            priority: "medium",
-            kind: "work",
-            assignee_agent_id: ADA.id,
-            assignee_team_id: null,
-            asked_agent_id: null,
-            project_id: null,
-            parent_task_id: null,
-            routine_id: null,
-            routine_slot_at: null,
-            created_at: 1,
-            updated_at: 1,
-          },
-        }),
       },
     });
 
-    // Home quick-task dock still creates tasks directly as before.
-    const taskInput = await screen.findByLabelText("New task");
-    await user.type(taskInput, "Ship phase 2{Enter}");
-    expect(await screen.findByText(/Task #99 given to Ada/)).toBeInTheDocument();
-    expect(calls.filter((c) => c.method === "tasks.create")).toHaveLength(1);
-
     // Operator failure renders alert cleanly and Reset clears it.
-    await user.click(screen.getByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Check spend{Enter}");
     expect(await within(panel).findByRole("alert")).toHaveTextContent(
@@ -1573,7 +1552,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Draft a plan{Enter}");
     await emitInstall("operator.completed", {
@@ -1645,7 +1624,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       orig?.(frame, socket);
     };
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Slow turn{Enter}");
     expect(pendingAsks).toHaveLength(1);
@@ -1703,7 +1682,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Draft budget{Enter}");
     await emitInstall("operator.completed", {
@@ -1786,7 +1765,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       orig?.(frame, socket);
     };
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Draft plan{Enter}");
     await emitInstall("operator.completed", {
@@ -1856,7 +1835,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Initial plan{Enter}");
     await emitInstall("operator.completed", {
@@ -1903,7 +1882,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Long inspection{Enter}");
 
@@ -1969,7 +1948,7 @@ describe("Operator streaming, cancel, multi-turn, promote, and proposal apply/dr
       },
     });
 
-    await user.click(await screen.findByTestId("home-ask-plan-toggle"));
+    await openOperator(user);
     const panel = await screen.findByTestId("operator-panel");
     await user.type(within(panel).getByRole("textbox"), "Draft budget{Enter}");
     await emitInstall("operator.completed", {

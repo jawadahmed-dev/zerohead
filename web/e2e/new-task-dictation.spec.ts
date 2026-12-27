@@ -118,20 +118,17 @@ for (const size of TOUCH_PHONES) {
     const look = lookFor(true);
     await setAppearance(page, look);
     const shot = `${size.width}x${size.height}-${look.design}-${look.theme}`;
-    for (const path of ["/", "/tasks"]) {
-      await page.goto(server.baseUrl + path);
-      await expect(page.locator("html")).toHaveAttribute("data-theme", look.theme);
-      const dock = page.locator(".write[data-new-task]");
-      const field = page.getByLabel("New task", { exact: true });
-      if (path === "/") {
-        await expect(field).toHaveRole("combobox");
-        await dictate(page, dock, field, "Dictate", voice, `new-task-dock-${shot}`);
-        // A personal todo takes no slash command, so the dock draws its plain box.
-        await page.getByLabel("Assign task to").selectOption({ label: "Me (Personal todo)" });
-      }
-      await expect(field).toHaveRole("textbox");
-      await dictatePlain(page, dock, field, voice, path === "/" ? undefined : `new-task-dock-plain-${shot}`);
-    }
+    // The appearance is read when the page opens.
+    await page.goto(`${server.baseUrl}/tasks`);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", look.theme);
+    const dock = page.locator(".write[data-new-task]");
+    const field = page.getByLabel("New task", { exact: true });
+    await expect(field).toHaveRole("combobox");
+    await dictate(page, dock, field, "Dictate", voice, `new-task-dock-${shot}`);
+    // A personal todo takes no slash command, so the dock draws its plain box.
+    await page.getByLabel("Assign task to").selectOption({ label: "Me (Personal todo)" });
+    await expect(field).toHaveRole("textbox");
+    await dictatePlain(page, dock, field, voice, `new-task-dock-plain-${shot}`);
     await page.getByRole("button", { name: "Add details" }).tap();
     const sheet = page.getByRole("dialog", { name: "New task" });
     const title = sheet.getByLabel("Title", { exact: true });

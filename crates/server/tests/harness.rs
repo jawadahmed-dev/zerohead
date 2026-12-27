@@ -416,6 +416,171 @@ mod unix {
         server.stop().await;
     }
 
+    /// Claude Code as it signs in with no terminal: an address, then a code from its input. It is
+    /// signed in once `done` is there.
+    fn signs_in(dir: &std::path::Path) -> String {
+        let done = dir.join("done").to_string_lossy().into_owned();
+        script(
+            dir,
+            "claude",
+            &format!(
+                "case \"$1 $2\" in\n\
+                 '--version '*) echo '2.0 (Claude Code)';;\n\
+                 'auth status') [ -f '{done}' ] && echo '{{\"loggedIn\": true}}' || echo '{{\"loggedIn\": false}}';;\n\
+                 'auth login') echo x >> '{done}.starts'; echo 'visit https://claude.ai/oauth/authorize?z-1'; read code;\n\
+                 [ \"$code\" = good-code ] && touch '{done}' && exit 0; echo \"no: $code\"; exit 1;;\nesac"
+            ),
+        )
+    }
+
+    async fn signing_in(client: &mut common::Client, harness: &str, state: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            let list = client.ok("harness.list", json!({})).await;
+            let found = row(&list, harness);
+            let now = found["signing_in"]["state"].as_str().unwrap_or("none");
+            if now == state {
+                return found.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "it is {now} and not {state}"
+            );
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owner_signs_in_from_the_app_and_the_code_is_told_to_nobody() {
+        let server = TestServer::start_unconnected().await;
+        let mut client = server.client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let claude = json!({"harness": "claude_code"});
+        client
+            .ok(
+                "harness.connect",
+                json!({"harness": "claude_code", "path": signs_in(dir.path())}),
+            )
+            .await;
+        let list = client.ok("harness.list", json!({})).await;
+        assert_eq!(row(&list, "claude_code")["can_sign_in"], true);
+        assert!(row(&list, "pi")["can_sign_in"].is_null());
+        assert_eq!(
+            client
+                .fails("harness.sign_in_start", json!({"harness": "pi"}))
+                .await,
+            "invalid"
+        );
+        // No code before anything waits for one.
+        let code = |text: &str| json!({"harness": "claude_code", "code": text});
+        assert_eq!(
+            client
+                .fails("harness.sign_in_code", code("good-code"))
+                .await,
+            "conflict"
+        );
+
+        client.ok("harness.sign_in_start", claude.clone()).await;
+        let waits = signing_in(&mut client, "claude_code", "waiting").await["signing_in"].clone();
+        assert_eq!(waits["url"], "https://claude.ai/oauth/authorize?z-1");
+        assert_eq!(waits["takes_code"], true);
+        // A second press goes on with the same one.
+        client.ok("harness.sign_in_start", claude.clone()).await;
+        let starts = std::fs::read_to_string(dir.path().join("done.starts")).unwrap();
+        assert_eq!(starts.lines().count(), 1);
+
+        assert_eq!(
+            client
+                .fails("harness.sign_in_code", code("two\nlines"))
+                .await,
+            "invalid"
+        );
+        client.ok("harness.sign_in_code", code("wrong-one")).await;
+        let failed = signing_in(&mut client, "claude_code", "failed").await;
+        assert!(
+            failed["signing_in"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("The code did not work")
+        );
+        assert!(failed["signing_in"]["url"].is_null());
+        assert!(!failed.to_string().contains("wrong-one"));
+
+        client.ok("harness.sign_in_start", claude.clone()).await;
+        signing_in(&mut client, "claude_code", "waiting").await;
+        client
+            .ok("harness.sign_in_code", code("  good-code "))
+            .await;
+        let done = signing_in(&mut client, "claude_code", "none").await;
+        assert_eq!(done["check"]["sign_in"], "signed_in");
+
+        // Signed in already: the tool is not asked again, which could sign it out.
+        client.ok("harness.sign_in_start", claude).await;
+        signing_in(&mut client, "claude_code", "none").await;
+        let starts = std::fs::read_to_string(dir.path().join("done.starts")).unwrap();
+        assert_eq!(starts.lines().count(), 2);
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn codex_gives_a_code_to_type_and_cancel_ends_it() {
+        let server = TestServer::start_unconnected().await;
+        let mut client = server.client().await;
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let codex = script(
+            dir.path(),
+            "codex",
+            &format!(
+                "case \"$1 $2\" in '--version '*) echo 'codex-cli 1';; 'login status') echo 'Not logged in'; exit 1;;\n\
+                 'login --device-auth') echo $$ > '{}'; echo '  https://auth.openai.com/codex/device'; echo '  ABCD-EFGH5'; exec sleep 600;; esac",
+                pid.display()
+            ),
+        );
+        client
+            .ok(
+                "harness.connect",
+                json!({"harness": "codex", "path": codex}),
+            )
+            .await;
+        client
+            .ok("harness.sign_in_start", json!({"harness": "codex"}))
+            .await;
+        let waits = signing_in(&mut client, "codex", "waiting").await["signing_in"].clone();
+        assert_eq!(waits["code"], "ABCD-EFGH5");
+        assert_eq!(waits["takes_code"], false);
+        assert_eq!(
+            client
+                .fails(
+                    "harness.sign_in_code",
+                    json!({"harness": "codex", "code": "x"})
+                )
+                .await,
+            "conflict"
+        );
+        let ended = client
+            .ok("harness.sign_in_cancel", json!({"harness": "codex"}))
+            .await;
+        assert!(ended["harness"]["signing_in"].is_null());
+        let pid: i32 = std::fs::read_to_string(pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+        {
+            assert!(tokio::time::Instant::now() < deadline, "the tool goes on");
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        server.stop().await;
+    }
+
     fn plan(command: &str) -> InstallPlan {
         InstallPlan {
             shown: command.to_owned(),

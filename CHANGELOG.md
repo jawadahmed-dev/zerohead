@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Sign in to an agent tool without a terminal.** Claude Code, Codex, Cursor and Antigravity have a **Sign in** button in **Settings → Agent tools** and when you make your first bot. It opens the tool’s own page, on any device, also in the phone apps. A reply that failed because a tool is signed out links to it. OpenCode and Pi still need a terminal once.
+
 ### Changed
 
+- **Home** has no box for a new task at the bottom any more. **New task** is at the top. Tasks and an agent’s page keep theirs, and the one on Tasks takes skills with `/`.
+- **Ask / Plan** is in **Search**, and the Operator’s settings are under **Advanced** in **Settings → Tools & integrations**.
+- On a phone, the search and filters of the Inbox open with one button.
+- **Spending** says beside a total that each cost is rounded up to the cent.
 - Paired devices can change the computer’s settings, including run limits, updates, connected apps, voice and the managed browser.
 - **Settings → Updates** only says that a new version is available. What changed is in the dialog that **Update now** opens, and no longer in both places.
 - **Installing an agent tool** says in plain words what happens. The command is one press away under **What will be run**. A connected tool that is not signed in says on its row what to do, and a first bot uses a tool that is signed in when there is one.

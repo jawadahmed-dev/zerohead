@@ -322,6 +322,9 @@ function Reply({ entry, tools }: { entry: EntryOf<"reply">; tools: EntryTools })
                 {entry.state === "stopped" ? "This reply was stopped." : `This reply failed${entry.error ? `: ${entry.error}` : "."}`}
               </span>
               {entry.as_work ? <AsWork tools={tools} seq={entry.seq} /> : null}
+              {entry.signed_out ? (
+                <GoTo go={tools.link({ to: "agent_tools" })} className="btn btn-plain">Sign in to {entry.signed_out}</GoTo>
+              ) : null}
               {entry.retry === false ? null : <Retry tools={tools} seq={entry.seq} />}
             </p>
           ) : null}

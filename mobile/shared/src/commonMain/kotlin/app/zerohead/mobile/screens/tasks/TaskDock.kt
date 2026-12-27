@@ -28,13 +28,11 @@ import app.zerohead.mobile.parts.Dock
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
-import app.zerohead.mobile.parts.QuietButton
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.WriteBox
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.screens.search.OperatorRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.shared.DictateButton
@@ -64,12 +62,12 @@ class Assignee private constructor(val key: String) {
 }
 
 /**
- * The box that gives a task away in one line, under Home, Tasks and an agent's page (`TaskDockComposer`).
- * With [fixed] everything goes to that agent and nobody is chosen. [plans]: also the way to the operator.
+ * The box that gives a task away in one line, under Tasks and an agent's page (`TaskDockComposer`).
+ * With [fixed] everything goes to that agent and nobody is chosen.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false, preferred: String? = null) {
+fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null) {
     val all = here.all
     val files = rememberFiles(here, "new-task-dock/${fixed?.id.orEmpty()}")
     var draft by rememberSaveable { mutableStateOf("") }
@@ -88,8 +86,8 @@ fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false, preferred
 
     Dock {
         val chooses = fixed == null || projects.isNotEmpty()
-        if (chooses || plans) Beside(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
-            if (chooses) FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+        if (chooses) Beside(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
+            FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 if (fixed == null) {
                     Select("Assign task to", options, target, {
                         picked = it
@@ -104,7 +102,6 @@ fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false, preferred
                     )
                 }
             }
-            if (plans) QuietButton("Ask / Plan", icon = Lucide.Compass) { here.go(OperatorRoute(draft.trim())) }
         }
         Trouble(work.error, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp))
         made?.let { task ->

@@ -3892,6 +3892,8 @@ pub(crate) mod sample {
                 checked_at: 1,
             }),
             missing: false,
+            can_sign_in: false,
+            signing_in: None,
             install: HarnessInstall {
                 supported: true,
                 command: "curl -fsSL https://vendor.example/install | sh".into(),
@@ -3971,6 +3973,8 @@ mod tests {
                 checked_at: 1,
             }),
             missing: false,
+            can_sign_in: false,
+            signing_in: None,
             install: HarnessInstall {
                 supported: true,
                 command: "installer --run".into(),

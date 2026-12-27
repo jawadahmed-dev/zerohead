@@ -270,6 +270,8 @@ export type { HarnessInstall } from "./generated/HarnessInstall";
 export type { HarnessInstallRun } from "./generated/HarnessInstallRun";
 export type { HarnessInstallParams } from "./generated/HarnessInstallParams";
 export type { HarnessParams } from "./generated/HarnessParams";
+export type { HarnessSignIn } from "./generated/HarnessSignIn";
+export type { HarnessSignInCodeParams } from "./generated/HarnessSignInCodeParams";
 export type { HarnessResult } from "./generated/HarnessResult";
 export type { HarnessWaiting } from "./generated/HarnessWaiting";
 export type { HarnessWaitingResult } from "./generated/HarnessWaitingResult";

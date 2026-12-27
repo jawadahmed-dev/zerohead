@@ -110,6 +110,7 @@ describe("Budgets screen", () => {
     });
 
     expect(await screen.findByTestId("company-spent")).toHaveTextContent("$4.50");
+    expect(screen.getByText(/single tasks can add up to a little more than this total/)).toBeInTheDocument();
     const company = screen.getByRole("progressbar", { name: /Company budget: \$4\.50 of \$10\.00/ });
     expect(company).toHaveAttribute("aria-valuenow", "45");
     const bob = screen.getByRole("progressbar", { name: /Bob's budget: \$1\.50 of \$2\.00/ });

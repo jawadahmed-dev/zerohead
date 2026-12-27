@@ -33,6 +33,10 @@ export function formatMoneyE7(e7: number): string {
   return `${negative ? "-" : ""}$${groupThousands(dollars.toString())}.${decimals}`;
 }
 
+/** Said beside a total, because the rounding above makes single costs add up to more than it. */
+export const ROUNDED_UP =
+  "Each cost is rounded up to the cent, so single tasks can add up to a little more than this total.";
+
 /** Like {@link formatMoneyE7} but for the unknown price: never "$0.00". */
 export function formatPricedOrNull(e7: number | null | undefined): string | null {
   if (e7 === null || e7 === undefined) return null;

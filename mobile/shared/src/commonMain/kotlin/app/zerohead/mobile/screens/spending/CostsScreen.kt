@@ -43,6 +43,7 @@ fun CostsScreen(here: Here) {
                             Note("Priced total")
                             Text(if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7),
                                 style = Zh.type.field)
+                            if (total.pricedE7 > 0) Note(ROUNDED_UP)
                             if (total.hasEstimated) {
                                 Note("Estimated total")
                                 Text(money(total.estimatedE7), style = Zh.type.field)

@@ -142,7 +142,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 280] = [
+pub const METHODS: [&str; 283] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -248,6 +248,9 @@ pub const METHODS: [&str; 280] = [
     "harness.connect",
     "harness.disconnect",
     "harness.install",
+    "harness.sign_in_start",
+    "harness.sign_in_code",
+    "harness.sign_in_cancel",
     "harness.waiting",
     "harness.models",
     "harness.commands",
@@ -1449,6 +1452,15 @@ pub struct HarnessInstallParams {
     pub confirm: Option<String>,
 }
 
+/// `harness.sign_in_code`: the code the vendor's page showed. It is read apart from the other field
+/// before that is parsed, so an error cannot quote it, and it goes only to the tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HarnessSignInCodeParams {
+    pub harness: AdapterKind,
+    pub code: String,
+}
+
 /// `harness.waiting`: the agents of a company whose harness is not connected and how many wake-ups
 /// each has waiting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1804,6 +1816,14 @@ pub struct Methods {
     pub harness_disconnect: MethodDef<HarnessParams, HarnessResult>,
     #[ts(rename = "harness.install")]
     pub harness_install: MethodDef<HarnessInstallParams, HarnessResult>,
+    /// Asks the tool for a sign-in. The answer comes at once, and `harness.list` has the address a
+    /// moment later. One that is going already goes on.
+    #[ts(rename = "harness.sign_in_start")]
+    pub harness_sign_in_start: MethodDef<HarnessParams, HarnessResult>,
+    #[ts(rename = "harness.sign_in_code")]
+    pub harness_sign_in_code: MethodDef<HarnessSignInCodeParams, HarnessResult>,
+    #[ts(rename = "harness.sign_in_cancel")]
+    pub harness_sign_in_cancel: MethodDef<HarnessParams, HarnessResult>,
     #[ts(rename = "harness.waiting")]
     pub harness_waiting: MethodDef<HarnessWaitingParams, HarnessWaitingResult>,
     #[ts(rename = "harness.commands")]

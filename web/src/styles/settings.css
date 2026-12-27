@@ -191,6 +191,35 @@
   scroll-margin-top: 24px;
 }
 
+.settings-advanced > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding-right: 9px;
+  border-radius: var(--rounded-control);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  cursor: pointer;
+  list-style: none;
+}
+.settings-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.settings-advanced > summary:hover {
+  color: var(--text);
+}
+.settings-advanced > summary svg {
+  width: 15px;
+  height: 15px;
+}
+.settings-advanced[open] > summary {
+  margin-bottom: 8px;
+}
+.settings-advanced[open] > summary svg {
+  rotate: 90deg;
+}
+
 .settings-empty {
   padding: 18px 20px;
   border-radius: var(--rounded-card);
@@ -283,6 +312,10 @@
 
   .settings-cards [role="tab"],
   .settings-cards select {
+    min-height: 44px;
+  }
+
+  .settings-advanced > summary {
     min-height: 44px;
   }
 

@@ -223,6 +223,34 @@ describe("Inbox screen and routine Tell me", () => {
     expect(screen.getByTestId("inbox-earlier")).toBeInTheDocument();
   });
 
+  it("has one button for the search and filter a phone folds away, which says when they are on", async () => {
+    const user = userEvent.setup();
+    await renderInShell({
+      entry: "/inbox",
+      routes: [{ path: "inbox", element: <InboxPage /> }],
+      serverApiLevel: SKILLS_API_LEVEL,
+      handlers: {
+        "agents.list": () => ({ agents: [ADA] }),
+        "inbox.list": () => ({
+          items: [inboxItem({ id: "read-1", kind: "review", title: "Release notes" })],
+          unread_count: 1,
+          needs_count: 0,
+        }),
+      },
+    });
+    const fold = await screen.findByRole("button", { name: "Search and filter" });
+    const filters = screen.getByRole("group", { name: "Filter inbox items" });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(filters).not.toHaveAttribute("data-open");
+    await user.click(fold);
+    expect(fold).toHaveAttribute("aria-expanded", "true");
+    expect(filters).toHaveAttribute("data-open");
+    await user.type(screen.getByRole("searchbox", { name: "Search inbox items" }), "release");
+    await user.click(screen.getByRole("button", { name: "Search and filter (on)" }));
+    expect(filters).not.toHaveAttribute("data-open");
+    expect(screen.getByText("Showing 1 of 1 items.")).toBeInTheDocument();
+  });
+
   it("shows a distinct no-matches state and keeps mark-all hidden while filtering", async () => {
     const user = userEvent.setup();
     const { calls } = await renderInShell({

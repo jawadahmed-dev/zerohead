@@ -1,6 +1,7 @@
 import type { AgentId, Approval, BotEntry, BotRun, BotThread, InboxItem, TaskStatus } from "../../api/types";
 import type { ChatEntry, EntryOf, Hold, Quote, WorkRow } from "../../components/bots/chatTypes";
 import { questionSettled } from "../../components/bots/handoffs/handoffWords";
+import { saysSignedOut } from "../harness";
 import { needsAnswer } from "../inbox";
 import { modelLabel } from "../models";
 import { errorWords } from "../whatHappened";
@@ -59,6 +60,7 @@ export function failureWords(run: BotRun): string {
     const minutes = Math.round(run.ended_by_time / 60_000);
     return `it reached ${minutes} ${minutes === 1 ? "minute" : "minutes"}, the most a reply may take.`;
   }
+  if (saysSignedOut(run.adapter, run.error)) return `${toolName(run.adapter!)} is not signed in on your computer.`;
   const { sentence, lines, first } = errorWords(run.error);
   if (!sentence) return run.adapter ? `${toolName(run.adapter)} gave no reason.` : "no reason was given.";
   // With output of the tool, its first line says more than that it stopped.
@@ -94,6 +96,7 @@ function replyEntry(entry: BotEntry, run: BotRun | undefined, body: string, fact
         }
       : {}),
     ...(state === "failed" && run ? { error: failureWords(run) } : {}),
+    ...(state === "failed" && saysSignedOut(run?.adapter, run?.error) ? { signed_out: toolName(run!.adapter!) } : {}),
     // It goes on as a task instead of once more from the start.
     ...(state !== "done" ? { retry: facts.retry === entry.seq && !entry.as_work } : {}),
     ...(entry.as_work ? { as_work: true } : {}),

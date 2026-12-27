@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { Search } from "lucide-react";
 import {
   useAnswerInbox,
   useApproval,
@@ -124,6 +125,8 @@ export function InboxPage() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [searchText, setSearchText] = useState("");
+  // Only a phone folds them away (inbox.css).
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [kindFilter, setKindFilter] = useState<"all" | InboxItemKind>("all");
   const busyAll = useRef(false);
   const busyItems = useRef<Set<string>>(new Set());
@@ -667,7 +670,16 @@ export function InboxPage() {
             <div className="top-text">
               <h1 className="say">Inbox</h1>
               <p className="sub">{subtitle}</p>
-              <div className="inbox-filters" role="group" aria-label="Filter inbox items">
+              <button
+                type="button"
+                className="btn btn-plain inbox-filters-open"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen(!filtersOpen)}
+              >
+                <Search className="icon" aria-hidden="true" />
+                Search and filter{filtering ? " (on)" : ""}
+              </button>
+              <div className="inbox-filters" data-open={filtersOpen || undefined} role="group" aria-label="Filter inbox items">
                 <label className="inbox-filter-item">
                   <span className="inbox-filter-label">Search</span>
                   <input

@@ -93,11 +93,14 @@ for (const size of SIZES) {
       await expect(main.getByText(/Ada waits for it and will not start a run/)).toBeVisible();
       await shoot(page, size, "agent-tools-home-needs");
 
-      // A task for Ada dispatches directly to her on Enter, and still does not start a run.
-      await page.getByLabel("New task").fill("Ship the thing");
-      await page.getByLabel("New task").press("Enter");
-      await expect(page.getByRole("dialog", { name: "New task" })).toBeHidden();
-      await expect(page.locator(".home-dock .dock-note")).toContainText("given to Ada.");
+      // A task for Ada still does not start a run.
+      await page.getByRole("button", { name: "New task" }).click();
+      const form = page.getByRole("dialog", { name: "New task" });
+      await form.getByLabel("Title", { exact: true }).fill("Ship the thing");
+      await form.getByLabel("Assignee", { exact: true }).selectOption({ label: "Ada — Engineer" });
+      await form.getByRole("button", { name: "Create task" }).click();
+      await expect(page).toHaveURL(/\/tasks\//);
+      await openSection(page, size.isPhone, "Home");
       await schedulerPass(page);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");
       await expect(page.getByRole("region", { name: "Running now" })).toHaveCount(0);

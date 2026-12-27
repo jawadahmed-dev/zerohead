@@ -53,7 +53,6 @@ import { setTheme } from "../lib/theme";
 import { useSwitchCompany } from "../lib/useSwitchCompany";
 import { useSwitchView } from "../lib/useSwitchView";
 import { viewOf } from "../lib/view";
-import type { CommandBarOpenOptions } from "./CommandBarContext";
 import { visibleMoreItems } from "./MoreMenu";
 import { OperatorPanel } from "./operator/OperatorPanel";
 import { useOperatorSession } from "./operator/useOperatorSession";
@@ -103,11 +102,6 @@ interface QuickAction {
   run: () => void;
 }
 
-export interface CommandBarOpenRequest extends CommandBarOpenOptions {
-  seq: number;
-  companyId: CompanyId | null;
-}
-
 interface WorkspaceBarProps {
   companyId: CompanyId | null;
   companyName: string | undefined;
@@ -118,8 +112,6 @@ interface WorkspaceBarProps {
   agentsError?: boolean;
   tasksLoading?: boolean;
   tasksError?: boolean;
-  openRequest?: CommandBarOpenRequest | null;
-  onConsumeOpenRequest?: (seq: number) => void;
 }
 
 /**
@@ -136,8 +128,6 @@ export function WorkspaceBar({
   agentsError = false,
   tasksLoading = false,
   tasksError = false,
-  openRequest,
-  onConsumeOpenRequest,
 }: WorkspaceBarProps) {
   const queryClient = useQueryClient();
   const { client, connection } = useApi();
@@ -169,7 +159,6 @@ export function WorkspaceBar({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const confirmPauseBoxRef = useRef<HTMLDivElement | null>(null);
   const cancelPauseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const lastOpenSeqRef = useRef(0);
   const connectedRef = useRef(connection.state === "connected");
   connectedRef.current = connection.state === "connected";
   const routinesRefetchInFlightRef = useRef(false);
@@ -274,10 +263,7 @@ export function WorkspaceBar({
   // These sheets can open from a keyboard shortcut as well as a button.
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback(
-    (
-      mode: "search" | "task" | "capture",
-      options?: { drawer?: "search" | "operator"; initialPrompt?: string },
-    ) => {
+    (mode: "search" | "task" | "capture") => {
       const active = document.activeElement;
       opener.current = active instanceof HTMLElement ? active : null;
       updateQuery("");
@@ -285,12 +271,12 @@ export function WorkspaceBar({
       setCommandStatus(null);
       setConfirmPauseCompanyId(null);
       if (mode === "search") {
-        setDrawerMode(options?.drawer === "operator" && operatorSupported ? "operator" : "search");
-        setOperatorInitialPrompt(options?.initialPrompt);
+        setDrawerMode("search");
+        setOperatorInitialPrompt(undefined);
       }
       setDialog(mode);
     },
-    [operatorSupported, updateQuery],
+    [updateQuery],
   );
 
   const close = useCallback(
@@ -340,19 +326,6 @@ export function WorkspaceBar({
       });
     }
   }, [connection.state, routinesStaleAfterDisconnect, searchOpen, companyId, server, refetchRoutines]);
-
-  // Handle external open requests (e.g. Home quick-task dock's "Ask / Plan" toggle).
-  // Bound to the originating company and consumed immediately so remounts never replay stale drafts.
-  useEffect(() => {
-    if (!openRequest || openRequest.seq === lastOpenSeqRef.current) return;
-    lastOpenSeqRef.current = openRequest.seq;
-    onConsumeOpenRequest?.(openRequest.seq);
-    if (openRequest.companyId !== companyId) return;
-    open("search", {
-      drawer: openRequest.mode === "operator" ? "operator" : "search",
-      initialPrompt: openRequest.initialPrompt,
-    });
-  }, [openRequest, companyId, onConsumeOpenRequest, open]);
 
   useEffect(() => {
     if (dialog === null) {

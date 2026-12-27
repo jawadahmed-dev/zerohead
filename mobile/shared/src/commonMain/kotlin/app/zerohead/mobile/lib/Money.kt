@@ -12,6 +12,9 @@ private const val MAX_DECIMALS = 7
 /** The largest whole number the computer's own counting keeps exactly. */
 private const val MAX_E7 = 9_007_199_254_740_991
 
+/** Said beside a total, because the rounding below makes single costs add up to more than it. */
+const val ROUNDED_UP = "Each cost is rounded up to the cent, so single tasks can add up to a little more than this total."
+
 /**
  * "$12.50", "$1,234,567.90": rounded up to the next cent, so a cost is never shown as less than it
  * was. $0.0001 is "$0.01" and never "$0.00".

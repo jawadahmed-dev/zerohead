@@ -166,6 +166,61 @@ describe("Agent tools", () => {
     expect(advice).toHaveTextContent("On the computer, open a terminal, type");
   });
 
+  it("signs in from the row: the page, the code it shows, and one try at a time", async () => {
+    const { rows, handlers } = computer([
+      tool("claude_code", { state: "connected", path: "/x/claude", can_sign_in: true, check: { sign_in: "not_signed_in" } as HarnessInfo["check"] }),
+      ...fiveTools().slice(1),
+    ]);
+    const going = (state: string, more: object = {}) => {
+      rows[0] = { ...rows[0]!, signing_in: { state, takes_code: true, started_at: 1, ...more } as HarnessInfo["signing_in"] };
+      return { harness: rows[0]! };
+    };
+    handlers["harness.sign_in_start"] = () => going("waiting", { url: "https://claude.ai/oauth/authorize?z-1" });
+    handlers["harness.sign_in_code"] = (p) => (p["code"] === "good" ? going("finishing") : going("failed", { error: "The code did not work. Sign in again to get a new one." }));
+    const view = await open("/settings/agent-tools", handlers);
+    const claude = await screen.findByTestId("tool-claude_code");
+    const user = userEvent.setup();
+    await user.dblClick(within(claude).getByRole("button", { name: "Sign in to Claude Code" }));
+    const page = await within(claude).findByRole("link", { name: "Open the sign-in page" });
+    expect(page).toHaveAttribute("href", "https://claude.ai/oauth/authorize?z-1");
+    expect(page).toHaveAttribute("rel", "noopener noreferrer");
+    expect(view.calls.filter((c) => c.method === "harness.sign_in_start")).toHaveLength(1);
+    // No terminal and no command on the way.
+    expect(within(claude).getByTestId("tool-sign-in")).not.toHaveTextContent(/terminal|command|token|key/i);
+
+    await user.type(within(claude).getByLabelText(/paste it here/), " bad {Enter}");
+    expect(await within(claude).findByRole("alert")).toHaveTextContent("The code did not work.");
+    await user.click(within(claude).getByRole("button", { name: "Try again" }));
+    const box = await within(claude).findByLabelText(/paste it here/);
+    expect(box).toHaveValue("");
+    await user.type(box, "good{Enter}");
+    expect(await within(claude).findByText("Checking the sign-in…")).toBeInTheDocument();
+    rows[0] = { ...rows[0]!, signing_in: undefined, check: { sign_in: "signed_in", checked_at: 2 } as HarnessInfo["check"] };
+    await waitFor(() => expect(within(claude).queryByTestId("tool-sign-in")).toBeNull(), { timeout: 3_000 });
+    expect(within(claude).getByTestId("tool-state")).toHaveTextContent("signed in");
+  });
+
+  it("shows a code to type on the page, and Cancel ends it", async () => {
+    const { rows, handlers } = computer([
+      ...fiveTools().slice(0, 1),
+      tool("codex", {
+        state: "connected", path: "/x/codex", can_sign_in: true, check: { sign_in: "not_signed_in" } as HarnessInfo["check"],
+        signing_in: { state: "waiting", url: "https://auth.openai.com/codex/device", code: "ABCD-EFGH5", takes_code: false, started_at: 1 },
+      }),
+      ...fiveTools().slice(2),
+    ]);
+    handlers["harness.sign_in_cancel"] = () => {
+      rows[1] = { ...rows[1]!, signing_in: undefined };
+      return { harness: rows[1]! };
+    };
+    await open("/settings/agent-tools", handlers);
+    const codex = await screen.findByTestId("tool-codex");
+    expect(within(codex).getByLabelText("Code for Codex")).toHaveTextContent("ABCD-EFGH5");
+    expect(within(codex).queryByLabelText(/paste it here/)).toBeNull();
+    await userEvent.setup().click(within(codex).getByRole("button", { name: "Cancel" }));
+    expect(await within(codex).findByRole("button", { name: "Sign in to Codex" })).toBeInTheDocument();
+  });
+
   it("where it cannot install, it says to follow the vendor's steps and offers no Install", async () => {
     const { handlers } = computer([
       tool("claude_code", {

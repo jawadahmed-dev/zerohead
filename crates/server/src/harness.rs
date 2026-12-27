@@ -10,21 +10,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
 use zerohead_core::harness::ModelSource;
 use zerohead_core::rpc::HarnessWaiting;
 use zerohead_core::{
     AdapterKind, CompanyId, Event, HarnessCheck, HarnessConnection, HarnessInfo, HarnessInstall,
-    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessState,
-    InstallState, RpcError, enum_str, now_ms,
+    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn,
+    HarnessSignInState, HarnessState, InstallState, RpcError, SignIn, enum_str, now_ms,
 };
 use zerohead_core::{
     HarnessCommandEntry, HarnessCommandSource, HarnessCommands, HarnessCommandsParams,
     HarnessCommandsResult, InstallEvent,
 };
 use zerohead_runner::commands::{self, CommandDirs};
+use zerohead_runner::harness::sign_in::{self, Said, SignInCode, SignInFailure};
 use zerohead_runner::harness::{self, InstallPlan};
 use zerohead_store::{CachedModelCatalog, Store};
+use zeroize::Zeroizing;
 
 /// What differs between a real install and a test: where "home" is, and what installs.
 #[derive(Clone, Default)]
@@ -39,12 +42,21 @@ pub struct HarnessOptions {
     pub installs: Vec<(AdapterKind, InstallPlan)>,
 }
 
+/// A sign-in that is going, or how the last one failed.
+struct SigningIn {
+    shown: HarnessSignIn,
+    code: mpsc::Sender<Zeroizing<String>>,
+    /// Ends the tool's program. It also says which sign-in this is.
+    stop: CancellationToken,
+}
+
 pub struct Harnesses {
     store: Arc<Store>,
     options: HarnessOptions,
     command_update: Mutex<()>,
     checks: Mutex<HashMap<AdapterKind, HarnessCheck>>,
     installs: Mutex<HashMap<AdapterKind, HarnessInstallRun>>,
+    sign_ins: Mutex<HashMap<AdapterKind, SigningIn>>,
     /// Coalesced in-flight model discovery probes, keyed by harness.
     model_refreshes: Mutex<HashMap<AdapterKind, Arc<tokio::sync::Notify>>>,
     /// How many [`InstallHold`]s exist: an update holds installs as it holds runs.
@@ -79,6 +91,7 @@ impl Harnesses {
             command_update: Mutex::default(),
             checks: Mutex::default(),
             installs: Mutex::default(),
+            sign_ins: Mutex::default(),
             model_refreshes: Mutex::default(),
             held: AtomicUsize::new(0),
         }
@@ -166,6 +179,8 @@ impl Harnesses {
             settings_file: connection.and_then(|connection| connection.settings_file),
             check,
             missing,
+            can_sign_in: sign_in::plan(kind).is_some(),
+            signing_in: lock(&self.sign_ins).get(&kind).map(|one| one.shown.clone()),
             install: HarnessInstall {
                 supported: plan.is_some(),
                 command: plan.map_or_else(|| spec.install.to_owned(), |plan| plan.shown),
@@ -455,6 +470,7 @@ impl Harnesses {
     /// going is not stopped; no new one starts.
     pub fn disconnect(&self, kind: AdapterKind) -> Outcome<(HarnessInfo, Option<String>)> {
         let spec = Self::spec(kind)?;
+        self.cancel_sign_in(kind)?;
         let mut notice = None;
         if let Some(connection) = self.store.harness_connection(kind).map_err(internal)? {
             self.store
@@ -665,6 +681,196 @@ impl Harnesses {
                 }
             }
         });
+        self.info(kind)
+    }
+
+    /// Runs the tool's own sign-in in the background (`sign_in::run`). The address it gives is in
+    /// [`HarnessInfo::signing_in`]. One that is going already goes on, so a second press or
+    /// another device sees the same one. A tool that turns out to be signed in is left as it is.
+    pub(crate) fn start_sign_in(
+        self: &Arc<Self>,
+        kind: AdapterKind,
+        engine: &zerohead_engine::Engine,
+    ) -> Outcome<HarnessInfo> {
+        let spec = Self::spec(kind)?;
+        let Some(plan) = sign_in::plan(kind) else {
+            return Err(RpcError::invalid(format!(
+                "{} asks questions that need a terminal, so zerohead cannot sign you in to it.",
+                spec.label
+            )));
+        };
+        let program = self.program(kind, None)?;
+        let (code, pasted) = mpsc::channel(1);
+        let stop = CancellationToken::new();
+        {
+            let mut all = lock(&self.sign_ins);
+            if self.is_held() {
+                return Err(RpcError::conflict(format!(
+                    "zerohead is updating; sign in to {} when it is done.",
+                    spec.label
+                )));
+            }
+            if all
+                .get(&kind)
+                .is_some_and(|one| one.shown.state != HarnessSignInState::Failed)
+            {
+                drop(all);
+                return self.info(kind);
+            }
+            all.insert(
+                kind,
+                SigningIn {
+                    shown: HarnessSignIn {
+                        state: HarnessSignInState::Starting,
+                        url: None,
+                        code: None,
+                        takes_code: plan.code == SignInCode::Pasted,
+                        error: None,
+                        started_at: now_ms(),
+                    },
+                    code,
+                    stop: stop.clone(),
+                },
+            );
+        }
+        let (this, engine) = (self.clone(), engine.clone());
+        tokio::runtime::Handle::current().spawn(async move {
+            let (writer, hears) = (this.clone(), stop.clone());
+            let told = move |said| {
+                writer.while_signing_in(kind, &hears, |shown| {
+                    match said {
+                        Said::Url(url) if shown.url.is_none() => shown.url = Some(url),
+                        Said::Code(code) if shown.code.is_none() => shown.code = Some(code),
+                        _ => return,
+                    }
+                    // With a code to type, the address alone is half of it.
+                    if shown.state == HarnessSignInState::Starting
+                        && shown.url.is_some()
+                        && (plan.code != SignInCode::Shown || shown.code.is_some())
+                    {
+                        shown.state = HarnessSignInState::Waiting;
+                    }
+                });
+            };
+            let work = async {
+                let found = harness::check(kind, &program).await;
+                let already = found.sign_in == SignIn::SignedIn;
+                lock(&this.checks).insert(kind, found);
+                if already {
+                    return Ok(());
+                }
+                sign_in::run(
+                    &plan,
+                    &program,
+                    this.options.home.as_deref(),
+                    told,
+                    pasted,
+                )
+                .await?;
+                this.while_signing_in(kind, &stop, |shown| shown.state = HarnessSignInState::Finishing);
+                let found = harness::check(kind, &program).await;
+                let refused = found.sign_in == SignIn::NotSignedIn;
+                lock(&this.checks).insert(kind, found);
+                if refused {
+                    return Err(SignInFailure::Refused);
+                }
+                Ok(())
+            };
+            // Cancelled: whoever did that took the entry away, and the program goes with `work`.
+            let ended = tokio::select! {
+                ended = work => ended,
+                () = stop.cancelled() => return,
+            };
+            match ended {
+                Ok(()) => {
+                    {
+                        let mut all = lock(&this.sign_ins);
+                        if stop.is_cancelled() {
+                            return;
+                        }
+                        all.remove(&kind);
+                    }
+                    let clears = engine.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        clears.clear_auth_cooldown_for_adapter(kind);
+                    })
+                    .await;
+                    let _ = this.refresh_models(kind, Some(&engine)).await;
+                }
+                Err(why) => this.while_signing_in(kind, &stop, |shown| {
+                    let label = spec.label;
+                    shown.error = Some(match why {
+                        SignInFailure::DidNotStart => format!("{label} did not start."),
+                        SignInFailure::NoAddress => format!(
+                            "{label} gave no page to sign in on. Check that this computer is online, and that {label} is up to date."
+                        ),
+                        SignInFailure::TimedOut => "It took longer than 15 minutes.".to_owned(),
+                        SignInFailure::Refused if shown.state == HarnessSignInState::Finishing && shown.takes_code => {
+                            "The code did not work. Sign in again to get a new one.".to_owned()
+                        }
+                        SignInFailure::Refused => format!("{label} did not sign you in."),
+                    });
+                    shown.state = HarnessSignInState::Failed;
+                    shown.url = None;
+                    shown.code = None;
+                }),
+            }
+        });
+        self.info(kind)
+    }
+
+    /// Changes what is shown of the sign-in that `stop` belongs to. Once that is cancelled, which
+    /// happens under the same lock, another one may stand in its place.
+    fn while_signing_in(
+        &self,
+        kind: AdapterKind,
+        stop: &CancellationToken,
+        change: impl FnOnce(&mut HarnessSignIn),
+    ) {
+        let mut all = lock(&self.sign_ins);
+        if let Some(one) = all.get_mut(&kind).filter(|_| !stop.is_cancelled()) {
+            change(&mut one.shown);
+        }
+    }
+
+    /// Gives the tool the code its page showed the owner. It is kept nowhere.
+    pub(crate) fn sign_in_code(
+        &self,
+        kind: AdapterKind,
+        code: &Zeroizing<String>,
+    ) -> Outcome<HarnessInfo> {
+        Self::spec(kind)?;
+        let code = code.trim();
+        // One line: a second one would answer whatever the tool asks next.
+        if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {
+            return Err(RpcError::invalid("Paste the code from the page."));
+        }
+        {
+            let mut all = lock(&self.sign_ins);
+            let one = all
+                .get_mut(&kind)
+                .filter(|one| {
+                    one.shown.takes_code && one.shown.state == HarnessSignInState::Waiting
+                })
+                .ok_or_else(|| {
+                    RpcError::conflict("No sign-in waits for a code. Start it again.")
+                })?;
+            one.code
+                .try_send(Zeroizing::new(code.to_owned()))
+                .map_err(|_| RpcError::conflict("No sign-in waits for a code. Start it again."))?;
+            one.shown.state = HarnessSignInState::Finishing;
+        }
+        self.info(kind)
+    }
+
+    /// Ends a sign-in that is going, and forgets one that failed.
+    pub(crate) fn cancel_sign_in(&self, kind: AdapterKind) -> Outcome<HarnessInfo> {
+        {
+            let mut all = lock(&self.sign_ins);
+            if let Some(one) = all.remove(&kind) {
+                one.stop.cancel();
+            }
+        }
         self.info(kind)
     }
 

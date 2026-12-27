@@ -12,6 +12,8 @@ class SettingsIntegrationTest {
         ("operator.config_set" to SETTINGS_ANSWERS.getValue("operator.config_get").replace("\"enabled\":false", "\"enabled\":true")),
     ) {
         openSettings("Tools & integrations")
+        scrollTo("Advanced")
+        press("Advanced")
         scrollTo("Enable operator")
         press("Enable operator")
         scrollTo("Save operator settings")

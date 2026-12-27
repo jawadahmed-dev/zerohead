@@ -5,6 +5,8 @@
 //! local commands that never send a prompt. Everything has a time limit and kills the program's
 //! whole process tree at it.
 
+pub mod sign_in;
+
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;

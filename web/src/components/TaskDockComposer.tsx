@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PERSONAL } from "../lib/tasks";
 import { SlashComposer } from "./slash/SlashComposer";
 import { Link } from "react-router";
-import { Compass, CornerDownLeft, Loader2, SlidersHorizontal } from "lucide-react";
+import { CornerDownLeft, Loader2, SlidersHorizontal } from "lucide-react";
 import type { Agent, AgentId, CompanyId, Project, Task, TasksCreateParams, Team } from "../api/types";
 import { formatErrorMessage } from "../lib/errors";
 import { TEAM_ASSIGNEE, teamPath } from "../lib/teams";
@@ -20,11 +20,11 @@ export interface TaskDockComposerProps {
   onDraftChange: (value: string) => void;
   /** Fixed assignee (on AgentDetailPage): hides the selector and always dispatches to this agent. */
   fixedAssignee?: { agentId: AgentId; name: string };
-  /** Available agents for the inline quick-assignee selector (HomePage / TasksPage). */
+  /** Available agents for the inline quick-assignee selector (TasksPage). */
   agents?: readonly Agent[];
-  /** Available teams for the inline quick-assignee selector (HomePage / TasksPage). */
+  /** Available teams for the inline quick-assignee selector (TasksPage). */
   teams?: readonly Team[];
-  /** Preferred initial assignee on Home/Tasks (e.g., `?agent=` filter on TasksPage), if valid. */
+  /** Preferred initial assignee (the `?agent=` filter on TasksPage), if valid. */
   preferredAssignee?: string;
   /** The computer is at `AGENT_PROJECTS_API_LEVEL` (API level 50): the assignee's default project
    * is pre-filled, and the assignee's change is followed while the owner has not chosen. */
@@ -36,8 +36,6 @@ export interface TaskDockComposerProps {
   isPending: boolean;
   onCreateTask: (params: TasksCreateParams) => Promise<Task>;
   onOpenDetails: (info: { title: string; assigneeId: string; projectId: string | null | undefined }) => void;
-  /** Optional Home dock toggle to open the unified command bar in Operator mode (API level 65). */
-  onAskOperator?: (draft: string) => void;
 }
 
 type DockNotice =
@@ -91,7 +89,6 @@ export function TaskDockComposer({
   isPending,
   onCreateTask,
   onOpenDetails,
-  onAskOperator,
 }: TaskDockComposerProps) {
   const mountedRef = useRef(true);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -239,7 +236,7 @@ export function TaskDockComposer({
   return (
     <div className="home-dock">
       <div className="col">
-        {showSelector || showProjectSelector || notice || onAskOperator ? (
+        {showSelector || showProjectSelector || notice ? (
           <div className="dock-bar">
             {showSelector ? (
               <select
@@ -290,17 +287,6 @@ export function TaskDockComposer({
                     : `Task #${notice.task.number} created. `}
                 <Link to={`/tasks/${notice.task.id}`}>Open</Link>
               </p>
-            ) : null}
-            {onAskOperator ? (
-              <button
-                type="button"
-                className="dock-operator"
-                data-testid="home-ask-plan-toggle"
-                onClick={() => onAskOperator(draft.trim())}
-              >
-                <Compass className="icon" aria-hidden="true" />
-                <span>Ask / Plan</span>
-              </button>
             ) : null}
           </div>
         ) : null}

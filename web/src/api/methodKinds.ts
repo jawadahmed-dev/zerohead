@@ -66,6 +66,10 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "harness.connect",
   "harness.disconnect",
   "harness.install",
+  // Each starts, feeds or ends a program that waits for the owner. A code is used once.
+  "harness.sign_in_start",
+  "harness.sign_in_code",
+  "harness.sign_in_cancel",
   // Starts an update, which waits for the runs going; the mode is the owner's choice. Neither is
   // sent again by itself.
   "update.apply",
