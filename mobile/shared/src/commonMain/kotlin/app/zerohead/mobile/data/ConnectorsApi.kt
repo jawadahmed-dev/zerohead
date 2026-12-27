@@ -37,6 +37,15 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
         return attempt
     }
 
+    suspend fun presets(): List<ConnectorPreset> = company.computer.read("connectors.presets").field("presets")
+
+    suspend fun addPreset(preset: String, server: String, secret: String): Connector =
+        company.change("connectors.create") {
+            put("preset_id", preset)
+            if (server.isNotEmpty()) put("preset_server", server)
+            if (secret.isNotEmpty()) put("credential", secret)
+        }.field("connector")
+
     suspend fun custom(name: String, slug: String, url: String, auth: ConnectorAuth, secret: String, headers: JsonObject, approval: String): Connector =
         company.change("connectors.create") {
             put("name", name)
@@ -94,8 +103,24 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
     }.whole()
 
     suspend fun composioReady(): Boolean = company.computer.read("composio.status").jsonObject
-        .getValue("key").jsonObject.getValue("set").jsonPrimitive.boolean ||
-        company.computer.read("composio.cli_status").jsonObject["phase"]?.jsonPrimitive?.contentOrNull == "signed_in"
+        .getValue("key").jsonObject.getValue("set").jsonPrimitive.boolean || composioCli().let {
+        it.phase == "signed_in" && it.calls == "cli"
+    }
+
+    suspend fun composioCli(): ComposioCliView = company.computer.read("composio.cli_status").whole()
+
+    suspend fun composioInstall(command: String) {
+        company.computer.change("composio.cli_install") { put("confirm", command) }
+    }
+
+    suspend fun composioLogin() {
+        company.computer.change("composio.cli_login")
+    }
+
+    suspend fun openComposioLogin(open: (String) -> Unit) {
+        val url = company.computer.read("composio.cli_status").jsonObject["login_url"]?.jsonPrimitive?.contentOrNull
+        if (url != null) open(url) else error("The sign-in page is unavailable. Try again.")
+    }
 
     suspend fun toolkits(query: String): List<ComposioToolkit> = company.computer.read("composio.toolkits") {
         if (query.isNotBlank()) put("search", query)
@@ -127,6 +152,12 @@ class ConnectorsApi internal constructor(private val company: CompanyApi) {
 
     suspend fun composioTools(id: String): ComposioTools =
         company.read("composio.toolkit_tools") { put("connector_id", id) }.whole()
+
+    suspend fun triggerDelivery(): TriggerDelivery = company.computer.read("composio.status").field("triggers")
+
+    suspend fun setTriggerDelivery(on: Boolean) {
+        company.computer.change("composio.set_triggers") { put("on", on) }
+    }
 
     suspend fun triggerTypes(id: String): List<TriggerType> =
         company.read("triggers.types") { put("connector_id", id) }.field("types")

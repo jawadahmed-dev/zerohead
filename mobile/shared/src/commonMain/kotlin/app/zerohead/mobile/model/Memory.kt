@@ -25,7 +25,14 @@ data class MemoryPageInfo(
 )
 
 @Serializable
-data class MemoryPage(val path: String, val title: String, val content: String, val revision: String)
+data class MemoryPage(
+    val path: String,
+    val title: String,
+    val content: String,
+    val revision: String,
+    @SerialName("changed_at") val changedAt: Long? = null,
+    @SerialName("changed_by") val changedBy: MemoryAuthor? = null,
+)
 
 @Serializable
 data class MemorySnippet(val text: String, val matched: Boolean = false)

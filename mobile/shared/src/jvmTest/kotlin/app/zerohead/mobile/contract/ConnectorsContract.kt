@@ -24,4 +24,9 @@ class ConnectorsContract : Contract(
     "ComposioAccountsResult" to ComposioAccounts.serializer(),
     "TriggerType" to TriggerType.serializer(),
     "TriggerEvent" to TriggerEvent.serializer(),
+    "TriggersStatus" to TriggerDelivery.serializer(),
+    "ConnectorPreset" to ConnectorPreset.serializer(),
+    "ConnectorPresetServer" to ConnectorPresetServer.serializer(),
+    "ComposioCliStatus" to ComposioCliView.serializer(),
+    "ComposioCliInstall" to ComposioInstaller.serializer(),
 )

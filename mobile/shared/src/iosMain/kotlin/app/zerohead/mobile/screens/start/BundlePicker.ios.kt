@@ -11,13 +11,17 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSFileHandle
-import platform.Foundation.NSObject
+import platform.Foundation.NSData
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSize
+import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
 import platform.Foundation.base64EncodedStringWithOptions
+import platform.Foundation.dataWithContentsOfFile
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
 import platform.UniformTypeIdentifiers.UTType
+import platform.darwin.NSObject
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 @Composable
@@ -33,10 +37,13 @@ internal actual fun rememberBundlePicker(onPicked: (Result<CompanyBundle.Archive
                         runCatching {
                             val scoped = url.startAccessingSecurityScopedResource()
                             try {
-                                val file = NSFileHandle.fileHandleForReadingFromURL(url, null) ?: error("Could not read archive file.")
-                                val data = try { file.readDataOfLength((BUNDLE_MAX_BYTES + 1).toULong()) } finally { file.closeFile() }
+                                val path = url.path ?: error("Could not read archive file.")
+                                val attributes = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
+                                val size = (attributes?.get(NSFileSize) as? NSNumber)?.longLongValue ?: error("Could not read archive file.")
+                                require(size in 0..BUNDLE_MAX_BYTES.toLong()) { "The archive is larger than 1.4 MB." }
+                                val data = NSData.dataWithContentsOfFile(path) ?: error("Could not read archive file.")
                                 require(data.length <= BUNDLE_MAX_BYTES.toULong()) { "The archive is larger than 1.4 MB." }
-                                CompanyBundle.Archive(url.lastPathComponent ?: "Company bundle", data.base64EncodedStringWithOptions(0u))
+                                CompanyBundle.Archive(url.lastPathComponent ?: "Company bundle", data.base64EncodedStringWithOptions(0uL))
                             } finally {
                                 if (scoped) url.stopAccessingSecurityScopedResource()
                             }
@@ -48,8 +55,10 @@ internal actual fun rememberBundlePicker(onPicked: (Result<CompanyBundle.Archive
         }
     }
     return {
-        val type = UTType.typeWithIdentifier("org.gnu.gnu-zip-archive") ?: UTType.typeWithIdentifier("public.data")
-        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOfNotNull(type), asCopy = true)
+        val types = listOf("org.gnu.gnu-zip-archive", "org.gnu.gnu-zip-tar-archive")
+            .mapNotNull { UTType.typeWithIdentifier(it) }
+            .ifEmpty { listOfNotNull(UTType.typeWithIdentifier("public.data")) }
+        val picker = UIDocumentPickerViewController(forOpeningContentTypes = types, asCopy = true)
         picker.delegate = delegate
         shownController?.presentViewController(picker, animated = true, completion = null)
     }

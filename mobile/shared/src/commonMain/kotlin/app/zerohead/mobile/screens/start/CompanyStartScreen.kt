@@ -14,7 +14,7 @@ internal fun NewCompanyScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Say("New company")
-            CompanyStart(here.computer, "blank") { here.choose(it.id); here.back() }
+            CompanyStart(here.computer, "blank") { here.back(); here.choose(it.id) }
         }
     }
 }

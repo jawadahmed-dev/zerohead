@@ -8,6 +8,7 @@ import app.zerohead.mobile.model.OperatorBlock
 import app.zerohead.mobile.model.OperatorTurnId
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.rpc.ServerEvent
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
@@ -26,7 +27,7 @@ private data class Turn(
 )
 
 @Composable
-internal fun OperatorScreen(here: Here, initial: String) {
+internal fun OperatorScreen(here: Here, initial: String, submit: Boolean = false) {
     val api = here.api.search
     val config = rememberLive(here.computer, "operator/config", SearchChanges::operator) { api.operator() }
     val connection by here.computer.rpc.state.collectAsStateWithLifecycle()
@@ -36,13 +37,15 @@ internal fun OperatorScreen(here: Here, initial: String) {
     val early = remember { mutableListOf<ServerEvent>() }
     var error by remember { mutableStateOf<String?>(null) }
     var lost by remember { mutableStateOf(false) }
+    var initialSent by rememberSaveable { mutableStateOf(false) }
+    var stopPending by remember { mutableStateOf(false) }
     val sending = rememberWork()
     val stopping = rememberWork()
     val promoting = rememberWork()
     val ready = config.value?.configured == true
     val streaming = turns.lastOrNull()?.takeIf { it.status == "streaming" }
     val online = connection is ConnectionState.Connected
-    val canSend = ready && online && streaming == null && turns.size < 6 && !sending.busy && !promoting.busy
+    val canSend = ready && online && streaming == null && (lost || turns.size < 6) && !sending.busy && !promoting.busy
 
     fun dispatch(event: ServerEvent, id: OperatorTurnId) {
         if (event.id("session_id") != id.session || event.id("turn_id") != id.turn) return
@@ -62,6 +65,7 @@ internal fun OperatorScreen(here: Here, initial: String) {
             else -> return
         }
         turns = turns.dropLast(1) + update
+        if (update.status != "streaming") stopPending = false
     }
 
     LaunchedEffect(here.computer, here.company.id) {
@@ -76,6 +80,7 @@ internal fun OperatorScreen(here: Here, initial: String) {
     LaunchedEffect(online) {
         if (!online && (session != null || turns.isNotEmpty())) {
             lost = true
+            stopPending = false
             session = null
             early.clear()
             turns = turns.map { if (it.status == "streaming") it.copy(status = "failed") else it }
@@ -87,6 +92,7 @@ internal fun OperatorScreen(here: Here, initial: String) {
         if (!canSend || prompt.isEmpty()) return
         sending.run {
             error = null
+            stopPending = false
             if (lost) turns = emptyList()
             lost = false
             early.clear()
@@ -109,6 +115,20 @@ internal fun OperatorScreen(here: Here, initial: String) {
             } finally {
                 early.clear()
             }
+        }
+    }
+
+    LaunchedEffect(submit, canSend) {
+        if (submit && canSend && !initialSent) {
+            initialSent = true
+            ask()
+        }
+    }
+    LaunchedEffect(streaming?.id, stopPending, online) {
+        val id = streaming?.id
+        if (stopPending && id != null && online) {
+            stopPending = false
+            stopping.run { api.stop(id) }
         }
     }
 
@@ -147,10 +167,9 @@ internal fun OperatorScreen(here: Here, initial: String) {
         }
         if (streaming != null) {
             Loading("Inspecting company…")
-            streaming.id?.let { id ->
-                OutlineButton(if (stopping.busy) "Stopping…" else "Stop", enabled = !stopping.busy && online) {
-                    stopping.run { api.stop(id) }
-                }
+            OutlineButton(if (stopping.busy || stopPending) "Stopping…" else "Stop", enabled = !stopping.busy && !stopPending && online) {
+                val id = streaming.id
+                if (id == null) stopPending = true else stopping.run { api.stop(id) }
             }
         }
         if (turns.isNotEmpty() && streaming == null && !promoting.busy) PlainButton("Reset") {
@@ -158,6 +177,7 @@ internal fun OperatorScreen(here: Here, initial: String) {
             session = null
             draft = ""
             lost = false
+            stopPending = false
             error = null
         }
         val active = session
@@ -198,12 +218,13 @@ private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
     var selected by remember { mutableStateOf(operations.indices.toSet()) }
     var drift by remember { mutableStateOf<JsonObject?>(null) }
     var applied by remember { mutableStateOf<OperatorBlock?>(null) }
+    var uncertain by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val work = rememberWork()
-    val permitted = valid && readable && block.status == "active" && applied == null && !dismissed
-    fun apply(force: Boolean) {
-        work.run {
+    val permitted = valid && readable && block.status == "active" && applied == null && !dismissed && !uncertain
+    suspend fun apply(force: Boolean) {
+        try {
             val result = here.api.search.apply(block.id, selected, force)
             if (result.drifted) drift = result.drift ?: JsonObject(emptyMap())
             else {
@@ -211,6 +232,10 @@ private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
                 applied = result.block
             }
             confirm = false
+        } catch (lost: LostError) {
+            uncertain = lost.mayBeSaved
+            if (uncertain) confirm = false
+            else throw lost
         }
     }
     title?.let { Label(it) }
@@ -237,19 +262,18 @@ private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
     }
     if (!valid && applied == null && !dismissed) Note("This plan is unavailable.")
     if (dismissed) Note("Dismissed.")
+    if (uncertain) Alert("The selected changes may have been saved. Check your company before applying another plan.")
     Trouble(work.error)
     if (permitted) Actions {
         PlainButton("Dismiss plan", enabled = !work.busy) { dismissed = true }
         OutlineButton(if (drift == null) "Apply selected steps" else "Apply anyway", enabled = !work.busy && selected.isNotEmpty()) {
-            if (drift == null) apply(false) else confirm = true
+            if (drift == null) work.run { apply(false) } else confirm = true
         }
     }
     if (confirm && permitted) ConfirmSheet(
         "Apply despite these changes?",
         "The selected steps will be applied using the current company state.", "Apply anyway", { confirm = false },
     ) {
-        val result = here.api.search.apply(block.id, selected, true)
-        if (result.drifted) drift = result.drift ?: JsonObject(emptyMap()) else { applied = result.block; drift = null }
-        confirm = false
+        apply(true)
     }
 }

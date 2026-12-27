@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.memory
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.memoryFolders
 import app.zerohead.mobile.lib.newMemoryPath
 import app.zerohead.mobile.lib.withoutMemoryTitle
@@ -26,17 +27,24 @@ internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
     var initialText by rememberSaveable { mutableStateOf("") }
     var initialRevision by rememberSaveable { mutableStateOf("") }
     val writable = here.canWriteMemory(agent)
+    val proposals = memoryProposals(here, agent)
     Screen(here.onBack, "Memory") {
         if (editing && writable) item {
             Say(page.value?.title ?: path)
             MemoryEditor(here, agent, path, initialText, initialRevision, {
                 editing = false
                 page.refresh()
-            }, { editing = false })
+            }, { editing = false }, page.value?.revision)
         } else live(page, "Loading this page.") { entry ->
             item {
                 Say(entry.title, path)
                 MemoryReadOnly(here, agent)
+                entry.changedAt?.let { Note("${here.authorName(entry.changedBy)} · Changed ${agoWords(it, here.all.now)}") }
+                if (path.startsWith("handoffs/")) Note("This handoff page was written by an older zerohead after a run on this task.")
+                if (writable && proposals.value.orEmpty().any { it.path == path }) {
+                    Note("A change waits for review.")
+                    PlainButton("Read it") { here.go(MemoryProposalsRoute(agent)) }
+                }
                 if (writable) Actions {
                     OutlineButton("Edit") {
                         initialText = entry.content
@@ -81,7 +89,7 @@ internal fun NewMemoryPageScreen(here: Here, agent: String?) {
 @Composable
 private fun MemoryEditor(
     here: Here, agent: String?, path: String?, initial: String, initialRevision: String,
-    saved: (String) -> Unit, cancel: () -> Unit,
+    saved: (String) -> Unit, cancel: () -> Unit, observedRevision: String? = null,
 ) {
     val api = here.api.memory(agent)
     var draft by rememberSaveable { mutableStateOf(initial) }
@@ -94,6 +102,12 @@ private fun MemoryEditor(
     var conflictVisible by rememberSaveable { mutableStateOf(false) }
     var load by remember { mutableStateOf(false) }
     val work = rememberWork()
+    LaunchedEffect(observedRevision) {
+        if (path != null && observedRevision != null && observedRevision != revision) {
+            conflictPath = path
+            conflictVisible = true
+        }
+    }
     val latest = conflictPath?.let { changed ->
         rememberLive(here.computer, here.key("memory/conflict/$agent/$changed"), { MemoryChanges.pages(it, agent) }) {
             try {

@@ -8,6 +8,7 @@ data class MemoryGraphPage(
     val path: String,
     val title: String,
     val folder: String,
+    @SerialName("changed_at") val changedAt: Long? = null,
     @SerialName("changed_by") val changedBy: MemoryAuthor? = null,
     val role: String? = null,
     val tags: List<String> = emptyList(),

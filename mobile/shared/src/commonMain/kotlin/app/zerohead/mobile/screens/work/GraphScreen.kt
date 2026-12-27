@@ -4,10 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
@@ -54,6 +50,8 @@ internal fun GraphScreen(here: Here) {
     }
     var hidden by remember { mutableStateOf(setOf("task")) }
     var linksOff by remember { mutableStateOf(emptySet<String>()) }
+    var folds by remember { mutableStateOf<Set<String>?>(null) }
+    val folded = folds ?: if (graph.foldable.isNotEmpty() && agents.size + teams.size > 40) graph.foldable else emptySet()
     var taskScope by rememberSaveable { mutableStateOf("open") }
     var agentScope by rememberSaveable { mutableStateOf("any") }
     var memoryScope by rememberSaveable { mutableStateOf("all") }
@@ -68,9 +66,11 @@ internal fun GraphScreen(here: Here) {
     val node = graph.node(selected)
     val liveRuns = here.all.runs.value.orEmpty()
     val runningTasks = liveRuns.filter { it.status == "running" }.mapTo(mutableSetOf()) { it.taskId }
-    val working = liveRuns.filter { it.status == "running" }.mapTo(mutableSetOf()) { it.agentId }
+    val working = here.all.lines.filterValues { it.ring == Ring.WORKING }.keys
     val paused = agents.filter { it.status == "paused" }.mapTo(mutableSetOf()) { it.id }
-    val needing = here.all.approvals.value.orEmpty().mapTo(mutableSetOf()) { it.agentId }
+    val needing = here.all.lines.filterValues { it.needsYou }.keys
+    val needsTasks = here.all.inbox.value?.items.orEmpty().filter { it.kind in listOf("approval", "question", "decision", "action_needed") }
+        .mapNotNullTo(mutableSetOf()) { it.taskId }
     val filtered = graph.nodes.filter {
         when (it.kind) {
             "memory" -> memoryScope == "all" || it.folder == memoryScope
@@ -83,7 +83,7 @@ internal fun GraphScreen(here: Here) {
             }
             "task" -> when (taskScope) {
                 "open" -> it.open
-                "you" -> it.detail == "in_review"
+                "you" -> it.id in needsTasks
                 "running" -> it.id in runningTasks
                 "blocked" -> it.detail == "blocked"
                 "unassigned" -> it.open && it.unassigned
@@ -93,13 +93,17 @@ internal fun GraphScreen(here: Here) {
             else -> true
         }
     }
-    val shownTasks = filtered.filter { it.kind == "task" }
-    val shownMemory = filtered.filter { it.kind == "memory" }
+    val shownTasks = filtered.filter { it.kind == "task" }.sortedWith(compareBy<CompanyNode> {
+        when (it.id) { in needsTasks -> 0; in runningTasks -> 1; else -> 2 }
+    }.thenByDescending { it.updated }.thenByDescending { it.number })
+    val shownMemory = filtered.filter { it.kind == "memory" }.sortedWith(
+        compareByDescending<CompanyNode> { graph.degree(it.key) }.thenByDescending { it.updated }.thenBy { it.id },
+    )
     val visible = if (node != null && depth > 0) {
         val around = graph.around(node.key, depth, linksOff)
         graph.nodes.filter { it.key in around }
     } else {
-        val base = filtered.filterNot { it.kind in hidden || it.kind == "memory" || it.kind == "task" }
+        val base = filtered.filterNot { it.kind in hidden || it.kind == "memory" || it.kind == "task" || graph.underFold(it.key, folded) }
         (base + shownTasks.take(taskLimit).filterNot { "task" in hidden } +
             shownMemory.take(memoryLimit).filterNot { "memory" in hidden } + listOfNotNull(node)).distinctBy { it.key }
     }
@@ -125,7 +129,7 @@ internal fun GraphScreen(here: Here) {
                 }
             }
             PlainButton("Filters") { filters = true }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Actions {
                 graphKinds.forEach { (kind, label) ->
                     val count = graph.nodes.count { it.kind == kind }
                     val on = kind !in hidden
@@ -143,7 +147,7 @@ internal fun GraphScreen(here: Here) {
             }
         }
         item {
-            GraphCanvas(visible, edges, selected, reset, ::pick)
+            GraphCanvas(visible, edges, selected, reset, working, needing, ::pick)
             Actions {
                 PlainButton("Fit graph") { reset++ }
                 PlainButton(if (showNodes) "Hide nodes" else "List nodes") { showNodes = !showNodes }
@@ -153,7 +157,12 @@ internal fun GraphScreen(here: Here) {
             }
         }
         node?.let {
-            item { GraphDetails(here, graph, node, linksOff, depth, { depth = it }, ::pick) }
+            item {
+                val fold = if (node.key !in graph.foldable) null else {
+                    { folds = if (node.key in folded) folded - node.key else folded + node.key }
+                }
+                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, fold, ::pick)
+            }
         }
         item {
             val counts = graphKinds.mapNotNull { (kind, label) ->
@@ -170,13 +179,20 @@ internal fun GraphScreen(here: Here) {
         Select("Agents", listOf(Option("any", "Any status"), Option("you", "Needs you"), Option("working", "Working"), Option("paused", "Paused"), Option("idle", "Idle")), agentScope, { agentScope = it })
         Select("Tasks", listOf(Option("open", "Open"), Option("you", "Waiting on you"), Option("running", "Running"), Option("blocked", "Blocked"), Option("unassigned", "Unassigned"), Option("finished", "Finished"), Option("all", "All")), taskScope, { taskScope = it })
         Select("Memory folder", listOf(Option("all", "All memory")) + memoryFolders.map { Option(it.key, it.value) } + Option("teams", "Team memory"), memoryScope, { memoryScope = it })
+        if (graph.foldable.isNotEmpty()) Actions {
+            if (folded.isNotEmpty()) PlainButton("Unfold all") { folds = emptySet() }
+            if (folded != graph.foldable) PlainButton("Fold all") { folds = graph.foldable }
+        }
         Label("Links")
         linkNames.forEach { (kind, label) -> Check(label, kind !in linksOff, { linksOff = if (it) linksOff - kind else linksOff + kind }) }
     }
 }
 
 @Composable
-private fun GraphDetails(here: Here, graph: CompanyConstellation, node: CompanyNode, linksOff: Set<String>, depth: Int, changeDepth: (Int) -> Unit, pick: (String?) -> Unit) {
+private fun GraphDetails(
+    here: Here, graph: CompanyConstellation, node: CompanyNode, linksOff: Set<String>,
+    depth: Int, changeDepth: (Int) -> Unit, folded: Boolean, fold: (() -> Unit)?, pick: (String?) -> Unit,
+) {
     Card {
         Say(node.label, node.detail.ifBlank { node.kind })
         Actions {
@@ -186,6 +202,7 @@ private fun GraphDetails(here: Here, graph: CompanyConstellation, node: CompanyN
                 "memory" -> OutlineButton("Open page") { here.go(MemoryPageRoute(node.id)) }
                 "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute) }
             }
+            if (fold != null) PlainButton(if (folded) "Unfold branch" else "Fold branch", onClick = fold)
             PlainButton("Close details") { pick(null) }
         }
         Select("Neighborhood", listOf(Option(0, "Whole graph"), Option(1, "One step"), Option(2, "Two steps")), depth, changeDepth)
@@ -196,7 +213,10 @@ private fun GraphDetails(here: Here, graph: CompanyConstellation, node: CompanyN
 }
 
 @Composable
-private fun GraphCanvas(nodes: List<CompanyNode>, edges: List<CompanyEdge>, selected: String?, reset: Int, pick: (String?) -> Unit) {
+private fun GraphCanvas(
+    nodes: List<CompanyNode>, edges: List<CompanyEdge>, selected: String?, reset: Int,
+    working: Set<String>, needing: Set<String>, pick: (String?) -> Unit,
+) {
     val layout = remember(nodes, edges) { placeConstellation(nodes, edges) }
     val colors = Zh.colors
     val type = Zh.type.small
@@ -244,8 +264,17 @@ private fun GraphCanvas(nodes: List<CompanyNode>, edges: List<CompanyEdge>, sele
             val active = selected == null || node.key == selected || node.key in neighbours
             val alpha = if (active) 1f else .28f
             val radius = if (node.kind == "company") 8.dp.toPx() else if (node.kind == "team" || node.kind == "agent") 5.dp.toPx() else 3.dp.toPx()
-            val color = if (node.key == selected) colors.action else colors.textMuted
+            val color = when {
+                node.key == selected -> colors.action
+                node.kind == "agent" && node.id in needing -> colors.light
+                node.kind == "agent" && node.id in working -> colors.water
+                else -> colors.textMuted
+            }
             drawCircle(color.copy(alpha = alpha), radius, point)
+            if (node.kind == "agent" || node.kind == "company") {
+                drawCircle(colors.raised, radius * .65f, point)
+                drawCircle(color.copy(alpha = alpha), radius * .35f, point)
+            }
             if (active && (nodes.size <= 35 || zoom >= 1.5f || node.kind in listOf("company", "agent", "team") || selected == node.key)) {
                 val label = measurer.measure(AnnotatedString(node.label), type, overflow = TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = 110.dp.roundToPx()))
                 drawText(label, colors.text.copy(alpha = alpha), point + Offset(radius + 3.dp.toPx(), -label.size.height / 2f))

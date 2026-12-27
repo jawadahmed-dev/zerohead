@@ -17,6 +17,7 @@ internal data class CompanyNode(
     val tags: List<String> = emptyList(),
     val open: Boolean = false,
     val unassigned: Boolean = false,
+    val updated: Long = 0,
 ) {
     val key get() = "$kind/$id"
     val label get() = number?.let { "#$it $title" } ?: title
@@ -27,6 +28,23 @@ internal data class GraphPoint(val x: Float, val y: Float)
 internal data class CompanyConstellation(val nodes: List<CompanyNode>, val links: List<CompanyEdge>) {
     private val byKey = nodes.associateBy { it.key }
     private val linksByNode = links.flatMap { listOf(it.from to it, it.to to it) }.groupBy({ it.first }, { it.second })
+
+    private val parents = links.filter { it.kind in setOf("top", "reports", "member", "team_inside", "team_under") }
+        .groupBy { it.from }
+        .mapValues { (_, choices) -> choices.firstOrNull { it.kind == "reports" }?.to ?: choices.first().to }
+    val foldable = parents.values.filterTo(mutableSetOf()) { key -> byKey[key]?.kind in setOf("team", "agent") }
+
+    fun underFold(key: String, folded: Set<String>): Boolean {
+        val walked = mutableSetOf(key)
+        var place = parents[key]
+        while (place != null && walked.add(place)) {
+            if (place in folded) return true
+            place = parents[place]
+        }
+        return false
+    }
+
+    fun degree(key: String) = linksByNode[key].orEmpty().size
 
     fun node(key: String?) = byKey[key]
 
@@ -85,9 +103,9 @@ internal fun companyConstellation(
         addAll(agents.map { CompanyNode("agent", it.id, it.name, it.title) })
         addAll(projects.map { CompanyNode("project", it.id, it.name) })
         addAll(work.map {
-            CompanyNode("task", it.id, it.title, it.status, it.number, open = it.open, unassigned = it.assigneeAgentId == null && it.assigneeTeamId == null)
+            CompanyNode("task", it.id, it.title, it.status, it.number, open = it.open, unassigned = it.assigneeAgentId == null && it.assigneeTeamId == null, updated = it.updatedAt)
         })
-        addAll(memory?.pages.orEmpty().map { CompanyNode("memory", it.path, it.title, it.role.orEmpty(), folder = it.folder, tags = it.tags) })
+        addAll(memory?.pages.orEmpty().map { CompanyNode("memory", it.path, it.title.ifBlank { it.path }, it.role.orEmpty(), folder = it.folder.ifBlank { it.path.substringBefore('/') }, tags = it.tags, updated = it.changedAt ?: 0) })
     }
     val ids = nodes.mapTo(mutableSetOf()) { it.key }
     val links = buildList {
@@ -98,7 +116,7 @@ internal fun companyConstellation(
             val from = "agent/${agent.id}"
             when {
                 agent.reportsTo != null -> link(from, "agent/${agent.reportsTo}", "reports")
-                agent.teamId == null -> link(from, root.key, "top")
+                agent.teamId == null && !agent.independent -> link(from, root.key, "top")
             }
             agent.teamId?.let { link(from, "team/$it", "member") }
             agent.projectIds.forEach { link(from, "project/$it", "attached") }
@@ -106,8 +124,8 @@ internal fun companyConstellation(
         teams.forEach { team ->
             val from = "team/${team.id}"
             when {
-                team.parentTeamId != null -> link(from, "team/${team.parentTeamId}", "team_inside")
                 team.parentAgentId != null -> link(from, "agent/${team.parentAgentId}", "team_under")
+                team.parentTeamId != null -> link(from, "team/${team.parentTeamId}", "team_inside")
                 else -> link(from, root.key, "top")
             }
         }

@@ -35,19 +35,42 @@ internal fun mentionedPeople(text: String): List<String> {
     return found.values.toList()
 }
 
-internal fun workspaceRank(label: String, query: String): Int {
-    val text = label.lowercase()
+internal fun workspaceRank(label: String, query: String): Double {
     val term = query.trim().lowercase()
-    if (term.isEmpty() || text == term) return 100
-    if (text.startsWith(term)) return 90
-    if (" $term" in text) return 70
-    if (term in text) return 55
-    if (term.any(Char::isWhitespace)) return 0
-    var cursor = 0
-    for (char in term) {
-        val next = text.indexOf(char, cursor)
-        if (next < 0) return 0
-        cursor = next + 1
+    val target = label.lowercase()
+    if (term.isEmpty()) return 1.0
+    if (target == term) return 1000.0
+    if (target.startsWith(term)) return 800 - (target.length - term.length) * .01
+    val index = target.indexOf(term)
+    if (index >= 0) return 600 - index * 2 - target.length * .01
+    val words = term.split(Regex("\\s+"))
+    if (words.size > 1 && words.all { it in target || workspaceAcronym(target, it) }) return 450 - target.length * .01
+    if (words.size == 1 && term.length >= 2 && workspaceAcronym(target, term)) return 250 - target.length * .01
+    return 0.0
+}
+
+private fun workspaceAcronym(target: String, word: String): Boolean {
+    var previous = -2
+    var start = 0
+    word.forEach { letter ->
+        val found = (start until target.length).firstOrNull { index ->
+            target[index] == letter && (index == 0 || index == previous + 1 || target[index - 1].isWhitespace() || target[index - 1] in "/_#-")
+        } ?: return false
+        previous = found
+        start = found + 1
     }
-    return 20
+    return true
+}
+
+private val operatorQuestion = Regex(
+    "^(why|what|who|how|which) (is|are|was|were|do|does|can|could|should|would|has|have|much|many|happened|failed|changed|blocked|paused|running|agents|tasks|routines|connectors|teams|projects)\\b",
+)
+private val operatorInstruction = Regex(
+    "^(ask operator|explain|summarize|compare|diagnose|investigate|troubleshoot|recommend|suggest|show me|tell me|give me|help me|draft|propose|plan|create|set|raise|lower|update|list|find|check|hire|pause|resume)\\s+",
+)
+
+internal fun asksOperator(text: String): Boolean {
+    val words = text.trim().lowercase()
+    if (words.isBlank() || words.startsWith('/')) return false
+    return words.endsWith('?') && words.contains(' ') || operatorQuestion.containsMatchIn(words) || operatorInstruction.containsMatchIn(words)
 }

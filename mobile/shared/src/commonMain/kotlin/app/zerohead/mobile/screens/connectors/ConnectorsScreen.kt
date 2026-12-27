@@ -22,6 +22,20 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import kotlin.time.Duration.Companion.seconds
 
+// The web shows these supported apps while Composio's live catalog is unavailable.
+private val featuredApps = listOf(
+    ComposioToolkit("gmail", "Gmail", "Read, sort and send email."),
+    ComposioToolkit("googlecalendar", "Google Calendar", "Meetings, who is in them, and free times."),
+    ComposioToolkit("googledrive", "Google Drive", "Find, read and add files."),
+    ComposioToolkit("slack", "Slack", "Read channels and send messages."),
+    ComposioToolkit("github", "GitHub", "Issues, pull requests and code."),
+    ComposioToolkit("hubspot", "HubSpot", "Contacts, companies and deals."),
+    ComposioToolkit("asana", "Asana", "Tasks and projects."),
+    ComposioToolkit("outlook", "Outlook", "Email and calendar from Microsoft."),
+)
+
+private fun sameApp(toolkit: String, app: String): Boolean = toolkit == app || toolkit == "${app}_mcp"
+
 @Composable
 internal fun ConnectorsScreen(here: Here) {
     val api = here.api.connectors
@@ -49,9 +63,13 @@ internal fun ConnectorsScreen(here: Here) {
         connectors.none { it.signIn?.appId == candidate.id } &&
             matches(candidate.name, candidate.summary, *candidate.can.toTypedArray())
     }
-    val listed = toolkits.value.orEmpty().filter { toolkit -> connectors.none { it.composio?.toolkit == toolkit.slug } }
-    val other = listed.filter { toolkit -> toolkit.needsKey || apps.any { it.id.equals(toolkit.slug, true) } }
+    val fallbacks = featuredApps.filter { matches(it.name, it.description) } +
+        apps.filter { it.id in setOf("linear", "notion", "clickup") && matches(it.name) }.map { ComposioToolkit(it.id, it.name) }
+    val listed = (toolkits.value ?: fallbacks).filter { toolkit -> connectors.none { it.composio?.toolkit == toolkit.slug } }
+    val other = listed.filter { toolkit -> toolkit.needsKey || apps.any { sameApp(toolkit.slug, it.id) } }
     val through = listed - other.toSet()
+    val accounts = rememberLive(here.computer, here.key("composio/accounts"), ConnectorChanges::list,
+        ask = ready.value == true && connectors.any { it.composio != null } && here.levels.hasRemoteSettings) { api.accounts() }
     Screen(here.onBack) {
         item {
             Say("Connectors", "The apps your bots can use.")
@@ -64,6 +82,13 @@ internal fun ConnectorsScreen(here: Here) {
                 AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) }
             }
             item {
+                if (connectors.any { it.composio != null }) accounts.value?.let {
+                    Note(when (it.callsThisMonth) {
+                        0 -> "No Composio calls this month"
+                        1 -> "1 Composio call this month"
+                        else -> "${it.callsThisMonth} Composio calls this month"
+                    })
+                }
                 Label("Connect an app")
                 if (!catalog.settled) Loading("Loading your apps…")
                 catalog.error?.let { Failed("The apps zerohead signs in to by itself could not be loaded.", onRetry = catalog::refresh) }
@@ -78,7 +103,9 @@ internal fun ConnectorsScreen(here: Here) {
             item {
                 if (ready.value == true && here.levels.hasRemoteSettings && !toolkits.settled) Note("Looking for more apps…")
                 if (toolkits.error != null) Failed("The apps that go through Composio could not be loaded.", onRetry = toolkits::refresh)
-                if (needle.isNotEmpty() && available.isEmpty() && through.isEmpty() && connected.isEmpty() && other.isEmpty()) Note("No app matches “$needle”.")
+                if (needle.isNotEmpty() && available.isEmpty() && through.isEmpty() && connected.isEmpty()) {
+                    Note(if (other.isEmpty()) "No app matches “$needle”." else "What matches “$needle” is under Advanced.")
+                }
                 PlainButton(if (advanced) "Close Advanced" else "Advanced") { advanced = !advanced }
             }
             if (advanced) {
@@ -136,7 +163,7 @@ internal fun rememberConnectorAccess(here: Here) =
 private fun AppLine(title: String, note: String, open: () -> Unit) {
     ListRow(title, note, open, noteLines = Int.MAX_VALUE, leading = {
         Box(Modifier.size(34.dp).background(Zh.colors.raised, CircleShape), contentAlignment = Alignment.Center) {
-            Text(title.firstOrNull()?.uppercase().orEmpty())
+            Text(title.firstOrNull()?.uppercase().orEmpty(), style = Zh.type.small)
         }
     }, trailing = { Chevron() })
 }
@@ -225,6 +252,16 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
     val accounts = rememberLive(here.computer, here.key("composio/accounts"), ConnectorChanges::list,
         ask = made != null && here.levels.hasRemoteSettings, every = if (made != null) 3.seconds else null) { api.accounts() }
     val current = accounts.value?.accounts?.firstOrNull { it.connectorId == made }
+    val cli = rememberLive(here.computer, here.key("composio/cli"), { it.name == "composio.changed" },
+        ask = here.levels.hasRemoteSettings && ready.value == false, every = 3.seconds) { api.composioCli() }
+    val toolkit = rememberLive(here.computer, here.key("composio/catalog/${app.slug}"), ConnectorChanges::list,
+        ask = ready.value == true && here.levels.hasRemoteSettings) {
+        api.toolkits(app.slug)
+    }
+    val resolved = toolkit.value.orEmpty().firstOrNull { it.slug == app.slug } ?: app
+    val cliPhase = cli.value?.phase
+    val install = cli.value?.install?.command
+    LaunchedEffect(cliPhase) { if (cliPhase == "signed_in") ready.refresh() }
     val browser = LocalUriHandler.current
     var browserError by remember { mutableStateOf(false) }
     val secret = remember { TextFieldState() }
@@ -237,15 +274,27 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
         main = {
             when {
                 current?.status == "active" && made != null -> MainButton("Done") { made?.let(finished) }
+                ready.value == false && here.levels.hasRemoteSettings && cliPhase == "missing" && install != null ->
+                    MainButton("Install it", enabled = !work.busy) {
+                        work.run { api.composioInstall(install); cli.refresh(); ready.refresh() }
+                    }
+                ready.value == false && here.levels.hasRemoteSettings && cliPhase == "signed_out" ->
+                    MainButton("Continue", enabled = !work.busy) {
+                        work.run { api.composioLogin(); cli.refresh(); ready.refresh() }
+                    }
+                ready.value == false && here.levels.hasRemoteSettings && cliPhase == "waiting" ->
+                    MainButton("Sign in to Composio", enabled = !work.busy) {
+                        work.run { api.openComposioLogin { openConnectorAddress(it, browser::openUri) }; cli.refresh(); ready.refresh() }
+                    }
                 ready.value == true && here.levels.hasRemoteSettings -> MainButton(
                     if (made == null) "Connect ${app.name}" else "Sign in again",
-                    enabled = !work.busy && (!app.needsKey || secret.text.isNotBlank()),
+                    enabled = !work.busy && (!resolved.needsKey || secret.text.isNotBlank()),
                 ) {
                     val value = secret.text.toString()
                     secret.edit { replace(0, length, "") }
                     browserError = false
                     work.run {
-                        val connected = api.composioConnect(app.slug, made ?: existing, value) { address ->
+                        val connected = api.composioConnect(resolved.slug, made ?: existing, value) { address ->
                             try { openConnectorAddress(address, browser::openUri) }
                             catch (_: Exception) { browserError = true }
                         }
@@ -259,10 +308,24 @@ internal fun ComposioSignIn(here: Here, app: ComposioToolkit, existing: String?,
     ) {
         Text("Its data passes through Composio, another company.")
         if (!here.levels.hasRemoteSettings) Note(ON_THE_COMPUTER)
-        else if (ready.value == false) PlainButton("Set up Composio") { close(); here.go(SettingsRoute("tools")) }
+        else if (ready.value == false) when (cliPhase) {
+            "installing" -> Loading("Installing…")
+            "missing" -> {
+                Note("First, a small program from Composio is installed on the computer that runs zerohead.")
+                install?.let { command ->
+                    var show by remember { mutableStateOf(false) }
+                    PlainButton("Advanced") { show = !show }
+                    if (show) Exact(command)
+                }
+                if (install == null) PlainButton("Set up Composio") { close(); here.go(SettingsRoute("tools")) }
+            }
+            "signed_out", "waiting" -> Note("First, sign in to Composio or make an account there. ${app.name} is next.")
+            null -> if (cli.error == null) Loading("Checking Composio…") else Failed("Could not check Composio.", onRetry = cli::refresh)
+            else -> PlainButton("Set up Composio") { close(); here.go(SettingsRoute("tools")) }
+        }
         else if (!ready.settled) Loading("Checking Composio…")
         ready.error?.let { Failed("Could not check Composio.", onRetry = ready::refresh) }
-        if (ready.value == true && app.needsKey && current?.status != "active") {
+        if (ready.value == true && resolved.needsKey && current?.status != "active") {
             Label("Advanced")
             Field("API key") { PasswordInput(secret, "API key") {} }
         }
@@ -303,18 +366,24 @@ internal fun CustomConnector(here: Here, connector: Connector?, close: () -> Uni
     var approval by rememberSaveable { mutableStateOf("always") }
     val secret = remember { TextFieldState() }
     val work = rememberWork { "Could not save the connector. Check the details and try again." }
+    val presets = rememberLive(here.computer, "connector/presets", { false }, ask = connector == null) { api.presets() }
+    var presetId by rememberSaveable { mutableStateOf("") }
+    var presetServer by rememberSaveable { mutableStateOf("") }
+    val preset = presets.value?.firstOrNull { it.id == presetId }
     val advanced = connector?.preset == null && connector?.signIn == null && connector?.composio == null
     Sheet(
         if (connector == null) "Any other MCP server" else "Edit connector",
         close, busy = work.busy, error = work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
         main = {
-            MainButton(if (connector == null) "Add connector" else "Save", enabled = !work.busy && name.isNotBlank() && (!advanced || address.isNotBlank())) {
+            MainButton(if (connector == null) "Add connector" else "Save", enabled = !work.busy && (preset != null || name.isNotBlank() && (!advanced || address.isNotBlank()))) {
                 val value = secret.text.toString()
                 secret.edit { replace(0, length, "") }
                 work.run {
                     val spec = ConnectorAuth(auth, header.takeIf { auth == "header" }?.trim())
-                    if (connector == null) {
+                    if (connector == null && preset != null) {
+                        saved(api.addPreset(preset.id, presetServer, value).id)
+                    } else if (connector == null) {
                         saved(api.custom(name.trim(), slug.trim(), address.trim(), spec, value.takeUnless { auth == "none" }.orEmpty(), parseConnectorHeaders(headers), approval).id)
                     } else {
                         api.update(connector.id) {
@@ -332,6 +401,24 @@ internal fun CustomConnector(here: Here, connector: Connector?, close: () -> Uni
             }
         },
     ) {
+        if (connector == null && presets.value.orEmpty().isNotEmpty()) {
+            Select("Connector type", listOf(Option("", "Custom server")) + presets.value.orEmpty().map { Option(it.id, it.name) }, presetId, {
+                presetId = it
+                presetServer = ""
+                secret.edit { replace(0, length, "") }
+            }, enabled = !work.busy)
+        }
+        if (preset != null) {
+            Note(preset.statusNote)
+            if (preset.servers.size > 1) {
+                val choices = listOf(Option("", "Default server")) + preset.servers.map { Option(it.slug, it.name) }
+                Select("Server", choices, presetServer, { presetServer = it }, enabled = !work.busy)
+            }
+            if (preset.auth.type != "none") Field("Credential", hint = preset.credential) {
+                PasswordInput(secret, "Credential", enabled = !work.busy) {}
+            }
+            return@Sheet
+        }
         Field("Name") { Input(name, { name = it }, "Name", enabled = !work.busy) }
         if (advanced) {
             if (connector == null) Field("Slug") { Input(slug, { slug = it }, "Slug", enabled = !work.busy) }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.asksOperator
 import app.zerohead.mobile.lib.workspaceRank
 import app.zerohead.mobile.model.BotSearchHit
 import app.zerohead.mobile.parts.*
@@ -135,15 +136,21 @@ internal fun SearchScreen(here: Here) {
     val exact = local.asSequence().flatMap { it.rows.asSequence() }.firstOrNull { row ->
         row.title.equals(words, true) || row.title.replaceFirst(Regex("^#\\d+ "), "").equals(words, true)
     }
+    val sources = listOf(views, routines, here.all.agents, here.all.tasks, here.all.pages, here.all.bots, here.all.connectors, recall, messages)
     fun enter() {
-        if (words.isNotBlank()) (exact ?: local.firstNotNullOfOrNull { it.rows.firstOrNull() })?.route?.invoke()
+        if (words.isBlank()) return
+        if (exact != null) exact.route()
+        else if (configured && online && query == words && total == 0 &&
+            sources.all { it.value != null && it.error == null } && asksOperator(words)) {
+            here.go(OperatorRoute(words, submit = true))
+        }
     }
     Sheet("Search workspace", here::back,
         out = { PlainButton("Close", onClick = here::back) },
         main = {},
     ) {
         Input(input, { input = it; showingAll = false; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
-        OutlineButton("Ask / Plan") { here.go(OperatorRoute(words)) }
+        OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
         Trouble(commandWork.error)
         if (words.isNotBlank() && total == 0) {

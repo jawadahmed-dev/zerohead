@@ -11,6 +11,8 @@ import app.zerohead.mobile.data.CompanyBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import kotlin.io.encoding.Base64
 
 @Composable
@@ -25,7 +27,7 @@ internal actual fun rememberBundlePicker(onPicked: (Result<CompanyBundle.Archive
                     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { row ->
                         if (row.moveToFirst()) row.getString(0) else null
                     } ?: "Company bundle"
-                    val bytes = resolver.openInputStream(uri)?.use { it.readNBytes(BUNDLE_MAX_BYTES + 1) }
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBundle() }
                         ?: error("Could not read archive file.")
                     require(bytes.size <= BUNDLE_MAX_BYTES) { "The archive is larger than 1.4 MB." }
                     CompanyBundle.Archive(name, Base64.Default.encode(bytes))
@@ -34,5 +36,16 @@ internal actual fun rememberBundlePicker(onPicked: (Result<CompanyBundle.Archive
             callback.value(bundle)
         }
     }
-    return { picker.launch(arrayOf("application/gzip", "application/x-gzip", "application/octet-stream")) }
+    return { picker.launch(arrayOf("application/gzip", "application/x-gzip", "application/x-compressed-tar", "application/octet-stream")) }
+}
+
+private fun InputStream.readBundle(): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+        val size = read(buffer)
+        if (size < 0) return bytes.toByteArray()
+        require(bytes.size() <= BUNDLE_MAX_BYTES - size) { "The archive is larger than 1.4 MB." }
+        bytes.write(buffer, 0, size)
+    }
 }

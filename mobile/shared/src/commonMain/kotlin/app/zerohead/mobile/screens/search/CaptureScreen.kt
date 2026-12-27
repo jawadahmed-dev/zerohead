@@ -26,6 +26,7 @@ internal fun CaptureScreen(here: Here) {
     var body by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var handoff by rememberSaveable { mutableStateOf("") }
+    var dictated by rememberSaveable { mutableStateOf(false) }
     var queued by remember { mutableStateOf(emptyList<String>()) }
     var choices by remember { mutableStateOf(emptyMap<String, PersonChoice>()) }
     var saved by remember { mutableStateOf<SavedCapture?>(null) }
@@ -58,7 +59,7 @@ internal fun CaptureScreen(here: Here) {
             if (saved != null) MainButton("Done", onClick = here::back)
             else MainButton(if (work.busy) "Saving…" else "Save",
                 enabled = !work.busy && body.isNotBlank() && new.size <= 32 && new.all { it.name.isNotBlank() }) {
-                work.run { saved = api.capture(title, body, linked, new, pending, mode, agent?.id) }
+                work.run { saved = api.capture(title, body, linked, new, pending, mode, agent?.id, dictated) }
             }
         },
     ) {
@@ -72,8 +73,9 @@ internal fun CaptureScreen(here: Here) {
             }
             result.handoffError?.let { Alert("Handoff failed. $it") }
         } else {
-            Field("Note", action = { DictateButton(here, !work.busy) { dictated ->
-                body = listOf(body.trimEnd(), dictated.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
+            Field("Note", action = { DictateButton(here, !work.busy) { words ->
+                if (words.isNotBlank()) dictated = true
+                body = listOf(body.trimEnd(), words.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
             } }) {
                 Input(body, { body = it }, "Note", placeholder = "Write a note or record your thoughts…", rows = 4, enabled = !work.busy)
             }

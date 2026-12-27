@@ -104,9 +104,9 @@ private fun MediaTile(here: Here, item: MediaItem, delete: () -> Unit) {
         if (file.kind == "link") {
             val url = file.url?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
             if (url != null) OutlineButton(url.substringAfter("://").substringBefore('/').substringBefore('?')) { uriHandler.openUri(url) }
+            Label(file.title)
+            file.caption?.let { Text(it) }
         } else Gallery(here, listOf(file.forGallery()))
-        Label(file.title)
-        file.caption?.let { Text(it) }
         when {
             item.sourceKind == "standalone_chat" && file.chatId != null -> TextLink(source) { here.go(OldChatRoute(file.chatId)) }
             item.sourceKind == "assistant" && file.taskId != null && (item.assistantId ?: file.agentId) != null ->
@@ -116,7 +116,16 @@ private fun MediaTile(here: Here, item: MediaItem, delete: () -> Unit) {
         }
         val uploader = if (item.sourceKind == "standalone_chat") item.agentName ?: "Chat"
             else if (file.agentId != null) item.agentName ?: "Agent" else "You"
-        Note(listOfNotNull(uploader, agoWords(file.createdAt, here.all.now), file.bytes?.let { "$it bytes" }).joinToString(" · "))
+        Note(listOfNotNull(uploader, agoWords(file.createdAt, here.all.now), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
         PlainButton("Delete attachment", onClick = delete)
+    }
+}
+
+private fun attachmentBytes(bytes: Long) = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${(bytes + 512) / 1024} KB"
+    else -> {
+        val tenths = (bytes * 10 + 524_288) / 1_048_576
+        "${tenths / 10}.${tenths % 10} MB"
     }
 }

@@ -24,11 +24,11 @@ class SearchApi internal constructor(private val company: CompanyApi) {
 
     suspend fun capture(
         title: String, text: String, people: Set<String>, newPeople: List<CapturePerson>,
-        pending: Boolean, handoff: String?, agent: String?,
+        pending: Boolean, handoff: String?, agent: String?, dictated: Boolean,
     ): SavedCapture = company.change("capture.create") {
         if (title.isNotBlank()) put("title", title.trim())
         put("text", text.trim())
-        put("source", "web_text")
+        put("source", if (dictated) "mobile_voice" else "mobile_text")
         put("people_paths", JsonArray(people.map(::JsonPrimitive)))
         putJsonArray("create_people") {
             newPeople.forEach { person ->

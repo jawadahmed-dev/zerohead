@@ -2,6 +2,7 @@ package app.zerohead.mobile.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -29,7 +30,7 @@ data class Connector(
 )
 
 @Serializable
-data class TriggerHold(val cap: String, val limit: Int)
+data class TriggerHold(val cap: String, val limit: Int, val since: Long = 0)
 
 @Serializable
 data class Trigger(
@@ -136,7 +137,7 @@ data class ComposioToolkit(
     @SerialName("auth_schemes") val authSchemes: List<String> = emptyList(),
     @SerialName("managed_auth_schemes") val managed: List<String> = emptyList(),
 ) {
-    val needsKey get() = managed.isEmpty() && authSchemes.any { it.equals("api_key", true) }
+    val needsKey get() = managed.none { it.equals("oauth2", true) || it.equals("oauth1", true) } && authSchemes.any { it.equals("api_key", true) }
 }
 
 @Serializable
@@ -163,4 +164,32 @@ data class TriggerEvent(
     val outcome: String,
     val detail: String? = null,
     @SerialName("task_id") val taskId: String? = null,
+    val payload: JsonElement? = null,
 )
+
+@Serializable
+data class ConnectorPreset(
+    val id: String,
+    val name: String,
+    val auth: ConnectorAuth,
+    val servers: List<ConnectorPresetServer>,
+    @SerialName("status_note") val statusNote: String,
+    val credential: String,
+)
+
+@Serializable
+data class ConnectorPresetServer(val slug: String, val name: String)
+
+@Serializable
+data class ComposioCliView(
+    val phase: String,
+    val offered: Boolean = false,
+    val calls: String = "none",
+    val install: ComposioInstaller = ComposioInstaller(),
+)
+
+@Serializable
+data class ComposioInstaller(val command: String? = null, val error: String? = null)
+
+@Serializable
+data class TriggerDelivery(val on: Boolean, val linked: Boolean)

@@ -34,7 +34,7 @@ class MediaApi internal constructor(private val company: CompanyApi) {
 
 object MediaChanges {
     fun list(event: ServerEvent) = event.name.startsWith("attachment.") ||
-        event.name.startsWith("standalone_chat.attachment_")
+        event.name == "standalone_chat.attachment_created" || event.name == "standalone_chat.attachment_deleted"
 }
 
 /** Pass the library file's metadata on as the shared gallery's attachment model. */

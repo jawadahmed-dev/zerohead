@@ -16,24 +16,50 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
     val writable = here.levels.hasRemoteSettings
     val triggers = here.all.triggers
     var adding by remember { mutableStateOf(false) }
+    var toggleDelivery by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<Trigger?>(null) }
     var events by remember { mutableStateOf<Trigger?>(null) }
     var removing by remember { mutableStateOf<Trigger?>(null) }
     val work = rememberWork()
+    val delivery = rememberLive(here.computer, here.key("composio/trigger-delivery"), { it.name == "composio.changed" }) {
+        api.triggerDelivery()
+    }
     Label("Triggers")
-    if (writable && connector.composio?.accountStatus == "active") OutlineButton("Add a trigger") { adding = true }
+    Loaded(delivery, "Checking trigger delivery…") { state ->
+        if (state.on) {
+            if (writable && connector.composio?.accountStatus == "active") OutlineButton("Add a trigger") { adding = true }
+        } else {
+            Note(if (state.linked) "Trigger events are turned off." else "Link this computer to zerohead Connect to receive trigger events.")
+        }
+        if (writable && state.linked) PlainButton(if (state.on) "Turn off trigger delivery" else "Turn on trigger delivery") {
+            toggleDelivery = true
+        }
+    }
+    if (toggleDelivery) delivery.value?.let { state ->
+        val action = if (state.on) "Turn off trigger delivery" else "Turn on trigger delivery"
+        ConfirmSheet("$action?", "This applies to every Composio app on this computer.", action, { toggleDelivery = false }, calm = state.on) {
+            api.setTriggerDelivery(!state.on)
+            delivery.refresh()
+            toggleDelivery = false
+        }
+    }
     Loaded(triggers, "Loading triggers…") { all ->
         val list = all.filter { it.connectorId == connector.id }
         if (list.isEmpty()) Note("No triggers yet.")
         list.forEach { trigger ->
+            var released by remember(trigger.id, trigger.held?.since) { mutableStateOf(false) }
             Card {
                 Text(trigger.name)
                 Note(if (trigger.rule == "record") "Records events" else "Creates a task for ${here.all.nameOf(trigger.agentId)}")
                 if (trigger.paused) Note("Paused")
                 else trigger.held?.takeIf { trigger.rule == "create_task" }?.let { hold ->
                     Note("Reached its limit of ${hold.limit} tasks ${if (hold.cap == "day") "today" else "this hour"}.")
-                    if (writable) OutlineButton("Let it create tasks again", enabled = !work.busy) {
-                        work.run { api.triggerUpdate(trigger.id) { put("release", true) }; triggers.refresh() }
+                    if (writable && !released) OutlineButton("Let it create tasks again", enabled = !work.busy) {
+                        work.run {
+                            api.triggerUpdate(trigger.id) { put("release", true) }
+                            released = true
+                            triggers.refresh()
+                        }
                     }
                 }
                 trigger.openTaskId?.let { TextLink("Open task") { here.go(TaskRoute(it)) } }
@@ -82,6 +108,11 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
                         })
                         event.detail?.let { Note(it) }
                         event.taskId?.let { TextLink("Open task") { events = null; here.go(TaskRoute(it)) } }
+                        event.payload?.let { data ->
+                            var expanded by remember(event.id) { mutableStateOf(false) }
+                            PlainButton(if (expanded) "Hide event details" else "Show event details") { expanded = !expanded }
+                            if (expanded) Exact(data.toString())
+                        }
                     }
                 }
             }
