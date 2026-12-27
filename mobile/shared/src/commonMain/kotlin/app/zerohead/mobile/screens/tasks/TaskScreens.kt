@@ -42,6 +42,7 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.ConfirmSheet
+import app.zerohead.mobile.parts.CenterLine
 import app.zerohead.mobile.parts.Dock
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
@@ -253,9 +254,11 @@ fun TaskScreen(here: Here, id: String) {
                 }
                 for (ask in here.all.inbox.value?.items.orEmpty().filter { it.taskId == id && it.needsYou && it.approvalId == null }) InboxRow(here, ask)
                 if (going != null) {
-                    Dot(Tone.ALIVE)
                     val story = stories[going.id]
-                    Note(story?.pending?.text ?: story?.lastStep ?: "Working.")
+                    CenterLine {
+                        Dot(Tone.ALIVE)
+                        Note(story?.pending?.text ?: story?.lastStep ?: "Working.")
+                    }
                 } else if (lastRun?.status in setOf("failed", "timed_out")) {
                     val stopped = checkNotNull(lastRun)
                     Note("The run ${if (stopped.status == "timed_out") "timed out" else "failed"}. ${errorFirst(stories[stopped.id]?.error ?: stopped.error)}")

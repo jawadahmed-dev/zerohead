@@ -189,7 +189,7 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
             if (open && item.needsYou && item.proposalId != null) InboxProposal(here, item)
             Actions {
                 if (hasDetails) PlainButton(if (open) "Hide details" else "Details") { expanded = !open }
-                InboxTarget(here, item, work.busy) {
+                InboxTarget(here, item, !work.busy) {
                     work.run {
                         if (unread) { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
                         openInboxTarget(here, item)

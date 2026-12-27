@@ -1,6 +1,7 @@
 package app.zerohead.mobile.screens
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 class MobileWorkLooksTest {
     @Test
@@ -17,6 +18,15 @@ class MobileWorkLooksTest {
         scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         scrollTo("Please send 30 housings to our workshop.")
+    }
+
+    @Test
+    fun openApprovalLinkMarksTheInboxItemReadOnce() = openApp {
+        press("Inbox, 2 unread")
+        scrollTo("Open approval")
+        press("Open approval")
+        assertEquals("i1", sent("inbox.mark_read").word("item_id"))
+        see("Please send 30 housings to our workshop.")
     }
 
     @Test
