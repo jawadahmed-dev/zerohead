@@ -228,7 +228,8 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
         },
     ) {
         Text(app.summary)
-        app.can.forEach { Text(it) }
+        if (app.can.isNotEmpty()) Label("What your bots will be able to do")
+        app.can.forEach { Text("• $it") }
         app.note?.let { Note(it) }
         when (current?.state) {
             "connected" -> Alert("${app.name} is connected.", tone = AlertTone.SUCCESS)

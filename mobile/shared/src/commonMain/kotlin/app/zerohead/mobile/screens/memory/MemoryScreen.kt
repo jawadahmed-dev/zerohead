@@ -45,7 +45,8 @@ internal fun MemoryScreen(here: Here, agent: String?) {
         live(pages, "Loading your memory.") { list ->
             item {
                 val (title, sub) = memoryHeading(list.size, current.size, here.memoryOwner(agent))
-                Say(title, sub)
+                if (current.isEmpty()) Say(title, sub)
+                else Say(underlined("", title.substringBefore(" for your review."), " for your review."), sub)
                 MemoryReadOnly(here, agent)
                 if (here.canWriteMemory(agent)) Actions {
                     PlainButton("Skills") { here.go(CompanySkillsRoute(agent)) }
