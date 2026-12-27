@@ -4,6 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use the microphone to dictate text in zerohead.</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
