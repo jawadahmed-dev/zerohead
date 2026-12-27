@@ -17,6 +17,7 @@ import {
   OfflineState,
   PageHeader,
 } from "../components/ui";
+import { activityActor, activityWords } from "../lib/activityWords";
 import { formatErrorMessage } from "../lib/errors";
 import {
   formatActor,
@@ -78,18 +79,20 @@ export function ActivityPage() {
           to={`/tasks/${entry.entity_id}`}
           className="font-medium text-[var(--accent-text)] hover:underline"
         >
-          {task ? `#${task.number} ${task.title}` : `Task ${entry.entity_id.slice(0, 8)}`}
+          {task ? `#${task.number} ${task.title}` : "a chat or a deleted task"}
         </Link>
       );
     }
     if (entry.entity_type === "agent") {
+      // What an agent did by itself is about nobody else.
+      if (entry.actor === `agent:${entry.entity_id}`) return null;
       const agent = agentsById.get(entry.entity_id);
       return (
         <Link
           to={`/agents/${entry.entity_id}`}
           className="font-medium text-[var(--accent-text)] hover:underline"
         >
-          {agent ? agent.name : `Agent ${entry.entity_id.slice(0, 8)}`}
+          {agent ? agent.name : "an agent"}
         </Link>
       );
     }
@@ -97,9 +100,9 @@ export function ActivityPage() {
       return (
         <Link
           to={`/runs/${entry.entity_id}`}
-          className="font-mono text-xs font-medium text-[var(--accent-text)] hover:underline"
+          className="font-medium text-[var(--accent-text)] hover:underline"
         >
-          Run {entry.entity_id.slice(0, 8)}
+          Open the run
         </Link>
       );
     }
@@ -110,7 +113,7 @@ export function ActivityPage() {
           to="/projects"
           className="font-medium text-[var(--accent-text)] hover:underline"
         >
-          {project ? project.name : `Project ${entry.entity_id.slice(0, 8)}`}
+          {project ? project.name : "a project"}
         </Link>
       );
     }
@@ -134,18 +137,14 @@ export function ActivityPage() {
         </Link>
       );
     }
-    return (
-      <span className="font-mono text-xs text-[var(--text-muted)]">
-        {entry.entity_type} {entry.entity_id.slice(0, 8)}
-      </span>
-    );
+    return null;
   }
 
   return (
     <div>
       <PageHeader
         title="Activity"
-        subtitle="Audit feed of user actions, scheduler events and agent tool calls."
+        subtitle="What you, your agents and zerohead did, newest first."
       />
 
       {activityQuery.isLoading ? (
@@ -175,10 +174,11 @@ export function ActivityPage() {
         <div className="space-y-4">
           <ol className="divide-y divide-[var(--border)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
             {items.map((entry) => {
-              const actorLabel = formatActor(entry.actor, agentsById);
+              const actor = activityActor(entry);
+              const actorLabel = actor === "system" ? "zerohead" : formatActor(actor, agentsById);
               const details = formatDetails(entry.details);
-              const isAgent = entry.actor.startsWith("agent:");
-              const isSystem = entry.actor === "system";
+              const isAgent = actor.startsWith("agent:");
+              const isSystem = actor === "system";
 
               return (
                 <li
@@ -206,19 +206,21 @@ export function ActivityPage() {
                         )}
                         {actorLabel}
                       </span>
-                      <code className="rounded bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-secondary)]">
-                        {entry.action}
-                      </code>
+                      <span className="text-[var(--text-secondary)]">{activityWords(entry)}</span>
                       <span className="min-w-0 break-words">
                         {renderEntityLink(entry)}
                       </span>
                     </div>
 
-                    {details ? (
-                      <p className="break-all font-mono text-xs text-[var(--text-muted)]">
-                        {details}
+                    <details className="text-xs text-[var(--text-muted)]">
+                      <summary className="inline-flex min-h-11 cursor-pointer items-center sm:min-h-6">Details</summary>
+                      <p className="break-all font-mono">
+                        <span>{entry.action}</span>
+                        {" · "}
+                        {entry.entity_type} {entry.entity_id}
+                        {details ? <> · {details}</> : null}
                       </p>
-                    ) : null}
+                    </details>
                   </div>
 
                   <time
