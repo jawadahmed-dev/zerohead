@@ -1,0 +1,94 @@
+package app.zerohead.mobile.screens.spending
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.data.*
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.*
+import app.zerohead.mobile.model.CostRow
+import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
+
+@Composable
+fun CostsScreen(here: Here) {
+    var period by rememberSaveable(here.company.id) { mutableStateOf("this_month") }
+    val now = here.all.now
+    val (from, to) = spendingRange(period, now)
+    val byAgent = if (period == "this_month") here.all.costs else
+        rememberLive(here.computer, here.key("costs/agent/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to) }
+    val byDay = rememberLive(here.computer, here.key("costs/day/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to, "day") }
+    Screen(here.onBack) {
+        item {
+            SpendingTabs(here, "costs")
+            SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
+            Filters(listOf(Filter("this_month", "This month"), Filter("last_month", "Last month"), Filter("last_7_days", "Last 7 days")), period, { period = it })
+            Note("${utcWords(from)} to ${utcWords(to)} (end not included)", Modifier.padding(top = 4.dp, bottom = 12.dp))
+        }
+        live(byAgent, "Loading costs…") { agents ->
+            live(byDay, "Loading costs…") { days ->
+                if (agents.isEmpty()) item {
+                    Empty("No usage in this period", "Costs appear here once agents run. Try another period if you expected to see something.", Lucide.Coins)
+                } else {
+                    val total = totalCosts(agents)
+                    item {
+                        Card {
+                            Note("Priced total")
+                            Text(if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7),
+                                style = Zh.type.field)
+                            if (total.hasEstimated) {
+                                Note("Estimated total")
+                                Text(money(total.estimatedE7), style = Zh.type.field)
+                                Alert("Estimates come from runs that ended without reporting usage. They are counted against budgets and kept separate from priced spend.", tone = AlertTone.WARNING)
+                            }
+                            if (total.hasUnpriced) Alert("Some usage has no price reported (${countTokens(agents.sumOf { it.unpricedInputTokens })} input / " +
+                                "${countTokens(agents.sumOf { it.unpricedOutputTokens })} output tokens). It appears as tokens in its own column and is not part of the dollar total.",
+                                tone = AlertTone.WARNING)
+                        }
+                    }
+                    item {
+                        CostTable("By agent", "Agent", agents) { row ->
+                            val id = row.agentId
+                            if (id != null) here.all.nameOf(id).takeUnless { it == "An agent" } ?: "Agent ${id.take(8)}"
+                            else if (row.source == "operator") "Operator" else "No agent"
+                        }
+                    }
+                    item {
+                        CostTable("By day (UTC)", "Day", days.sortedByDescending { it.day }) { row ->
+                            (row.day ?: "Unknown day") + if (row.source == "operator") " · Operator" else ""
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CostTable(title: String, first: String, rows: List<CostRow>, name: (CostRow) -> String) {
+    Label(title)
+    Card(pad = 0.dp) {
+        CostCells(first, "Priced", "Estimated", "No price reported")
+        for (row in rows) {
+            Hairline()
+            val tokens = if (row.unpricedInputTokens + row.unpricedOutputTokens == 0L) "—"
+            else "${countTokens(row.unpricedInputTokens)} in / ${countTokens(row.unpricedOutputTokens)} out"
+            CostCells(name(row), pricedCell(row), if (row.estimatedCostE7 == 0L) "—" else money(row.estimatedCostE7), tokens)
+        }
+    }
+}
+
+@Composable
+private fun CostCells(first: String, priced: String, estimated: String, unpriced: String) {
+    Row(Modifier.padding(vertical = 9.dp)) {
+        Text(first, Modifier.weight(.28f).padding(horizontal = 6.dp), Zh.type.small)
+        Text(priced, Modifier.weight(.20f).padding(horizontal = 3.dp), Zh.type.small, align = TextAlign.End)
+        Text(estimated, Modifier.weight(.24f).padding(horizontal = 3.dp), Zh.type.small, align = TextAlign.End)
+        Text(unpriced, Modifier.weight(.28f).padding(horizontal = 6.dp), Zh.type.small, align = TextAlign.End)
+    }
+}

@@ -2,7 +2,7 @@ package app.zerohead.mobile.screens.spending
 
 import androidx.navigation.NavGraphBuilder
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.notHere
+import app.zerohead.mobile.shell.screen
 import kotlinx.serialization.Serializable
 
 @Serializable data object SpendingRoute
@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object UsageRoute
 
 fun NavGraphBuilder.spendingScreens(here: Here) {
-    notHere<SpendingRoute>(here, "Spending")
-    notHere<CostsRoute>(here, "Costs", "Spending")
-    notHere<UsageRoute>(here, "Usage", "Spending")
+    screen<SpendingRoute>("Spending") { BudgetsScreen(here) }
+    screen<CostsRoute>("Spending") { CostsScreen(here) }
+    screen<UsageRoute>("Spending") { UsageScreen(here) }
 }
