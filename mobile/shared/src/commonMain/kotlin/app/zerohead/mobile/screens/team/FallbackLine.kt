@@ -6,13 +6,17 @@ import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.AgentFallback
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.spending.SpendingRoute
 import app.zerohead.mobile.shared.ModelChoice
 import app.zerohead.mobile.shared.ModelRow
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.*
 
+private fun paidFallback(target: AgentFallback): Boolean =
+    target.provider == "openrouter" || target.model?.startsWith("openrouter/") == true && target.adapter in listOf("pi", "opencode")
+
 private fun fallbackLabel(target: AgentFallback): String {
-    val paid = target.provider == "openrouter" || target.model?.startsWith("openrouter/") == true && target.adapter in listOf("pi", "opencode")
+    val paid = paidFallback(target)
     val tool = if (paid) "OpenRouter" else adapterLabel(target.adapter)
     val details = listOfNotNull(target.model?.let { if (paid && target.provider == null) it.removePrefix("openrouter/") else it },
         target.effort?.let { effortLabels[it] ?: it })
@@ -30,7 +34,42 @@ internal fun FallbackLine(here: Here, agent: Agent, defaults: List<AgentFallback
     Label("Fallback models")
     Text(summary)
     if (!retired) PlainButton("Edit fallback models") { open = true }
+    val effective = when {
+        agent.fallbackMode == "off" -> emptyList()
+        agent.fallbackMode == "custom" || agent.fallbackChain.isNotEmpty() -> agent.fallbackChain
+        else -> defaults
+    }
+    if (effective.isNotEmpty() && !retired) FallbackInUse(here, agent, effective.first())
     if (open) FallbackSheet(here, agent, defaults, { open = false }, saved)
+}
+
+@Composable
+private fun FallbackInUse(here: Here, agent: Agent, target: AgentFallback) {
+    val cooldowns = rememberLive(here.computer, "usage/cooldowns", SpendingChanges::cooldowns) { here.computer.usage.cooldowns() }
+    val windows = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
+    val model = (agent.adapterConfig as? JsonObject)?.setting("model").orEmpty().trim().lowercase()
+    val now = here.all.now
+    val cooldown = cooldowns.value.orEmpty().filter {
+        it.adapter == agent.adapter && (it.modelKey.isEmpty() || it.modelKey == model) && it.untilAt > now
+    }.maxByOrNull { it.untilAt }
+    val full = windows.value.orEmpty().firstOrNull { it.adapter == agent.adapter && (windowHoldEnd(it) ?: 0) > now }
+    if (cooldown == null && full == null) return
+    val label = adapterLabel(agent.adapter)
+    val detail = if (cooldown != null) "$label is on cooldown until ${clockTime(cooldown.untilAt, now)}." else {
+        val until = full?.resetsAt?.let { " until ${clockTime(it, now)}" }.orEmpty()
+        "$label's usage window is full$until."
+    }
+    val work = rememberWork()
+    Note("Using fallback: ${fallbackLabel(target)}. $detail")
+    if (cooldown != null) {
+        if (here.levels.hasRemoteSettings) TextLink("Try primary now") {
+            work.run {
+                here.computer.usage.clearCooldown(cooldown.adapter, cooldown.modelKey)
+                cooldowns.refresh()
+            }
+        } else Note(ON_THE_COMPUTER)
+        Trouble(work.error)
+    }
 }
 
 @Composable
@@ -40,6 +79,35 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
     var mode by remember { mutableStateOf(initial) }
     var chain by remember { mutableStateOf(agent.fallbackChain.ifEmpty { defaults }) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var confirmingPaid by remember { mutableStateOf<List<AgentFallback>?>(null) }
+    suspend fun submit(targets: List<AgentFallback>) {
+        saved(here.api.agents.update(agent.id, buildJsonObject {
+            put("fallback_mode", mode)
+            put("fallback_chain", JsonArray(targets.map { target ->
+                buildJsonObject {
+                    put("adapter", target.adapter)
+                    target.model?.let { put("model", it) }
+                    target.provider?.let { put("provider", it) }
+                    target.effort?.let { put("effort", it) }
+                }
+            }))
+        }))
+        close()
+    }
+    val pending = confirmingPaid
+    if (pending != null) {
+        val names = pending.filter(::paidFallback).joinToString(", ", transform = ::fallbackLabel)
+        val hasStop = here.all.budgets.value?.budgets.orEmpty().any {
+            it.hardStop && (it.scope == "company" || it.agentId == agent.id || it.teamId != null && it.teamId == agent.teamId)
+        }
+        ConfirmSheet(
+            "Add paid fallback?",
+            "$names charges your OpenRouter balance. Your monthly budgets in zerohead still apply." +
+                if (hasStop) "" else " No hard-stop monthly budget is set yet.",
+            "Add paid fallback", { confirmingPaid = null },
+        ) { submit(pending) }
+        return
+    }
     val available = toolSpecs.keys.filterNot { it == "http" || it == "process" }
     val routerTool = listOf("pi", "opencode").firstOrNull { kind -> here.all.tools.value.orEmpty().any { it.harness == kind && it.state == "connected" } }
     val choices = available.map { Option(it, adapterLabel(it)) } + listOfNotNull(routerTool?.let { Option("openrouter", "OpenRouter") })
@@ -59,17 +127,11 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
                     else -> null
                 }
                 if (problem == null) {
-                    if (mode == initial && targets == agent.fallbackChain) close() else work.run {
-                        saved(here.api.agents.update(agent.id, buildJsonObject {
-                            put("fallback_mode", mode)
-                            put("fallback_chain", JsonArray(targets.map { target -> buildJsonObject {
-                                put("adapter", target.adapter)
-                                target.model?.let { put("model", it) }
-                                target.provider?.let { put("provider", it) }
-                                target.effort?.let { put("effort", it) }
-                            } }))
-                        }))
-                        close()
+                    when {
+                        mode == initial && targets == agent.fallbackChain -> close()
+                        agent.adapter in listOf("claude_code", "codex", "cursor", "antigravity") &&
+                            targets.any { paidFallback(it) && it !in agent.fallbackChain } -> confirmingPaid = targets
+                        else -> work.run { submit(targets) }
                     }
                 }
             }
@@ -78,6 +140,7 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         PickRow("Fallback models", listOf(Option("inherit", "Follow company default"), Option("custom", "Use a custom chain"), Option("off", "Off")),
             mode, { mode = it }, enabled = !work.busy)
         Note("If its tool is signed out, rate-limited or reaches its usage window, the next available model is tried.")
+        if (chain.any(::paidFallback)) TextLink("Set a monthly budget") { close(); here.go(SpendingRoute) }
         if (mode == "custom") {
             chain.forEachIndexed { index, target ->
                 fun update(value: AgentFallback) { chain = chain.toMutableList().apply { set(index, value) } }

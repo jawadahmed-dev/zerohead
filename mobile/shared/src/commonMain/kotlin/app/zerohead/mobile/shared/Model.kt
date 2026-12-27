@@ -30,7 +30,7 @@ fun ModelRow(here: Here, label: String, adapter: String, value: ModelChoice, ena
     if (enabled) {
         ListRow(label, listOfNotNull(shown, effort).joinToString(" · "), { open = true }, noteLines = Int.MAX_VALUE, trailing = { Chevron() })
     } else Facts(listOf(Fact(label, listOfNotNull(shown, effort).joinToString(" · "))))
-    if (open) ModelSheet(here, adapter, value, { open = false }, onPick = { open = false; onPick(it) })
+    if (open) ModelSheet(here, adapter, value, { open = false }, allowDefault = adapter != "openrouter", onPick = { open = false; onPick(it) })
 }
 
 private const val PINNED_MODELS = "zerohead.pinned_models"
