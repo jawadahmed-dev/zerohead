@@ -30,9 +30,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -224,12 +225,27 @@ fun Choice(title: String, note: String?, picked: Boolean, enabled: Boolean = tru
     }
 }
 
-/** Moves the row it stands in so that the one that is on can be read completely. */
+/** A row that moves sideways, and by itself only so far that the one that is on can be read. It never moves the page. */
+private class Sideways(val scroll: ScrollState) {
+    var chosen by mutableStateOf<IntRange?>(null)
+}
+
 @Composable
-private fun Modifier.inSight(on: Boolean): Modifier {
-    val sight = remember { BringIntoViewRequester() }
-    LaunchedEffect(on) { if (on) sight.bringIntoView() }
-    return bringIntoViewRequester(sight)
+private fun rememberSideways(): Sideways {
+    val sideways = rememberScrollState().let { remember(it) { Sideways(it) } }
+    LaunchedEffect(sideways.chosen, sideways.scroll.viewportSize) {
+        val chosen = sideways.chosen ?: return@LaunchedEffect
+        val seen = sideways.scroll.viewportSize
+        if (seen == 0) return@LaunchedEffect
+        if (chosen.last > sideways.scroll.value + seen) sideways.scroll.scrollTo(chosen.last - seen)
+        else if (chosen.first < sideways.scroll.value) sideways.scroll.scrollTo(chosen.first)
+    }
+    return sideways
+}
+
+private fun Modifier.keepInSight(sideways: Sideways, on: Boolean) = if (!on) this else onPlaced {
+    val from = it.positionInParent().x.toInt()
+    sideways.chosen = from..from + it.size.width
 }
 
 class Filter<out T>(val value: T, val label: String, val count: Int? = null, val needsYou: Boolean = false)
@@ -237,9 +253,10 @@ class Filter<out T>(val value: T, val label: String, val count: Int? = null, val
 /** The filters over a list (`.filter`), each with how many there are. One line, which moves sideways when it is too long. */
 @Composable
 fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.padding(top = 18.dp).horizontalScroll(rememberScrollState()).selectableGroup(), Arrangement.spacedBy(4.dp)) {
+    val sideways = rememberSideways()
+    Row(modifier.padding(top = 18.dp).horizontalScroll(sideways.scroll).selectableGroup(), Arrangement.spacedBy(4.dp)) {
         for (filter in filters) {
-            Chip(filter.label, filter.value == value, count = filter.count, needsYou = filter.needsYou) { onValue(filter.value) }
+            Chip(filter.label, filter.value == value, Modifier.keepInSight(sideways, filter.value == value), count = filter.count, needsYou = filter.needsYou) { onValue(filter.value) }
         }
     }
 }
@@ -248,7 +265,7 @@ fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifi
 fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, count: Int? = null, needsYou: Boolean = false, role: Role = Role.Tab, onClick: () -> Unit) {
     val colors = Zh.colors
     Box(
-        modifier.inSight(on).clip(ControlShape).background(if (on) colors.current else Color.Transparent).selectable(on, role = role, onClick = onClick)
+        modifier.clip(ControlShape).background(if (on) colors.current else Color.Transparent).selectable(on, role = role, onClick = onClick)
             .widthIn(min = Finger).heightIn(min = Finger),
         Alignment.Center,
     ) {
@@ -317,13 +334,14 @@ fun <T> Segmented(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modi
 fun <T> Tabs(tabs: List<Pair<Option<T>, ImageVector?>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
     val colors = Zh.colors
     val alpine = Zh.look.alpine
+    val sideways = rememberSideways()
     Column(modifier) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().padding(bottom = 10.dp), Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(sideways.scroll).selectableGroup().padding(bottom = 10.dp), Arrangement.spacedBy(6.dp)) {
             for ((tab, icon) in tabs) {
                 val on = tab.value == value
                 val ink = if (!on) colors.textSecondary else if (alpine) colors.actionText else colors.text
                 Row(
-                    Modifier.inSight(on).clip(ControlShape).background(if (!on) Color.Transparent else if (alpine) colors.action else colors.current)
+                    Modifier.keepInSight(sideways, on).clip(ControlShape).background(if (!on) Color.Transparent else if (alpine) colors.action else colors.current)
                         .selectable(on, role = Role.Tab) { onValue(tab.value) }.heightIn(min = Finger).padding(horizontal = 12.dp),
                     Arrangement.spacedBy(9.dp),
                     Alignment.CenterVertically,
