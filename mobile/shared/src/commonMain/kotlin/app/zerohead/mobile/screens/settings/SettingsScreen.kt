@@ -72,8 +72,8 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance, views = here.company.id.isNotEmpty()) })
             if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
-            add(SettingsItem("concurrency") { RunLimitCard(here, hourly = false) })
-            add(SettingsItem("runs-per-hour") { RunLimitCard(here, hourly = true) })
+            add(SettingsItem("concurrency") { ConcurrencyCard(here) })
+            add(SettingsItem("runs-per-hour") { RunsPerHourCard(here) })
             add(SettingsItem("updates") { UpdatesCard(here) })
         }
         SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
