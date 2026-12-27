@@ -90,7 +90,7 @@ class SettingsTest {
 
     @Test
     fun installSettingsAreAvailableWithoutACompany() = openApp(SETTINGS_ANSWERS + ("companies.list" to """{"companies":[]}""")) {
-        see("No company yet")
+        see("Start with one bot")
         press("Settings")
         see("Appearance")
         press("Tools & integrations")

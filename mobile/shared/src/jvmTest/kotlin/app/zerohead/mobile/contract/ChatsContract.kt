@@ -13,7 +13,7 @@ import app.zerohead.mobile.model.BotStart
 import app.zerohead.mobile.model.BotVoice
 import app.zerohead.mobile.model.BotWork
 import app.zerohead.mobile.model.ChatBotFile
-import app.zerohead.mobile.model.ChatCard
+import app.zerohead.mobile.model.OldCard
 import app.zerohead.mobile.model.ChatFileProposal
 import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.model.ChatRoutine
@@ -50,7 +50,7 @@ class ChatsContract : Contract(
     "BotStart" to BotStart.serializer(),
     "BotQuote" to BotQuote.serializer(),
     "BotSourceChat" to BotSourceChat.serializer(),
-    "StandaloneChatUiBlockRecord" to ChatCard.serializer(),
+    "StandaloneChatUiBlockRecord" to OldCard.serializer(),
     "BotWork" to BotWork.serializer(),
     "BotAsk" to BotAsk.serializer(),
     "BotSearchHit" to BotSearchHit.serializer(),

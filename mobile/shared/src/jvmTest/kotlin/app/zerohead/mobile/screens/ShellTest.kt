@@ -32,24 +32,24 @@ class ShellTest {
         press("Compare the prices of three suppliers")
         scrollTo("And with shipping?")
         press("Team")
-        see("This page is not in the phone app yet.")
+        see("Buys what the workshop needs")
         press("Tasks")
         scrollTo("And with shipping?")
         // Pressed again it goes back to its first screen.
         press("Tasks")
         gone("And with shipping?")
-        see("Name the product")
+        see("Order the parts")
     }
 
     @Test
     fun chatsIsTheOtherView() = openApp {
         press("Tasks")
-        see("Name the product")
+        see("Order the parts")
         press("Chats, 1 with something new")
         see("Supplier prices")
         assertFalse(has("New task"))
         press("Workspace")
-        see("Name the product")
+        see("Order the parts")
     }
 
     @Test
@@ -58,13 +58,13 @@ class ShellTest {
     @Test
     fun anotherCompanyShowsNothingOfTheFirst() = openApp(ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Acme Robotics"},{"id":"c2","name":"Beta"}]}""")) {
         press("Tasks")
-        see("Name the product")
+        see("Order the parts")
         computer.answers["tasks.list"] = """{"tasks":[${taskJson("x1", 1, "Bake the bread", "todo", null)}]}"""
         press("Switch company, now Acme Robotics")
         picture("companies")
         press("Beta")
         see("Bake the bread")
-        assertFalse(has("Name the product"))
+        assertFalse(has("Order the parts"))
         assertEquals("c2", computer.params("tasks.list").last().word("company_id"))
         assertTrue(computer.params("events.subscribe").any { it.word("company_id") == "c2" })
     }

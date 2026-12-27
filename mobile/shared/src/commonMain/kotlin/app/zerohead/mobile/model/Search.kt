@@ -8,19 +8,6 @@ import kotlinx.serialization.json.JsonObject
 data class SearchRoutine(val id: String, val title: String, val paused: Boolean)
 
 @Serializable
-data class BotSearchHit(
-    val bot: String,
-    @SerialName("task_id") val taskId: String,
-    val thread: String? = null,
-    val kind: String,
-    val text: String,
-    val seq: Long,
-)
-
-@Serializable
-data class BotSearchPage(val hits: List<BotSearchHit>, val next: String? = null)
-
-@Serializable
 data class PersonCandidate(val path: String, val name: String, val email: String? = null, val role: String? = null)
 
 @Serializable

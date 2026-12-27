@@ -135,7 +135,7 @@ data class BotEntry(
     val starred: Boolean = false,
     @SerialName("reply_to") val replyTo: BotQuote? = null,
     val source: BotSourceChat? = null,
-    val card: ChatCard? = null,
+    val card: UiBlock? = null,
     val work: List<BotWork> = emptyList(),
     val task: BotTask? = null,
     val handoff: BotAsk? = null,
@@ -181,12 +181,18 @@ data class BotQuote(val seq: Long, val kind: String, val text: String)
 @Serializable
 data class BotSourceChat(@SerialName("task_id") val taskId: String, val title: String)
 
+/** A card of an old chat. It only shows what was saved. */
 @Serializable
-data class ChatCard(
+data class OldCard(
+    val id: String,
+    @SerialName("turn_id") val turnId: String,
     val kind: String,
+    val status: String,
     val payload: JsonObject,
-    @SerialName("turn_id") val turnId: String? = null,
-)
+    val resolution: JsonObject? = null,
+) {
+    val block: UiBlock get() = UiBlock(id = id, kind = kind, status = status, payload = payload, resolution = resolution)
+}
 
 @Serializable
 data class BotWork(
@@ -218,6 +224,7 @@ data class BotSearchHit(
     val thread: String? = null,
     val seq: Long,
     val text: String,
+    val kind: String = "",
 )
 
 @Serializable

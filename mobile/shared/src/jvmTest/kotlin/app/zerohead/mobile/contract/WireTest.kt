@@ -40,7 +40,7 @@ class WireTest {
     @Test
     fun everyEventExists() {
         val known = wireType("Event").names("\"event\": \"([a-z_.]+)\"") + wireType("InstallEvent").names("\"event\": \"([a-z_.]+)\"")
-        val changes = texts("data").mapNotNull { (file, text) -> Regex("object \\w+Changes[\\s\\S]*").find(text)?.let { file to it.value } }
+        val changes = texts("data").mapNotNull { (file, text) -> Regex("object \\w+Changes[\\s\\S]*?\n\\}").findAll(text).joinToString("") { it.value }.ifEmpty { null }?.let { file to it } }
         assertTrue(changes.size > 8, "found only ${changes.map { it.first }}")
         for ((file, text) in changes) {
             for (event in text.names("\"([a-z_]+\\.[a-z_]+)\"")) assertTrue(event in known, "$event in $file is not an event")

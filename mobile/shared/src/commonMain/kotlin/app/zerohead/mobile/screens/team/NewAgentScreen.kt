@@ -63,7 +63,7 @@ fun NewAgentScreen(here: Here) {
                     work.run {
                         val chat = here.api.chats.open(agent.id)
                         here.back()
-                        here.openChat(chat.taskId, agent.id)
+                        here.openChat(chat.taskId, agent.name)
                     }
                 }
             },

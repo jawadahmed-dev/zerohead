@@ -146,7 +146,7 @@ fun TaskScreen(here: Here, id: String) {
         if (shown?.kind == "chat") {
             here.back()
             val actualAgent = shown.assigneeAgentId ?: here.all.chatOf(id)?.agentId
-            if (actualAgent != null) here.openChat(id, actualAgent)
+            if (actualAgent != null) here.openChat(id, here.all.nameOf(actualAgent))
         }
     }
     fun refresh() { task.refresh(); here.all.tasks.refresh() }

@@ -96,8 +96,8 @@ fun AgentScreen(here: Here, id: String) {
                     if (agent.adapter !in listOf("http", "process") && agent.deletedAt == null && (!retired || chat?.taskId != null)) {
                         OutlineButton(if (retired) "Read the chat" else "Talk to ${agent.name}", enabled = !work.busy) {
                             val task = chat?.taskId
-                            if (task != null) here.openChat(task, id) else work.run {
-                                here.openChat(here.api.chats.open(id).taskId, id)
+                            if (task != null) here.openChat(task, here.all.nameOf(id)) else work.run {
+                                here.openChat(here.api.chats.open(id).taskId, here.all.nameOf(id))
                             }
                         }
                     }

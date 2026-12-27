@@ -226,7 +226,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                     runCost(value)?.let { Note(it) }
                     value.taskId?.let { taskId ->
                         TextLink(if (chat == null) "Open the task" else "Open the chat") {
-                            if (chat == null) here.go(TaskRoute(taskId)) else here.openChat(taskId, value.agentId)
+                            if (chat == null) here.go(TaskRoute(taskId)) else here.openChat(taskId, here.all.nameOf(value.agentId))
                         }
                     }
                     if (value.status == "running") PlainButton("Stop") { stopping = true }

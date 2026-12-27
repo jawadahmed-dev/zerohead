@@ -44,8 +44,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+/** [old] is for the cards of an old chat, which can only be read. */
 @Composable
-fun UiBlocks(here: Here, blocks: List<UiBlock>) {
+fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (block in blocks) {
             if (block.companyId != null && block.companyId != here.company.id) continue
@@ -53,7 +54,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>) {
                 Raised {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         when (block.kind) {
-                            "decision_card" -> DecisionBlock(here, block)
+                            "decision_card" -> DecisionBlock(here, block, old)
                             "action_proposal" -> ProposalBlock(here, block)
                             "entity_snapshot" -> SnapshotBlock(here, block.payload)
                             "metric_table" -> MetricBlock(block.payload)
@@ -80,7 +81,7 @@ private fun UiBlock.canChange(here: Here) = status == "active" && companyId == h
 private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback)
 
 @Composable
-private fun DecisionBlock(here: Here, block: UiBlock) {
+private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {
     val payload = block.payload
     val fields = payload.objects("fields")
     val work = rememberWork()
@@ -88,6 +89,14 @@ private fun DecisionBlock(here: Here, block: UiBlock) {
     val active = block.canChange(here) && closed == null
     CardTitle(payload, "Decision")
     payload.text("summary")?.let { Note(it) }
+    if (old && block.status == "active") {
+        for (field in fields) {
+            val options = field.objects("options").mapNotNull { it.text("label") }
+            Note(field.text("label").orEmpty() + if (options.isEmpty()) "" else ": ${options.joinToString(", ")}")
+        }
+        Note("Unanswered")
+        return
+    }
     if (!active) {
         Note(closed ?: when (block.status) {
             "active" -> "Open this decision in its original conversation."

@@ -10,7 +10,6 @@ import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.ChatSlash
 import app.zerohead.mobile.model.HandoffView
 import app.zerohead.mobile.model.ChatFilesView
-import app.zerohead.mobile.model.ChatCard
 import app.zerohead.mobile.model.ChatModelCatalog
 import app.zerohead.mobile.model.ChatModelOption
 import app.zerohead.mobile.model.ChatRunLog
@@ -19,6 +18,7 @@ import app.zerohead.mobile.model.OldChat
 import app.zerohead.mobile.model.OldChatPage
 import app.zerohead.mobile.model.BotList
 import app.zerohead.mobile.model.BotPage
+import app.zerohead.mobile.model.OldCard
 import app.zerohead.mobile.rpc.ServerEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonElement
@@ -317,7 +317,7 @@ class OldChatsApi internal constructor(private val computer: Computer) {
         put("chat_id", chat)
     }.field("attachments")
 
-    suspend fun cards(chat: String): List<ChatCard> = computer.read("standalone_chat.ui_blocks") {
+    suspend fun cards(chat: String): List<OldCard> = computer.read("standalone_chat.ui_blocks") {
         put("chat_id", chat)
     }.whole()
 

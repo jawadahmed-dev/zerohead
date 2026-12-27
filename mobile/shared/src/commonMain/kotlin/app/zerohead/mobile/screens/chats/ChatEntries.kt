@@ -63,11 +63,13 @@ import app.zerohead.mobile.screens.approvals.ApprovalBody
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.approvals.AskAnswers
+import app.zerohead.mobile.screens.approvals.canApprove
 import app.zerohead.mobile.screens.approvals.rememberExact
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
@@ -146,7 +148,7 @@ internal fun ChatEntry(
             entry.run?.error?.takeIf { entry.run.status != "cancelled" }?.let { Note(errorFirst(it)) }
         }
         "request" -> entry.approvalId?.let { ChatApproval(here, it, "A request for you", refresh) }
-        "card" -> entry.card?.let { ChatUiBlock(it) }
+        "card" -> entry.card?.let { UiBlocks(here, listOf(it)) }
         "work", "handoff" -> if (entry.work.isEmpty() && entry.handoff == null) {
             Note(entry.task?.title ?: if (entry.kind == "work") "$bot started work" else "$bot asked another bot")
         }
@@ -347,9 +349,6 @@ private fun ChatApproval(here: Here, id: String, fallback: String, refresh: () -
             PlainButton("Look first") { here.go(ApprovalRoute(id)) }
         } else if (decided != null || request.status != "pending") {
             Note(decided ?: if (request.status == "approved") "You approved this." else request.reason ?: "This was not approved.")
-        } else if (request.kind == "tracker_write" || (request.external != null && request.handoff == null)) {
-            Note("Open it in zerohead on your computer")
-            PlainButton("Look first") { here.go(ApprovalRoute(id)) }
         } else {
             val exact = rememberExact(here, request)
             val bot = here.all.nameOf(request.agentId)
@@ -357,9 +356,8 @@ private fun ChatApproval(here: Here, id: String, fallback: String, refresh: () -
             if (request.ask != null) {
                 AskAnswers(here, request, bot) { decided = it; refresh() }
             } else {
-                val complete = exact == null || exact.value?.let { !it.hidden && !it.more && it.parts.isNotEmpty() } == true
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (complete) OutlineButton("Approve") { show = true }
+                    if (canApprove(request, exact)) OutlineButton("Approve") { show = true }
                     OutlineButton("Reject") { show = false }
                     PlainButton("Look first") { here.go(ApprovalRoute(id)) }
                 }

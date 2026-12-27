@@ -236,7 +236,7 @@ private fun openInboxTarget(here: Here, item: InboxItem) {
         item.proposalId != null -> here.go(MemoryProposalsRoute(here.all.proposalAgent(item.proposalId)))
         item.taskId != null -> {
             val bot = here.all.chatOf(item.taskId)
-            if (bot != null) here.openChat(item.taskId, bot.agentId) else here.go(TaskRoute(item.taskId))
+            if (bot != null) here.openChat(item.taskId, here.all.nameOf(bot.agentId)) else here.go(TaskRoute(item.taskId))
         }
         item.runId != null -> here.go(RunRoute(item.runId))
         item.routineId != null -> here.go(RoutineRoute(item.routineId))

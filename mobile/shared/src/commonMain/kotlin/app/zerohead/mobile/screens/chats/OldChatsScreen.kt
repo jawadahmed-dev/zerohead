@@ -28,7 +28,6 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.availableIn
 import app.zerohead.mobile.lib.clockTime
-import app.zerohead.mobile.model.ChatCard
 import app.zerohead.mobile.model.OldChat
 import app.zerohead.mobile.model.OldMessage
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -50,10 +49,9 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 
 @Composable
 internal fun OldChatsScreen(here: Here) {
@@ -128,7 +126,7 @@ internal fun OldChatScreen(here: Here, id: String) {
                                 Text(message.error ?: if (message.status == "failed") "Reply failed." else "Stopped.")
                             }
                         }
-                        for (card in cards.value.orEmpty().filter { it.turnId == message.id }) ChatUiBlock(card)
+                        UiBlocks(here, cards.value.orEmpty().filter { it.turnId == message.id }.map { it.block }, old = true)
                         val files = attachments.value.orEmpty().filter { it.messageId == message.id }
                             .map { if (it.chatId == null) it.copy(chatId = id) else it }
                         if (files.isNotEmpty()) Gallery(here, files)
@@ -188,11 +186,4 @@ private fun ContinueOldChat(here: Here, chat: OldChat, close: () -> Unit) {
             }
         }
     }
-}
-
-/** Temporary rendering for both transcript surfaces until the shared UI block renderer is integrated. */
-@Composable
-internal fun ChatUiBlock(card: ChatCard) {
-    val title = (card.payload["title"] as? JsonPrimitive)?.contentOrNull ?: card.kind.replace('_', ' ').replaceFirstChar { it.titlecase() }
-    ListRow(title, "Open it in zerohead on your computer", null, noteLines = 3, line = false)
 }

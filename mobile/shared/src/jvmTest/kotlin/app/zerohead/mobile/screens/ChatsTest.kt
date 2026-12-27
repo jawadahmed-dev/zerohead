@@ -18,7 +18,7 @@ class ChatsTest {
         "standalone_chat.list" to """{"chats":[{"id":"old","title":"Launch notes","last_message_at":$NOW,"company_id":"c1","archived_at":$NOW},{"id":"foreign","title":"Another company's chat","last_message_at":$NOW,"company_id":"c2"}]}""",
         "standalone_chat.get" to """{"chat":{"id":"old","title":"Launch notes","last_message_at":$NOW,"company_id":"c1"},"messages":[{"id":"msg","role":"user","content":"Which paper?","status":"complete","created_at":$NOW}],"has_more":false}""",
         "standalone_chat.attachments" to """{"attachments":[]}""",
-        "standalone_chat.ui_blocks" to """[{"kind":"snapshot","turn_id":"msg","payload":{"title":"The paper"}}]""",
+        "standalone_chat.ui_blocks" to """[{"id":"k1","kind":"decision_card","status":"active","turn_id":"msg","payload":{"title":"The paper","fields":[{"key":"p","label":"Paper","input":"single_choice","options":[{"value":"m","label":"Matt"},{"value":"g","label":"Glossy"}]}]}}]""",
         "standalone_chat.delete" to """{"deleted":true}""",
         "bot_chats.create_thread" to """{"chat":{"task_id":"ch2","agent_id":"a1","generation":1,"state":"not_sent"}}""",
         "bot_chats.search" to """{"hits":[{"task_id":"ch1","bot":"Ada","seq":2,"text":"Nordic Parts"}]}""",
@@ -158,7 +158,8 @@ class ChatsTest {
         press("Old chats")
         press("Launch notes")
         see("Which paper?")
-        see("Open it in zerohead on your computer")
+        see("Paper: Matt, Glossy")
+        see("Unanswered")
     }
 
     @Test
@@ -174,5 +175,30 @@ class ChatsTest {
         val sent = sent("bot_chats.create_thread")
         assertTrue(sent.toString().contains(""""at":"old_chat","chat_id":"old""""))
         assertTrue(computer.params("bot_chats.send").isEmpty())
+    }
+
+    /** A request to an app shows every word of it in the chat, and only then can be approved. */
+    @Test
+    fun anOutsideRequestIsReadInTheChat() = openApp(
+        answers + ("bot_chats.entries" to """{"entries":[{"seq":5,"kind":"request","text":"Send the order","at":$NOW,"approval_id":"p7"}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"state":"asks"}}""") +
+            ("approvals.list" to """{"approvals":[]}""") +
+            ("approvals.get" to """{"approval":{"id":"p7","kind":"external_action","title":"Send the order","details":"","agent_id":"a1","status":"pending","created_at":$NOW,"external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"cut"}}}"""),
+    ) {
+        press("Chats, 1 with something new")
+        press("Ada")
+        see("Please send 30 housings to our workshop.")
+        press("Approve")
+        assertTrue(computer.params("approvals.decide").isEmpty())
+    }
+
+    @Test
+    fun aCardIsAnsweredInTheChat() = openApp(
+        answers + ("bot_chats.entries" to """{"entries":[{"seq":5,"kind":"card","at":$NOW,"card":{"id":"b1","company_id":"c1","kind":"checklist_card","status":"active","created_at":$NOW,"payload":{"title":"Before the order","interactive":true,"items":[{"label":"Count the boxes","checked":false}]}}}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"state":"done"}}""") +
+            ("ui_blocks.toggle_check" to """{"id":"b1","company_id":"c1","kind":"checklist_card","status":"active","created_at":$NOW,"payload":{"title":"Before the order","interactive":true,"items":[{"label":"Count the boxes","checked":true}]}}"""),
+    ) {
+        press("Chats, 1 with something new")
+        press("Ada")
+        press("Count the boxes")
+        assertTrue(sent("ui_blocks.toggle_check").toString().contains("b1"))
     }
 }
