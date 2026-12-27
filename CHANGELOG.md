@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-28
+
 ### Added
 
-- **Sign in to an agent tool without a terminal.** Claude Code, Codex, Cursor and Antigravity have a **Sign in** button in **Settings → Agent tools** and when you make your first bot. It opens the tool’s own page, on any device, also in the phone apps. A reply that failed because a tool is signed out links to it. OpenCode and Pi still need a terminal once.
+- **Sign in to an agent tool without a terminal.** Claude Code, Codex, Cursor and Antigravity have a **Sign in** button in **Settings → Agent tools** and when you make your first bot. It opens the tool’s own page, on any device. A reply that failed because a tool is signed out links to it. OpenCode and Pi still need a terminal once.
 
 ### Changed
 
@@ -26,7 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Phone apps:** Approvals shows what you decided, instead of an error under **Decided**. The Inbox and a task’s page get their decided requests too.
 - A failed reply in a chat says why once. It was written up to three times.
 - A page of something that was deleted says so at once, instead of loading for two seconds and showing an ID.
 - A new bot’s chat no longer says that nothing runs when its introduction is about to.
