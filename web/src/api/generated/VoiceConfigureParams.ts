@@ -3,7 +3,7 @@ import type { Credential } from "./Credential";
 import type { VoiceMode } from "./VoiceMode";
 
 /**
- * `voice.configure` params (local-only).
+ * `voice.configure` params.
  *
  * `api_key` is removed from the raw JSON payload before normal deserialization, wrapped in
  * `Zeroizing<String>`, and never logged or echoed back. Passing `null` or `""` clears the stored

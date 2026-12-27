@@ -730,7 +730,6 @@ pub(crate) struct Said<'a> {
     pub body: &'a str,
     pub reply_to_seq: Option<i64>,
     pub uploads: Vec<String>,
-    pub remote: bool,
 }
 
 /// Writes a message or does what its `/` command says. The key is checked before either has an
@@ -784,7 +783,6 @@ pub(crate) fn say(state: &AppState, said: Said<'_>) -> Outcome<SentToChat> {
         Some(said.chat),
         None,
         said.body,
-        said.remote,
     )? {
         CommentSlash::Send(found) => found,
         CommentSlash::ControlNotice { notice } => {
@@ -861,7 +859,6 @@ pub(crate) fn send(
             body: &p.body,
             reply_to_seq: p.reply_to_seq,
             uploads: p.staged_upload_ids.unwrap_or_default(),
-            remote,
         },
     )?;
     let db = ready(state, &p.company_id)?;

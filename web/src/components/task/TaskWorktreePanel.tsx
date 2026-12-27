@@ -17,7 +17,7 @@ import {
   useWorktreeFileDiff,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasWorktrees } from "../../api/serverInfo";
+import { canChangeSettings, hasWorktrees } from "../../api/serverInfo";
 import type {
   CompanyId,
   Task,
@@ -41,7 +41,7 @@ export function TaskWorktreePanel({
   companyId: CompanyId;
   task: Task;
 }) {
-  const { connection } = useApi();
+  const { connection, hosted, isRemote } = useApi();
   const supported = hasWorktrees(connection.server);
   const diffQuery = useWorktreeDiff(supported ? companyId : null, supported ? task.id : null);
   const fileDiffMutation = useWorktreeFileDiff();
@@ -75,7 +75,7 @@ export function TaskWorktreePanel({
 
   const { worktree } = diff;
   const active = worktree.status === "active";
-  const isRemoteSession = typeof __ZEROHEAD_HOSTED__ !== "undefined" && __ZEROHEAD_HOSTED__;
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const totalInsertions = diff.files.reduce((sum, f) => sum + f.insertions, 0);
   const totalDeletions = diff.files.reduce((sum, f) => sum + f.deletions, 0);
 
@@ -223,7 +223,7 @@ export function TaskWorktreePanel({
             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             {copied === "path" ? "Copied path" : "Copy path"}
           </button>
-          {active && !isRemoteSession ? (
+          {active && mayChange ? (
             <>
               <button
                 type="button"
@@ -257,7 +257,7 @@ export function TaskWorktreePanel({
         </div>
       </div>
 
-      {active && isRemoteSession ? (
+      {active && !mayChange ? (
         <p className="text-xs text-[var(--text-muted)]">
           Merge, pull request, and discard actions are available on the computer itself.
         </p>

@@ -1,6 +1,6 @@
 //! Local host directory browsing and folder creation (`plan/43`, API level 43).
 //!
-//! Strictly local-only: `rpc::dispatch` rejects both methods when `remote == true`.
+//! Any paired device may use both, also through the relay (API level 80).
 //! Never recursive, never spawns `git`, and uses zero `unsafe` code.
 
 use std::fs::FileType;

@@ -40,6 +40,7 @@ import { useBotChats } from "../api/botChats";
 import { useApi } from "../api/provider";
 import type { Run } from "../api/types";
 import {
+  canChangeSettings,
   hasAgentProjects,
   hasAllConnectors,
   hasAntigravity,
@@ -142,7 +143,7 @@ export function AgentDetailPage() {
   const { agentId } = useParams<{ agentId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedFile = searchParams.get("file");
-  const { activeCompanyId, connection, isRemote, reconnectNow } = useApi();
+  const { activeCompanyId, connection, hosted, isRemote, reconnectNow } = useApi();
 
   const agentQuery = useAgent(activeCompanyId, agentId ?? null);
   const agentsQuery = useAgents(activeCompanyId);
@@ -965,7 +966,7 @@ export function AgentDetailPage() {
                               ? `${ADAPTER_LABELS[agent.adapter] ?? agent.adapter} is on cooldown until ${clockTime(cd.until_at, now)}.`
                               : `${ADAPTER_LABELS[agent.adapter] ?? agent.adapter}'s usage window is full${fullWindow?.resets_at ? ` until ${clockTime(fullWindow.resets_at, now)}` : ""}.`}
                           </span>
-                          {cd && !isRemote ? (
+                          {cd && canChangeSettings({ connection, hosted, isRemote }) ? (
                             <button
                               type="button"
                               disabled={clearCooldown.isPending}

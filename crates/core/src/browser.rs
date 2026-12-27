@@ -284,7 +284,7 @@ pub struct BrowserSessionSummary {
     pub last_activity_at: Option<i64>,
 }
 
-/// Params for `browser.config_set` (`LOCAL_ONLY`, API level 62).
+/// Params for `browser.config_set` (API level 62, available to paired devices from level 80).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 pub struct BrowserConfigSetParams {
@@ -333,7 +333,7 @@ pub struct BrowserPolicyResult {
     pub policy: BrowserPolicy,
 }
 
-/// Params for `browser.profile_reset` (`LOCAL_ONLY`, API level 62).
+/// Params for `browser.profile_reset` (API level 62, available to paired devices from level 80).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BrowserProfileResetParams {

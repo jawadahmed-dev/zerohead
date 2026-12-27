@@ -15,7 +15,7 @@ import {
   useSetBrowserPolicy,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasManagedBrowser } from "../../api/serverInfo";
+import { canChangeSettings, hasManagedBrowser } from "../../api/serverInfo";
 import type {
   BrowserApprovalPolicy,
   BrowserCheckStatus,
@@ -134,7 +134,7 @@ export function BrowserCard() {
 
   if (!hasManagedBrowser(connection.server)) return null;
 
-  const readOnlyLocal = hosted || isRemote;
+  const readOnly = !canChangeSettings({ connection, hosted, isRemote });
   const status = statusQuery.data;
 
   return (
@@ -173,7 +173,7 @@ export function BrowserCard() {
           <BrowserRuntimeConfigForm
             key={`${status.config.updated_at}:${status.config.binary_path ?? ""}:${status.config.max_concurrent_pages}:${status.config.idle_shutdown_secs}`}
             status={status}
-            readOnly={readOnlyLocal}
+            readOnly={readOnly}
           />
 
           {activeCompanyId ? (
@@ -181,7 +181,7 @@ export function BrowserCard() {
               <BrowserProfileSection
                 companyId={activeCompanyId}
                 status={status}
-                readOnly={readOnlyLocal}
+                readOnly={readOnly}
               />
 
               {policyQuery.error ? (
@@ -285,7 +285,7 @@ function BrowserReadinessSection({
         <div className="voice-setup-box" data-testid="browser-install-instructions">
           <div className="voice-instructions border-t-0 pt-0">
             <span className="text-xs text-[var(--text-secondary)]">
-              Install Chrome, Chromium, Edge, or Brave on this computer, then re-check:
+              Install Chrome, Chromium, Edge, or Brave on the computer, then re-check:
             </span>
             <pre className="voice-instructions-code">{instructions}</pre>
             <div className="flex flex-wrap items-center gap-2">
@@ -367,7 +367,7 @@ function BrowserRuntimeConfigForm({
       }}
     >
       <div className="space-y-1">
-        <h3 className="font-medium text-[var(--text)]">Runtime on this computer</h3>
+        <h3 className="font-medium text-[var(--text)]">Runtime on the computer</h3>
         {readOnly ? (
           <p className="text-xs text-[var(--text-secondary)]" data-testid="browser-local-only-note">
             Binary path, page cap, idle shutdown, and profile resets can only be changed on the
@@ -380,7 +380,7 @@ function BrowserRuntimeConfigForm({
         <Field
           label="Chromium binary path"
           htmlFor="browser-binary-path"
-          hint="Leave empty to auto-discover Chrome, Chromium, Edge, or Brave on this computer."
+          hint="Leave empty to auto-discover Chrome, Chromium, Edge, or Brave on the computer."
         >
           <Input
             id="browser-binary-path"
@@ -706,7 +706,7 @@ function BrowserPolicyForm({
           {allowLocalhost ? (
             <p className="browser-localhost-warning" data-testid="browser-localhost-warning">
               Loopback access is enabled for this company: browser-enabled agents can reach local
-              dev servers bound to localhost on this computer. Private LAN and cloud metadata
+              dev servers bound to localhost on the computer. Private LAN and cloud metadata
               addresses remain blocked.
             </p>
           ) : null}

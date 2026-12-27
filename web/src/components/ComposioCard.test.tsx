@@ -90,7 +90,7 @@ describe("Settings → Composio", () => {
       { "composio.status": () => ({ key: { set: true }, triggers: { on: false, linked: false } }) },
       TRIGGERS_API_LEVEL,
     );
-    expect(await screen.findByText(/need this computer linked to zerohead Connect/)).toBeInTheDocument();
+    expect(await screen.findByText(/need the computer linked to zerohead Connect/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Turn on triggers" })).toBeNull();
   });
 

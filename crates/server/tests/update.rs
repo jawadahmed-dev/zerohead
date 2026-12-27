@@ -328,6 +328,29 @@ async fn the_mode_is_set_kept_and_announced_and_wakes_no_agent() {
     server.stop().await;
 }
 
+/// A paired device checks, sets the mode and starts the update, as an app on the computer does.
+#[tokio::test]
+async fn a_relayed_session_checks_sets_the_mode_and_updates() {
+    let site = Site::good();
+    let server = TestServer::start_with(|config| config.update = site.options(quick())).await;
+    let mut phone = common::relay::Relayed::open(&server).await;
+    phone.ok("update.set_mode", json!({"mode": "notify"})).await;
+    assert_eq!(
+        server.server.store().update_state().unwrap().mode,
+        Some(zerohead_core::UpdateMode::Notify)
+    );
+    assert_eq!(phone.ok("update.check", json!({})).await["available"], NEXT);
+    phone
+        .ok("update.dismiss_notes", json!({"version": RUNNING}))
+        .await;
+    phone.ok("update.apply", json!({})).await;
+    eventually("the helper to start", async || {
+        !site.unit.started().is_empty()
+    })
+    .await;
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_check_finds_a_signed_release_and_says_so_and_a_bad_one_is_not_shown() {
     let site = Site::good();

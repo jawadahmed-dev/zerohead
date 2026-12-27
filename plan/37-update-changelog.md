@@ -119,7 +119,7 @@ All update UI remains **plain text, no amber** (`DESIGN.md`: amber is only for w
 
 - **Home:** After a successful update (`phase` is `done` or `idle` with `installed_notes` present and `seen_notes_version != running`), Home shows one quiet, dismissible card/banner: `"Updated to 0.15.0 — What's new"` with an expand toggle and a `×` dismiss button (`update.dismiss_notes`).
 - **Settings → Updates:** Keeps a `"What's new in 0.15.0"` disclosure link for the currently running version even after the Home banner is dismissed.
-- **Remote sessions (`Session::remote`):** Can view `available_notes` and `installed_notes` read-only. Calling `update.dismiss_notes` from a remote session follows `plan/10` §6 (`ON_THE_COMPUTER` refusal, or web falls back to `localStorage` dismissal for that browser so remote users can still close the banner).
+- **Remote sessions:** Paired devices can call `update.dismiss_notes` from API 80. Clients use a dismissal on the device when connected to an older computer.
 
 ---
 
@@ -204,6 +204,6 @@ ALTER TABLE update_state ADD COLUMN seen_notes_version TEXT;
 2. **Where should the post-update "What's new" banner appear?**
    - *Recommended default:* **Home (dismissible per-version via `instance.sqlite`) + Settings → Updates (persistent disclosure for the running version)**, and **not** in Inbox (`plan/29`), keeping host updates separate from company/agent work.
 3. **Should `update.dismiss_notes` be allowed from remote sessions (`Session::remote`)?**
-   - *Recommended default:* **Keep all `update.*` mutations local-only** (`ON_THE_COMPUTER`, matching `plan/10` §6), and let remote web/TUI sessions dismiss the banner locally in `localStorage` / session state.
+   - Decision (2026-12-27). Allow `update.dismiss_notes` from paired devices at API 80.
 4. **How many past versions should `notes.json` bundle for multi-version jumps?**
    - *Recommended default:* **Up to 10 versions** (64 KiB total cap, 16 KiB per version), which covers months of releases in one immutable, signed fetch.

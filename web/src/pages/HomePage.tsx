@@ -16,7 +16,7 @@ import {
   useTaskTeams,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasAgentProjects, hasOperator, hasSlashDispatch, hasPersonalTodos, hasRunLimits } from "../api/serverInfo";
+import { canChangeSettings, hasAgentProjects, hasOperator, hasPersonalTodos, hasRunLimits, hasSlashDispatch } from "../api/serverInfo";
 import {
   isApiError,
   type AdapterKind,
@@ -67,7 +67,6 @@ import {
   trackerWriteSummary,
 } from "../lib/trackers";
 import {
-  canChangeUpdates,
   dismissLocalWhatsNew,
   holdSentence,
   localDismissedWhatsNew,
@@ -506,7 +505,7 @@ export function HomePage() {
   async function dismissWhatsNew() {
     if (!updateStatus) return;
     const version = updateStatus.running;
-    if (!canChangeUpdates({ hosted, isRemote })) {
+    if (!canChangeSettings({ connection, hosted, isRemote })) {
       dismissLocalWhatsNew(version);
       setLocalDismissedNotes(version);
       setWhatsNewOpen(false);

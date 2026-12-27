@@ -28,7 +28,7 @@
 
 ## 3. What was found while building
 
-- The computer sends one event for what happened, not one for each thing that follows. A new approval is also in the Inbox, and only `approval.requested` says so. `data/Changes.kt` holds these connections and has to stay in step with `web/src/api/events.ts`.
+- The computer sends one event for what happened, not one for each thing that follows. A new approval is also in the Inbox, and only `approval.requested` says so. The `…Changes` object at the end of each file in `data/` holds these connections and has to stay in step with `web/src/api/events.ts`.
 - Compose 1.13 needs Android SDK 37.1 to compile. The app still targets 36.
 
 ## 4. What is next

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { UpdateStatus } from "../api/types";
 import {
   canApply,
-  canChangeUpdates,
   dismissedVersion,
   dismissLocalWhatsNew,
   dismissVersion,
@@ -260,14 +259,6 @@ describe("after an update that did not finish", () => {
       version: "0.2.0",
       text: "zerohead 0.2.0 is available.",
     });
-  });
-});
-
-describe("who may change updates", () => {
-  it("only this computer's own app", () => {
-    expect(canChangeUpdates({ hosted: false, isRemote: false })).toBe(true);
-    expect(canChangeUpdates({ hosted: true, isRemote: false })).toBe(false);
-    expect(canChangeUpdates({ hosted: false, isRemote: true })).toBe(false);
   });
 });
 

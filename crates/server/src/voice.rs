@@ -70,7 +70,6 @@ const MAX_STDERR_CAPTURE: usize = 64 * 1024;
 /// Default OpenAI-compatible transcription endpoint.
 pub(crate) const DEFAULT_VOICE_API_URL: &str = "https://api.openai.com/v1/audio/transcriptions";
 
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
 /// Current AAD context for sealing the install-level voice transcription API key.
 pub(crate) const VOICE_KEY_CONTEXT: [&str; 3] = ["instance", "voice", "transcription_key"];
 /// Legacy AAD context kept for transparent read fallback from `chat_bridges`.
@@ -837,35 +836,29 @@ pub fn resolve_whisper_binary(
 pub fn validate_ggml_model_file(path: &Path) -> Result<u64, String> {
     let meta = std::fs::metadata(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            format!("model file not found at `{}`", path.display())
+            "The model file was not found.".into()
         } else {
-            format!("could not read model file `{}`: {e}", path.display())
+            format!("could not read model file: {e}")
         }
     })?;
     if meta.is_dir() {
-        return Err(format!(
-            "`{}` is a directory, not a GGML `.bin` model file",
-            path.display()
-        ));
+        return Err("The model file is a directory, not a GGML `.bin` model file".into());
     }
     if !meta.is_file() {
-        return Err(format!("`{}` is not a regular file", path.display()));
+        return Err("The model file is not a regular file".into());
     }
     let size = meta.len();
     if size == 0 {
-        return Err(format!("model file `{}` is empty", path.display()));
+        return Err("model file is empty".into());
     }
     if size < 4 {
-        return Err(format!(
-            "model file `{}` is truncated (smaller than 4-byte GGML header)",
-            path.display()
-        ));
+        return Err("model file is truncated (smaller than 4-byte GGML header)".into());
     }
-    let mut file = std::fs::File::open(path)
-        .map_err(|e| format!("could not open model file `{}`: {e}", path.display()))?;
+    let mut file =
+        std::fs::File::open(path).map_err(|e| format!("could not open model file: {e}"))?;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic)
-        .map_err(|e| format!("could not read header of `{}`: {e}", path.display()))?;
+        .map_err(|e| format!("could not read the model header: {e}"))?;
     if magic == GGML_MAGIC_LE || magic == GGML_MAGIC_BE {
         return Ok(size);
     }
@@ -962,28 +955,19 @@ pub(crate) fn probe_whisper_binary(
 ) -> Result<(), String> {
     let meta = std::fs::metadata(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            format!("whisper-cli binary not found at `{}`", path.display())
+            "The whisper-cli binary was not found.".into()
         } else {
-            format!("could not inspect `{}`: {e}", path.display())
+            format!("Could not inspect the whisper-cli binary: {e}")
         }
     })?;
-    if meta.is_dir() {
-        return Err(format!(
-            "`{}` is a directory, not an executable binary",
-            path.display()
-        ));
-    }
     if !meta.is_file() {
-        return Err(format!("`{}` is not a regular file", path.display()));
+        return Err("The whisper-cli binary must be a regular file.".into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         if meta.permissions().mode() & 0o111 == 0 {
-            return Err(format!(
-                "`{}` is not executable (set execute permission with chmod +x)",
-                path.display()
-            ));
+            return Err("The whisper-cli binary is not executable.".into());
         }
     }
     let mut cmd = Command::new(path);
@@ -995,28 +979,12 @@ pub(crate) fn probe_whisper_binary(
     let deadline = Instant::now() + WHISPER_PROBE_TIMEOUT;
     match run_command_with_deadline(cmd, deadline, cancel, "whisper-cli probe") {
         Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let detail = stderr.trim();
-            if detail.is_empty() {
-                Err(format!(
-                    "`{} --help` exited with status {}",
-                    path.display(),
-                    out.status
-                ))
-            } else {
-                Err(format!(
-                    "`{} --help` failed ({}): {detail}",
-                    path.display(),
-                    out.status
-                ))
-            }
-        }
-        Err(CommandError::Cancelled) => Err("binary probe was cancelled".into()),
-        Err(CommandError::NotFound) => Err(format!(
-            "whisper-cli binary not found at `{}`",
-            path.display()
+        Ok(out) => Err(format!(
+            "The whisper-cli probe exited with status {}.",
+            out.status
         )),
+        Err(CommandError::Cancelled) => Err("binary probe was cancelled".into()),
+        Err(CommandError::NotFound) => Err("The whisper-cli binary was not found.".into()),
         Err(CommandError::TimedOut(m) | CommandError::Other(m)) => Err(m),
     }
 }
@@ -1759,10 +1727,9 @@ fn transcode_to_wav_with(
         }
     };
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(VoiceError::Failed(format!(
-            "could not convert audio to WAV with ffmpeg: {}",
-            stderr.trim()
+            "could not convert audio to WAV with ffmpeg ({}).",
+            output.status
         )));
     }
     let meta = std::fs::metadata(out.path())
@@ -1820,23 +1787,19 @@ fn run_whisper(
     let output =
         run_command_with_deadline(cmd, deadline, cancel, "local transcription").map_err(|err| {
             match err {
-                CommandError::NotFound => WhisperError::NotFound(format!(
-                    "local transcription binary `{}` was not found",
-                    program.display()
-                )),
+                CommandError::NotFound => {
+                    WhisperError::NotFound("the local transcription binary was not found".into())
+                }
                 CommandError::Cancelled => WhisperError::Cancelled,
                 CommandError::TimedOut(msg) => WhisperError::TimedOut(msg),
                 CommandError::Other(msg) => WhisperError::Failed(msg),
             }
         })?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim();
-        return Err(WhisperError::Failed(if detail.is_empty() {
-            format!("local transcription exited with status {}", output.status)
-        } else {
-            format!("local transcription failed: {detail}")
-        }));
+        return Err(WhisperError::Failed(format!(
+            "local transcription exited with status {}",
+            output.status
+        )));
     }
     let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     if text.is_empty() && !allow_empty {
@@ -1850,6 +1813,7 @@ fn run_whisper(
 pub(crate) struct CommandOutput {
     pub(crate) status: ExitStatus,
     pub(crate) stdout: Vec<u8>,
+    #[cfg(test)]
     pub(crate) stderr: Vec<u8>,
 }
 
@@ -2080,11 +2044,12 @@ pub(crate) fn run_command_with_deadline(
             }
         },
     };
-    let (stdout, stderr) = drain_result?;
+    let (stdout, _stderr) = drain_result?;
     Ok(CommandOutput {
         status,
         stdout,
-        stderr,
+        #[cfg(test)]
+        stderr: _stderr,
     })
 }
 
@@ -2134,7 +2099,6 @@ pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     mut raw: Value,
-    remote: bool,
     cancel: &CancellationToken,
 ) -> Outcome<Value> {
     match method {
@@ -2153,9 +2117,6 @@ pub(crate) async fn dispatch(
             })
             .await?;
             rpc::result(status)
-        }
-        "voice.configure" | "voice.test" | "voice.install" | "voice.install_cancel" if remote => {
-            Err(RpcError::conflict(LOCAL_ONLY).into())
         }
         "voice.configure" => {
             let status = configure(state, &mut raw, cancel).await?;

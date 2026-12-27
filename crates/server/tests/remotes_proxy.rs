@@ -2,6 +2,8 @@
 //! computer keeps none of it.
 
 mod common;
+#[path = "../../connectors/tests/openrouter_standin/mod.rs"]
+mod openrouter_standin;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,6 +11,7 @@ use std::time::Duration;
 
 use common::{IncomingFrame, PATIENCE, TestServer, fake_agent};
 use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
+use openrouter_standin::OpenRouterStandin;
 use serde_json::{Value, json};
 use zerohead_core::ErrorCode;
 use zerohead_link::testing::FakeService;
@@ -596,87 +599,40 @@ async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer()
         ("push.unsubscribe", json!({}), ErrorCode::Conflict, NO_PUSH),
         ("push.test", json!({}), ErrorCode::Conflict, NO_PUSH),
         ("push.set_live", json!({}), ErrorCode::Conflict, NO_PUSH),
-        // Updates: the other computer's refusal, in its words (`plan/10` §6).
-        (
-            "update.check",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "update.apply",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "update.set_mode",
-            json!({"mode": "off"}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "update.dismiss_notes",
-            json!({"version": "0.14.0"}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        // Composio install-level key controls: same local-only rule (`plan/11` §7).
-        (
-            "composio.set_key",
-            json!({"api_key": (["made", "up", "remote", "key"].join("-"))}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "composio.remove_key",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "composio.test_key",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        // The OpenRouter key: the same rule (`plan/15` §4).
-        (
-            "openrouter.set_key",
-            json!({"api_key": (["made", "up", "remote", "key"].join("-"))}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "openrouter.remove_key",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
-        (
-            "openrouter.test_key",
-            json!({}),
-            ErrorCode::Conflict,
-            ON_THE_COMPUTER,
-        ),
     ];
     for (method, params, code, message) in blocked {
         let error = proxy.call(method, params).await.unwrap_err();
         assert_eq!(error.code, code, "{method}");
         assert_eq!(error.message, message, "{method}");
     }
-    // The state of the computer the socket reaches may be seen, and nothing about it changed.
-    let seen = proxy.ok("update.status", json!({})).await;
-    assert_eq!(seen["running"], env!("CARGO_PKG_VERSION"));
-    let composio_seen = proxy.ok("composio.status", json!({})).await;
-    assert_eq!(composio_seen["key"], json!({"set": false}));
-    let openrouter_seen = proxy.ok("openrouter.status", json!({})).await;
-    assert_eq!(openrouter_seen["key"], json!({"set": false}));
-    assert_eq!(
-        pair.home.server.store().update_state().unwrap().mode,
-        None,
-        "a remote device changed the other computer's update mode"
-    );
+    // The settings of the computer the socket reaches are changed there, and not on this one.
+    let set = proxy.ok("update.set_mode", json!({"mode": "off"})).await;
+    assert_eq!(set["mode"], "off");
+    let limits = proxy
+        .ok("instance.update_settings", json!({"max_runs": 5}))
+        .await;
+    assert_eq!(limits["settings"]["max_runs"], 5);
+    let key = ["sk", "or", "made", "up", "proxy"].join("-");
+    let openrouter = OpenRouterStandin::start(key.clone()).await;
+    pair.home
+        .server
+        .point_openrouter_at(&openrouter.url)
+        .unwrap();
+    let saved = proxy
+        .ok("openrouter.set_key", json!({"api_key": key}))
+        .await;
+    assert_eq!(saved["status"]["key"], json!({"set": true}));
+    assert!(!saved.to_string().contains(&key));
+    let mode = |server: &TestServer| server.server.store().update_state().unwrap().mode;
+    let has_key = |server: &TestServer| {
+        let config = server.server.store().get_openrouter_config().unwrap();
+        config.api_key_sealed.is_some()
+    };
+    assert_eq!(mode(&pair.home), Some(zerohead_core::UpdateMode::Off));
+    assert_eq!(mode(&pair.work), None);
+    assert_eq!(pair.home.server.engine().max_runs(), 5);
+    assert_ne!(pair.work.server.engine().max_runs(), 5);
+    assert!(has_key(&pair.home) && !has_key(&pair.work));
     // Binary frames are ignored on `/ws` (matching `WsTransport::recv`) and must not close the
     // proxy.
     proxy.send_binary(vec![0x01, 0x02, 0x03]).await;

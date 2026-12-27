@@ -2,8 +2,7 @@
 //!
 //! The key is read apart from the other fields before anything parses them, checked with
 //! OpenRouter, sealed under `<data dir>/connector.key` and never sent back: not in an answer, an
-//! event, an error, a log or the activity log. Setting, testing and removing it is done on the
-//! computer itself; a remote session sees only whether a key is set.
+//! event, an error, a log or the activity log. Every paired device may set, test and remove it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -28,7 +27,6 @@ use crate::composio::{blocking, take_api_key};
 use crate::connectors::ConnectorRuntime;
 use crate::rpc::{self, Failure, Outcome};
 
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
 const REFUSED_NEW: &str = "OpenRouter refused that key. Check the key and try again.";
 const REFUSED_SAVED: &str = "OpenRouter refused the saved key. Replace it in Settings.";
 const UNREACHABLE: &str = "OpenRouter could not be reached. Try again later.";
@@ -79,14 +77,10 @@ pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     mut raw: Value,
-    remote: bool,
     cancel: &CancellationToken,
 ) -> Outcome<Value> {
     match method {
         "openrouter.status" => rpc::result(status(state).await?),
-        "openrouter.set_key" | "openrouter.remove_key" | "openrouter.test_key" if remote => {
-            Err(RpcError::conflict(LOCAL_ONLY).into())
-        }
         "openrouter.set_key" => {
             let key = take_api_key(&mut raw)?
                 .ok_or_else(|| RpcError::invalid("paste your OpenRouter key"))?;

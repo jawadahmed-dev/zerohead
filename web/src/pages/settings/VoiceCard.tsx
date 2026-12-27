@@ -16,7 +16,7 @@ import {
   useVoiceStatus,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasQuickCapture, hasVoiceSetup } from "../../api/serverInfo";
+import { canChangeSettings, hasQuickCapture, hasVoiceSetup } from "../../api/serverInfo";
 import type {
   VoiceCheckStatus,
   VoiceConfigureParams,
@@ -62,7 +62,7 @@ export function VoiceCard() {
   const { data: status, error, isFetching, refetch } = useVoiceStatus();
   if (!hasQuickCapture(connection.server)) return null;
   const supportsSetup = hasVoiceSetup(connection.server);
-  const readOnly = hosted || isRemote;
+  const readOnly = !canChangeSettings({ connection, hosted, isRemote });
 
   return (
     <Card id="voice" className="space-y-3 p-4 scroll-mt-4 text-sm">
@@ -116,7 +116,7 @@ function VoiceReadOnly({ status }: { status: VoiceStatus }) {
       {status.install?.phase === "running" && (
         <VoiceInstallProgress install={status.install} />
       )}
-      <p className="text-[var(--text-secondary)]">Change voice settings on this computer.</p>
+      <p className="text-[var(--text-secondary)]">Change voice settings on the computer.</p>
     </div>
   );
 }
@@ -506,7 +506,7 @@ function VoiceForm({
             )}
 
             <p className="text-[var(--text-secondary)]">
-              Audio stays on this computer and is deleted right after transcription.
+              Audio stays on the computer and is deleted right after transcription.
             </p>
           </>
         )}

@@ -14,7 +14,7 @@ import {
   useUnpairChatBridge,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasChatBridge, hasChatVoiceNotes } from "../api/serverInfo";
+import { canChangeSettings, hasChatBridge, hasChatVoiceNotes } from "../api/serverInfo";
 import type {
   ChatBridgeConfig,
   ChatChannelStatus,
@@ -22,7 +22,6 @@ import type {
   ChatPlatform,
   ChatVoiceTarget,
 } from "../api/types";
-import { canChangeComposioKey } from "../lib/composio";
 import { formatErrorMessage } from "../lib/errors";
 import { formatTimestamp } from "../lib/format";
 import { Button, Card, Field, InlineAlert, Input, Select } from "./ui";
@@ -62,7 +61,7 @@ function stateLabel(channel: ChatChannelStatus | undefined): string {
 
 /**
  * Settings → Chat bridge (`plan/35`, API level 40): Telegram (primary), Slack, and WhatsApp.
- * Hidden below CHAT_BRIDGE_API_LEVEL; read-only in remote Connect sessions.
+ * Hidden below CHAT_BRIDGE_API_LEVEL; read-only where `canChangeSettings` says so.
  */
 export function ChatBridgeCard() {
   const { connection, hosted, isRemote, activeCompanyId } = useApi();
@@ -98,7 +97,7 @@ export function ChatBridgeCard() {
 
   if (!shown) return null;
 
-  const mayChange = canChangeComposioKey({ hosted, isRemote });
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const busy =
     configure.isPending ||
     remove.isPending ||
@@ -143,7 +142,7 @@ export function ChatBridgeCard() {
         setAppSecret("");
         setVerifyToken("");
       }
-      setNotice("Credentials verified and sealed on this computer.");
+      setNotice("Credentials verified and sealed on the computer.");
     } catch (err) {
       setProblem(formatErrorMessage(err, "Could not save chat bridge credentials."));
     }
@@ -241,7 +240,7 @@ export function ChatBridgeCard() {
         Unlike zerohead Connect, messages sent over Telegram, Slack, or WhatsApp are not end-to-end
         encrypted with zerohead and transit those platforms&apos; servers. When enabled, company
         names, agent names, Inbox titles, and (unless <strong>Titles only</strong> is on) short
-        snippets leave this computer.
+        snippets leave the computer.
       </div>
 
       {/* Platform tabs */}

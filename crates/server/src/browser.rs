@@ -41,9 +41,6 @@ use crate::AppState;
 use crate::composio::blocking;
 use crate::rpc::{self, Failure, Outcome};
 
-/// Refusal text for local-only install mutations over remote Connect sessions.
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
-
 /// Reserved `ExternalRequest.connector_id` used for browser write approvals so browser approvals
 /// share Zerohead's exact approval-gate and `approval_run` pipeline with zero schema migrations.
 pub(crate) const BROWSER_APPROVAL_CONNECTOR_ID: &str = "__browser__";
@@ -1018,19 +1015,11 @@ async fn flush_pending_frames(
 // Client RPC Handlers (`browser.*`)
 // ============================================================================
 
-pub(crate) async fn dispatch_rpc(
-    state: &AppState,
-    method: &str,
-    raw: Value,
-    remote: bool,
-) -> Outcome<Value> {
+pub(crate) async fn dispatch_rpc(state: &AppState, method: &str, raw: Value) -> Outcome<Value> {
     match method {
         "browser.status" => rpc::result(rpc_status(state).await?),
         "browser.config_get" => rpc::result(rpc_config_get(state).await?),
         "browser.config_set" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
             let p: BrowserConfigSetParams = rpc::params(raw)?;
             rpc::result(rpc_config_set(state, p).await?)
         }
@@ -1043,9 +1032,6 @@ pub(crate) async fn dispatch_rpc(
             rpc::result(rpc_policy_set(state, p).await?)
         }
         "browser.profile_reset" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
             let p: BrowserProfileResetParams = rpc::params(raw)?;
             rpc::result(rpc_profile_reset(state, p).await?)
         }

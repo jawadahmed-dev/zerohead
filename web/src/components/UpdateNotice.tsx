@@ -2,8 +2,8 @@ import { useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, X } from "lucide-react";
 import { useApplyUpdate, useUpdateStatus } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasUpdateNotes, hasUpdates } from "../api/serverInfo";
-import { canChangeUpdates, dismissedVersion, dismissVersion, noticeFor } from "../lib/updates";
+import { canChangeSettings, hasUpdateNotes, hasUpdates } from "../api/serverInfo";
+import { dismissedVersion, dismissVersion, noticeFor } from "../lib/updates";
 import { ReleaseNotesView } from "./ReleaseNotesView";
 import { refusalWords } from "./UpdatesCard";
 import { Button } from "./ui";
@@ -12,7 +12,7 @@ import { Button } from "./ui";
  * In notify mode, when a version is available: one calm line at the top, in the style of the
  * reconnect line (`plan/10` §6). Dismissed per version; a newer version shows it again. It is
  * not the PWA's "A new version of zerohead is ready" (that one is about this app's own files).
- * A remote session sees the line and no Update button.
+ * Where `canChangeSettings` says no, the line has no Update button.
  */
 export function UpdateNotice() {
   const { connection, hosted, isRemote } = useApi();
@@ -75,7 +75,7 @@ export function UpdateNotice() {
               What&apos;s new
             </Button>
           ) : null}
-          {canChangeUpdates({ hosted, isRemote }) ? (
+          {canChangeSettings({ connection, hosted, isRemote }) ? (
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => void update()}>
               Update
             </Button>

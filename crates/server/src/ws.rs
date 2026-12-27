@@ -237,14 +237,17 @@ impl Session {
 
 /// How many `connectors.test` requests one connection may have running at once.
 const MAX_CONCURRENT_TESTS: usize = 4;
+/// The same for a relayed device's settings, which have places of their own: opening Settings reads
+/// several at once, and must not be refused because a test is running.
+const MAX_CONCURRENT_SETTINGS: usize = 8;
 
 /// One of a connection's places for `connectors.test`. It is given back when it is dropped, so
 /// a task that panics cannot keep it.
 struct TestSlot(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl TestSlot {
-    fn take(running: &std::sync::Arc<std::sync::atomic::AtomicUsize>) -> Option<Self> {
-        if running.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_TESTS {
+    fn take(running: &std::sync::Arc<std::sync::atomic::AtomicUsize>, most: usize) -> Option<Self> {
+        if running.fetch_add(1, Ordering::AcqRel) >= most {
             running.fetch_sub(1, Ordering::AcqRel);
             return None;
         }
@@ -300,6 +303,7 @@ async fn serve_inner<T: Transport>(
     let _end_tests = tests_cancel.clone().drop_guard();
     let (answers, mut answered) = tokio::sync::mpsc::unbounded_channel::<zerohead_core::Response>();
     let tests_running = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let settings_running = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // When the device was last found in the database, for the event branches.
     let mut checked_at: Option<tokio::time::Instant> = None;
     let mut events = state.engine.subscribe();
@@ -401,9 +405,17 @@ async fn serve_inner<T: Transport>(
                         request.method.as_str(),
                         "harness.models" | "openrouter.models"
                     ) && wants_refresh(request.params.as_ref()))
-                        || (request.method == "update.check" && !session.remote))
+                        || request.method == "update.check"
+                        || (session.remote && remote_settings_run_in_background(&request.method)))
                 {
-                    let Some(slot) = TestSlot::take(&tests_running) else {
+                    let settings =
+                        session.remote && remote_settings_run_in_background(&request.method);
+                    let slot = if settings {
+                        TestSlot::take(&settings_running, MAX_CONCURRENT_SETTINGS)
+                    } else {
+                        TestSlot::take(&tests_running, MAX_CONCURRENT_TESTS)
+                    };
+                    let Some(slot) = slot else {
                         let busy = zerohead_core::Response::failure(
                             request.id,
                             RpcError::conflict("this device already has checks or tests running; wait for one to finish"),
@@ -415,7 +427,7 @@ async fn serve_inner<T: Transport>(
                     };
                     let (state, answers) = (state.clone(), answers.clone());
                     let cancel = tests_cancel.child_token();
-                    let (remote, here) = (session.remote, session.here);
+                    let (here, remote) = (session.here, session.remote);
                     tokio::spawn(async move {
                         // The slot is given back when this task ends, however it ends.
                         let _slot = slot;
@@ -513,8 +525,7 @@ async fn serve_inner<T: Transport>(
             },
             event = update_events.recv() => match event {
                 Ok(status) => {
-                    // Every signed-in connection sees the state, a remote one too: it may look
-                    // but not change anything.
+                    // Every signed-in connection sees the state, a remote one too.
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
                         return Stop::Ended(Ended::Revoked);
@@ -762,6 +773,40 @@ async fn send(transport: &mut impl Transport, message: &impl Serialize) -> Resul
     transport.send_text(text).await
 }
 
+/// Settings that may wait on the network, a subprocess or a host filesystem.
+fn remote_settings_run_in_background(method: &str) -> bool {
+    matches!(
+        method,
+        "composio.remove_key"
+            | "trackers.create"
+            | "trackers.update"
+            | "trackers.delete"
+            | "trackers.test"
+            | "trackers.discover"
+            | "trackers.sync_now"
+            | "browser.profile_reset"
+            | "voice.status"
+            | "voice.configure"
+            | "voice.install"
+            | "projects.inspect_git"
+            | "tasks.worktree_merge"
+            | "tasks.worktree_open_pr"
+            | "tasks.worktree_discard"
+            | "environments.check"
+            | "fs.list_dirs"
+            | "fs.create_dir"
+            | "skills.scan"
+            | "skills.import"
+            | "skills.sources.add"
+            | "skills.sources.sync"
+            | "personal_skills.scan"
+            | "personal_skills.import"
+            | "personal_skills.sources.add"
+            | "personal_skills.sources.sync"
+            | "harness.commands"
+    )
+}
+
 /// A request that waits on something outside (an outside server, or a program being run for its
 /// version), answered when it has or its limits are up.
 async fn run_slow(
@@ -801,7 +846,27 @@ async fn run_slow(
             || m.starts_with("voice.")
             || m.starts_with("capture.") =>
         {
-            run_composio(state, device, request, remote, cancel).await
+            run_composio(state, device, request, cancel).await
+        }
+        method if remote && remote_settings_run_in_background(method) => {
+            let Request { id, method, params } = request;
+            let raw = params.unwrap_or_else(|| Value::Object(Default::default()));
+            let outcome = async {
+                still_known(state, device).await?;
+                if method.starts_with("trackers.") {
+                    crate::trackers::dispatch(state, &method, raw).await
+                } else if method.starts_with("browser.") {
+                    crate::browser::dispatch_rpc(state, &method, raw).await
+                } else {
+                    let (state, device) = (state.clone(), device.clone());
+                    blocking(move || rpc::dispatch(&state, &device, &method, raw, true)).await
+                }
+            }
+            .await;
+            match outcome {
+                Ok(result) => zerohead_core::Response::success(id, result),
+                Err(Failure(error)) => zerohead_core::Response::failure(id, error),
+            }
         }
         "harness.models" => run_harness_models(state, device, request, cancel).await,
         _ => run_harness(state, device, request, cancel).await,
@@ -835,7 +900,6 @@ async fn run_composio(
     state: &AppState,
     device: &DeviceId,
     request: Request,
-    remote: bool,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> zerohead_core::Response {
     let id = request.id.clone();
@@ -853,15 +917,15 @@ async fn run_composio(
         })
         .await?;
         if method.starts_with("openrouter.") {
-            crate::openrouter::dispatch(state, &method, raw, remote, cancel).await
+            crate::openrouter::dispatch(state, &method, raw, cancel).await
         } else if method.starts_with("chat.") {
-            crate::chat::dispatch(state, &method, raw, remote, cancel).await
+            crate::chat::dispatch(state, &method, raw, cancel).await
         } else if method.starts_with("voice.") {
-            crate::voice::dispatch(state, &method, raw, remote, cancel).await
+            crate::voice::dispatch(state, &method, raw, cancel).await
         } else if method.starts_with("capture.") {
             crate::capture::dispatch(state, &method, raw, cancel).await
         } else {
-            crate::composio::dispatch(state, &method, raw, remote, cancel).await
+            crate::composio::dispatch(state, &method, raw, cancel).await
         }
     }
     .await;
@@ -983,7 +1047,7 @@ async fn run_harness_models(
 }
 
 /// `update.check` asks the site, which may take as long as its timeouts, so the connection serves
-/// other requests meanwhile. A remote session never gets here: `handle` refuses it.
+/// other requests meanwhile.
 async fn run_update_check(
     state: &AppState,
     device: &DeviceId,
@@ -1002,7 +1066,7 @@ async fn run_update_check(
         })
         .await?;
         tokio::select! {
-            result = crate::update::dispatch(state, "update.check", Value::Null, false) => result,
+            result = crate::update::dispatch(state, "update.check", Value::Null) => result,
             () = cancel.cancelled() => Err(RpcError::internal("the connection closed").into()),
         }
     }
@@ -1278,7 +1342,7 @@ async fn handle(
                 Ok(())
             })
             .await?;
-            crate::update::dispatch(&state, &method, raw, session.remote).await
+            crate::update::dispatch(&state, &method, raw).await
         }
         "remotes.list" | "remotes.add_by_code" | "remotes.rename" | "remotes.remove" => {
             let checked = state.clone();
@@ -1317,7 +1381,7 @@ async fn handle(
             })
             .await?;
             let cancel = state.shutdown.child_token();
-            crate::openrouter::dispatch(&state, &method, raw, session.remote, &cancel).await
+            crate::openrouter::dispatch(&state, &method, raw, &cancel).await
         }
         "chat.status" | "chat.remove" | "chat.pair_start" | "chat.pair_cancel" | "chat.unpair"
         | "chat.set_options" => {
@@ -1330,7 +1394,7 @@ async fn handle(
             })
             .await?;
             let cancel = state.shutdown.child_token();
-            crate::chat::dispatch(&state, &method, raw, session.remote, &cancel).await
+            crate::chat::dispatch(&state, &method, raw, &cancel).await
         }
         "operator.config_get"
         | "operator.config_set"
@@ -1340,7 +1404,7 @@ async fn handle(
         | "operator.promote" => {
             session
                 .operator
-                .dispatch(&state, device, &method, raw, session.remote)
+                .dispatch(&state, device, &method, raw)
                 .await
         }
         "standalone_chat.ui_blocks"
@@ -1360,7 +1424,7 @@ async fn handle(
                 Ok(())
             })
             .await?;
-            crate::standalone_chat::dispatch(&state, &method, raw, session.remote).await
+            crate::standalone_chat::dispatch(&state, &method, raw).await
         }
         "slash.execute" => {
             let checked = state.clone();
@@ -1371,7 +1435,7 @@ async fn handle(
                 Ok(())
             })
             .await?;
-            crate::slash::dispatch(&state, raw, session.remote).await
+            crate::slash::dispatch(&state, raw).await
         }
         "attachments.list"
         | "attachments.read"
@@ -1402,7 +1466,7 @@ async fn handle(
             })
             .await?;
             let cancel = state.shutdown.child_token();
-            crate::voice::dispatch(&state, &method, raw, session.remote, &cancel).await
+            crate::voice::dispatch(&state, &method, raw, &cancel).await
         }
         "capture.audio_start"
         | "capture.audio_chunk"
@@ -1433,7 +1497,7 @@ async fn handle(
             })
             .await?;
             let cancel = state.shutdown.child_token();
-            crate::composio::dispatch(&state, &method, raw, session.remote, &cancel).await
+            crate::composio::dispatch(&state, &method, raw, &cancel).await
         }
         "browser.watch" => {
             let checked = state.clone();
@@ -1507,7 +1571,7 @@ async fn handle(
                 crate::trackers::after_decision(&state, &company, &result.approval).await?;
                 return rpc::result(result);
             }
-            crate::trackers::dispatch(&state, &method, raw, session.remote).await
+            crate::trackers::dispatch(&state, &method, raw).await
         }
         "browser.status"
         | "browser.config_get"
@@ -1528,7 +1592,7 @@ async fn handle(
                 Ok(())
             })
             .await?;
-            crate::browser::dispatch_rpc(&state, &method, raw, session.remote).await
+            crate::browser::dispatch_rpc(&state, &method, raw).await
         }
         "bot_chats.looking" => {
             let p: zerohead_core::BotChatsLookingParams = params(raw)?;

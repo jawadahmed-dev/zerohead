@@ -12,14 +12,15 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use common::TestServer;
+use common::relay::Relayed;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use zerohead_core::{
-    Actor, AgentFlagKind, ApprovalDecision, ApprovalStatus, CompanyId, DELETE_AGENT_KIND,
-    ErrorCode, Event, RpcError, TaskKind, TaskPriority, TaskStatus, now_ms,
+    Actor, AgentFlagKind, ApprovalDecision, ApprovalStatus, CompanyId, DELETE_AGENT_KIND, Event,
+    TaskKind, TaskPriority, TaskStatus, now_ms,
 };
-use zerohead_link::testing::{FakeChannel, FakeService};
+use zerohead_link::testing::FakeService;
 use zerohead_link::{
     ConnectConfig, LoginPoll, account_info, generate_computer_keys, poll_device_login,
     register_computer, start_device_login,
@@ -265,48 +266,6 @@ fn hmac_sha256_hex(secret: &str, body: &[u8]) -> String {
         let _ = write!(s, "{b:02x}");
     }
     s
-}
-
-struct RemoteRpc {
-    channel: FakeChannel,
-    next_id: u64,
-}
-
-impl RemoteRpc {
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        self.next_id += 1;
-        let id = self.next_id.to_string();
-        let text = json!({"id": id, "method": method, "params": params}).to_string();
-        let mut piece = vec![0x00u8];
-        piece.extend_from_slice(text.as_bytes());
-        self.channel.send(&piece);
-        loop {
-            let mut full = Vec::new();
-            loop {
-                let msg = self
-                    .channel
-                    .recv(Duration::from_secs(10))
-                    .await
-                    .expect("remote channel closed");
-                let (&flag, body) = msg.split_first().unwrap();
-                full.extend_from_slice(body);
-                if flag == 0x00 {
-                    break;
-                }
-            }
-            let candidates =
-                zerohead_link::testing::envelopes(&full).expect("valid connect envelope");
-            for item in candidates {
-                if item.get("id").and_then(Value::as_str) != Some(id.as_str()) {
-                    continue;
-                }
-                return match item["ok"].as_bool() {
-                    Some(true) => Ok(item["result"].clone()),
-                    _ => Err(serde_json::from_value(item["error"].clone()).unwrap()),
-                };
-            }
-        }
-    }
 }
 
 #[tokio::test]
@@ -874,173 +833,94 @@ async fn telegram_pairing_stranger_drop_mirror_buttons_delete_guard_reply_and_ra
 }
 
 #[tokio::test]
-async fn remote_connect_sessions_refuse_chat_mutations_and_allow_read_only_status() {
-    let service = FakeService::start().await;
-    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
-    let login = start_device_login(&cfg).await.unwrap();
-    let LoginPoll::Approved(session) = poll_device_login(&cfg, &login).await.unwrap() else {
-        panic!("expected stand-in approval");
-    };
-    let account = account_info(&cfg, &session).await.unwrap();
-    let keys = generate_computer_keys();
-    let computer = register_computer(&cfg, &session, "desk", &keys)
-        .await
-        .unwrap();
-    let stored = StoredLink {
-        service_url: service.url.as_str().trim_end_matches('/').to_owned(),
-        computer,
-        keys,
-        account,
-        linked_at: now_ms(),
-    };
-    let server = TestServer::start_with(|config| {
-        connect_link::save(&config.home, &stored).unwrap();
-    })
-    .await;
-
-    let mut local = server.client().await;
-    for _ in 0..80 {
-        let st = local.ok("connect.status", json!({})).await;
-        if st["relay"] == "online" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-
-    let phone = service.add_device("phone");
-    let channel = service.connect(&phone);
-    let mut remote = RemoteRpc {
-        channel,
-        next_id: 0,
-    };
-
-    // Configure Telegram locally so we can verify emergency remote controls vs local-only mutations.
+async fn a_relayed_session_sets_up_changes_pauses_and_removes_the_chat_bridge() {
     let standin = TelegramStandin::start("123:remote-test").await;
+    let server = TestServer::start().await;
     server.server.point_telegram_at(&standin.url, 1);
-    local
+    let mut remote = Relayed::open(&server).await;
+    let telegram = |status: &Value| {
+        status["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["platform"] == "telegram")
+            .unwrap()
+            .clone()
+    };
+    let stored = || {
+        server
+            .server
+            .store()
+            .get_chat_bridge(zerohead_core::ChatPlatform::Telegram)
+            .unwrap()
+    };
+
+    // The bot's token is checked with Telegram and saved, and no answer or event has it.
+    let set = remote
         .ok(
             "chat.configure",
-            json!({
-                "platform": "telegram",
-                "bot_token": "123:remote-test"
-            }),
+            json!({"platform": "telegram", "bot_token": "123:remote-test"}),
         )
         .await;
-
-    // chat.status is allowed read-only remotely.
-    let st = remote.call("chat.status", json!({})).await.unwrap();
-    assert_eq!(st["channels"].as_array().unwrap().len(), 3);
-
-    // Local-only mutations (credentials, pairing, re-enabling, option edits) are refused remotely.
-    for (method, params) in [
-        (
+    assert_eq!(telegram(&set)["token_set"], true);
+    assert!(!set.to_string().contains("remote-test"), "{set}");
+    assert!(stored().is_some());
+    let event = remote.event_named("chat.changed").await;
+    assert!(!event.to_string().contains("remote-test"), "{event}");
+    let refused = remote
+        .call(
             "chat.configure",
-            json!({"platform": "telegram", "bot_token": "123:abc"}),
-        ),
-        ("chat.pair_start", json!({"platform": "telegram"})),
-        ("chat.pair_cancel", json!({"platform": "telegram"})),
-        (
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": true}}),
-        ),
-        (
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": false, "titles_only": true}}),
-        ),
-        (
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": false, "voice_target": "note"}}),
-        ),
-    ] {
-        let err = remote.call(method, params).await.unwrap_err();
-        assert_eq!(err.code, ErrorCode::Conflict);
-        assert_eq!(
-            err.message, "Do this on the computer itself.",
-            "method {method} must be refused remotely"
-        );
-    }
-
-    // Emergency pause (enabled: false with no other option changes) IS allowed remotely.
-    let paused = remote
-        .call(
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": false}}),
-        )
-        .await
-        .unwrap();
-    let tg_paused = paused["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["platform"] == "telegram")
-        .unwrap();
-    assert_eq!(tg_paused["config"]["enabled"], false);
-
-    // Omitting `voice_target` (older < 54 client) preserves a non-default target locally
-    // and still permits remote emergency pause (`enabled: false`).
-    local
-        .ok(
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": true, "voice_target": "note"}}),
-        )
-        .await;
-    let updated_local = local
-        .ok(
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": true, "titles_only": true}}),
-        )
-        .await;
-    let tg_local = updated_local["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["platform"] == "telegram")
-        .unwrap();
-    assert_eq!(tg_local["config"]["voice_target"], "note");
-
-    let paused_old_client = remote
-        .call(
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": false, "titles_only": true}}),
-        )
-        .await
-        .unwrap();
-    let tg_paused_old = paused_old_client["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["platform"] == "telegram")
-        .unwrap();
-    assert_eq!(tg_paused_old["config"]["enabled"], false);
-    assert_eq!(tg_paused_old["config"]["voice_target"], "note");
-
-    // Re-enabling remotely is still refused.
-    let err = remote
-        .call(
-            "chat.set_options",
-            json!({"platform": "telegram", "config": {"enabled": true}}),
+            json!({"platform": "telegram", "bot_token": "123:other-token"}),
         )
         .await
         .unwrap_err();
-    assert_eq!(err.message, "Do this on the computer itself.");
+    assert!(!refused.message.contains("other-token"), "{refused:?}");
 
-    // Emergency unpair and remove ARE allowed remotely.
+    // A code to pair the owner's Telegram account, and taking it back.
+    let code = remote
+        .ok("chat.pair_start", json!({"platform": "telegram"}))
+        .await;
+    assert!(
+        code["pair"]["code"].as_str().is_some_and(|c| !c.is_empty()),
+        "{code}"
+    );
     remote
-        .call("chat.unpair", json!({"platform": "telegram"}))
-        .await
-        .unwrap();
-    let removed = remote
-        .call("chat.remove", json!({"platform": "telegram"}))
-        .await
-        .unwrap();
-    let tg_removed = removed["channels"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["platform"] == "telegram")
-        .unwrap();
-    assert_eq!(tg_removed["token_set"], false);
+        .ok("chat.pair_cancel", json!({"platform": "telegram"}))
+        .await;
 
+    // Every option, and turning it off and on again.
+    let changed = remote
+        .ok(
+            "chat.set_options",
+            json!({"platform": "telegram",
+                   "config": {"enabled": true, "titles_only": true, "voice_target": "note"}}),
+        )
+        .await;
+    assert_eq!(telegram(&changed)["config"]["titles_only"], true);
+    // An app older than level 54 says nothing of `voice_target`, and the saved one stays.
+    let paused = remote
+        .ok(
+            "chat.set_options",
+            json!({"platform": "telegram", "config": {"enabled": false, "titles_only": true}}),
+        )
+        .await;
+    assert_eq!(telegram(&paused)["config"]["enabled"], false);
+    assert_eq!(telegram(&paused)["config"]["voice_target"], "note");
+    remote
+        .ok(
+            "chat.set_options",
+            json!({"platform": "telegram", "config": {"enabled": true}}),
+        )
+        .await;
+    assert!(stored().unwrap().config.enabled);
+
+    remote
+        .ok("chat.unpair", json!({"platform": "telegram"}))
+        .await;
+    let removed = remote
+        .ok("chat.remove", json!({"platform": "telegram"}))
+        .await;
+    assert_eq!(telegram(&removed)["token_set"], false);
     server.stop().await;
 }
 
@@ -3973,6 +3853,23 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         .unwrap();
     let run_id = server.seed_run(&db, &ada.id, Some(&task.id), None).await.id;
 
+    // The stand-in sees a send before zerohead receives its ID and records the delivery.
+    let store = server.server.store();
+    let wait_for_delivery = |message_id: i64| async move {
+        let message_id = message_id.to_string();
+        wait_for(|| {
+            store
+                .find_chat_delivery_by_message(
+                    zerohead_core::ChatPlatform::Telegram,
+                    "4242",
+                    &message_id,
+                )
+                .unwrap()
+                .is_some()
+        })
+        .await;
+    };
+
     client
         .ok(
             "chat.configure",
@@ -4206,6 +4103,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         .as_i64()
         .unwrap();
 
+    wait_for_delivery(reply_card_mid).await;
     standin.push_update(json!({
         "update_id": 3,
         "message": {
@@ -4294,6 +4192,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
     );
 
     let prop_mid = prop_msg["_message_id"].as_i64().unwrap();
+    wait_for_delivery(prop_mid).await;
     standin.push_update(json!({
         "update_id": 4,
         "message": {
@@ -4393,6 +4292,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         "numbered: {multi_text}"
     );
     let multi_mid = multi_msg["_message_id"].as_i64().unwrap();
+    wait_for_delivery(multi_mid).await;
     standin.push_update(json!({
         "update_id": 5,
         "message": {
@@ -4481,6 +4381,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         .collect();
     assert_eq!(toggle_labels, vec!["Yes", "No", "Dismiss"]);
     let toggle_mid = toggle_msg["_message_id"].as_i64().unwrap();
+    wait_for_delivery(toggle_mid).await;
     standin.push_update(json!({
         "update_id": 6,
         "message": {
@@ -4582,6 +4483,7 @@ async fn telegram_ui_blocks_decision_callback_reply_and_action_proposal_boundary
         mf_msg["text"]
     );
     let mf_mid = mf_msg["_message_id"].as_i64().unwrap();
+    wait_for_delivery(mf_mid).await;
     standin.push_update(json!({
         "update_id": 7,
         "message": {

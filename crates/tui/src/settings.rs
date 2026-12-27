@@ -449,11 +449,11 @@ pub enum SettingsCall {
     SetBrowserPolicy(BrowserPolicySetParams),
     /// `browser.stop` (API level 62).
     StopBrowser(Option<CompanyId>),
-    /// `browser.profile_reset` (local-only, API level 62).
+    /// `browser.profile_reset` (API level 62).
     ResetBrowserProfile(CompanyId),
     /// `trackers.list` (API level 67).
     LoadTrackers(CompanyId),
-    /// `trackers.sync_now` (local-only, API level 67).
+    /// `trackers.sync_now` (API level 67).
     SyncTracker {
         company_id: CompanyId,
         integration_id: TrackerIntegrationId,
@@ -1140,6 +1140,12 @@ pub struct SettingsView<'a> {
     pub remotes: &'a [RemoteComputer],
     pub active_remote: Option<&'a RemoteId>,
     pub now_ms: i64,
+}
+
+impl SettingsView<'_> {
+    pub(crate) fn can_change_settings(&self) -> bool {
+        crate::computers::can_change_settings(self.remote, self.api_level)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2556,7 +2562,7 @@ impl Settings {
 
     /// `c` Check now, `u` Update now (behind a confirmation), `o` / `n` / `a` the mode. Enter and
     /// Space do nothing here, so a held key can never change anything. A remembered computer
-    /// shows the state only (`plan/10` §6, remote devices).
+    /// shows the state only (`plan/10` §6, remote devices at API levels below 80).
     fn updates_key(&mut self, key: KeyEvent, view: &SettingsView<'_>) -> Option<SettingsEffect> {
         let KeyCode::Char(ch @ ('c' | 'u' | 'o' | 'n' | 'a' | 'w')) = key.code else {
             return None;
@@ -2574,7 +2580,7 @@ impl Settings {
             ));
             return Some(SettingsEffect::Handled);
         }
-        if view.remote {
+        if !view.can_change_settings() {
             return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
         }
         if self.update_busy || crate::updates::in_progress(&status) {
@@ -2643,13 +2649,13 @@ impl Settings {
     }
 
     /// `s` Set or Replace key (a form with a masked field), `t` Test key, `x` Remove key (behind a
-    /// question that starts on Go back). Enter and Space do nothing here. A remembered computer
-    /// shows the state only: the key is set on the computer itself.
+    /// question that starts on Go back). Enter and Space do nothing here. An older remembered computer
+    /// shows the state only.
     fn openrouter_key(&mut self, key: KeyEvent, view: &SettingsView<'_>) -> Option<SettingsEffect> {
         let KeyCode::Char(ch @ ('s' | 't' | 'x')) = key.code else {
             return None;
         };
-        if view.remote {
+        if !view.can_change_settings() {
             return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
         }
         let set = self.openrouter.data.as_ref()?.key.set;
@@ -2686,12 +2692,12 @@ impl Settings {
 
     /// `s` Set or Replace key, `t` Test key, `x` Remove key (behind a question), and from API
     /// level 12 `g` turns triggers on, or off behind a question (`ComposioCard.tsx`). Enter and
-    /// Space do nothing here. A remembered computer shows the state only.
+    /// Space do nothing here. An older remembered computer shows the state only.
     fn composio_key(&mut self, key: KeyEvent, view: &SettingsView<'_>) -> Option<SettingsEffect> {
         let KeyCode::Char(ch @ ('s' | 't' | 'x' | 'g' | 'l' | 'o' | 'i')) = key.code else {
             return None;
         };
-        if view.remote {
+        if !view.can_change_settings() {
             return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
         }
         let status = self.composio.data.clone()?;
@@ -2840,7 +2846,7 @@ impl Settings {
                     ));
                 }
                 let next_enabled = !channel.config.enabled;
-                if view.remote && next_enabled {
+                if !view.can_change_settings() && next_enabled {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 let mut config = channel.config;
@@ -2855,7 +2861,7 @@ impl Settings {
                 )]))
             }
             't' => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 let mut config = channel.config;
@@ -2870,7 +2876,7 @@ impl Settings {
                 )]))
             }
             'c' if view.api_level >= CHAT_VOICE_NOTES_API_LEVEL => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 let mut config = channel.config;
@@ -2885,7 +2891,7 @@ impl Settings {
                 )]))
             }
             'v' if view.api_level >= CHAT_VOICE_NOTES_API_LEVEL => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 let mut config = channel.config;
@@ -2904,7 +2910,7 @@ impl Settings {
                 )]))
             }
             'p' => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 if !channel.token_set {
@@ -2943,7 +2949,7 @@ impl Settings {
                 Some(SettingsEffect::Handled)
             }
             'm' => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 if !channel.paired {
@@ -3066,7 +3072,7 @@ impl Settings {
                 )]))
             }
             'x' => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 let Some((company_id, company_name)) = self.export_company.clone() else {
@@ -3124,7 +3130,7 @@ impl Settings {
                 }]))
             }
             KeyCode::Char('s') => {
-                if view.remote {
+                if !view.can_change_settings() {
                     return Some(SettingsEffect::Notice(ON_THE_COMPUTER.into()));
                 }
                 if self.trackers_busy {

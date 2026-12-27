@@ -17,7 +17,7 @@ pub const UNTRUSTED_DATA_END: &str = "<<<ZEROHEAD_UNTRUSTED_BROWSER_DATA_END>>>"
 const UNTRUSTED_SENTINEL: &str = "ZEROHEAD_UNTRUSTED_BROWSER_DATA";
 
 /// Warning surfaced in status/policy displays whenever `allow_localhost` is enabled.
-pub const ALLOW_LOCALHOST_SECURITY_WARNING: &str = "allow_localhost is enabled: agents can reach loopback services (127.0.0.1 / ::1 / localhost) on this computer. Private LAN and cloud metadata IPs remain blocked.";
+pub const ALLOW_LOCALHOST_SECURITY_WARNING: &str = "allow_localhost is enabled: agents can reach loopback services (127.0.0.1 / ::1 / localhost) on the computer. Private LAN and cloud metadata IPs remain blocked.";
 
 /// Async DNS resolver abstraction so tests can deterministically inject DNS records without
 /// relying on live network DNS.

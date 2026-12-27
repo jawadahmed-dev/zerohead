@@ -366,24 +366,7 @@ async fn inspect(state: &AppState, p: TrackerParams, discover: bool) -> Outcome<
     Ok(value)
 }
 
-pub(crate) async fn dispatch(
-    state: &AppState,
-    method: &str,
-    raw: Value,
-    remote: bool,
-) -> Outcome<Value> {
-    // Admit only the exact saved-identity shape over Connect. Never deserialize secret fields first.
-    if remote
-        && (matches!(
-            method,
-            "trackers.create" | "trackers.update" | "trackers.delete" | "trackers.sync_now"
-        ) || (method == "trackers.test"
-            && !raw.as_object().is_some_and(|o| {
-                o.len() == 2 && o.contains_key("company_id") && o.contains_key("integration_id")
-            })))
-    {
-        return Err(RpcError::conflict("Do this on the computer itself.").into());
-    }
+pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outcome<Value> {
     match method {
         "trackers.list" => {
             let p: zerohead_core::rpc::CompaniesGetParams = parse(raw)?;

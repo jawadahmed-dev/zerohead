@@ -6,7 +6,7 @@ use axum::{
     extract::State,
     http::{Method, StatusCode, Uri},
 };
-use common::{Client, TestServer, insert_ask};
+use common::{Client, TestServer, insert_ask, relay::Relayed};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -118,7 +118,7 @@ fn safe(v: &Value) {
 
 impl Fixture {
     async fn new(kind: &str) -> Self {
-        assert_eq!(API_LEVEL, 79);
+        assert_eq!(API_LEVEL, 80);
         assert_eq!(TRACKERS_API_LEVEL, 67);
         let server = TestServer::start_unconnected().await;
         let remote = Arc::new(Mutex::new(Remote::default()));
@@ -229,6 +229,107 @@ impl Fixture {
         .await
         .unwrap()
     }
+}
+
+/// A paired device sets a tracker up, changes it, syncs and removes it, and hears no secret.
+#[tokio::test]
+async fn a_relayed_session_sets_up_syncs_and_removes_a_tracker() {
+    let mut f = Fixture::new("linear").await;
+    let mut phone = Relayed::open(&f.server).await;
+    let raw =
+        json!({"company_id":f.company,"kind":"linear","auth_kind":"api_token","credential":TOKEN});
+    // A credential of the wrong kind is refused without being quoted.
+    let mut wrong = raw.clone();
+    wrong["credential"] = json!({"invalid": TOKEN});
+    safe(&json!(
+        phone
+            .call("trackers.test", wrong)
+            .await
+            .unwrap_err()
+            .message
+    ));
+    assert_eq!(phone.ok("trackers.test", raw).await["id"], "w");
+
+    let report = phone.ok("trackers.sync_now", f.params.clone()).await;
+    assert_eq!(report["pulled_created"], 1);
+    assert_eq!(f.remote.lock().unwrap().pulls, 1);
+    let mut change = f.params.clone();
+    change["credential"] = json!(TOKEN);
+    change["auto_push_status"] = json!(true);
+    let changed = phone.ok("trackers.update", change).await;
+    safe(&changed);
+    phone.ok("trackers.delete", f.params.clone()).await;
+    let list = f
+        .client
+        .ok("trackers.list", json!({"company_id":f.company}))
+        .await;
+    assert_eq!(list["integrations"], json!([]));
+
+    let created = phone
+        .ok(
+            "trackers.create",
+            json!({"company_id":f.company,"kind":"linear","auth_kind":"api_token",
+                   "credential":TOKEN,"webhook_secret":SIGNING,"webhook_enabled":true,
+                   "mappings":[{"external_container_id":"t","external_container_name":"Queue",
+                                "external_container_kind":"team"}]}),
+        )
+        .await;
+    safe(&created);
+    // The address for signed notices is in the answer to who made it, once, and in no event.
+    assert!(created["webhook_path"].is_string());
+    let list = phone
+        .ok("trackers.list", json!({"company_id":f.company}))
+        .await;
+    safe(&list);
+    assert!(
+        !list
+            .to_string()
+            .contains(created["webhook_path"].as_str().unwrap())
+    );
+    f.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_slow_tracker_test_leaves_the_relay_free_for_other_requests() {
+    let server = TestServer::start_unconnected().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    server
+        .server
+        .engine()
+        .point_trackers_at(listener.local_addr().unwrap());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let app = Router::new().fallback({
+        let (started, release) = (started.clone(), release.clone());
+        move || {
+            let (started, release) = (started.clone(), release.clone());
+            async move {
+                started.notify_one();
+                release.notified().await;
+                Json(json!({"data":{"viewer":{"id":"viewer","organization":{"id":"w","name":"Studio"}}}}))
+            }
+        }
+    });
+    let standin = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let mut phone = Relayed::open(&server).await;
+    let company =
+        phone.ok("companies.create", json!({"name":"Studio"})).await["company"]["id"].clone();
+    let test = phone.send(
+        "trackers.test",
+        json!({
+            "company_id":company,"kind":"linear","auth_kind":"api_token","credential":TOKEN
+        }),
+    );
+    tokio::time::timeout(common::PATIENCE, started.notified())
+        .await
+        .unwrap();
+    let settings = phone.ok("instance.settings", json!({})).await;
+    assert!(settings["settings"]["max_runs"].is_number());
+    release.notify_one();
+    assert_eq!(phone.answer(&test).await.unwrap()["id"], "w");
+    standin.abort();
+    server.stop().await;
 }
 
 #[tokio::test]

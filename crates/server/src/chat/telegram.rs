@@ -187,13 +187,13 @@ impl TelegramClient {
     /// `GET /getMe` — verifies the bot token and returns `@username` (or first name).
     pub(crate) fn get_me(&self) -> Result<String, String> {
         let user: TelegramUser = self.post_json("getMe", &json!({}), 15)?;
-        if let Some(u) = user.username.filter(|s| !s.is_empty()) {
-            Ok(format!("@{u}"))
+        let label = if let Some(u) = user.username.filter(|s| !s.is_empty()) {
+            format!("@{u}")
         } else {
-            Ok(user
-                .first_name
-                .unwrap_or_else(|| format!("bot:{}", user.id)))
-        }
+            user.first_name
+                .unwrap_or_else(|| format!("bot:{}", user.id))
+        };
+        Ok(self.redact(label))
     }
 
     /// `POST /deleteWebhook` with `drop_pending_updates: false`.

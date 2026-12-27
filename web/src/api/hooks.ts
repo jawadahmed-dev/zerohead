@@ -22,6 +22,7 @@ import { fetchHealth } from "./http";
 import { useApi } from "./provider";
 import type { RpcCallOptions } from "./ws";
 import {
+  canChangeSettings,
   hasArchive,
   hasAssistants,
   hasAttachments,
@@ -33,25 +34,26 @@ import {
   hasHarnesses,
   hasInbox,
   hasInstanceSettings,
-  hasRunUsage,
+  hasLenses,
   hasManagedBrowser,
   hasMemoryGraph,
   hasModelCatalog,
   hasOpenRouter,
   hasOperator,
-  hasLenses,
-  hasQuickCapture,
   hasOwnInstructions,
-  hasRoutines,
-  hasSkills,
   hasPersonalSkills,
+  hasQuickCapture,
+  hasRoutines,
+  hasRunUsage,
+  hasSeenMark,
+  hasSkills,
   hasSlashCommands,
   hasSlashDispatch,
   hasStandaloneChat,
-  hasTemplates,
-  hasTeams, hasTeamTasks,
-  hasSeenMark,
   hasTaskCosts,
+  hasTeams,
+  hasTeamTasks,
+  hasTemplates,
   hasTrackers,
   hasTriggers,
   hasUiBlocks,
@@ -1814,7 +1816,7 @@ export function useFallbackCooldowns() {
   });
 }
 
-/** Clears an adapter cooldown ("Try primary now", local only; `plan/32`). */
+/** Clears an adapter cooldown ("Try primary now"; `plan/32`). */
 export function useClearFallbackCooldown() {
   const { client } = useApi();
   const queryClient = useQueryClient();
@@ -2433,7 +2435,7 @@ export function useUpdateComposioVersion() {
 
 // Composio triggers (`plan/11` §6, API level 12)
 
-/** Turns trigger events on or off for this computer. Only on the computer itself. */
+/** Turns trigger events on or off for this computer. */
 export function useSetComposioTriggers() {
   const { client } = useApi();
   const queryClient = useQueryClient();
@@ -3689,7 +3691,7 @@ function usePersonalMutation<M extends PersonalMutation>(method: M) {
     mutationFn: async (params) => {
       if (!hasPersonalSkills(connection.server))
         throw new Error("Update zerohead to manage personal skills.");
-      if ((hosted || isRemote) && /\.(scan|import|sources\.)/.test(method)) {
+      if (!canChangeSettings({ connection, hosted, isRemote }) && /\.(scan|import|sources\.)/.test(method)) {
         throw new Error("Manage folders on the computer running zerohead.");
       }
       return client.rpc(method, params);
@@ -3726,7 +3728,7 @@ export function useRefreshHarnessCommands() {
   const cache = useQueryClient();
   return useMutation({
     mutationFn: async (harness?: AdapterKind) => {
-      if (hosted || isRemote || !hasSlashCommands(connection.server)) {
+      if (!canChangeSettings({ connection, hosted, isRemote }) || !hasSlashCommands(connection.server)) {
         throw new Error("Refresh commands on the computer running zerohead.");
       }
       return client.rpc("harness.commands", { harness, refresh: true });
@@ -3795,7 +3797,7 @@ export function useSetBrowserConfig() {
       if (!hasManagedBrowser(connection.server)) {
         throw new Error("Update zerohead to configure the managed browser.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return (await client.rpc("browser.config_set", params)).config;
@@ -3841,7 +3843,7 @@ export function useResetBrowserProfile() {
       if (!hasManagedBrowser(connection.server)) {
         throw new Error("Update zerohead to reset browser profiles.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return client.rpc("browser.profile_reset", params);
@@ -4076,7 +4078,7 @@ export function useSetOperatorConfig() {
       if (!hasOperator(connection.server)) {
         throw new Error("Update zerohead to configure the operator.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Configure the operator on this computer.");
       }
       return client.rpc("operator.config_set", config);
@@ -4201,7 +4203,7 @@ export function useCreateTracker() {
       if (!hasTrackers(connection.server)) {
         throw new Error("Update zerohead to connect project trackers.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return client.rpc("trackers.create", params);
@@ -4221,7 +4223,7 @@ export function useUpdateTracker() {
       if (!hasTrackers(connection.server)) {
         throw new Error("Update zerohead to configure project trackers.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return client.rpc("trackers.update", params);
@@ -4245,7 +4247,7 @@ export function useDeleteTracker() {
       if (!hasTrackers(connection.server)) {
         throw new Error("Update zerohead to remove project trackers.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return client.rpc("trackers.delete", params);
@@ -4269,9 +4271,9 @@ export function useTestTracker() {
       if (!hasTrackers(connection.server)) {
         throw new Error("Update zerohead to test project trackers.");
       }
-      // Pre-save credential tests omit `integration_id` and are local-only.
+      // Credential tests before saving omit `integration_id`.
       if (params.integration_id === undefined) {
-        if (hosted || isRemote) {
+        if (!canChangeSettings({ connection, hosted, isRemote })) {
           throw new Error("Do this on the computer itself.");
         }
         const payload: TrackersTestParams = {
@@ -4310,7 +4312,7 @@ export function useSyncTrackerNow() {
       if (!hasTrackers(connection.server)) {
         throw new Error("Update zerohead to sync project trackers.");
       }
-      if (hosted || isRemote) {
+      if (!canChangeSettings({ connection, hosted, isRemote })) {
         throw new Error("Do this on the computer itself.");
       }
       return client.rpc("trackers.sync_now", params);

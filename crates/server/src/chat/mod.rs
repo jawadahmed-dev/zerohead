@@ -30,9 +30,9 @@ use zerohead_store::{
 use crate::AppState;
 use crate::chat::router::{
     InboundCallback, InboundText, OutboundReply, append_footer, approval_footer,
-    build_voice_confirm_reply, config_allows_remote_read_only, edit_base_text,
-    format_inbox_outbound, handle_inbound_callback, handle_inbound_message,
-    handle_reply_to_delivery, record_task_reply_delivery, should_mirror_inbox_item,
+    build_voice_confirm_reply, edit_base_text, format_inbox_outbound, handle_inbound_callback,
+    handle_inbound_message, handle_reply_to_delivery, record_task_reply_delivery,
+    should_mirror_inbox_item,
 };
 use crate::chat::secrets::{
     SlackSecrets, TelegramSecrets, WhatsappSecrets, open_json, seal_json, seal_voice_key,
@@ -126,7 +126,6 @@ pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     mut raw: Value,
-    remote: bool,
     _cancel: &CancellationToken,
 ) -> Outcome<Value> {
     match method {
@@ -134,12 +133,6 @@ pub(crate) async fn dispatch(
             let store = state.store.clone();
             let status = blocking(move || Ok(store.chat_bridge_status()?)).await?;
             rpc::result(status)
-        }
-        // Saving credentials and pairing are strictly computer-local (`plan/35` §5.1(3) & §6.2).
-        // Emergency revoke/disconnect (`chat.unpair`, `chat.remove`) and emergency pause
-        // (`chat.set_options` with ONLY `enabled: false`) remain allowed remotely.
-        "chat.configure" | "chat.pair_start" | "chat.pair_cancel" if remote => {
-            Err(RpcError::conflict(config_allows_remote_read_only()).into())
         }
         "chat.configure" => rpc::result(configure(state, &mut raw).await?),
         "chat.remove" => {
@@ -223,23 +216,9 @@ pub(crate) async fn dispatch(
             let store = state.store.clone();
             let status = blocking(move || {
                 let existing = store.get_chat_bridge(p.platform)?;
-                // Preserve `voice_target` when older (< 54) clients omit it so they neither reset
-                // a non-default target nor fail remote emergency pause with `Conflict`.
+                // Older clients (< 54) omit voice_target and must keep the saved target.
                 if !has_voice_target && let Some(ref row) = existing {
                     p.config.voice_target = row.config.voice_target;
-                }
-                if remote {
-                    let Some(existing) = existing else {
-                        return Err(RpcError::conflict(config_allows_remote_read_only()).into());
-                    };
-                    let mut expected = existing.config.clone();
-                    expected.enabled = false;
-                    expected.clamp();
-                    let mut submitted = p.config.clone();
-                    submitted.clamp();
-                    if submitted.enabled || submitted != expected {
-                        return Err(RpcError::conflict(config_allows_remote_read_only()).into());
-                    }
                 }
                 store.set_chat_bridge_options(p.platform, p.config)?;
                 Ok(store.chat_bridge_status()?)

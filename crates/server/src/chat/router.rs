@@ -2491,10 +2491,6 @@ fn computer_name() -> String {
         .unwrap_or_else(|_| "this computer".into())
 }
 
-pub(crate) fn config_allows_remote_read_only() -> &'static str {
-    "Do this on the computer itself."
-}
-
 fn build_skills_summary(state: &AppState, bridge: &StoredChatBridge) -> Result<String, String> {
     let company = match active_company(state, bridge) {
         Ok(c) => c,
@@ -2593,7 +2589,6 @@ fn handle_bridge_skill_command(
             chat_id: None,
             confirm_agent_update: None,
         },
-        true,
     ) else {
         return Ok(unknown());
     };

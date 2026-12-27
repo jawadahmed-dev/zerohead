@@ -22,7 +22,7 @@ describe("Remote access", () => {
     expect(screen.getByText("https://connect.test")).toBeInTheDocument();
     expect(screen.getByText("computer-1")).toBeInTheDocument();
     expect(screen.getByTestId("relay-state")).toHaveTextContent("Online");
-    expect(screen.getByTestId("relay-sentence")).toHaveTextContent(/linked devices can reach this computer/);
+    expect(screen.getByTestId("relay-sentence")).toHaveTextContent(/linked devices can reach the computer/);
     expect(screen.getByText("Pixel 9")).toBeInTheDocument();
     expect(screen.getByText("Work laptop")).toBeInTheDocument();
     expect(screen.getByText(/· 1 open session/)).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe("Remote access", () => {
     const user = userEvent.setup();
     await user.click(within(row).getByRole("button", { name: /Refuse/ }));
     expect(view.calls.some((c) => c.method === "connect.refuse")).toBe(false);
-    expect(within(row).getByText(/ends your session on this computer/)).toBeInTheDocument();
+    expect(within(row).getByText(/ends your session on the computer/)).toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Cancel" }));
     expect(view.calls.some((c) => c.method === "connect.refuse")).toBe(false);
     await user.click(within(row).getByRole("button", { name: /Refuse/ }));

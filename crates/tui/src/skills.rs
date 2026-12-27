@@ -1,6 +1,6 @@
 //! Dedicated Skills screen (`Screen::Skills`): Personal, Company & Team, Linked, and Slash
 //! commands reference, with full create/edit/delete/undo, Copy to Personal/Company, and verified
-//! local-only transport guards.
+//! compatibility guards for older remote computers.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -478,7 +478,7 @@ pub enum SkillsCall {
 }
 
 impl SkillsCall {
-    /// True for host-local filesystem / refresh RPCs that MUST NEVER run on remote sessions.
+    /// True for host filesystem or refresh RPCs that older computers refuse over Connect.
     pub fn is_local_only(&self) -> bool {
         matches!(
             self,
@@ -717,10 +717,10 @@ pub enum SkillsEffect {
     Calls(Vec<SkillsCall>),
 }
 
-/// Central transport-level refusal for local-only Skills RPCs when connected remotely.
+/// Refuses folder management and command refresh on older remote computers.
 /// Returns `Some(Err-variant)` without issuing any network call.
-pub fn guard_local_only(call: &SkillsCall, is_remote: bool) -> Option<SkillsResult> {
-    if !is_remote || !call.is_local_only() {
+pub fn guard_local_only(call: &SkillsCall, can_change_settings: bool) -> Option<SkillsResult> {
+    if can_change_settings || !call.is_local_only() {
         return None;
     }
     Some(match call {
@@ -780,7 +780,7 @@ pub fn guard_local_only(call: &SkillsCall, is_remote: bool) -> Option<SkillsResu
 
 pub async fn execute(client: &RpcClient, call: SkillsCall) -> SkillsResult {
     let is_remote = client.is_remote();
-    if let Some(refused) = guard_local_only(&call, is_remote) {
+    if let Some(refused) = guard_local_only(&call, client.can_change_settings()) {
         return refused;
     }
     let fmt_err = |err| redact_remote_error(&crate::format_tui_error(err), is_remote);
@@ -1838,8 +1838,10 @@ impl SkillsState {
                             source_id,
                         }),
                     };
-                    // Central local-only check before dispatching confirmed source removal.
-                    if ctx.is_remote && call.is_local_only() {
+                    // Check the computer’s API level before dispatching the confirmed removal.
+                    if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level)
+                        && call.is_local_only()
+                    {
                         self.confirm = None;
                         self.notice = Some(LOCAL_ONLY_ERR.into());
                         return Some(SkillsEffect::Handled);
@@ -2048,8 +2050,8 @@ impl SkillsState {
                 Some(SkillsEffect::Handled)
             }
             KeyCode::Char('i') if self.tab != SkillsTab::Commands => {
-                // Local-only guard: never allow scan/import/link on remote sessions.
-                if ctx.is_remote {
+                // Older computers refuse folder management over Connect.
+                if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level) {
                     self.notice =
                         Some("Folder scanning, import, and linking are local-only.".into());
                     return Some(SkillsEffect::Handled);
@@ -2069,7 +2071,7 @@ impl SkillsState {
                 Some(SkillsEffect::Handled)
             }
             KeyCode::Char('y') if self.tab == SkillsTab::Linked => {
-                if ctx.is_remote {
+                if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level) {
                     self.notice = Some("Syncing linked folders is local-only.".into());
                     return Some(SkillsEffect::Handled);
                 }
@@ -2096,7 +2098,7 @@ impl SkillsState {
                 Some(SkillsEffect::Calls(calls))
             }
             KeyCode::Char('x') if self.tab == SkillsTab::Linked => {
-                if ctx.is_remote {
+                if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level) {
                     self.notice = Some("Removing linked folders is local-only.".into());
                     return Some(SkillsEffect::Handled);
                 }
@@ -2131,8 +2133,8 @@ impl SkillsState {
                 Some(SkillsEffect::Handled)
             }
             KeyCode::Char('R') if self.tab == SkillsTab::Commands => {
-                // Local-only guard: never refresh harness.commands over a remote session.
-                if ctx.is_remote {
+                // Older computers refuse command refresh over Connect.
+                if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level) {
                     self.notice =
                         Some("Refreshing harness commands is local-only on that computer.".into());
                     return Some(SkillsEffect::Handled);
@@ -2608,8 +2610,8 @@ impl SkillsState {
         key: KeyEvent,
         ctx: &SkillsViewCtx<'_>,
     ) -> SkillsEffect {
-        // Hard local-only guard even if view was already opened before a reconnect/switch.
-        if ctx.is_remote {
+        // Recheck after a reconnect or a computer switch.
+        if !crate::computers::can_change_settings(ctx.is_remote, ctx.api_level) {
             self.view = SkillsView::List;
             self.notice = Some("Folder scanning, import, and linking are local-only.".into());
             return SkillsEffect::Handled;
@@ -3409,10 +3411,21 @@ mod tests {
                 refresh: true,
             },
         ];
+        let level = zerohead_core::REMOTE_SETTINGS_API_LEVEL;
         for call in &local_only_calls {
             assert!(call.is_local_only(), "{call:?}");
-            assert!(guard_local_only(call, true).is_some(), "{call:?}");
-            assert!(guard_local_only(call, false).is_none(), "{call:?}");
+            for (remote, api_level, refused) in [
+                (true, level - 1, true),
+                (true, level, false),
+                (false, level - 1, false),
+            ] {
+                let allowed = crate::computers::can_change_settings(remote, api_level);
+                assert_eq!(
+                    guard_local_only(call, allowed).is_some(),
+                    refused,
+                    "{call:?}"
+                );
+            }
         }
         assert!(
             guard_local_only(
@@ -3420,7 +3433,7 @@ mod tests {
                     load_gen: 1,
                     refresh: false
                 },
-                true
+                false
             )
             .is_none()
         );

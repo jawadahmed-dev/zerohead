@@ -7,6 +7,7 @@ mod openrouter_standin;
 
 use std::time::Duration;
 
+use common::relay::Relayed;
 use common::{Client, TestServer};
 use openrouter_standin::{Fault, OpenRouterStandin};
 use serde_json::{Value, json};
@@ -153,6 +154,40 @@ async fn the_key_is_checked_sealed_never_shown_and_removed() {
             .await;
         assert!(!log.to_string().contains(&rig.key));
     }
+}
+
+/// A paired device sets, tests and removes the key, and never gets it back.
+#[tokio::test]
+async fn a_relayed_session_sets_tests_and_removes_the_key() {
+    let mut rig = Rig::new().await;
+    let mut phone = Relayed::open(&rig.server).await;
+    let wrong = made_up_key("wrong");
+    let error = phone
+        .call("openrouter.set_key", json!({"api_key": wrong}))
+        .await
+        .unwrap_err();
+    assert!(!error.message.contains(&wrong));
+    let set = phone
+        .ok("openrouter.set_key", json!({"api_key": rig.key}))
+        .await;
+    assert_eq!(set["status"]["key"], json!({"set": true}));
+    let event = phone.event_named("openrouter.changed").await;
+    for seen in [
+        set,
+        event,
+        phone.ok("openrouter.status", json!({})).await,
+        rig.client.ok("openrouter.status", json!({})).await,
+    ] {
+        assert!(!seen.to_string().contains(&rig.key));
+    }
+    assert!(!rig.database_holds(&rig.key));
+    assert_eq!(phone.ok("openrouter.test_key", json!({})).await["ok"], true);
+    phone.ok("openrouter.remove_key", json!({})).await;
+    assert_eq!(
+        rig.client.ok("openrouter.status", json!({})).await,
+        json!({"key": {"set": false}})
+    );
+    rig.server.stop().await;
 }
 
 #[tokio::test]

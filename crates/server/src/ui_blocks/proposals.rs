@@ -293,7 +293,6 @@ pub(super) fn apply(
     b: &UiBlockRecord,
     original: Hashes,
     p: &UiBlocksResolveParams,
-    remote: bool,
     origin: Origin,
 ) -> Outcome<Result<ActionProposalExecutionResult, UiBlockDriftSummary>> {
     let UiBlockPayload::ActionProposal { operations, .. } = &b.payload else {
@@ -342,7 +341,7 @@ pub(super) fn apply(
             .as_ref()
             .is_none_or(|v| v.contains(&index))
         {
-            match execute(state, db, b, op, remote, origin) {
+            match execute(state, db, b, op, origin) {
                 Ok((entity, approval_id)) => {
                     step.status = ProposedActionStepStatus::Succeeded;
                     step.entity = entity;
@@ -393,7 +392,6 @@ fn execute(
     db: &CompanyDb,
     b: &UiBlockRecord,
     op: &ProposedAction,
-    remote: bool,
     origin: Origin,
 ) -> Outcome<(Option<EntityRef>, Option<ApprovalId>)> {
     let c = &b.company_id;
@@ -509,7 +507,7 @@ fn execute(
             )?;
             params.project_id = project_id.clone().map(Some);
             EntityRef::Task {
-                id: rpc::tasks_create(state, params, remote, proposal)?.task.id,
+                id: rpc::tasks_create(state, params, proposal)?.task.id,
             }
         }
         UpdateTask {

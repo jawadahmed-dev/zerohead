@@ -2260,7 +2260,7 @@ async fn browser_takeover_inbox_input_ssrf_and_handback_flow() {
 }
 
 #[tokio::test]
-async fn local_only_and_adaptive_screencast_streaming_over_local_and_connect() {
+async fn settings_and_adaptive_screencast_streaming_over_local_and_connect() {
     let cdp = MockCdp::start().await;
     let resolver = StaticResolver::new(&[("example.com", vec!["93.184.216.34".parse().unwrap()])]);
 
@@ -2321,7 +2321,8 @@ async fn local_only_and_adaptive_screencast_streaming_over_local_and_connect() {
     let (init_resp, _) = connect_rpc(&mut remote, "r0", "companies.list", json!({})).await;
     assert!(init_resp.get("result").is_some());
 
-    // Remote Connect session is REJECTED on LOCAL_ONLY RPCs (`browser.config_set`, `browser.profile_reset`).
+    // It changes the install's browser settings and resets a company's profile, as a session on
+    // the computer does.
     let (resp, _) = connect_rpc(
         &mut remote,
         "r1",
@@ -2329,12 +2330,11 @@ async fn local_only_and_adaptive_screencast_streaming_over_local_and_connect() {
         json!({ "max_concurrent_pages": 8 }),
     )
     .await;
-    assert_eq!(resp["error"]["code"], json!("conflict"));
-    assert_eq!(
-        resp["error"]["message"],
-        json!("Do this on the computer itself.")
-    );
-
+    assert_eq!(resp["result"]["config"]["max_concurrent_pages"], json!(8));
+    let here = local_client.ok("browser.config_get", json!({})).await;
+    assert_eq!(here["config"]["max_concurrent_pages"], json!(8));
+    std::fs::create_dir_all(&profile_dir).unwrap();
+    std::fs::write(profile_dir.join("marker.txt"), "cookie").unwrap();
     let (resp, _) = connect_rpc(
         &mut remote,
         "r2",
@@ -2342,15 +2342,11 @@ async fn local_only_and_adaptive_screencast_streaming_over_local_and_connect() {
         json!({ "company_id": company_id_str }),
     )
     .await;
-    assert_eq!(resp["error"]["code"], json!("conflict"));
-    assert_eq!(
-        resp["error"]["message"],
-        json!("Do this on the computer itself.")
-    );
+    assert_eq!(resp["result"]["removed"], json!(true));
+    assert!(!profile_dir.exists());
 
-    // Remote Connect session CAN read status/config and update company policy.
     let (resp, _) = connect_rpc(&mut remote, "r3", "browser.config_get", json!({})).await;
-    assert_eq!(resp["result"]["config"]["max_concurrent_pages"], json!(6));
+    assert_eq!(resp["result"]["config"]["max_concurrent_pages"], json!(8));
 
     // Attach mock CDP session and open one tab so screencast has an active tab.
     let browser_session = server

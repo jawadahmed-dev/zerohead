@@ -2131,72 +2131,149 @@ async fn a_code_belongs_to_its_link_and_goes_when_the_computer_is_unlinked() {
 
 // Fix round 1: what a remote session may do, an older service, and one sign-in at a time.
 
-#[tokio::test]
-async fn a_remote_session_cannot_turn_triggers_on_or_off() {
-    let (service, _server, _client) = linked_server().await;
-    let phone = service.add_device("phone");
-    let mut remote = open_remote(&service, &phone).await;
-    for on in [true, false] {
-        let refused = remote
-            .call("composio.set_triggers", json!({"on": on}))
-            .await
-            .unwrap_err();
-        assert_eq!(refused.message, "Do this on the computer itself.");
-    }
+fn git(repo: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.test"])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
 }
 
 #[tokio::test]
-async fn a_remote_session_cannot_run_host_local_worktree_or_environment_rpcs() {
-    let (service, _server, mut client) = linked_server().await;
-    let company_id = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let task_id = client
-        .ok(
-            "tasks.create",
-            json!({"company_id": company_id, "title": "Remote check"}),
-        )
-        .await["task"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
+async fn a_relayed_session_reads_a_repository_and_merges_and_discards_worktrees() {
+    let (service, server, _client) = linked_server().await;
     let phone = service.add_device("phone");
     let mut remote = open_remote(&service, &phone).await;
+    let commands = remote.ok("harness.commands", Value::Null).await;
+    assert!(commands["catalogs"].is_array());
 
-    for (method, params) in [
-        ("projects.inspect_git", json!({"path": "/tmp"})),
-        ("environments.check", json!({"kind": "local"})),
-        (
-            "tasks.worktree_merge",
-            json!({"company_id": company_id, "task_id": task_id}),
-        ),
-        (
-            "tasks.worktree_open_pr",
-            json!({"company_id": company_id, "task_id": task_id}),
-        ),
-        (
-            "tasks.worktree_discard",
-            json!({"company_id": company_id, "task_id": task_id, "force": false}),
-        ),
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-b", "main"]);
+    std::fs::write(repo.path().join("README.md"), "hello\n").unwrap();
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-m", "start"]);
+
+    let seen = remote
+        .ok("projects.inspect_git", json!({"path": repo.path()}))
+        .await;
+    assert_eq!(seen["is_git_repo"], true);
+    assert_eq!(seen["default_branch"], "main");
+    let check = remote
+        .ok("environments.check", json!({"kind": "local"}))
+        .await;
+    assert_eq!(check["ok"], true);
+
+    let company = remote.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let project = remote
+        .ok(
+            "projects.create",
+            json!({"company_id": company, "name": "Repo", "path": repo.path(),
+                   "workspace_mode": "worktree"}),
+        )
+        .await["project"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let company_id = zerohead_core::CompanyId::from(company.as_str());
+    let db = server.server.store().company(&company_id).unwrap();
+    let project = db.get_project(&project.as_str().into()).unwrap();
+    for (title, method) in [
+        ("Merge it", "tasks.worktree_merge"),
+        ("Drop it", "tasks.worktree_discard"),
     ] {
-        let refused = remote.call(method, params).await.unwrap_err();
-        assert_eq!(refused.code, zerohead_core::ErrorCode::Conflict, "{method}");
+        let task = remote
+            .ok(
+                "tasks.create",
+                json!({"company_id": company, "title": title, "project_id": project.id}),
+            )
+            .await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let record = db.get_task(&task.as_str().into()).unwrap();
+        let worktree = server
+            .server
+            .engine()
+            .prepare_task_worktree(&company_id, &project, &record)
+            .unwrap();
+        let folder = std::path::PathBuf::from(&worktree.path);
+        let file = format!("{method}.txt");
+        std::fs::write(folder.join(&file), "work\n").unwrap();
+        git(&folder, &["add", "."]);
+        git(&folder, &["commit", "-m", "work"]);
+
+        let answer = if method == "tasks.worktree_merge" {
+            remote
+                .ok(
+                    method,
+                    json!({"company_id": company, "task_id": task, "strategy": "squash",
+                           "cleanup": true}),
+                )
+                .await["merged"]
+                .clone()
+        } else {
+            // Git reports the missing origin's path on stderr. Keep it off the wire.
+            let origin = repo.path().join("private-origin");
+            git(
+                repo.path(),
+                &["remote", "add", "origin", origin.to_str().unwrap()],
+            );
+            let error = remote
+                .call(
+                    "tasks.worktree_open_pr",
+                    json!({"company_id": company, "task_id": task}),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                error
+                    .message
+                    .starts_with("Could not push the branch to origin.")
+            );
+            assert!(!error.message.contains("private-origin"));
+
+            let git_pointer = folder.join(".git");
+            let original_pointer = std::fs::read(&git_pointer).unwrap();
+            std::fs::write(&git_pointer, format!("gitdir: {}\n", origin.display())).unwrap();
+            let error = remote
+                .call(
+                    method,
+                    json!({"company_id": company, "task_id": task, "force": false}),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error.message,
+                "Could not check the task worktree for uncommitted files before discarding."
+            );
+            std::fs::write(git_pointer, original_pointer).unwrap();
+
+            remote
+                .ok(
+                    method,
+                    json!({"company_id": company, "task_id": task, "force": true}),
+                )
+                .await["discarded"]
+                .clone()
+        };
+        assert_eq!(answer, true, "{method}");
+        assert!(!folder.exists(), "{method}");
         assert_eq!(
-            refused.message, "Do this on the computer itself.",
-            "{method}"
+            repo.path().join(&file).exists(),
+            method == "tasks.worktree_merge"
         );
     }
-
-    // Read-only diff RPCs remain allowed remotely.
-    let diff = remote
-        .ok(
-            "tasks.worktree_diff",
-            json!({"company_id": company_id, "task_id": task_id}),
-        )
-        .await;
-    assert_eq!(diff["diff"], Value::Null);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -2331,56 +2408,27 @@ async fn a_remote_session_reads_and_changes_routines_like_any_company_data() {
 }
 
 #[tokio::test]
-async fn operator_configuration_is_local_only() {
-    let (service, server, _client) = linked_server().await;
+async fn a_relayed_session_configures_the_operator() {
+    let (service, server, mut client) = linked_server().await;
     let phone = service.add_device("Phone");
     let mut remote = open_remote(&service, &phone).await;
     assert_eq!(
         remote.ok("operator.config_get", json!({})).await["config"]["enabled"],
         false
     );
-    let error = remote
-        .call("operator.config_set", json!({"enabled":false}))
-        .await
-        .unwrap_err();
-    assert!(error.message.contains("this computer"));
+    let set = remote
+        .ok(
+            "operator.config_set",
+            json!({"enabled": false, "max_turns_per_hour": 7}),
+        )
+        .await;
+    assert_eq!(set["config"]["max_turns_per_hour"], 7);
+    assert_eq!(
+        client.ok("operator.config_get", json!({})).await["config"],
+        set["config"]
+    );
     remote.channel.close();
     server.stop().await;
-}
-
-#[tokio::test]
-async fn tracker_setup_and_manual_sync_require_the_local_computer_before_parsing() {
-    let (service, _server, mut client) = linked_server().await;
-    let company = client
-        .ok("companies.create", json!({"name":"Studio"}))
-        .await["company"]["id"]
-        .clone();
-    let phone = service.add_device("phone");
-    let mut remote = open_remote(&service, &phone).await;
-    for method in [
-        "trackers.create",
-        "trackers.update",
-        "trackers.delete",
-        "trackers.sync_now",
-        "trackers.test",
-    ] {
-        for id in [None, Some("saved")] {
-            let mut params = json!({"company_id":company,"credential":{"invalid":"sensitive"},"webhook_secret":"sensitive"});
-            if let Some(id) = id {
-                params["integration_id"] = json!(id)
-            }
-            let error = remote.call(method, params).await.unwrap_err();
-            assert_eq!(error.code, zerohead_core::ErrorCode::Conflict);
-            assert_eq!(error.message, "Do this on the computer itself.");
-        }
-    }
-    assert_eq!(
-        remote
-            .call("trackers.list", json!({"company_id":company}))
-            .await
-            .unwrap()["integrations"],
-        json!([])
-    );
 }
 
 #[tokio::test]

@@ -229,7 +229,7 @@ impl Default for VoiceStatus {
     }
 }
 
-/// `voice.configure` params (local-only).
+/// `voice.configure` params.
 ///
 /// `api_key` is removed from the raw JSON payload before normal deserialization, wrapped in
 /// `Zeroizing<String>`, and never logged or echoed back. Passing `null` or `""` clears the stored
@@ -274,7 +274,7 @@ pub struct VoiceConfigureParams {
     pub clear_api_key: Option<bool>,
 }
 
-/// `voice.test` result (local-only).
+/// `voice.test` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VoiceTestResult {
@@ -282,7 +282,7 @@ pub struct VoiceTestResult {
     pub message: String,
 }
 
-/// `voice.install` params (local-only).
+/// `voice.install` params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 pub struct VoiceInstallParams {
@@ -293,14 +293,14 @@ pub struct VoiceInstallParams {
     pub model_preset: Option<String>,
 }
 
-/// `voice.install` result (local-only).
+/// `voice.install` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VoiceInstallResult {
     pub status: VoiceStatus,
 }
 
-/// `voice.install_cancel` result (local-only).
+/// `voice.install_cancel` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct VoiceInstallCancelResult {

@@ -40,7 +40,7 @@ Each chat platform has a different connection model. zerohead supports them in o
 ### 2.2 Slack (Milestone 2 — outbound-only Socket Mode)
 
 - The owner creates a private Slack app from a one-click zerohead App Manifest (shipped in Settings and docs) with Socket Mode enabled and minimal bot scopes (`im:history`, `im:read`, `im:write`, `chat:write`, `files:read` only if voice notes are enabled).
-- The owner pastes the `xapp-…` token and `xoxb-…` token on the computer itself; zerohead verifies them (`auth.test` + `apps.connections.open`) and seals both under `connector.key`.
+- The owner pastes the `xapp-…` token and `xoxb-…` token in Settings; zerohead verifies them (`auth.test` + `apps.connections.open`) and seals both under `connector.key`.
 - Pairing uses the same `/pair <CODE>` flow in a DM with the bot, binding `(team_id, user_id, dm_channel_id)` as the sole allowed peer.
 - Interactive actions (Block Kit buttons) arrive over the same Socket Mode WebSocket and are acknowledged (`envelope_id`) immediately before running local store writes.
 
@@ -143,7 +143,7 @@ Voice notes are disabled by default and enabled explicitly in **Settings → Cha
 3. **High-risk action guard:** an accidental pocket-tap in Telegram must never cause irreversible harm.
    - `delete_agent` approvals (`DELETE_AGENT_KIND`): **never** given a one-tap Approve button. The chat message summarizes the request and tells the owner to approve in the web app (or, if the owner enables typed chat confirmation, reply `DELETE <agent name>` to that message).
    - `hire_agent` approvals (`HIRE_AGENT_KIND`) and `external_action` approvals: one-tap Approve by default, with a Settings toggle **Require typed confirmation for approvals** (reply `APPROVE <4-char code>`) for owners who want extra friction.
-   - Pairing, changing tokens, removing tokens, and changing high-risk guard settings **refuse remote Connect sessions** (`Conflict`, `"Do this on the computer itself."`), matching `connect.pair_start`, `composio.set_key`, and `openrouter.set_key`. Disabling or pausing the bridge stays allowed remotely (taking access away from a distance is always safe).
+   - From API 80, a paired Connect device can configure, pair, pause, resume, unpair and remove a chat channel. A chat channel code grants access to the bridge for that channel. Only the computer itself can mint a Connect device code.
 4. **Secrets at rest and on the wire:** every bot token, Slack app/bot token, WhatsApp access token, Meta App Secret, and transcription API key is stripped before RPC param deserialization, sealed via `crates/connectors/src/vault.rs` (`XChaCha20Poly1305` under `<data dir>/connector.key`) with a channel-specific AAD context, and never returned to any client, event, or log (`{"set": true}` only).
 5. **No prompt injection via chat bridge metadata:** untrusted external strings (such as a stranger's username) never reach any database or agent. Even for the owner's own messages, voice transcripts and replies go into normal user task/comment fields as `Actor::User`.
 
@@ -177,8 +177,8 @@ All bridge state belongs to the install (not one company), because one bot serve
 ### 6.2 RPC methods and events (new `API_LEVEL`)
 
 - `chat.status` — returns every channel's state (`disconnected` | `awaiting_pair` | `connected` | `error`), bound peer label (e.g. `@alice`), active default company/agent, settings, and `token: {set: bool}` (never secrets).
-- `chat.configure` (computer-local only for secrets) — sets/replaces tokens (verifying with the provider before sealing), updates non-secret preferences (`default_company_id`, `default_agent_id`, `titles_only`, `confirm_approvals`, `in_review_notify`, `max_tasks_per_hour`, `enabled`).
-- `chat.pair_start` (computer-local only) — generates and returns one 10-minute pairing code for a channel.
+- `chat.configure` — sets/replaces tokens (verifying with the provider before sealing), updates non-secret preferences (`default_company_id`, `default_agent_id`, `titles_only`, `confirm_approvals`, `in_review_notify`, `max_tasks_per_hour`, `enabled`).
+- `chat.pair_start` — generates and returns one 10-minute pairing code for a channel.
 - `chat.unpair` / `chat.remove` — clears the bound peer or removes tokens and stops the poller/socket (allowed remotely for emergency disconnect).
 - `chat.test` — sends one test message (`"zerohead is connected."`) to the paired chat; wakes nobody.
 - Event: `chat.changed` — emitted on connection state changes, pairing completion, or errors.

@@ -25,7 +25,7 @@ const RELAY_LABELS: Record<RelayState, { label: string; tone: string; sentence: 
   online: {
     label: "Online",
     tone: "text-[var(--success)]",
-    sentence: "Connected. Your linked devices can reach this computer.",
+    sentence: "Connected. Your linked devices can reach the computer.",
   },
   offline: {
     label: "Offline",
@@ -36,13 +36,13 @@ const RELAY_LABELS: Record<RelayState, { label: string; tone: string; sentence: 
     label: "Replaced",
     tone: "text-[var(--text-secondary)]",
     sentence:
-      "Another connection took this computer's place at the service, so this one stopped. Restart zerohead on this computer to connect again.",
+      "Another connection took the computer's place at the service. Restart zerohead on the computer to connect again.",
   },
   unlinked: {
     label: "Unlinked",
     tone: "text-[var(--danger)]",
     sentence:
-      "The service no longer knows this computer. Link it again with zerohead connect.",
+      "The service no longer knows the computer. Link it again with zerohead connect.",
   },
   failed: {
     label: "Failed",
@@ -166,7 +166,7 @@ function DeviceRow({
       ) : null}
       {confirming && isThisDevice ? (
         <p className="text-xs text-[var(--text)] sm:basis-full">
-          This is the device you are using. Refusing it ends your session on this computer, and
+          This is the device you are using. Refusing it ends your session on the computer, and
           only Allow, from another device or with zerohead connect allow on the computer, lets it
           back in.
         </p>
@@ -256,7 +256,7 @@ function Linked({ status }: { status: ConnectStatus }) {
         {status.devices.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--text-muted)]">
             {hosted || isRemote
-              ? "None yet. Open Pair a device on that computer, or open the hosted app on a phone or another computer, sign in to the same account and choose this computer."
+              ? "None yet. Open Pair a device on that computer, or open the hosted app on a phone or another computer, sign in to the same account and choose the computer."
               : "None yet. Use Pair a device above, or open the hosted app on a phone or another computer, sign in to the same account and choose this computer."}
           </p>
         ) : (
@@ -278,7 +278,7 @@ function Linked({ status }: { status: ConnectStatus }) {
       <div className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--text-secondary)]">
         <p className="flex items-center gap-1.5 font-medium text-[var(--text)]">
           <Link2Off className="h-3.5 w-3.5" aria-hidden="true" />
-          To unlink this computer, run this on it:
+          To unlink the computer, run this on it:
         </p>
         <CopyCommand command="zerohead disconnect" label="Unlink command" />
       </div>

@@ -2,6 +2,8 @@
 
 Planned 2026-12-10 at the owner's request, with the owner's answers in §8. Built 2026-12-10 (API level 30). Decisions in §9. Not tried against a real Composio account.
 
+A paired device can request CLI install, sign-in and sign-out from API 80. The CLI still runs on the computer.
+
 ## 1. Why
 
 Setting up Composio today means opening Composio's dashboard, finding Settings → Project Settings → API Keys, copying the `ak_…` project key and pasting it into Settings → Composio (`plan/11`; `plan/26` reads the accounts with it). That is how a developer sets up an SDK, not how an owner turns on an app. Most owners will not do it.

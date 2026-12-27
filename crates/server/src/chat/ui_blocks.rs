@@ -1155,7 +1155,6 @@ pub(crate) fn resolve_decision_from_reply(
             selected_op_indices: None,
             force_on_drift: None,
         },
-        true,
     )
     .map_err(|e| {
         if titles_only {
@@ -1226,7 +1225,6 @@ pub(crate) fn handle_ui_block_callback(
                     selected_op_indices: None,
                     force_on_drift: None,
                 },
-                true,
             ) {
                 Ok(res) => {
                     if res.block.status == UiBlockStatus::Dismissed
@@ -1326,7 +1324,6 @@ pub(crate) fn handle_ui_block_callback(
                     selected_op_indices: None,
                     force_on_drift: None,
                 },
-                true,
             ) {
                 Ok(res) => {
                     if res.block.status != UiBlockStatus::Resolved {

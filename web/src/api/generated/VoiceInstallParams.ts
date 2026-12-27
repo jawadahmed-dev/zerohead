@@ -2,7 +2,7 @@
 import type { VoiceInstallTarget } from "./VoiceInstallTarget";
 
 /**
- * `voice.install` params (local-only).
+ * `voice.install` params.
  */
 export type VoiceInstallParams = { target: VoiceInstallTarget, 
 /**

@@ -43,8 +43,9 @@ The install's `connector.key` supplies the connectors vault's `SecretKey`. Seal 
 - Credentials use `["company", company_id, "tracker", integration_id, "credential"]`.
 - Webhook signing keys use `["company", company_id, "tracker", integration_id, "webhook_secret"]`.
 
-Use `LOCAL_ONLY` for setup, token tests, credential or webhook rotation, mapping and
-sync policy changes, removal and manual sync. Parse secrets outside public records.
+Setup, token tests, credential or webhook rotation, mapping and sync policy changes,
+removal and manual sync are available to paired devices from API 80. Parse secrets
+outside public records.
 Generate a random path token, return it once at creation or rotation, and persist
 only its digest. Suppress request paths in access logs. Readers get presence flags
 and a masked hint. Never log auth, raw responses, signatures, payloads or ciphertext.

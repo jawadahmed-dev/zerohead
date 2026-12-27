@@ -128,7 +128,7 @@ describe("Voice settings", () => {
     });
     expect(await screen.findByLabelText("Off")).toBeChecked();
     fireEvent.click(screen.getByLabelText(/Local \(whisper-cli\)/));
-    expect(screen.getByText(/Audio stays on this computer/)).toBeInTheDocument();
+    expect(screen.getByText(/Audio stays on the computer/)).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("whisper-cli"), { target: { value: "/bin/whisper-cli" } });
     fireEvent.change(screen.getByLabelText("Model path"), { target: { value: "/models/ggml-base.bin" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -289,7 +289,7 @@ describe("Voice settings", () => {
       vi.spyOn(provider, "useApi").mockImplementation(() => ({ ...original(), isRemote: true }));
       await mount({ "voice.status": () => local });
     }
-    await screen.findByText("Change voice settings on this computer.");
+    await screen.findByText("Change voice settings on the computer.");
     expect(screen.getByText("Executable verified.")).toBeInTheDocument();
     expect(screen.getByText("Valid GGML model (141.1 MiB).")).toBeInTheDocument();
     expect(

@@ -154,7 +154,6 @@ fn reply(state: &AppState, db: &CompanyDb, b: &UiBlockRecord, text: &str) -> Out
 pub(crate) fn resolve(
     state: &AppState,
     p: UiBlocksResolveParams,
-    remote: bool,
 ) -> Outcome<UiBlocksResolveResult> {
     let db = state.store.company(&p.company_id)?;
     let (mut b, hashes) = db.ui_block(&p.block_id)?;
@@ -171,15 +170,7 @@ pub(crate) fn resolve(
                 (r, Some(text))
             }
             UiBlockAction::Apply => {
-                match proposals::apply(
-                    state,
-                    &db,
-                    &b,
-                    hashes,
-                    &p,
-                    remote,
-                    proposals::Origin::Agent,
-                )? {
+                match proposals::apply(state, &db, &b, hashes, &p, proposals::Origin::Agent)? {
                     Ok(result) => (UiBlockResolution::Apply { result }, None),
                     Err(drift) => {
                         return Ok(UiBlocksResolveResult {
@@ -378,7 +369,6 @@ impl Plan {
         &mut self,
         state: &AppState,
         p: OperatorApplyPlanParams,
-        remote: bool,
     ) -> Outcome<UiBlocksResolveResult> {
         let b = &mut self.block;
         if b.kind != UiBlockKind::ActionProposal
@@ -403,7 +393,6 @@ impl Plan {
                 b,
                 self.hashes.clone(),
                 &params,
-                remote,
                 proposals::Origin::Operator,
             )? {
                 Ok(result) => {

@@ -854,8 +854,8 @@ impl Engine {
         }
 
         // Pre-flight 1: task worktree must be clean (fail-closed).
-        let wt_dirty = count_dirty_files(&wt_path).map_err(|e| {
-            EngineError::Conflict(format!("Cannot verify task worktree cleanliness: {e}"))
+        let wt_dirty = count_dirty_files(&wt_path).map_err(|_| {
+            EngineError::Conflict("Could not check the task worktree for uncommitted files.".into())
         })?;
         if wt_dirty > 0 {
             return Err(EngineError::Conflict(format!(
@@ -864,13 +864,12 @@ impl Engine {
         }
 
         // Pre-flight 2: main checkout must be clean and on base_branch (fail-closed).
-        let main_dirty = count_dirty_files(&repo_path).map_err(|e| {
-            EngineError::Conflict(format!("Cannot verify main checkout cleanliness: {e}"))
+        let main_dirty = count_dirty_files(&repo_path).map_err(|_| {
+            EngineError::Conflict("Could not check the main checkout for uncommitted files.".into())
         })?;
         if main_dirty > 0 {
             return Err(EngineError::Conflict(format!(
-                "Cannot merge: your main checkout at {} has {main_dirty} uncommitted file(s).",
-                project.path
+                "Cannot merge: the main checkout has {main_dirty} uncommitted file(s)."
             )));
         }
         let current_branch = git_stdout(&repo_path, &["symbolic-ref", "--short", "HEAD"])
@@ -878,16 +877,14 @@ impl Engine {
             .unwrap_or_default();
         if current_branch != wt.base_branch {
             return Err(EngineError::Conflict(format!(
-                "Cannot merge: {} is currently on branch `{current_branch}` instead of `{}`.",
-                project.path, wt.base_branch
+                "Cannot merge: the main checkout is on branch `{current_branch}` instead of `{}`.",
+                wt.base_branch
             )));
         }
 
         let ahead =
-            count_commits_between(&repo_path, &wt.base_branch, &wt.branch).map_err(|e| {
-                EngineError::Conflict(format!(
-                    "Cannot determine commits ahead of base branch: {e}"
-                ))
+            count_commits_between(&repo_path, &wt.base_branch, &wt.branch).map_err(|_| {
+                EngineError::Conflict("Could not count commits ahead of the base branch.".into())
             })?;
         if ahead == 0 {
             return Err(EngineError::Conflict(
@@ -950,16 +947,17 @@ impl Engine {
                 let out = git_cmd(&repo_path, &["merge", "--ff-only", &wt.branch])
                     .map_err(|e| EngineError::Internal(format!("git merge failed: {e}")))?;
                 if !out.status.success() {
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                    return Err(EngineError::Conflict(format!(
-                        "Fast-forward merge failed: {stderr}"
-                    )));
+                    return Err(EngineError::Conflict(
+                        "Fast-forward merge failed. Check whether the branches have diverged."
+                            .into(),
+                    ));
                 }
                 git_stdout(&repo_path, &["rev-parse", "HEAD"]).map(|s| s.trim().to_owned())
             }
         };
 
-        let commit_sha = merge_result.map_err(EngineError::Internal)?;
+        let commit_sha = merge_result
+            .map_err(|_| EngineError::Internal("git could not record the merge".into()))?;
 
         let cleaned = if cleanup {
             if remove_worktree_with_retries(&repo_path, &wt_path).is_ok() {
@@ -1024,11 +1022,9 @@ impl Engine {
         let _guard = lock(&repo_lock);
         let repo_path = plain_path(PathBuf::from(&project.path));
 
-        git_stdout(&repo_path, &["push", "-u", "origin", &wt.branch]).map_err(|e| {
-            EngineError::Invalid(format!(
-                "Could not push branch `{}` to origin: {e}",
-                wt.branch
-            ))
+        git_stdout(&repo_path, &["push", "-u", "origin", &wt.branch]).map_err(|_| {
+            // Git can echo the entire origin URL, including embedded credentials.
+            EngineError::Invalid("Could not push the branch to origin. Check the repository's remote and permissions.".into())
         })?;
 
         let pr_title = title
@@ -1124,10 +1120,10 @@ impl Engine {
             match count_dirty_files(&wt_path) {
                 Ok(n) => n,
                 Err(_) if force => 0,
-                Err(e) => {
-                    return Err(EngineError::Conflict(format!(
-                        "Cannot verify task worktree cleanliness before discarding: {e}"
-                    )));
+                Err(_) => {
+                    return Err(EngineError::Conflict(
+                        "Could not check the task worktree for uncommitted files before discarding.".into(),
+                    ));
                 }
             }
         } else {
@@ -1139,10 +1135,10 @@ impl Engine {
             match count_commits_between(&repo_path, &wt.base_branch, &wt.branch) {
                 Ok(n) => n,
                 Err(_) if force => 0,
-                Err(e) => {
-                    return Err(EngineError::Conflict(format!(
-                        "Cannot verify unmerged commits before discarding: {e}"
-                    )));
+                Err(_) => {
+                    return Err(EngineError::Conflict(
+                        "Could not check for unmerged commits before discarding.".into(),
+                    ));
                 }
             }
         };
@@ -1157,7 +1153,9 @@ impl Engine {
         }
 
         if wt_path.exists() {
-            remove_worktree_with_retries(&repo_path, &wt_path).map_err(EngineError::Internal)?;
+            remove_worktree_with_retries(&repo_path, &wt_path).map_err(|_| {
+                EngineError::Internal("git could not remove the task worktree".into())
+            })?;
         } else {
             let _ = git_cmd(&repo_path, &["worktree", "prune"]);
         }

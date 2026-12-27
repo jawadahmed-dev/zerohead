@@ -26,8 +26,7 @@ use crate::rpc::{self, Failure, Outcome};
 
 /// Sealing context of the webhook subscription's signing secret.
 const SECRET_CONTEXT: [&str; 2] = ["instance", "composio_webhook_secret"];
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
-const NOT_LINKED: &str = "Triggers need this computer linked to zerohead Connect, which receives \
+const NOT_LINKED: &str = "Triggers need the computer linked to zerohead Connect, which receives \
      events while it sleeps. Link it in Settings → Remote access first.";
 const TRIGGERS_OFF: &str = "Turn on triggers in Settings → Composio first.";
 
@@ -51,14 +50,10 @@ pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     raw: Value,
-    remote: bool,
     cancel: &CancellationToken,
 ) -> Outcome<Value> {
     match method {
         "composio.set_triggers" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
             let p: TriggersSetParams = rpc::params(raw)?;
             rpc::result(set_triggers(state, p.on, cancel).await?)
         }
