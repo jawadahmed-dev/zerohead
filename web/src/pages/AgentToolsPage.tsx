@@ -13,6 +13,7 @@ import { hasBotChats, hasHarnesses } from "../api/serverInfo";
 import type { HarnessInfo } from "../api/types";
 import { CopyCommand } from "../components/CopyCommand";
 import { ToolIcon } from "../components/agent/toolIcons";
+import { ToolSignIn } from "../components/agent/ToolSignIn";
 import { formatErrorMessage } from "../lib/errors";
 import { signInAdvice, toolLine } from "../lib/harness";
 import { SETTINGS_PATHS } from "../lib/settings";
@@ -267,11 +268,7 @@ function ToolRow({ info }: { info: HarnessInfo }) {
           </details>
         </div>
       ) : null}
-      {connected && advice ? (
-        <p className="tool-note" role="status">
-          {advice}
-        </p>
-      ) : null}
+      {connected ? <ToolSignIn info={info} /> : null}
       {notice ? (
         <p className="tool-note" role="status">
           {notice}

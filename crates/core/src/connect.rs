@@ -200,7 +200,10 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// before: run limits, updates, keys, agent tools' commands, voice, browser, trackers, the chat
 /// bridge, the operator, folders, linked skills and worktrees. Giving access to another device
 /// (`connect.account`, `connect.pair_start`), `remotes.*` and files named by a path stay there.
-pub const API_LEVEL: u32 = 80;
+/// 81: signing in to an agent tool from the app (`harness.sign_in_start`, `_code`, `_cancel`, and
+/// `can_sign_in` and `signing_in` of a harness).
+pub const API_LEVEL: u32 = 81;
+pub const HARNESS_SIGN_IN_API_LEVEL: u32 = 81;
 pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;
 pub const BOT_CHARACTER_API_LEVEL: u32 = 79;
 pub const HANDOFFS_API_LEVEL: u32 = 78;

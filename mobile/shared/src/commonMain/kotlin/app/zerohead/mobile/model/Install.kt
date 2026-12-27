@@ -16,6 +16,8 @@ data class HarnessInfo(
     @SerialName("settings_file") val settingsFile: String? = null,
     val check: HarnessCheck? = null,
     val install: HarnessInstall? = null,
+    @SerialName("can_sign_in") val canSignIn: Boolean = false,
+    @SerialName("signing_in") val signingIn: HarnessSignIn? = null,
 )
 
 /** Wake-ups that wait for an agent's tool or key. */

@@ -271,6 +271,19 @@ pub(crate) fn dispatch(
         "harness.list" => call(raw, |_: Empty| harnesses_list(state)),
         "harness.disconnect" => call(raw, |p| harness_disconnect(state, p)),
         "harness.install" => call(raw, |p| harness_install(state, p)),
+        "harness.sign_in_start" => call(raw, |p: HarnessParams| {
+            Ok(HarnessResult {
+                harness: state.harnesses.start_sign_in(p.harness, &state.engine)?,
+                notice: None,
+            })
+        }),
+        "harness.sign_in_code" => harness_sign_in_code(state, raw),
+        "harness.sign_in_cancel" => call(raw, |p: HarnessParams| {
+            Ok(HarnessResult {
+                harness: state.harnesses.cancel_sign_in(p.harness)?,
+                notice: None,
+            })
+        }),
         "harness.waiting" => call(raw, |p| harness_waiting(state, p)),
         "routines.list" => call(raw, |p| routines_list(state, p)),
         "routines.create" => call(raw, |p| routines_create(state, p)),
@@ -1140,6 +1153,19 @@ fn harness_disconnect(state: &AppState, p: HarnessParams) -> Outcome<HarnessResu
         Event::HarnessModelsUpdated { harness: p.harness },
     );
     Ok(HarnessResult { harness, notice })
+}
+
+/// The code is taken out before the rest is parsed, so no error can quote it.
+fn harness_sign_in_code(state: &AppState, mut raw: Value) -> Outcome<Value> {
+    let code = match raw.as_object_mut().and_then(|map| map.remove("code")) {
+        Some(Value::String(code)) => zeroize::Zeroizing::new(code),
+        _ => return Err(RpcError::invalid("the code is missing").into()),
+    };
+    let p: HarnessParams = params(raw)?;
+    result(HarnessResult {
+        harness: state.harnesses.sign_in_code(p.harness, &code)?,
+        notice: None,
+    })
 }
 
 fn harness_install(state: &AppState, p: HarnessInstallParams) -> Outcome<HarnessResult> {

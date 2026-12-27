@@ -2,6 +2,7 @@
 import type { AdapterKind } from "./AdapterKind";
 import type { HarnessCheck } from "./HarnessCheck";
 import type { HarnessInstall } from "./HarnessInstall";
+import type { HarnessSignIn } from "./HarnessSignIn";
 import type { HarnessState } from "./HarnessState";
 
 /**
@@ -35,4 +36,12 @@ check?: HarnessCheck | null,
 /**
  * Connected, but the program is no longer where it was.
  */
-missing?: boolean, install: HarnessInstall, };
+missing?: boolean, 
+/**
+ * Whether zerohead can sign the owner in to it (`harness.sign_in_start`, API level 81).
+ */
+can_sign_in?: boolean, 
+/**
+ * The sign-in that is going, or how the last one failed.
+ */
+signing_in?: HarnessSignIn | null, install: HarnessInstall, };

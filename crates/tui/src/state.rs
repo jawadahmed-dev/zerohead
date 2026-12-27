@@ -12461,6 +12461,8 @@ mod tests {
             settings_file: None,
             check: None,
             missing: false,
+            can_sign_in: false,
+            signing_in: None,
             install: zerohead_core::harness::HarnessInstall {
                 supported: true,
                 command: String::new(),

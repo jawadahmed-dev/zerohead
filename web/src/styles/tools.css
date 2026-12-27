@@ -68,6 +68,17 @@
   display: inline-flex;
   gap: 6px;
 }
+.tool-sign-in {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tool-sign-in > * {
+  margin-top: 0;
+}
+.tool-sign-in .tool-path-form label {
+  min-width: 260px;
+}
 .tool-details {
   margin-top: 4px;
   font-size: 13px;

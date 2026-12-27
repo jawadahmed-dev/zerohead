@@ -109,6 +109,16 @@ data class HarnessCheck(
     val problem: String? = null,
 )
 
+/** A sign-in to a tool that is going, or how the last one failed. */
+@Serializable
+data class HarnessSignIn(
+    val state: String,
+    val url: String? = null,
+    val code: String? = null,
+    @SerialName("takes_code") val takesCode: Boolean,
+    val error: String? = null,
+)
+
 @Serializable
 data class HarnessInstall(
     val supported: Boolean,

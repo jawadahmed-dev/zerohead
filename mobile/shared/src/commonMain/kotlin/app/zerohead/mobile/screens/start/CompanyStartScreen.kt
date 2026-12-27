@@ -6,8 +6,10 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
+import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun NewCompanyScreen(here: Here) {
@@ -43,6 +45,12 @@ fun FirstCompanyScreen(phone: Phone, starting: () -> Unit, created: (Company, Ch
 private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit, other: (String) -> Unit) {
     val tools = rememberLive(computer, "first-start/harnesses", { it.name.startsWith("harness.") }) { computer.install.tools() }
     val tool = tools.value?.firstOrNull { it.state == "connected" }
+    val signedOut = tool?.check?.signIn == "not_signed_in"
+    // The computer forgets what it found when it starts again, so a tool is looked at once.
+    val unchecked = tool?.takeIf { it.check == null }?.harness
+    LaunchedEffect(unchecked) {
+        if (unchecked != null) runCatching { computer.agentTools.check(unchecked) }.onFailure { if (it is CancellationException) throw it }.onSuccess { tools.refresh() }
+    }
     var bot by rememberSaveable { mutableStateOf("") }
     var what by rememberSaveable { mutableStateOf("") }
     var company by rememberSaveable { mutableStateOf("") }
@@ -51,6 +59,7 @@ private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company
     val work = rememberWork()
     Card {
         Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
+        if (tool != null) ToolSignIn(computer, tool) { tools.refresh() }
         if (tools.value != null && tool == null) Note("Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. What you write here is kept.")
         if (!tools.settled) Loading("Checking your tools…")
         if (tools.error != null) Failed("Your tools could not be checked.", onRetry = tools::refresh)
@@ -61,7 +70,7 @@ private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company
         }
         if (tool != null) Note("It answers with ${tool.label}. Nothing runs until you write.")
         Trouble(work.error)
-        MainButton(if (work.busy) "Starting…" else "Start chatting", enabled = tool != null && !work.busy) {
+        MainButton(if (work.busy) "Starting…" else "Start chatting", enabled = tool != null && !signedOut && !work.busy) {
             val harness = tool ?: return@MainButton
             work.run {
                 val name = bot.trim()

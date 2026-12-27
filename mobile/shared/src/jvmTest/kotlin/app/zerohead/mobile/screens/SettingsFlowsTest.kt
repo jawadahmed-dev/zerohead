@@ -4,6 +4,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SettingsFlowsTest {
@@ -93,6 +94,30 @@ class SettingsFlowsTest {
         see("Downloading")
         press("Cancel")
         sent("voice.install_cancel")
+    }
+
+    @Test
+    fun signingInToAToolOpensItsPageAndTakesTheCode() {
+        fun tool(more: String) = """{"harness":"claude_code","label":"Claude Code","state":"connected","program":"claude","can_sign_in":true,"check":{"sign_in":"not_signed_in"}$more}"""
+        val waiting = tool(""","signing_in":{"state":"waiting","url":"https://claude.ai/oauth/authorize?z=1","takes_code":true,"started_at":$NOW}""")
+        openApp(SETTINGS_ANSWERS + mapOf(
+            "harness.list" to """{"harnesses":[${tool("")}]}""",
+            "harness.check" to """{"harness":${tool("")}}""",
+            "harness.sign_in_start" to """{"harness":$waiting}""",
+            "harness.sign_in_code" to """{"harness":$waiting}""",
+        )) {
+            openSettings("Tools & integrations")
+            press("Open the list")
+            computer.answers["harness.list"] = """{"harnesses":[$waiting]}"""
+            press("Sign in to Claude Code")
+            assertEquals("claude_code", sent("harness.sign_in_start").word("harness"))
+            see("Open the sign-in page")
+            assertFalse(has("terminal"))
+            picture("settings-tool-sign-in")
+            type("Code from the page", " abc#1 ")
+            press("Continue")
+            assertEquals("abc#1", sent("harness.sign_in_code").word("code"))
+        }
     }
 
     @Test

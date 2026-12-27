@@ -88,6 +88,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                     enabled = !work.busy) { confirm = "install" }
         }
     }
+    if (present && !current.missing) ToolSignIn(here.computer, current) { here.all.tools.refresh() }
     PlainButton(if (showDetails) "Hide details" else "Details", icon = if (showDetails) Lucide.ChevronDown else Lucide.ChevronRight) { details = !showDetails }
     answer?.notice?.let { Note(it) }
     Trouble(work.error)
@@ -102,7 +103,6 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 else -> "Not checked"
             })
             current.check?.problem?.let { Note(it) }
-            if (current.check?.signIn == "not_signed_in") Note("Not signed in. Open ${current.program} once in a terminal and sign in. Agents cannot sign in for you.")
             if (current.check?.signIn == "unknown") current.check.note?.let { Note(it) }
         }
         if (current.missing) Note("The program is no longer where zerohead found it. Agents that use ${current.label} cannot start a run. Install it again, or disconnect it and connect it from its new place.")

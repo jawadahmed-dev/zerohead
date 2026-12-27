@@ -396,6 +396,33 @@ describe("the first start", () => {
     expect(screen.getByLabelText("Bot’s name")).toHaveValue("Ada");
   });
 
+  it("signs in to the tool on the first screen, and only then starts", async () => {
+    const claude: Record<string, unknown> = { ...tool("connected"), label: "Claude Code", program: "claude", can_sign_in: true };
+    await open("/", {
+      companies: [],
+      handlers: {
+        ...handlers(() => [claude]),
+        // The computer does not know yet: it is asked once.
+        "harness.check": () => {
+          claude.check = { sign_in: "not_signed_in", checked_at: 1 };
+          return { harness: claude };
+        },
+        "harness.sign_in_start": () => {
+          claude.signing_in = { state: "waiting", url: "https://claude.ai/x", takes_code: true, started_at: 1 };
+          return { harness: claude };
+        },
+      },
+    });
+    await fill();
+    await press("Sign in to Claude Code");
+    expect(await screen.findByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.ai/x");
+    expect(screen.getByRole("button", { name: "Start chatting" })).toBeDisabled();
+    claude.signing_in = undefined;
+    claude.check = { sign_in: "signed_in", checked_at: 2 };
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start chatting" })).toBeEnabled(), { timeout: 4_000 });
+    expect(screen.getByLabelText("Bot’s name")).toHaveValue("Ada");
+  });
+
   it("has the other ways one press away, and none of it on an older computer", async () => {
     await open("/", { companies: [], handlers: handlers() });
     await press("Use a template").catch(async () => {
