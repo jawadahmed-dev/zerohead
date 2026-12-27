@@ -77,6 +77,7 @@ import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.spending.SpendingRoute
 import app.zerohead.mobile.screens.tasks.TaskDock
+import app.zerohead.mobile.screens.tasks.RunLiveWords
 import app.zerohead.mobile.screens.team.NewAgentRoute
 import app.zerohead.mobile.screens.work.ViewRoute
 import app.zerohead.mobile.shell.Here
@@ -223,7 +224,7 @@ private fun RunningRow(here: Here, run: Run, line: Boolean) {
                 },
             )
         },
-        STEP_WORDS[doing?.step] ?: "Working", false, shortDuration(run.startedAt ?: run.createdAt, all.now),
+        RunLiveWords(here, run, STEP_WORDS[doing?.step] ?: "Working"), false, shortDuration(run.startedAt ?: run.createdAt, all.now),
     )
 }
 

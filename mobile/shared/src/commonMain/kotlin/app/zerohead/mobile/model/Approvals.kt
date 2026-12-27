@@ -10,6 +10,9 @@ data class ExternalAction(
     @SerialName("connector_name") val connectorName: String,
     val tool: String,
     @SerialName("arguments_summary") val argumentsSummary: String,
+    @SerialName("used_at") val usedAt: Long? = null,
+    @SerialName("expires_at") val expiresAt: Long? = null,
+    @SerialName("source_note_path") val sourceNotePath: String? = null,
 )
 
 @Serializable
@@ -23,6 +26,8 @@ data class AskRequest(
     /** Kept whole: everything that is sent of a file is shown. */
     val files: List<JsonObject> = emptyList(),
     val because: String = "",
+    val reply: String? = null,
+    val answer: String? = null,
     @SerialName("can_always") val canAlways: Boolean = false,
 )
 
@@ -43,7 +48,7 @@ data class Approval(
     val kind: String,
     val title: String,
     val details: String = "",
-    @SerialName("agent_id") val agentId: String,
+    @SerialName("agent_id") val agentId: String = "",
     @SerialName("run_id") val runId: String? = null,
     @SerialName("task_id") val taskId: String? = null,
     val status: String,
@@ -55,6 +60,8 @@ data class Approval(
     val handoff: ApprovalHandoff? = null,
     val ask: AskRequest? = null,
     @SerialName("created_at") val createdAt: Long,
+    @SerialName("decided_by") val decidedBy: String? = null,
+    @SerialName("decided_at") val decidedAt: Long? = null,
 )
 
 @Serializable

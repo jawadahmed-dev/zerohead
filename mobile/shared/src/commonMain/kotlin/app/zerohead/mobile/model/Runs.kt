@@ -2,6 +2,7 @@ package app.zerohead.mobile.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class Run(
@@ -20,4 +21,17 @@ data class Run(
     @SerialName("finished_at") val finishedAt: Long? = null,
     @SerialName("created_at") val createdAt: Long,
     @SerialName("updated_at") val updatedAt: Long = 0,
+    @SerialName("effective_adapter") val effectiveAdapter: String? = null,
+    @SerialName("effective_model") val effectiveModel: String? = null,
+    @SerialName("effective_effort") val effectiveEffort: String? = null,
+    @SerialName("model_source") val modelSource: String? = null,
+    @SerialName("fallback_reason") val fallbackReason: String? = null,
+    @SerialName("session_id") val sessionId: String? = null,
+    @SerialName("exit_code") val exitCode: Int? = null,
+    @SerialName("input_tokens") val inputTokens: Long? = null,
+    @SerialName("output_tokens") val outputTokens: Long? = null,
+    @SerialName("worktree_branch") val worktreeBranch: String? = null,
 )
+
+@Serializable
+data class RunLogEntry(val seq: Long, val at: Long, val event: JsonObject)

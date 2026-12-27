@@ -1,14 +1,21 @@
 package app.zerohead.mobile.data
 
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.TaskTrackerLink
+import app.zerohead.mobile.model.TaskFile
+import app.zerohead.mobile.model.TaskCost
 import app.zerohead.mobile.model.TaskComment
 import app.zerohead.mobile.rpc.ServerEvent
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 
 val CompanyApi.tasks get() = TasksApi(this)
 
 /** What a new task says. Only [title] is needed. */
-class NewTask(
+data class NewTask(
     val title: String,
     val description: String = "",
     val agent: String? = null,
@@ -18,6 +25,14 @@ class NewTask(
     /** Null is none. [inheritProject] leaves it to the agent's own default. */
     val project: String? = null,
     val inheritProject: Boolean = true,
+    val kind: String = "work",
+    val status: String? = null,
+    val priority: String? = null,
+    val parent: String? = null,
+    val blockers: List<String> = emptyList(),
+    val model: String? = null,
+    val effort: String? = null,
+    val files: List<String> = emptyList(),
 )
 
 class TasksApi internal constructor(private val company: CompanyApi) {
@@ -30,25 +45,90 @@ class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun create(new: NewTask): Task = company.change("tasks.create") {
         put("title", new.title)
         put("description", new.description)
-        put("kind", if (new.personal) "personal" else "work")
+        put("kind", if (new.personal) "personal" else new.kind)
         new.agent?.let { put("assignee_agent_id", it) }
         new.team?.let { put("assignee_team_id", it) }
         if (!new.inheritProject) put("project_id", new.project)
+        new.status?.let { put("status", it) }
+        new.priority?.let { put("priority", it) }
+        new.parent?.let { put("parent_task_id", it) }
+        new.model?.let { put("model_override", it) }
+        new.effort?.let { put("effort_override", it) }
+        if (new.blockers.isNotEmpty()) put("blocked_by", strings(new.blockers))
+        if (new.files.isNotEmpty()) put("staged_upload_ids", strings(new.files))
     }.field("task")
 
-    suspend fun comment(task: String, body: String) {
+    suspend fun comment(task: String, body: String, files: List<String> = emptyList()) {
         company.change("tasks.comment") {
             put("task_id", task)
             put("body", body)
+            if (files.isNotEmpty()) put("staged_upload_ids", strings(files))
         }
     }
 
-    suspend fun setStatus(task: String, status: String) {
-        company.change("tasks.update") {
-            put("task_id", task)
-            put("status", status)
+    suspend fun update(task: String, patch: JsonObjectBuilder.() -> Unit): Task = company.change("tasks.update") {
+        put("task_id", task)
+        patch()
+    }.field("task")
+
+    suspend fun setStatus(task: String, status: String, includeSubtasks: Boolean? = null): Task = update(task) {
+        put("status", status)
+        includeSubtasks?.let { put("include_subtasks", it) }
+    }
+
+    suspend fun attachments(task: String): List<TaskFile> {
+        val files: List<JsonObject> = company.read("attachments.list") { put("task_id", task) }.field("attachments")
+        return files.map { node ->
+            TaskFile(node.whole(), node["run_id"]?.whole<String?>(), node["comment_id"]?.whole<String?>())
         }
     }
+
+    suspend fun trackerLinks(tasks: List<String>): Map<String, List<TaskTrackerLink>> = buildMap {
+        for (batch in tasks.distinct().sorted().chunked(100)) {
+            val links: Map<String, List<TaskTrackerLink>> = company.read("trackers.links_list") {
+                put("task_ids", strings(batch))
+            }.field("links")
+            putAll(links)
+        }
+    }
+
+    suspend fun syncTracker(integration: String): JsonObject = company.change("trackers.sync_now") {
+        put("integration_id", integration)
+    }.whole()
+
+    suspend fun worktreeDiff(task: String): JsonObject = company.read("tasks.worktree_diff") { put("task_id", task) }.whole()
+
+    suspend fun fileDiff(task: String, path: String): JsonObject = company.read("tasks.worktree_file_diff") {
+        put("task_id", task)
+        put("path", path)
+    }.whole()
+
+    suspend fun merge(task: String, strategy: String, message: String?, cleanup: Boolean): JsonObject =
+        company.change("tasks.worktree_merge") {
+            put("task_id", task)
+            put("strategy", strategy)
+            message?.let { put("commit_message", it) }
+            put("cleanup", cleanup)
+        }.whole()
+
+    suspend fun openPullRequest(task: String): JsonObject =
+        company.change("tasks.worktree_open_pr") { put("task_id", task) }.whole()
+
+    suspend fun discard(task: String, force: Boolean): JsonObject =
+        company.change("tasks.worktree_discard") {
+            put("task_id", task)
+            put("force", force)
+        }.whole()
+
+    suspend fun runNow(task: String, agent: String) {
+        company.change("agents.run_now") {
+            put("task_id", task)
+            put("agent_id", agent)
+        }
+    }
+
+    suspend fun costs(): List<TaskCost> = company.read("costs.by_task").field("rows")
+
 }
 
 object TaskChanges {
@@ -59,9 +139,11 @@ object TaskChanges {
     fun one(event: ServerEvent, task: String) = when (event.name) {
         "task.updated" -> event.idOf("task") == task
         "task.worktree_updated" -> event.id("task_id") == task
-        "approval.decided" -> true
+        "approval.decided", "tracker.synced", "tracker.updated" -> true
         else -> false
     }
 
     fun comments(event: ServerEvent) = event.name == "comment.created"
 }
+
+internal fun strings(values: List<String>): JsonArray = JsonArray(values.map(::JsonPrimitive))

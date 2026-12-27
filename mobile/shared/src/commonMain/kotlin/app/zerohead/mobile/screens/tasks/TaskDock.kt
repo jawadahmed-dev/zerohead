@@ -37,6 +37,10 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.search.OperatorRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import app.zerohead.mobile.shared.AddFilesButton
+import app.zerohead.mobile.shared.DictateButton
+import app.zerohead.mobile.shared.PickedFiles
+import app.zerohead.mobile.shared.rememberFiles
 
 /** Who gets a new task. [key] is an agent's ID, `team:` and a team's, [PERSONAL], or empty for nobody. */
 class Assignee private constructor(val key: String) {
@@ -44,8 +48,8 @@ class Assignee private constructor(val key: String) {
     val team: String? get() = key.takeIf { it.startsWith(TEAM) }?.removePrefix(TEAM)
 
     /** Without [project] the agent's own default holds. */
-    fun give(task: NewTask, project: String? = null, chosen: Boolean = false) = NewTask(
-        task.title, task.description, agent, team, key == PERSONAL, project, inheritProject = agent == null || !chosen,
+    fun give(task: NewTask, project: String? = null, chosen: Boolean = false) = task.copy(
+        agent = agent, team = team, personal = key == PERSONAL || task.personal, project = project, inheritProject = !chosen,
     )
 
     companion object {
@@ -66,16 +70,19 @@ class Assignee private constructor(val key: String) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false) {
+fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false, preferred: String? = null) {
     val all = here.all
+    val files = rememberFiles(here, "new-task-dock/${fixed?.id.orEmpty()}")
     var draft by rememberSaveable { mutableStateOf("") }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     // Null: not chosen, so the agent's own default holds. Empty: none.
     var project by rememberSaveable { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<Task?>(null) }
+    var details by rememberSaveable { mutableStateOf(false) }
     val work = rememberWork { it.words("Could not create task.") }
     val options = Assignee.options(all.agentList, all.teams.value.orEmpty())
     val target = fixed?.id ?: picked?.takeIf { key -> options.any { it.value == key } }
+        ?: preferred
         ?: all.agentList.filter { it.status == "active" }.singleOrNull()?.id.orEmpty()
     val agent = all.agentList.firstOrNull { it.id == target }
     val projects = agent?.projectIds.orEmpty().mapNotNull { id -> all.projects.value?.firstOrNull { it.id == id } }
@@ -107,6 +114,7 @@ fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false) {
                 TextLink("Open") { here.go(TaskRoute(task.id)) }
             }
         }
+        PickedFiles(files)
         WriteBox(
             draft, {
                 draft = it
@@ -116,16 +124,25 @@ fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false) {
             if (fixed != null) "New task for ${fixed.name}" else "New task",
             if (target == Assignee.PERSONAL) "Add a personal todo" else if (fixed != null) "Write a task for ${fixed.name}" else "Write a task for your company",
             if (fixed != null) "Send task to ${fixed.name}" else "Send task",
-            busy = work.busy, enterSends = true,
+            busy = work.busy || files.busy, enterSends = true,
             actions = {
-                IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy, color = Zh.colors.textSecondary) { here.go(NewTaskRoute(draft.trim(), target)) }
+                AddFilesButton(files, enabled = !work.busy)
+                DictateButton(here, enabled = !work.busy) { draft = listOf(draft, it).filter(String::isNotBlank).joinToString(" ") }
+                IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy, color = Zh.colors.textSecondary) { details = true }
             },
         ) {
             work.run {
-                made = here.api.tasks.create(Assignee.of(target).give(NewTask(draft.trim()), project?.ifEmpty { null }, chosen = project != null))
+                made = here.api.tasks.create(Assignee.of(target).give(NewTask(draft.trim(), files = files.ids), project?.ifEmpty { null }, chosen = project != null))
+                files.clear()
                 draft = ""
+                all.tasks.refresh()
             }
         }
+    }
+    if (details) TaskCreateForm(here, draft.trim(), target, null, project, files, { details = false }) {
+        made = it
+        draft = ""
+        details = false
     }
 }
 

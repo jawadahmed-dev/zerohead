@@ -17,6 +17,9 @@ import app.zerohead.mobile.lib.askedBy
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.text
+import app.zerohead.mobile.lib.taskStatus
+import app.zerohead.mobile.lib.trackerProvider
+import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.ApprovalPayload
 import app.zerohead.mobile.model.AskRequest
@@ -36,8 +39,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/** Requests with more in them than this app shows. They are answered on the computer. */
-val ON_THE_WEB = setOf("tracker_write")
+/** The words used when a request cannot be displayed. */
+const val ON_THE_WEB = "Answer this one in zerohead on your computer, or at connect.zerohead.app in the browser."
 
 /** What kind of request it is, in the app's words: the agent wrote the title. */
 fun kindLine(approval: Approval, bot: String): String = when {
@@ -57,8 +60,18 @@ fun kindLine(approval: Approval, bot: String): String = when {
  */
 @Composable
 fun rememberExact(here: Here, approval: Approval?): Live<ApprovalPayload>? =
-    if (approval?.handoff == null || approval.external == null) null
+    if (approval?.external == null || approval.external.connectorId == THREAD_WORDS) null
     else rememberLive(here.computer, here.key("payload/${approval.id}"), { false }) { here.api.approvals.payload(approval.id) }
+
+/** A structured request must be complete before offering approval. */
+fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = when (request.kind) {
+    "tracker_write" -> trackerWrite(request) != null
+    "external_action" -> request.external?.let { it.connectorId == THREAD_WORDS || (exact?.value?.more == false && exact.error == null) } == true
+    "hire_agent" -> request.hire != null
+    "delete_agent" -> request.delete != null
+    "ask_bot" -> false
+    else -> true
+}
 
 /** Everything the owner says yes or no to. [exact] is from [rememberExact]. */
 @Composable
@@ -76,8 +89,10 @@ fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact:
     }
     when {
         approval.kind == "automation_change" -> Facts(lead + automation(approval.details))
+        approval.kind == "tracker_write" -> TrackerBody(approval, lead)
         approval.external != null && exact != null -> {
-            Facts(lead + Fact("Goes to", approval.handoff?.destination ?: approval.external.connectorName) + Fact("Counts for", "This one time"))
+            Facts(lead + Fact("Goes to", approval.handoff?.destination ?: approval.external.connectorName) +
+                Fact("Tool", approval.external.tool) + Fact("Counts for", "This one time"))
             Sent(exact)
         }
         approval.external != null -> External(approval, lead)
@@ -123,7 +138,7 @@ private fun automation(details: String): List<Fact> {
 private fun Sent(exact: Live<ApprovalPayload>) {
     val payload = exact.value
     when {
-        payload != null -> {
+        payload != null && !payload.more && exact.error == null -> {
             for (part in payload.parts) Part(part.label ?: "What is sent", part.text)
             Small(
                 when {
@@ -137,6 +152,7 @@ private fun Sent(exact: Live<ApprovalPayload>) {
             Trouble("What would be sent could not be loaded, so you can’t approve it yet.", Modifier.padding(top = 10.dp))
             TextLink("Try again", onClick = exact::refresh)
         }
+        payload?.more == true -> Small("The full request is unavailable.")
         else -> Small("Loading what would be sent…")
     }
 }
@@ -157,6 +173,22 @@ private fun External(approval: Approval, lead: List<Fact>) {
 
 @Composable
 private fun Ask(ask: AskRequest, bot: String) {
+    val reason = when (ask.because) {
+        "other_team" -> "${ask.botName} is not in the team of $bot, so you are asked."
+        "on_its_own" -> "One of these bots works on its own, so you are asked."
+        "program" -> "${ask.botName} runs a program or web service, so you are asked."
+        "low_trust" -> "$bot has low trust, so you are asked every time."
+        else -> ask.because
+    }
+    if (reason.isNotBlank()) Small(reason)
+    ask.reply?.let {
+        Facts(listOf(Fact("What comes back", when (it) {
+            "result" -> "The result"
+            "advice" -> "Advice"
+            "none" -> "Nothing"
+            else -> it
+        })))
+    }
     Part("${ask.botName} would get exactly this:", ask.brief)
     ask.doneWhen?.let { Part("It counts as done when:", it) }
     for (file in ask.files) Part("A file goes with it", plain(file))
@@ -205,4 +237,31 @@ private fun plain(value: JsonElement): String = when (value) {
         null -> "none"
         else -> text
     }
+}
+
+@Composable
+private fun TrackerBody(approval: Approval, lead: List<Fact>) {
+    val request = trackerWrite(approval)
+    if (request == null) {
+        Small("The tracker update could not be read. $ON_THE_WEB")
+        return
+    }
+    val provider = trackerProvider(request.kind)
+    val action = request.action
+    Facts(lead + listOf(
+        Fact("Tracker", "$provider · ${request.integrationName}"),
+        Fact("External ticket", request.externalKey),
+        Fact("Zerohead task", "Task #${request.taskNumber}"),
+    ) + if (action.type == "update_status") {
+        listOf(
+            Fact("Proposed status change", "${taskStatus(action.fromStatus.orEmpty())} → ${taskStatus(action.toStatus.orEmpty())}"),
+            Fact("External state in $provider", action.externalStateName.orEmpty()),
+        )
+    } else emptyList())
+    if (action.type == "post_comment") Part("Proposed comment to post", action.body.orEmpty())
+    Small(when (approval.status) {
+        "approved" -> "Approval was recorded for this $provider update. Check the task or Settings → Project trackers for delivery status."
+        "rejected" -> "This $provider update was rejected and was not sent to ${request.externalKey}."
+        else -> "Approving sends this exact update to $provider once. Rejecting leaves ${request.externalKey} unchanged."
+    })
 }

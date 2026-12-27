@@ -13,8 +13,19 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.lib.actorWords
+import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.Fact
+import app.zerohead.mobile.parts.Facts
+import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.Label
+import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.memory.MemoryPageRoute
+import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
@@ -35,7 +46,8 @@ fun ApprovalScreen(here: Here, id: String) {
     var decided by remember { mutableStateOf<String?>(null) }
     Screen(here.onBack, "Back") {
         live(approval) { request ->
-            val bot = here.all.nameOf(request.agentId)
+            val bot = approvalActor(request, here.all::nameOf)
+            val task = here.all.task(request.taskId)
             item {
                 Say(request.title, kindLine(request, bot) + ".") {
                     decided?.let { Note(it) }
@@ -43,16 +55,34 @@ fun ApprovalScreen(here: Here, id: String) {
             }
             item {
                 Raised(Modifier.padding(top = 16.dp)) {
-                    if (request.kind in ON_THE_WEB) Note("Answer this one in zerohead on your computer, or at connect.zerohead.app in the browser. This app does not show all of it.")
-                    else {
-                        ApprovalBody(request, bot, here.all.task(request.taskId), here.all.now, rememberExact(here, request))
-                        when {
-                            request.status != "pending" -> Note(if (request.status == "approved") "You approved this." else request.reason ?: "This was not approved.")
-                            request.ask != null -> AskAnswers(here, request, bot) { decided = it }
-                            else -> Actions {
-                                MainButton("Approve") { deciding = true }
-                                OutlineButton("Reject") { deciding = false }
-                            }
+                    val exact = rememberExact(here, request)
+                    ApprovalBody(request, bot, task, here.all.now, exact)
+                    request.external?.sourceNotePath?.let { path ->
+                        TextLink("Source note") { here.go(MemoryPageRoute(path)) }
+                    }
+                    request.taskId?.let { taskId ->
+                        TextLink(task?.let(::taskLabel) ?: "Task ${taskId.take(8)}") { here.go(TaskRoute(taskId)) }
+                    }
+                    request.runId?.takeIf { it.isNotBlank() && request.kind != "tracker_write" }?.let { run ->
+                        TextLink("The run that asked") { here.go(RunRoute(run)) }
+                    }
+                    when {
+                        request.status != "pending" -> {
+                            Label("The decision")
+                            Facts(listOf(
+                                Fact("Decided by", actorWords(request.decidedBy, here.all::nameOf)),
+                                Fact("When", request.decidedAt?.let { agoWords(it, here.all.now) } ?: "—"),
+                                Fact("Reason", request.reason ?: "No reason given.", long = true),
+                            ))
+                        }
+                        decided != null -> Unit
+                        request.ask != null -> AskAnswers(here, request, bot) {
+                            decided = it
+                            approval.refresh()
+                        }
+                        else -> Actions {
+                            if (canApprove(request, exact)) MainButton("Approve") { deciding = true }
+                            OutlineButton("Reject") { deciding = false }
                         }
                     }
                 }
@@ -60,7 +90,7 @@ fun ApprovalScreen(here: Here, id: String) {
         }
     }
     val request = approval.value
-    if (request != null) deciding?.let { yes ->
+    if (request?.status == "pending") deciding?.let { yes ->
         ApproveSheet(here, request, yes, { deciding = null }) {
             decided = it
             deciding = null

@@ -50,4 +50,51 @@ fun waitWords(why: String, bot: String): String = when (why) {
 }
 
 /** One line under an Inbox item: what it is, who asked and when. */
-fun inboxNote(item: InboxItem, agent: String?, now: Long): String = listOfNotNull(inboxKind(item.kind), agent, clockTime(item.createdAt, now)).joinToString(" · ")
+fun inboxNote(item: InboxItem, agent: String?, now: Long): String = listOfNotNull(inboxKind(item.kind), agent, relativeTime(item.updatedAt ?: item.createdAt, now)).joinToString(" · ")
+
+val inboxKinds = listOf("question", "action_needed", "decision", "review", "note", "approval", "team_task",
+    "in_review", "failed_run", "routine_result", "routine_paused", "expired_account", "skill_proposal", "spend_anomaly", "run_limit", "bot_file")
+
+private val inboxId = Regex("\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b", RegexOption.IGNORE_CASE)
+private val idWithLabel = Regex("""\s*\((?:agent|task|run|company|team|routine|connector)?\s*(?:id[:=]?\s*)?[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\)""", RegexOption.IGNORE_CASE)
+private val idCell = Regex("""[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}""", RegexOption.IGNORE_CASE)
+
+fun cleanInboxWords(text: String, names: Map<String, String>, fallback: Boolean = false): String {
+    val normalized = names.mapKeys { it.key.lowercase() }
+    val result = text.lines().joinToString("\n") { line ->
+        if ("http://" in line || "https://" in line) line
+        else idCell.replace(idWithLabel.replace(line) { hit ->
+            val value = idCell.find(hit.value)?.value?.lowercase()
+            normalized[value]?.let { " ($it)" }.orEmpty()
+        }) { normalized[it.value.lowercase()].orEmpty() }.trimEnd()
+    }.trim()
+    return if (fallback && result.isEmpty()) text.trim() else result
+}
+
+fun inboxMatches(query: String, title: String, body: String, who: String?): Boolean {
+    val needle = query.trim().lowercase()
+    if (needle.isEmpty()) return true
+    return inboxId.replace(listOfNotNull(title, who, body).joinToString(" "), " ")
+        .replace(Regex("\\s+"), " ").trim().lowercase().contains(needle)
+}
+
+data class InboxPreview(val text: String, val more: Boolean)
+
+fun inboxPreview(body: String, title: String, needs: Boolean): InboxPreview {
+    if (body.isBlank() || body.trim().equals(title.trim(), ignoreCase = true)) return InboxPreview("", false)
+    val lines = body.lines()
+    val prose = lines.takeWhile { !it.trimStart().startsWith("```") && !it.trimStart().startsWith("~~~") }
+        .dropWhile { it.isBlank() || it.trim().trimStart('#', ' ').equals(title.trim(), ignoreCase = true) }
+        .let { if (needs) it.take(6) else it.takeWhile(String::isNotBlank).take(4) }
+        .joinToString(" ").trim().replace(Regex("\\s+"), " ")
+        .replace(Regex("""\[([^]]+)]\([^)]+\)"""), "$1").replace("**", "").replace("`", "")
+    val limit = if (needs) 240 else 160
+    val cut = prose.take(limit)
+    val preview = when {
+        prose.length > limit -> (cut.substringBeforeLast(' ', cut).trimEnd('.') + "…")
+        prose.isEmpty() && lines.firstOrNull()?.trimStart()?.startsWith("```diff") == true -> "Diff"
+        prose.isEmpty() && (body.contains("```") || body.contains("~~~")) -> "Code snippet"
+        else -> prose
+    }
+    return InboxPreview(preview, preview != body.trim())
+}
