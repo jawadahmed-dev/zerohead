@@ -135,8 +135,8 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset:
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(agent.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
             if (role.isNotEmpty()) Note(role.joinToString(" "))
-            if (!line?.text.isNullOrBlank()) Note(line?.text.orEmpty(), Modifier.padding(top = 3.dp),
-                color = if (line?.needsYou == true) Zh.colors.light else Zh.colors.textSecondary)
+            if (line != null && line.text.isNotBlank()) Note(line.text, Modifier.padding(top = 3.dp),
+                color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
         }
     }
     Hairline()
