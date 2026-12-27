@@ -183,6 +183,22 @@ impl BrowserRuntime {
         self.session_events.subscribe()
     }
 
+    /// Moves viewers along when a page opens a popup or closes its own tab, and says so.
+    pub(crate) async fn follow_changed_tabs(&self) {
+        let mut changed = self.manager.subscribe_changed_tabs();
+        loop {
+            match changed.recv().await {
+                Ok(company_id) => {
+                    let company_id = CompanyId::from(company_id);
+                    self.ensure_screencast_synced(&company_id).await;
+                    self.emit_session_changed(&company_id).await;
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
+
     pub(crate) fn manager(&self) -> &Arc<BrowserManager> {
         &self.manager
     }
@@ -739,19 +755,17 @@ impl BrowserRuntime {
             // End the old subscription before announcing a different conversation.
             self.emit_session_changed(cid).await;
         }
-        if let Some(session) = self.manager.get_session(cid.as_str()).await {
+        if reset && let Some(session) = self.manager.get_session(cid.as_str()).await {
             if let Some(tab) = old_tab {
                 let _ = session.stop_screencast(&tab).await;
             }
-            if reset {
-                // Keep the signed-in Chromium profile, including session cookies. Leave the
-                // reset pending on error or interruption so no caller inherits a partial reset.
-                for tab in session.list_tabs().await {
-                    session
-                        .close_tab(&tab.tab_id)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                }
+            // Keep the signed-in Chromium profile, including session cookies. Leave the
+            // reset pending on error or interruption so no caller inherits a partial reset.
+            for tab in session.list_tabs().await {
+                session
+                    .close_tab(&tab.tab_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
         }
         if reset {
@@ -1354,7 +1368,7 @@ async fn rpc_input(state: &AppState, p: BrowserInputParams) -> Outcome<BrowserIn
         _ => session
             .tab_by_id_or_active(None)
             .await
-            .map_err(map_browser_err)?,
+            .map_err(|_| map_browser_err(BrowserError::TabClosed))?,
     };
 
     let mut resulting_url = None;
@@ -1703,6 +1717,9 @@ fn map_browser_err(err: BrowserError) -> Failure {
         | BrowserError::InvalidArgument(_) => RpcError::invalid(err.to_string()).into(),
         BrowserError::TabNotFound { .. } | BrowserError::RefNotFound { .. } => {
             RpcError::not_found(err.to_string()).into()
+        }
+        BrowserError::TabClosed => {
+            RpcError::conflict("This tab has closed. Enter an address to open a page.").into()
         }
         BrowserError::PageLimitReached { .. } => RpcError::conflict(err.to_string()).into(),
         other => RpcError::internal(other.to_string()).into(),

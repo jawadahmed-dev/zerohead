@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, UpdateKind};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::sync::{Mutex, OnceCell, RwLock, broadcast};
 use tokio::task::JoinHandle;
 use zerohead_core::{
     BrowserConfig, BrowserPolicy, BrowserProfileInfo, BrowserRuntimeProcessInfo, now_ms,
@@ -36,6 +36,8 @@ use crate::security::{HostResolver, SystemDnsResolver, validate_navigation_url};
 use crate::{BrowserError, Result};
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Chromium's code for "Session with given id not found".
+const CDP_SESSION_NOT_FOUND: i64 = -32001;
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Options for launching a managed Chromium process.
@@ -413,6 +415,118 @@ struct SessionInnerState {
     session_to_tab: HashMap<String, String>,
     snapshots: HashMap<String, AxSnapshot>,
     last_blocked_error: HashMap<String, String>,
+    /// The tab that opened each popup.
+    openers: HashMap<String, String>,
+}
+
+impl SessionInnerState {
+    /// Forgets the tab at `pos`. The second value is the target that became active instead.
+    fn remove_tab(&mut self, pos: usize) -> (TabInfo, Option<String>) {
+        let tab = self.tabs.remove(pos);
+        self.session_to_tab.remove(&tab.session_id);
+        self.snapshots.remove(&tab.tab_id);
+        self.last_blocked_error.remove(&tab.tab_id);
+        // Back to the page that opened a popup, so a finished sign-in goes on there.
+        let opener = self.openers.remove(&tab.tab_id);
+        let next = self
+            .tabs
+            .iter()
+            .position(|t| Some(&t.tab_id) == opener.as_ref())
+            .unwrap_or(0);
+        let next = self.tabs.get_mut(next).filter(|_| tab.active).map(|next| {
+            next.active = true;
+            next.target_id.clone()
+        });
+        (tab, next)
+    }
+
+    /// Adds a tab as the active one.
+    fn add_tab(&mut self, tab: TabInfo) {
+        for existing in &mut self.tabs {
+            existing.active = false;
+        }
+        self.session_to_tab
+            .insert(tab.session_id.clone(), tab.tab_id.clone());
+        self.tabs.push(tab);
+    }
+}
+
+/// Keeps the tabs in step with what pages do by themselves: open a popup, or close.
+#[derive(Clone)]
+struct TabKeeper {
+    company_id: String,
+    cdp: CdpClient,
+    state: Arc<Mutex<SessionInnerState>>,
+    global_pages: Arc<AtomicU32>,
+    max_concurrent_pages: Arc<AtomicU32>,
+    next_tab_seq: Arc<AtomicU64>,
+    changed_tabs: broadcast::Sender<String>,
+}
+
+impl TabKeeper {
+    fn announce(&self) {
+        let _ = self.changed_tabs.send(self.company_id.clone());
+    }
+
+    /// Takes one place of the page limit. Whoever takes it gives it back.
+    fn take_page(&self) -> Result<()> {
+        let limit = self.max_concurrent_pages.load(Ordering::Acquire);
+        self.global_pages
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                (current < limit).then_some(current + 1)
+            })
+            .map(|_| ())
+            .map_err(|_| BrowserError::PageLimitReached { limit })
+    }
+
+    fn new_tab(&self, target_id: &str, session_id: &str) -> TabInfo {
+        TabInfo {
+            tab_id: format!("tab-{}", self.next_tab_seq.fetch_add(1, Ordering::Relaxed)),
+            target_id: target_id.to_owned(),
+            session_id: session_id.to_owned(),
+            url: "about:blank".to_owned(),
+            title: String::new(),
+            active: true,
+        }
+    }
+
+    /// Adds the page that `opener` opened as the active tab. Requests are already guarded and
+    /// the page is still paused.
+    async fn popup_opened(&self, opener: &str, target_id: &str, session_id: &str) -> Result<()> {
+        self.take_page()?;
+        let tab = self.new_tab(target_id, session_id);
+        {
+            let mut st = self.state.lock().await;
+            st.openers.insert(tab.tab_id.clone(), opener.to_owned());
+            st.add_tab(tab);
+        }
+        Ok(())
+    }
+
+    /// Forgets the tab of a CDP session that has ended. Does nothing for any other session.
+    async fn session_ended(&self, session_id: &str) {
+        let next = {
+            let mut st = self.state.lock().await;
+            let Some(pos) = st.tabs.iter().position(|t| t.session_id == session_id) else {
+                st.session_to_tab.remove(session_id);
+                return;
+            };
+            st.remove_tab(pos).1
+        };
+        self.global_pages.fetch_sub(1, Ordering::AcqRel);
+        self.bring_to_front(next).await;
+        self.announce();
+    }
+
+    /// A tab in the background sends no frames and does not answer input.
+    async fn bring_to_front(&self, target_id: Option<String>) {
+        if let Some(target_id) = target_id {
+            let _ = self
+                .cdp
+                .send("Target.activateTarget", json!({ "targetId": target_id }))
+                .await;
+        }
+    }
 }
 
 /// Active managed browser session for one company (wrapping a CDP connection and optional owned
@@ -425,11 +539,11 @@ pub struct BrowserSession {
     resolver: Arc<dyn HostResolver>,
     state: Arc<Mutex<SessionInnerState>>,
     diagnostics: Arc<Mutex<DiagnosticsCollector>>,
-    next_tab_seq: AtomicU64,
     global_pages: Arc<AtomicU32>,
-    max_concurrent_pages: Arc<AtomicU32>,
+    popups_guarded: OnceCell<()>,
     last_activity: Arc<Mutex<Instant>>,
     screencast_frames: broadcast::Sender<ScreencastFrame>,
+    keeper: TabKeeper,
     event_router: Mutex<Option<JoinHandle<()>>>,
     process: Mutex<Option<ManagedChild>>,
 }
@@ -467,6 +581,7 @@ impl BrowserSession {
             resolver,
             global_pages,
             max_pages,
+            broadcast::channel(16).0,
             None,
         ))
     }
@@ -480,6 +595,7 @@ impl BrowserSession {
         resolver: Arc<dyn HostResolver>,
         global_pages: Arc<AtomicU32>,
         max_concurrent_pages: Arc<AtomicU32>,
+        changed_tabs: broadcast::Sender<String>,
         process: Option<ManagedChild>,
     ) -> Self {
         let policy = Arc::new(RwLock::new(policy));
@@ -488,6 +604,7 @@ impl BrowserSession {
             session_to_tab: HashMap::new(),
             snapshots: HashMap::new(),
             last_blocked_error: HashMap::new(),
+            openers: HashMap::new(),
         }));
         let diagnostics = Arc::new(Mutex::new(DiagnosticsCollector::new(
             DEFAULT_DIAGNOSTICS_CAPACITY,
@@ -495,8 +612,18 @@ impl BrowserSession {
         let last_activity = Arc::new(Mutex::new(Instant::now()));
         let (screencast_frames, _) = broadcast::channel(64);
 
+        let keeper = TabKeeper {
+            company_id: company_id.clone(),
+            cdp: cdp.clone(),
+            state: Arc::clone(&state),
+            global_pages: Arc::clone(&global_pages),
+            max_concurrent_pages,
+            next_tab_seq: Arc::new(AtomicU64::new(1)),
+            changed_tabs,
+        };
         let router_handle = spawn_event_router(
             cdp.clone(),
+            keeper.clone(),
             Arc::clone(&policy),
             Arc::clone(&resolver),
             Arc::clone(&state),
@@ -512,11 +639,11 @@ impl BrowserSession {
             resolver,
             state,
             diagnostics,
-            next_tab_seq: AtomicU64::new(1),
             global_pages,
-            max_concurrent_pages,
+            popups_guarded: OnceCell::new(),
             last_activity,
             screencast_frames,
+            keeper,
             event_router: Mutex::new(Some(router_handle)),
             process: Mutex::new(process),
         }
@@ -563,20 +690,25 @@ impl BrowserSession {
             None => None,
         };
 
-        let limit = self.max_concurrent_pages.load(Ordering::Acquire);
-        loop {
-            let current = self.global_pages.load(Ordering::Acquire);
-            if current >= limit {
-                return Err(BrowserError::PageLimitReached { limit });
-            }
-            if self
-                .global_pages
-                .compare_exchange(current, current + 1, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                break;
-            }
-        }
+        // A page's own session does not report the popups it opens. The browser's does, and
+        // holds each one until its requests are guarded.
+        self.popups_guarded
+            .get_or_try_init(|| async {
+                self.cdp
+                    .send(
+                        "Target.setAutoAttach",
+                        json!({
+                            "autoAttach": true,
+                            "waitForDebuggerOnStart": true,
+                            "flatten": true,
+                            "filter": [{ "type": "page" }]
+                        }),
+                    )
+                    .await
+                    .map(|_| ())
+            })
+            .await?;
+        self.keeper.take_page()?;
 
         let created = self
             .cdp
@@ -633,64 +765,43 @@ impl BrowserSession {
             }
         };
 
-        let tab_id = format!("tab-{}", self.next_tab_seq.fetch_add(1, Ordering::Relaxed));
-        let tab = TabInfo {
-            tab_id: tab_id.clone(),
-            target_id: target_id.clone(),
-            session_id: session_id.clone(),
-            url: "about:blank".to_owned(),
-            title: String::new(),
-            active: true,
-        };
-
-        {
-            let mut st = self.state.lock().await;
-            for existing in &mut st.tabs {
-                existing.active = false;
-            }
-            st.session_to_tab.insert(session_id.clone(), tab_id.clone());
-            st.tabs.push(tab.clone());
-        }
+        let tab = self.keeper.new_tab(&target_id, &session_id);
+        let tab_id = tab.tab_id.clone();
+        self.state.lock().await.add_tab(tab.clone());
 
         // Enable core inspection and request-interception domains on the new tab session.
         let enable_res: Result<()> = async {
-            self.cdp
-                .send_to_session(&session_id, "Page.enable", json!({}))
+            self.send_to_tab(&session_id, "Page.enable", json!({}))
                 .await?;
-            self.cdp
-                .send_to_session(&session_id, "Runtime.enable", json!({}))
+            self.send_to_tab(&session_id, "Runtime.enable", json!({}))
                 .await?;
-            self.cdp
-                .send_to_session(&session_id, "Network.enable", json!({}))
+            self.send_to_tab(&session_id, "Network.enable", json!({}))
                 .await?;
-            self.cdp
-                .send_to_session(&session_id, "Log.enable", json!({}))
+            self.send_to_tab(&session_id, "Log.enable", json!({}))
                 .await?;
-            self.cdp
-                .send_to_session(
-                    &session_id,
-                    "Fetch.enable",
-                    json!({
-                        "patterns": [{
-                            "urlPattern": "*",
-                            "requestStage": "Request"
-                        }]
-                    }),
-                )
-                .await?;
+            self.send_to_tab(
+                &session_id,
+                "Fetch.enable",
+                json!({
+                    "patterns": [{
+                        "urlPattern": "*",
+                        "requestStage": "Request"
+                    }]
+                }),
+            )
+            .await?;
             // Auto-attach to popup / child targets (window.open, target="_blank", OOPIFs) paused
             // on start so Fetch.enable and URL policy checks always run before any request fires.
-            self.cdp
-                .send_to_session(
-                    &session_id,
-                    "Target.setAutoAttach",
-                    json!({
-                        "autoAttach": true,
-                        "waitForDebuggerOnStart": true,
-                        "flatten": true
-                    }),
-                )
-                .await?;
+            self.send_to_tab(
+                &session_id,
+                "Target.setAutoAttach",
+                json!({
+                    "autoAttach": true,
+                    "waitForDebuggerOnStart": true,
+                    "flatten": true
+                }),
+            )
+            .await?;
             Ok(())
         }
         .await;
@@ -755,23 +866,14 @@ impl BrowserSession {
     /// Closes a tab via `Target.closeTarget` and releases its page concurrency slot.
     pub async fn close_tab(&self, tab_id: &str) -> Result<()> {
         self.touch().await;
-        let removed = {
+        let (removed, next) = {
             let mut st = self.state.lock().await;
             let Some(pos) = st.tabs.iter().position(|t| t.tab_id == tab_id) else {
                 return Err(BrowserError::TabNotFound {
                     tab_id: tab_id.to_owned(),
                 });
             };
-            let tab = st.tabs.remove(pos);
-            st.session_to_tab.remove(&tab.session_id);
-            st.snapshots.remove(&tab.tab_id);
-            st.last_blocked_error.remove(&tab.tab_id);
-            if tab.active
-                && let Some(first) = st.tabs.first_mut()
-            {
-                first.active = true;
-            }
-            tab
+            st.remove_tab(pos)
         };
         self.global_pages.fetch_sub(1, Ordering::AcqRel);
         let _ = self
@@ -781,6 +883,7 @@ impl BrowserSession {
                 json!({ "targetId": removed.target_id }),
             )
             .await;
+        self.keeper.bring_to_front(next).await;
         Ok(())
     }
 
@@ -825,8 +928,7 @@ impl BrowserSession {
             };
 
         let result = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 &session_id,
                 "Page.navigate",
                 json!({ "url": validated.url.as_str() }),
@@ -887,8 +989,7 @@ impl BrowserSession {
         };
 
         let raw_tree = self
-            .cdp
-            .send_to_session(&session_id, "Accessibility.getFullAXTree", json!({}))
+            .send_to_tab(&session_id, "Accessibility.getFullAXTree", json!({}))
             .await?;
         let snapshot = serialize_ax_tree(&raw_tree, &url, &title, options);
         self.state
@@ -968,6 +1069,28 @@ impl BrowserSession {
         self.screencast_frames.subscribe()
     }
 
+    /// Sends a command to a tab. A tab whose page is gone is forgotten and said to be closed,
+    /// also when Chromium's own event about it was missed.
+    async fn send_to_tab(&self, session_id: &str, method: &str, params: Value) -> Result<Value> {
+        let result = self.cdp.send_to_session(session_id, method, params).await;
+        if let Err(BrowserError::CdpProtocol { code, .. }) = &result {
+            if *code == CDP_SESSION_NOT_FOUND {
+                self.keeper.session_ended(session_id).await;
+            }
+            let open = self
+                .state
+                .lock()
+                .await
+                .tabs
+                .iter()
+                .any(|t| t.session_id == session_id);
+            if !open {
+                return Err(BrowserError::TabClosed);
+            }
+        }
+        result
+    }
+
     async fn session_id_for_tab(&self, tab_id: &str) -> Result<String> {
         self.state
             .lock()
@@ -983,8 +1106,7 @@ impl BrowserSession {
 
     async fn scroll_backend_node_into_view(&self, session_id: &str, backend_node_id: i64) {
         let _ = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 session_id,
                 "DOM.scrollIntoViewIfNeeded",
                 json!({ "backendNodeId": backend_node_id }),
@@ -998,8 +1120,7 @@ impl BrowserSession {
         backend_node_id: i64,
     ) -> Result<(f64, f64)> {
         if let Ok(box_model) = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 session_id,
                 "DOM.getBoxModel",
                 json!({ "backendNodeId": backend_node_id }),
@@ -1014,8 +1135,7 @@ impl BrowserSession {
             return Ok(center);
         }
         let quads = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 session_id,
                 "DOM.getContentQuads",
                 json!({ "backendNodeId": backend_node_id }),
@@ -1112,47 +1232,43 @@ impl BrowserSession {
                 })?;
         self.scroll_backend_node_into_view(&session_id, backend_node_id)
             .await;
-        self.cdp
-            .send_to_session(
-                &session_id,
-                "DOM.focus",
-                json!({ "backendNodeId": backend_node_id }),
-            )
-            .await?;
+        self.send_to_tab(
+            &session_id,
+            "DOM.focus",
+            json!({ "backendNodeId": backend_node_id }),
+        )
+        .await?;
         if clear {
             // Select all via Ctrl+A + selectAll command (cross-platform in Chromium) then Backspace.
-            self.cdp
-                .send_to_session(
-                    &session_id,
-                    "Input.dispatchKeyEvent",
-                    json!({
-                        "type": "keyDown",
-                        "key": "a",
-                        "code": "KeyA",
-                        "windowsVirtualKeyCode": 65,
-                        "modifiers": MODIFIER_CTRL,
-                        "commands": ["selectAll"]
-                    }),
-                )
-                .await?;
-            self.cdp
-                .send_to_session(
-                    &session_id,
-                    "Input.dispatchKeyEvent",
-                    json!({
-                        "type": "keyUp",
-                        "key": "a",
-                        "code": "KeyA",
-                        "windowsVirtualKeyCode": 65,
-                        "modifiers": MODIFIER_CTRL
-                    }),
-                )
-                .await?;
+            self.send_to_tab(
+                &session_id,
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "keyDown",
+                    "key": "a",
+                    "code": "KeyA",
+                    "windowsVirtualKeyCode": 65,
+                    "modifiers": MODIFIER_CTRL,
+                    "commands": ["selectAll"]
+                }),
+            )
+            .await?;
+            self.send_to_tab(
+                &session_id,
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "keyUp",
+                    "key": "a",
+                    "code": "KeyA",
+                    "windowsVirtualKeyCode": 65,
+                    "modifiers": MODIFIER_CTRL
+                }),
+            )
+            .await?;
             self.press_key(tab_id, "Backspace", 0).await?;
         }
         if !text.is_empty() {
-            self.cdp
-                .send_to_session(&session_id, "Input.insertText", json!({ "text": text }))
+            self.send_to_tab(&session_id, "Input.insertText", json!({ "text": text }))
                 .await?;
         }
         if submit {
@@ -1178,22 +1294,20 @@ impl BrowserSession {
             down["text"] = json!(text);
             down["unmodifiedText"] = json!(text);
         }
-        self.cdp
-            .send_to_session(&session_id, "Input.dispatchKeyEvent", down)
+        self.send_to_tab(&session_id, "Input.dispatchKeyEvent", down)
             .await?;
-        self.cdp
-            .send_to_session(
-                &session_id,
-                "Input.dispatchKeyEvent",
-                json!({
-                    "type": "keyUp",
-                    "key": parsed.key,
-                    "code": parsed.code,
-                    "windowsVirtualKeyCode": parsed.windows_virtual_key_code,
-                    "modifiers": parsed.modifiers,
-                }),
-            )
-            .await?;
+        self.send_to_tab(
+            &session_id,
+            "Input.dispatchKeyEvent",
+            json!({
+                "type": "keyUp",
+                "key": parsed.key,
+                "code": parsed.code,
+                "windowsVirtualKeyCode": parsed.windows_virtual_key_code,
+                "modifiers": parsed.modifiers,
+            }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -1221,8 +1335,7 @@ impl BrowserSession {
         self.scroll_backend_node_into_view(&session_id, backend_node_id)
             .await;
         let resolved = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 &session_id,
                 "DOM.resolveNode",
                 json!({ "backendNodeId": backend_node_id }),
@@ -1256,8 +1369,7 @@ impl BrowserSession {
             return { ok: true, value: found.value, label: (found.textContent || '').trim() };
         }"#;
         let call_res = self
-            .cdp
-            .send_to_session(
+            .send_to_tab(
                 &session_id,
                 "Runtime.callFunctionOn",
                 json!({
@@ -1427,8 +1539,7 @@ impl BrowserSession {
             params["quality"] = json!(quality.unwrap_or(80).clamp(10, 100));
         }
         let result = self
-            .cdp
-            .send_to_session(&session_id, "Page.captureScreenshot", params)
+            .send_to_tab(&session_id, "Page.captureScreenshot", params)
             .await?;
         let b64 = result.get("data").and_then(Value::as_str).ok_or_else(|| {
             BrowserError::CdpProtocol {
@@ -1469,8 +1580,7 @@ impl BrowserSession {
         self.touch().await;
         let session_id = self.session_id_for_tab(tab_id).await?;
         let history = self
-            .cdp
-            .send_to_session(&session_id, "Page.getNavigationHistory", json!({}))
+            .send_to_tab(&session_id, "Page.getNavigationHistory", json!({}))
             .await?;
         let current = history
             .get("currentIndex")
@@ -1502,13 +1612,12 @@ impl BrowserSession {
             let policy = self.policy.read().await.clone();
             validate_navigation_url(&target_url, &policy, self.resolver.as_ref()).await?;
         }
-        self.cdp
-            .send_to_session(
-                &session_id,
-                "Page.navigateToHistoryEntry",
-                json!({ "entryId": entry_id }),
-            )
-            .await?;
+        self.send_to_tab(
+            &session_id,
+            "Page.navigateToHistoryEntry",
+            json!({ "entryId": entry_id }),
+        )
+        .await?;
         {
             let mut st = self.state.lock().await;
             if let Some(tab) = st.tabs.iter_mut().find(|t| t.tab_id == tab_id) {
@@ -1522,8 +1631,7 @@ impl BrowserSession {
     pub async fn reload(&self, tab_id: &str) -> Result<()> {
         self.touch().await;
         let session_id = self.session_id_for_tab(tab_id).await?;
-        self.cdp
-            .send_to_session(&session_id, "Page.reload", json!({}))
+        self.send_to_tab(&session_id, "Page.reload", json!({}))
             .await?;
         Ok(())
     }
@@ -1566,8 +1674,7 @@ impl BrowserSession {
         if let Some(dy) = delta_y {
             params["deltaY"] = json!(dy);
         }
-        self.cdp
-            .send_to_session(&session_id, "Input.dispatchMouseEvent", params)
+        self.send_to_tab(&session_id, "Input.dispatchMouseEvent", params)
             .await?;
         Ok(())
     }
@@ -1602,8 +1709,7 @@ impl BrowserSession {
             params["text"] = json!(t);
             params["unmodifiedText"] = json!(t);
         }
-        self.cdp
-            .send_to_session(&session_id, "Input.dispatchKeyEvent", params)
+        self.send_to_tab(&session_id, "Input.dispatchKeyEvent", params)
             .await?;
         Ok(())
     }
@@ -1612,8 +1718,7 @@ impl BrowserSession {
     pub async fn insert_text(&self, tab_id: &str, text: &str) -> Result<()> {
         self.touch().await;
         let session_id = self.session_id_for_tab(tab_id).await?;
-        self.cdp
-            .send_to_session(&session_id, "Input.insertText", json!({ "text": text }))
+        self.send_to_tab(&session_id, "Input.insertText", json!({ "text": text }))
             .await?;
         Ok(())
     }
@@ -1630,27 +1735,25 @@ impl BrowserSession {
     ) -> Result<()> {
         self.touch().await;
         let session_id = self.session_id_for_tab(tab_id).await?;
-        self.cdp
-            .send_to_session(
-                &session_id,
-                "Page.startScreencast",
-                json!({
-                    "format": format,
-                    "quality": quality.clamp(10, 100),
-                    "maxWidth": max_width.clamp(160, 1920),
-                    "maxHeight": max_height.clamp(120, 1080),
-                    "everyNthFrame": every_nth_frame.max(1),
-                }),
-            )
-            .await?;
+        self.send_to_tab(
+            &session_id,
+            "Page.startScreencast",
+            json!({
+                "format": format,
+                "quality": quality.clamp(10, 100),
+                "maxWidth": max_width.clamp(160, 1920),
+                "maxHeight": max_height.clamp(120, 1080),
+                "everyNthFrame": every_nth_frame.max(1),
+            }),
+        )
+        .await?;
         Ok(())
     }
 
     /// Stops CDP `Page.stopScreencast` on `tab_id`.
     pub async fn stop_screencast(&self, tab_id: &str) -> Result<()> {
         let session_id = self.session_id_for_tab(tab_id).await?;
-        self.cdp
-            .send_to_session(&session_id, "Page.stopScreencast", json!({}))
+        self.send_to_tab(&session_id, "Page.stopScreencast", json!({}))
             .await?;
         Ok(())
     }
@@ -1661,13 +1764,12 @@ impl BrowserSession {
         session_id: &str,
         screencast_session_id: i64,
     ) -> Result<()> {
-        self.cdp
-            .send_to_session(
-                session_id,
-                "Page.screencastFrameAck",
-                json!({ "sessionId": screencast_session_id }),
-            )
-            .await?;
+        self.send_to_tab(
+            session_id,
+            "Page.screencastFrameAck",
+            json!({ "sessionId": screencast_session_id }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -1757,8 +1859,10 @@ fn mouse_buttons_mask(button: &str) -> u32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_event_router(
     cdp: CdpClient,
+    keeper: TabKeeper,
     policy: Arc<RwLock<BrowserPolicy>>,
     resolver: Arc<dyn HostResolver>,
     state: Arc<Mutex<SessionInnerState>>,
@@ -1769,6 +1873,13 @@ fn spawn_event_router(
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
+                Ok(event) if event.method == "Target.detachedFromTarget" => {
+                    if let Some(sid) = event.params.get("sessionId").and_then(Value::as_str) {
+                        // Not awaited: this loop also answers paused requests.
+                        let (keeper, sid) = (keeper.clone(), sid.to_owned());
+                        tokio::spawn(async move { keeper.session_ended(&sid).await });
+                    }
+                }
                 Ok(event) => {
                     handle_cdp_event(
                         &cdp,
@@ -1777,6 +1888,7 @@ fn spawn_event_router(
                         &state,
                         &diagnostics,
                         &screencast_frames,
+                        &keeper,
                         event,
                     )
                     .await;
@@ -1790,6 +1902,7 @@ fn spawn_event_router(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_cdp_event(
     cdp: &CdpClient,
     policy: &Arc<RwLock<BrowserPolicy>>,
@@ -1797,6 +1910,7 @@ async fn handle_cdp_event(
     state: &Arc<Mutex<SessionInnerState>>,
     diagnostics: &Arc<Mutex<DiagnosticsCollector>>,
     screencast_frames: &broadcast::Sender<ScreencastFrame>,
+    keeper: &TabKeeper,
     event: CdpEvent,
 ) {
     let tab_id = match event.session_id.as_deref() {
@@ -1817,9 +1931,11 @@ async fn handle_cdp_event(
             let resolver = Arc::clone(resolver);
             let state = Arc::clone(state);
             let diagnostics = Arc::clone(diagnostics);
+            let keeper = keeper.clone();
             tokio::spawn(async move {
                 handle_target_attached(
                     &cdp,
+                    &keeper,
                     &tab_id,
                     &event.params,
                     &policy,
@@ -1859,8 +1975,13 @@ async fn handle_cdp_event(
                 && let Some(url) = frame.get("url").and_then(Value::as_str)
             {
                 let mut st = state.lock().await;
-                if let Some(tab) = st.tabs.iter_mut().find(|t| t.tab_id == tab_id) {
+                if let Some(tab) = st
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.tab_id == tab_id && t.url != url)
+                {
                     tab.url = url.to_owned();
+                    keeper.announce();
                 }
             }
         }
@@ -1933,6 +2054,7 @@ async fn handle_cdp_event(
 #[allow(clippy::too_many_arguments)]
 async fn handle_target_attached(
     cdp: &CdpClient,
+    keeper: &TabKeeper,
     parent_tab_id: &str,
     params: &Value,
     policy: &Arc<RwLock<BrowserPolicy>>,
@@ -1960,15 +2082,17 @@ async fn handle_target_attached(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    // Ignore targets we already manage directly via `create_tab`.
-    if let Some(tid) = target_id {
-        let already_managed = state
-            .lock()
-            .await
-            .tabs
-            .iter()
-            .any(|tab| tab.target_id == tid);
-        if already_managed {
+    // The tab that opened this page. Only a popup has one.
+    let opener = {
+        let opener_id = target_info
+            .and_then(|info| info.get("openerId"))
+            .and_then(Value::as_str);
+        let st = state.lock().await;
+        if target_type == "page"
+            && (opener_id.is_none() || st.tabs.iter().any(|t| Some(&*t.target_id) == target_id))
+        {
+            // A tab that `create_tab` makes has its own session, so this second one is let go.
+            drop(st);
             if waiting_for_debugger {
                 let _ = cdp
                     .send_to_session(
@@ -1977,10 +2101,21 @@ async fn handle_target_attached(
                         json!({}),
                     )
                     .await;
+                let _ = cdp
+                    .send(
+                        "Target.detachFromTarget",
+                        json!({ "sessionId": child_session_id }),
+                    )
+                    .await;
             }
             return;
         }
-    }
+        st.tabs
+            .iter()
+            .find(|t| Some(&*t.target_id) == opener_id)
+            .map_or_else(|| parent_tab_id.to_owned(), |t| t.tab_id.clone())
+    };
+    let parent_tab_id = opener.as_str();
 
     // Fail closed if the popup/child target already carries a disallowed URL.
     if !target_url.is_empty() && target_url != "about:blank" {
@@ -2031,36 +2166,72 @@ async fn handle_target_attached(
         return;
     }
 
-    let _ = cdp
-        .send_to_session(
-            child_session_id,
-            "Target.setAutoAttach",
-            json!({
-                "autoAttach": true,
-                "waitForDebuggerOnStart": true,
-                "flatten": true
-            }),
-        )
-        .await;
-
-    // For unapproved popup pages (`window.open` / `target="_blank"`), also enforce Fetch checks
-    // (already armed above) and record the session mapping so diagnostics/blocks attribute cleanly.
-    if target_type == "page" || target_type == "iframe" {
+    if target_type == "iframe" {
         state
             .lock()
             .await
             .session_to_tab
             .insert(child_session_id.to_owned(), parent_tab_id.to_owned());
     }
-
-    if waiting_for_debugger {
+    let popup = target_id.filter(|_| target_type == "page");
+    if let Some(tid) = popup
+        && let Err(err) = keeper
+            .popup_opened(parent_tab_id, tid, child_session_id)
+            .await
+    {
+        diagnostics.lock().await.push_policy_event(
+            parent_tab_id,
+            target_url,
+            false,
+            &format!("popup closed: {err}"),
+        );
         let _ = cdp
-            .send_to_session(
-                child_session_id,
-                "Runtime.runIfWaitingForDebugger",
-                json!({}),
-            )
+            .send("Target.closeTarget", json!({ "targetId": tid }))
             .await;
+        return;
+    }
+
+    // A paused page may answer some of these only once it goes on, so none waits for another.
+    // They are sent in this order, and `Fetch.enable` above has already been answered.
+    let mut commands = vec![(
+        "Target.setAutoAttach",
+        json!({
+            "autoAttach": true,
+            "waitForDebuggerOnStart": true,
+            "flatten": true
+        }),
+    )];
+    if popup.is_some() {
+        commands.extend(
+            [
+                "Page.enable",
+                "Runtime.enable",
+                "Network.enable",
+                "Log.enable",
+            ]
+            .map(|method| (method, json!({}))),
+        );
+    }
+    if waiting_for_debugger {
+        commands.push(("Runtime.runIfWaitingForDebugger", json!({})));
+    }
+    let sent = futures_util::future::join_all(
+        commands
+            .into_iter()
+            .map(|(method, params)| cdp.send_to_session(child_session_id, method, params)),
+    )
+    .await;
+    if sent.iter().any(
+        |r| matches!(r, Err(BrowserError::CdpProtocol { code, .. }) if *code == CDP_SESSION_NOT_FOUND),
+    ) {
+        // It closed before it was a tab, so its own event came too early to be heard.
+        keeper.session_ended(child_session_id).await;
+        return;
+    }
+
+    if let Some(tid) = popup {
+        keeper.bring_to_front(Some(tid.to_owned())).await;
+        keeper.announce();
     }
 }
 
@@ -2207,6 +2378,7 @@ pub struct BrowserManager {
     sessions: Mutex<HashMap<String, Arc<BrowserSession>>>,
     global_pages: Arc<AtomicU32>,
     max_concurrent_pages: Arc<AtomicU32>,
+    changed_tabs: broadcast::Sender<String>,
 }
 
 impl std::fmt::Debug for BrowserManager {
@@ -2235,7 +2407,14 @@ impl BrowserManager {
             sessions: Mutex::new(HashMap::new()),
             global_pages: Arc::new(AtomicU32::new(0)),
             max_concurrent_pages: Arc::new(AtomicU32::new(max_pages)),
+            changed_tabs: broadcast::channel(64).0,
         }
+    }
+
+    /// The company of each change to the tabs that a page made by itself: a popup it opened, a
+    /// tab it closed, or a new address.
+    pub fn subscribe_changed_tabs(&self) -> broadcast::Receiver<String> {
+        self.changed_tabs.subscribe()
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -2305,6 +2484,7 @@ impl BrowserManager {
             resolver,
             Arc::clone(&self.global_pages),
             Arc::clone(&self.max_concurrent_pages),
+            self.changed_tabs.clone(),
             None,
         ));
         sessions.insert(company_id.to_owned(), Arc::clone(&session));
@@ -2437,6 +2617,7 @@ impl BrowserManager {
             Arc::clone(&self.resolver),
             Arc::clone(&self.global_pages),
             Arc::clone(&self.max_concurrent_pages),
+            self.changed_tabs.clone(),
             Some(ManagedChild {
                 child,
                 marker_path,

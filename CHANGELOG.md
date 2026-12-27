@@ -11,10 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Paired devices can change the computer’s settings, including run limits, updates, connected apps, voice and the managed browser.
 
+## [0.33.4] - 2026-12-27
+
+### Changed
+
+- **Shorter updates:** zerohead now copies its data before it stops, and after that only what changed since. On a slow or busy disk it used to be away for the whole copy. The version that is installed now makes the copy, so this helps from the update after this one.
+- While zerohead restarts for an update, the page says **Updating zerohead** and that it will be back in a moment, also when you reload it. It no longer says that the connection was lost.
+
+### Fixed
+
+- After you send a message with a large file on a task, the send button now shows that it is working until the file is up. It could not be pressed twice before either, but it looked as if it could. Other buttons that cannot be pressed at the moment now look that way too.
+
+## [0.33.3] - 2026-12-27
+
+### Changed
+
 - **Your first bot is the lead:** The first bot of a company is now its lead from the start, so it is always at the top of **Chats**. In a company with no lead yet, your oldest bot becomes it. You can still give the lead to another bot in its panel, under **Settings**.
 
 ### Fixed
 
+- **Managed browser:** When a page closes its own tab, as many sign-in pages do, the browser moves on to the next tab. Before, every click failed with "Session with given id not found".
+- **Managed browser:** The live view no longer stops at "Waiting for the next browser frame…" when the bot starts another run in the same conversation.
+- **Managed browser:** A popup or a link that opens a new tab, such as "Sign in with Google", now shows as a tab you and the bot can use. When it closes, the browser goes back to the page that opened it. Before, the popup was hidden and the page behind it stopped answering.
+- **Managed browser:** Popups now follow the same rules as every other page. Before, a page could use a popup to open an address your browser rules block, such as one on your own network.
 - A tab left open during an update no longer shows an "Unexpected Application Error" when you open another screen. It loads the new version by itself.
 - The notice **A new version of zerohead is ready** no longer comes back after you reload the page yourself, and no longer shows when the page is already up to date.
 - Selecting **Reload** in one tab no longer reloads your other zerohead tabs, so words you have not sent there stay.

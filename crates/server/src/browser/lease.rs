@@ -135,8 +135,9 @@ impl CompanyBrowserState {
             return Err(OPEN_FIRST);
         }
         let end = run_end().filter(|t| !t.is_cancelled()).ok_or(ENDED)?;
-        if self.lease.last.is_some() {
-            self.lease.reset_tabs |= changed;
+        // The next run of the same conversation keeps the tabs, and whoever is watching them.
+        if changed {
+            self.lease.reset_tabs = true;
             self.retire_view();
         }
         self.lease.last = Some(Holder {
@@ -221,6 +222,8 @@ mod tests {
             .unwrap(),
         );
         assert!(!st.lease.reset_tabs);
+        // Viewers of an old view are gone, so the same conversation must keep its view.
+        assert_eq!(st.view, 0);
         end.cancel();
         assert_eq!(st.lease.active().unwrap().run, b.run_id);
         st.lease.shutdown();

@@ -2087,7 +2087,7 @@ async fn browser_takeover_inbox_input_ssrf_and_handback_flow() {
     let spec = next_run(&mut specs).await;
     let token = spec.mcp.as_ref().unwrap().token.clone();
 
-    server
+    let browser = server
         .server
         .attach_browser_cdp_session_for_tests(
             &company_id,
@@ -2229,6 +2229,62 @@ async fn browser_takeover_inbox_input_ssrf_and_handback_flow() {
         )
         .await;
     assert_eq!(nav_res["url"], json!("https://example.com/dashboard"));
+
+    // The page closes its own tab: the owner's stream and clicks move to the one that is left.
+    let left = browser.active_tab().await.unwrap();
+    client
+        .ok("browser.watch", json!({"company_id": company_id_str}))
+        .await;
+    let closing = browser.create_tab(None).await.unwrap();
+    let push = cdp.state.lock().await.push_tx.clone().unwrap();
+    let detach = |session_id: &str| {
+        push.send(json!({
+            "method": "Target.detachedFromTarget",
+            "params": { "sessionId": session_id }
+        }))
+        .unwrap();
+    };
+    detach(&closing.session_id);
+    loop {
+        let event = client.event_named("browser.session_changed").await;
+        let session = &event["data"]["session"];
+        let tabs = session["tabs"].as_array().unwrap().len();
+        if session["watcher_count"] == json!(1)
+            && session["active_tab_id"] == json!(left.tab_id)
+            && tabs == 1
+        {
+            break;
+        }
+    }
+    cdp.emit_screencast_frame(&left.session_id, 1, "bGVmdA==", 100, 100)
+        .await;
+    let frame = client.event_named("browser.frame").await;
+    assert_eq!(frame["data"]["tab_id"], json!(left.tab_id));
+    let click = json!({
+        "company_id": company_id_str,
+        "event": { "type": "click", "x": 1.0, "y": 1.0 }
+    });
+    client.ok("browser.input", click.clone()).await;
+
+    // With no tab left a click says so in words, and an address opens a new tab.
+    detach(&left.session_id);
+    loop {
+        let event = client.event_named("browser.session_changed").await;
+        if event["data"]["session"]["tabs"] == json!([]) {
+            break;
+        }
+    }
+    assert_eq!(client.fails("browser.input", click).await, "conflict");
+    client
+        .ok(
+            "browser.input",
+            json!({
+                "company_id": company_id_str,
+                "event": { "type": "navigate", "url": "https://example.com/again" }
+            }),
+        )
+        .await;
+    assert_eq!(browser.list_tabs().await.len(), 1);
 
     // Owner hands control back -> resolves Inbox item, unblocks task, and allows agent calls again!
     let handed = client

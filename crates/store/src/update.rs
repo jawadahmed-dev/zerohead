@@ -2,7 +2,9 @@
 //! what it found, a version to skip and the phase of an update. Install-wide: the program is one
 //! per computer.
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use rusqlite::{OptionalExtension, params};
 
@@ -439,25 +441,145 @@ fn data_files(home: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Copies every database of the data folder into `copy` with SQLite's backup API, so each copy is
-/// whole and consistent whatever state its journal was in. The server is stopped, so nothing
-/// writes; an older copy of the same folder is replaced. Returns what was copied.
-pub fn copy_data(home: &Path, copy: &Path) -> Result<Vec<PathBuf>> {
-    match std::fs::remove_dir_all(copy) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+fn remove_if_there(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
     }
+}
+
+/// `path` with `suffix` after its file name, as SQLite names the files beside a database.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().expect("a file name").to_owned();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+/// One whole copy with SQLite's backup API, consistent whatever state the journal is in and also
+/// while a server writes. `Ok(false)` when `deadline` came first; the copy is then not usable.
+fn back_up(from: &Path, to: &Path, deadline: Option<Instant>) -> Result<bool> {
+    use rusqlite::backup::{Backup, StepResult};
+    std::fs::create_dir_all(to.parent().expect("a file in a folder"))?;
+    for old in [
+        to.to_owned(),
+        beside(to, "-wal"),
+        beside(to, "-shm"),
+        beside(to, "-journal"),
+    ] {
+        remove_if_there(&old)?;
+    }
+    let from = rusqlite::Connection::open(from)?;
+    // One view of the data for the whole copy: a write in between would start it over.
+    from.execute_batch("BEGIN")?;
+    from.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    let mut into = rusqlite::Connection::open(to)?;
+    let backup = Backup::new(&from, &mut into)?;
+    loop {
+        if deadline.is_some_and(|at| Instant::now() >= at) {
+            return Ok(false);
+        }
+        match backup.step(256)? {
+            StepResult::Done => return Ok(true),
+            StepResult::More => {}
+            _ => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+/// Makes a first copy of every database in `copy` while the server still runs, so that little is
+/// left to write once it is stopped. Whatever it leaves is only a start: [`copy_data`] compares it
+/// with the data and makes it whole. `Ok(false)` when `within` was not enough.
+pub fn copy_data_ahead(home: &Path, copy: &Path, within: Duration) -> Result<bool> {
+    let deadline = Instant::now() + within;
+    for file in data_files(home)? {
+        if !back_up(&home.join(&file), &copy.join(&file), Some(deadline))? {
+            remove_if_there(&copy.join(&file))?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Copies every database of the data folder into `copy`. The server is stopped, so nothing
+/// writes. A copy that is there already, of whatever age, is compared block by block and only
+/// what differs is written; anything else in `copy` is removed. Returns what was copied.
+pub fn copy_data(home: &Path, copy: &Path) -> Result<Vec<PathBuf>> {
     let files = data_files(home)?;
     for file in &files {
-        let to = copy.join(file);
-        std::fs::create_dir_all(to.parent().expect("a file in a folder"))?;
-        let from = rusqlite::Connection::open(home.join(file))?;
-        let mut into = rusqlite::Connection::open(&to)?;
-        let backup = rusqlite::backup::Backup::new(&from, &mut into)?;
-        backup.run_to_completion(256, std::time::Duration::ZERO, None)?;
+        let (from, to) = (home.join(file), copy.join(file));
+        if !to.is_file() || write_what_differs(&from, &to)?.is_none() {
+            back_up(&from, &to, None)?;
+        }
     }
+    remove_all_but(copy, Path::new(""), &files)?;
     Ok(files)
+}
+
+/// Makes `to` the same as the database `from`, byte for byte, and returns how many bytes that took.
+/// `Ok(None)` when the database file alone does not hold all the data (a journal that could not be
+/// written back).
+fn write_what_differs(from: &Path, to: &Path) -> Result<Option<u64>> {
+    let conn = rusqlite::Connection::open(from)?;
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    drop(conn);
+    let left = |path: PathBuf| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
+    if busy != 0 || left(beside(from, "-wal")) || left(beside(from, "-journal")) {
+        return Ok(None);
+    }
+    for stale in ["-wal", "-shm", "-journal"] {
+        remove_if_there(&beside(to, stale))?;
+    }
+    let mut source = std::fs::File::open(from)?;
+    let mut target = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(to)?;
+    let size = source.metadata()?.len();
+    let resized = target.metadata()?.len() != size;
+    if resized {
+        target.set_len(size)?;
+    }
+    let mut written = 0;
+    let (mut new, mut old) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    let mut at = 0;
+    while at < size {
+        let len = usize::try_from(size - at).map_or(new.len(), |rest| rest.min(new.len()));
+        source.read_exact(&mut new[..len])?;
+        target.seek(SeekFrom::Start(at))?;
+        target.read_exact(&mut old[..len])?;
+        if new[..len] != old[..len] {
+            target.seek(SeekFrom::Start(at))?;
+            target.write_all(&new[..len])?;
+            written += len as u64;
+        }
+        at += len as u64;
+    }
+    if resized || written > 0 {
+        target.sync_all()?;
+    }
+    Ok(Some(written))
+}
+
+/// Removes every file under `copy` that is not in `keep`: a rollback puts back all it finds.
+fn remove_all_but(copy: &Path, folder: &Path, keep: &[PathBuf]) -> Result<()> {
+    let Ok(entries) = std::fs::read_dir(copy.join(folder)) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry?;
+        let inside = folder.join(entry.file_name());
+        if keep.contains(&inside) {
+            continue;
+        }
+        if !entry.file_type()?.is_dir() {
+            std::fs::remove_file(entry.path())?;
+        } else if keep.iter().any(|file| file.starts_with(&inside)) {
+            remove_all_but(copy, &inside, keep)?;
+        } else {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Puts the databases of `copy` back (the server is stopped): each one's `-wal` and `-shm`
@@ -467,19 +589,10 @@ pub fn restore_data(copy: &Path, home: &Path) -> Result<Vec<PathBuf>> {
     let files = data_files(copy)?;
     for file in &files {
         let target = home.join(file);
-        let side = |suffix: &str| {
-            let mut name = target.file_name().expect("a file name").to_owned();
-            name.push(suffix);
-            target.with_file_name(name)
-        };
-        for stale in [side("-wal"), side("-shm")] {
-            match std::fs::remove_file(&stale) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+        for stale in ["-wal", "-shm"] {
+            remove_if_there(&beside(&target, stale))?;
         }
-        let partial = side(".restoring");
+        let partial = beside(&target, ".restoring");
         std::fs::copy(copy.join(file), &partial)?;
         std::fs::rename(&partial, &target)?;
     }
@@ -796,6 +909,77 @@ mod tests {
         std::fs::write(copy.join("stray"), "x").unwrap();
         copy_data(home.path(), &copy).unwrap();
         assert!(!copy.join("stray").exists());
+        assert_eq!(rows(&copy.join("instance.sqlite")), ["x"]);
+    }
+
+    #[test]
+    fn a_copy_made_ahead_is_made_whole_with_only_what_changed_since() {
+        let home = tempfile::tempdir().unwrap();
+        let company = |id: &str| home.path().join(format!("companies/{id}/company.sqlite"));
+        let copy = data_copy_dir(home.path(), "0.1.4");
+        database(&home.path().join("instance.sqlite"), &["i1"]);
+        for id in ["changed", "deleted", "same"] {
+            database(&company(id), &["first"]);
+        }
+        // A server has it open, with words that are only in its journal.
+        let server = rusqlite::Connection::open(company("changed")).unwrap();
+        server
+            .execute("INSERT INTO t VALUES ('in the journal')", [])
+            .unwrap();
+        assert!(copy_data_ahead(home.path(), &copy, Duration::from_secs(60)).unwrap());
+        let copied = copy.join("companies/changed/company.sqlite");
+        assert_eq!(rows(&copied), ["first", "in the journal"]);
+
+        // Until it is stopped the owner goes on: changes, a company made and one deleted.
+        let long = "x".repeat(300_000);
+        server
+            .execute("INSERT INTO t VALUES (?1)", [&long])
+            .unwrap();
+        drop(server);
+        database(&company("new"), &["made after"]);
+        std::fs::remove_dir_all(company("deleted").parent().unwrap()).unwrap();
+
+        assert_eq!(copy_data(home.path(), &copy).unwrap().len(), 4);
+        assert_eq!(rows(&copied), ["first", "in the journal", long.as_str()]);
+        assert_eq!(
+            rows(&copy.join("companies/new/company.sqlite")),
+            ["made after"]
+        );
+        assert!(!copy.join("companies/deleted").exists());
+        let sound: String = rusqlite::Connection::open(&copied)
+            .unwrap()
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(sound, "ok");
+    }
+
+    #[test]
+    fn a_big_database_that_changed_a_little_is_not_written_again() {
+        let home = tempfile::tempdir().unwrap();
+        let (from, to) = (
+            home.path().join("big.sqlite"),
+            home.path().join("copy/big.sqlite"),
+        );
+        let filler = "x".repeat(4 * 1024 * 1024);
+        database(&from, &[&filler, "first"]);
+        assert!(back_up(&from, &to, None).unwrap());
+        database(&from, &["second"]);
+        let written = write_what_differs(&from, &to).unwrap().unwrap();
+        assert!(written <= 4 * 64 * 1024, "{written} bytes");
+        assert_eq!(rows(&to), ["first", "second", filler.as_str()]);
+        assert_eq!(std::fs::read(&from).unwrap(), std::fs::read(&to).unwrap());
+        assert_eq!(write_what_differs(&from, &to).unwrap(), Some(0));
+    }
+
+    #[test]
+    fn a_copy_ahead_that_runs_out_of_time_or_is_damaged_does_no_harm() {
+        let home = tempfile::tempdir().unwrap();
+        database(&home.path().join("instance.sqlite"), &["x"]);
+        let copy = data_copy_dir(home.path(), "0.1.4");
+        assert!(!copy_data_ahead(home.path(), &copy, Duration::ZERO).unwrap());
+        assert!(!copy.join("instance.sqlite").exists());
+        std::fs::write(copy.join("instance.sqlite"), "not a database").unwrap();
+        copy_data(home.path(), &copy).unwrap();
         assert_eq!(rows(&copy.join("instance.sqlite")), ["x"]);
     }
 

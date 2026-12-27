@@ -886,6 +886,11 @@
   gap: 6px;
   flex: none;
 }
+.btn:disabled,
+.icon-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
 .btn {
   display: inline-flex;
   align-items: center;

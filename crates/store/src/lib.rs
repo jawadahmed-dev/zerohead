@@ -93,8 +93,8 @@ pub use standalone_chat::{
     derive_standalone_chat_title,
 };
 pub use update::{
-    HelperOutcome, UpdateCheck, UpdateMode, UpdatePhase, UpdateState, copy_data, data_copy_dir,
-    prune_data_copies, restore_data, write_update_outcome,
+    HelperOutcome, UpdateCheck, UpdateMode, UpdatePhase, UpdateState, copy_data, copy_data_ahead,
+    data_copy_dir, prune_data_copies, restore_data, write_update_outcome,
 };
 pub use voice::{StoredVoiceConfig, VoiceConfigWrite};
 
