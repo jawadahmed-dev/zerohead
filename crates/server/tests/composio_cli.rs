@@ -133,6 +133,54 @@ async fn sign_in_install_and_connect_go_through_the_stand_in() {
     server.stop().await;
 }
 
+/// A paired device installs Composio's program, signs in with it and signs out.
+#[tokio::test]
+async fn a_relayed_session_installs_signs_in_and_out() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = stand_in(home.path());
+    let marker = home.path().join("installed");
+    let install = format!("echo installed > '{}'", marker.display());
+    let server = TestServer::start_unconnected_with({
+        let install = install.clone();
+        move |config| {
+            config.composio_cli.program = Some(bin);
+            config.composio_cli.search_path = false;
+            config.composio_cli.install_command = Some(install);
+        }
+    })
+    .await;
+    let mut phone = common::relay::Relayed::open(&server).await;
+    // The command it shows is the one that must come back, and no other runs.
+    let error = phone
+        .call("composio.cli_install", json!({"confirm": "echo no"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, zerohead_core::ErrorCode::Invalid);
+    phone
+        .ok("composio.cli_install", json!({"confirm": install}))
+        .await;
+    let started = phone.ok("composio.cli_login", json!({})).await;
+    assert!(
+        started["login_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
+    assert!(!started.to_string().contains("uak_"));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists()
+            || phone.ok("composio.cli_status", json!({})).await["phase"] != "signed_in"
+        {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("installed and signed in");
+    let out = phone.ok("composio.cli_logout", json!({})).await;
+    assert_eq!(out["phase"], "signed_out");
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn bare_url_link_output_connects_and_discovers_account_via_poller() {
     let home = tempfile::tempdir().unwrap();

@@ -23,7 +23,7 @@ Every phase in this plan obeys five non-negotiable rules derived from `PRODUCT.m
 
 1. **Zero LLM-generated HTML, CSS, or JavaScript.** Hosted builds under `connect.zerohead.app` enforce `script-src 'self'; style-src 'self'` with no `unsafe-inline`, no `eval`, and no untrusted iframes. Every interactive card is rendered by a **static, typed React/TUI component registry** hydrated from schema-validated JSON.
 2. **No silent mutations ("Safety over convenience").** Neither an agent nor the global operator may silently mutate budgets, policies, connectors, credentials, or org structure through UI blocks. Every write intent is rendered as a reviewable **Action Proposal** with a deterministic diff and requires an explicit owner confirmation click.
-3. **No spoofed approvals or privilege escalation.** UI blocks cannot bypass `approvals`, `hire_agent`, `delete_agent`, local-only boundaries (`fs.*`, Chat Bridge credentials, Connect pairing), or budget/usage holds. Every confirmed action re-runs full server-side authorization and validation on execution.
+3. **No spoofed approvals or privilege escalation.** UI blocks cannot bypass `approvals`, `hire_agent`, `delete_agent`, Connect pairing restrictions, or budget/usage holds. Every confirmed action re-runs full server-side authorization and validation on execution.
 4. **Stone, water, and light (`DESIGN.md`).**
    - Flat raised surfaces (`--raised`, `--rounded-card`), hairline borders (`--line`), no shadows, gradients, glass, or glow.
    - **One-colour rule:** amber (`--light`) is used *only* when a UI block is actively waiting on the owner's decision (unresolved `DecisionCard` or pending `ActionProposal`). Resolved or informational blocks return to plain neutral stone text.
@@ -251,7 +251,7 @@ Because zerohead runs locally with no built-in cloud LLM key:
 
 ### 5.4 Protocol & RPCs (`API_LEVEL = 65`)
 
-- `operator.config_get` / `operator.config_set` (local-only for changing adapter/credentials; read-only remotely).
+- `operator.config_get` / `operator.config_set` (paired devices can change configuration from API 80; credentials are write-only).
 - `operator.ask` (`{ session_id?, company_id?, prompt }`) → starts an operator turn, returns `{ session_id, turn_id }`.
 - `operator.cancel` (`{ session_id, turn_id }`).
 - `operator.apply_plan` (`{ company_id, plan_id, selected_op_indices, force_on_drift? }`) → delegates to the shared Phase 1 `ActionProposal` executor with full idempotency, drift checking, and `Activity` audit logging.

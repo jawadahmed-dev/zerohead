@@ -316,6 +316,37 @@ async fn milestone_1_key_is_sealed_tested_lists_toolkits_and_never_leaks() {
     assert_eq!(removed["key"], json!({"set": false}));
 }
 
+/// A paired device sets and removes the project key, and turns triggers on and off.
+#[tokio::test]
+async fn a_relayed_session_manages_the_key_and_triggers() {
+    let mut rig = Rig::new().await;
+    let mut phone = common::relay::Relayed::open(&rig.server).await;
+    let set = phone
+        .ok("composio.set_key", json!({"api_key": rig.api_key}))
+        .await;
+    assert_eq!(set["status"]["key"], json!({"set": true}));
+    let event = phone.event_named("composio.changed").await;
+    assert!(!set.to_string().contains(&rig.api_key));
+    assert!(!event.to_string().contains(&rig.api_key));
+    assert_eq!(phone.ok("composio.test_key", json!({})).await["ok"], true);
+
+    let on = phone.ok("composio.set_triggers", json!({"on": true})).await;
+    assert_eq!(on["triggers"]["on"], true);
+    let secret = rig.standin.subscription().unwrap().secret;
+    assert!(!on.to_string().contains(&secret));
+    let off = phone
+        .ok("composio.set_triggers", json!({"on": false}))
+        .await;
+    assert_eq!(off["triggers"]["on"], false);
+    assert!(rig.standin.subscription().is_none());
+
+    phone.ok("composio.remove_key", json!({})).await;
+    assert_eq!(
+        rig.client.ok("composio.status", json!({})).await["key"],
+        json!({"set": false})
+    );
+}
+
 #[tokio::test]
 async fn milestone_2_and_3_connect_poll_tools_approvals_versions_expiry_and_usage() {
     let mut rig = Rig::new().await;

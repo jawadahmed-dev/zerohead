@@ -261,10 +261,10 @@ fn scan_folder(
     registered: bool,
     home: Option<&Path>,
 ) -> Result<Vec<ExternalSkillFile>, String> {
-    let canonical_root = fs::canonicalize(root)
-        .map_err(|e| format!("could not open folder `{}`: {e}", root.display()))?;
+    let canonical_root =
+        fs::canonicalize(root).map_err(|e| format!("could not open the skill folder: {e}"))?;
     if registered && canonical_root != root {
-        return Err("The linked folder has moved. Link it again on this computer.".into());
+        return Err("The linked folder has moved. Link it again.".into());
     }
     if let Some(home) = home {
         let private = home.canonicalize().as_deref().unwrap_or(home).join(".pi");
@@ -277,14 +277,14 @@ fn scan_folder(
         }
     }
     if !canonical_root.is_dir() {
-        return Err(format!("`{}` is not a directory", root.display()));
+        return Err("The skill folder is not a directory.".into());
     }
 
     let mut entries = Vec::new();
     let mut seen_slugs = HashSet::new();
 
     let mut dir_items: Vec<_> = fs::read_dir(&canonical_root)
-        .map_err(|e| format!("could not read folder `{}`: {e}", root.display()))?
+        .map_err(|e| format!("could not read the skill folder: {e}"))?
         .filter_map(Result::ok)
         .collect();
     dir_items.sort_by_key(|e| e.file_name());

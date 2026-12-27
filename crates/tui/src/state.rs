@@ -3544,7 +3544,7 @@ impl AppState {
         }
 
         // Pending slash default-change confirmation owns input until confirmed or cancelled.
-        if let Some(maybe_call) = self.slash.on_confirm_key(key, self.computers.is_remote()) {
+        if let Some(maybe_call) = self.slash.on_confirm_key(key, !self.can_change_settings()) {
             if self.slash.pending_confirm.is_none() && !self.slash.busy {
                 self.release_slash_submission(None);
             }
@@ -3838,7 +3838,7 @@ impl AppState {
                     if self.home_whats_new_visible()
                         && let Some(status) = self.settings.updates.data.as_ref()
                     {
-                        if self.computers.is_remote() {
+                        if !self.can_change_settings() {
                             self.whats_new_dismissed_remote = Some(status.running.clone());
                             return KeyAction::None;
                         }
@@ -6286,6 +6286,10 @@ impl AppState {
         })
     }
 
+    pub(crate) fn can_change_settings(&self) -> bool {
+        crate::computers::can_change_settings(self.computers.is_remote(), self.api_level)
+    }
+
     fn skills_key(&mut self, key: KeyEvent) -> Option<KeyAction> {
         let ctx = crate::skills::SkillsViewCtx {
             api_level: self.api_level,
@@ -6794,7 +6798,7 @@ impl AppState {
         if self.api_level < crate::slash::SLASH_DISPATCH_API_LEVEL || self.slash.busy {
             return KeyAction::None;
         }
-        if self.computers.is_remote() && crate::slash::is_mutating_mode_command(&input) {
+        if !self.can_change_settings() && crate::slash::is_mutating_mode_command(&input) {
             self.standalone_chat.error = Some(crate::slash::REMOTE_MODE_ERR.into());
             return KeyAction::None;
         }
@@ -6840,7 +6844,7 @@ impl AppState {
         if self.api_level < crate::slash::SLASH_DISPATCH_API_LEVEL || self.slash.busy {
             return KeyAction::None;
         }
-        if self.computers.is_remote() && crate::slash::is_mutating_mode_command(&input) {
+        if !self.can_change_settings() && crate::slash::is_mutating_mode_command(&input) {
             self.assistants.error = Some(crate::slash::REMOTE_MODE_ERR.into());
             return KeyAction::None;
         }
@@ -6897,7 +6901,7 @@ impl AppState {
         if self.api_level < crate::slash::SLASH_DISPATCH_API_LEVEL || self.slash.busy {
             return KeyAction::None;
         }
-        if self.computers.is_remote() && crate::slash::is_mutating_mode_command(&input) {
+        if !self.can_change_settings() && crate::slash::is_mutating_mode_command(&input) {
             self.browse.comment_error = Some(crate::slash::REMOTE_MODE_ERR.into());
             return KeyAction::None;
         }
@@ -12966,7 +12970,7 @@ mod tests {
             updated_at: 0,
         });
 
-        // 1. Direct non-loopback remote session refuses mutating `/mode` BEFORE dispatching RPC.
+        // 1. An older remote computer refuses mutating `/mode` before dispatching RPC.
         app.computers.direct_remote = true;
         app.screen = Screen::Tasks;
         app.browse.open_id = Some(tid.as_str().into());
@@ -12980,6 +12984,13 @@ mod tests {
         );
         assert!(!app.slash.busy);
         assert!(!app.browse.comment_submitting);
+        app.api_level = zerohead_core::REMOTE_SETTINGS_API_LEVEL;
+        assert!(matches!(
+            press(&mut app, KeyCode::Enter),
+            KeyAction::Calls(calls) if matches!(calls.as_slice(), [Call::Slash(crate::slash::SlashCall::Execute { .. })])
+        ));
+        app.slash.busy = false;
+        app.browse.comment_submitting = false;
         app.computers.direct_remote = false;
 
         // 2. Assistants context mismatch (agent deleted while slash RPC in flight) releases

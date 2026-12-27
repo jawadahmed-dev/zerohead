@@ -5,11 +5,12 @@ import {
   useSlashCatalog,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
+import { canChangeSettings } from "../../api/serverInfo";
 import { formatErrorMessage } from "../../lib/errors";
 import { Button, InlineAlert, LoadingState } from "../ui";
 
 export function CommandReference({ search }: { search: string }) {
-  const { hosted, isRemote } = useApi();
+  const { connection, hosted, isRemote } = useApi();
   const harnesses = useHarnesses();
   const catalogs = useHarnessCommands();
   const controls = useSlashCatalog({ surface: "chat" });
@@ -37,8 +38,8 @@ export function CommandReference({ search }: { search: string }) {
   return (
     <>
       <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
-        <span>Commands available on this computer. Refresh uses no tokens.</span>
-        {!hosted && !isRemote && (
+        <span>Commands available on the computer. Refresh uses no tokens.</span>
+        {canChangeSettings({ connection, hosted, isRemote }) && (
           <Button
             variant="secondary"
             size="sm"

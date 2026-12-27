@@ -1,0 +1,64 @@
+package app.zerohead.mobile.platform
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.drawable.ColorDrawable
+import android.provider.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+
+private fun still(context: Context) = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+@Composable
+actual fun rememberStill(): Boolean {
+    val context = LocalContext.current
+    var still by remember { mutableStateOf(still(context)) }
+    LifecycleResumeEffect(context) {
+        still = still(context)
+        onPauseOrDispose {}
+    }
+    return still
+}
+
+private tailrec fun Context.activity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.activity()
+    else -> null
+}
+
+@Composable
+actual fun SystemBars(topDark: Boolean, bottomDark: Boolean, page: Color) {
+    val view = LocalView.current
+    val window = view.context.activity()?.window ?: return
+    SideEffect {
+        window.setBackgroundDrawable(ColorDrawable(page.toArgb()))
+        WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = !topDark
+            isAppearanceLightNavigationBars = !bottomDark
+        }
+    }
+}
+
+actual fun overTheApp() = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+
+@Composable
+actual fun OverTheApp() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    SideEffect {
+        window.setDimAmount(0f)
+        window.setWindowAnimations(0)
+    }
+}

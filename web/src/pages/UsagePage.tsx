@@ -9,7 +9,7 @@ import {
   useUsageWindows,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasFallbackModels } from "../api/serverInfo";
+import { canChangeSettings, hasFallbackModels } from "../api/serverInfo";
 import { isApiError, type AdapterCooldown, type UsageWindow } from "../api/types";
 import {
   Button,
@@ -227,7 +227,7 @@ function CooldownRow({
 }
 
 export function UsagePage() {
-  const { activeCompanyId, connection, isRemote, reconnectNow } = useApi();
+  const { activeCompanyId, connection, hosted, isRemote, reconnectNow } = useApi();
   const windowsQuery = useUsageWindows();
   const cooldownsQuery = useFallbackCooldowns();
   const agentsQuery = useAgents(activeCompanyId);
@@ -339,7 +339,7 @@ export function UsagePage() {
               <CooldownRow
                 key={`${cd.adapter}:${cd.model_key}:${cd.reason}`}
                 cooldown={cd}
-                canClear={!isRemote}
+                canClear={canChangeSettings({ connection, hosted, isRemote })}
               />
             ))}
           </ul>

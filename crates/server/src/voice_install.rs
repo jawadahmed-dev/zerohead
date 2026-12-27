@@ -1,4 +1,4 @@
-//! Safe local-only `whisper-cli` and GGML model installation under `<data dir>/voice/`.
+//! Safe `whisper-cli` and GGML model installation under `<data dir>/voice/`.
 //!
 //! Guarantees:
 //! - Never runs `sudo`, never edits shell profiles, and never executes `curl | sh`.
@@ -513,15 +513,8 @@ fn install_binary_via_homebrew(
         })?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("brew exited with an error")
-            .trim();
         return Err(InstallFailure::failed(
-            format!("Homebrew install failed: {detail}"),
+            format!("Homebrew install exited with status {}.", output.status),
             Some(instructions.to_owned()),
         ));
     }
@@ -709,15 +702,7 @@ fn probe_staged_binary(
     let deadline = Instant::now() + Duration::from_secs(10);
     match run_command_with_deadline(cmd, deadline, cancel, "whisper-cli verification") {
         Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let msg = stderr.trim();
-            if msg.is_empty() {
-                Err(format!("exited with status {}", out.status))
-            } else {
-                Err(msg.to_owned())
-            }
-        }
+        Ok(out) => Err(format!("exited with status {}", out.status)),
         Err(CommandError::Cancelled) => Err("cancelled".into()),
         Err(CommandError::NotFound) => Err("binary was not found after extraction".into()),
         Err(CommandError::TimedOut(m) | CommandError::Other(m)) => Err(m),
@@ -1113,28 +1098,24 @@ fn copy_bounded(
     out_path: &Path,
     max_bytes: u64,
 ) -> Result<u64, String> {
-    let mut out = File::create(out_path)
-        .map_err(|e| format!("could not create `{}`: {e}", out_path.display()))?;
+    let mut out =
+        File::create(out_path).map_err(|e| format!("could not create an extracted file: {e}"))?;
     let mut limited = reader.take(max_bytes.saturating_add(1));
     let written = std::io::copy(&mut limited, &mut out)
-        .map_err(|e| format!("could not extract `{}`: {e}", out_path.display()))?;
+        .map_err(|e| format!("could not extract a file: {e}"))?;
     if written > max_bytes {
         return Err("extracted archive exceeded safety size limit".into());
     }
     out.flush()
-        .map_err(|e| format!("could not flush `{}`: {e}", out_path.display()))?;
+        .map_err(|e| format!("could not flush an extracted file: {e}"))?;
     Ok(written)
 }
 
 #[cfg(unix)]
 fn set_executable_if_unix(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| {
-        format!(
-            "could not set executable permission on `{}`: {e}",
-            path.display()
-        )
-    })
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("could not set executable permission: {e}"))
 }
 
 #[cfg(not(unix))]
@@ -1352,24 +1333,23 @@ fn ensure_real_dir(dir: &Path) -> Result<(), String> {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
             if !meta.is_dir() || meta.file_type().is_symlink() {
-                return Err(format!(
-                    "`{}` is not a real directory (symlinks are not allowed)",
-                    dir.display()
-                ));
+                return Err(
+                    "The install folder must be a real directory. Symlinks are refused.".into(),
+                );
             }
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(dir)
-                .map_err(|e| format!("could not create `{}`: {e}", dir.display()))?;
+                .map_err(|e| format!("could not create the install folder: {e}"))?;
             let meta = std::fs::symlink_metadata(dir)
-                .map_err(|e| format!("could not verify `{}`: {e}", dir.display()))?;
+                .map_err(|e| format!("could not verify the install folder: {e}"))?;
             if !meta.is_dir() || meta.file_type().is_symlink() {
-                return Err(format!("`{}` is not a real directory", dir.display()));
+                return Err("The install folder must be a real directory.".into());
             }
             Ok(())
         }
-        Err(e) => Err(format!("could not inspect `{}`: {e}", dir.display())),
+        Err(e) => Err(format!("could not inspect the install folder: {e}")),
     }
 }
 
@@ -1392,8 +1372,7 @@ fn temp_part_path(dir: &Path, label: &str) -> Result<PathBuf, String> {
 fn make_staging_dir(root: &Path) -> Result<PathBuf, String> {
     let rand = random_hex(8)?;
     let dir = root.join(format!(".bin-staging-{rand}"));
-    std::fs::create_dir(&dir)
-        .map_err(|e| format!("could not create staging dir `{}`: {e}", dir.display()))?;
+    std::fs::create_dir(&dir).map_err(|e| format!("could not create the staging folder: {e}"))?;
     Ok(dir)
 }
 
@@ -1413,19 +1392,15 @@ fn atomic_replace_file(src: &Path, dest: &Path) -> Result<(), String> {
             return Ok(());
         }
     }
-    std::fs::rename(src, dest)
-        .map_err(|e| format!("could not move file into `{}`: {e}", dest.display()))
+    std::fs::rename(src, dest).map_err(|e| format!("could not move the installed file: {e}"))
 }
 
 fn swap_directory(staging: &Path, final_dir: &Path) -> Result<(), String> {
     if final_dir.exists() {
         let meta = std::fs::symlink_metadata(final_dir)
-            .map_err(|e| format!("could not inspect `{}`: {e}", final_dir.display()))?;
+            .map_err(|e| format!("could not inspect the installed folder: {e}"))?;
         if meta.file_type().is_symlink() {
-            return Err(format!(
-                "refusing to replace symlink at `{}`",
-                final_dir.display()
-            ));
+            return Err("The installed folder is a symlink and cannot be replaced.".into());
         }
         let rand = random_hex(6)?;
         let backup = final_dir.with_file_name(format!(".bin-old-{rand}"));

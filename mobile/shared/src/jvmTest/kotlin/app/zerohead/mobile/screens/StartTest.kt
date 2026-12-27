@@ -1,0 +1,75 @@
+package app.zerohead.mobile.screens
+
+import androidx.compose.runtime.Composable
+import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.rpc.Problem
+import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.screens.start.ReachScreen
+import app.zerohead.mobile.screens.start.SignInScreen
+import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.theme.Appearance
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlin.test.Test
+import kotlin.test.assertFalse
+
+/** What stands before an open computer. */
+class StartTest {
+    private val platform = MemoryPlatform()
+    private val account = Account(platform, CoroutineScope(Job()))
+
+    private fun everyLook(name: String, content: @Composable () -> Unit, test: TestPhone.() -> Unit) {
+        for (look in TestLook.entries) onPhone(look, content = { Themed(look, content) }) {
+            test()
+            picture("$name-${look.file}")
+        }
+        for (scale in listOf(1f, 1.6f)) onPhone(width = 360, fontScale = scale, content = { Themed(TestLook.CLASSIC_DARK, content) }) {
+            test()
+            check("$name × $scale")
+        }
+    }
+
+    @Test
+    fun signIn() = everyLook("sign-in", { SignInScreen(account, "Test phone") }) {
+        see("Enter your pairing code")
+        press("Pair this phone")
+        see("Type the code your computer shows.")
+    }
+
+    private fun phone(paired: Boolean): Phone {
+        val signIn = SignIn("token", computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
+        return Phone(account, Stage.Open(signIn, signIn.computer!!, Computer(RpcClient { TableComputer(emptyMap()) })), "0.1.0", Appearance(platform.settings))
+    }
+
+    @Test
+    fun refused() = everyLook("blocked", { ReachScreen(phone(false), ConnectionState.Blocked(Problem.REFUSED)) }) {
+        see("The computer refused this phone")
+        see("Choose another computer")
+    }
+
+    @Test
+    fun aComputerThatIsOff() = onPhone(content = { Themed(TestLook.CLASSIC_DARK) { ReachScreen(phone(true), ConnectionState.Waiting(Problem.COMPUTER_OFFLINE)) } }) {
+        see("Your computer is offline")
+        picture("offline")
+        assertFalse(has("Choose another computer"))
+        press("Forget this computer")
+        see("To come back you need a new code from the computer.")
+        picture("forget-sheet")
+        check("forget")
+    }
+
+    @Test
+    fun aComputerWithoutACompany() = openApp(ANSWERS + ("companies.list" to """{"companies":[]}""")) {
+        see("Start with one bot")
+        picture("knowledge-no-company")
+        press("Only a company")
+        see("Create your first company")
+        picture("knowledge-first-blank")
+    }
+}

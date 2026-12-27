@@ -9,8 +9,7 @@ import {
   useTestOpenRouterKey,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasOpenRouter } from "../api/serverInfo";
-import { canChangeComposioKey } from "../lib/composio";
+import { canChangeSettings, hasOpenRouter } from "../api/serverInfo";
 import { formatErrorMessage } from "../lib/errors";
 import { formatTimestamp } from "../lib/format";
 import { AGENT_TOOLS_PATH } from "../lib/harness";
@@ -21,7 +20,7 @@ import { Button, Card, Field, InlineAlert, Input } from "./ui";
 /**
  * Settings → OpenRouter (`plan/15`): one key for the install, which Pi and OpenCode agents on an
  * OpenRouter model get in each run's environment. Sealed on the computer and never shown again.
- * Hidden below OPENROUTER_API_LEVEL; read-only in a remote session. No green and no red: the
+ * Hidden below OPENROUTER_API_LEVEL; read-only where `canChangeSettings` says so. No green and no red: the
  * state is a plain word, and what went wrong is plain text.
  */
 export function OpenRouterCard() {
@@ -44,7 +43,7 @@ export function OpenRouterCard() {
 
   const status = statusQuery.data;
   const keySet = status?.key.set ?? false;
-  const mayChange = canChangeComposioKey({ hosted, isRemote });
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const busy = setKey.isPending || removeKey.isPending || testKey.isPending;
   const toolConnected = (tools.data ?? []).some(
     (tool) => OPENROUTER_ADAPTERS.includes(tool.harness) && tool.state === "connected",
@@ -104,7 +103,7 @@ export function OpenRouterCard() {
 
       <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
         Run Pi and OpenCode agents on models from OpenRouter with one key. zerohead seals the key
-        on this computer, passes it only in each run's environment, and never writes it to your
+        on the computer, passes it only in each run's environment, and never writes it to your
         tool folders.
       </p>
 
@@ -136,7 +135,7 @@ export function OpenRouterCard() {
           <Field
             label="OpenRouter key"
             htmlFor="openrouter-api-key"
-            hint="Typed once. Checked with OpenRouter, then sealed on this computer and never shown again."
+            hint="Typed once. Checked with OpenRouter, then sealed on the computer and never shown again."
           >
             <Input
               id="openrouter-api-key"

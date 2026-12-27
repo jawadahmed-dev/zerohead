@@ -588,11 +588,10 @@ pub(crate) enum ChatSlashResolution {
 pub(crate) async fn resolve_chat_input(
     state: &AppState,
     p: SlashExecuteParams,
-    remote: bool,
     allow_controls: bool,
 ) -> Outcome<ChatSlashResolution> {
     let state_for_sync = state.clone();
-    match blocking(move || execute_inner(&state_for_sync, p, remote, allow_controls)).await? {
+    match blocking(move || execute_inner(&state_for_sync, p, allow_controls)).await? {
         ExecuteStep::Ready {
             result,
             chat_snapshot,
@@ -616,20 +615,18 @@ pub(crate) async fn resolve_chat_input(
 pub(crate) async fn dispatch(
     state: &AppState,
     raw: serde_json::Value,
-    remote: bool,
 ) -> Outcome<serde_json::Value> {
     let p: SlashExecuteParams = rpc::params(raw)?;
-    rpc::result(execute(state, p, remote).await?)
+    rpc::result(execute(state, p).await?)
 }
 
 /// Async slash execution supporting both synchronous control commands and `/compact`.
 pub(crate) async fn execute(
     state: &AppState,
     p: SlashExecuteParams,
-    remote: bool,
 ) -> Outcome<SlashExecuteResult> {
     let state_for_sync = state.clone();
-    match blocking(move || execute_inner(&state_for_sync, p, remote, true)).await? {
+    match blocking(move || execute_inner(&state_for_sync, p, true)).await? {
         ExecuteStep::Ready { result, .. } => Ok(result),
         ExecuteStep::CompactChat {
             chat_id,
@@ -671,12 +668,8 @@ pub(crate) async fn execute(
 }
 
 /// Synchronous slash execution for `rpc::dispatch`, tasks/assistants handlers, and Chat Bridge.
-pub(crate) fn execute_sync(
-    state: &AppState,
-    p: SlashExecuteParams,
-    remote: bool,
-) -> Outcome<SlashExecuteResult> {
-    match execute_inner(state, p, remote, true)? {
+pub(crate) fn execute_sync(state: &AppState, p: SlashExecuteParams) -> Outcome<SlashExecuteResult> {
+    match execute_inner(state, p, true)? {
         ExecuteStep::Ready { result, .. } => Ok(result),
         ExecuteStep::CompactChat { .. } => Err(RpcError::invalid(
             "Use WebSocket slash.execute or standalone_chat.send to compact a chat.",
@@ -690,9 +683,8 @@ pub(crate) fn execute_sync(
 pub(crate) fn execute_sync_for_creation(
     state: &AppState,
     p: SlashExecuteParams,
-    remote: bool,
 ) -> Outcome<SlashExecuteResult> {
-    match execute_inner(state, p, remote, false)? {
+    match execute_inner(state, p, false)? {
         ExecuteStep::Ready { result, .. } => Ok(result),
         ExecuteStep::CompactChat { .. } => Err(RpcError::invalid(
             "Use slash.execute or an existing thread or task to run control commands.",
@@ -704,7 +696,6 @@ pub(crate) fn execute_sync_for_creation(
 fn execute_inner(
     state: &AppState,
     p: SlashExecuteParams,
-    remote: bool,
     allow_controls: bool,
 ) -> Outcome<ExecuteStep> {
     if p.surface == SlashSurface::Chat {
@@ -837,7 +828,7 @@ fn execute_inner(
                 )
                 .into());
             }
-            match controls::resolve(state, &ctx, &p, name, args, remote, &invocation)? {
+            match controls::resolve(state, &ctx, &p, name, args, &invocation)? {
                 controls::ControlStep::Done(outcome) => {
                     return Ok(ExecuteStep::Ready {
                         result: SlashExecuteResult { outcome },

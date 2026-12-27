@@ -2,6 +2,6 @@
 import type { VoiceStatus } from "./VoiceStatus";
 
 /**
- * `voice.install` result (local-only).
+ * `voice.install` result.
  */
 export type VoiceInstallResult = { status: VoiceStatus, };

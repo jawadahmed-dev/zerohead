@@ -14,9 +14,10 @@ import {
   useConnectors,
 } from "../../../api/hooks";
 import { useApi } from "../../../api/provider";
+import { canChangeSettings } from "../../../api/serverInfo";
 import type { CompanyId, Connector, ConnectorId } from "../../../api/types";
 import { startingRule } from "../../../lib/appSignIn";
-import { canChangeComposioKey, toolkitNeedsApiKey, type ComposioApp } from "../../../lib/composio";
+import { toolkitNeedsApiKey, type ComposioApp } from "../../../lib/composio";
 import { formatErrorMessage } from "../../../lib/errors";
 import { COMPOSIO_SETTINGS_PATH } from "../../../lib/settings";
 import { ComposioApiKeyFields } from "../AddConnectorForm";
@@ -218,7 +219,7 @@ export function ComposioSheet({
 
 /** Setting up Composio, one step at a time. When it is done, the dialog goes on with the app. */
 function SetUpComposio({ app, close }: { app: ComposioApp; close: React.ReactNode }) {
-  const { hosted, isRemote } = useApi();
+  const { connection, hosted, isRemote } = useApi();
   const cli = useComposioCliStatus().data;
   const install = useComposioCliInstall();
   const login = useComposioCliLogin();
@@ -228,7 +229,7 @@ function SetUpComposio({ app, close }: { app: ComposioApp; close: React.ReactNod
   const installs = cli?.phase === "missing" ? cli.install.command : undefined;
   const byHand =
     !cli?.offered || cli.phase === "unsupported" || cli.phase === "wrong_version" || (cli.phase === "missing" && !installs);
-  const here = canChangeComposioKey({ hosted, isRemote });
+  const here = canChangeSettings({ connection, hosted, isRemote });
 
   // The way out of this dialog is a link here, so it is what Enter opens.
   useEffect(() => {

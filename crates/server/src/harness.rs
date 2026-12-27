@@ -820,15 +820,9 @@ impl Harnesses {
     pub(crate) fn commands(
         &self,
         p: HarnessCommandsParams,
-        remote: bool,
         events: &broadcast::Sender<InstallEvent>,
     ) -> Outcome<HarnessCommandsResult> {
         let refresh = p.refresh.unwrap_or(false);
-        if refresh && remote {
-            return Err(RpcError::conflict(
-                "Refresh commands on the computer itself.",
-            ));
-        }
         let mut catalogs = Vec::new();
         for kind in p
             .harness

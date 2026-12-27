@@ -1,0 +1,193 @@
+package app.zerohead.mobile.screens.work
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.data.*
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.*
+import app.zerohead.mobile.model.Project
+import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.shared.FolderSheet
+import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
+import kotlinx.serialization.json.*
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProjectsScreen(here: Here) {
+    val projects = here.all.projects
+    val settings = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
+    var editing by remember(here.api) { mutableStateOf<Project?>(null) }
+    var open by remember(here.api) { mutableStateOf(false) }
+    val create = { editing = null; open = true }
+    Screen(here.onBack) {
+        item {
+            Text("Projects", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
+            Note("Working folders on this machine where agents run tasks.", Modifier.padding(top = 4.dp))
+            MainButton("New project", Modifier.padding(top = 12.dp, bottom = 16.dp), icon = Lucide.Plus, onClick = create)
+        }
+        live(projects, "Loading projects…") { rows ->
+            if (rows.isEmpty()) item {
+                Empty("No projects yet", "Add a working folder so tasks can run inside your repository.", Lucide.FolderGit2) {
+                    OutlineButton("Create project", onClick = create)
+                }
+            } else item {
+                Card(pad = 0.dp) {
+                    rows.forEachIndexed { index, project ->
+                        if (index > 0) Hairline()
+                        val mode = project.workspaceMode ?: "in_place"
+                        val sandbox = project.sandboxMode ?: "local"
+                        FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(project.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
+                            Badge(sandboxWords[sandbox] ?: sandbox)
+                            Badge((workspaceWords[mode] ?: mode) + if (mode == "worktree" && project.baseBranch != null) " (${project.baseBranch})" else "")
+                        }
+                        Text(project.path, Modifier.padding(horizontal = 16.dp), style = Zh.type.code, color = Zh.colors.textSecondary)
+                        Note("Updated ${relativeTime(project.updatedAt, here.all.now)}", Modifier.padding(horizontal = 16.dp))
+                        OutlineButton("Edit", Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), icon = Lucide.Pencil) {
+                            editing = project
+                            open = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (open) ProjectSheet(here, editing, settings.value?.defaultWorkspaceMode ?: "worktree", { open = false }) {
+        projects.refresh()
+    }
+}
+
+@Composable
+private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, close: () -> Unit, saved: () -> Unit) {
+    val work = rememberWork()
+    val inspect = rememberWork()
+    val environment = rememberWork()
+    val remoteSettings = here.levels.hasRemoteSettings
+    val existing = editing?.environmentConfig
+    fun setting(key: String, fallback: String = "") = (existing?.get(key) as? JsonPrimitive)?.contentOrNull ?: fallback
+    var picker by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(editing?.name.orEmpty()) }
+    var path by remember { mutableStateOf(editing?.path.orEmpty()) }
+    var mode by remember { mutableStateOf(if (editing == null) defaultMode else editing.workspaceMode ?: "in_place") }
+    var modeChosen by remember { mutableStateOf(false) }
+    var branch by remember { mutableStateOf(editing?.baseBranch.orEmpty()) }
+    var sandbox by remember { mutableStateOf(editing?.sandboxMode ?: "local") }
+    var image by remember { mutableStateOf(setting("image", "zerohead-agent:latest")) }
+    var network by remember { mutableStateOf(setting("network", "bridge")) }
+    var host by remember { mutableStateOf(setting("host")) }
+    var user by remember { mutableStateOf(setting("user")) }
+    var remotePath by remember { mutableStateOf(setting("remote_path")) }
+    var gitHint by remember { mutableStateOf<String?>(null) }
+    var envHint by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(defaultMode) {
+        if (editing == null && !modeChosen && gitHint == null) mode = defaultMode
+    }
+    fun config() = environmentConfig(sandbox, existing, image, network, host, user, remotePath)
+    fun inspectFolder(target: String = path) {
+        if (!remoteSettings || target.isBlank()) return
+        val requestPath = target.trim()
+        gitHint = null
+        inspect.run {
+            val info = here.api.projects.inspect(requestPath)
+            if (path.trim() == requestPath) {
+                if (editing == null) mode = if (info.isGitRepo) defaultMode else "in_place"
+                if (info.isGitRepo && branch.isBlank()) branch = info.defaultBranch.orEmpty()
+                gitHint = if (info.isGitRepo) info.defaultBranch?.let { "Git repository detected (default branch: $it)." }
+                    ?: "Git repository detected." else "Not a git repository. Tasks will run in place."
+            }
+        }
+    }
+    val action = if (editing == null) "Create project" else "Save project"
+    Sheet(
+        editing?.let { "Edit ${it.name}" } ?: "New project", close,
+        lead = "Agents run inside this folder whenever a task belongs to the project.", busy = work.busy,
+        error = problem ?: work.error, out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
+        main = {
+            MainButton(if (work.busy) "Saving…" else action, enabled = !work.busy) {
+                problem = when {
+                    name.isBlank() -> "Project name is required."
+                    path.isBlank() -> "Working folder path is required."
+                    else -> null
+                }
+                if (problem == null) work.run {
+                    val fields = buildJsonObject {
+                        put("name", name.trim())
+                        put("path", path.trim())
+                        put("workspace_mode", mode)
+                        if (branch.isNotBlank() || editing != null) put("base_branch", branch.trim().ifEmpty { null })
+                        put("sandbox_mode", sandbox)
+                        val environmentConfig = config()
+                        if (environmentConfig != null || editing != null) put("environment_config", environmentConfig ?: JsonNull)
+                    }
+                    if (editing == null) here.api.projects.create(fields) else here.api.projects.update(editing.id, fields)
+                    saved()
+                    close()
+                }
+            }
+        },
+    ) {
+        Field("Name") { Input(name, { name = it }, "Name", placeholder = "Web app", enabled = !work.busy) }
+        Field("Working folder", hint = if (remoteSettings)
+            "Must be an absolute path on the machine running zerohead (e.g. /home/you/projects/app or C:\\dev\\app)."
+        else "Type an absolute path on that computer (folder browsing is only available on the computer itself).") {
+            Input(path, { path = it; gitHint = null }, "Working folder", placeholder = "/home/user/projects/my-app", mono = true, enabled = !work.busy)
+        }
+        if (remoteSettings) {
+            Actions {
+                OutlineButton("Browse…", enabled = !work.busy && !inspect.busy, icon = Lucide.FolderOpen) { picker = true }
+                OutlineButton("Check folder", enabled = !work.busy && !inspect.busy && path.isNotBlank()) { inspectFolder() }
+            }
+            gitHint?.let { Note(it) }
+            Trouble(inspect.error)
+        } else Note(ON_THE_COMPUTER)
+        PickRow("Workspace mode", listOf(Option("worktree", "Worktree (isolated per task)"), Option("in_place", "In place (shared folder)")),
+            mode, { mode = it; modeChosen = true }, hint = "Worktree gives every task its own git branch and folder so parallel agents never collide.", enabled = !work.busy)
+        if (mode == "worktree") Field("Base branch", hint = "Leave blank to auto-detect from origin/HEAD or the current branch.") {
+            Input(branch, { branch = it }, "Base branch", placeholder = "main", mono = true, enabled = !work.busy)
+        }
+        val environments = sandboxWords.map { Option(it.key, it.value) }
+        val chooseEnvironment: (String) -> Unit = { sandbox = it; envHint = null }
+        if (LocalDensity.current.fontScale >= 1.45f) {
+            Field("Environment") { Select("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy) }
+        } else PickRow("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy)
+        when (sandbox) {
+            "docker" -> {
+                Field("Container image") { Input(image, { image = it; envHint = null }, "Container image", mono = true, enabled = !work.busy) }
+                PickRow("Network", listOf(Option("bridge", "Bridge (API access)"), Option("none", "None (offline / local model)")),
+                    network, { network = it; envHint = null }, enabled = !work.busy)
+            }
+            "ssh" -> {
+                Field("SSH host") { Input(host, { host = it; envHint = null }, "SSH host", placeholder = "dev.example.com", mono = true, enabled = !work.busy) }
+                Field("SSH user (optional)") { Input(user, { user = it; envHint = null }, "SSH user (optional)", placeholder = "deploy", mono = true, enabled = !work.busy) }
+                Field("Remote folder path") { Input(remotePath, { remotePath = it; envHint = null }, "Remote folder path", placeholder = "/srv/repos/my-app", mono = true, enabled = !work.busy) }
+            }
+        }
+        if (sandbox != "local" && remoteSettings) {
+            OutlineButton(if (environment.busy) "Checking…" else "Test connection", enabled = !work.busy && !environment.busy) {
+                val kind = sandbox
+                val target = config()
+                environment.run {
+                    val result = here.api.projects.check(kind, target)
+                    if (kind == sandbox && target == config()) envHint = result.detail
+                }
+            }
+            envHint?.let { Note(it) }
+            Trouble(environment.error)
+        }
+    }
+    if (picker) FolderSheet(here, "Choose working folder", path.ifBlank { null }, { picker = false }) { selected ->
+        picker = false
+        path = selected
+        if (editing == null && name.isBlank()) name = projectBasename(selected)
+        inspectFolder(selected)
+    }
+}

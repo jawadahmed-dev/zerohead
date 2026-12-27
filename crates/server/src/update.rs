@@ -38,10 +38,6 @@ use crate::rpc::{Failure as Refused, Outcome as Reply, params, result};
 pub const SOURCE_BUILD: &str =
     "This zerohead was built from source. Update it with git pull and cargo build.";
 
-/// What a remote device (the relay, or a local socket carried to another computer) is told when it
-/// asks to change anything about updates.
-pub const ON_THE_COMPUTER: &str = "Do this on the computer itself.";
-
 /// How long a request from `zerohead update` stays worth acting on: its command stops waiting for
 /// the server after 30 seconds and removes it.
 const REQUEST_FRESH_MS: i64 = 30 * 1000;
@@ -927,18 +923,13 @@ pub fn ready_words(version: &str) -> String {
     )
 }
 
-/// The methods. `remote`: the connection came through the relay (or a local socket carried to
-/// another computer): it may see the state and nothing else.
+/// The methods. A paired device that comes through the relay may use them all (API level 80).
 pub(crate) async fn dispatch(
     state: &crate::AppState,
     method: &str,
     raw: serde_json::Value,
-    remote: bool,
 ) -> Reply<serde_json::Value> {
     let updates = state.updates.clone();
-    if remote && method != "update.status" {
-        return Err(RpcError::conflict(ON_THE_COMPUTER).into());
-    }
     let read = |updates: Arc<Updates>| async move {
         let store = updates.store.clone();
         let reader = updates.status_reader();

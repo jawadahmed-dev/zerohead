@@ -159,7 +159,7 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// `instance.settings_changed` install event), exposing `max_runs` and its source
 /// (`MaxRunsSource`).
 /// 61: local `whisper-cli` GGML model path (`whisper_model_path`), structured readiness checks,
-/// real end-to-end `voice.test`, and local-only `voice.install` / `voice.install_cancel`.
+/// real end-to-end `voice.test`, and `voice.install` / `voice.install_cancel`.
 /// 62: native managed browser MCP tools (`browser_*`), adaptive live CDP screencast streaming
 /// (`browser.watch`, `browser.unwatch`, `browser.frame`, `browser.session_changed`), human
 /// takeover (`browser.takeover`, `browser.input`, `browser.handback`, `browser.stop`), browser
@@ -196,7 +196,12 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// answers.
 /// 79: a bot's look and voice (`look` and `voice` of `bot_chats.settings` and of a bot in the
 /// list), and `step` and `asking` of what it does.
-pub const API_LEVEL: u32 = 79;
+/// 80: a paired device that comes through the relay changes what only an app on the computer could
+/// before: run limits, updates, keys, agent tools' commands, voice, browser, trackers, the chat
+/// bridge, the operator, folders, linked skills and worktrees. Giving access to another device
+/// (`connect.account`, `connect.pair_start`), `remotes.*` and files named by a path stay there.
+pub const API_LEVEL: u32 = 80;
+pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;
 pub const BOT_CHARACTER_API_LEVEL: u32 = 79;
 pub const HANDOFFS_API_LEVEL: u32 = 78;
 pub const CHAT_PARITY_API_LEVEL: u32 = 77;
@@ -224,7 +229,7 @@ pub const PERSONAL_TODOS_API_LEVEL: u32 = 63;
 pub const MANAGED_BROWSER_API_LEVEL: u32 = 62;
 
 /// First level with local `whisper-cli` GGML model support, structured voice readiness checks,
-/// and local-only `voice.install` / `voice.install_cancel`.
+/// and `voice.install` / `voice.install_cancel`.
 pub const VOICE_SETUP_API_LEVEL: u32 = 61;
 
 /// First level with install-wide settings (`instance.settings`, `instance.update_settings`, and

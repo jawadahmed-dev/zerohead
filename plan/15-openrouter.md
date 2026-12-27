@@ -121,7 +121,7 @@ Neither Pi 1.7.0 nor OpenCode v2.4.2 has been run live against OpenRouter here, 
   - A network timeout, 429 or 5xx on `test_key` records `key_error` (`"OpenRouter could not be reached. Try again later."`) and never deletes the stored key.
 - **Never leaked:**
   - `openrouter.status` returns `{key: {set: bool}, verified_at?, error?}` — never the key.
-  - `openrouter.set_key`, `openrouter.remove_key`, and `openrouter.test_key` refuse remote sessions (hosted / Connect relay / `remote_id` proxy) with `conflict` `"Do this on the computer itself."`, matching `composio.*` and `update.*`.
+  - Paired devices can set, remove and test the key from API 80.
   - At run time, the engine opens the sealed key into a `Zeroizing` string, passes `OPENROUTER_API_KEY` **only** via `RunSpec.env` (when the agent's own `config.env` does not already set `OPENROUTER_API_KEY`), and adds the key value to `RunSpec`/runner redaction secrets (`config.secrets` → `redact::for_run`) so any echo in stdout, stderr, or errors is replaced with `[redacted]`.
   - **Never** passed on argv (never `--api-key`), **never** written to `~/.pi`, `~/.config/opencode`, `~/.local/share/opencode`, `~/.claude`, `~/.codex`, or any per-run temp config file.
 
@@ -157,9 +157,9 @@ One pure predicate `uses_openrouter(adapter, config)` shared in Rust (`engine::o
 | Method / Event | Scope | Params → Result |
 |---|---|---|
 | `openrouter.status` | Install | none → `{key: {set: bool}, verified_at?, error?}` |
-| `openrouter.set_key` | Install (local only) | `{api_key}` → `{status}` |
-| `openrouter.remove_key` | Install (local only) | none → `{status}` |
-| `openrouter.test_key` | Install (local only) | none → `{ok: bool, status}` |
+| `openrouter.set_key` | Install | `{api_key}` → `{status}` |
+| `openrouter.remove_key` | Install | none → `{status}` |
+| `openrouter.test_key` | Install | none → `{ok: bool, status}` |
 | `openrouter.waiting` | Company | `{company_id}` → `{agents: [{agent_id, runs}]}` (active agents waiting on the OpenRouter key and their pending wakeup counts, matching `harness.waiting`) |
 | `openrouter.changed` | Install event | `{status}` (sent to all logged-in connections, relay included, no `company_id`) |
 
@@ -172,7 +172,7 @@ One pure predicate `uses_openrouter(adapter, config)` shared in Rust (`engine::o
   - Short explanation: `"Run Pi and OpenCode agents on models from OpenRouter with one key. zerohead seals the key on this computer, passes it only in each run's environment, and never writes it to your tool folders."`
   - Masked password input + main button **Save and test key** (one press, one call via ref latch). When set: `"Last verified <time>."`, **Test key**, **Replace key**, **Remove key** (outline/plain buttons, Remove behind `ConfirmSheet`).
   - Quiet footnote: `"If you saved an OpenRouter key inside OpenCode itself, OpenCode uses that key first."`
-  - Remote sessions see status and `"Do this on the computer itself. You can see whether a key is set from here, and not change it."`
+  - Remote sessions on older computers see status and `"Do this on the computer itself. You can see whether a key is set from here, and not change it."`
   - When neither Pi nor OpenCode is connected yet, one quiet line links to Settings → Agent tools (`"Connect Pi or OpenCode in Agent tools to run agents on OpenRouter."`).
 - **New agent sheet (`web/src/components/NewAgentDialog.tsx`, `plan/13`):**
   - When `api_level >= 13` and at least one of **Pi** or **OpenCode** is connected, **Runs on** adds an **OpenRouter** chip alongside the connected tools (§9 Q3).
@@ -193,7 +193,7 @@ One pure predicate `uses_openrouter(adapter, config)` shared in Rust (`engine::o
   - Action: **Add key** → `/settings#openrouter`.
   - If no live active agent uses OpenRouter, Home stays completely quiet.
 - **Terminal UI (`crates/tui/`):**
-  - **Settings → OpenRouter** (at `api_level >= 13`): status, last verified, error; local-only `s` Set/Replace key (masked buffer that prints nothing, following `keys.rs` so Enter never jumps to a write button), `t` Test key, `x` Remove key (behind `confirm.rs` starting on Go back).
+  - **Settings → OpenRouter** (at `api_level >= 13`): status, last verified, error; `s` Set/Replace key (masked buffer that prints nothing, following `keys.rs` so Enter never jumps to a write button), `t` Test key, `x` Remove key (behind `confirm.rs` starting on Go back).
   - **Team** (New agent / Edit agent / Agent detail): `Use OpenRouter` toggle and required `Model` field for Pi and OpenCode, `limitNote`, and missing-key hold line.
   - **Home:** same `"OpenRouter key is not set"` waiting item in `agentsState` order.
 - **Site docs (`site/content/docs/2.using-zerohead/`):**
@@ -224,7 +224,7 @@ No test ever calls real OpenRouter (`https://openrouter.ai`) or starts a real ag
 - **Parser & budget tests (`crates/runner`, `crates/engine`):**
   - `pi_stream.rs` and `opencode_stream.rs`: positive decimal cost → exact `cost_e7`; `cost: 0` with non-zero tokens → `cost_e7: None` (never `$0.00`); negative cost → `None`; Pi `message_update` + `message_end` emits one `Usage` event (no double counting); run with no usage report charges `estimated_cost_e7`.
 - **Store, server & engine tests (`crates/store`, `crates/engine`, `crates/server`):**
-  - `openrouter.set_key`, `status`, `test_key`, `remove_key`, `waiting`, `openrouter.changed`; key sealed under `connector.key`, never returned in responses, events, activity logs, or validation errors; remote/Connect relay and `remote_id` proxy sessions refused on write/test methods.
+  - `openrouter.set_key`, `status`, `test_key`, `remove_key`, `waiting`, `openrouter.changed`; key sealed under `connector.key`, never returned in responses, events, activity logs, or validation errors; write and test methods work through Connect from API 80.
   - `zerohead-fake-agent` runs for both `pi` and `opencode` proving: `OPENROUTER_API_KEY` is in the child's environment only, never in `/proc/<pid>/cmdline`, never in `mcp.json` or `opencode.json`, never written to temp `HOME`'s `.pi` / `.config/opencode`; any echo of the key in stdout/stderr/errors is `[redacted]`; per-agent `env.OPENROUTER_API_KEY` overrides the install key; removing the key leaves wakeups pending (no run, no estimate) and refuses `agents.run_now`; re-saving drops wakeups older than 7 days and lets fresh wakeups run; an unreadable key store fails closed.
 - **Web & TUI tests:**
   - `vitest` unit tests for `openrouter.ts`, `limitNote.ts`, `agentsState.ts`, `OpenRouterCard`, `NewAgentDialog`, `AgentForm`, and API level `< 13` hiding.

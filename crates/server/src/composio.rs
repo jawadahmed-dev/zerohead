@@ -37,8 +37,6 @@ const KEY_CONTEXT: [&str; 2] = ["instance", "composio_key"];
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Maximum time zerohead polls Composio for one Connect Link sign-in (`plan/11` §4: 10 minutes).
 const DEFAULT_POLL_MAX: Duration = Duration::from_secs(10 * 60);
-/// Refusal message shown to a remote session trying to change install-level Composio key state.
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
 /// How often background import/expiry sync checks Composio's project connected accounts.
 const SYNC_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -245,31 +243,17 @@ pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     mut raw: Value,
-    remote: bool,
     cancel: &CancellationToken,
 ) -> Outcome<Value> {
     match method {
         "composio.status" => rpc::result(status(state).await?),
         "composio.set_key" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
             let api_key = take_api_key(&mut raw)?
                 .ok_or_else(|| RpcError::invalid("paste your Composio API key"))?;
             rpc::result(set_key(state, api_key, cancel).await?)
         }
-        "composio.remove_key" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
-            rpc::result(remove_key(state).await?)
-        }
-        "composio.test_key" => {
-            if remote {
-                return Err(RpcError::conflict(LOCAL_ONLY).into());
-            }
-            rpc::result(test_key(state, cancel).await?)
-        }
+        "composio.remove_key" => rpc::result(remove_key(state).await?),
+        "composio.test_key" => rpc::result(test_key(state, cancel).await?),
         "composio.toolkits" => {
             let p: ComposioToolkitsParams = rpc::params(raw)?;
             rpc::result(toolkits(state, p, cancel).await?)
@@ -300,17 +284,14 @@ pub(crate) async fn dispatch(
             rpc::result(update_version(state, p, cancel).await?)
         }
         "composio.cli_status" => rpc::result(crate::composio_cli::status(state).await?),
-        "composio.cli_login" => rpc::result(crate::composio_cli::login(state, remote).await?),
-        "composio.cli_logout" => rpc::result(crate::composio_cli::logout(state, remote).await?),
+        "composio.cli_login" => rpc::result(crate::composio_cli::login(state).await?),
+        "composio.cli_logout" => rpc::result(crate::composio_cli::logout(state).await?),
         "composio.cli_install" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
             let p: zerohead_core::ComposioCliInstallParams = rpc::params(raw)?;
-            rpc::result(crate::composio_cli::install(state, &p.confirm, remote).await?)
+            rpc::result(crate::composio_cli::install(state, &p.confirm).await?)
         }
         m if m == "composio.set_triggers" || m.starts_with("triggers.") => {
-            crate::triggers::dispatch(state, method, raw, remote, cancel).await
+            crate::triggers::dispatch(state, method, raw, cancel).await
         }
         _ => Err(RpcError::invalid(format!("unknown method `{method}`")).into()),
     }
@@ -401,7 +382,6 @@ async fn remove_key(state: &AppState) -> Outcome<ComposioStatus> {
             state,
             "composio.set_triggers",
             json!({"on": false}),
-            false,
             &cancel,
         )
         .await;

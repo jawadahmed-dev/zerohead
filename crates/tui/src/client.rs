@@ -122,6 +122,7 @@ pub struct RpcClient {
     /// True when this socket is bound to a remembered Connect computer OR connected to a
     /// non-loopback address.
     is_remote: bool,
+    api_level: u32,
     /// The reader and writer tasks, so `close` can end the socket.
     tasks: Arc<TaskGuard>,
 }
@@ -210,11 +211,12 @@ impl RpcClient {
         });
 
         let bound = remote_id.is_some();
-        let client = Self {
+        let mut client = Self {
             outbound: outbound_tx,
             pending,
             next_id: Arc::new(AtomicU64::new(0)),
             is_remote: bound || !crate::computers::is_loopback_addr(addr),
+            api_level: 0,
             tasks: Arc::new(TaskGuard([read_task.abort_handle(), write_abort])),
         };
 
@@ -242,6 +244,7 @@ impl RpcClient {
             }
         };
 
+        client.api_level = login.server.as_ref().map_or(0, |server| server.api_level);
         Ok((client, login, event_rx, flags))
     }
 
@@ -293,6 +296,10 @@ impl RpcClient {
     /// True when this socket targets a remote Connect computer or a non-loopback server host.
     pub fn is_remote(&self) -> bool {
         self.is_remote
+    }
+
+    pub(crate) fn can_change_settings(&self) -> bool {
+        crate::computers::can_change_settings(self.is_remote, self.api_level)
     }
 
     /// Ends the socket: both of its tasks stop and the connection is dropped. Every clone of

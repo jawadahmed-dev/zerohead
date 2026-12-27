@@ -2,7 +2,7 @@
 import type { AdapterKind } from "./AdapterKind";
 
 /**
- * Params for `fallback.clear_cooldown` (local only).
+ * Params for `fallback.clear_cooldown`.
  */
 export type FallbackClearCooldownParams = { adapter: AdapterKind, 
 /**

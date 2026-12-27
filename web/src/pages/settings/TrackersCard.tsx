@@ -23,7 +23,7 @@ import {
   useUpdateTracker,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasTrackers } from "../../api/serverInfo";
+import { canChangeSettings, hasTrackers } from "../../api/serverInfo";
 import type {
   Agent,
   CompanyId,
@@ -237,7 +237,7 @@ export function TrackersCard() {
 
   if (!hasTrackers(connection.server)) return null;
 
-  const readOnlyLocal = hosted || isRemote;
+  const readOnly = !canChangeSettings({ connection, hosted, isRemote });
   const integrations = trackersQuery.data ?? [];
   const projects = projectsQuery.data ?? [];
   const agents = agentsQuery.data ?? [];
@@ -266,7 +266,7 @@ export function TrackersCard() {
         <h2 className="flex items-center gap-2 font-semibold">
           <Link2 size={17} strokeWidth={1.75} aria-hidden="true" /> Project trackers
         </h2>
-        {activeCompanyId && !readOnlyLocal ? (
+        {activeCompanyId && !readOnly ? (
           <Button
             size="sm"
             variant="secondary"
@@ -283,7 +283,7 @@ export function TrackersCard() {
         trackers. Outbound writes wait in Approvals unless you switch an integration to Auto-sync.
       </p>
 
-      {readOnlyLocal ? (
+      {readOnly ? (
         <p className="tracker-local-notice" data-testid="trackers-remote-notice">
           {REMOTE_NOTICE}
         </p>
@@ -295,7 +295,7 @@ export function TrackersCard() {
         </p>
       ) : (
         <>
-          {adding && !readOnlyLocal ? (
+          {adding && !readOnly ? (
             <ConnectTrackerForm
               companyId={activeCompanyId}
               onCreated={(view) => {
@@ -327,7 +327,7 @@ export function TrackersCard() {
                   projects={projects}
                   agents={agents}
                   teams={teams}
-                  readOnlyLocal={readOnlyLocal}
+                  readOnly={readOnly}
                   expanded={expandedId === view.integration.id}
                   oneTimeWebhookPath={oneTimeWebhookPaths[view.integration.id] ?? null}
                   onToggleExpand={() =>
@@ -569,7 +569,7 @@ function TrackerIntegrationRow({
   projects,
   agents,
   teams,
-  readOnlyLocal,
+  readOnly,
   expanded,
   oneTimeWebhookPath,
   onToggleExpand,
@@ -582,7 +582,7 @@ function TrackerIntegrationRow({
   projects: readonly Project[];
   agents: readonly Agent[];
   teams: readonly Team[] | undefined;
-  readOnlyLocal: boolean;
+  readOnly: boolean;
   expanded: boolean;
   oneTimeWebhookPath: string | null;
   onToggleExpand: () => void;
@@ -615,7 +615,7 @@ function TrackerIntegrationRow({
   const isError = !syncNow.isPending && view.enabled && integration.last_sync_status === "error";
 
   async function handleSyncNow() {
-    if (readOnlyLocal || !view.enabled || syncNow.isPending) return;
+    if (readOnly || !view.enabled || syncNow.isPending) return;
     setSyncError(null);
     setSyncNotice(null);
     try {
@@ -726,9 +726,9 @@ function TrackerIntegrationRow({
           <Button
             size="sm"
             variant="secondary"
-            disabled={readOnlyLocal || !view.enabled || syncNow.isPending}
+            disabled={readOnly || !view.enabled || syncNow.isPending}
             title={
-              readOnlyLocal
+              readOnly
                 ? "Sync trackers on this computer itself."
                 : !view.enabled
                   ? "Enable a sync direction before syncing."
@@ -754,7 +754,7 @@ function TrackerIntegrationRow({
             onClick={onToggleExpand}
           >
             <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
-            {expanded ? "Hide" : readOnlyLocal ? "View mappings" : "Configure"}
+            {expanded ? "Hide" : readOnly ? "View mappings" : "Configure"}
           </Button>
         </div>
       </div>
@@ -820,7 +820,7 @@ function TrackerIntegrationRow({
           projects={projects}
           agents={agents}
           teams={teams}
-          readOnlyLocal={readOnlyLocal}
+          readOnly={readOnly}
           onSaved={onSaved}
           onDeleted={onDeleted}
         />
@@ -835,7 +835,7 @@ function TrackerPolicyEditor({
   projects,
   agents,
   teams,
-  readOnlyLocal,
+  readOnly,
   onSaved,
   onDeleted,
 }: {
@@ -844,7 +844,7 @@ function TrackerPolicyEditor({
   projects: readonly Project[];
   agents: readonly Agent[];
   teams: readonly Team[] | undefined;
-  readOnlyLocal: boolean;
+  readOnly: boolean;
   onSaved: (view: TrackerView) => void;
   onDeleted: () => void;
 }) {
@@ -1093,7 +1093,7 @@ function TrackerPolicyEditor({
   }
 
   async function handleSave() {
-    if (readOnlyLocal) return;
+    if (readOnly) return;
     setError(null);
     setNotice(null);
 
@@ -1145,7 +1145,7 @@ function TrackerPolicyEditor({
   }
 
   async function handleRotateWebhookPath() {
-    if (readOnlyLocal || isDirty || updateTracker.isPending) return;
+    if (readOnly || isDirty || updateTracker.isPending) return;
     setError(null);
     setNotice(null);
     try {
@@ -1163,7 +1163,7 @@ function TrackerPolicyEditor({
   }
 
   async function handleDelete() {
-    if (readOnlyLocal) return;
+    if (readOnly) return;
     setError(null);
     try {
       await deleteTracker.mutateAsync({
@@ -1178,7 +1178,7 @@ function TrackerPolicyEditor({
 
   return (
     <div className="tracker-editor" data-testid={`tracker-editor-${integration.id}`}>
-      {readOnlyLocal ? (
+      {readOnly ? (
         <p className="text-xs text-[var(--text-muted)]">
           Viewing saved configuration. Edit mappings, credentials, or webhooks on this computer
           itself.
@@ -1198,7 +1198,7 @@ function TrackerPolicyEditor({
           </Button>
         </div>
 
-        {!readOnlyLocal ? (
+        {!readOnly ? (
           <Field label="Display name" htmlFor={`tracker-name-${integration.id}`}>
             <Input
               id={`tracker-name-${integration.id}`}
@@ -1208,7 +1208,7 @@ function TrackerPolicyEditor({
           </Field>
         ) : null}
 
-        {!readOnlyLocal && unmappedContainers.length > 0 ? (
+        {!readOnly && unmappedContainers.length > 0 ? (
           <div className="tracker-add-container">
             <Select
               aria-label={`Select ${provider.containerLabel.toLowerCase()} to map`}
@@ -1255,7 +1255,7 @@ function TrackerPolicyEditor({
                       {mapping.external_container_name}
                     </span>
                     <span className="tracker-kind-tag">{mapping.external_container_kind}</span>
-                    {!readOnlyLocal ? (
+                    {!readOnly ? (
                       <button
                         type="button"
                         className="btn btn-plain ml-auto"
@@ -1271,7 +1271,7 @@ function TrackerPolicyEditor({
                       <span>Project</span>
                       <Select
                         aria-label={`Project for ${mapping.external_container_name}`}
-                        disabled={readOnlyLocal}
+                        disabled={readOnly}
                         value={mapping.project_id ?? ""}
                         onChange={(e) =>
                           updateMapping(idx, { project_id: e.target.value || undefined })
@@ -1290,7 +1290,7 @@ function TrackerPolicyEditor({
                       <span>Assignee</span>
                       <Select
                         aria-label={`Assignee for ${mapping.external_container_name}`}
-                        disabled={readOnlyLocal}
+                        disabled={readOnly}
                         value={mappingAssigneeValue(mapping)}
                         onChange={(e) => {
                           const fields = assigneeFields(e.target.value, teams !== undefined);
@@ -1309,7 +1309,7 @@ function TrackerPolicyEditor({
                       <span>Default priority</span>
                       <Select
                         aria-label={`Default priority for ${mapping.external_container_name}`}
-                        disabled={readOnlyLocal}
+                        disabled={readOnly}
                         value={mapping.default_priority ?? "medium"}
                         onChange={(e) =>
                           updateMapping(idx, {
@@ -1326,7 +1326,7 @@ function TrackerPolicyEditor({
                     </label>
                   </div>
 
-                  {overrideCount > 0 || (!readOnlyLocal && overrideOptions.length > 0) ? (
+                  {overrideCount > 0 || (!readOnly && overrideOptions.length > 0) ? (
                     <details className="tracker-override-details">
                       <summary className="tracker-override-summary">
                         Status overrides{" "}
@@ -1345,7 +1345,7 @@ function TrackerPolicyEditor({
                                 <span className="tracker-status-local">
                                   {TASK_STATUS_LABELS[taskStatus]}
                                 </span>
-                                {overrideOptions.length > 0 && !readOnlyLocal ? (
+                                {overrideOptions.length > 0 && !readOnly ? (
                                   <Select
                                     aria-label={`${mapping.external_container_name} ${TASK_STATUS_LABELS[taskStatus]} override`}
                                     value={current?.external_state_id ?? ""}
@@ -1376,7 +1376,7 @@ function TrackerPolicyEditor({
                             );
                           })}
                         </div>
-                        {!readOnlyLocal && overrideCount > 0 ? (
+                        {!readOnly && overrideCount > 0 ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1410,7 +1410,7 @@ function TrackerPolicyEditor({
             return (
               <label key={taskStatus} className="tracker-status-row">
                 <span className="tracker-status-local">{TASK_STATUS_LABELS[taskStatus]}</span>
-                {integrationStateOptions.length > 0 && !readOnlyLocal ? (
+                {integrationStateOptions.length > 0 && !readOnly ? (
                   <Select
                     aria-label={`${TASK_STATUS_LABELS[taskStatus]} external state`}
                     value={current?.external_state_id ?? ""}
@@ -1444,7 +1444,7 @@ function TrackerPolicyEditor({
                 name={`tracker-sync-mode-${integration.id}`}
                 value={option.value}
                 checked={syncMode === option.value}
-                disabled={readOnlyLocal}
+                disabled={readOnly}
                 onChange={() => setSyncMode(option.value)}
               />
               <span>
@@ -1463,7 +1463,7 @@ function TrackerPolicyEditor({
             <input
               type="checkbox"
               checked={pullEnabled}
-              disabled={readOnlyLocal}
+              disabled={readOnly}
               onChange={(e) => {
                 const next = e.target.checked;
                 setPullEnabled(next);
@@ -1476,7 +1476,7 @@ function TrackerPolicyEditor({
             <input
               type="checkbox"
               checked={pushStatusEnabled}
-              disabled={readOnlyLocal}
+              disabled={readOnly}
               onChange={(e) => setPushStatusEnabled(e.target.checked)}
             />
             <span>Push status transitions</span>
@@ -1485,7 +1485,7 @@ function TrackerPolicyEditor({
             <input
               type="checkbox"
               checked={pushCommentsEnabled}
-              disabled={readOnlyLocal}
+              disabled={readOnly}
               onChange={(e) => setPushCommentsEnabled(e.target.checked)}
             />
             <span>Push task comments (all non-system comments from you and agents)</span>
@@ -1503,7 +1503,7 @@ function TrackerPolicyEditor({
             label="Polling interval"
             htmlFor={`tracker-poll-${integration.id}`}
             hint={
-              readOnlyLocal
+              readOnly
                 ? formatPollInterval(integration.poll_interval_s)
                 : "Between 30 seconds and 60 minutes (default 2 minutes)."
             }
@@ -1514,13 +1514,13 @@ function TrackerPolicyEditor({
                 type="number"
                 min={pollUnit === "minutes" ? 1 : 30}
                 max={pollUnit === "minutes" ? 60 : 3600}
-                disabled={readOnlyLocal}
+                disabled={readOnly}
                 value={pollValue}
                 onChange={(e) => setPollValue(e.target.value)}
               />
               <Select
                 aria-label="Polling interval unit"
-                disabled={readOnlyLocal}
+                disabled={readOnly}
                 value={pollUnit}
                 onChange={(e) => setPollUnit(e.target.value as "seconds" | "minutes")}
               >
@@ -1536,14 +1536,14 @@ function TrackerPolicyEditor({
         <h3 className="tracker-editor-heading">Optional signed webhooks</h3>
         <p className="text-xs text-[var(--text-secondary)]">
           Polling works behind NAT with no public port. Turn on webhooks only if you forward signed{" "}
-          <code>{provider.webhookHeader}</code> deliveries to this computer.
+          <code>{provider.webhookHeader}</code> deliveries to the computer.
         </p>
 
         <label className="tracker-checkbox-row">
           <input
             type="checkbox"
             checked={webhookEnabled}
-            disabled={readOnlyLocal || !pullEnabled}
+            disabled={readOnly || !pullEnabled}
             onChange={(e) => setWebhookEnabled(e.target.checked)}
           />
           <span>Accept signed webhook hints to trigger an immediate pull</span>
@@ -1556,7 +1556,7 @@ function TrackerPolicyEditor({
           </p>
         ) : null}
 
-        {!readOnlyLocal ? (
+        {!readOnly ? (
         <>
           <div className="tracker-webhook-controls">
             <Field
@@ -1604,7 +1604,7 @@ function TrackerPolicyEditor({
         ) : null}
       </div>
 
-      {!readOnlyLocal ? (
+      {!readOnly ? (
         <div className="tracker-editor-section">
           <h3 className="tracker-editor-heading">Rotate credential (optional)</h3>
           <div className="tracker-connect-grid">
@@ -1636,7 +1636,7 @@ function TrackerPolicyEditor({
         </div>
       ) : null}
 
-      {!readOnlyLocal && willRevokePending ? (
+      {!readOnly && willRevokePending ? (
         <p className="tracker-revoke-warning" data-testid="tracker-revoke-warning" role="status">
           <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
           <span>
@@ -1655,7 +1655,7 @@ function TrackerPolicyEditor({
         </p>
       ) : null}
 
-      {!readOnlyLocal ? (
+      {!readOnly ? (
         <div className="tracker-editor-footer">
           <Button
             size="sm"

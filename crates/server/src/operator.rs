@@ -105,7 +105,6 @@ impl Drawer {
         device: DeviceId,
         method: &str,
         raw: Value,
-        remote: bool,
     ) -> Outcome<Value> {
         if !state.store.device_exists(&device)? {
             return Err(RpcError::unauthenticated("Device revoked.").into());
@@ -122,11 +121,6 @@ impl Drawer {
         match method {
             "operator.config_get" => view(),
             "operator.config_set" => {
-                if remote {
-                    return Err(
-                        RpcError::conflict("Configure the operator on this computer.").into(),
-                    );
-                }
                 if !raw["enabled"].is_boolean() {
                     return Err(RpcError::invalid("Specify enabled.").into());
                 }
@@ -165,7 +159,7 @@ impl Drawer {
                     .flat_map(|s| &mut s.plans)
                     .find(|x| x.block.id == p.plan_id)
                     .ok_or_else(unavailable)?;
-                rpc::result(plan.apply(state, p, remote)?)
+                rpc::result(plan.apply(state, p)?)
             }
             "operator.promote" => {
                 let p: OperatorPromoteParams = params(raw)?;
@@ -607,12 +601,12 @@ mod tests {
                 force_on_drift: None,
             };
             let drift = draft
-                .apply(&server.state, params.clone(), false)
+                .apply(&server.state, params.clone())
                 .map_err(|e| e.0)
                 .unwrap();
             assert!(drift.drift.unwrap().entries[0].missing);
             params.force_on_drift = Some(true);
-            let error = draft.apply(&server.state, params, false).unwrap_err();
+            let error = draft.apply(&server.state, params).unwrap_err();
             assert_eq!(error.0.message, "Referenced entity no longer exists.");
             assert_ne!(db.get_task(id).unwrap().status, TaskStatus::Done);
         }

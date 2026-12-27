@@ -1,0 +1,29 @@
+package app.zerohead.mobile.screens
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+class UiBlocksTest {
+    private val decision = """{"id":"block-1","company_id":"c1","task_id":"t2","inbox_item_id":"i2","kind":"decision_card","status":"active","payload":{"kind":"decision_card","title":"Choose a finish","fields":[{"input":"single_choice","key":"finish","label":"Finish","options":[{"value":" matte ","label":"Matte"}],"required":true},{"input":"toggle","key":"proof","label":"Send a proof","default_value":true}],"submit_label":"Use this"}}"""
+    private val answers = ANSWERS + mapOf(
+        "ui_blocks.list" to "[$decision]",
+        "ui_blocks.resolve" to """{"block":${decision.replace("\"status\":\"active\"", "\"status\":\"resolved\"")}}""",
+    )
+
+    @Test
+    fun aDecisionCardUsesItsOwnMethodAndKeepsTheExactOptionValue() = openApp(answers) {
+        press("Inbox, 2 unread")
+        scrollTo("Choose a finish")
+        assertFalse(has("Your answer"))
+        scrollTo("Matte")
+        press("Matte")
+        picture("inbox-ui-block")
+        press("Use this")
+        val result = sent("ui_blocks.resolve")
+        assertEquals("block-1", result.word("block_id"))
+        assertEquals("submit", result.word("action"))
+        assertEquals("""{"finish":" matte ","proof":true}""", result["answers"].toString())
+        assertFalse(computer.params("inbox.answer").isNotEmpty())
+    }
+}

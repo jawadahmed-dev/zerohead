@@ -159,12 +159,7 @@ pub(crate) fn dispatch(
         "projects.list" => call(raw, |p| projects_list(state, p)),
         "projects.create" => call(raw, |p| projects_create(state, p)),
         "projects.update" => call(raw, |p| projects_update(state, p)),
-        "projects.inspect_git" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, projects_inspect_git)
-        }
+        "projects.inspect_git" => call(raw, projects_inspect_git),
         "agents.list" => call(raw, |p| agents_list(state, p)),
         "agents.get" => call(raw, |p| agents_get(state, p)),
         "agents.create" => call(raw, |p| agents_create(state, p)),
@@ -179,7 +174,7 @@ pub(crate) fn dispatch(
         "lenses.delete" => call(raw, |p| crate::lenses::delete(state, p)),
         "lenses.evaluate" => call(raw, |p| crate::lenses::evaluate(state, p)),
         "ui_blocks.list" => call(raw, |p| crate::ui_blocks::list(state, p)),
-        "ui_blocks.resolve" => call(raw, |p| crate::ui_blocks::resolve(state, p, remote)),
+        "ui_blocks.resolve" => call(raw, |p| crate::ui_blocks::resolve(state, p)),
         "ui_blocks.toggle_check" => call(raw, |p| crate::ui_blocks::toggle(state, p)),
         "tasks.list" => call(raw, |p| tasks_list(state, p)),
         "tasks.get" => call(raw, |p| tasks_get(state, p)),
@@ -188,9 +183,9 @@ pub(crate) fn dispatch(
         {
             Err(RpcError::invalid("Team routing and routine IDs are managed by the server.").into())
         }
-        "tasks.create" => call(raw, |p| tasks_create(state, p, remote, None)),
+        "tasks.create" => call(raw, |p| tasks_create(state, p, None)),
         "tasks.update" => call(raw, |p| tasks_update(state, p, false, None)),
-        "tasks.comment" => call(raw, |p| tasks_comment(state, p, remote)),
+        "tasks.comment" => call(raw, |p| tasks_comment(state, p)),
         "tasks.comments" => call(raw, |p| tasks_comments(state, p)),
         "runs.list" => call(raw, |p| runs_list(state, p)),
         "runs.get" => call(raw, |p| runs_get(state, p)),
@@ -269,9 +264,9 @@ pub(crate) fn dispatch(
         "connect.refuse" => call(raw, |p| crate::connect::refuse(state, p)),
         "connect.allow" => call(raw, |p| crate::connect::allow(state, p)),
         "slash.catalog" => call(raw, |p| crate::slash::catalog(state, p)),
-        "slash.execute" => call(raw, |p| crate::slash::execute_sync(state, p, remote)),
+        "slash.execute" => call(raw, |p| crate::slash::execute_sync(state, p)),
         "harness.commands" => call(raw, |p| {
-            Ok(state.harnesses.commands(p, remote, &state.install_events)?)
+            Ok(state.harnesses.commands(p, &state.install_events)?)
         }),
         "harness.list" => call(raw, |_: Empty| harnesses_list(state)),
         "harness.disconnect" => call(raw, |p| harness_disconnect(state, p)),
@@ -293,19 +288,12 @@ pub(crate) fn dispatch(
         "inbox.mark_all_read" => call(raw, |p| inbox_mark_all_read(state, p)),
         "inbox.answer" => call(raw, |p| inbox_answer(state, p)),
         "assistants.list_threads" => call(raw, |p| assistants_list_threads(state, p)),
-        "assistants.create_thread" => call(raw, |p| assistants_create_thread(state, p, remote)),
-        "assistants.send_message" => call(raw, |p| assistants_send_message(state, p, remote)),
+        "assistants.create_thread" => call(raw, |p| assistants_create_thread(state, p)),
+        "assistants.send_message" => call(raw, |p| assistants_send_message(state, p)),
         "assistants.update_thread" => call(raw, |p| assistants_update_thread(state, p)),
         "assistants.promote_to_task" => call(raw, |p| assistants_promote_to_task(state, p)),
         "fallback.cooldowns" => call(raw, |_: Empty| fallback_cooldowns(state)),
-        "fallback.clear_cooldown" => {
-            if remote {
-                return Err(
-                    RpcError::conflict("this can only be done on the computer itself").into(),
-                );
-            }
-            call(raw, |p| fallback_clear_cooldown(state, p))
-        }
+        "fallback.clear_cooldown" => call(raw, |p| fallback_clear_cooldown(state, p)),
         name if name.starts_with("personal_skills.") => {
             crate::personal_skills::dispatch(state, &name["personal_skills.".len()..], raw, remote)
         }
@@ -356,37 +344,16 @@ pub(crate) fn dispatch(
         "bot_files.get" => call(raw, |p| crate::bot_files::get(state, p)),
         "bot_files.resolve" => call(raw, |p| crate::bot_files::resolve(state, p)),
         "bot_files.set_access" => call(raw, |p| crate::bot_files::set_access(state, p)),
-        "skills.scan" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::skills::skills_scan(state, p))
-        }
-        "skills.import" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::skills::skills_import(state, p))
-        }
-        "skills.sources.list" => call(raw, |p| crate::skills::skills_sources_list(state, p)),
-        "skills.sources.add" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::skills::skills_sources_add(state, p))
-        }
-        "skills.sources.remove" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::skills::skills_sources_remove(state, p))
-        }
-        "skills.sources.sync" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::skills::skills_sources_sync(state, p))
-        }
+        "skills.scan" => call(raw, |p| crate::skills::skills_scan(state, p)),
+        "skills.import" => call(raw, |p| crate::skills::skills_import(state, p)),
+        "skills.sources.list" => call(raw, |p| {
+            crate::skills::skills_sources_list(state, p, remote)
+        }),
+        "skills.sources.add" => call(raw, |p| crate::skills::skills_sources_add(state, p)),
+        "skills.sources.remove" => call(raw, |p| crate::skills::skills_sources_remove(state, p)),
+        "skills.sources.sync" => call(raw, |p| {
+            crate::skills::skills_sources_sync(state, p, remote)
+        }),
         "templates.list" => call(raw, |_: Empty| crate::templates::templates_list()),
         "companies.export" => call(raw, |p| {
             crate::templates::companies_export(state, p, remote)
@@ -399,42 +366,12 @@ pub(crate) fn dispatch(
         }),
         "tasks.worktree_diff" => call(raw, |p| tasks_worktree_diff(state, p)),
         "tasks.worktree_file_diff" => call(raw, |p| tasks_worktree_file_diff(state, p)),
-        "tasks.worktree_merge" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| tasks_worktree_merge(state, p))
-        }
-        "tasks.worktree_open_pr" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| tasks_worktree_open_pr(state, p))
-        }
-        "tasks.worktree_discard" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| tasks_worktree_discard(state, p))
-        }
-        "environments.check" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, environments_check)
-        }
-        "fs.list_dirs" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::fs::list_dirs(p).map_err(Into::into))
-        }
-        "fs.create_dir" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
-            call(raw, |p| crate::fs::create_dir(p).map_err(Into::into))
-        }
+        "tasks.worktree_merge" => call(raw, |p| tasks_worktree_merge(state, p)),
+        "tasks.worktree_open_pr" => call(raw, |p| tasks_worktree_open_pr(state, p)),
+        "tasks.worktree_discard" => call(raw, |p| tasks_worktree_discard(state, p)),
+        "environments.check" => call(raw, |p| environments_check(p, remote)),
+        "fs.list_dirs" => call(raw, |p| crate::fs::list_dirs(p).map_err(Into::into)),
+        "fs.create_dir" => call(raw, |p| crate::fs::create_dir(p).map_err(Into::into)),
         "instance.settings" => call(raw, |_: Empty| {
             Ok(zerohead_core::InstanceSettingsResult {
                 settings: state.instance_settings.current(&state.engine),
@@ -446,9 +383,6 @@ pub(crate) fn dispatch(
             })
         }),
         "instance.update_settings" => {
-            if remote {
-                return Err(RpcError::conflict("Do this on the computer itself.").into());
-            }
             call(raw, |p: zerohead_core::InstanceSettingsUpdateParams| {
                 let settings = state
                     .instance_settings
@@ -1327,7 +1261,6 @@ pub(crate) fn resolve_comment_slash(
     task_id: Option<&TaskId>,
     agent_id: Option<&AgentId>,
     text: &str,
-    remote: bool,
 ) -> Outcome<CommentSlash> {
     if !text.starts_with('/') {
         return Ok(CommentSlash::Send(None));
@@ -1343,7 +1276,6 @@ pub(crate) fn resolve_comment_slash(
             chat_id: None,
             confirm_agent_update: None,
         },
-        remote,
     )?;
     match res.outcome {
         SlashOutcome::DispatchReady { invocation, .. } => {
@@ -1357,7 +1289,6 @@ pub(crate) fn resolve_comment_slash(
 fn assistants_create_thread(
     state: &AppState,
     p: AssistantsCreateThreadParams,
-    remote: bool,
 ) -> Outcome<AssistantsCreateThreadResult> {
     if p.message.trim().is_empty() {
         return Err(RpcError::invalid("message cannot be empty").into());
@@ -1374,7 +1305,6 @@ fn assistants_create_thread(
                 chat_id: None,
                 confirm_agent_update: None,
             },
-            remote,
         )?;
         match res.outcome {
             SlashOutcome::DispatchReady { invocation, .. } => {
@@ -1412,20 +1342,12 @@ fn assistants_create_thread(
 fn assistants_send_message(
     state: &AppState,
     p: AssistantsSendMessageParams,
-    remote: bool,
 ) -> Outcome<AssistantsSendMessageResult> {
     if p.body.trim().is_empty() {
         return Err(RpcError::invalid("body cannot be empty").into());
     }
     if state.store.company(&p.company_id)?.bot_chats_on()? {
-        let comment = say_in_chat(
-            state,
-            &p.company_id,
-            &p.thread_id,
-            &p.body,
-            Vec::new(),
-            remote,
-        )?;
+        let comment = say_in_chat(state, &p.company_id, &p.thread_id, &p.body, Vec::new())?;
         return Ok(AssistantsSendMessageResult { comment });
     }
     let invocation = match resolve_comment_slash(
@@ -1435,7 +1357,6 @@ fn assistants_send_message(
         Some(&p.thread_id),
         None,
         &p.body,
-        remote,
     )? {
         CommentSlash::Send(inv) => inv,
         CommentSlash::ControlNotice { notice } => {
@@ -1469,7 +1390,6 @@ fn say_in_chat(
     chat: &TaskId,
     body: &str,
     uploads: Vec<String>,
-    remote: bool,
 ) -> Outcome<zerohead_core::TaskComment> {
     let sent = crate::bot_chats::say(
         state,
@@ -1481,7 +1401,6 @@ fn say_in_chat(
             body,
             reply_to_seq: None,
             uploads,
-            remote,
         },
     )?;
     Ok(crate::bot_chats::comment_of(sent, chat))
@@ -1564,7 +1483,6 @@ fn tasks_get(state: &AppState, p: TasksGetParams) -> Outcome<TaskResult> {
 pub(crate) fn tasks_create(
     state: &AppState,
     p: TasksCreateParams,
-    remote: bool,
     proposal: Option<&zerohead_core::RunId>,
 ) -> Outcome<TaskResult> {
     if p.kind == Some(TaskKind::Chat) {
@@ -1586,7 +1504,6 @@ pub(crate) fn tasks_create(
                     chat_id: None,
                     confirm_agent_update: None,
                 },
-                remote,
             )?;
             match res.outcome {
                 SlashOutcome::DispatchReady { invocation, .. } => {
@@ -1677,12 +1594,12 @@ pub(crate) fn tasks_update(
     Ok(TaskResult { task })
 }
 
-fn tasks_comment(state: &AppState, p: TasksCommentParams, remote: bool) -> Outcome<CommentResult> {
+fn tasks_comment(state: &AppState, p: TasksCommentParams) -> Outcome<CommentResult> {
     let db = state.store.company(&p.company_id)?;
     if db.bot_chats_on()? && db.get_task(&p.task_id)?.kind == TaskKind::Chat {
         let uploads = p.staged_upload_ids.unwrap_or_default();
         return Ok(CommentResult {
-            comment: say_in_chat(state, &p.company_id, &p.task_id, &p.body, uploads, remote)?,
+            comment: say_in_chat(state, &p.company_id, &p.task_id, &p.body, uploads)?,
         });
     }
     let invocation = if p.body.starts_with('/')
@@ -1701,7 +1618,6 @@ fn tasks_comment(state: &AppState, p: TasksCommentParams, remote: bool) -> Outco
             Some(&p.task_id),
             None,
             &p.body,
-            remote,
         )? {
             CommentSlash::Send(inv) => inv,
             CommentSlash::ControlNotice { notice } => {
@@ -2414,17 +2330,37 @@ fn tasks_worktree_discard(
 
 fn environments_check(
     p: zerohead_core::EnvironmentsCheckParams,
+    remote: bool,
 ) -> Outcome<zerohead_core::EnvironmentsCheckResult> {
     let driver = match zerohead_runner::env::driver_for(p.kind, p.config.as_ref()) {
         Ok(driver) => driver,
         Err(err) => {
             return Ok(zerohead_core::EnvironmentsCheckResult {
                 ok: false,
-                detail: err.to_string(),
+                detail: if remote {
+                    "Check the sandbox settings and try again.".into()
+                } else {
+                    err.to_string()
+                },
             });
         }
     };
     let res = tokio::runtime::Handle::current().block_on(driver.check());
+    if remote && p.kind != zerohead_core::SandboxMode::Local {
+        // Docker and SSH can print host paths and other private CLI configuration.
+        let (ok, detail) = if res.is_ok() {
+            (true, "The sandbox is reachable.")
+        } else {
+            (
+                false,
+                "Could not reach the sandbox. Check its settings and try again.",
+            )
+        };
+        return Ok(zerohead_core::EnvironmentsCheckResult {
+            ok,
+            detail: detail.into(),
+        });
+    }
     match res {
         Ok(detail) => Ok(zerohead_core::EnvironmentsCheckResult { ok: true, detail }),
         Err(err) => Ok(zerohead_core::EnvironmentsCheckResult {
@@ -2547,41 +2483,46 @@ mod tests {
         assert!(logged.unwrap().contains("memory root is a symlink"));
     }
 
+    /// A request of a paired device that came through the relay.
+    fn relayed(server: &crate::Server, method: &str, params: Value) -> Outcome<Value> {
+        let device = DeviceId::from("remote-device");
+        dispatch(&server.state, &device, method, params, true)
+    }
+
+    fn relayed_ok(server: &crate::Server, method: &str, params: Value) -> Value {
+        relayed(server, method, params).unwrap_or_else(|error| panic!("{method}: {}", error.0))
+    }
+
     #[tokio::test]
-    async fn fallback_clear_cooldown_is_refused_for_remote_sessions() {
+    async fn a_relayed_session_clears_a_cooldown() {
         let dir = tempfile::tempdir().unwrap();
-        let server = crate::Server::start(crate::Config {
-            home: dir.path().to_path_buf(),
-            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port: 0,
-            web_dir: None,
-            allowed_hosts: Vec::new(),
-            engine: zerohead_engine::EngineConfig::default(),
-            max_runs_override: None,
-            runs_per_hour_override: None,
-            push: None,
-            connect_url: None,
-            harness: crate::harness::HarnessOptions::default(),
-            update: crate::update::UpdateOptions::default(),
-            composio_cli: crate::ComposioCliOptions::default(),
-        })
-        .await
-        .unwrap();
-        let err = dispatch(
-            &server.state,
-            &DeviceId::from("remote-device"),
+        let server = skill_test_server(dir.path()).await;
+        let now = zerohead_core::now_ms();
+        server
+            .state
+            .store
+            .upsert_adapter_cooldown(
+                zerohead_core::AdapterKind::ClaudeCode,
+                "",
+                zerohead_core::FallbackReason::AuthExpired,
+                "not logged in",
+                now + 3_600_000,
+                now,
+            )
+            .unwrap();
+        let count = |answer: Value| answer["cooldowns"].as_array().unwrap().len();
+        assert_eq!(
+            count(relayed_ok(&server, "fallback.cooldowns", json!({}))),
+            1
+        );
+        relayed_ok(
+            &server,
             "fallback.clear_cooldown",
             json!({"adapter": "claude_code"}),
-            true,
-        )
-        .unwrap_err();
-        assert_eq!(err.0.code, zerohead_core::ErrorCode::Conflict);
-        assert!(
-            err.0
-                .message
-                .contains("only be done on the computer itself"),
-            "unexpected error: {}",
-            err.0.message
+        );
+        assert_eq!(
+            count(relayed_ok(&server, "fallback.cooldowns", json!({}))),
+            0
         );
         server.shutdown().await;
     }
@@ -2610,15 +2551,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn remote_commands_use_only_cached_names_and_hide_read_errors() {
+    async fn a_relayed_session_refreshes_commands_sets_the_mode_and_sees_no_paths() {
         let dir = tempfile::tempdir().unwrap();
         let server = skill_test_server(dir.path()).await;
         let state = &server.state;
         let device = DeviceId::from("test-device");
         let remote = |method, params| dispatch(state, &device, method, params, true);
-        let err = remote("harness.commands", json!({"refresh":true})).unwrap_err();
-        assert_eq!(err.0.code, zerohead_core::ErrorCode::Conflict);
-        assert!(!err.0.message.contains(dir.path().to_str().unwrap()));
         let harness = zerohead_core::AdapterKind::ClaudeCode;
         let mut events = state.install_events.subscribe();
         for _ in 0..2 {
@@ -2643,16 +2581,15 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("private-file.md");
         std::fs::write(&file, "command body").unwrap();
-        assert!(
-            dispatch(
-                state,
-                &device,
-                "harness.commands",
-                json!({"harness":"claude_code","refresh":true}),
-                false
-            )
-            .is_ok()
-        );
+        let refreshed = remote(
+            "harness.commands",
+            json!({"harness":"claude_code","refresh":true}),
+        )
+        .ok()
+        .unwrap()
+        .to_string();
+        assert!(refreshed.contains("private-file"));
+        assert!(!refreshed.contains(dir.path().to_str().unwrap()));
         std::fs::remove_file(file).unwrap();
         let chat = dispatch(
             state,
@@ -2669,15 +2606,31 @@ mod tests {
         assert_eq!(err.0.code, zerohead_core::ErrorCode::Conflict);
         assert!(!err.0.message.contains(dir.path().to_str().unwrap()));
         assert!(!err.0.message.contains("private-file"));
-        let mode_err = remote(
-            "slash.execute",
-            json!({
-                "surface":"tasks","company_id":company,"agent_id":agent["agent"]["id"],
-                "input":"/mode plan","confirm_agent_update":true
-            }),
-        )
-        .unwrap_err();
-        assert_eq!(mode_err.0.code, zerohead_core::ErrorCode::Conflict);
+        let mode = |confirm: bool| {
+            remote(
+                "slash.execute",
+                json!({
+                    "surface":"tasks","company_id":company,"agent_id":agent["agent"]["id"],
+                    "input":"/mode plan","confirm_agent_update":confirm
+                }),
+            )
+            .ok()
+            .unwrap()
+        };
+        let saved = || {
+            remote(
+                "agents.get",
+                json!({"company_id":company,"agent_id":agent["agent"]["id"]}),
+            )
+            .ok()
+            .unwrap()["agent"]["adapter_config"]["permission_mode"]
+                .clone()
+        };
+        // It asks first, here as on the computer.
+        mode(false);
+        assert_ne!(saved(), "plan");
+        mode(true);
+        assert_eq!(saved(), "plan");
         server.shutdown().await;
     }
 
@@ -2763,140 +2716,126 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn host_filesystem_skill_rpcs_are_refused_for_remote_sessions() {
+    async fn a_relayed_session_scans_imports_and_links_skill_folders() {
         let dir = tempfile::tempdir().unwrap();
         let server = skill_test_server(dir.path()).await;
         let company = server.state.store.create_company("Acme").unwrap();
-        let device = DeviceId::from("remote-device");
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("check.md"), "Check").unwrap();
 
-        for (method, params) in [
-            ("personal_skills.scan", json!({})),
-            ("personal_skills.import", json!({})),
-            ("personal_skills.sources.add", json!({})),
-            ("personal_skills.sources.remove", json!({})),
-            ("personal_skills.sources.sync", json!({})),
-            ("skills.scan", json!({"path": "/tmp"})),
-            (
-                "skills.import",
-                json!({"company_id": company.id, "source_path": "/tmp"}),
-            ),
-            (
-                "skills.sources.add",
-                json!({"company_id": company.id, "name": "Ext", "path": "/tmp"}),
-            ),
-            (
-                "skills.sources.remove",
-                json!({"company_id": company.id, "source_id": "src_1"}),
-            ),
-            ("skills.sources.sync", json!({"company_id": company.id})),
+        for (prefix, id_field, base) in [
+            ("personal_skills", "id", json!({})),
+            ("skills", "source_id", json!({"company_id": company.id})),
         ] {
-            let err = dispatch(&server.state, &device, method, params, true).unwrap_err();
-            assert_eq!(
-                err.0.code,
-                zerohead_core::ErrorCode::Conflict,
-                "{method} should fail with Conflict"
+            let call = |method: &str, more: Value| {
+                let mut params = base.clone();
+                for (key, value) in more.as_object().unwrap() {
+                    params[key] = value.clone();
+                }
+                relayed_ok(&server, &format!("{prefix}.{method}"), params)
+            };
+            let found = call("scan", json!({"source_path": source.path()}));
+            assert_eq!(found["entries"][0]["slug"], "check", "{prefix}");
+            let imported = call(
+                "import",
+                json!({"source_path": source.path(), "slugs": ["check"], "overwrite": false}),
             );
-            assert_eq!(
-                err.0.message, "Do this on the computer itself.",
-                "{method} message mismatch"
+            assert_eq!(imported["imported"].as_array().unwrap().len(), 1);
+            let added = call(
+                "sources.add",
+                json!({"name": "Linked", "path": source.path()}),
             );
+            let id = added["source"]["id"].clone();
+            let source_id = serde_json::from_value(id.clone()).unwrap();
+            let legacy_error = format!("could not open folder `{}`", source.path().display());
+            if prefix == "personal_skills" {
+                server
+                    .state
+                    .store
+                    .mark_personal_skill_source_synced(&source_id, Some(&legacy_error))
+                    .unwrap();
+            } else {
+                let db = server.state.store.company(&company.id).unwrap();
+                db.mark_skill_source_synced(&source_id, Some(&legacy_error))
+                    .unwrap();
+            }
+            let listed = call("sources.list", json!({}));
+            assert_eq!(listed["sources"][0]["id"], id);
+            assert_eq!(
+                listed["sources"][0]["last_error"],
+                "Could not read the linked skill folder."
+            );
+            let synced = call("sources.sync", json!({ id_field: id }));
+            assert_eq!(synced["sources"][0]["skill_count"], 1);
+            call("sources.remove", json!({ id_field: id }));
+            assert_eq!(call("sources.list", json!({}))["sources"], json!([]));
         }
+        server.shutdown().await;
+    }
 
-        // `skills.sources.list` stays read-only and allowed in remote sessions.
-        let list_res = dispatch(
-            &server.state,
-            &device,
-            "skills.sources.list",
-            json!({"company_id": company.id}),
-            true,
+    #[tokio::test]
+    async fn a_relayed_session_picks_and_makes_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = skill_test_server(dir.path()).await;
+        let root = tempfile::tempdir().unwrap();
+        relayed_ok(
+            &server,
+            "fs.create_dir",
+            json!({"parent": root.path(), "name": "project"}),
         );
-        assert!(list_res.is_ok(), "skills.sources.list should work remotely");
-
+        assert!(root.path().join("project").is_dir());
+        let listed = relayed_ok(&server, "fs.list_dirs", json!({"path": root.path()}));
+        assert_eq!(listed["entries"][0]["name"], "project");
         server.shutdown().await;
     }
 
     #[tokio::test]
-    async fn host_filesystem_picker_rpcs_are_refused_for_remote_sessions() {
+    async fn a_relayed_session_changes_the_run_limits() {
         let dir = tempfile::tempdir().unwrap();
-        let server = crate::Server::start(crate::Config {
-            home: dir.path().to_path_buf(),
-            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port: 0,
-            web_dir: None,
-            allowed_hosts: Vec::new(),
-            engine: zerohead_engine::EngineConfig::default(),
-            max_runs_override: None,
-            runs_per_hour_override: None,
-            push: None,
-            connect_url: None,
-            harness: crate::harness::HarnessOptions::default(),
-            update: crate::update::UpdateOptions::default(),
-            composio_cli: crate::ComposioCliOptions::default(),
-        })
-        .await
-        .unwrap();
-        let device = DeviceId::from("remote-device");
-
-        for (method, params) in [
-            ("fs.list_dirs", json!({})),
-            ("fs.create_dir", json!({"parent": "/tmp", "name": "nope"})),
-        ] {
-            let err = dispatch(&server.state, &device, method, params, true).unwrap_err();
-            assert_eq!(
-                err.0.code,
-                zerohead_core::ErrorCode::Conflict,
-                "{method} should fail with Conflict"
-            );
-            assert_eq!(
-                err.0.message, "Do this on the computer itself.",
-                "{method} message mismatch"
-            );
-        }
-
-        server.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn instance_update_settings_is_refused_for_remote_sessions_while_read_is_allowed() {
-        let dir = tempfile::tempdir().unwrap();
-        let server = crate::Server::start(crate::Config {
-            home: dir.path().to_path_buf(),
-            bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-            port: 0,
-            web_dir: None,
-            allowed_hosts: Vec::new(),
-            engine: zerohead_engine::EngineConfig::default(),
-            max_runs_override: None,
-            runs_per_hour_override: None,
-            push: None,
-            connect_url: None,
-            harness: crate::harness::HarnessOptions::default(),
-            update: crate::update::UpdateOptions::default(),
-            composio_cli: crate::ComposioCliOptions::default(),
-        })
-        .await
-        .unwrap();
-        let device = DeviceId::from("remote-device");
-
-        let read = dispatch(&server.state, &device, "instance.settings", json!({}), true)
-            .map_err(|e| e.0)
-            .unwrap();
+        let server = skill_test_server(dir.path()).await;
         assert_eq!(
-            read["settings"]["max_runs"],
+            relayed_ok(&server, "instance.settings", json!({}))["settings"]["max_runs"],
             zerohead_core::DEFAULT_MAX_RUNS
         );
-
-        let err = dispatch(
-            &server.state,
-            &device,
+        relayed_ok(
+            &server,
             "instance.update_settings",
-            json!({"max_runs": 4}),
-            true,
-        )
-        .unwrap_err();
-        assert_eq!(err.0.code, zerohead_core::ErrorCode::Conflict);
-        assert_eq!(err.0.message, "Do this on the computer itself.");
+            json!({"max_runs": 4, "runs_per_hour": 20}),
+        );
+        assert_eq!(server.engine().max_runs(), 4);
+        let now = relayed_ok(&server, "instance.settings", json!({}));
+        assert_eq!(now["settings"]["max_runs"], 4);
+        assert_eq!(now["settings"]["runs_per_hour"], 20);
+        server.shutdown().await;
+    }
 
+    /// A file on the computer named by its path stays with an app on the computer. A bundle that
+    /// is sent or received whole does not name one.
+    #[tokio::test]
+    async fn a_relayed_session_names_no_company_bundle_by_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = skill_test_server(dir.path()).await;
+        let company = server.state.store.create_company("Acme").unwrap();
+        let out = dir.path().join("bundle");
+        let by_path = json!({"source": {"kind": "path", "path": out}});
+        for (method, params) in [
+            (
+                "companies.export",
+                json!({"company_id": company.id, "out_path": out}),
+            ),
+            ("companies.import_preview", by_path.clone()),
+            ("companies.import", by_path),
+        ] {
+            let error = relayed(&server, method, params).unwrap_err().0;
+            assert_eq!(error.code, zerohead_core::ErrorCode::Conflict, "{method}");
+            assert_eq!(error.message, "Do this on the computer itself.", "{method}");
+        }
+        assert!(!out.exists());
+        relayed_ok(
+            &server,
+            "companies.export",
+            json!({"company_id": company.id}),
+        );
         server.shutdown().await;
     }
 }

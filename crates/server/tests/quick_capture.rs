@@ -11,18 +11,11 @@ use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
+use common::relay::Relayed;
 use common::{HoldingAdapter, TestServer, next_run, post as http_post};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use zerohead_core::{
-    API_LEVEL, ChatBridgeConfig, ChatPlatform, ChatVoiceMode, ErrorCode, RpcError, now_ms,
-};
-use zerohead_link::testing::{FakeChannel, FakeService};
-use zerohead_link::{
-    ConnectConfig, LoginPoll, account_info, generate_computer_keys, poll_device_login,
-    register_computer, start_device_login,
-};
-use zerohead_server::connect_link::{self, StoredLink};
+use zerohead_core::{API_LEVEL, ChatBridgeConfig, ChatPlatform, ChatVoiceMode, ErrorCode};
 
 fn minimal_wav() -> Vec<u8> {
     let mut wav = Vec::new();
@@ -109,46 +102,6 @@ impl VoiceApiStandin {
             url: format!("http://{addr}/v1/audio/transcriptions"),
             seen_auth,
             handle,
-        }
-    }
-}
-
-struct RemoteRpc {
-    channel: FakeChannel,
-    next_id: u64,
-}
-
-impl RemoteRpc {
-    async fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        self.next_id += 1;
-        let id = self.next_id.to_string();
-        let text = json!({"id": id, "method": method, "params": params}).to_string();
-        let mut piece = vec![0x00u8];
-        piece.extend_from_slice(text.as_bytes());
-        self.channel.send(&piece);
-        loop {
-            let mut full = Vec::new();
-            loop {
-                let msg = self
-                    .channel
-                    .recv(Duration::from_secs(10))
-                    .await
-                    .expect("remote channel closed");
-                let (&flag, body) = msg.split_first().unwrap();
-                full.extend_from_slice(body);
-                if flag == 0x00 {
-                    break;
-                }
-            }
-            for item in zerohead_link::testing::envelopes(&full).unwrap() {
-                if item.get("id").and_then(Value::as_str) != Some(id.as_str()) {
-                    continue;
-                }
-                return match item["ok"].as_bool() {
-                    Some(true) => Ok(item["result"].clone()),
-                    _ => Err(serde_json::from_value(item["error"].clone()).unwrap()),
-                };
-            }
         }
     }
 }
@@ -594,59 +547,46 @@ async fn voice_install_model_download_reports_progress_prevents_overlap_and_canc
 }
 
 #[tokio::test]
-async fn voice_mutations_are_refused_over_remote_connect() {
-    let service = FakeService::start().await;
-    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
-    let login = start_device_login(&cfg).await.unwrap();
-    let LoginPoll::Approved(session) = poll_device_login(&cfg, &login).await.unwrap() else {
-        panic!("expected approval");
-    };
-    let account = account_info(&cfg, &session).await.unwrap();
-    let keys = generate_computer_keys();
-    let computer = register_computer(&cfg, &session, "desk", &keys)
-        .await
-        .unwrap();
-    let stored = StoredLink {
-        service_url: service.url.as_str().trim_end_matches('/').to_owned(),
-        computer,
-        keys,
-        account,
-        linked_at: now_ms(),
-    };
-    let server = TestServer::start_with(|c| {
-        connect_link::save(&c.home, &stored).unwrap();
-    })
-    .await;
+async fn a_relayed_session_configures_tests_and_installs_voice() {
+    let server = TestServer::start().await;
+    let standin = VoiceApiStandin::start("sk-remote-secret-7", "hello world").await;
+    // The model's download fails at once: nothing answers at this address.
+    server
+        .server
+        .point_voice_install_at("http://127.0.0.1:9/models", "http://127.0.0.1:9/releases");
+    let mut remote = Relayed::open(&server).await;
+    assert_eq!(remote.ok("voice.status", json!({})).await["mode"], "off");
 
-    let mut local = server.client().await;
-    for _ in 0..80 {
-        if local.ok("connect.status", json!({})).await["relay"] == "online" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let set = remote
+        .ok(
+            "voice.configure",
+            json!({"mode": "api", "api_url": standin.url, "api_key": "sk-remote-secret-7"}),
+        )
+        .await;
+    assert_eq!(set["mode"], "api");
+    assert_eq!(set["api_key_set"], true);
+    assert!(!set.to_string().contains("sk-remote-secret-7"));
+    let event = remote.event_named("voice.changed").await;
+    assert_eq!(event["data"]["status"]["api_key_set"], true);
+    assert!(!event.to_string().contains("sk-remote-secret-7"));
 
-    let phone = service.add_device("phone");
-    let mut remote = RemoteRpc {
-        channel: service.connect(&phone),
-        next_id: 0,
-    };
+    let tested = remote.ok("voice.test", json!({})).await;
+    assert_eq!(tested["ok"], true, "{tested}");
+    assert_eq!(
+        standin.seen_auth.lock().unwrap().as_deref(),
+        Some("Bearer sk-remote-secret-7")
+    );
 
-    // voice.status is remote-readable.
-    let st = remote.call("voice.status", json!({})).await.unwrap();
-    assert_eq!(st["mode"], "off");
+    let started = remote.ok("voice.install", json!({"target": "model"})).await;
+    assert_eq!(started["status"]["install"]["phase"], "running");
+    while remote.event_named("voice.changed").await["data"]["status"]["install"]["phase"]
+        != "failed"
+    {}
+    // Nothing is going any more, and it says so instead of refusing.
+    let cancelled = remote.ok("voice.install_cancel", json!({})).await;
+    assert_eq!(cancelled["cancelled"], false);
 
-    // voice.configure, voice.test, voice.install, and voice.install_cancel are refused remotely with Conflict.
-    for (method, params) in [
-        ("voice.configure", json!({"mode": "local"})),
-        ("voice.test", json!({})),
-        ("voice.install", json!({"target": "model"})),
-        ("voice.install_cancel", json!({})),
-    ] {
-        let err = remote.call(method, params).await.unwrap_err();
-        assert_eq!(err.code, ErrorCode::Conflict, "{method}: {err:?}");
-    }
-
+    standin.handle.abort();
     server.stop().await;
 }
 

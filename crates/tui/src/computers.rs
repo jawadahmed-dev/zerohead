@@ -631,6 +631,11 @@ pub fn is_loopback_host(host: &str) -> bool {
 }
 
 /// Returns true when a server URL or `host:port` string targets a non-loopback host.
+/// Settings that older computers let their own app change are available to paired devices at 80.
+pub(crate) fn can_change_settings(is_remote: bool, api_level: u32) -> bool {
+    !is_remote || api_level >= zerohead_core::REMOTE_SETTINGS_API_LEVEL
+}
+
 pub fn is_remote_url(url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty() {

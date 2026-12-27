@@ -241,7 +241,7 @@ describe("OperatorCard (Settings → Tools & integrations #operator)", () => {
     });
     const emptyCard = await screen.findByTestId("operator-card");
     expect(await within(emptyCard).findByTestId("operator-no-eligible")).toHaveTextContent(
-      "No eligible adapters are reported by this computer.",
+      "No eligible adapters are reported by the computer.",
     );
     expect(within(emptyCard).queryByLabelText("Eligible adapter")).toBeNull();
 

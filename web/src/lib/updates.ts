@@ -98,11 +98,6 @@ export function canApply(status: UpdateStatus): boolean {
   return Boolean(status.available) && status.can_update && !updateInProgress(status);
 }
 
-/** Only this computer's own app changes updates; a remote session sees the state and no more. */
-export function canChangeUpdates(where: { hosted: boolean; isRemote: boolean }): boolean {
-  return !where.hosted && !where.isRemote;
-}
-
 export const MODE_WORDS = {
   off: { label: "Off", detail: "Only checks when you press Check now." },
   notify: { label: "Notify", detail: "Checks every day and tells you. You press Update." },

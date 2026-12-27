@@ -173,11 +173,11 @@ pub fn keybar(app: &AppState) -> String {
             }
         }
         // The key is set, tested and removed only on the computer itself.
-        Section::OpenRouter if app.computers.is_remote() => "r Reload  Esc Back".into(),
+        Section::OpenRouter if !app.can_change_settings() => "r Reload  Esc Back".into(),
         Section::OpenRouter => {
             "s Set or replace key  t Test key  x Remove key  r Reload  Esc Back".into()
         }
-        Section::Composio if app.computers.is_remote() => "r Reload  Esc Back".into(),
+        Section::Composio if !app.can_change_settings() => "r Reload  Esc Back".into(),
         Section::Composio => {
             let triggers = app.api_level >= crate::composio::TRIGGERS_API_LEVEL
                 && s.composio.data.as_ref().is_some_and(|c| c.key.set);
@@ -190,7 +190,7 @@ pub fn keybar(app: &AppState) -> String {
         }
         Section::Export if app.computers.is_remote() => "r Reload  Esc Back".into(),
         Section::Export => "e Export bundle  s Strict secret check  r Reload  Esc Back".into(),
-        Section::ChatBridge if app.computers.is_remote() => {
+        Section::ChatBridge if !app.can_change_settings() => {
             "j/k Pick  e Pause  u Unpair  r Reload  Esc Back".into()
         }
         Section::ChatBridge if app.api_level >= CHAT_VOICE_NOTES_API_LEVEL => {
@@ -201,14 +201,14 @@ pub fn keybar(app: &AppState) -> String {
             "j/k Pick  e On/Off  t Titles only  p Pair code  u Unpair  m Test  r Reload  Esc Back"
                 .into()
         }
-        Section::Browser if app.computers.is_remote() => {
+        Section::Browser if !app.can_change_settings() => {
             "a Approval  l Localhost  d Allowlist  b Blocklist  s Stop  r Reload  Esc Back".into()
         }
         Section::Browser => {
             "a Approval  l Localhost  d Allowlist  b Blocklist  s Stop  x Reset profile  r Reload  Esc Back"
                 .into()
         }
-        Section::Trackers if app.computers.is_remote() => {
+        Section::Trackers if !app.can_change_settings() => {
             "j/k Move  t Test  r Reload  Esc Back".into()
         }
         Section::Trackers => "j/k Move  s Sync now  t Test  r Reload  Esc Back".into(),
@@ -795,7 +795,7 @@ fn updates(
     if let Some((heading, _)) = crate::updates::settings_whats_new(status, view.api_level) {
         lines.push(text_line(format!("w  {heading}"), palette));
     }
-    if view.remote {
+    if !view.can_change_settings() {
         lines.push(muted_line(ON_THE_COMPUTER, palette));
     } else if crate::updates::in_progress(status) || s.update_busy {
         lines.push(muted_line("One moment.", palette));
@@ -842,7 +842,7 @@ fn openrouter(
         }
     }
     lines.push(Line::raw(""));
-    if view.remote {
+    if !view.can_change_settings() {
         lines.push(muted_line(
             "Do this on the computer itself. You can see whether a key is set from here, and not change it.",
             palette,
@@ -861,7 +861,7 @@ fn openrouter(
             .iter()
             .any(|t| crate::openrouter::routes(t.harness) && t.state == HarnessState::Connected)
     });
-    if !view.remote && app.settings.tools.data.is_some() && !routes {
+    if view.can_change_settings() && app.settings.tools.data.is_some() && !routes {
         lines.push(Line::raw(""));
         lines.push(muted_line(
             fit(
@@ -917,7 +917,7 @@ fn composio(
         }
     }
     lines.push(Line::raw(""));
-    if view.remote {
+    if !view.can_change_settings() {
         for part in wrap_plain(REMOTE_NOTE, width.max(1)) {
             lines.push(muted_line(part, palette));
         }
@@ -971,7 +971,7 @@ fn composio(
                 lines.push(muted_line(part, palette));
             }
         }
-        if !view.remote && cli.offered {
+        if view.can_change_settings() && cli.offered {
             if cli.phase == zerohead_core::ComposioCliPhase::Missing {
                 lines.push(text_line("i  Turn on Composio", palette));
             }
@@ -997,7 +997,7 @@ fn composio(
         for part in wrap_plain(triggers_words(triggers), width.max(1)) {
             lines.push(muted_line(part, palette));
         }
-        if !view.remote && !s.composio_busy {
+        if view.can_change_settings() && !s.composio_busy {
             if triggers.on {
                 lines.push(text_line(
                     "g  Turn off triggers. You are asked first.",
@@ -1353,7 +1353,7 @@ fn chat_bridge(
             palette,
         ));
     }
-    if view.remote {
+    if !view.can_change_settings() {
         lines.push(Line::raw(""));
         for part in wrap_plain(
             "You can pause or unpair a channel remotely. Saving tokens, starting pairing, or changing options must be done on the computer itself.",
@@ -1507,7 +1507,7 @@ fn managed_browser(
         ));
     }
 
-    if view.remote {
+    if !view.can_change_settings() {
         lines.push(Line::raw(""));
         for part in wrap_plain(
             "Domain policy, approval tier, localhost toggle, and Stop work remotely. Binary path overrides and profile resets must be done on the computer itself.",
@@ -1559,10 +1559,10 @@ fn project_trackers(
     };
     if list.is_empty() {
         lines.push(muted_line(
-            "No project trackers connected for this company yet. Connect Linear or ClickUp in the web app on this computer.",
+            "No project trackers connected for this company. Connect Linear or ClickUp in the web app.",
             palette,
         ));
-        if view.remote {
+        if !view.can_change_settings() {
             lines.push(Line::raw(""));
             lines.push(muted_line(ON_THE_COMPUTER, palette));
         }
@@ -1640,7 +1640,7 @@ fn project_trackers(
         lines.push(Line::raw(""));
         lines.push(text_line(fit(&clean(note), width), palette));
     }
-    if view.remote {
+    if !view.can_change_settings() {
         lines.push(Line::raw(""));
         for part in wrap_plain(
             "Connect, edit, or sync project trackers on this computer itself. Remote sessions can view status and mappings.",
@@ -1766,7 +1766,7 @@ fn operator(
     }
 
     lines.push(Line::raw(""));
-    let note = if view.remote {
+    let note = if !view.can_change_settings() {
         "Configure the operator locally on the computer in Settings → Tools & integrations → Operator."
     } else {
         "Configure the operator in the web app under Settings → Tools & integrations → Operator."

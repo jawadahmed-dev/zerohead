@@ -464,7 +464,7 @@ export function hasStandaloneChat(server: ServerInfo | null): boolean {
 
 /**
  * From this level the computer supports host directory browsing and folder creation
- * (`fs.list_dirs`, `fs.create_dir`; `plan/43`). Local-only: refused on remote sessions.
+ * (`fs.list_dirs`, `fs.create_dir`; `plan/43`).
  */
 export const FOLDER_PICKER_API_LEVEL = 43;
 
@@ -606,7 +606,7 @@ export function hasInstanceSettings(server: ServerInfo | null): boolean {
 
 /**
  * From this level the computer supports local `whisper-cli` GGML model paths, structured voice
- * readiness checks, real end-to-end `voice.test`, and local-only `voice.install` /
+ * readiness checks, real end-to-end `voice.test`, and `voice.install` /
  * `voice.install_cancel`.
  */
 export const VOICE_SETUP_API_LEVEL = 61;
@@ -781,4 +781,22 @@ export const MEMORY_GRAPH_API_LEVEL = 74;
 
 export function hasMemoryGraph(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= MEMORY_GRAPH_API_LEVEL;
+}
+
+/**
+ * From this level a paired device that comes through the relay (the hosted app, or another
+ * computer's app) changes what only the computer's own app could before: run limits, updates,
+ * keys, voice, the browser, trackers, the chat bridge, the operator, folders and worktrees.
+ * Pairing devices, remembered computers and files named by a path stay on the computer.
+ */
+export const REMOTE_SETTINGS_API_LEVEL = 80;
+
+/** Whether this app may change the computer's own settings. Takes the value of `useApi()`. */
+export function canChangeSettings(session: {
+  hosted: boolean;
+  isRemote: boolean;
+  connection: { server: ServerInfo | null };
+}): boolean {
+  if (!session.hosted && !session.isRemote) return true;
+  return (session.connection.server?.apiLevel ?? 0) >= REMOTE_SETTINGS_API_LEVEL;
 }

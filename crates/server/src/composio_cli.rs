@@ -29,7 +29,6 @@ use crate::AppState;
 use crate::composio::{self, blocking};
 use crate::rpc::{Failure, Outcome};
 
-const LOCAL_ONLY: &str = "Do this on the computer itself.";
 const CONSUMER_NOTICE: &str = "Sign-in through Composio's CLI uses your consumer project. Apps \
      you connected with a project key are not in this list. Use a project key instead to see those.";
 const NOT_INSTALLED: &str =
@@ -120,10 +119,7 @@ pub(crate) async fn status(state: &AppState) -> Outcome<ComposioCliStatus> {
     assemble(state, None).await
 }
 
-pub(crate) async fn login(state: &AppState, remote: bool) -> Outcome<ComposioCliStatus> {
-    if remote {
-        return Err(RpcError::conflict(LOCAL_ONLY).into());
-    }
+pub(crate) async fn login(state: &AppState) -> Outcome<ComposioCliStatus> {
     if !zc::sign_in_offered() {
         return Err(RpcError::invalid(WINDOWS).into());
     }
@@ -172,10 +168,7 @@ pub(crate) async fn login(state: &AppState, remote: bool) -> Outcome<ComposioCli
     }
 }
 
-pub(crate) async fn logout(state: &AppState, remote: bool) -> Outcome<ComposioCliStatus> {
-    if remote {
-        return Err(RpcError::conflict(LOCAL_ONLY).into());
-    }
+pub(crate) async fn logout(state: &AppState) -> Outcome<ComposioCliStatus> {
     if let Some(wait) = lock(&state.composio.cli.wait).take() {
         wait.cancel.cancel();
     }
@@ -201,14 +194,7 @@ pub(crate) async fn logout(state: &AppState, remote: bool) -> Outcome<ComposioCl
     assemble(state, None).await
 }
 
-pub(crate) async fn install(
-    state: &AppState,
-    confirm: &str,
-    remote: bool,
-) -> Outcome<ComposioCliStatus> {
-    if remote {
-        return Err(RpcError::conflict(LOCAL_ONLY).into());
-    }
+pub(crate) async fn install(state: &AppState, confirm: &str) -> Outcome<ComposioCliStatus> {
     if !zc::sign_in_offered() {
         return Err(RpcError::invalid(WINDOWS).into());
     }

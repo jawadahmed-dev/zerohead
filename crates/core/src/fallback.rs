@@ -73,7 +73,7 @@ pub struct FallbackCooldownsResult {
     pub cooldowns: Vec<AdapterCooldown>,
 }
 
-/// Params for `fallback.clear_cooldown` (local only).
+/// Params for `fallback.clear_cooldown`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 pub struct FallbackClearCooldownParams {

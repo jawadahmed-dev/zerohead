@@ -87,10 +87,10 @@ pub fn keybar(app: &AppState) -> String {
             if app.skills.search_editing {
                 return "Type filter  Enter Apply  Esc Clear".into();
             }
-            let remote = app.computers.is_remote();
+            let read_only = !app.can_change_settings();
             match app.skills.tab {
                 SkillsTab::Commands => {
-                    if remote {
+                    if read_only {
                         "Tab Switch tab  j/k Scroll  / Filter  r Reload".into()
                     } else {
                         "Tab Switch tab  j/k Scroll  / Filter  R Refresh (0 tokens)  r Reload"
@@ -98,14 +98,14 @@ pub fn keybar(app: &AppState) -> String {
                     }
                 }
                 SkillsTab::Linked => {
-                    if remote {
+                    if read_only {
                         "Tab Switch tab  j/k Move  Enter Open  / Filter  r Reload".into()
                     } else {
                         "Tab Switch tab  j/k Move  Enter Open  i Import/Link  y Sync  x Remove  / Filter".into()
                     }
                 }
                 _ => {
-                    if remote {
+                    if read_only {
                         "Tab Switch tab  j/k Move  Enter Open  n New  / Filter  r Reload".into()
                     } else {
                         "Tab Switch tab  j/k Move  Enter Open  n New  i Import/Link  / Filter  r Reload"
@@ -266,7 +266,7 @@ fn render_list(frame: &mut Frame, area: Rect, app: &AppState, palette: &Palette)
     let skills_focused = app.skills.tab != SkillsTab::Linked || linked_focus == LinkedFocus::Skills;
 
     if app.skills.tab == SkillsTab::Linked {
-        if remote {
+        if !app.can_change_settings() {
             lines.push(muted_line(
                 "Linked folder management (scan, import, link, sync, remove) is local-only on that computer.",
                 palette,
@@ -279,10 +279,10 @@ fn render_list(frame: &mut Frame, area: Rect, app: &AppState, palette: &Palette)
         )));
         if linked_sources.is_empty() {
             lines.push(muted_line(
-                if remote {
+                if !app.can_change_settings() {
                     "No linked folders."
                 } else {
-                    "No linked folders yet. Press `i` to import or link a local folder."
+                    "No linked folders yet. Press `i` to import or link a folder."
                 },
                 palette,
             ));
@@ -495,12 +495,11 @@ fn render_list(frame: &mut Frame, area: Rect, app: &AppState, palette: &Palette)
 }
 
 fn render_commands_tab(lines: &mut Vec<Line<'static>>, app: &AppState, palette: &Palette) {
-    let remote = app.computers.is_remote();
     lines.push(muted_line(
-        if remote {
+        if !app.can_change_settings() {
             "Zero-token command catalog on that computer. Manual refresh is local-only."
         } else {
-            "Zero-token command catalog on this computer. Press `R` to refresh (uses 0 tokens)."
+            "Zero-token command catalog on the computer. Press `R` to refresh (uses 0 tokens)."
         },
         palette,
     ));

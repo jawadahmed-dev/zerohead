@@ -1,0 +1,150 @@
+package app.zerohead.mobile.shell
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import app.zerohead.mobile.character.LocalCast
+import app.zerohead.mobile.data.CompanyChanges
+import app.zerohead.mobile.data.rememberLevels
+import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.parts.Button
+import app.zerohead.mobile.parts.Failed
+import app.zerohead.mobile.parts.Loading
+import app.zerohead.mobile.parts.LocalMainButtons
+import app.zerohead.mobile.parts.Screen
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.screens.start.FirstCompanyScreen
+import app.zerohead.mobile.screens.start.ReachScreen
+import app.zerohead.mobile.theme.ViewChoice
+import kotlinx.coroutines.launch
+
+/** Everything behind an open computer. */
+@Composable
+fun Shell(phone: Phone) {
+    val computer = phone.computer
+    val scope = rememberCoroutineScope()
+    val connection by computer.rpc.state.collectAsStateWithLifecycle()
+    // The phone may have slept for hours, and then the socket is dead without knowing it.
+    LifecycleResumeEffect(computer) {
+        val check = scope.launch { computer.rpc.checkAlive() }
+        onPauseOrDispose { check.cancel() }
+    }
+    val companies = rememberLive(computer, "companies", CompanyChanges::list) { computer.companies() }
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    val current = rememberSaveable(saver = keepSection) { mutableStateOf(if (phone.appearance.view == ViewChoice.CHATS) Section.CHATS else Section.HOME) }
+    val lastWork = rememberSaveable(saver = keepSection) { mutableStateOf(Section.HOME) }
+    val sections = remember { Sections(current, lastWork) }
+    var startingFirst by remember(computer) { mutableStateOf(false) }
+    val all = companies.value
+    if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
+    val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
+    if (company != null && !startingFirst) {
+        // Another company is another shell: no screen, list or draft of the one before stays.
+        key(company.id) { CompanyShell(phone, company, all, sections, connection) { chosen = it } }
+        return
+    }
+    if (all != null) {
+        if (company == null && sections.now == Section.SETTINGS) {
+            // The computer's own settings, such as connecting a tool, need no company.
+            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection) {}
+        } else {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Box(Modifier.weight(1f)) {
+                    FirstCompanyScreen(phone, { startingFirst = true }) { made, chat ->
+                        companies.value = all.filterNot { it.id == made.id } + made
+                        chosen = made.id
+                        if (chat != null) sections.open(Section.CHATS, chat)
+                        startingFirst = false
+                        companies.refresh()
+                    }
+                }
+                if (company == null) Button("Settings", Modifier.align(Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
+            }
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Screen { item { companies.error?.let { Failed(it, onRetry = companies::refresh) } ?: Loading("Loading your companies…") } }
+    }
+}
+
+@Composable
+private fun CompanyShell(phone: Phone, company: Company, companies: List<Company>, sections: Sections, connection: ConnectionState, onCompany: (String) -> Unit) {
+    val computer = phone.computer
+    val api = remember(computer, company.id) { computer.company(company.id) }
+    LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
+    val all = rememberOverview(api)
+    val levels = rememberLevels(computer)
+    val state = all.result?.state
+    LaunchedEffect(state) { phone.agentsState = state }
+    DisposableEffect(phone) { onDispose { phone.agentsState = null } }
+    val kept = rememberSaveableStateHolder()
+
+    CompositionLocalProvider(LocalCast provides all.cast) {
+        val section = sections.now
+        kept.SaveableStateProvider(section.name) {
+            // Each section has a way back of its own, which is still there when it is opened again.
+            val nav = rememberNavController()
+            val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, onCompany) }
+            val at by nav.currentBackStackEntryAsState()
+            val place = at?.destination?.label?.toString()
+            val first = at != null && nav.previousBackStackEntry == null
+            val mains = remember { mutableIntStateOf(0) }
+            Column(Modifier.fillMaxSize().imePadding()) {
+                if (company.id.isNotEmpty() && section != Section.CHATS) TopOfApp(here, agents = section == Section.HOME && first)
+                Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                    if (section != Section.CHATS) Notices(connection, computer.rpc::retryNow)
+                    if (place != null) PlaceRow(here, place, isMain = mains.intValue == 0)
+                    CompositionLocalProvider(LocalMainButtons provides mains) {
+                        NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }
+                    }
+                    if (section == Section.CHATS) Notices(connection, computer.rpc::retryNow)
+                }
+                // While something is typed the keyboard has their place.
+                if (company.id.isNotEmpty() && section != Section.CHATS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
+            }
+            LaunchedEffect(sections.waiting) {
+                sections.waiting?.let {
+                    sections.waiting = null
+                    nav.navigate(it)
+                }
+            }
+            // The first screen of a section leads back to Home, and Home out of the app.
+            Back(first && section != Section.HOME && section != Section.CHATS) { sections.open(Section.HOME) }
+        }
+    }
+}
+
+/** By its name, which every phone can keep. A section a later version does not have becomes Home. */
+private val keepSection = Saver<MutableState<Section>, String>({ it.value.name }, { name -> mutableStateOf(Section.entries.find { it.name == name } ?: Section.HOME) })

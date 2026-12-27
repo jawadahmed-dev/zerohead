@@ -11,7 +11,7 @@ import {
   useUpdateProject,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasFolderPicker, hasWorktrees } from "../api/serverInfo";
+import { canChangeSettings, hasFolderPicker, hasWorktrees } from "../api/serverInfo";
 import type { JsonValue, Project, SandboxMode, WorkspaceMode } from "../api/types";
 import { FolderPickerSheet } from "../components/FolderPickerSheet";
 import { Sheet, SheetStub } from "../components/Sheet";
@@ -44,7 +44,7 @@ const WORKSPACE_LABELS: Record<WorkspaceMode, string> = {
 export function ProjectsPage() {
   const { activeCompanyId, connection, hosted, isRemote, reconnectNow } = useApi();
   const worktreesSupported = hasWorktrees(connection.server);
-  const localOnlyBlocked = hosted || isRemote;
+  const localOnlyBlocked = !canChangeSettings({ connection, hosted, isRemote });
   const pickerSupported = hasFolderPicker(connection.server) && !localOnlyBlocked;
   const projectsQuery = useProjects(activeCompanyId);
   const companySettingsQuery = useCompanySettings(activeCompanyId);

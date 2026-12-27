@@ -612,15 +612,27 @@ fn populate_source_count(mut source: SkillSource) -> SkillSource {
     source
 }
 
+pub(crate) fn hide_skill_source_error(source: &mut SkillSource, remote: bool) {
+    if remote && let Some(error) = source.last_error.as_mut() {
+        // Installations upgraded from older versions can still have a host path in this field.
+        *error = "Could not read the linked skill folder.".into();
+    }
+}
+
 pub(crate) fn skills_sources_list(
     state: &AppState,
     p: SkillSourcesListParams,
+    remote: bool,
 ) -> Outcome<SkillSourcesListResult> {
     let db = state.store.company(&p.company_id)?;
     let sources = db
         .list_skill_sources()?
         .into_iter()
         .map(populate_source_count)
+        .map(|mut source| {
+            hide_skill_source_error(&mut source, remote);
+            source
+        })
         .collect();
     Ok(SkillSourcesListResult { sources })
 }
@@ -683,6 +695,7 @@ pub(crate) fn skills_sources_remove(
 pub(crate) fn skills_sources_sync(
     state: &AppState,
     p: SkillSourcesSyncParams,
+    remote: bool,
 ) -> Outcome<SkillSourcesSyncResult> {
     let db = state.store.company(&p.company_id)?;
     let targets = match &p.source_id {
@@ -698,7 +711,8 @@ pub(crate) fn skills_sources_sync(
                 synced_list.push(updated);
             }
             Err(err) => {
-                let updated = db.mark_skill_source_synced(&source.id, Some(&err))?;
+                let mut updated = db.mark_skill_source_synced(&source.id, Some(&err))?;
+                hide_skill_source_error(&mut updated, remote);
                 synced_list.push(updated);
             }
         }

@@ -46,6 +46,15 @@ impl SlackClient {
             .new_agent()
     }
 
+    fn redact(&self, mut text: String) -> String {
+        for token in [&self.app_token, &self.bot_token] {
+            if !token.is_empty() {
+                text = text.replace(token, "[REDACTED]");
+            }
+        }
+        text
+    }
+
     fn post(&self, method: &str, token: &str, body: &Value) -> Result<Value, String> {
         let url = format!("{}/{}", self.base_url, method);
         let mut resp = Self::agent()
@@ -53,7 +62,7 @@ impl SlackClient {
             .header("Authorization", &format!("Bearer {token}"))
             .header("Content-Type", "application/json; charset=utf-8")
             .send(serde_json::to_vec(body).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("Slack {method} request failed: {e}"))?;
+            .map_err(|e| self.redact(format!("Slack {method} request failed: {e}")))?;
         let status = resp.status().as_u16();
         let text = resp
             .body_mut()
@@ -68,9 +77,10 @@ impl SlackClient {
         if base.ok {
             Ok(value)
         } else {
-            Err(base
-                .error
-                .unwrap_or_else(|| format!("Slack {method} failed (HTTP {status})")))
+            Err(self.redact(
+                base.error
+                    .unwrap_or_else(|| format!("Slack {method} failed (HTTP {status})")),
+            ))
         }
     }
 
@@ -82,7 +92,7 @@ impl SlackClient {
             .and_then(Value::as_str)
             .unwrap_or("zerohead");
         let team = resp.get("team").and_then(Value::as_str).unwrap_or("Slack");
-        Ok(format!("@{user} ({team})"))
+        Ok(self.redact(format!("@{user} ({team})")))
     }
 
     /// Requests a Socket Mode WebSocket URL using the app-level token (`xapp-...`).
@@ -275,6 +285,17 @@ pub(crate) fn parse_socket_envelope(raw: &str) -> Option<SlackSocketEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slack_diagnostics_hide_both_tokens() {
+        let app = String::from("xapp-example");
+        let bot = String::from("xoxb-example");
+        let client = SlackClient::new(None, app.clone(), bot.clone());
+        assert_eq!(
+            client.redact(format!("Refused {app} and {bot}")),
+            "Refused [REDACTED] and [REDACTED]"
+        );
+    }
 
     #[test]
     fn parses_im_dm_and_drops_public_channel_messages() {

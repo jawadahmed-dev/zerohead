@@ -417,7 +417,6 @@ fn in_bot_chat(state: &AppState, ctx: &Context, command: ChatCommand) -> Outcome
             body,
             reply_to_seq: None,
             uploads: Vec::new(),
-            remote: false,
         },
     )?;
     Ok(ControlStep::Done(SlashOutcome::ControlNotice {
@@ -434,7 +433,6 @@ pub(super) fn resolve(
     p: &SlashExecuteParams,
     name: &str,
     args: &str,
-    remote: bool,
     invocation: &SlashInvocation,
 ) -> Outcome<ControlStep> {
     let cmd = canonical(name);
@@ -766,9 +764,6 @@ pub(super) fn resolve(
             }
         );
         return finish_notice(state, ctx, text, invocation);
-    }
-    if cmd == "mode" && remote {
-        return Err(RpcError::conflict("Change execution mode on the computer itself.").into());
     }
     if ctx.bots
         && let Some(task) = ctx

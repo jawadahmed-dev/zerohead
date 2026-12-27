@@ -23,7 +23,7 @@ import {
   useTeams,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasFolderPicker, hasSkills, hasSlashCommands, hasPersonalSkills } from "../api/serverInfo";
+import { canChangeSettings, hasFolderPicker, hasPersonalSkills, hasSkills, hasSlashCommands } from "../api/serverInfo";
 import type { SkillScanEntry, SkillSummary } from "../api/types";
 import { FolderPickerSheet } from "../components/FolderPickerSheet";
 import { Button, Card, ErrorState, InlineAlert, LoadingState } from "../components/ui";
@@ -102,7 +102,7 @@ export function SkillsPage() {
   const removePersonal = useRemovePersonalSkillSource();
   const syncPersonal = useSyncPersonalSkillSource();
   const [metadata, setMetadata] = useState<SlashFieldsValue>({});
-  const localOnlyBlocked = hosted || isRemote;
+  const localOnlyBlocked = !canChangeSettings({ connection, hosted, isRemote });
   const pickerSupported = hasFolderPicker(connection.server) && !localOnlyBlocked;
 
   const skillsQuery = useSkills(companyId, {

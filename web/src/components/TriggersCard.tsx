@@ -93,7 +93,7 @@ export function TriggersCard({
             </Link>
           ) : (
             <>
-              They need this computer linked to zerohead Connect, which receives events while it
+              They need the computer linked to zerohead Connect, which receives events while it
               sleeps.{" "}
               <Link to={REMOTE_ACCESS_SETTINGS_PATH} className="underline">
                 Link it in Settings → Remote access

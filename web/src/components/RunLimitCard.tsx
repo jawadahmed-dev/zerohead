@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { LucideIcon } from "lucide-react";
 import { useInstanceSettings, useUpdateInstanceSettings } from "../api/hooks";
 import { useApi } from "../api/provider";
+import { canChangeSettings } from "../api/serverInfo";
 import type { InstanceSettings, InstanceSettingsUpdateParams, MaxRunsSource } from "../api/types";
 import { refusalWords } from "./UpdatesCard";
 import { Button, Card, Input } from "./ui";
@@ -33,8 +34,8 @@ interface RunLimitCardProps {
 }
 
 /**
- * One install-wide run limit in Settings → General. Remote sessions (hosted Connect or a remembered
- * computer) and servers started with the limit's flag or variable see it read-only.
+ * One install-wide run limit in Settings → General. It is read-only where `canChangeSettings` says
+ * no, and when the server was started with the limit's flag or variable.
  */
 export function RunLimitCard({
   id,
@@ -49,7 +50,7 @@ export function RunLimitCard({
   params,
   usage,
 }: RunLimitCardProps) {
-  const { hosted, isRemote } = useApi();
+  const { connection, hosted, isRemote } = useApi();
   const settings = useInstanceSettings();
   const update = useUpdateInstanceSettings();
   const inputId = useId();
@@ -66,7 +67,7 @@ export function RunLimitCard({
     setProblem(null);
   }, [current?.value, current?.source]);
 
-  const mayChange = !hosted && !isRemote;
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const overriddenBy =
     current?.source === "flag"
       ? `${flag} flag`

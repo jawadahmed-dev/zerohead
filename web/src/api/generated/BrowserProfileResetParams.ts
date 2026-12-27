@@ -2,6 +2,6 @@
 import type { CompanyId } from "./CompanyId";
 
 /**
- * Params for `browser.profile_reset` (`LOCAL_ONLY`, API level 62).
+ * Params for `browser.profile_reset` (API level 62, available to paired devices from level 80).
  */
 export type BrowserProfileResetParams = { company_id: CompanyId, };

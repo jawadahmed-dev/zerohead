@@ -14,8 +14,8 @@ import {
   useTestComposioKey,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasComposio, hasComposioCli, hasComposioDirect, hasTriggers } from "../api/serverInfo";
-import { canChangeComposioKey, describeComposioImport } from "../lib/composio";
+import { canChangeSettings, hasComposio, hasComposioCli, hasComposioDirect, hasTriggers } from "../api/serverInfo";
+import { describeComposioImport } from "../lib/composio";
 import { formatErrorMessage } from "../lib/errors";
 import { formatTimestamp } from "../lib/format";
 import { REMOTE_ACCESS_SETTINGS_PATH } from "../lib/settings";
@@ -23,8 +23,8 @@ import { Button, Card, Field, InlineAlert, Input } from "./ui";
 
 /**
  * Settings → Composio (`plan/11` milestones 1 and 4): the owner's own Composio project key,
- * sealed on the computer and never shown again. Hidden below COMPOSIO_API_LEVEL; read-only in
- * remote (hosted or other-computer) sessions.
+ * sealed on the computer and never shown again. Hidden below COMPOSIO_API_LEVEL; read-only
+ * where `canChangeSettings` says so.
  */
 export function ComposioCard() {
   const { activeCompanyId, connection, hosted, isRemote } = useApi();
@@ -56,7 +56,7 @@ export function ComposioCard() {
   const cliOffered = Boolean(cli?.offered);
   const signedIn = cli?.phase === "signed_in";
   const keySet = status?.key.set ?? false;
-  const mayChange = canChangeComposioKey({ hosted, isRemote });
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const busy =
     setKey.isPending ||
     removeKey.isPending ||
@@ -189,8 +189,8 @@ export function ComposioCard() {
 
       <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
         {cliOffered
-          ? "Connect Gmail, Slack and other apps by signing in to Composio on this computer. zerohead runs Composio's CLI here and does not keep a key."
-          : "Connect Gmail, Google Calendar, Slack, GitHub, Linear, Notion and other apps through your own Composio project. zerohead seals your project key on this computer and never sends it back to the app."}
+          ? "Connect Gmail, Slack and other apps by signing in to Composio on the computer. zerohead runs Composio's CLI on the computer and does not keep a key."
+          : "Connect Gmail, Google Calendar, Slack, GitHub, Linear, Notion and other apps through your own Composio project. zerohead seals your project key on the computer and never sends it back to the app."}
       </p>
 
       {cliOffered && cli ? (
@@ -310,7 +310,7 @@ export function ComposioCard() {
           <Field
             label="Composio API key"
             htmlFor="composio-api-key"
-            hint="The API key of a project on the Composio platform, which starts with ak_ (open your project, then Settings, API Keys). Not your account's key under Sessions & API Key. Typed once, verified with Composio, then sealed on this computer and never shown again."
+            hint="The API key of a project on the Composio platform, which starts with ak_ (open your project, then Settings, API Keys). Not your account's key under Sessions & API Key. Typed once, verified with Composio, then sealed on the computer and never shown again."
           >
             <Input
               id="composio-api-key"
@@ -424,12 +424,12 @@ export function ComposioCard() {
         <div className="space-y-2 border-t border-[var(--border)] pt-3" data-testid="composio-triggers">
           <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
             {triggers.on ? (
-              "Triggers are on. Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for this computer until it takes them."
+              "Triggers are on. Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer until it takes them."
             ) : triggers.linked ? (
-              "Triggers are off. Turned on, Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for this computer. Add triggers on each app's page."
+              "Triggers are off. Turned on, Composio sends events, such as a new email, to zerohead Connect, which keeps them encrypted for the computer. Add triggers on each app's page."
             ) : (
               <>
-                Triggers need this computer linked to zerohead Connect, which receives events while
+                Triggers need the computer linked to zerohead Connect, which receives events while
                 it sleeps.{" "}
                 <Link to={REMOTE_ACCESS_SETTINGS_PATH} className="underline">
                   Link it in Settings → Remote access
@@ -456,7 +456,7 @@ export function ComposioCard() {
           {mayChange && triggers.on && confirmOff ? (
             <div className="space-y-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3">
               <p className="text-xs text-[var(--text)]">
-                Turn off triggers? Composio stops sending events to this computer, and events
+                Turn off triggers? Composio stops sending events to the computer, and events
                 waiting at zerohead Connect are dropped. Your triggers stay, and work again when
                 you turn triggers back on.
               </p>

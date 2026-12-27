@@ -53,7 +53,7 @@ export function FolderPickerSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={title}
-      description={description ?? "Browse folders on this computer and pick one."}
+      description={description ?? "Browse folders on the computer and pick one."}
       size="lg"
       onEscapeKeyDown={(event) => escapeHandlerRef.current?.(event)}
     >

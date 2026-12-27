@@ -2000,7 +2000,8 @@ pub fn on_projects_key(team: &mut Team, key: KeyEvent, view: &TeamView<'_>) -> O
             Some(TeamEffect::Handled)
         }
         KeyCode::Char('n') => {
-            let can_browse = !view.is_remote && view.api_level >= FOLDER_PICKER_API_LEVEL;
+            let can_browse = view.api_level >= FOLDER_PICKER_API_LEVEL
+                && crate::computers::can_change_settings(view.is_remote, view.api_level);
             team.overlay = Some(TeamOverlay::ProjectForm(
                 ProjectFormDialog::new_create(view.company_id.clone()).with_browse(can_browse),
             ));
@@ -2008,7 +2009,8 @@ pub fn on_projects_key(team: &mut Team, key: KeyEvent, view: &TeamView<'_>) -> O
         }
         KeyCode::Char('e') | KeyCode::Enter => {
             if let Some(project) = view.projects.get(team.project_index) {
-                let can_browse = !view.is_remote && view.api_level >= FOLDER_PICKER_API_LEVEL;
+                let can_browse = view.api_level >= FOLDER_PICKER_API_LEVEL
+                    && crate::computers::can_change_settings(view.is_remote, view.api_level);
                 team.overlay = Some(TeamOverlay::ProjectForm(
                     ProjectFormDialog::new_edit(view.company_id.clone(), project)
                         .with_browse(can_browse),
@@ -6122,7 +6124,7 @@ mod tests {
         // Hidden when remote or below API level 43
         for (level, remote) in [
             (FOLDER_PICKER_API_LEVEL - 1, false),
-            (FOLDER_PICKER_API_LEVEL, true),
+            (zerohead_core::REMOTE_SETTINGS_API_LEVEL - 1, true),
         ] {
             let mut team = Team::default();
             on_projects_key(&mut team, key(KeyCode::Char('n')), &view_for(level, remote));
@@ -6138,8 +6140,16 @@ mod tests {
             assert_eq!(form.focus, ProjectFormFocus::Save);
         }
 
-        // Enabled locally at API level 43
-        let view = view_for(FOLDER_PICKER_API_LEVEL, false);
+        // Local browsing works from level 43 and relayed browsing from level 80.
+        let mut local = Team::default();
+        on_projects_key(
+            &mut local,
+            key(KeyCode::Char('n')),
+            &view_for(FOLDER_PICKER_API_LEVEL, false),
+        );
+        assert!(matches!(local.overlay, Some(TeamOverlay::ProjectForm(form)) if form.can_browse));
+
+        let view = view_for(zerohead_core::REMOTE_SETTINGS_API_LEVEL, true);
         let mut team = Team::default();
         on_projects_key(&mut team, key(KeyCode::Char('n')), &view);
         on_projects_key(&mut team, key(KeyCode::Tab), &view);

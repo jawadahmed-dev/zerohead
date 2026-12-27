@@ -16,20 +16,20 @@ Today, creating or editing a project in **More → Projects** (`web/src/pages/Pr
 
 | Option | How it works | Tradeoffs |
 |---|---|---|
-| **A. In-app `FolderPickerSheet` backed by local-only `fs.*` RPCs** | Server lists directories on the host (`fs.list_dirs`) and can create a folder (`fs.create_dir`). Browser renders a responsive `Sheet` with breadcrumbs, search, Git pills, and keyboard navigation. | Works identically on Linux (headless, SSH, WSL2 without X11/Wayland, `systemd --user`), macOS, and Windows (including Session 0 services). Zero external binaries, never hangs on a modal GUI subprocess, works over LAN (`--bind`), works on phones, and surfaces Git repo indicators inline. |
+| **A. In-app `FolderPickerSheet` backed by `fs.*` RPCs** | Server lists directories on the host (`fs.list_dirs`) and can create a folder (`fs.create_dir`). Browser renders a responsive `Sheet` with breadcrumbs, search, Git pills, and keyboard navigation. | Works identically on Linux (headless, SSH, WSL2 without X11/Wayland, `systemd --user`), macOS, and Windows (including Session 0 services). Zero external binaries, never hangs on a modal GUI subprocess, works over LAN (`--bind`), works on phones, and surfaces Git repo indicators inline. |
 | **B. Native OS dialog (`fs.pick_dir` via `osascript` / PowerShell `FolderBrowserDialog` / `zenity` / `kdialog`)** | Server spawns an OS GUI picker process and reads stdout. | Fails in Windows Session 0 background services (`zerohead service install`), headless Linux / `systemd --user` without `DISPLAY`/`WAYLAND_DISPLAY`, and `--bind` LAN sessions where the browser is on another device. Triggers alarming macOS TCC/Finder automation prompts, pops behind the browser window, and cannot show zerohead Git badges or recent project parents. |
 | **C. Hybrid (in-app sheet + optional `fs.pick_dir` button)** | Probes host for `osascript`/`zenity`/PowerShell and adds a second button. | Adds platform-specific subprocess probing, timeout/focus bugs, and extra failure modes when Option A already solves browsing, creating, and selecting cleanly everywhere. |
 
-**Decision: Option A.** Implement a reusable, server-backed `FolderPickerSheet` using local-only `fs.list_dirs` and `fs.create_dir` RPCs. Keep the existing manual path `<Input>` as a secondary fallback in the UI (and the primary input when connected remotely over zerohead Connect or to an older server `< API_LEVEL 43`).
+**Decision: Option A.** Implement a reusable, server-backed `FolderPickerSheet` using `fs.list_dirs` and `fs.create_dir` RPCs. Keep the existing manual path `<Input>` as a secondary fallback in the UI (and the primary input for local servers below API 43 and relayed servers below API 80).
 
 ---
 
 ## 2. Security, privacy, and spending invariants
 
-1. **Strict local-only boundary (`remote == false`):**
+1. **Folder picker access:**
    - `fs.list_dirs` and `fs.create_dir` MUST NEVER expose the host filesystem over zerohead Connect or a remembered-computer proxy.
-   - In `crates/server/src/rpc.rs`, both handlers check `if remote` first and return `Err(RpcError::conflict("Do this on the computer itself.").into())`, matching `projects.inspect_git`, `skills.scan`, `skills.import`, `skills.sources.*`, and `environments.check`.
-   - In the web app, `ProjectsPage.tsx` currently checks `typeof __ZEROHEAD_HOSTED__ !== "undefined" && __ZEROHEAD_HOSTED__`, which misses `isRemote` (switching to another remembered computer from a local web session). Update `ProjectsPage.tsx` to use `const { hosted, isRemote } = useApi(); const localOnlyBlocked = hosted || isRemote;` (matching `SkillsPage.tsx`), so remote sessions never render local-only browse/inspect buttons.
+   - The server can list and create folders on behalf of any paired device from API 80.
+   - In the web app, use `canChangeSettings`. In the terminal, use `can_change_settings`.
 2. **Bounded, non-recursive I/O:**
    - `fs.list_dirs` reads **one directory level only**—never recursive walks—so symlink cycles cannot loop.
    - Symlinks are checked via `fs::metadata` (`is_dir()`): symlinks to directories are traversable; broken/dangling symlinks are skipped silently without failing the request.
@@ -255,7 +255,7 @@ Both methods run inside `rpc::dispatch`, which `ws.rs` executes inside `ws::bloc
   - Rejects relative paths and non-existent / file paths cleanly.
 - **`crates/server/src/rpc.rs` & `crates/server/tests/api.rs`:**
   - Update `every_method_in_the_design_is_implemented` (`METHODS.len()` `+2`, handling `fs.list_dirs` accepting empty `{}` params vs `fs.create_dir` returning `Invalid` on empty `{}`).
-  - Add `host_filesystem_picker_rpcs_are_refused_for_remote_sessions` verifying `fs.list_dirs` and `fs.create_dir` fail with `ErrorCode::Conflict` and `"Do this on the computer itself."` when `remote == true`.
+  - Cover directory listing and creation through the relay and keep the client fallback for older computers.
 - **Cross-platform lint:** run `scripts/cross-lint.sh` to verify `#[cfg(unix)]` / `#[cfg(windows)]` branches compile cleanly.
 - **E2E gate:** run `cargo test -p zerohead-server --test e2e`.
 
@@ -273,7 +273,7 @@ Both methods run inside `rpc::dispatch`, which `ws.rs` executes inside `ws::bloc
 
 ### Documentation & `AGENTS.md`
 
-- Update `site/content/docs/1.get-started/3.your-first-task.md`, `site/content/docs/2.using-zerohead/1.companies-and-agents.md`, and `site/content/docs/2.using-zerohead/18.skills.md` to describe browsing for folders (and note that remote Connect sessions type the path manually).
+- Update `site/content/docs/1.get-started/3.your-first-task.md`, `site/content/docs/2.using-zerohead/1.companies-and-agents.md`, and `site/content/docs/2.using-zerohead/18.skills.md` to describe browsing for folders.
 - Update `AGENTS.md` `Status` and `API_LEVEL` summary for level 43 in the implementation PR.
 
 ---

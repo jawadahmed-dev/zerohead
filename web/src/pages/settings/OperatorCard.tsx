@@ -9,7 +9,7 @@ import {
   useSetOperatorConfig,
 } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasOperator } from "../../api/serverInfo";
+import { canChangeSettings, hasOperator } from "../../api/serverInfo";
 import type { AdapterKind, EffortLevel, OperatorConfig } from "../../api/types";
 import { Button, Card, Field, InlineAlert, Input, Select } from "../../components/ui";
 import { formatErrorMessage } from "../../lib/errors";
@@ -34,7 +34,7 @@ function adapterLabel(adapter: AdapterKind): string {
 
 /**
  * Settings → Tools & integrations → Operator (`#operator`, API level 65).
- * Local-only for writes; read-only remotely over Connect or a remembered-computer proxy.
+ * Read-only where `canChangeSettings` says so.
  */
 export function OperatorCard() {
   const { connection, hosted, isRemote } = useApi();
@@ -91,7 +91,7 @@ export function OperatorCard() {
 
   if (!supported) return null;
 
-  const isLocal = !hosted && !isRemote;
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const configReady = configQuery.isSuccess && Boolean(view) && !configQuery.isError;
   const piHarness = (harnessesQuery.data ?? []).find((h) => h.harness === "pi");
   const piConnected = piHarness?.state === "connected";
@@ -128,7 +128,7 @@ export function OperatorCard() {
   }
 
   async function handleClearAndDisable() {
-    if (!isLocal || !configReady || setConfig.isPending) return;
+    if (!mayChange || !configReady || setConfig.isPending) return;
     setProblem(null);
     setNotice(null);
     const safeLimit = turnsValid
@@ -156,7 +156,7 @@ export function OperatorCard() {
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault();
-    if (!isLocal || !configReady || setConfig.isPending) return;
+    if (!mayChange || !configReady || setConfig.isPending) return;
     setProblem(null);
     setNotice(null);
 
@@ -179,7 +179,7 @@ export function OperatorCard() {
     } else {
       const chosenAdapter = adapter || singleEligibleAdapter;
       if (!chosenAdapter || !eligibleAdapters.some((a) => a.adapter === chosenAdapter)) {
-        setProblem("No eligible adapter is available on this computer.");
+        setProblem("No eligible adapter is available on the computer.");
         return;
       }
       if (!isValidOperatorModel(trimmedModel)) {
@@ -260,7 +260,7 @@ export function OperatorCard() {
         </p>
       ) : null}
 
-      {!isLocal ? (
+      {!mayChange ? (
         <div className="space-y-2" data-testid="operator-remote-readonly">
           <p className="text-xs text-[var(--text-secondary)]">
             To change these settings, open zerohead on the computer running it.
@@ -305,7 +305,7 @@ export function OperatorCard() {
 
           {configReady && eligibleAdapters.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]" data-testid="operator-no-eligible">
-              No eligible adapters are reported by this computer.
+              No eligible adapters are reported by the computer.
             </p>
           ) : eligibleAdapters.length > 0 ? (
             <Field

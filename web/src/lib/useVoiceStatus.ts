@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { queryKeys } from "../api/events";
 import { useApi } from "../api/provider";
-import { hasQuickCapture, hasVoiceSetup } from "../api/serverInfo";
+import { canChangeSettings, hasQuickCapture, hasVoiceSetup } from "../api/serverInfo";
 import type { VoiceMode, VoiceStatus } from "../api/types";
 
 export type VoiceReadinessReason =
@@ -60,7 +60,7 @@ export function describeVoiceReadiness(
       ready: false,
       reason: "loading",
       title: "Checking voice settings…",
-      detail: "Checking whether voice transcription is ready on this computer.",
+      detail: "Checking whether voice transcription is ready on the computer.",
     };
   }
   if (isVoiceReady(status)) {
@@ -81,7 +81,7 @@ export function describeVoiceReadiness(
 
   if (status.mode === "off" || !status.mode) {
     const localHint = options?.supportsSetup
-      ? "Local (whisper-cli, with in-app install on this computer)"
+      ? "Local (whisper-cli, with in-app install on the computer)"
       : "Local (whisper-cli)";
     return {
       ready: false,
@@ -147,6 +147,7 @@ export function useSharedVoiceStatus() {
   const connected = connection.state === "connected";
   const supported = hasQuickCapture(connection.server);
   const supportsSetup = hasVoiceSetup(connection.server);
+  const readOnly = !canChangeSettings({ connection, hosted, isRemote });
 
   const query = useQuery({
     queryKey: queryKeys.voiceStatus(),
@@ -162,7 +163,7 @@ export function useSharedVoiceStatus() {
   const summary = describeVoiceReadiness(status, {
     isLoading: supported && connected && query.isPending && !status,
     isError: query.isError,
-    readOnly: hosted || isRemote,
+    readOnly,
     supportsSetup,
   });
 
@@ -175,7 +176,7 @@ export function useSharedVoiceStatus() {
     supportsSetup,
     supportsZeroCompany: supportsSetup,
     connected,
-    readOnly: hosted || isRemote,
+    readOnly,
     summary,
   };
 }

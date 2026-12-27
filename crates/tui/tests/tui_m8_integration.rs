@@ -30,7 +30,7 @@ use zerohead_tui::browse::Call;
 use zerohead_tui::client::RpcClient;
 use zerohead_tui::computers::{OpenError, Opened, open_computer, state_for};
 use zerohead_tui::problems::ProblemKind;
-use zerohead_tui::settings::{ComputersCall, ON_THE_COMPUTER, SettingsCall, SettingsResult};
+use zerohead_tui::settings::{ComputersCall, ON_THE_COMPUTER, SettingsCall};
 use zerohead_tui::state::{ActionPostEffect, ActionResult, AppState, KeyAction, Screen};
 use zerohead_tui::theme::ColorMode;
 use zerohead_tui::updates::UpdateCall;
@@ -339,44 +339,41 @@ async fn adds_a_computer_by_code_switches_to_it_and_back_then_renames_and_remove
     press(&mut remote_app, KeyCode::Char('p'));
     assert_eq!(remote_app.status_notice.as_deref(), Some(ON_THE_COMPUTER));
 
-    // Updates on the remembered computer: the state is read, and every change is refused in the
-    // computer's own words. The screen says so without sending anything.
+    // A remembered computer at API 80 accepts update settings.
+    let level = zerohead_core::REMOTE_SETTINGS_API_LEVEL;
+    assert!(remote_app.api_level >= level);
     let state: UpdateStatus = remote
         .client
         .call("update.status", &Empty {})
         .await
-        .expect("a remote session may read the update state");
-    for call in [
-        UpdateCall::Check,
-        UpdateCall::Apply,
-        UpdateCall::SetMode(UpdateMode::Off),
-        UpdateCall::DismissNotes("0.2.0".into()),
-    ] {
-        let SettingsResult::Update(_, Err(words)) =
-            zerohead_tui::settings::execute(&remote.client, SettingsCall::Update(call.clone()))
-                .await
-        else {
-            panic!("{call:?} was not refused");
-        };
-        assert!(words.contains(ON_THE_COMPUTER), "{call:?}: {words}");
-    }
-    assert_eq!(
-        remote_app
-            .settings
-            .updates
-            .data
-            .as_ref()
-            .map(|s| &s.running),
-        Some(&state.running)
-    );
-    remote_app.status_notice = None;
+        .unwrap();
     press(&mut remote_app, KeyCode::Char('u'));
-    let text = frame_text(&remote_app);
-    assert!(text.contains("Updates"), "{text}");
+    let words = frame_text(&remote_app);
+    assert!(words.contains("Updates"), "{words}");
     assert!(
-        text.contains(&format!("zerohead {}", state.running)),
-        "{text}"
+        words.contains(&format!("zerohead {}", state.running)),
+        "{words}"
     );
+    assert!(words.contains("Check now"), "{words}");
+    let KeyAction::Calls(update_calls) = press(&mut remote_app, KeyCode::Char('o')) else {
+        panic!("expected an update mode change");
+    };
+    assert!(matches!(
+        update_calls.as_slice(),
+        [Call::Settings(SettingsCall::Update(UpdateCall::SetMode(
+            UpdateMode::Off
+        )))]
+    ));
+    run(&remote.client, &control, &mut remote_app, update_calls).await;
+    let saved: UpdateStatus = remote
+        .client
+        .call("update.status", &Empty {})
+        .await
+        .unwrap();
+    assert_eq!(saved.mode, UpdateMode::Off);
+
+    // The same screen keeps its old refusal at API 79.
+    remote_app.api_level = level - 1;
     for key in ['c', 'u', 'o', 'n', 'a'] {
         assert_eq!(press(&mut remote_app, KeyCode::Char(key)), KeyAction::None);
         assert_eq!(
@@ -386,6 +383,7 @@ async fn adds_a_computer_by_code_switches_to_it_and_back_then_renames_and_remove
         );
         remote_app.status_notice = None;
     }
+    remote_app.api_level = level;
     press(&mut remote_app, KeyCode::Esc);
 
     // And back to this computer: the remote's socket is closed first.

@@ -1,0 +1,133 @@
+package app.zerohead.mobile.screens.memory
+
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.model.MemoryChange
+import app.zerohead.mobile.model.MemoryChangePage
+import app.zerohead.mobile.model.MemoryProposal
+import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.rpc.ApiError
+import app.zerohead.mobile.shell.Here
+
+@Composable
+internal fun MemoryChangesScreen(here: Here, agent: String?) {
+    Screen(here.onBack, "Memory") {
+        item {
+            Say("Changes")
+            MemoryReadOnly(here, agent)
+        }
+        memoryHistory(here, agent, null)
+    }
+}
+
+@Composable
+internal fun MemoryHistory(here: Here, agent: String?, path: String?) {
+    val api = here.api.memory(agent)
+    val history = rememberLive(here.computer, here.key("memory/history/$agent/$path"), { MemoryChanges.pages(it, agent) }) { api.changes(path) }
+    Loaded(history, "Loading changes…") { first ->
+        var older by remember(first) { mutableStateOf<MemoryChangePage?>(null) }
+        var rows by remember(first) { mutableStateOf(first.changes) }
+        var selected by remember { mutableStateOf<MemoryChange?>(null) }
+        val more = rememberWork()
+        if (path != null) Label("Page history")
+        if (rows.isEmpty()) Note("No changes yet.")
+        rows.forEach { change ->
+            ListRow(change.message, "${change.authorName} · ${agoWords(change.changedAt, here.all.now)}", { selected = change }, trailing = { Chevron() })
+        }
+        val next = if (older == null) first.older else older?.older
+        if (next != null) PlainButton("Load older changes", enabled = !more.busy) {
+            more.run {
+                val nextPage = api.changes(path, next)
+                rows = (rows + nextPage.changes).distinctBy { it.id }
+                older = nextPage
+            }
+        }
+        Trouble(more.error)
+        selected?.let { change ->
+            val diff = rememberLive(here.computer, here.key("memory/diff/$agent/${change.id}"), { false }) { api.diff(change.id) }
+            var undo by remember { mutableStateOf(false) }
+            Sheet(
+                "Change diff", { selected = null },
+                out = { PlainButton("Close") { selected = null } },
+                main = {
+                    if (here.canWriteMemory(agent) && diff.value != null) OutlineButton("Undo this change") { undo = true }
+                },
+            ) {
+                Text(change.message)
+                change.paths.forEach { Note("${it.action} · ${it.path}") }
+                Loaded(diff, "Loading diff…") { Exact(it.ifBlank { "No text changes." }) }
+            }
+            if (undo && here.canWriteMemory(agent)) ConfirmSheet(
+                "Undo this change?", "This writes a new change that reverses the one you reviewed.", "Undo", { undo = false }, calm = true,
+            ) {
+                api.undo(change.id)
+                history.refresh()
+                undo = false
+                selected = null
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MemoryProposalsScreen(here: Here, agent: String?) {
+    val proposals = memoryProposals(here, agent)
+    var selected by remember { mutableStateOf<MemoryProposal?>(null) }
+    Screen(here.onBack, "Memory") {
+        item {
+            Say("Waiting for review")
+            MemoryReadOnly(here, agent)
+        }
+        live(proposals, "Loading proposals…") { list ->
+            if (list.isEmpty()) item { Note("Nothing is waiting for your review.") }
+            items(list.sortedBy { it.createdAt }, key = { it.id }) { proposal ->
+                ListRow(proposal.path, here.authorName(proposal.author), { selected = proposal }, trailing = { Chevron() })
+            }
+        }
+    }
+    selected?.let { picked ->
+        val proposal = proposals.value.orEmpty().firstOrNull { it.id == picked.id }
+        if (proposal == null) {
+            LaunchedEffect(picked.id) { selected = null }
+        } else {
+            val api = here.api.memory(agent)
+            var reason by remember(proposal.id) { mutableStateOf("") }
+            val work = rememberWork()
+            val current = rememberLive(here.computer, here.key("memory/review/current/$agent/${proposal.path}"), { MemoryChanges.pages(it, agent) }) {
+                try {
+                    listOf(api.page(proposal.path))
+                } catch (error: ApiError) {
+                    if (error.code != "not_found") throw error
+                    emptyList()
+                }
+            }
+            val writable = here.canWriteMemory(agent)
+            Sheet("Review change", { selected = null }, busy = work.busy, error = work.error,
+                out = { PlainButton("Close", enabled = !work.busy) { selected = null } },
+                main = {
+                    if (writable) Actions {
+                        OutlineButton("Reject", enabled = !work.busy) {
+                            work.run { api.review(proposal.id, false, reason); selected = null; proposals.refresh() }
+                        }
+                        MainButton("Approve", enabled = !work.busy && current.value != null && current.error == null) {
+                            work.run { api.review(proposal.id, true); selected = null; proposals.refresh() }
+                        }
+                    }
+                },
+            ) {
+                Text(proposal.path)
+                Note(here.authorName(proposal.author))
+                Loaded(current, "Loading current page…") { pages ->
+                    pages.firstOrNull()?.let { Label("Current page"); Exact(it.content) }
+                }
+                Label("Proposed page")
+                Exact(proposal.content)
+                if (writable) Field("Reason for rejection (optional)") {
+                    Input(reason, { reason = it }, "Reason for rejection (optional)", enabled = !work.busy)
+                }
+            }
+        }
+    }
+}

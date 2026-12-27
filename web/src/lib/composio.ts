@@ -34,13 +34,6 @@ export function describeMonthlyCalls(count: number): string {
   return `${count.toLocaleString("en-US")} Composio calls this month`;
 }
 
-export function canChangeComposioKey(session: {
-  hosted: boolean;
-  isRemote: boolean;
-}): boolean {
-  return !session.hosted && !session.isRemote;
-}
-
 export function toolkitNeedsApiKey(toolkit: ComposioToolkit): boolean {
   const managedOAuth = toolkit.managed_auth_schemes.some(
     (scheme) => scheme.toUpperCase() === "OAUTH2" || scheme.toUpperCase() === "OAUTH1",

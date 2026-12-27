@@ -2,6 +2,6 @@
 import type { VoiceStatus } from "./VoiceStatus";
 
 /**
- * `voice.install_cancel` result (local-only).
+ * `voice.install_cancel` result.
  */
 export type VoiceInstallCancelResult = { cancelled: boolean, status: VoiceStatus, };

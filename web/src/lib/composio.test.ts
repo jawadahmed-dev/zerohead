@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  canChangeComposioKey,
   describeAccountStatus,
   describeMonthlyCalls,
   hasNewerVersion,
@@ -27,12 +26,6 @@ describe("composio helpers", () => {
     expect(describeMonthlyCalls(0)).toBe("No Composio calls this month");
     expect(describeMonthlyCalls(1)).toBe("1 Composio call this month");
     expect(describeMonthlyCalls(42)).toBe("42 Composio calls this month");
-  });
-
-  it("only allows changing the install Composio key on the local computer", () => {
-    expect(canChangeComposioKey({ hosted: false, isRemote: false })).toBe(true);
-    expect(canChangeComposioKey({ hosted: true, isRemote: false })).toBe(false);
-    expect(canChangeComposioKey({ hosted: false, isRemote: true })).toBe(false);
   });
 
   it("identifies API-key toolkits vs OAuth toolkits", () => {

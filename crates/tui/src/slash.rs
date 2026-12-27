@@ -82,7 +82,7 @@ pub struct SlashConfirmPayload {
     pub action_payload: SlashExecuteParams,
 }
 
-/// Error returned when a mutating `/mode <value>` command is attempted over a remote connection
+/// Error returned when an older computer refuses mutating `/mode <value>` over a remote connection
 /// (matching `crates/server/src/slash/controls.rs`).
 pub const REMOTE_MODE_ERR: &str = "Change execution mode on the computer itself.";
 
@@ -142,11 +142,9 @@ pub enum SlashResult {
     },
 }
 
-/// Transport-level refusal for mutating `/mode <value>` over any remote connection (Connect or
-/// direct non-loopback). Returns `Some(SlashResult::Executed { result: Err(..) })` without
-/// issuing any RPC.
-pub fn guard_remote_mode(call: &SlashCall, is_remote: bool) -> Option<SlashResult> {
-    if !is_remote {
+/// Refuses mutating `/mode <value>` on an older remote computer before issuing an RPC.
+pub fn guard_remote_mode(call: &SlashCall, read_only: bool) -> Option<SlashResult> {
+    if !read_only {
         return None;
     }
     let SlashCall::Execute {
@@ -169,7 +167,7 @@ pub fn guard_remote_mode(call: &SlashCall, is_remote: bool) -> Option<SlashResul
 }
 
 pub async fn execute(client: &RpcClient, call: SlashCall) -> SlashResult {
-    if let Some(refused) = guard_remote_mode(&call, client.is_remote()) {
+    if let Some(refused) = guard_remote_mode(&call, !client.can_change_settings()) {
         return refused;
     }
     match call {
@@ -311,7 +309,7 @@ impl SlashState {
     }
 
     /// Handles keys while a `ConfirmRequired` modal is active.
-    pub fn on_confirm_key(&mut self, key: KeyEvent, is_remote: bool) -> Option<Option<SlashCall>> {
+    pub fn on_confirm_key(&mut self, key: KeyEvent, read_only: bool) -> Option<Option<SlashCall>> {
         let confirm = self.pending_confirm.as_mut()?;
         match confirm.key(key) {
             ConfirmKey::Stay => Some(None),
@@ -322,7 +320,7 @@ impl SlashState {
             }
             ConfirmKey::Send => {
                 let mut payload = confirm.kind.action_payload.clone();
-                if is_remote && is_mutating_mode_command(&payload.input) {
+                if read_only && is_mutating_mode_command(&payload.input) {
                     confirm.fail(REMOTE_MODE_ERR);
                     self.busy = false;
                     return Some(None);

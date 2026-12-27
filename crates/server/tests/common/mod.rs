@@ -2,6 +2,8 @@
 //! a WebSocket client for the client protocol, and a small HTTP client.
 #![allow(dead_code)]
 
+pub mod relay;
+
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;

@@ -334,12 +334,7 @@ impl crate::Server {
 }
 
 /// Dispatches a `standalone_chat.*` RPC method. Allowed on both local and remote Connect sessions.
-pub(crate) async fn dispatch(
-    state: &AppState,
-    method: &str,
-    raw: Value,
-    remote: bool,
-) -> Outcome<Value> {
+pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outcome<Value> {
     match method {
         "standalone_chat.ui_blocks" => {
             let p: zerohead_core::StandaloneChatUiBlocksParams = rpc::params(raw)?;
@@ -362,12 +357,12 @@ pub(crate) async fn dispatch(
         "standalone_chat.create" => {
             let p: StandaloneChatCreateParams = rpc::params(raw)?;
             state.standalone_chat.require_writer()?;
-            rpc::result(create(state, p, remote).await?)
+            rpc::result(create(state, p).await?)
         }
         "standalone_chat.send" => {
             let p: StandaloneChatSendParams = rpc::params(raw)?;
             state.standalone_chat.require_writer()?;
-            rpc::result(send(state, p, remote).await?)
+            rpc::result(send(state, p).await?)
         }
         "standalone_chat.cancel" => {
             let p: StandaloneChatCancelParams = rpc::params(raw)?;
@@ -592,7 +587,6 @@ async fn get(state: &AppState, p: StandaloneChatGetParams) -> Outcome<Standalone
 async fn create(
     state: &AppState,
     p: StandaloneChatCreateParams,
-    remote: bool,
 ) -> Outcome<StandaloneChatCreateResult> {
     let normalized_model = p
         .model
@@ -652,7 +646,7 @@ async fn create(
     .await?;
 
     if let Some(content) = initial_message {
-        match dispatch_chat_message(state, chat.id.clone(), content, remote, None).await {
+        match dispatch_chat_message(state, chat.id.clone(), content, None).await {
             Ok(DispatchedChatMessage::Turn {
                 summary,
                 user_message,
@@ -712,7 +706,6 @@ async fn dispatch_chat_message(
     state: &AppState,
     chat_id: StandaloneChatId,
     content: String,
-    remote: bool,
     staged_upload_ids: Option<Vec<String>>,
 ) -> Outcome<DispatchedChatMessage> {
     if content.starts_with('/') {
@@ -727,7 +720,6 @@ async fn dispatch_chat_message(
                 chat_id: Some(chat_id.clone()),
                 confirm_agent_update: None,
             },
-            remote,
             staged_upload_ids.is_none(),
         )
         .await?;
@@ -826,14 +818,10 @@ async fn dispatch_chat_message(
     })
 }
 
-async fn send(
-    state: &AppState,
-    p: StandaloneChatSendParams,
-    remote: bool,
-) -> Outcome<StandaloneChatSendResult> {
+async fn send(state: &AppState, p: StandaloneChatSendParams) -> Outcome<StandaloneChatSendResult> {
     let ids = p.staged_upload_ids.filter(|ids| !ids.is_empty());
     let content = validate_content(&p.content, ids.is_some())?;
-    match dispatch_chat_message(state, p.chat_id, content, remote, ids).await? {
+    match dispatch_chat_message(state, p.chat_id, content, ids).await? {
         DispatchedChatMessage::Turn {
             user_message,
             assistant_message,

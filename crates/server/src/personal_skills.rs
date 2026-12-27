@@ -21,7 +21,8 @@ use zerohead_memory::{
 use crate::AppState;
 use crate::rpc::{Outcome, memory_message, params, result};
 use crate::skills::{
-    import_into, scan_into, skill_summary, to_core_frontmatter, to_mem_frontmatter,
+    hide_skill_source_error, import_into, scan_into, skill_summary, to_core_frontmatter,
+    to_mem_frontmatter,
 };
 
 fn changed(state: &AppState) {
@@ -110,7 +111,7 @@ fn detail(state: &AppState, repo: &MemoryRepo, path: &str, remote: bool) -> Outc
                     tracing::warn!(%error, source_id = %source.id, "linked skill source is unavailable");
                     RpcError::invalid("Linked skill source is unavailable.")
                 } else {
-                    RpcError::invalid(error)
+                    RpcError::invalid(format!("{error} ({})", source.path))
                 }
             })?
             .into_iter()
@@ -228,9 +229,6 @@ fn add_source(
 
 pub(crate) fn dispatch(state: &AppState, method: &str, raw: Value, remote: bool) -> Outcome<Value> {
     match method {
-        "scan" | "import" | "sources.add" | "sources.remove" | "sources.sync" if remote => {
-            return Err(RpcError::conflict("Do this on the computer itself.").into());
-        }
         "sources.list" => {
             let _: Empty = params(raw)?;
             let sources = state
@@ -241,6 +239,7 @@ pub(crate) fn dispatch(state: &AppState, method: &str, raw: Value, remote: bool)
                     if let Ok(files) = scan_registered_folder(Path::new(&source.path)) {
                         source.skill_count = files.len() as u32;
                     }
+                    hide_skill_source_error(&mut source, remote);
                     source
                 })
                 .collect();
@@ -264,6 +263,7 @@ pub(crate) fn dispatch(state: &AppState, method: &str, raw: Value, remote: bool)
             if let Ok(files) = scan {
                 updated.skill_count = files.len() as u32;
             }
+            hide_skill_source_error(&mut updated, remote);
             changed(state);
             return result(SkillSourcesSyncResult {
                 sources: vec![updated],

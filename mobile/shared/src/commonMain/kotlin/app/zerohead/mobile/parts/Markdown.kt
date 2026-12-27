@@ -1,0 +1,67 @@
+package app.zerohead.mobile.parts
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.zerohead.mobile.theme.Zh
+import com.mikepenz.markdown.compose.Markdown
+import com.mikepenz.markdown.model.DefaultMarkdownColors
+import com.mikepenz.markdown.model.DefaultMarkdownTypography
+import com.mikepenz.markdown.model.markdownPadding
+
+/** Only these open. A page an agent wrote may name any other kind of address. */
+internal fun safeAddress(raw: String): String? = raw.trim().takeIf { address ->
+    address.none { it.isISOControl() } && Regex("^(https?://|mailto:)\\S+$", RegexOption.IGNORE_CASE).matches(address)
+}
+
+/**
+ * What an agent or the owner wrote, as the web's `SafeMarkdown` draws it. A picture in it is not
+ * fetched, because that would tell its server that it was read.
+ */
+@Composable
+fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+    val colors = Zh.colors
+    val type = Zh.type
+    val opens = LocalUriHandler.current
+    val safely = remember(opens) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                safeAddress(uri)?.let(opens::openUri)
+            }
+        }
+    }
+    val body = type.body.copy(fontSize = 14.sp, lineHeight = 22.75.sp, color = colors.text)
+    val head = body.copy(fontWeight = FontWeight(600), lineHeight = 1.35.sp * 20)
+    val code = type.code.copy(fontSize = 12.sp, lineHeight = 19.5.sp, color = colors.text)
+    CompositionLocalProvider(LocalUriHandler provides safely) {
+        SelectionContainer(modifier) {
+            Markdown(
+                text,
+                colors = DefaultMarkdownColors(
+                    text = colors.text, codeBackground = colors.hover, inlineCodeBackground = colors.hover, dividerColor = colors.line, tableBackground = colors.hover,
+                    highlightText = colors.text, highlightBackground = colors.current,
+                ),
+                typography = DefaultMarkdownTypography(
+                    h1 = head.copy(fontSize = 20.sp), h2 = head.copy(fontSize = 18.sp), h3 = head.copy(fontSize = 16.sp, lineHeight = 24.sp),
+                    h4 = head.copy(fontSize = 14.sp, lineHeight = 20.sp), h5 = head.copy(fontSize = 14.sp, lineHeight = 20.sp), h6 = head.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                    text = body, code = code, inlineCode = body.copy(fontFamily = type.code.fontFamily, fontSize = 12.sp), quote = body.copy(color = colors.textSecondary),
+                    paragraph = body, ordered = body, bullet = body, list = body, table = body,
+                    textLink = TextLinkStyles(SpanStyle(fontWeight = FontWeight(500), textDecoration = TextDecoration.Underline)),
+                ),
+                padding = markdownPadding(block = 5.dp, list = 2.dp, listItemTop = 2.dp, listItemBottom = 2.dp, codeBlock = PaddingValues(12.dp)),
+            )
+        }
+    }
+}

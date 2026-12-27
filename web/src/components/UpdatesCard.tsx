@@ -2,12 +2,11 @@ import { useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { useApplyUpdate, useCheckForUpdate, useSetUpdateMode, useUpdateStatus } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasUpdateNotes, hasUpdates } from "../api/serverInfo";
+import { canChangeSettings, hasUpdateNotes, hasUpdates } from "../api/serverInfo";
 import { isApiError, type UpdateMode } from "../api/types";
 import {
   MODE_WORDS,
   canApply,
-  canChangeUpdates,
   updateInProgress,
   updateLine,
   whatsNewHeading,
@@ -28,8 +27,7 @@ export function refusalWords(error: unknown): string {
 /**
  * Settings → Updates (`plan/10` §6): one line of state, the three modes, Update now and Check
  * now. Plain text; an update never needs the owner, so there is no amber. Only a computer of
- * API level 8 has any of it, and a remote session (the hosted app, or a remembered computer)
- * sees the state and no control. Each press is sent once and the controls wait for the answer.
+ * API level 8 has any of it. Where `canChangeSettings` says no, it shows the state and no control. Each press is sent once and the controls wait for the answer.
  */
 export function UpdatesCard() {
   const { connection, hosted, isRemote } = useApi();
@@ -47,7 +45,7 @@ export function UpdatesCard() {
 
   if (!hasUpdates(connection.server)) return null;
   const current = status.data;
-  const mayChange = canChangeUpdates({ hosted, isRemote });
+  const mayChange = canChangeSettings({ connection, hosted, isRemote });
   const notesSupported = hasUpdateNotes(connection.server);
   const availableNotes = notesSupported ? (current?.available_notes ?? []) : [];
   const installedNotes = notesSupported ? (current?.installed_notes ?? []) : [];
@@ -84,7 +82,7 @@ export function UpdatesCard() {
           {!current.can_update && current.why_not ? (
             <p className="text-xs text-[var(--text-secondary)]">{current.why_not}</p>
           ) : null}
-          {/* Update now shows what changed in its dialog. A remote session has no such dialog. */}
+          {/* Update now shows what changed in its dialog. A device that cannot update has no such dialog. */}
           {availableNotes.length > 0 && current.available && !mayChange ? (
             <div className="space-y-2">
               <button

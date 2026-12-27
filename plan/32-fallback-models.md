@@ -166,7 +166,7 @@ Advances `API_LEVEL` to the next available level (`FALLBACK_MODELS_API_LEVEL`; `
 | `agents.update` | Company | Adds optional `fallback_chain?: FallbackTarget[]`, `fallback_mode?: "inherit" \| "custom" \| "off"` |
 | `companies.update_settings` | Company | Adds optional `default_fallback_chain?: FallbackTarget[]` |
 | `fallback.cooldowns` | Install | none → `{cooldowns: AdapterCooldown[]}` |
-| `fallback.clear_cooldown` | Install (local only) | `{adapter, model_key?}` → `{cooldowns: AdapterCooldown[]}` ("Try primary now") |
+| `fallback.clear_cooldown` | Install | `{adapter, model_key?}` → `{cooldowns: AdapterCooldown[]}` ("Try primary now") |
 | `fallback.changed` | Install event | `{cooldowns: AdapterCooldown[]}` (sent to all sessions when a cooldown is set or cleared) |
 
 `Run` gains optional fields: `effective_adapter?: AdapterKind`, `effective_model?: string`, `fallback_reason?: "usage_window" | "auth_expired" | "quota_overloaded"`, `fallback_index?: number`.
@@ -184,7 +184,7 @@ Advances `API_LEVEL` to the next available level (`FALLBACK_MODELS_API_LEVEL`; `
   - While the primary is full or on cooldown and a fallback is covering: a quiet note `"Using fallback: Codex. Claude Code resets at 15:20."` (or `"Claude Code is on cooldown until 14:40"` with a **Try primary now** button).
 - **Company Settings (`/settings`):**
   - New **Default fallback models** section: configure the company-wide ordered fallback chain, with the same paid-API/budget warning when OpenRouter is included.
-  - Active cooldowns are also listed quietly on Spending → Usage (next to subscription usage windows) with **Clear** ("Try primary now"), local-only like `usage.clear`.
+  - Active cooldowns are also listed quietly on Spending → Usage (next to subscription usage windows) with **Clear** ("Try primary now"). A paired device can clear a cooldown from API 80.
 - **Inbox (`plan/29`) & Activity:**
   - Normal `usage_window` or transient `quota_overloaded` failover is **quiet** (no Inbox noise — fallback is doing what the owner asked) and recorded in Activity (`run.fallback_selected`).
   - `auth_expired` creates one deduplicated Inbox item (`kind: "to_read"`, cause key `adapter_auth:<adapter>`): `"Claude Code is signed out. Agents with a fallback are using their backup model; others are waiting."` Closes automatically once the harness reconnects or a run on it succeeds.
@@ -205,7 +205,7 @@ No test ever calls a live provider or real CLI.
   - Loop guard: 2 fallbacks all failing → tries primary (0), fallback 1 (1), fallback 2 (2) once each and stops cleanly as failed with wakeup marked `done` (never cycles back to 0).
   - Budget guard: company/team/agent hard-stop budget reached → blocks immediately and NEVER invokes fallback; a fallback run on OpenRouter records `costs.adapter = pi`, `costs.model = anthropic/...`, and counts toward the agent/team/company budget.
   - Usage-window attribution: Claude Code agent falling back to Codex that emits `UsageWindow` records the window against `codex`, NOT `claude_code`.
-- **Store & server tests (`crates/store`, `crates/server`):** Migrations, validation (rejecting disconnected harnesses, `http`/`process`, duplicates, invalid OpenRouter slugs, invalid effort), `fallback.clear_cooldown` local-only guard, and `API_LEVEL` gating.
+- **Store & server tests (`crates/store`, `crates/server`):** Migrations, validation (rejecting disconnected harnesses, `http`/`process`, duplicates, invalid OpenRouter slugs, invalid effort), `fallback.clear_cooldown` from paired devices, and `API_LEVEL` gating.
 - **Web & TUI tests:** `whatHappened.ts` fallback sentences, agent & company fallback editors, paid-API confirmation warning, cooldown clear button, API-level gating, and Playwright E2E with `zerohead-fake-agent`.
 
 ## 8. Decisions for the owner
@@ -233,7 +233,7 @@ Each question has a recommendation.
 1. **Core types & migrations:** `FallbackTarget`, `FallbackMode`, `FallbackReason`, `AdapterCooldown`, `AgentHold::FallbackExhausted`; instance migration (`adapter_cooldowns`) and company migration (`agents.fallback_*`, `company_settings.default_fallback_chain`, `runs.effective_*` / `fallback_*`, `wakeups.attempted_fallbacks`).
 2. **Classifier, resolution & attribution fixes:** `crates/engine/src/fallback.rs`, validation in `agent_config.rs`, `record_usage` and `record_usage_window` attributed to `effective_adapter`/`effective_model`, `apply_holds` fallback awareness, unit tests.
 3. **Scheduler failover & safety guards:** Pre-start target selection, early-failure same-wakeup handoff (zero-tool-call guard, `attempted_fallbacks` loop prevention), budget-before-fallback enforcement, `auth_expired` Inbox item, auto-clear on `harness.connect` / `openrouter.set_key`, fake-agent integration tests.
-4. **Server RPC & API level:** `agents.update` & `companies.update_settings` fallback fields, `fallback.cooldowns`, `fallback.clear_cooldown` (local-only), `fallback.changed` event, bump `API_LEVEL` (`FALLBACK_MODELS_API_LEVEL`).
+4. **Server RPC & API level:** `agents.update` & `companies.update_settings` fallback fields, `fallback.cooldowns`, `fallback.clear_cooldown`, `fallback.changed` event, bump `API_LEVEL` (`FALLBACK_MODELS_API_LEVEL`).
 5. **Web app:** `whatHappened.ts` fallback sentences, Run/Runs actual-adapter display, Agent detail inline Fallback editor, Company Settings default fallback editor, paid-API confirmation warning, Spending cooldown clear, `hasFallbackModels` gating, unit + Playwright E2E tests.
 6. **Terminal UI & docs:** TUI agent/company fallback editors, Spending cooldown clear, `what_happened.rs` fallback sentences, and site docs page + updates to Budgets and OpenRouter docs.
 

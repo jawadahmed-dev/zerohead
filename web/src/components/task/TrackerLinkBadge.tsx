@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useSyncTrackerNow } from "../../api/hooks";
 import { useApi } from "../../api/provider";
+import { canChangeSettings } from "../../api/serverInfo";
 import type { Approval, CompanyId, TaskId, TaskTrackerLinkSummary } from "../../api/types";
 import { formatErrorMessage } from "../../lib/errors";
 import { formatRelativeTime, formatTimestamp } from "../../lib/format";
@@ -111,7 +112,7 @@ export function TaskTrackerPanel({
   links: readonly TaskTrackerLinkSummary[];
   pendingApprovals: readonly Approval[];
 }) {
-  const { hosted, isRemote } = useApi();
+  const { connection, hosted, isRemote } = useApi();
   const syncNow = useSyncTrackerNow();
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -119,10 +120,10 @@ export function TaskTrackerPanel({
 
   if (links.length === 0) return null;
 
-  const readOnlyLocal = hosted || isRemote;
+  const readOnly = !canChangeSettings({ connection, hosted, isRemote });
 
   async function handleSync(link: TaskTrackerLinkSummary) {
-    if (readOnlyLocal || syncNow.isPending) return;
+    if (readOnly || syncNow.isPending) return;
     setSyncingId(link.integration_id);
     setError(null);
     setNotice(null);
@@ -151,7 +152,7 @@ export function TaskTrackerPanel({
     >
       <div className="tracker-detail-head">
         <h2 className="tracker-detail-title">External tracker</h2>
-        {readOnlyLocal ? (
+        {readOnly ? (
           <span className="tracker-detail-local-note">
             Manual sync runs on this computer itself.
           </span>
@@ -253,8 +254,8 @@ export function TaskTrackerPanel({
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={readOnlyLocal || syncNow.isPending}
-                  title={readOnlyLocal ? "Sync trackers on this computer itself." : undefined}
+                  disabled={readOnly || syncNow.isPending}
+                  title={readOnly ? "Sync trackers on this computer itself." : undefined}
                   onClick={() => void handleSync(link)}
                 >
                   <RefreshCw size={13} strokeWidth={1.75} aria-hidden="true" />
