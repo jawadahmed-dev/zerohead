@@ -1,0 +1,225 @@
+package app.zerohead.mobile.screens.tasks
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.taskDescendants
+import app.zerohead.mobile.lib.taskStatus
+import app.zerohead.mobile.lib.trackerProvider
+import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.TaskTrackerLink
+import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.Field
+import app.zerohead.mobile.parts.Input
+import app.zerohead.mobile.parts.Label
+import app.zerohead.mobile.parts.ListRow
+import app.zerohead.mobile.parts.MainButton
+import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.Option
+import app.zerohead.mobile.parts.OutlineButton
+import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.shared.DictateButton
+import app.zerohead.mobile.shared.ModelChoice
+import app.zerohead.mobile.shared.ModelRow
+import app.zerohead.mobile.shell.Here
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
+
+@Composable
+internal fun TaskRelations(here: Here, task: Task, all: List<Task>) {
+    val parent = all.firstOrNull { it.id == task.parentTaskId }
+    val children = all.filter { it.parentTaskId == task.id && it.kind != "chat" }
+    val blockers = task.blockedBy.mapNotNull { id -> all.firstOrNull { it.id == id } }
+    val unblocks = all.filter { it.id != task.id && task.id in it.blockedBy && it.kind != "chat" }
+    for ((label, related) in listOf("Parent task" to listOfNotNull(parent), "Subtasks" to children, "Blocked by" to blockers, "Unblocks" to unblocks)) {
+        if (related.isNotEmpty()) {
+            Label(label)
+            for (other in related) {
+                val owner = other.assigneeAgentId?.let(here.all::nameOf)
+                ListRow("#${other.number} ${other.title}", listOfNotNull(taskStatus(other.status), owner).joinToString(" · "),
+                    { here.go(TaskRoute(other.id)) })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () -> Unit) {
+    var task by remember(current) { mutableStateOf(current) }
+    var title by rememberSaveable { mutableStateOf(current.title) }
+    var description by rememberSaveable { mutableStateOf(current.description) }
+    var dirty by rememberSaveable { mutableStateOf(false) }
+    var add by rememberSaveable { mutableStateOf("") }
+    var delegate by rememberSaveable { mutableStateOf<String?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
+    val work = rememberWork()
+    val personal = task.kind == "personal"
+    val assignee = here.all.agentList.firstOrNull { it.id == task.assigneeAgentId }
+    val owner = task.assigneeAgentId ?: task.assigneeTeamId?.let { "team:$it" }.orEmpty()
+    val choices = Assignee.options(here.all.agentList, here.all.teams.value.orEmpty()).filter { it.value != Assignee.PERSONAL }
+    val descendants = taskDescendants(all, task.id)
+    val enabled = !work.busy
+    fun patch(fields: JsonObjectBuilder.() -> Unit) = work.run {
+        task = here.api.tasks.update(task.id, fields)
+        refresh()
+    }
+    fun JsonObjectBuilder.assign(target: String) {
+        val picked = Assignee.of(target)
+        if (picked.team != null) put("assignee_team_id", picked.team)
+        else put("assignee_agent_id", picked.agent)
+    }
+    fun dependsOn(start: Task, target: String): Boolean {
+        val byId = all.associateBy { it.id }
+        val queue = ArrayDeque(start.blockedBy)
+        val seen = mutableSetOf(start.id)
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (id == target) return true
+            if (seen.add(id)) queue.addAll(byId[id]?.blockedBy.orEmpty())
+        }
+        return false
+    }
+    Raised {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Field("Title", action = { DictateButton(here, enabled) { title = appendDictation(title, it); dirty = true } }) {
+                Input(if (dirty) title else task.title, { title = it; if (!dirty) description = task.description; dirty = true }, "Title", enabled = enabled)
+            }
+            Field("Description", action = { DictateButton(here, enabled) { description = appendDictation(description, it); dirty = true } }) {
+                Input(if (dirty) description else task.description, { description = it; if (!dirty) title = task.title; dirty = true },
+                    "Description", placeholder = "Add details, context or acceptance criteria…", enabled = enabled, rows = 5)
+            }
+            if (dirty) Actions {
+                MainButton("Save changes", enabled = enabled && title.isNotBlank()) {
+                    work.run {
+                        task = here.api.tasks.update(task.id) { put("title", title.trim()); put("description", description) }
+                        dirty = false
+                        refresh()
+                    }
+                }
+                PlainButton("Discard", enabled = enabled) { title = task.title; description = task.description; dirty = false }
+            }
+            Select("Status", statusOptions, task.status, { patch { put("status", it) } }, enabled = enabled)
+            Select("Priority", priorityOptions, task.priority, { patch { put("priority", it) } }, enabled = enabled)
+            if (personal) {
+                Note("A personal todo never runs an agent.")
+                val target = delegate
+                if (target == null) PlainButton("Delegate to agent…", enabled = enabled) { delegate = "" }
+                else {
+                    Note("This turns your todo into company work. The assignee can read the details and comments and may start immediately.")
+                    Select("Delegate to", listOf(Option("", "Choose an agent or team")) + choices.filter { it.value.isNotEmpty() },
+                        target, { delegate = it }, enabled = enabled)
+                    Actions {
+                        OutlineButton("Confirm delegation", enabled = enabled && target.isNotBlank()) {
+                            patch { put("kind", "work"); assign(target) }
+                        }
+                        PlainButton("Cancel", enabled = enabled) { delegate = null }
+                    }
+                }
+            } else {
+                val owners = if (owner.isNotEmpty() && choices.none { it.value == owner }) choices + Option(owner, here.all.nameOf(task.assigneeAgentId)) else choices
+                Select("Assignee", owners, owner, { target ->
+                    patch {
+                        assign(target)
+                        val nextAgent = here.all.agentList.firstOrNull { it.id == target }
+                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process")) {
+                            if (task.modelOverride != null) put("model_override", null as String?)
+                            if (task.effortOverride != null) put("effort_override", null as String?)
+                        }
+                    }
+                }, enabled = enabled)
+            }
+            val projects = here.all.projects.value.orEmpty()
+            Select("Project", listOf(Option("", "No project")) + projects.map { Option(it.id, it.name) },
+                task.projectId.orEmpty(), { patch { put("project_id", it.ifEmpty { null }) } }, enabled = enabled)
+            val parents = all.filter { it.id != task.id && it.id !in descendants && it.kind != "chat" }
+            Select("Parent task", listOf(Option("", "None")) + parents.map { Option(it.id, "#${it.number} ${it.title}") },
+                task.parentTaskId.orEmpty(), { patch { put("parent_task_id", it.ifEmpty { null }) } }, enabled = enabled)
+            if (!personal) {
+                Select("Workspace", listOf(Option("", "Follow the agent or project"), Option("in_place", "In place"), Option("worktree", "Worktree")),
+                    task.workspaceMode.orEmpty(), { patch { put("workspace_mode", it.ifEmpty { null }) } }, enabled = enabled && task.worktree == null)
+                val adapter = assignee?.adapter ?: "claude_code"
+                if (adapter !in setOf("http", "process")) {
+                    ModelRow(here, "Model override", adapter, ModelChoice(task.modelOverride, task.effortOverride), enabled) { next ->
+                        patch { put("model_override", next.model); put("effort_override", next.effort) }
+                    }
+                    if (task.modelOverride != null || task.effortOverride != null) PlainButton("Reset override to default", enabled = enabled) {
+                        patch { put("model_override", null as String?); put("effort_override", null as String?) }
+                    }
+                }
+            }
+            Label("Subtasks")
+            for (child in all.filter { it.parentTaskId == task.id && it.kind != "chat" }) {
+                ListRow(child.title, taskStatus(child.status), { here.go(TaskRoute(child.id)) })
+            }
+            OutlineButton("Add subtask", enabled = enabled) { here.go(NewTaskRoute(parent = task.id)) }
+            Label("Blockers")
+            if (task.blockedBy.isEmpty()) Note("No blockers. Agents cannot mark a task done while it has open blockers.")
+            fun saveBlockers(ids: List<String>) = patch { put("blocked_by", JsonArray(ids.map(::JsonPrimitive))) }
+            for (id in task.blockedBy) {
+                val blocker = all.firstOrNull { it.id == id }
+                if (blocker != null) TextLink("#${blocker.number} ${blocker.title}") { here.go(TaskRoute(id)) }
+                OutlineButton("Remove blocker ${blocker?.title ?: id}", enabled = enabled) { saveBlockers(task.blockedBy - id) }
+            }
+            val options = all.filter { it.id != task.id && it.id !in task.blockedBy && it.kind != "chat" && !dependsOn(it, task.id) }
+            if (options.isNotEmpty()) {
+                Select("Add blocker task", listOf(Option("", "Add a blocker…")) + options.map { Option(it.id, "#${it.number} ${it.title}") }, add, { add = it }, enabled = enabled)
+                OutlineButton("Add", enabled = enabled && add.isNotBlank() && options.any { it.id == add }) {
+                    saveBlockers(task.blockedBy + add)
+                    add = ""
+                }
+            }
+            if (assignee != null && !personal) {
+                OutlineButton(if (assignee.status == "paused") "${assignee.name} is paused" else "Run ${assignee.name} on this task",
+                    enabled = enabled && assignee.status != "paused") {
+                    work.run {
+                        here.api.tasks.runNow(task.id, assignee.id)
+                        statusNotice = "Wakeup queued for ${assignee.name}."
+                    }
+                }
+            }
+            statusNotice?.let { Note(it) }
+            Trouble(work.error)
+        }
+    }
+}
+
+internal fun externalHttpUrl(raw: String?): String? = raw?.trim()?.takeIf { link ->
+    (link.startsWith("https://", ignoreCase = true) || link.startsWith("http://", ignoreCase = true)) &&
+        link.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').let { it.isNotBlank() && '@' !in it } &&
+        link.none { it.isWhitespace() || it.isISOControl() || it == '\\' }
+}
+
+@Composable
+internal fun TaskTrackers(links: List<TaskTrackerLink>) {
+    val uri = LocalUriHandler.current
+    Label("Project trackers")
+    for (link in links) Raised {
+        val url = externalHttpUrl(link.externalUrl)
+        val title = "${trackerProvider(link.kind)} · ${link.integrationName} · ${link.externalKey}"
+        if (url == null) Label(title) else TextLink(title) { uri.openUri(url) }
+        Note(link.externalStatus)
+        Note(when (link.syncState) {
+            "synced" -> "Synced"
+            "pending_approval" -> "Waiting for approval"
+            "error" -> "Sync error"
+            else -> capitalize(link.syncState.replace('_', ' '))
+        })
+        link.lastError?.let { Trouble(it) }
+    }
+}

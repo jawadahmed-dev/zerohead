@@ -5,16 +5,22 @@ import kotlin.test.assertEquals
 
 class TasksTest {
     @Test
+    fun taskListInEveryLook() = everyLook("tasks-list") {
+        press("Tasks")
+        see("More filters")
+    }
+
+    @Test
     fun aTask() = openApp(ANSWERS + ("tasks.comment" to "{}")) {
         press("Tasks")
         see("Compare the prices")
         picture("tasks")
         check("tasks")
         press("Compare the prices of three suppliers")
-        see("Look at shipping")
+        see("Nordic is cheapest")
         picture("task")
         check("task")
-        scrollTo("And with shipping?")
+        scrollTo("Comments")
         type("Write to this task", "Yes, with shipping")
         press("Send")
         assertEquals("Yes, with shipping", sent("tasks.comment").word("body"))
@@ -25,9 +31,10 @@ class TasksTest {
         see("needs you")
         type("New task", "Print the labels")
         press("Add details")
-        see("Who does it?")
+        see("Assignee")
         picture("new-task")
         check("new task")
+        press("Assignee, Unassigned")
         press("Ada")
         press("Create task")
         val sent = sent("tasks.create")
