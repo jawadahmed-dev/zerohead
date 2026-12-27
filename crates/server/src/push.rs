@@ -280,7 +280,7 @@ fn usage_fingerprint(label: &str, used_pct: f32, resets_at: &Option<i64>) -> Str
 /// An alert (approval, failure, question, …) goes to every subscription. The live notification
 /// goes only to devices that asked for it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Audience {
+pub(crate) enum Audience {
     Everyone,
     LiveOnly,
 }
@@ -375,7 +375,13 @@ fn deliver_payload(
     for subscription in subscriptions {
         // A Connect device's notification goes through the service, encrypted here.
         if let Some(connect_device_id) = connect_devices.get(&subscription.device_id) {
-            crate::connect::push(state, connect_device_id, &subscription, payload.as_bytes());
+            crate::connect::push(
+                state,
+                connect_device_id,
+                &subscription,
+                payload.as_bytes(),
+                audience,
+            );
             continue;
         }
         let message = match build_message(&private_key, &subscription, payload.as_bytes()) {

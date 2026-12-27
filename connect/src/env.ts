@@ -31,6 +31,13 @@ export interface Env {
    */
   PUSH_ALLOW_LOOPBACK?: string;
 
+  /**
+   * The JSON of a Google service account that may send through Firebase Cloud Messaging, for the
+   * Android app (PROTOCOL.md §8.3). A secret (`wrangler secret put`). Without it the app is told
+   * that this service cannot send it notifications. Browsers do not need it.
+   */
+  FCM_SERVICE_ACCOUNT?: string;
+
   /** Relay operational limits (stringified integers from Wrangler vars). */
   RELAY_MAX_DEVICES_PER_COMPUTER?: string;
   RELAY_DEVICE_RATE_LIMIT_MAX?: string;

@@ -28,10 +28,12 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.character.CharacterStage
 import app.zerohead.mobile.connect.ChannelClosed
 import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.data.Account
@@ -45,6 +47,7 @@ import app.zerohead.mobile.theme.Appearance
 import app.zerohead.mobile.theme.Design
 import app.zerohead.mobile.theme.ZeroheadTheme
 import app.zerohead.mobile.theme.Zh
+import io.ktor.client.engine.mock.MockEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -254,15 +257,17 @@ fun openApp(
     fontScale: Float = 1f,
     paired: Boolean = false,
     chosen: Map<String, String> = emptyMap(),
+    notifications: MemoryNotifications? = null,
+    service: MockEngine? = null,
     test: TestPhone.() -> Unit,
 ) {
     val computer = TableComputer(answers)
     val scope = CoroutineScope(Dispatchers.Swing + Job())
     val rpc = RpcClient { computer }
     rpc.start(scope)
-    val signIn = SignIn("token", computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
+    val signIn = SignIn("token", device = ConnectDevice("d1", "Test phone", "key"), computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
     val settings = chosen + mapOf("zerohead.design" to look.design.name.lowercase(), "zerohead.theme" to if (look.dark) "dark" else "light")
-    val platform = MemoryPlatform(chosen = settings)
+    val platform = MemoryPlatform(chosen = settings, notifications = notifications, service = service)
     val appearance = Appearance(platform.settings)
     val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
     try {

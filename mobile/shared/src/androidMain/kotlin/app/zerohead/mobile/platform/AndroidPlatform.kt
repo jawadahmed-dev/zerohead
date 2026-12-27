@@ -32,10 +32,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class AndroidPlatform(context: Context, override val serviceUrl: String, override val appVersion: String) : Platform {
+class AndroidPlatform(
+    context: Context,
+    override val serviceUrl: String,
+    override val appVersion: String,
+    override val notifications: PhoneNotifications? = null,
+) : Platform {
     override val deviceName: String =
         "${Build.MANUFACTURER.replaceFirstChar(Char::titlecase)} ${Build.MODEL}".take(100)
-    override val deviceKeys: DeviceKeyStore = AndroidDeviceKeys()
+    override val deviceKeys: DeviceKeyStore = AndroidKeys("zerohead.device")
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
 
@@ -52,33 +57,29 @@ private const val STORE = "AndroidKeyStore"
 
 private fun store(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
 
-/** The device key, made in the Android Keystore for key agreement only. It never leaves it. */
-private class AndroidDeviceKeys : DeviceKeyStore {
+/** A key made in the Android Keystore for key agreement only. It never leaves it. */
+class AndroidKeys(private val alias: String) : DeviceKeyStore {
     private val lock = Mutex()
 
     override suspend fun loadOrCreate(): AgreementKey = lock.withLock {
         withContext(Dispatchers.IO) {
             val store = store()
-            if (!store.containsAlias(ALIAS)) {
+            if (!store.containsAlias(alias)) {
                 KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).run {
                     initialize(
-                        KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_AGREE_KEY)
+                        KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_AGREE_KEY)
                             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                             .build(),
                     )
                     generateKeyPair()
                 }
             }
-            KeystoreKey(store.getKey(ALIAS, null) as PrivateKey, store.getCertificate(ALIAS).publicKey as ECPublicKey)
+            KeystoreKey(store.getKey(alias, null) as PrivateKey, store.getCertificate(alias).publicKey as ECPublicKey)
         }
     }
 
     override suspend fun delete() = lock.withLock {
-        withContext(Dispatchers.IO) { store().deleteEntry(ALIAS) }
-    }
-
-    private companion object {
-        const val ALIAS = "zerohead.device"
+        withContext(Dispatchers.IO) { store().deleteEntry(alias) }
     }
 }
 

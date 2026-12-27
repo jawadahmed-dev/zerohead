@@ -69,6 +69,7 @@ import {
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
 import { allowPushLoopback } from "./push/endpoint.js";
+import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
 
@@ -1035,6 +1036,7 @@ export function createApp(options: AppOptions = {}) {
       userId: user.id,
       deviceId,
       endpoint: body["endpoint"],
+      ...(body["fid"] === undefined ? {} : { app: fcmAddress(c.env, body["fid"]) }),
       extraAllowedHosts: c.env.PUSH_ALLOWED_EXTRA_HOSTS,
       allowLoopback: allowPushLoopback(c.env.PUSH_ALLOW_LOOPBACK),
     });
@@ -1070,6 +1072,7 @@ export function createApp(options: AppOptions = {}) {
       ciphertext: body["ciphertext"],
       ttl: body["ttl"],
       urgency: body["urgency"],
+      replaces: body["replaces"],
       pushFetch: options.pushFetch,
     });
     return c.json(result);

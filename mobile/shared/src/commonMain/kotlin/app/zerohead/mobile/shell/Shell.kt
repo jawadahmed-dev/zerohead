@@ -47,6 +47,8 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.theme.ViewChoice
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /** Everything behind an open computer. */
@@ -68,6 +70,29 @@ fun Shell(phone: Phone) {
     var startingFirst by remember(computer) { mutableStateOf(false) }
     val all = companies.value
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
+    val notifications = phone.account.notifications
+    val pressed by remember(notifications) { notifications?.phone?.pressed ?: MutableStateFlow(null) }.collectAsStateWithLifecycle()
+    LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
+        val to = pressed ?: return@LaunchedEffect
+        if (all.isNullOrEmpty() || connection !is ConnectionState.Connected) return@LaunchedEffect
+        val shown = (all.firstOrNull { it.id == chosen } ?: all.first()).id
+        val link = try {
+            findLink(computer, listOf(shown) + all.map { it.id }, to)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            Link(Section.INBOX)
+        }
+        chosen = link.company?.takeIf { id -> all.any { it.id == id } } ?: shown
+        sections.open(link.section, link.route)
+        notifications?.phone?.pressed?.value = null
+    }
+    // Google may give the app another address, and the service or the computer may have forgotten it.
+    LaunchedEffect(notifications, connection is ConnectionState.Connected) {
+        if (connection is ConnectionState.Connected) {
+            val _ = runCatching { notifications?.repeat(phone.stage.signIn, computer) }
+        }
+    }
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.

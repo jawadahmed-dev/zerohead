@@ -1,6 +1,6 @@
 # 53 — Mobile apps for Android and iPhone
 
-> **Status (2026-12-27):** the apps have the web app's screens (`mobile/`). Notifications are next. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
+> **Status (2026-12-27):** the apps have the web app's screens (`mobile/`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
 
 ## 1. Decisions
 
@@ -23,22 +23,25 @@
 - **Approvals:** Approve appears only when everything it allows is on the screen (`canApprove`). For an outside action that is every word from `approvals.payload`.
 - **Chats:** replies while they are written, threads, the tool and model of a chat, Answer only, files, dictation, and the cards agents show, which are answered in place.
 - **Settings:** all five sections. The computer's own settings can be changed from any paired device from API level 80. On an older computer they are read-only. Connect account, starting a pairing code, other computers and company bundles by path stay on the computer.
+- **Notifications on Android:** the web app's alerts and live status (`connect/PROTOCOL.md` §8.3). The computer seals them for a key of the app's own, Connect hands them to Firebase Cloud Messaging, and only the app can open them. Settings turns them on. A press opens the thing itself, in whichever company it is in. Nothing is decided from a notification.
 
 ## 3. What was found while building
 
 - The computer sends one event for what happened, not one for each thing that follows. A new approval is also in the Inbox, and only `approval.requested` says so. The `…Changes` object at the end of each file in `data/` holds these connections and has to stay in step with `web/src/api/events.ts`.
+- A computer needs nothing new to reach the app: it seals for whatever key a device gave it. Only the live status got a mark (`Urgency::Status`), so that one and not a hundred waits for a phone that is away.
+- Google replaced registration tokens with installation IDs (`fid`) in 2026. The app uses only the new ones.
 - Compose 1.13 needs Android SDK 37.1 to compile. The app still targets 36.
 
 ## 4. What is next
 
 | Milestone | Contents | Needs from the owner |
 |---|---|---|
-| 2. Notifications | Android and iPhone do not take the web's push. Connect has to deliver through Google (FCM) and Apple (APNs), and the computer has to encrypt for the app's own key, so that neither they nor Connect can read a notification. A protocol revision, a Connect migration and an API level. | A Firebase project, and an Apple Developer account with a push key |
+| 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
 Smaller things the web app has and these apps do not: taking over a bot's browser, subtask and blocker lines in Graph, and what a hand-off came from in Team's delegation flow. Files picked for a message are dropped when its screen closes.
 
-Until milestone 2 the web app on the Home Screen has notifications and these apps do not.
+Until milestone 2 an iPhone gets notifications only from the web app on its Home Screen.
 
 ## 5. Not checked
 

@@ -35,7 +35,7 @@ private val p256: ECParameterSpec = AlgorithmParameters.getInstance("EC").run {
 }
 
 /** A key with known bytes. The app itself has no way to make one. */
-private class KnownKey(private val private: ByteArray, override val publicKey: ByteArray) : AgreementKey {
+internal class KnownKey(private val private: ByteArray, override val publicKey: ByteArray) : AgreementKey {
     override suspend fun agree(peer: ByteArray): ByteArray {
         val keys = KeyFactory.getInstance("EC")
         val point = ECPoint(BigInteger(1, peer.copyOfRange(1, 33)), BigInteger(1, peer.copyOfRange(33, 65)))

@@ -137,13 +137,15 @@ pub enum Urgency {
     Low,
     Normal,
     High,
+    /// Normal, and it takes the place of the one before while the device is away.
+    Status,
 }
 impl Urgency {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::VeryLow => "very-low",
             Self::Low => "low",
-            Self::Normal => "normal",
+            Self::Normal | Self::Status => "normal",
             Self::High => "high",
         }
     }

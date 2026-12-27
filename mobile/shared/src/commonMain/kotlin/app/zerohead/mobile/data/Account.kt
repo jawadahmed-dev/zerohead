@@ -39,6 +39,9 @@ class Account(private val platform: Platform, private val scope: CoroutineScope)
     private val service = ConnectService(platform)
     private var connection: Job? = null
 
+    /** Null where the app cannot get notifications. */
+    val notifications: Notifications? = platform.notifications?.let { Notifications(platform, it) { service } }
+
     var stage by mutableStateOf<Stage>(Stage.Starting)
         private set
 
@@ -115,6 +118,7 @@ class Account(private val platform: Platform, private val scope: CoroutineScope)
             if (!anyway) throw error
         }
         close()
+        notifications?.forget()
         platform.secrets.clear()
         platform.deviceKeys.delete()
         stage = Stage.SignedOut
@@ -135,7 +139,7 @@ class Account(private val platform: Platform, private val scope: CoroutineScope)
 
     private suspend fun save(signIn: SignIn) = platform.secrets.set(SIGN_IN, WireJson.encodeToString(signIn))
 
-    private companion object {
+    internal companion object {
         const val SIGN_IN = "sign-in"
     }
 }

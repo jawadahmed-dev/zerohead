@@ -6,3 +6,5 @@ local.properties
 *.jks
 xcuserdata/
 Local.xcconfig
+# Names the Firebase project. README.md says where it comes from.
+google-services.json
