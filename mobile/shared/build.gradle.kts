@@ -52,6 +52,7 @@ kotlin {
             implementation(libs.markdown)
         }
         androidMain.dependencies {
+            implementation(libs.activity.compose)
             implementation(libs.androidx.core)
             implementation(libs.ktor.okhttp)
             implementation(libs.cryptography.jdk)

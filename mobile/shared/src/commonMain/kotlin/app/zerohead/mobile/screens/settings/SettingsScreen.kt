@@ -114,14 +114,16 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     }
     val anchoredIndex = cards.indexOfFirst { it.id == anchor }
     var cardHeight by remember(anchor) { mutableIntStateOf(0) }
-    val backRow = if (here.onBack == null) 0 else 1
+    // Without a company there is no bar at the bottom to leave by.
+    val back = here.onBack ?: if (here.company.id.isEmpty()) ({ here.sections.open(Section.HOME) }) else null
+    val backRow = if (back == null) 0 else 1
     LaunchedEffect(section, anchor, anchoredIndex, backRow) {
         if (anchoredIndex >= 0) {
             snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
             state.scrollToItem(anchoredIndex + 2 + backRow)
         } else state.scrollToItem(0)
     }
-    Screen(here.onBack, state = state) {
+    Screen(back, state = state) {
         item("settings-title") { Say("Settings", section.about(here.company.name)) }
         item("settings-tabs") {
             val sections = SettingsSection.entries.filter { it != SettingsSection.COMPANY || here.company.id.isNotEmpty() }

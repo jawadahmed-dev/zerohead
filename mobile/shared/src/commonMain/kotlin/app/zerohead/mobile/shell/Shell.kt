@@ -65,21 +65,31 @@ fun Shell(phone: Phone) {
     val current = rememberSaveable(saver = keepSection) { mutableStateOf(if (phone.appearance.view == ViewChoice.CHATS) Section.CHATS else Section.HOME) }
     val lastWork = rememberSaveable(saver = keepSection) { mutableStateOf(Section.HOME) }
     val sections = remember { Sections(current, lastWork) }
+    var startingFirst by remember(computer) { mutableStateOf(false) }
     val all = companies.value
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
-    if (company != null) {
+    if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
         key(company.id) { CompanyShell(phone, company, all, sections, connection) { chosen = it } }
         return
     }
     if (all != null) {
-        if (sections.now == Section.SETTINGS) {
+        if (company == null && sections.now == Section.SETTINGS) {
+            // The computer's own settings, such as connecting a tool, need no company.
             CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection) {}
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Box(Modifier.weight(1f)) { FirstCompanyScreen(phone) }
-                Button("Settings", Modifier.align(Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
+                Box(Modifier.weight(1f)) {
+                    FirstCompanyScreen(phone, { startingFirst = true }) { made, chat ->
+                        companies.value = all.filterNot { it.id == made.id } + made
+                        chosen = made.id
+                        if (chat != null) sections.open(Section.CHATS, chat)
+                        startingFirst = false
+                        companies.refresh()
+                    }
+                }
+                if (company == null) Button("Settings", Modifier.align(Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
             }
         }
         return

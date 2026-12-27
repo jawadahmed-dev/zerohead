@@ -1,0 +1,211 @@
+package app.zerohead.mobile.screens.start
+
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.zerohead.mobile.data.*
+import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Phone
+
+@Composable
+internal fun NewCompanyScreen(here: Here) {
+    Screen(here.onBack) {
+        item {
+            Say("New company")
+            CompanyStart(here.computer, "blank") { here.back(); here.choose(it.id) }
+        }
+    }
+}
+
+@Composable
+fun FirstCompanyScreen(phone: Phone, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit) {
+    val computer = phone.computer
+    val paired = phone.stage.signIn.paired
+    var leaving by remember { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf<String?>(null) }
+    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
+        if (mode == null) FirstBot(computer, starting, created, { mode = it })
+        else {
+            Card {
+                Say("Create your first company", "Start blank, pick a starter template, or import a portable bundle.")
+                CompanyStart(computer, mode ?: "blank") { created(it, null) }
+            }
+            PlainButton("Start with a bot") { mode = null }
+        }
+        if (paired) PlainButton("Forget this computer") { leaving = true }
+    }
+    if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
+}
+
+@Composable
+private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit, other: (String) -> Unit) {
+    val tools = rememberLive(computer, "first-start/harnesses", { it.name.startsWith("harness.") }) { computer.install.tools() }
+    val tool = tools.value?.firstOrNull { it.state == "connected" }
+    var bot by rememberSaveable { mutableStateOf("") }
+    var what by rememberSaveable { mutableStateOf("") }
+    var company by rememberSaveable { mutableStateOf("") }
+    var tried by rememberSaveable { mutableStateOf<String?>(null) }
+    var made by remember { mutableStateOf<Company?>(null) }
+    val work = rememberWork()
+    Card {
+        Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
+        if (tools.value != null && tool == null) Note("Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. What you write here is kept.")
+        if (!tools.settled) Loading("Checking your tools…")
+        if (tools.error != null) Failed("Your tools could not be checked.", onRetry = tools::refresh)
+        Field("Bot’s name") { Input(bot, { bot = it }, "Bot’s name", enabled = !work.busy) }
+        Field("What should it help with?") { Input(what, { what = it }, "What should it help with?", rows = 2, enabled = !work.busy) }
+        Field("Company name", hint = if (made != null) "It is made already. Only the bot is missing." else null) {
+            Input(company, { company = it }, "Company name", enabled = !work.busy && made == null)
+        }
+        if (tool != null) Note("It answers with ${tool.label}. Nothing runs until you write.")
+        Trouble(work.error)
+        MainButton(if (work.busy) "Starting…" else "Start chatting", enabled = tool != null && !work.busy) {
+            val harness = tool ?: return@MainButton
+            work.run {
+                val name = bot.trim()
+                val role = what.trim()
+                val companyName = company.trim()
+                require(name.isNotEmpty()) { "Give the bot a name." }
+                require(role.isNotEmpty()) { "Say what it should help with." }
+                require(companyName.isNotEmpty()) { "Give the company a name." }
+                starting()
+                val list = computer.companies()
+                val chosen = list.firstOrNull { it.id == made?.id } ?: list.firstOrNull { it.name == tried }
+                    ?: run {
+                        tried = companyName
+                        computer.start.create(companyName)
+                    }
+                made = chosen
+                val api = computer.company(chosen.id)
+                val agent = api.agents.list().firstOrNull() ?: computer.start.createBot(chosen.id, name, role, harness.harness)
+                val chat = api.chats.open(agent.id)
+                created(chosen, ChatRoute(chat.taskId, agent.name))
+            }
+        }
+    }
+    val saved = made
+    if (saved != null) PlainButton("Go on without a bot", enabled = !work.busy) { created(saved, null) }
+    else Actions {
+        PlainButton("Only a company", enabled = !work.busy && tried == null) { other("blank") }
+        PlainButton("Use a template", enabled = !work.busy && tried == null) { other("template") }
+        PlainButton("Import a company", enabled = !work.busy && tried == null) { other("import") }
+    }
+}
+
+private val importAdapters = mapOf(
+    "claude_code" to "Claude Code", "codex" to "Codex", "cursor" to "Cursor",
+    "opencode" to "OpenCode", "pi" to "Pi", "antigravity" to "Antigravity",
+)
+
+@Composable
+private fun CompanyStart(computer: Computer, initial: String, created: (Company) -> Unit) {
+    val api = computer.start
+    var tab by rememberSaveable { mutableStateOf(initial) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var archive by remember { mutableStateOf<CompanyBundle.Archive?>(null) }
+    var mapping by remember { mutableStateOf(CompanyMapping()) }
+    var introduce by rememberSaveable { mutableStateOf(false) }
+    var pickError by remember { mutableStateOf<String?>(null) }
+    val work = rememberWork()
+    val templates = rememberLive(computer, "start/templates", { false }, ask = tab == "template") { api.templates() }
+    val source = remember(tab, selected, archive) {
+        when (tab) {
+            "template" -> selected?.let(CompanyBundle::Template)
+            "import" -> archive
+            else -> null
+        }
+    }
+    val pick = rememberBundlePicker { result ->
+        if (!work.busy && tab == "import") {
+            pickError = result.exceptionOrNull()?.message
+            result.getOrNull()?.let {
+                archive = it
+                name = ""
+                mapping = CompanyMapping()
+            }
+        }
+    }
+    val preview = source?.let { value ->
+        val id = remember(value, mapping) { newKey() }
+        rememberLive(computer, "start/preview/$id", { false }) { api.preview(value, mapping) }
+    }
+    LaunchedEffect(preview?.value) {
+        preview?.value?.preview?.name?.let { if (name.isBlank()) name = it }
+    }
+    Filters(listOf(Filter("blank", "Blank"), Filter("template", "Template"), Filter("import", "Import")), tab, { next ->
+        if (!work.busy && tab != next) {
+            tab = next
+            selected = null
+            archive = null
+            mapping = CompanyMapping()
+            name = ""
+            pickError = null
+        }
+    })
+    when (tab) {
+        "blank" -> Field("Company name") { Input(name, { name = it }, "Company name", placeholder = "Acme Labs", enabled = !work.busy) }
+        "template" -> {
+            Label("Starter templates")
+            Loaded(templates, "Loading starter templates…") { available ->
+                if (available.isEmpty()) Note("No starter templates available on this computer.")
+                available.forEach { template ->
+                    Choice(
+                        template.name,
+                        "${template.description}\n${template.agents} agents · ${template.teams} teams · ${template.routines} routines · ${template.memoryPages} memory pages",
+                        selected == template.id, enabled = !work.busy,
+                    ) {
+                        selected = template.id
+                        name = template.name
+                        mapping = CompanyMapping()
+                    }
+                }
+            }
+        }
+        "import" -> {
+            Note(archive?.name ?: "Choose a .zerohead.tar.gz bundle")
+            Note("Up to 1.4 MB.")
+            OutlineButton("Choose file…", enabled = !work.busy, onClick = pick)
+            Trouble(pickError)
+        }
+    }
+    if (preview != null) Loaded(preview, "Inspecting bundle…") { result ->
+        Field("Company name") { Input(name, { name = it }, "Company name", placeholder = result.preview.name, enabled = !work.busy) }
+        Note("All imported agents and routines start paused so you can review instructions, budgets, and project paths before any work runs.")
+        val summary = result.preview
+        Note("${summary.teams.size} teams · ${summary.agents.size} agents · ${summary.routines.size} routines · ${summary.budgets.size} budgets · ${summary.memoryPages} memory pages")
+        if (result.agents.isNotEmpty()) Label("Agent harness mapping")
+        result.connectedHarnesses.take(3).forEach { harness ->
+            PlainButton("Use ${importAdapters[harness] ?: harness} for all", enabled = !work.busy) { mapping = CompanyMapping(harness) }
+        }
+        result.agents.forEach { agent ->
+            val options = (result.connectedHarnesses + listOf(agent.recommended, agent.target)).distinct()
+                .filter { it in importAdapters }.map { Option(it, importAdapters.getValue(it)) }
+            val recommended = "Recommended: ${importAdapters[agent.recommended] ?: agent.recommended}"
+            val remapped = if (agent.remapped) " · remapped to ${importAdapters[agent.target] ?: agent.target}" else ""
+            val status = if (agent.connected) "" else " · not connected yet"
+            Field("Harness for ${agent.name}", hint = recommended + remapped + status) {
+                Select("Harness for ${agent.name}", options, agent.target, { mapping = mapping.copy(agents = mapping.agents + (agent.id to it)) }, enabled = !work.busy)
+            }
+        }
+        result.warnings.forEach { Note(it) }
+        Check("Queue an introduction run when each agent is resumed", introduce, { introduce = it }, enabled = !work.busy)
+    }
+    Trouble(work.error)
+    val action = when (tab) {
+        "template" -> "Create from template"
+        "import" -> "Import company"
+        else -> "Create company"
+    }
+    MainButton(action, enabled = !work.busy && (tab == "blank" || preview?.value != null && preview.error == null)) {
+        work.run {
+            val createdCompany = if (tab == "blank") {
+                require(name.isNotBlank()) { "Enter a name for your company." }
+                api.create(name.trim())
+            } else api.import(requireNotNull(source), mapping, name, introduce)
+            created(createdCompany)
+        }
+    }
+}

@@ -1,13 +1,6 @@
 package app.zerohead.mobile.contract
 
-import app.zerohead.mobile.model.ActivityEntry
-import app.zerohead.mobile.model.EnvironmentCheck
-import app.zerohead.mobile.model.Project
-import app.zerohead.mobile.model.ProjectGit
-import app.zerohead.mobile.model.Routine
-import app.zerohead.mobile.model.RoutineSchedule
-import app.zerohead.mobile.model.SavedLens
-import app.zerohead.mobile.model.WorkSettings
+import app.zerohead.mobile.model.*
 
 class WorkContract : Contract(
     "Project" to Project.serializer(),
@@ -18,4 +11,10 @@ class WorkContract : Contract(
     "Routine" to Routine.serializer(),
     "RoutineSchedule" to RoutineSchedule.serializer(),
     "Activity" to ActivityEntry.serializer(),
+    "LensSection" to LensPart.serializer(),
+    "UiBlockPayload" to ViewResult.serializer(),
+    "EntityRef" to ViewEntity.serializer(),
+    "Attachment" to LibraryAttachment.serializer(),
+    "MediaLibraryItem" to MediaItem.serializer(),
+    "AttachmentsListCompanyResult" to MediaPageResult.serializer(),
 )

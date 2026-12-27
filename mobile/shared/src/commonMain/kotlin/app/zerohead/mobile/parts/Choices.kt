@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -237,7 +238,7 @@ fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifi
 fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, count: Int? = null, needsYou: Boolean = false, role: Role = Role.Tab, onClick: () -> Unit) {
     val colors = Zh.colors
     // The fill is 30 high as on the web, and the place to press is 44.
-    Box(modifier.clip(ControlShape).selectable(on, role = role, onClick = onClick).heightIn(min = Finger), Alignment.Center) {
+    Box(modifier.clip(ControlShape).selectable(on, role = role, onClick = onClick).widthIn(min = Finger).heightIn(min = Finger), Alignment.Center) {
         Row(
             Modifier.background(if (on) colors.current else Color.Transparent, ControlShape).heightIn(min = 30.dp).padding(horizontal = 11.dp, vertical = 4.dp),
             Arrangement.spacedBy(7.dp),
