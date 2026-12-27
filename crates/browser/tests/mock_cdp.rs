@@ -65,6 +65,7 @@ struct MockCdpState {
     resumed_sessions: Vec<String>,
     session_commands: Vec<(Option<String>, String)>,
     push_tx: Option<mpsc::UnboundedSender<Value>>,
+    gone_sessions: Vec<String>,
 }
 
 async fn start_mock_cdp_server(
@@ -117,6 +118,19 @@ async fn start_mock_cdp_server(
                         .await
                         .session_commands
                         .push((session_id.clone(), method.to_owned()));
+
+                    let gone = match &session_id {
+                        Some(sid) => state.lock().await.gone_sessions.contains(sid),
+                        None => false,
+                    };
+                    if gone {
+                        let error = json!({
+                            "id": id,
+                            "error": { "code": -32001, "message": "Session with given id not found." }
+                        });
+                        let _ = write.send(Message::Text(error.to_string().into())).await;
+                        continue;
+                    }
 
                     match method {
                         "Target.createTarget" => {
@@ -823,6 +837,7 @@ async fn popup_and_child_targets_enforce_fetch_and_launch_args_keep_popup_blocki
                 "waitingForDebugger": true,
                 "targetInfo": {
                     "targetId": "popup-bad-target",
+                    "openerId": tab.target_id,
                     "type": "page",
                     "url": "http://169.254.169.254/latest/meta-data"
                 }
@@ -867,6 +882,7 @@ async fn popup_and_child_targets_enforce_fetch_and_launch_args_keep_popup_blocki
                 "waitingForDebugger": true,
                 "targetInfo": {
                     "targetId": "popup-child-target",
+                    "openerId": tab.target_id,
                     "type": "page",
                     "url": "about:blank"
                 }
@@ -913,6 +929,41 @@ async fn popup_and_child_targets_enforce_fetch_and_launch_args_keep_popup_blocki
         );
     }
 
+    // The popup is the active tab now. Another one beyond the page limit is closed.
+    let active = session.active_tab().await.unwrap();
+    assert_eq!(active.session_id, "popup-child-sess");
+    session.create_tab(None).await.unwrap();
+    session.create_tab(None).await.unwrap();
+    session.switch_tab(&active.tab_id).await.unwrap();
+    push_tx
+        .send(json!({
+            "method": "Target.attachedToTarget",
+            "params": {
+                "sessionId": "popup-over-sess",
+                "waitingForDebugger": true,
+                "targetInfo": {
+                    "targetId": "popup-over-target",
+                    "openerId": tab.target_id,
+                    "type": "page",
+                    "url": ""
+                }
+            }
+        }))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !mock_state
+            .lock()
+            .await
+            .closed_targets
+            .contains(&"popup-over-target".to_owned())
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a popup beyond the page limit must be closed");
+    assert_eq!(session.list_tabs().await.len(), 4);
+
     // Subsequent Fetch.requestPaused on the popup child session to an SSRF IP is rejected!
     push_tx
         .send(json!({
@@ -943,6 +994,86 @@ async fn popup_and_child_targets_enforce_fetch_and_launch_args_keep_popup_blocki
     .await
     .expect("popup child SSRF request must be failed via Fetch.failRequest");
 
+    // Closing the popup goes back to the page that opened it.
+    session.close_tab(&active.tab_id).await.unwrap();
+    assert_eq!(session.active_tab().await.unwrap().tab_id, tab.tab_id);
+
     session.shutdown().await;
+    server_task.abort();
+}
+
+/// A page can close its own tab. Once with Chromium's event about it, once without.
+#[tokio::test]
+async fn a_tab_that_closes_itself_is_forgotten_and_the_next_one_comes_to_the_front() {
+    let mock_state = Arc::new(Mutex::new(MockCdpState::default()));
+    let (ws_url, server_task) = start_mock_cdp_server(Arc::clone(&mock_state)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = BrowserManager::new(
+        dir.path(),
+        BrowserConfig {
+            max_concurrent_pages: 3,
+            ..Default::default()
+        },
+    );
+    let mut closed = manager.subscribe_changed_tabs();
+    let session = manager
+        .attach_cdp_session("cmp_closing", &ws_url, BrowserPolicy::default())
+        .await
+        .unwrap();
+    let first = session.create_tab(None).await.unwrap();
+    let second = session.create_tab(None).await.unwrap();
+    let third = session.create_tab(None).await.unwrap();
+    let push_tx = mock_state.lock().await.push_tx.clone().unwrap();
+
+    // Chromium says that the page has gone.
+    push_tx
+        .send(json!({
+            "method": "Target.detachedFromTarget",
+            "params": { "sessionId": third.session_id, "targetId": third.target_id }
+        }))
+        .unwrap();
+    assert_eq!(closed.recv().await.unwrap(), "cmp_closing");
+    assert_eq!(session.active_tab().await.unwrap().tab_id, first.tab_id);
+    assert_eq!(
+        mock_state.lock().await.activated_targets,
+        vec![first.target_id.clone()]
+    );
+
+    // It did not say so, and the next command finds out. The error is ours, not Chromium's.
+    session.switch_tab(&second.tab_id).await.unwrap();
+    mock_state
+        .lock()
+        .await
+        .gone_sessions
+        .push(second.session_id.clone());
+    let click = session
+        .dispatch_mouse_event(
+            &second.tab_id,
+            "mousePressed",
+            5.0,
+            5.0,
+            Some("left"),
+            None,
+            Some(1),
+            None,
+            None,
+            0,
+        )
+        .await;
+    assert!(matches!(click, Err(BrowserError::TabClosed)), "{click:?}");
+    assert_eq!(closed.recv().await.unwrap(), "cmp_closing");
+    let left = session.list_tabs().await;
+    assert_eq!(left.len(), 1);
+    assert!(left[0].active && left[0].tab_id == first.tab_id);
+
+    // Both places are free again, and each was given back once.
+    session.create_tab(None).await.unwrap();
+    session.create_tab(None).await.unwrap();
+    assert!(matches!(
+        session.create_tab(None).await,
+        Err(BrowserError::PageLimitReached { limit: 3 })
+    ));
+
+    manager.stop_all().await;
     server_task.abort();
 }

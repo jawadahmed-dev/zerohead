@@ -582,9 +582,12 @@ impl Server {
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let following = browser.follow_changed_tabs();
+                tokio::pin!(following);
                 loop {
                     tokio::select! {
                         () = stop.cancelled() => break,
+                        () = &mut following => break,
                         _ = ticker.tick() => {
                             let stopped = browser.reap_idle_sessions().await;
                             for company_id in stopped {

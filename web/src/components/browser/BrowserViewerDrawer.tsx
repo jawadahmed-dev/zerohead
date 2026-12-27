@@ -152,6 +152,9 @@ export function BrowserViewerDrawer({
     seq: number;
   } | null>(null);
   const [watching, setWatching] = useState(false);
+  // Raised to watch again when the computer dropped this viewer.
+  const [watchRound, setWatchRound] = useState(0);
+  const countedRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameSizeRef = useRef({
@@ -204,6 +207,7 @@ export function BrowserViewerDrawer({
 
     let cancelled = false;
     latestSeqRef.current = 0;
+    countedRef.current = false;
     setActionError(null);
 
     const drawFrame = async (
@@ -300,7 +304,20 @@ export function BrowserViewerDrawer({
         // Ignore unwatch errors during disconnect or session shutdown.
       });
     };
-  }, [supported, open, session?.active, companyId, client]);
+  }, [supported, open, session?.active, companyId, client, watchRound]);
+
+  // Another conversation taking the browser drops its viewers. Only a count that was above
+  // zero while watching and then fell to zero says so: the first answers can arrive in any order.
+  const watcherCount = session?.watcher_count ?? 0;
+  useEffect(() => {
+    if (!watching) return;
+    if (watcherCount > 0) {
+      countedRef.current = true;
+    } else if (countedRef.current) {
+      countedRef.current = false;
+      setWatchRound((round) => round + 1);
+    }
+  }, [watching, watcherCount]);
 
   const dispatchInput = useCallback(
     (event: BrowserInputEvent) => {

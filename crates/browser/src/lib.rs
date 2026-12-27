@@ -87,6 +87,9 @@ pub enum BrowserError {
     #[error("tab `{tab_id}` not found")]
     TabNotFound { tab_id: String },
 
+    #[error("this tab has closed; call browser_open to open the page again")]
+    TabClosed,
+
     #[error("element ref `{ref_id}` not found in the latest snapshot; call browser_snapshot first")]
     RefNotFound { ref_id: String },
 
