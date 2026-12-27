@@ -20,7 +20,8 @@ import { SETTINGS_PATHS } from "../lib/settings";
 /**
  * The agent tools: Claude Code, Codex, Cursor, OpenCode and Pi, each installed and connected on
  * purpose. Only a connected tool runs agents. One quiet row per tool, with one main action; the
- * rest (where it is, the install command, the path field, the install log) is under Details.
+ * rest (where it is, the path field, the install log) is under Details. Install says in plain words
+ * what happens, and the vendor's exact command is one press away under "What will be run".
  */
 export function AgentToolsPage() {
   const { connection, reconnectNow } = useApi();
@@ -88,7 +89,9 @@ export function AgentToolsPage() {
           </header>
           {firstStart ? (
             <p className="home-note">
-              <Link to="/" className="btn">Back to your first bot</Link>
+              <Link to="/" className={query.data?.some((one) => one.state === "connected") ? "btn btn-main" : "btn"}>
+                Back to your first bot
+              </Link>
             </p>
           ) : null}
           {body}
@@ -129,7 +132,7 @@ function ToolRow({ info }: { info: HarnessInfo }) {
   const connected = info.state === "connected";
   const lostAfterInstall = info.state === "not_installed" && run?.state === "succeeded";
   // The details open themselves for what needs a look: an install, a failure, a lost program.
-  const showDetails = open || installing || run?.state === "failed" || lostAfterInstall || step !== null;
+  const showDetails = open || installing || run?.state === "failed" || lostAfterInstall || step === "disconnect";
 
   async function act<T>(work: () => Promise<T>, then?: (answer: T) => void) {
     setError(null);
@@ -179,7 +182,7 @@ function ToolRow({ info }: { info: HarnessInfo }) {
       </button>
     );
   } else if (info.install.supported && !lostAfterInstall) {
-    action = (
+    action = step === "install" ? null : (
       <button
         type="button"
         className="btn"
@@ -239,6 +242,36 @@ function ToolRow({ info }: { info: HarnessInfo }) {
         </div>
       ) : null}
 
+      {step === "install" ? (
+        <div data-testid="install-ask">
+          <div className="tool-ask">
+            <p>
+              zerohead downloads {info.label} with{" "}
+              <a href={info.install.vendor_url} target="_blank" rel="noreferrer">
+                its maker&apos;s own installer
+              </a>{" "}
+              and installs it on this computer, for you only. zerohead does not check that installer.
+            </p>
+            <span className="tool-asks">
+              <button type="button" className="btn btn-plain" onClick={() => setStep(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-main" disabled={busy} onClick={runInstaller}>
+                Install it
+              </button>
+            </span>
+          </div>
+          <details className="tool-details">
+            <summary>What will be run</summary>
+            <CopyCommand command={info.install.command} label={`${info.label} install command`} />
+          </details>
+        </div>
+      ) : null}
+      {connected && advice ? (
+        <p className="tool-note" role="status">
+          {advice}
+        </p>
+      ) : null}
       {notice ? (
         <p className="tool-note" role="status">
           {notice}
@@ -282,7 +315,7 @@ function ToolRow({ info }: { info: HarnessInfo }) {
             </dl>
           ) : null}
           {problem ? <p className="tool-note">{problem}</p> : null}
-          {advice ? <p className="tool-note">{advice}</p> : null}
+          {advice && !connected ? <p className="tool-note">{advice}</p> : null}
           {info.check?.note && info.check.sign_in === "unknown" ? (
             <p className="tool-note">{info.check.note}</p>
           ) : null}
@@ -311,31 +344,7 @@ function ToolRow({ info }: { info: HarnessInfo }) {
 
           {!present ? (
             <>
-              {info.install.supported ? (
-                <>
-                  <p className="tool-note">
-                    zerohead can install {info.label} with{" "}
-                    <a href={info.install.vendor_url} target="_blank" rel="noreferrer">
-                      the vendor&apos;s own installer
-                    </a>
-                    . This is the command it runs, for you only, without sudo:
-                  </p>
-                  <CopyCommand command={info.install.command} label={`${info.label} install command`} />
-                  {step === "install" ? (
-                    <div className="tool-ask">
-                      <p>This runs the vendor&apos;s script on this computer. zerohead does not check it.</p>
-                      <span className="tool-asks">
-                        <button type="button" className="btn btn-plain" onClick={() => setStep(null)}>
-                          Cancel
-                        </button>
-                        <button type="button" className="btn btn-main" disabled={busy} onClick={runInstaller}>
-                          Run the installer
-                        </button>
-                      </span>
-                    </div>
-                  ) : null}
-                </>
-              ) : (
+              {info.install.supported ? null : (
                 <p className="tool-note">
                   zerohead cannot install {info.label} on this computer. Follow{" "}
                   <a href={info.install.vendor_url} target="_blank" rel="noreferrer">

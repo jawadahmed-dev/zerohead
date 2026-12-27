@@ -140,8 +140,14 @@ export function signInWords(signIn: SignIn): string {
   }
 }
 
-/** The program's own name for the sign-in step, for the line that says what to do. */
+/** What to do about a tool that is not signed in: zerohead has no way to sign in for him. */
 export function signInAdvice(info: HarnessInfo): string | null {
   if (info.check?.sign_in !== "not_signed_in") return null;
-  return `Not signed in. Open ${info.program} once in a terminal and sign in. Agents cannot sign in for you.`;
+  return `${info.label} is not signed in, so your bots cannot answer with it yet. On the computer, open a terminal, type ${info.program} and sign in. Then press Check again under Details.`;
+}
+
+/** The tool a first bot answers with: a connected one, and one known to be signed out only when there is no other. */
+export function firstTool(harnesses: readonly HarnessInfo[] | undefined): HarnessInfo | undefined {
+  const connected = harnesses?.filter((one) => one.state === "connected" && !one.missing) ?? [];
+  return connected.find((one) => one.check?.sign_in !== "not_signed_in") ?? connected[0];
 }

@@ -129,28 +129,41 @@ describe("Agent tools", () => {
     expect(within(claude).getByRole("status")).toHaveTextContent("remove it yourself");
   });
 
-  it("Install opens the details with the vendor's exact command and sends it as the confirmation only from the second press", async () => {
+  it("Install says what happens in plain words, keeps the exact command one press away, and sends it as the confirmation only from the second press", async () => {
     const { handlers } = computer(fiveTools());
     const view = await open("/settings/agent-tools", handlers);
     const pi = await screen.findByTestId("tool-pi");
     const user = userEvent.setup();
     expect(details(pi).open).toBe(false);
     await user.click(within(pi).getByRole("button", { name: "Install Pi" }));
-    expect(details(pi).open).toBe(true);
-    expect(within(pi).getByLabelText("Pi install command")).toHaveTextContent(
-      "curl -fsSL https://vendor.test/pi/install.sh | bash",
-    );
-    expect(within(pi).getByText(/the vendor's own installer/)).toBeInTheDocument();
-    expect(within(pi).getByText(/without sudo/)).toBeInTheDocument();
-    expect(within(pi).getByText(/runs the vendor's script on this computer/)).toBeInTheDocument();
+    const ask = within(pi).getByTestId("install-ask");
+    expect(within(ask).getByRole("link", { name: "its maker's own installer" })).toHaveAttribute("href", expect.stringContaining("vendor.test"));
+    expect(ask).toHaveTextContent("on this computer, for you only. zerohead does not check that installer.");
+    const command = within(ask).getByLabelText("Pi install command");
+    expect(command).toHaveTextContent("curl -fsSL https://vendor.test/pi/install.sh | bash");
+    expect(command.closest("details")!.open).toBe(false);
+    await user.click(within(ask).getByText("What will be run"));
+    expect(command.closest("details")!.open).toBe(true);
     expect(view.calls.some((c) => c.method === "harness.install")).toBe(false);
-    await user.click(within(pi).getByRole("button", { name: "Run the installer" }));
+    await user.click(within(pi).getByRole("button", { name: "Install it" }));
     await waitFor(() => expect(view.calls.some((c) => c.method === "harness.install")).toBe(true));
     expect(view.calls.find((c) => c.method === "harness.install")!.params).toEqual({
       harness: "pi",
       confirm: "curl -fsSL https://vendor.test/pi/install.sh | bash",
     });
     expect(await within(pi).findByLabelText("Pi installer output")).toHaveTextContent("downloading");
+  });
+
+  it("says on the row what to do about a connected tool that is not signed in", async () => {
+    const { handlers } = computer([
+      tool("claude_code", { state: "connected", path: "/x/claude", check: { sign_in: "not_signed_in" } as HarnessInfo["check"] }),
+      ...fiveTools().slice(1),
+    ]);
+    await open("/settings/agent-tools", handlers);
+    const claude = await screen.findByTestId("tool-claude_code");
+    const advice = within(claude).getByText(/is not signed in, so your bots cannot answer with it yet/);
+    expect(advice.closest("details")).toBeNull();
+    expect(advice).toHaveTextContent("On the computer, open a terminal, type");
   });
 
   it("where it cannot install, it says to follow the vendor's steps and offers no Install", async () => {
