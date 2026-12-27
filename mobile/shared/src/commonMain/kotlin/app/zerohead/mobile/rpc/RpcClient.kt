@@ -162,6 +162,12 @@ class RpcClient(
         if (_state.value !is ConnectionState.Connected) wake.trySend(Unit)
     }
 
+    /** Reopen this session when asked from the Connection card. */
+    fun reconnectNow() {
+        live.value?.end(ChannelClosed(ChannelClosed.DROPPED, "reconnecting"))
+        wake.trySend(Unit)
+    }
+
     /**
      * After the phone slept: a dead socket often looks open, so the computer is asked something
      * small, and the channel is dropped when no answer comes.
