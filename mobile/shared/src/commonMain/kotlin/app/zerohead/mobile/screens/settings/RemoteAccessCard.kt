@@ -67,7 +67,13 @@ internal fun RemoteAccessCard(here: Here) {
                     PlainButton("Remove", enabled = !work.busy) { removing = device }
                 }
             }
-            Note("To unlink the computer, do this on the computer itself.")
+            var unlink by remember { mutableStateOf(false) }
+            PlainButton("Unlink the computer", icon = Lucide.Link2Off) { unlink = !unlink }
+            if (unlink) {
+                Note("To unlink the computer, run this on it:")
+                Text("zerohead disconnect")
+                CopySetting("Copy unlink command", "zerohead disconnect")
+            }
             Trouble(work.error)
         }
     }

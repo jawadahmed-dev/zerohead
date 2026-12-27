@@ -75,3 +75,11 @@ internal fun trackerMappingInput(mapping: JsonObject): JsonObject = buildJsonObj
         mapping[key]?.takeUnless { it == kotlinx.serialization.json.JsonNull }?.let { put(key, it) }
     }
 }
+
+internal fun trackerSameMappings(left: List<JsonObject>, right: List<JsonObject>): Boolean {
+    if (left.size != right.size) return false
+    return left.zip(right).all { (before, after) ->
+        before - "status_map_override" == after - "status_map_override" &&
+            trackerSameStatusRows(before.objects("status_map_override"), after.objects("status_map_override"))
+    }
+}

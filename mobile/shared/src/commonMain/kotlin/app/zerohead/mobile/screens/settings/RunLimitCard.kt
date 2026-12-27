@@ -17,6 +17,7 @@ import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.runLimitValue
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 
 private data class RunLimit(val value: Int, val default: Int, val min: Int, val max: Int, val source: String)
@@ -66,7 +67,7 @@ internal fun RunLimitCard(here: Here, hourly: Boolean) {
                     Input(draft, { draft = it; problem = null }, label, enabled = !work.busy,
                         options = KeyboardOptions(keyboardType = KeyboardType.Number), onGo = save)
                 }
-                Button(if (work.busy) "Saving…" else "Save", enabled = !work.busy && draft.trim() != limit.value.toString(), onClick = save)
+                Button(if (work.busy) "Saving…" else "Save", kind = ButtonKind.PRIMARY, enabled = !work.busy && draft.trim() != limit.value.toString(), onClick = save)
             }
             val range = if (readOnly) "allowed range: " else ""
             Note("Default is ${limit.default} ($range${limit.min}–${limit.max}). $note")
@@ -90,9 +91,10 @@ private fun RunUsageBars(here: Here, limit: Int) {
         val withCompany = agents.map { it.companyId }.distinct().size > 1
         (if (all) agents else agents.take(5)).forEach { agent ->
             val name = if (withCompany) "${agent.agentName} (${agent.companyName})" else agent.agentName
-            Text(name)
-            val percent = if (limit <= 0) 100 else (agent.runs * 100.0 / limit).toInt().coerceIn(0, 100)
-            BudgetBar(percent, "${agent.runs} of $limit used")
+            val used = "${agent.runs} of $limit used"
+            Beside { Text(name); Note(used) }
+            val percent = if (limit <= 0) 100 else (agent.runs * 100.0 / limit).roundToInt().coerceIn(0, 100)
+            BudgetBar(percent, "$name: $used in the last hour")
             if (agent.runs >= limit) {
                 val next = agent.nextStartAt
                 Note(if (next == null) "At the limit. It starts no runs."

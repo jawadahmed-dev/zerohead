@@ -31,3 +31,5 @@ internal actual fun rememberShareFile(): suspend (String, ByteArray) -> Unit {
         }
     }
 }
+
+class CompanyBundleFileProvider : FileProvider()

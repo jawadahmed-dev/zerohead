@@ -1,0 +1,142 @@
+package app.zerohead.mobile.screens
+
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class SettingsFlowsTest {
+    @Test
+    fun limitsValidateThenSaveOnce() = openApp(SETTINGS_ANSWERS +
+        ("instance.update_settings" to runLimits.replace("\"max_runs\":2", "\"max_runs\":4")),
+    ) {
+        openSettings()
+        scrollTo("Maximum concurrent runs")
+        type("Maximum concurrent runs", "0")
+        press("Save")
+        see("Enter a whole number from 1 to 64.")
+        assertTrue(computer.params("instance.update_settings").isEmpty())
+        type("Maximum concurrent runs", "4")
+        press("Save")
+        assertEquals("4", sent("instance.update_settings").word("max_runs"))
+    }
+
+    @Test
+    fun updateShowsTheNotesAndWaitsForConfirmation() = openApp(SETTINGS_ANSWERS + ("update.apply" to settingsUpdate)) {
+        openSettings()
+        scrollTo("Update now")
+        press("Update now")
+        see("Update zerohead to 0.36.0?")
+        see("More room for notes.")
+        assertTrue(computer.params("update.apply").isEmpty())
+        picture("settings-update-confirm")
+        press("Update now")
+        sent("update.apply")
+    }
+
+    @Test
+    fun joinsTheCompanyIdOnPolicyChanges() = openApp(SETTINGS_ANSWERS +
+        ("companies.update_settings" to """{"settings":{"agents_edit_own_instructions":true}}"""),
+    ) {
+        openSettings("Company")
+        see("Agents can change their own instructions")
+        press("Agents can change their own instructions")
+        val payload = sent("companies.update_settings")
+        assertEquals("c1", payload.word("company_id"))
+        assertEquals("true", payload.word("agents_edit_own_instructions"))
+    }
+
+    @Test
+    fun handoffRemovalShowsBothAgentsAndSendsTheRevision() = openApp(SETTINGS_ANSWERS +
+        ("handoffs.revoke" to """{"mode":"team","paused":false,"pairs":[],"revision":35,"held":0}"""),
+    ) {
+        openSettings("Company")
+        scrollTo("Ada may ask Bo")
+        press("Remove")
+        see("Ask you again before Ada asks Bo?")
+        assertTrue(computer.params("handoffs.revoke").isEmpty())
+        press("Remove")
+        val payload = sent("handoffs.revoke")
+        assertEquals("a1", payload.word("from_id"))
+        assertEquals("a2", payload.word("to_id"))
+        assertEquals("34", payload.word("expected_revision"))
+    }
+
+    @Test
+    fun exportPreviewOmitsHostPathAndStrictModeBlocksWarnings() = openApp(SETTINGS_ANSWERS) {
+        openSettings("Company")
+        scrollTo("Export company…")
+        press("Export company…")
+        see("1 potential secret pattern(s) detected")
+        val payload = sent("companies.export")
+        assertEquals("true", payload.word("dry_run"))
+        assertTrue("out_path" !in payload)
+        press("Block export if anything looks like a secret")
+        see("Strict mode blocks download")
+        picture("settings-company-export")
+    }
+
+    @Test
+    fun aVoiceDeepLinkScrollsToTheCardAndInstallCanBeCancelled() = openApp(SETTINGS_ANSWERS + mapOf(
+        "voice.install" to """{"status":${settingsVoice.dropLast(1)},"install":{"phase":"running","step":"Downloading","percent":12}}}""",
+        "voice.install_cancel" to """{"status":$settingsVoice,"cancelled":true}""",
+    )) {
+        openSettings("Notifications & bridge")
+        scrollTo("Settings → Tools & integrations → Voice")
+        press("Settings → Tools & integrations → Voice")
+        picture("settings-voice-link")
+        see("Transcription for voice dictation")
+        scrollTo("Download model")
+        press("Download model")
+        assertEquals("base", sent("voice.install").word("model_preset"))
+        see("Downloading")
+        press("Cancel")
+        sent("voice.install_cancel")
+    }
+
+    @Test
+    fun agentToolInstallationDisplaysTheExactCommandFirst() = openApp(SETTINGS_ANSWERS +
+        ("harness.install" to """{"harness":$codexInstaller}"""),
+    ) {
+        openSettings("Tools & integrations")
+        press("Open the list")
+        scrollTo("Codex")
+        press("Install Codex")
+        see("npm install -g @openai/codex")
+        assertTrue(computer.params("harness.install").isEmpty())
+        press("Run the installer")
+        assertEquals("npm install -g @openai/codex", sent("harness.install").word("confirm"))
+    }
+
+    @Test
+    fun revokingUsesTheInstallDeviceId() = openApp(SETTINGS_ANSWERS + ("devices.revoke" to "{}")) {
+        openSettings("Devices & remote")
+        scrollTo("Studio tablet")
+        scrollTo("Revoke")
+        press("Revoke")
+        see("Revoke Studio tablet?")
+        picture("settings-device-revoke")
+        assertTrue(computer.params("devices.revoke").isEmpty())
+        press("Confirm revoke")
+        assertEquals("d1", sent("devices.revoke").word("device_id"))
+    }
+
+    @Test
+    fun trackedContainerMappingIsSentOnlyWhenChanged() = openApp(SETTINGS_ANSWERS + ("trackers.update" to settingsTracker)) {
+        openSettings("Tools & integrations")
+        scrollTo("Configure")
+        press("Configure")
+        press("Discover")
+        sent("trackers.discover")
+        see("Discovered 1 container.")
+        press("Add mapping")
+        scrollTo("Save settings")
+        press("Save settings")
+        val payload = sent("trackers.update")
+        assertEquals("c1", payload.word("company_id"))
+        assertEquals("tr1", payload.word("integration_id"))
+        assertEquals("tc1", payload.getValue("mappings").jsonArray.single().jsonObject.word("external_container_id"))
+        assertTrue("status_map" !in payload)
+    }
+}

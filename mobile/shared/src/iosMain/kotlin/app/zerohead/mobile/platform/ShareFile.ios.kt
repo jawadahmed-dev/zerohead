@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSTemporaryDirectory
@@ -36,7 +38,12 @@ internal actual fun rememberShareFile(): suspend (String, ByteArray) -> Unit = r
         }
         val sheet = UIActivityViewController(listOf(NSURL.fileURLWithPath(path)), null)
         sheet.popoverPresentationController?.sourceView = parent.view
-        sheet.completionWithItemsHandler = { _, _, _, _ -> files.removeItemAtPath(directory, null) }
-        parent.presentViewController(sheet, true, null)
+        suspendCancellableCoroutine { result ->
+            sheet.completionWithItemsHandler = { _, _, _, _ ->
+                files.removeItemAtPath(directory, null)
+                if (result.isActive) result.resume(Unit)
+            }
+            parent.presentViewController(sheet, true, null)
+        }
     }
 }

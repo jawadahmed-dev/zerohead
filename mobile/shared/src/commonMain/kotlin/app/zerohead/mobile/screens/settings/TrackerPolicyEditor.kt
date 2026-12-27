@@ -77,10 +77,12 @@ internal fun TrackerPolicyEditor(
     val states = trackerStateChoices(discovered.filter { it.word("id") in mappedIds }.ifEmpty { discovered }, draft.statuses)
     val pollSeconds = trackerPollSeconds(draft.poll, draft.minutes)
     val statusChanged = !trackerSameStatusRows(draft.statuses, initial.statuses)
-    val mappingChanged = draft.mappings != initial.mappings
+    val mappingChanged = !trackerSameMappings(draft.mappings, initial.mappings)
     val credentialChanged = credential.text.isNotBlank()
-    val dirty = draft.copy(poll = initial.poll, minutes = initial.minutes, statuses = initial.statuses) != initial ||
-        statusChanged || pollSeconds != period || credentialChanged || signingSecret.text.isNotBlank()
+    val dirty = draft.copy(
+        name = draft.name.trim().ifEmpty { initial.name },
+        poll = initial.poll, minutes = initial.minutes, statuses = initial.statuses, mappings = initial.mappings,
+    ) != initial || mappingChanged || statusChanged || pollSeconds != period || credentialChanged || signingSecret.text.isNotBlank()
     val dropsPending = statusChanged || mappingChanged || credentialChanged ||
         draft.pushStatus != initial.pushStatus || draft.pushComments != initial.pushComments
 

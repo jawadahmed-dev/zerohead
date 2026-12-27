@@ -12,6 +12,7 @@ import app.zerohead.mobile.data.settings
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.fallbackLabel
+import app.zerohead.mobile.lib.isPaidFallback
 import app.zerohead.mobile.lib.openRouterSlugProblem
 import app.zerohead.mobile.model.CompanySettings
 import app.zerohead.mobile.model.FallbackTarget
@@ -110,7 +111,7 @@ private fun FallbackChainEditor(here: Here, chain: List<FallbackTarget>, onChain
         }
     } else Actions {
         Button("Add to list", enabled = !busy && (!router || openRouterSlugProblem(model.orEmpty()) == null)) {
-            if (router) paid = true else add()
+            if (isPaidFallback(candidate)) paid = true else add()
         }
         PlainButton("Cancel", enabled = !busy) { adding = null }
     }

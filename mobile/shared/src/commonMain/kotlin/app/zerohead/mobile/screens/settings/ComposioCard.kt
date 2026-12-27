@@ -38,7 +38,7 @@ internal fun ComposioCard(here: Here) {
     val act: (suspend () -> Unit) -> Unit = { call -> work.run { notice = null; call() } }
     val installer = current?.objectAt("install")
     val command = installer?.word("command")
-    val installing = installer?.word("state") == "running"
+    val installing = phase == "installing" || installer?.word("state") == "running"
     LaunchedEffect(phase, installing) {
         while (phase == "waiting" || installing) {
             delay(2000)
@@ -64,7 +64,7 @@ internal fun ComposioCard(here: Here) {
             current.word("error")?.let { Alert(it) }
             if (phase == "missing" && command != null) Text(command)
             installer?.word("error")?.let { Alert(it) }
-            if (installer?.word("state") == "running") Note("Installing…")
+            if (installing) Note("Installing…")
             val output = installer?.words("output").orEmpty()
             if (output.isNotEmpty()) Text(output.joinToString("\n"))
             if (mayChange) Actions {

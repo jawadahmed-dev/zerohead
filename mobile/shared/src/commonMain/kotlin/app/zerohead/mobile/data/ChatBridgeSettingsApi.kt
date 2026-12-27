@@ -17,8 +17,11 @@ class ChatBridgeSettingsApi internal constructor(private val computer: Computer)
             credentials.forEach { (key, value) -> put(key, value) }
         }.field("channels")
 
-    suspend fun pair(platform: String): ChatBridgePair =
-        computer.change("chat.pair_start") { put("platform", platform) }.field("pair")
+    suspend fun pair(platform: String): Pair<ChatBridgePair, List<ChatBridgeChannel>> {
+        val result = computer.change("chat.pair_start") { put("platform", platform) }
+        val status = result.field<JsonObject>("status")
+        return result.field<ChatBridgePair>("pair") to status.field("channels")
+    }
 
     suspend fun cancel(platform: String): List<ChatBridgeChannel> =
         computer.change("chat.pair_cancel") { put("platform", platform) }.field("channels")

@@ -37,6 +37,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -48,7 +49,7 @@ data class ServerInfo(val version: String?, val apiLevel: Int, val minAppLevel: 
 sealed interface ConnectionState {
     data object Connecting : ConnectionState
 
-    data class Connected(val server: ServerInfo) : ConnectionState
+    data class Connected(val server: ServerInfo, val connectedAt: Long? = null) : ConnectionState
 
     /** It tries again by itself. */
     data class Waiting(val problem: Problem) : ConnectionState
@@ -226,7 +227,7 @@ class RpcClient(
 
             companies.map { id -> async { subscribe(now, id) } }.awaitAll()
             live.value = now
-            _state.value = ConnectionState.Connected(server)
+            _state.value = ConnectionState.Connected(server, Clock.System.now().toEpochMilliseconds())
             onConnected()
             now.ended.await()
         } finally {

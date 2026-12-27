@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import app.zerohead.mobile.data.folders
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Icon
@@ -75,7 +77,7 @@ fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, 
     val dismiss: () -> Unit = {
         if (panel == null) onClose() else if (!work.busy) { panel = null; problem = null }
     }
-    Sheet(title, dismiss, busy = work.busy,
+    Sheet(title, dismiss, lead = "Browse folders on the computer and pick one.", large = true, busy = work.busy,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = onClose) },
         main = {
             MainButton("Select this folder", enabled = data != null && error == null && !work.busy) {
@@ -83,7 +85,6 @@ fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, 
             }
         },
     ) {
-        Note("Browse folders on the computer and pick one.")
         if (fallback) Alert("Could not open that folder — showing Home instead.", tone = AlertTone.WARNING)
         if (meta != null) {
             val recent = here.all.projects.value.orEmpty().asSequence()
@@ -98,7 +99,9 @@ fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, 
         Actions {
             Button("Up", icon = Lucide.ArrowUp, enabled = up != null && !work.busy) { navigate(up) }
             displayPath?.let { current ->
-                folderCrumbs(current).forEach { part -> PlainButton(part.label, enabled = !work.busy) { navigate(part.path) } }
+                folderCrumbs(current).forEachIndexed { index, part ->
+                    PlainButton(part.label, enabled = !work.busy, icon = if (index == 0) null else Lucide.ChevronRight) { navigate(part.path) }
+                }
             }
             PlainButton("Go to path", icon = Lucide.Pencil, enabled = !work.busy) {
                 panel = "path"; draft = displayPath.orEmpty(); problem = null
@@ -106,7 +109,9 @@ fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, 
         }
         Input(filter, { filter = it }, "Filter folders", placeholder = "Filter folders…", enabled = !work.busy)
         Actions {
-            Check("Hidden", hidden, { hidden = it; truncated = false; query = null }, enabled = !work.busy)
+            Button("Hidden", enabled = !work.busy, icon = if (hidden) Lucide.Eye else Lucide.EyeOff,
+                modifier = androidx.compose.ui.Modifier.semantics { stateDescription = if (hidden) "Showing hidden folders" else "Hiding hidden folders" },
+            ) { hidden = !hidden; truncated = false; query = null }
             Button("New folder", icon = Lucide.FolderPlus, enabled = data != null && error == null && !work.busy) {
                 panel = "new"; draft = ""; problem = null
             }

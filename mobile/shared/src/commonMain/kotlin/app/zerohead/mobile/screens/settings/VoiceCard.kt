@@ -200,8 +200,9 @@ private fun VoiceProgress(install: JsonObject) {
         install.millis("total_bytes")?.takeIf { it > 0 }?.let { "${voiceBytes(downloaded)} / ${voiceBytes(it)}" } ?: voiceBytes(downloaded)
     }
     val percent = install.number("percent")
-    if (percent != null) BudgetBar(percent.coerceIn(0, 100), listOfNotNull(bytes, "$percent%").joinToString(" · "))
-    else bytes?.let { Note(it) }
+    val progress = listOfNotNull(bytes, percent?.let { "$it%" }).joinToString(" · ")
+    if (progress.isNotEmpty()) Note(progress)
+    if (percent != null) BudgetBar(percent.coerceIn(0, 100), "Voice install progress: $progress")
 }
 
 private fun voiceBytes(bytes: Long): String {

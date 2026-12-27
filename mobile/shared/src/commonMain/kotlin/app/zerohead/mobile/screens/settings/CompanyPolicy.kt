@@ -37,6 +37,6 @@ internal fun PolicySwitch(
     label: String, field: String, value: Boolean, enabled: Boolean,
     set: (JsonObjectBuilder.() -> Unit) -> Unit, on: String, off: String,
 ) {
-    Switch(label, value, { next -> set { put(field, next) } }, enabled = enabled)
+    Switch(label, value, { next -> set { put(field, next) } }, enabled = enabled, indicatorFirst = true)
     Note(if (value) on else off)
 }

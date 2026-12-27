@@ -23,7 +23,7 @@ internal fun ExportCompanyCard(here: Here) {
         Button("Export company…", icon = Lucide.Download) { shared = null; open = true }
     }) {
         Note("Download ${here.company.name} as a portable .zerohead.tar.gz template bundle (teams, agents, instructions, routines, budgets, skills, and memory). All secrets, connectors, local paths, and run history are stripped.")
-        shared?.let { Note("Ready to share $it.") }
+        shared?.let { Note("Prepared $it.") }
     }
     if (!open) return
     var handoffs by remember { mutableStateOf(false) }

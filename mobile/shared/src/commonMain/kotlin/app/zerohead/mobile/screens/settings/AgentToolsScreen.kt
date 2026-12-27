@@ -1,5 +1,8 @@
 package app.zerohead.mobile.screens.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -7,9 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.agentTools
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.toolLine
 import app.zerohead.mobile.model.HarnessInfo
@@ -17,6 +25,7 @@ import app.zerohead.mobile.model.SettingsHarnessResult
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
 @Composable
@@ -25,6 +34,7 @@ internal fun AgentToolsScreen(here: Here) {
         item {
             Say("Agent tools", "Claude Code, Codex and the others run your agents. Only a tool you connect runs them.")
             TextLink("Settings") { here.sections.open(Section.SETTINGS, SettingsRoute("tools")) }
+            if (here.companies.isEmpty()) Button("Back to your first bot") { here.sections.open(Section.HOME) }
         }
         live(here.all.tools, "Looking for your agent tools…") { tools ->
             tools.forEach { tool -> item(tool.harness) { AgentToolRow(here, tool) } }
@@ -62,13 +72,20 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
         }
     }
     Hairline()
-    Beside {
-        SettingRow(current.label, toolLine(current))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(if (current.harness == "claude_code") Lucide.Bot else Lucide.TerminalSquare, size = 17.dp)
+        Column(Modifier.weight(1f)) {
+            Text(current.label, style = Zh.type.cardTitle)
+            Note(toolLine(current))
+        }
         if (!installing) when {
-            connected -> PlainButton("Disconnect ${current.label}", enabled = !work.busy) { confirm = "disconnect" }
-            present -> Button(if (work.busy) "Connecting…" else "Connect ${current.label}", enabled = !work.busy) { act { api.connect(current.harness) } }
+            connected -> PlainButton("Disconnect", Modifier.semantics { contentDescription = "Disconnect ${current.label}" },
+                enabled = !work.busy) { confirm = "disconnect" }
+            present -> Button(if (work.busy) "Connecting…" else "Connect", Modifier.semantics { contentDescription = "Connect ${current.label}" },
+                kind = ButtonKind.PRIMARY, enabled = !work.busy) { act { api.connect(current.harness) } }
             current.install?.supported == true && !lostAfterInstall ->
-                Button(if (run?.state == "failed") "Try again" else "Install ${current.label}", enabled = !work.busy) { confirm = "install" }
+                Button(if (run?.state == "failed") "Try again" else "Install", Modifier.semantics { contentDescription = "Install ${current.label}" },
+                    enabled = !work.busy) { confirm = "install" }
         }
     }
     PlainButton(if (showDetails) "Hide details" else "Details", icon = if (showDetails) Lucide.ChevronDown else Lucide.ChevronRight) { details = !showDetails }
@@ -103,13 +120,11 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 } else Note("zerohead cannot install ${current.label} on this computer. Follow the vendor's steps, then connect it here.")
                 if (install.vendorUrl.startsWith("https://")) TextLink("The vendor's steps") { uri.openUri(install.vendorUrl) }
             }
-            run {
-                val connect: () -> Unit = { if (path.isNotBlank()) act { api.connect(current.harness, path.trim()) } }
-                Field("Installed somewhere else? Give its full path.") {
-                    Input(path, { path = it }, "Full path", placeholder = "/home/you/bin/${current.program}", enabled = !work.busy, onGo = connect)
-                }
-                Button("Connect", enabled = !work.busy && path.isNotBlank(), onClick = connect)
+            val connect: () -> Unit = { if (path.isNotBlank()) act { api.connect(current.harness, path.trim()) } }
+            Field("Installed somewhere else? Give its full path.") {
+                Input(path, { path = it }, "Full path", placeholder = "/home/you/bin/${current.program}", enabled = !work.busy, onGo = connect)
             }
+            Button("Connect", enabled = !work.busy && path.isNotBlank(), onClick = connect)
         }
         run?.let {
             Note(when (it.state) {

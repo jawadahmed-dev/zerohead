@@ -22,12 +22,12 @@ import app.zerohead.mobile.model.ChatBridgeChannel
 import app.zerohead.mobile.model.ChatBridgePair
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.Section
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
 
 private val platforms = listOf(Option("telegram", "Telegram"), Option("slack", "Slack"), Option("whatsapp", "WhatsApp"))
 
@@ -49,7 +49,7 @@ internal fun ChatBridgeCard(here: Here) {
     var activePair by remember(here.computer) { mutableStateOf<ChatBridgePair?>(null) }
     LaunchedEffect(activePair) {
         activePair?.let {
-            delay((it.expiresAt - here.all.now).coerceAtLeast(0))
+            delay((it.expiresAt - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0))
             activePair = null
             channels.refresh()
         }
@@ -75,8 +75,15 @@ internal fun ChatBridgeCard(here: Here) {
                         }
                     }
                 } else {
-                    ChatChannel(here, channel, mayChange, work.busy, activePair?.takeIf { it.platform == tab },
-                        onPair = { work.run { activePair = api.pair(tab); channels.refresh() } },
+                    val matchingPair = activePair?.takeIf { it.platform == tab && channel.expiresAt == it.expiresAt }
+                    ChatChannel(here, channel, mayChange, work.busy, matchingPair,
+                        onPair = {
+                            work.run {
+                                val (code, status) = api.pair(tab)
+                                activePair = code
+                                channels.value = status
+                            }
+                        },
                         onCancelPair = { work.run { channels.value = api.cancel(tab); activePair = null } },
                         onTest = { work.run { notice = api.test(tab) } },
                         onOptions = { patch ->
@@ -198,7 +205,7 @@ private fun ChatChannel(
         Select("Voice notes target", listOf(Option("task", "Task"), Option("note", "Note"), Option("note_and_task", "Note + task")),
             config.word("voice_target") ?: "task", { next -> onOptions { put("voice_target", next) } }, enabled = canEdit)
     }
-    TextLink("Settings → Tools & integrations → Voice") { here.sections.open(Section.SETTINGS, SettingsRoute("tools", "voice")) }
+    TextLink("Settings → Tools & integrations → Voice") { here.go(SettingsRoute("tools", "voice")) }
     val running = config.flag("enabled", true)
     Actions {
         if (channel.paired) Button("Send test message", enabled = !busy, onClick = onTest)

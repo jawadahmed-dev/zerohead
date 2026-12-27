@@ -11,6 +11,9 @@ import kotlinx.serialization.Serializable
 @Serializable data object AgentToolsRoute
 
 fun NavGraphBuilder.settingsScreens(here: Here) {
-    screen<SettingsRoute>(null) { val route = it.toRoute<SettingsRoute>(); SettingsScreen(here, route.section, route.card) }
+    screen<SettingsRoute>(null) {
+        val route = it.toRoute<SettingsRoute>()
+        SettingsScreen(here, route.section, route.card)
+    }
     screen<AgentToolsRoute>(null) { AgentToolsScreen(here) }
 }

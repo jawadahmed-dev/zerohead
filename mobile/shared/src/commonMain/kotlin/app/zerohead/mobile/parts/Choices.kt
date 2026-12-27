@@ -170,9 +170,17 @@ fun Check(
 
 /** On or off, said beside it (`.line-switch`). It is saved as soon as it is pressed. */
 @Composable
-fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null, enabled: Boolean = true) {
+fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null, enabled: Boolean = true, indicatorFirst: Boolean = false) {
     val colors = Zh.colors
     val at by animateDpAsState(if (on) 16.dp else 2.dp, if (Zh.still) snap() else tween(150, easing = Ease), "switch")
+    val indicator: @Composable () -> Unit = {
+        Box(
+            Modifier.width(34.dp).height(20.dp).background(if (on) colors.current else Color.Transparent, CircleShape)
+                .border(if (indicatorFirst) 1.5.dp else 1.dp, if (on) colors.text else colors.fieldLine, CircleShape),
+        ) {
+            Box(Modifier.offset(at, 3.dp).size(14.dp).background(if (on) colors.text else colors.textMuted, CircleShape))
+        }
+    }
     Row(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.6f).clip(ControlShape)
             .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
@@ -180,16 +188,12 @@ fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Mo
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
+        if (indicatorFirst) indicator()
         Column(Modifier.weight(1f)) {
             Text(label)
             if (note != null) Note(note, color = colors.textSecondary)
         }
-        Box(
-            Modifier.width(34.dp).height(20.dp).background(if (on) colors.current else Color.Transparent, CircleShape)
-                .border(1.dp, if (on) colors.text else colors.fieldLine, CircleShape),
-        ) {
-            Box(Modifier.offset(at, 3.dp).size(14.dp).background(if (on) colors.text else colors.textMuted, CircleShape))
-        }
+        if (!indicatorFirst) indicator()
     }
 }
 

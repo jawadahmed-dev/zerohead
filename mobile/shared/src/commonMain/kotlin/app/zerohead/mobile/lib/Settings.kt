@@ -69,7 +69,7 @@ fun toolLine(info: app.zerohead.mobile.model.HarnessInfo): String {
             }
             listOfNotNull("Connected", info.version, signIn).joinToString(" · ")
         }
-        "installed" -> "Installed, not connected"
+        "not_connected" -> "Installed, not connected"
         else -> info.state
     }
 }
@@ -83,8 +83,7 @@ fun openRouterSlugProblem(slug: String): String? = when {
 }
 
 fun fallbackLabel(target: app.zerohead.mobile.model.FallbackTarget): String {
-    val paid = target.adapter == "pi" && target.provider == "openrouter" ||
-        target.adapter in setOf("pi", "opencode") && target.model?.startsWith("openrouter/") == true
+    val paid = isPaidFallback(target)
     val name = if (paid) "OpenRouter" else adapterLabel(target.adapter)
     val model = if (paid) target.model?.removePrefix("openrouter/") ?: "default" else target.model
     val parts = listOfNotNull(model, target.effort)
@@ -101,3 +100,7 @@ fun validOperatorModel(value: String): Boolean {
 
 fun browserDomains(value: String): List<String> =
     value.split('\n', ',').map { it.trim().lowercase() }.filter(String::isNotEmpty).distinct()
+
+fun isPaidFallback(target: app.zerohead.mobile.model.FallbackTarget): Boolean =
+    (target.adapter == "pi" && target.provider == "openrouter") ||
+        (target.adapter in setOf("pi", "opencode") && target.model?.trim()?.startsWith("openrouter/") == true)

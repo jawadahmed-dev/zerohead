@@ -1,5 +1,6 @@
 package app.zerohead.mobile.shell
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -76,8 +78,8 @@ fun Shell(phone: Phone) {
             CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection) {}
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { FirstCompanyScreen(phone) }
-                Button("Settings", Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
+                Box(Modifier.weight(1f)) { FirstCompanyScreen(phone) }
+                Button("Settings", Modifier.align(Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
             }
         }
         return
@@ -91,7 +93,7 @@ fun Shell(phone: Phone) {
 private fun CompanyShell(phone: Phone, company: Company, companies: List<Company>, sections: Sections, connection: ConnectionState, onCompany: (String) -> Unit) {
     val computer = phone.computer
     val api = remember(computer, company.id) { computer.company(company.id) }
-    LaunchedEffect(api) { computer.rpc.follow(setOf(company.id).filter(String::isNotEmpty).toSet()) }
+    LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
     val all = rememberOverview(api)
     val levels = rememberLevels(computer)
     val state = all.result?.state

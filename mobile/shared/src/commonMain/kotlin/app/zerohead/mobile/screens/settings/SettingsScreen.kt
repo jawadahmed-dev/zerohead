@@ -1,16 +1,24 @@
 package app.zerohead.mobile.screens.settings
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
@@ -19,6 +27,8 @@ import app.zerohead.mobile.data.settings
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Section
+import kotlinx.coroutines.flow.first
 
 /** The five parts of Settings, with the names of `web/src/lib/settings.ts`. */
 enum class SettingsSection(val label: String, val icon: ImageVector) {
@@ -60,14 +70,14 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     ) { here.computer.settings.hasOldChats() }
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
-            add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
+            add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance, views = here.company.id.isNotEmpty()) })
             if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
             add(SettingsItem("concurrency") { RunLimitCard(here, hourly = false) })
             add(SettingsItem("runs-per-hour") { RunLimitCard(here, hourly = true) })
             add(SettingsItem("updates") { UpdatesCard(here) })
         }
         SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
-            SettingsItem("autonomy") { Label("Autonomy and approvals") },
+            SettingsItem("autonomy") { Label("Autonomy and approvals", top = 5.dp) },
             SettingsItem("instructions") { OwnInstructionsCard(here, companySettings) },
             SettingsItem("hiring") { HiringCard(here, companySettings) },
             SettingsItem("company-skills") { CompanySkillsApprovalCard(here, companySettings) },
@@ -75,7 +85,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("connectors") { ConnectorsForAgentsCard(here, companySettings) },
             SettingsItem("outside-tools") { OutsideToolsCard(here, companySettings) },
             SettingsItem("handoffs") { HandoffsCard(here) },
-            SettingsItem("execution") { Label("Workspaces, models and export") },
+            SettingsItem("execution") { Label("Workspaces, models and export", top = 5.dp) },
             SettingsItem("worktrees") { WorkspaceSettingsCard(here, companySettings) },
             SettingsItem("fallback-models") { DefaultFallbackCard(here, companySettings) },
             SettingsItem("company-bundle") { ExportCompanyCard(here) },
@@ -103,9 +113,13 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         )
     }
     val anchoredIndex = cards.indexOfFirst { it.id == anchor }
-    LaunchedEffect(section, anchor, anchoredIndex) {
-        if (anchoredIndex >= 0) state.scrollToItem(anchoredIndex + if (here.onBack == null) 2 else 3)
-        else state.scrollToItem(0)
+    var cardHeight by remember(anchor) { mutableIntStateOf(0) }
+    val backRow = if (here.onBack == null) 0 else 1
+    LaunchedEffect(section, anchor, anchoredIndex, backRow) {
+        if (anchoredIndex >= 0) {
+            snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+            state.scrollToItem(anchoredIndex + 2 + backRow)
+        } else state.scrollToItem(0)
     }
     Screen(here.onBack, state = state) {
         item("settings-title") { Say("Settings", section.about(here.company.name)) }
@@ -118,11 +132,23 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             item {
                 Note("Company policies apply once you create a company. Your install-wide tools, notifications and devices stay available here.")
                 TextLink("Back to General") { open = "general"; anchor = null }
-                TextLink("Create a company") { here.sections.open(app.zerohead.mobile.shell.Section.HOME) }
+                TextLink("Create a company") { here.sections.open(Section.HOME) }
             }
         }
-        cards.forEach { item ->
-            item(item.id) { key(here.company.id) { androidx.compose.foundation.layout.Box(Modifier.padding(top = 16.dp)) { item.draw() } } }
+        cards.forEach { cardItem ->
+            item(cardItem.id) {
+                key(here.company.id) {
+                    val measure = if (cardItem.id == anchor) Modifier.onSizeChanged { cardHeight = it.height } else Modifier
+                    Box(measure.padding(top = 16.dp)) { cardItem.draw() }
+                }
+            }
+        }
+        if (anchoredIndex >= 0) {
+            // Keep the target at the top even while cards beneath it are loading.
+            item("card-anchor-space") {
+                val tail = (state.layoutInfo.viewportSize.height - cardHeight).coerceAtLeast(0)
+                Spacer(Modifier.height(with(LocalDensity.current) { tail.toDp() }))
+            }
         }
     }
 }
