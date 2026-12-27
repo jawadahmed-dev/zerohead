@@ -119,6 +119,9 @@ class Overview internal constructor(
 
     val agentList: List<Agent> get() = agents.value.orEmpty()
 
+    val archivedAgents: List<Agent> get() = gone.value.orEmpty().filter { it.archivedAt != null && it.deletedAt == null }
+
+
     private val names by derivedStateOf { (gone.value.orEmpty() + agentList).associate { it.id to it.name } }
 
     /** Also of an agent that is archived or deleted. */
