@@ -7,6 +7,7 @@ import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.lib.fileName
 import app.zerohead.mobile.lib.mediaKind
 import app.zerohead.mobile.model.Attachment
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -68,7 +69,8 @@ internal class ChatMediaApi(private val company: CompanyApi) {
             val done = part.field<Boolean>("done")
             require(start == offset && count in 1..minOf(MEDIA_CHUNK, total - offset) && total == all.size &&
                 done == (offset + count == total)) { "Incomplete attachment." }
-            val chunk = Base64.decode(part.field<String>("data_base64"))
+            val encoded = part.field<String>("data_base64")
+            val chunk = withContext(Dispatchers.Default) { Base64.decode(encoded) }
             require(chunk.size == count) { "Incomplete attachment." }
             chunk.copyInto(all, offset)
             offset += count
@@ -109,7 +111,8 @@ internal class ChatMediaApi(private val company: CompanyApi) {
         for (offset in bytes.indices step step) {
             coroutineContext.ensureActive()
             val end = minOf(offset + step, bytes.size)
-            require(send(offset, Base64.encode(bytes, offset, end)) == end) { "Incomplete upload chunk." }
+            val data = withContext(Dispatchers.Default) { Base64.encode(bytes, offset, end) }
+            require(send(offset, data) == end) { "Incomplete upload chunk." }
             progress((end * 100L / bytes.size).toInt())
         }
     }

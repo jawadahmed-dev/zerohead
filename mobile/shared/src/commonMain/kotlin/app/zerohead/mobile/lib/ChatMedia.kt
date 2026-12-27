@@ -2,6 +2,8 @@ package app.zerohead.mobile.lib
 
 internal const val MIB = 1024 * 1024
 internal const val MEDIA_CHUNK = 512 * 1024
+// The computer holds at most this many uploads open at once.
+internal const val MEDIA_SELECTION_LIMIT = 16
 internal const val MAX_MEDIA_BYTES = 50 * MIB
 internal const val MAX_RECORDING_BYTES = 10 * MIB
 

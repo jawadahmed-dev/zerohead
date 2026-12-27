@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
+import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.MAX_RECORDING_BYTES
 import app.zerohead.mobile.lib.PhoneFile
 import java.io.ByteArrayOutputStream
@@ -52,7 +53,7 @@ internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): Ph
             }
         }
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12), receive)
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MEDIA_SELECTION_LIMIT), receive)
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), receive)
     return PhonePicker(
         photos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },

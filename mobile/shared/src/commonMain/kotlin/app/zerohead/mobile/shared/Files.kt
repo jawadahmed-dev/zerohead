@@ -27,6 +27,7 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.PhoneFile
+import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.model.Attachment
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.ListRow
@@ -42,6 +43,8 @@ import app.zerohead.mobile.platform.rememberPhoneFileViewer
 import app.zerohead.mobile.platform.rememberPhonePicker
 import app.zerohead.mobile.platform.thumbnail
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Ink
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +58,7 @@ import kotlinx.coroutines.launch
 class Files internal constructor(private val api: ChatMediaApi) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val picked = mutableStateListOf<PickedFile>()
+    internal var locked by mutableStateOf(false)
     internal var error by mutableStateOf<String?>(null)
         private set
     private var disposed = false
@@ -75,8 +79,8 @@ class Files internal constructor(private val api: ChatMediaApi) {
         if (disposed) return
         result.fold(
             onSuccess = { file ->
-                if (picked.size >= 12) {
-                    error = "Choose at most 12 files at a time."
+                if (picked.size >= MEDIA_SELECTION_LIMIT) {
+                    error = "Choose at most $MEDIA_SELECTION_LIMIT files at a time."
                     return
                 }
                 error = null
@@ -89,12 +93,14 @@ class Files internal constructor(private val api: ChatMediaApi) {
     }
 
     internal fun retry(item: PickedFile) {
-        if (item.job?.isActive == true || item.upload != null) return
+        if (locked || item.job?.isActive == true || item.upload != null) return
+        val source = item.source ?: return
         item.error = null
         item.progress = 0
         item.job = scope.launch {
             try {
-                item.upload = api.stage(item.file) { item.progress = it }
+                item.upload = api.stage(source) { item.progress = it }
+                item.source = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
@@ -104,7 +110,7 @@ class Files internal constructor(private val api: ChatMediaApi) {
     }
 
     internal fun remove(item: PickedFile) {
-        if (!picked.remove(item)) return
+        if (locked || !picked.remove(item)) return
         item.job?.cancel()
         item.upload?.let { id -> scope.launch { api.abortAttachment(id) } }
     }
@@ -121,7 +127,9 @@ class Files internal constructor(private val api: ChatMediaApi) {
 }
 
 @Stable
-internal class PickedFile(val file: PhoneFile) {
+internal class PickedFile(file: PhoneFile) {
+    val name = file.name
+    var source: PhoneFile? = file
     val key = newKey()
     var job: Job? = null
     var upload by mutableStateOf<String?>(null)
@@ -157,12 +165,12 @@ fun PickedFiles(files: Files) {
             Raised {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(item.file.name)
+                        Text(item.name)
                         if (item.upload == null && item.error == null) Note("Uploading… ${item.progress}%")
                         Trouble(item.error)
-                        if (item.error != null) PlainButton("Retry upload") { files.retry(item) }
+                        if (item.error != null) PlainButton("Retry upload", enabled = !files.locked) { files.retry(item) }
                     }
-                    IconButton(Lucide.X, "Remove ${item.file.name}") { files.remove(item) }
+                    IconButton(Lucide.X, "Remove ${item.name}", enabled = !files.locked) { files.remove(item) }
                 }
             }
         }
@@ -210,16 +218,18 @@ private fun GalleryFile(here: Here, file: Attachment) {
         })
         else -> null
     }
-    Raised {
-        image?.let {
-            Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
-        }
-        ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
-        if (viewer != null && url == null) {
-            PlainButton("Share file", enabled = !work.busy) {
-                work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
+    Ink(Zh.colors.text) {
+        Raised {
+            image?.let {
+                Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
             }
+            ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
+            if (viewer != null && url == null) {
+                PlainButton("Share file", enabled = !work.busy) {
+                    work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
+                }
+            }
+            Trouble(work.error)
         }
-        Trouble(work.error)
     }
 }

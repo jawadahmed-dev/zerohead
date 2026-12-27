@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 
 package app.zerohead.mobile.platform
 
@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
+import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.MAX_RECORDING_BYTES
 import app.zerohead.mobile.lib.PhoneFile
 import kotlinx.cinterop.addressOf
@@ -82,7 +83,7 @@ private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit) :
         val config = PHPickerConfiguration().apply {
             filter = PHPickerFilter.anyFilterMatchingSubfilters(listOf(PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter))
             preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCompatible
-            selectionLimit = 12
+            selectionLimit = MEDIA_SELECTION_LIMIT.toLong()
         }
         val picker = PHPickerViewController(config).also { it.delegate = this }
         presenter().presentViewController(picker, animated = true, completion = null)
