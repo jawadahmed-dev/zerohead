@@ -48,6 +48,7 @@ class MobileWorkLooksTest {
 
     @Test
     fun taskForm() = everyLook("new-task-form") {
+        press("Tasks")
         type("New task", "Print the labels")
         press("Add details")
         see("Create task")

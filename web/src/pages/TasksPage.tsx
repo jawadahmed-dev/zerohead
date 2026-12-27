@@ -3,7 +3,7 @@ import { ChevronRight, Columns3, List } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { useCreateTask, useTaskTeams, useTeams } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasAgentProjects, hasPersonalTodos } from "../api/serverInfo";
+import { hasSlashDispatch, hasAgentProjects, hasPersonalTodos } from "../api/serverInfo";
 import type { Task, TaskPriority, TaskStatus, Team } from "../api/types";
 import { AgentFace } from "../components/AgentFace";
 import { TasksBoard, useTaskMoves } from "../components/task/TasksBoard";
@@ -477,6 +477,7 @@ export function TasksPage() {
 
       <TaskDockComposer
         companyId={companyId}
+        slashEnabled={hasSlashDispatch(connection.server)}
         inputId="tasks-new-task"
         label="New task"
         placeholder={canPersonal ? "Write a task or todo" : "Write a task for your company"}

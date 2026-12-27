@@ -599,7 +599,12 @@ for (const isPhone of [false, true]) {
       const inboxDecision = page.locator('.inbox-item-expanded [data-kind="decision_card"]');
       await expect(inboxDecision).toBeVisible();
       await expect(inboxDecision).toHaveAttribute("data-waiting", "true");
-      await expect(page.getByRole("searchbox", { name: "Search inbox items" })).toBeVisible();
+      const inboxSearch = page.getByRole("searchbox", { name: "Search inbox items" });
+      if (isPhone) {
+        await expect(inboxSearch).toBeHidden();
+        await page.getByRole("button", { name: "Search and filter" }).click();
+      }
+      await expect(inboxSearch).toBeVisible();
       await expect(page.getByRole("button", { name: "Reset filters" })).toBeDisabled();
       await assertScreenLayout(page, `inbox-${label}`, { ...size, isPhone }, { targetWidth: true });
 

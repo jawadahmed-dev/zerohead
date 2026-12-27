@@ -37,14 +37,16 @@ async function createAgent(page: Page, size: Size, name = "Ada") {
   await expect(page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
 }
 
-/** Gives a task to Ada from Home's write box: Enter dispatches directly to the sole active agent. */
+/** Gives a task to Ada with New task in the bar above, which opens the task, and goes back Home. */
 async function giveTaskFromHome(page: Page, size: Size, title: string) {
   await openSection(page, size.isPhone, "Home");
-  const box = page.getByLabel("New task");
-  await box.fill(title);
-  await box.press("Enter");
-  await expect(page.getByRole("dialog", { name: "New task" })).toBeHidden();
-  await expect(page.locator(".home-dock .dock-note")).toContainText("given to Ada.");
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("dialog", { name: "New task" });
+  await form.getByLabel("Title", { exact: true }).fill(title);
+  await form.getByLabel("Assignee", { exact: true }).selectOption({ label: "Ada — Engineer" });
+  await form.getByRole("button", { name: "Create task" }).click();
+  await expect(page).toHaveURL(/\/tasks\//);
+  await openSection(page, size.isPhone, "Home");
 }
 
 /** Light, then dark, screenshots of what is on screen, with the layout checked in each. */
@@ -89,16 +91,8 @@ for (const size of SIZES) {
       expect(await state(page)).toBe("quiet");
       await expect(page.getByText("Nothing has finished today.")).toBeVisible();
 
-      // Add details opens the full New task dialog with the draft pre-filled.
-      const draftBox = page.getByLabel("New task");
-      await draftBox.fill("Draft for details");
-      await page.getByRole("button", { name: "Add details" }).click();
-      const detailsDialog = page.getByRole("dialog", { name: "New task" });
-      await expect(detailsDialog).toBeVisible();
-      await expect(detailsDialog.getByLabel("Title", { exact: true })).toHaveValue("Draft for details");
-      await page.keyboard.press("Escape");
-      await expect(detailsDialog).toBeHidden();
-      await draftBox.fill("");
+      // One way to a new task: the button in the bar.
+      await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
 
       const title = "Fix the login redirect";
       await giveTaskFromHome(page, size, title);

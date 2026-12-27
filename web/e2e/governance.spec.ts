@@ -327,7 +327,7 @@ for (const vp of VIEWPORTS) {
       const waiting = page.getByRole("region", { name: /Waiting for you/ });
       await expect(waiting.getByRole("link", { name: "Approve the database migration" })).toBeVisible();
       await expect(waiting).toContainText("Ada");
-      await expect(waiting).toContainText("plan");
+      await expect(waiting).toContainText("Plan");
       await expect(waiting.getByRole("link", { name: /Migrate the database/ })).toBeVisible();
       await assertScreenLayout(page, `${vp.name}-approvals`, vp);
       await saveScreenshot(page, `${vp.name}-approvals-light.png`);

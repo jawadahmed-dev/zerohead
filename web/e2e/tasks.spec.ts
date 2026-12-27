@@ -471,8 +471,8 @@ for (const size of SIZES) {
   });
 }
 
-// The box that writes stays at the bottom of the working area, as on Home, and the screens start
-// where Home does.
+// The box that writes stays at the bottom of the working area, and the screens start where
+// Home does.
 test("Tasks and one task dock their box at the bottom and start where Home does", async ({ browser }) => {
   test.setTimeout(120_000);
   let server: RunningServer | null = null;
@@ -504,7 +504,6 @@ test("Tasks and one task dock their box at the bottom and start where Home does"
     await expect(main(page).getByRole("heading", { level: 1 })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const homeTop = await top("main .col > header");
-    await dockedAtTheBottom("Home");
 
     await openSection(page, false, "Tasks");
     await expect(page).toHaveURL(/\/tasks$/);

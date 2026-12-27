@@ -76,7 +76,6 @@ import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.spending.SpendingRoute
-import app.zerohead.mobile.screens.tasks.TaskDock
 import app.zerohead.mobile.screens.tasks.RunLiveWords
 import app.zerohead.mobile.screens.team.NewAgentRoute
 import app.zerohead.mobile.screens.work.ViewRoute
@@ -99,7 +98,7 @@ fun HomeScreen(here: Here) {
     var decided by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
 
-    Screen(dock = { TaskDock(here, plans = true) }) {
+    Screen {
         item(key = "say") {
             val sentence = result?.let { homeSentence(it, all::nameOf, now) }
             Say(

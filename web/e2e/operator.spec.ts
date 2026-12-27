@@ -402,9 +402,9 @@ test.describe.serial("Phase 2 Operator UI matrix (Classic/Alpine Ã— light/dark Ã
             }
             await cspCheck.assertNoCspViolations(`settings-operator-${design}-${scheme}-${vp.name}`);
 
-            // 2. Home: verify single-column quick-task dock + compact hairline Ask / Plan toggle.
+            // 2. Home has no box of its own: Ask / Plan is in Search.
             await page.goto(`${server.baseUrl}/`);
-            await expect(page.getByLabel("New task")).toBeVisible({ timeout: 15_000 });
+            await expect(page.getByRole("button", { name: "New task" })).toBeVisible({ timeout: 15_000 });
             await assertThemeAndViewport(
               page,
               `home-${design}-${scheme}-${vp.name}`,
@@ -412,18 +412,7 @@ test.describe.serial("Phase 2 Operator UI matrix (Classic/Alpine Ã— light/dark Ã
               scheme,
               vp,
             );
-            const homeAskToggle = page.getByTestId("home-ask-plan-toggle");
-            await expect(homeAskToggle).toBeVisible();
-            if (vp.isPhone) {
-              await assertMobileOperatorTargets(page, `home-dock-${design}-${scheme}`, [
-                '[data-testid="home-ask-plan-toggle"]',
-                ".dock-details",
-                ".dock-send",
-                ".dock-target",
-              ]);
-            } else {
-              await assertScreenLayout(page, `home-${design}-${scheme}`, vp);
-            }
+            if (!vp.isPhone) await assertScreenLayout(page, `home-${design}-${scheme}`, vp);
             await cspCheck.assertNoCspViolations(`home-${design}-${scheme}-${vp.name}`);
 
             // 3. Local Ctrl/Cmd+K: real typing/filtering, keyboard nav, ambiguous multiword safety,
@@ -514,10 +503,10 @@ test.describe.serial("Phase 2 Operator UI matrix (Classic/Alpine Ã— light/dark Ã
             const afterLocalAskCount = wsSent.filter((s) => s.includes('"operator.ask"')).length;
             expect(afterLocalAskCount).toBe(beforeAskCount);
 
-            // Return to Home and open Operator via the Home Ask / Plan toggle.
+            // Return to Home and open Operator from Search.
             await page.goto(`${server.baseUrl}/`);
-            await expect(page.getByTestId("home-ask-plan-toggle")).toBeVisible({ timeout: 15_000 });
-            await page.getByTestId("home-ask-plan-toggle").click();
+            await page.getByRole("button", { name: "Search workspace" }).click();
+            await page.getByTestId("command-bar-ask-plan").click();
             const operatorPanel = page.getByTestId("operator-panel");
             await expect(operatorPanel).toBeVisible();
 

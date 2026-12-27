@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   BookMarked,
@@ -53,8 +53,7 @@ import { AgentFace, CastContext } from "./AgentFace";
 import { castOf } from "../lib/botChats/mood";
 import { CompanySwitcher } from "./CompanySwitcher";
 import { ComputerSwitcher } from "./ComputerSwitcher";
-import { CommandBarProvider, type CommandBarOpenOptions } from "./CommandBarContext";
-import { WorkspaceBar, type CommandBarOpenRequest } from "./WorkspaceBar";
+import { WorkspaceBar } from "./WorkspaceBar";
 import { MoreMenu } from "./MoreMenu";
 import { SetupSheet, useSetupSteps } from "./SetupSteps";
 import { UnsavedGuardProvider } from "./UnsavedGuard";
@@ -136,26 +135,6 @@ export function AppShell({ companies }: { companies: Company[] }) {
   const [pwaUpdate, setPwaUpdate] = useState(() => getPwaUpdateState());
   const [setupOpen, setSetupOpen] = useState(false);
   const [addComputerOpen, setAddComputerOpen] = useState(false);
-  const commandBarSeqRef = useRef(0);
-  const [commandBarRequest, setCommandBarRequest] = useState<CommandBarOpenRequest | null>(null);
-  const openCommandBar = useCallback(
-    (options?: CommandBarOpenOptions) => {
-      commandBarSeqRef.current += 1;
-      setCommandBarRequest({
-        seq: commandBarSeqRef.current,
-        companyId: activeCompanyId,
-        ...options,
-      });
-    },
-    [activeCompanyId],
-  );
-  const consumeCommandBarRequest = useCallback((seq: number) => {
-    setCommandBarRequest((prev) => (prev && prev.seq === seq ? null : prev));
-  }, []);
-  useEffect(() => {
-    setCommandBarRequest(null);
-  }, [activeCompanyId]);
-  const commandBarValue = useMemo(() => ({ openCommandBar }), [openCommandBar]);
   const location = useLocation();
   const navigate = useNavigate();
   const workspacePaneRef = useRef<HTMLElement | null>(null);
@@ -414,7 +393,6 @@ export function AppShell({ companies }: { companies: Company[] }) {
   return (
     <UnsavedGuardProvider>
       <CastContext.Provider value={cast}>
-      <CommandBarProvider value={commandBarValue}>
       <div className={isChats ? "shell shell-bots" : isStandaloneChat ? "shell shell-chat" : "shell"}>
         <a href="#content" className="skip-link">
           Skip to content
@@ -701,8 +679,6 @@ export function AppShell({ companies }: { companies: Company[] }) {
                 (!tasksQuery.isError && tasksInvalidated))
             }
             tasksError={Boolean(activeCompanyId) && tasksQuery.isError}
-            openRequest={commandBarRequest}
-            onConsumeOpenRequest={consumeCommandBarRequest}
           />
 
           <main
@@ -764,7 +740,6 @@ export function AppShell({ companies }: { companies: Company[] }) {
           <AddComputerSheet open={addComputerOpen} onOpenChange={setAddComputerOpen} />
         ) : null}
       </div>
-      </CommandBarProvider>
       </CastContext.Provider>
     </UnsavedGuardProvider>
   );

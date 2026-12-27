@@ -5,7 +5,6 @@ import { AlertTriangle, CircleAlert, ChevronDown, ChevronRight, X } from "lucide
 import {
   useAcknowledgeSpendFault,
   useCostsSummary,
-  useCreateTask,
   useDismissUpdateNotes,
   useKnownAgents,
   useLenses,
@@ -13,10 +12,9 @@ import {
   useRunLog,
   useTasks,
   useUpdateStatus,
-  useTaskTeams,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { canChangeSettings, hasAgentProjects, hasOperator, hasPersonalTodos, hasRunLimits, hasSlashDispatch } from "../api/serverInfo";
+import { canChangeSettings, hasRunLimits } from "../api/serverInfo";
 import {
   isApiError,
   type AdapterKind,
@@ -31,14 +29,11 @@ import {
 } from "../api/types";
 import { AgentFace } from "../components/AgentFace";
 import { ApproveSheet, taskLabel } from "../components/ApproveSheet";
-import { useCommandBar } from "../components/CommandBarContext";
 import { askedLine } from "../components/handoffs/AskedOutside";
 import { AskQuestion } from "../components/handoffs/AskQuestion";
 import { ReleaseNotesView } from "../components/ReleaseNotesView";
 import { Sheet, SheetStub } from "../components/Sheet";
 import { BudgetForm } from "../components/spending/BudgetForm";
-import { TaskCreateSheet } from "../components/TaskCreateForm";
-import { TaskDockComposer } from "../components/TaskDockComposer";
 import { Button } from "../components/ui";
 import {
   agoWords,
@@ -86,7 +81,6 @@ type Dialog =
   | { type: "budget"; scope: "agent"; agent: Agent }
   | { type: "budget"; scope: "team"; team: Team; budget: Budget }
   | { type: "acknowledge"; fault: SpendFault }
-  | { type: "task"; title: string; assigneeId: string; projectId: string | null | undefined }
   | null;
 
 // Costs round up to cents. Round available funds down so the summary never
@@ -99,23 +93,19 @@ function remainingBudget(e7: number): string {
 
 /**
  * Home: the inbox. One sentence says the agents' state, then what needs the owner (at most three
- * cards, then "Show all N"), what is running now, what finished today, and the box to write a task.
+ * cards, then "Show all N"), what is running now and what finished today. New task is in the bar above.
  */
 export function HomePage() {
   const { activeCompanyId: companyId, connection, hosted, isRemote } = useApi();
-  const commandBar = useCommandBar();
   const state = useAgentsState(companyId);
   const { result } = state;
   const tasksQuery = useTasks(companyId);
   const views = useLenses(companyId).data;
   const chatHrefFor = useChatPaths(companyId);
   const signInAgain = useSignInAgain(companyId);
-  const taskTeams = useTaskTeams(companyId);
   const projectsQuery = useProjects(companyId);
-  const canAttachProjects = hasAgentProjects(connection.server);
   const monthRange = useThisMonth();
   const costsQuery = useCostsSummary(companyId, monthRange, "agent");
-  const createTask = useCreateTask();
   const dismissNotes = useDismissUpdateNotes();
   const now = useNow(true, 30_000);
   // New runs are held while zerohead updates itself: said in a line; the agents' state is unchanged.
@@ -125,8 +115,6 @@ export function HomePage() {
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [draft, setDraft] = useState("");
-  const [createdTask, setCreatedTask] = useState<Task | null>(null);
   // What the owner's last decision on Home did, said until they leave Home.
   const [decided, setDecided] = useState<string | null>(null);
 
@@ -707,36 +695,6 @@ export function HomePage() {
         </div>
       </div>
 
-      <TaskDockComposer
-        canPersonal={hasPersonalTodos(connection.server)}
-        companyId={companyId}
-        slashEnabled={hasSlashDispatch(connection.server)}
-        inputId="home-new-task"
-        label="New task"
-        placeholder="Write a task for your company"
-        draft={draft}
-        onDraftChange={setDraft}
-        agents={state.agents}
-        teams={taskTeams}
-        canAttachProjects={canAttachProjects}
-        projects={projectsQuery.data ?? []}
-        createdTask={createdTask}
-        isPending={createTask.isPending}
-        onCreateTask={(params) => createTask.mutateAsync(params)}
-        onOpenDetails={({ title, assigneeId, projectId }) =>
-          setDialog({ type: "task", title, assigneeId, projectId })
-        }
-        onAskOperator={
-          hasOperator(connection.server) && commandBar
-            ? (text) =>
-                commandBar.openCommandBar({
-                  mode: "operator",
-                  ...(text ? { initialPrompt: text } : {}),
-                })
-            : undefined
-        }
-      />
-
       {dialog?.type === "approve" ? (
         <ApproveSheet
           companyId={companyId}
@@ -793,29 +751,6 @@ export function HomePage() {
 
       {dialog?.type === "acknowledge" ? (
         <AcknowledgeSheet companyId={companyId} fault={dialog.fault} onClose={close} />
-      ) : null}
-
-      {dialog?.type === "task" ? (
-        <TaskCreateSheet
-          title="New task"
-          companyId={companyId}
-          agents={state.agents}
-          teams={taskTeams}
-          projects={projectsQuery.data ?? []}
-          tasks={tasksQuery.data ?? []}
-          defaultTitle={dialog.title}
-          defaultAssigneeId={dialog.assigneeId}
-          defaultProjectId={dialog.projectId}
-          canAttachProjects={canAttachProjects}
-          submitting={createTask.isPending}
-          onSubmit={(params) => createTask.mutateAsync(params)}
-          onCreated={(task) => {
-            setDraft("");
-            close();
-            setCreatedTask(task);
-          }}
-          onCancel={close}
-        />
       ) : null}
     </div>
   );

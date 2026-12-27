@@ -60,7 +60,10 @@ class HomeTest {
     }
 
     @Test
-    fun aTaskIsGivenAwayFromTheDock() = openApp {
+    fun aTaskIsGivenAwayFromTheTasksDock() = openApp {
+        see("needs you")
+        assertFalse(has("Send task"))
+        press("Tasks")
         press("Assign task to, Unassigned")
         press("Ada")
         type("New task", "Print the labels")

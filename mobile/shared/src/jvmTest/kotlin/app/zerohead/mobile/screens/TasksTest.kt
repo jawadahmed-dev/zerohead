@@ -35,7 +35,7 @@ class TasksTest {
 
     @Test
     fun aNewTaskWithDetails() = openApp(look = TestLook.ALPINE_LIGHT) {
-        see("needs you")
+        press("Tasks")
         type("New task", "Print the labels")
         press("Add details")
         see("Assignee")
