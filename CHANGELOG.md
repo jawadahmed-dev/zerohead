@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Phone apps:** Approvals shows what you decided, instead of an error under **Decided**. The Inbox and a task’s page get their decided requests too.
 - A failed reply in a chat says why once. It was written up to three times.
 - A page of something that was deleted says so at once, instead of loading for two seconds and showing an ID.
 - A new bot’s chat no longer says that nothing runs when its introduction is about to.

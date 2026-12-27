@@ -228,7 +228,7 @@ internal fun rememberOverview(api: CompanyApi): Overview {
     val runs = rememberLive(computer, key("runs"), RunChanges::list, ask = companyOpen) { api.runs.list(limit = 100) }
     val unseenFailed = rememberLive(computer, key("runs/unseen"), RunChanges::list, ask = companyOpen) { api.runs.list(limit = 500, unseenFailed = true) }
     val inbox = rememberLive(computer, key("inbox"), InboxChanges::list, ask = companyOpen) { api.inbox.list() }
-    val approvals = rememberLive(computer, key("approvals/pending"), ApprovalChanges::list, ask = companyOpen) { api.approvals.list("pending") }
+    val approvals = rememberLive(computer, key("approvals/pending"), ApprovalChanges::list, ask = companyOpen) { api.approvals.pending() }
     val bots = rememberLive(computer, key("bots"), BotChatChanges::list, ask = companyOpen) { api.chats.list() }
     val budgets = rememberLive(computer, key("budgets"), SpendingChanges::budgets, ask = companyOpen) { api.spending.budgets() }
     val projects = rememberLive(computer, key("projects"), ProjectChanges::list, ask = companyOpen) { api.projects.list() }

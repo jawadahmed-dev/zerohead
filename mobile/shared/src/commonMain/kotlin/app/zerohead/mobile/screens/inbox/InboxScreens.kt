@@ -94,7 +94,7 @@ fun InboxScreen(here: Here) {
     val interesting = all.value?.items.orEmpty()
     val blocks = rememberUiBlocks(here, ask = interesting.any { it.taskId != null || it.runId != null })
     val approvals = rememberLive(here.computer, here.key("approvals/all"), ApprovalChanges::list,
-        ask = interesting.any { it.approvalId != null }) { here.api.approvals.list("all") }
+        ask = interesting.any { it.approvalId != null }) { here.api.approvals.all() }
     val byApproval = (approvals.value.orEmpty() + here.all.approvals.value.orEmpty()).associateBy { it.id }
     val byInbox = blocks.value.orEmpty().groupBy { it.inboxItemId }
     val names = here.all.agentList.associate { it.id to it.name }
