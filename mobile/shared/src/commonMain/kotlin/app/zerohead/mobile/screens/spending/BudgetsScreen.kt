@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hasRoute
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
@@ -28,7 +29,8 @@ private data class BudgetSubject(val scope: String, val id: String?, val name: S
 internal fun SpendingTabs(here: Here, selected: String) {
     Segmented(listOf(Option("budgets", "Budgets"), Option("costs", "Costs"), Option("usage", "Usage")), selected, {
         when (it) {
-            "budgets" -> here.back()
+            "budgets" -> if (here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true) here.back()
+                else here.replace(SpendingRoute)
             "costs" -> if (selected == "budgets") here.go(CostsRoute) else here.replace(CostsRoute)
             "usage" -> if (selected == "budgets") here.go(UsageRoute) else here.replace(UsageRoute)
         }

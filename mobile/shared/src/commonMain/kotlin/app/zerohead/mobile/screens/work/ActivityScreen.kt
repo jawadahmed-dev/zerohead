@@ -30,17 +30,22 @@ import kotlinx.serialization.json.*
 @Composable
 fun ActivityScreen(here: Here) {
     var limit by rememberSaveable(here.company.id) { mutableStateOf(50) }
-    val activity = rememberLive(here.computer, here.key("activity"), ProjectChanges::activity) {
+    val activity = rememberLive(here.computer, here.key("activity/$limit"), ProjectChanges::activity) {
         here.api.projects.activity(limit)
     }
-    var requested by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(activity.value, activity.error) { requested = null }
+    var previous by remember(here.api) { mutableStateOf<List<ActivityEntry>?>(null) }
+    val answer = activity.value
+    LaunchedEffect(answer) { if (answer != null) previous = answer }
+    val entries = answer ?: previous
+    val loadingMore = answer == null && previous != null && activity.error == null
     Screen(here.onBack) {
         item {
             Text("Activity", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
             Note("Audit feed of user actions, scheduler events and agent tool calls.", Modifier.padding(top = 4.dp, bottom = 16.dp))
         }
-        live(activity, "Loading activity…") { entries ->
+        activity.error?.let { error -> item { Failed(error, onRetry = activity::refresh) } }
+        if (entries == null && activity.error == null) item { Loading("Loading activity…") }
+        if (entries != null) {
             if (entries.isEmpty()) item {
                 Empty("No activity yet", "Actions taken by you, zerohead and your agents will show up here in real time.", Lucide.Activity) {
                     MainButton("Go to tasks") { here.sections.open(Section.TASKS) }
@@ -53,12 +58,9 @@ fun ActivityScreen(here: Here) {
                     }
                 }
             }
-            if (requested != null || entries.size >= limit && limit < 500) item {
-                OutlineButton(if (requested == null) "Load more" else "Loading more…", Modifier.padding(top = 16.dp), enabled = requested == null) {
-                    val next = (limit + 100).coerceAtMost(500)
-                    requested = next
-                    limit = next
-                    activity.refresh()
+            if (loadingMore || answer != null && answer.size >= limit && limit < 500) item {
+                OutlineButton(if (loadingMore) "Loading more…" else "Load more", Modifier.padding(top = 16.dp), enabled = !loadingMore) {
+                    limit = (limit + 100).coerceAtMost(500)
                 }
             }
         }
