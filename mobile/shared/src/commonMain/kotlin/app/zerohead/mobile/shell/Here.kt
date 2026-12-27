@@ -23,7 +23,6 @@ import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.AgentsState
 import app.zerohead.mobile.model.Company
-import app.zerohead.mobile.parts.NotHere
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.ChatsRoute
 import app.zerohead.mobile.screens.connectors.ConnectorsRoute
@@ -168,7 +167,3 @@ inline fun <reified T : Any> NavGraphBuilder.screen(place: String?, noinline con
             popExitTransition = { ExitTransition.None }
         },
     )
-
-/** A screen that is not built yet. It says so, and nothing on it pretends to work. */
-inline fun <reified T : Any> NavGraphBuilder.notHere(here: Here, title: String, place: String? = title) =
-    screen<T>(place) { NotHere(title, here.onBack) }

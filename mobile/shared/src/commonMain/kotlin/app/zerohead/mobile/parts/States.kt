@@ -122,12 +122,6 @@ fun Trouble(text: String?, modifier: Modifier = Modifier) {
     Text(text, modifier.semantics { liveRegion = LiveRegionMode.Assertive }, Zh.type.small, Zh.colors.text)
 }
 
-/** A page that was opened before the phone could show it. Nothing on it pretends to work. */
-@Composable
-fun NotHere(title: String, onBack: (() -> Unit)? = null) = Screen(onBack = onBack) {
-    item { Say(title, "This page is not in the phone app yet. It is in zerohead on your computer, and at connect.zerohead.app in the browser.") }
-}
-
 /** What stands in a list before there is something: that it loads, or why it does not. */
 fun <T : Any> LazyListScope.live(live: Live<T>, label: String = "Loading…", content: LazyListScope.(T) -> Unit) {
     val value = live.value

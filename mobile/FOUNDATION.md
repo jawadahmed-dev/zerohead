@@ -18,7 +18,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 
 ## Add a screen
 
-1. Its route is in `screens/<group>/<Group>Routes.kt` already, as `notHere<…>`. Put `screen<…>` in its place:
+1. Add its route to `screens/<group>/<Group>Routes.kt`:
 
    ```kotlin
    screen<RunRoute>("Tasks") { RunScreen(here, it.toRoute<RunRoute>().id) }
@@ -174,7 +174,7 @@ class RunsTest {
 
 ## Rules
 
-- **Approve** stands only where everything it allows is on the screen. A kind this app does not show completely says "Look first" and where to answer (`lib/Approvals.kt`, `ON_THE_WEB`).
+- **Approve** stands only where everything it allows is on the screen. A kind this app does not show completely says "Look first" and where to answer (`canApprove` and `ON_THE_WEB` in `screens/approvals/ApprovalBody.kt`).
 - What does nothing yet is not drawn, or says so.
 - A state is always in words. A dot, a colour or a character only repeats it.
 - No Material component and no Compose dialog. `Sheet` and `Menu` are the only things over a page.
