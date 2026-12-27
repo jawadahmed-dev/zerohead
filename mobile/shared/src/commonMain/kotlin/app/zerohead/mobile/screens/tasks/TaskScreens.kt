@@ -98,7 +98,7 @@ fun TaskScreen(here: Here, id: String) {
     }
     val blocks = rememberUiBlocks(here, id)
     val approvals = rememberLive(here.computer, here.key("approvals/all"), ApprovalChanges::list, ask = task.value?.kind == "work") {
-        api.approvals.list("all")
+        api.approvals.all()
     }
     val links = rememberLive(here.computer, here.key("tracker-links/$id"), { it.name.startsWith("tracker.") }, ask = task.value?.kind == "work") {
         api.tasks.trackerLinks(listOf(id))

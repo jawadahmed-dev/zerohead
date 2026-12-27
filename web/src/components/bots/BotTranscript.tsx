@@ -31,6 +31,8 @@ export interface BotTranscriptProps extends Omit<EntryTools, "onQuote"> {
   /** Oldest first. Unset: they are on their way. */
   entries?: readonly ChatEntry[];
   failed?: { onRetry: () => void };
+  /** Something of the bot's own waits or runs in a chat with nothing in it: its introduction. */
+  begins?: boolean;
   now: number;
   /** The last entry the owner had read when he opened the chat. "New" stands after it. */
   readThrough?: number | null;
@@ -329,7 +331,9 @@ function Messages(props: BotTranscriptProps & { entries: readonly ChatEntry[] })
           />
         ) : null}
         {entries.length === 0 && !start ? (
-          <p className="chat-note">Say hello to {bot}. Nothing runs until you write.</p>
+          <p className="chat-note">
+            {props.begins ? `${bot} introduces itself first. You can write already.` : `Say hello to ${bot}. Nothing runs until you write.`}
+          </p>
         ) : null}
         {chatLines(drawn, firstNew, now).flatMap(({ entry, day, first_new }) => [
           day ? <p key={`${entry.seq}-day`} className="chat-day">{day}</p> : null,

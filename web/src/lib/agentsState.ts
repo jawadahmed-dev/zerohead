@@ -367,6 +367,8 @@ export type FaceRing = "working" | "you" | null;
 
 export interface AgentLine {
   text: string;
+  /** The line without the agent's role, for a screen that has the role right beside it. */
+  short?: string;
   /**
    * The end of `text` that says the agent does more than what the line names. Where the line is
    * cut to fit, this part stays and the task's title gives way.
@@ -496,7 +498,8 @@ export function agentLine(
     return plain(`Paused until ${clockTime(agent.limited_until, context.now)}, hourly run limit`);
   }
   const role = agent.title.trim() || "Agent";
-  return plain(`${role}, ${agent.status === "paused" ? "paused" : "idle"}`);
+  const rest = agent.status === "paused" ? "paused" : "idle";
+  return { ...plain(`${role}, ${rest}`), short: rest === "paused" ? "Paused" : "Idle" };
 }
 
 // ---- Runs on Home -----------------------------------------------------------

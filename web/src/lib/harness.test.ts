@@ -4,6 +4,7 @@ import {
   connectFirst,
   isHarnessAdapter,
   nameList,
+  firstTool,
   signInAdvice,
   stateWords,
   toolLine,
@@ -83,8 +84,13 @@ describe("agent tools", () => {
       program: "codex",
       check: { sign_in: "not_signed_in", checked_at: 1, version: "1" } as HarnessInfo["check"],
     });
-    expect(signInAdvice(signedOut)).toContain("Open codex once");
+    expect(signInAdvice(signedOut)).toContain("open a terminal, type codex and sign in");
     expect(signInAdvice(tool({ harness: "codex" }))).toBeNull();
+    // A first bot gets a tool that can answer.
+    const pi = tool({ harness: "pi", state: "connected" });
+    expect(firstTool([{ ...signedOut, state: "connected" }, pi])?.harness).toBe("pi");
+    expect(firstTool([{ ...signedOut, state: "connected" }])?.harness).toBe("codex");
+    expect(firstTool([tool({ harness: "pi", state: "connected", missing: true })])).toBeUndefined();
   });
 
   it("says how many runs wait, by agent", () => {

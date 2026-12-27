@@ -25,6 +25,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   delete_agent: "Delete an agent",
   external_action: "Outside action",
   hire_agent: "New agent",
+  plan: "Plan",
   [TRACKER_WRITE_KIND]: "Tracker update",
 };
 

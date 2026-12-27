@@ -23,7 +23,7 @@ import { ConfirmSheet } from "../components/ConfirmSheet";
 import { BrowserViewerDrawer } from "../components/browser/BrowserViewerDrawer";
 import { RawLog } from "../components/run/RawLog";
 import { Parts, Story } from "../components/run/Story";
-import { ErrorState, LoadingState, OfflineState } from "../components/ui";
+import { ErrorState, LoadProblem, LoadingState, OfflineState } from "../components/ui";
 import { clockTime } from "../lib/agentsState";
 import { chatPath } from "../lib/botChats/address";
 import { useChatOfTask, type ChatLink } from "../lib/botChats/links";
@@ -173,11 +173,7 @@ export function RunDetailPage() {
       <Frame>
         <div className="page-state-stack">
           <Back {...runHome(run, chat)} />
-          <ErrorState
-            title="Could not load run"
-            message={formatErrorMessage(runQuery.error, "This run may not exist.")}
-            onRetry={() => void runQuery.refetch()}
-          />
+          <LoadProblem what="run" error={runQuery.error} onRetry={() => void runQuery.refetch()} />
         </div>
       </Frame>
     );

@@ -8,6 +8,9 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
+.skill-tabs button {
+  flex: none;
+}
 .skill-tabs button,
 .skill-alias {
   color: var(--text-muted);

@@ -13,6 +13,8 @@ import { VoiceDictateButton } from "./voice/VoiceDictateButton";
 
 const MAX_REASON = 2000;
 
+const showWhole = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: "nearest" });
+
 /**
  * The owner's decision on a pending approval: an optional reason, then Approve or Reject, then a
  * confirmation. Nothing is sent before the confirmation. `initialChoice` opens it at the
@@ -201,6 +203,8 @@ export function ApprovalDecision({
         </div>
       ) : (
         <div
+          // It is taller than the buttons it replaces, and on a phone its own stood below the screen.
+          ref={showWhole}
           role="group"
           aria-label="Confirm your decision"
           className="space-y-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-subtle)] p-3"

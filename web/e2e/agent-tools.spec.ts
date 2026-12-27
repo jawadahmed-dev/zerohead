@@ -116,15 +116,18 @@ for (const size of SIZES) {
 
       // Install shows the vendor's exact command first; it is not run.
       await claude.getByRole("button", { name: "Install Claude Code" }).click();
+      await expect(claude.getByLabel("Claude Code install command", { exact: true })).toBeHidden();
+      await claude.getByText("What will be run").click();
       await expect(claude.getByLabel("Claude Code install command", { exact: true })).toContainText(
         "curl -fsSL https://claude.ai/install.sh | bash",
       );
-      await expect(claude.getByText(/the vendor's own installer/)).toBeVisible();
-      await expect(claude.getByRole("button", { name: "Run the installer" })).toBeVisible();
+      await expect(claude.getByText(/its maker's own installer/)).toBeVisible();
+      await expect(claude.getByRole("button", { name: "Install it" })).toBeVisible();
       await shoot(page, size, "agent-tools-install");
       await claude.getByRole("button", { name: "Cancel" }).click();
 
-      // Connect the program found by its path (under Details, which the Install press opened).
+      // Connect the program found by its path (under Details).
+      await claude.getByText("Details", { exact: true }).click();
       await claude.getByLabel(/Give its full path/).fill(FAKE_AGENT_BIN);
       await claude.getByRole("button", { name: "Connect", exact: true }).click();
       await expect(claude.getByTestId("tool-state")).toHaveText(

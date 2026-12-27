@@ -73,7 +73,7 @@ import { TaskDockComposer } from "../components/TaskDockComposer";
 import { NewRoutineSheet } from "../components/routines/NewRoutineSheet";
 import { nextWords, scheduleWords } from "../lib/routines";
 import { ToolNotice, useToolWaiting } from "../components/ToolNotice";
-import { ErrorState, InlineAlert, OfflineState } from "../components/ui";
+import { LoadProblem, InlineAlert, OfflineState } from "../components/ui";
 import { fileQuestions, isBotFile, PRIVATE_FILES_WARNING, type FileQuestion } from "../lib/botFiles";
 import { countWords } from "../components/bots/botList";
 import { chatPath } from "../lib/botChats/address";
@@ -320,13 +320,9 @@ export function AgentDetailPage() {
         <div className="home-body">
           <div className="col">
             {crumb}
-            <h1 className="say">{agentQuery.isError ? "Could not load this agent." : "One moment."}</h1>
+            {agentQuery.isError ? null : <h1 className="say">One moment.</h1>}
             {agentQuery.isError ? (
-              <ErrorState
-                title="Could not load agent"
-                message={formatErrorMessage(agentQuery.error, "This agent may not exist.")}
-                onRetry={() => void agentQuery.refetch()}
-              />
+              <LoadProblem what="agent" error={agentQuery.error} onRetry={() => void agentQuery.refetch()} />
             ) : (
               <p className="sub">Loading this agent.</p>
             )}
@@ -469,7 +465,7 @@ export function AgentDetailPage() {
                 </span>
                 {line ? (
                   <span className="doing" data-you={line.needsYou ? "true" : undefined}>
-                    {line.text}
+                    {line.short ?? line.text}
                   </span>
                 ) : null}
                 <span>{runsWith}</span>

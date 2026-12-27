@@ -10,7 +10,7 @@ import { newBotParams } from "../lib/botChats/newBot";
 import { formatErrorMessage } from "../lib/errors";
 import { changeFirstStart, computerKey, endFirstStart, setStarting, useFirstStart } from "../lib/firstStart";
 import { ADAPTER_LABELS } from "../lib/format";
-import { AGENT_TOOLS_PATH } from "../lib/harness";
+import { AGENT_TOOLS_PATH, firstTool } from "../lib/harness";
 import { SheetStub } from "./Sheet";
 import { TicketPage } from "./TicketPage";
 import { Button, Field, Input, Textarea } from "./ui";
@@ -41,7 +41,8 @@ export function FirstStartForm() {
     };
   }, []);
 
-  const tool = harnesses.data?.find((one) => one.state === "connected");
+  const tool = firstTool(harnesses.data);
+  const signedOut = tool?.check?.sign_in === "not_signed_in";
   const none = harnesses.data !== undefined && !tool;
   const made = start.company_id !== undefined;
 
@@ -95,8 +96,8 @@ export function FirstStartForm() {
       {none ? (
         <div className="first-tool" role="status">
           <p>
-            Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. What you
-            write here is kept.
+            Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. You need an
+            account for the tool. What you write here is kept.
           </p>
           <Link to={AGENT_TOOLS_PATH} className="btn btn-main">Open Agent tools</Link>
         </div>
@@ -133,7 +134,12 @@ export function FirstStartForm() {
             disabled={working || made}
           />
         </Field>
-        {tool ? (
+        {tool && signedOut ? (
+          <p className="tk-note" role="status">
+            {ADAPTER_LABELS[tool.harness]} is not signed in on this computer, so the bot could not answer yet.{" "}
+            <Link to={AGENT_TOOLS_PATH} className="tk-link">See what to do</Link>
+          </p>
+        ) : tool ? (
           <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}. Nothing runs until you write.</p>
         ) : harnesses.isError ? (
           <p className="tk-note" role="alert">

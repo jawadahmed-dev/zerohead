@@ -494,6 +494,25 @@ describe("Inbox screen and routine Tell me", () => {
     expect(await screen.findByText("Beta launch summary")).toBeInTheDocument();
   });
 
+  it("names the task of a failed run, which the computer only calls Run failed", async () => {
+    await renderInShell({
+      entry: "/inbox",
+      routes: [{ path: "inbox", element: <InboxPage /> }],
+      serverApiLevel: SKILLS_API_LEVEL,
+      handlers: {
+        "agents.list": () => ({ agents: [ADA] }),
+        "tasks.list": () => ({ tasks: [{ id: "t-books", number: 3, title: "Close the books", kind: "work", status: "todo", blocked_by: [] }] }),
+        "inbox.list": () => ({
+          items: [inboxItem({ id: "run-1", kind: "failed_run", title: "Run failed", run_id: "run-12", task_id: "t-books" })],
+          unread_count: 1,
+          needs_count: 0,
+        }),
+      },
+    });
+    expect(await screen.findByRole("heading", { name: "Close the books" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Run failed" })).toBeNull();
+  });
+
   it("supports keyboard-only filtering and leaves item actions working", async () => {
     const user = userEvent.setup();
     const marked: string[] = [];

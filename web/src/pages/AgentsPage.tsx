@@ -404,7 +404,7 @@ function AgentRow({
         <span className="role">{role}</span>
       </span>
       <span className="doing" data-you={line?.needsYou ? "true" : undefined}>
-        {line?.text ?? ""}
+        {line?.short ?? line?.text ?? ""}
       </span>
       <span className="tree-end">
         {ADAPTER_LABELS[agent.adapter]}

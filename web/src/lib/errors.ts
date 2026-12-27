@@ -1,5 +1,10 @@
 import { isApiError } from "../api/types";
 
+/** Asked once more after a failure, but not when the computer already said there is no such thing. */
+export function retryQuery(failures: number, error: unknown): boolean {
+  return failures < 1 && !(isApiError(error) && (error.code === "not_found" || error.code === "invalid"));
+}
+
 /**
  * Formats an API or runtime error into a clear, actionable message.
  * Handles known RPC error codes specifically rather than showing raw errors everywhere.

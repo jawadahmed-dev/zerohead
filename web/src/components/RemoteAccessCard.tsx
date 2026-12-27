@@ -288,23 +288,32 @@ function Linked({ status }: { status: ConnectStatus }) {
 
 function NotLinked() {
   const hosted = useHosted();
-  const { isRemote } = useApi();
-  return (
-    <div className="space-y-2.5 text-sm text-[var(--text-secondary)]">
-      <p>
-        This computer is not linked to zerohead Connect, so it cannot be reached from outside
-        this network. Linking starts on the computer, from the command line:
-      </p>
+  const { connection, isRemote } = useApi();
+  const here = !hosted && !isRemote && hasPairing(connection.server);
+  const byCommand = (
+    <>
+      <p>On the computer, run:</p>
       <CopyCommand command={linkCommand(hosted?.serviceUrl ?? null)} label="Link command" />
       <p className="text-xs text-[var(--text-muted)]">
         It prints a link and a short code. Open the link in a browser signed in to your account,
         check that the code matches, and approve. The computer then keeps one outbound connection
         to the service; nothing on it accepts inbound connections.
       </p>
-      {hosted || isRemote ? null : (
-        <p className="text-xs text-[var(--text-muted)]">
-          Or link it from here: Pair a device, above, signs in for you and shows a code.
-        </p>
+    </>
+  );
+  return (
+    <div className="space-y-2.5 text-sm text-[var(--text-secondary)]">
+      <p>
+        This computer is not linked to zerohead Connect, so it cannot be reached from outside
+        this network.{here ? " Use Pair a device, above: you sign in, and it links the computer for you." : ""}
+      </p>
+      {here ? (
+        <details>
+          <summary className="inline-flex min-h-11 cursor-pointer items-center text-xs sm:min-h-6">Advanced</summary>
+          <div className="space-y-2.5">{byCommand}</div>
+        </details>
+      ) : (
+        byCommand
       )}
     </div>
   );

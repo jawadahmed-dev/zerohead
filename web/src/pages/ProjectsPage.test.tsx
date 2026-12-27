@@ -148,7 +148,7 @@ describe("ProjectsPage folder picker (Plan 43)", () => {
       expect(screen.queryByRole("button", { name: /Browse/i })).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Check folder/i })).not.toBeInTheDocument();
       expect(
-        screen.getByText(/folder browsing is only available on the computer itself/i),
+        screen.getByText(/browsing only works on the computer itself/i),
       ).toBeInTheDocument();
     }
 

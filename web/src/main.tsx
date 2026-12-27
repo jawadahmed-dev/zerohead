@@ -8,6 +8,7 @@ import { ApiProvider } from "./api/provider";
 import { appRoutes } from "./App";
 import { registerServiceWorker } from "./lib/pwa";
 import "./styles/app.css";
+import { retryQuery } from "./lib/errors";
 
 if (__ZEROHEAD_HOSTED__) {
   // The service puts a nonce for styles in the page. The libraries that add a <style> element
@@ -24,7 +25,7 @@ const queryClient = new QueryClient({
       staleTime: 30_000,
       refetchOnWindowFocus: false,
       refetchInterval: false,
-      retry: 1,
+      retry: retryQuery,
     },
   },
 });

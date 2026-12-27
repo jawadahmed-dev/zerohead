@@ -24,6 +24,7 @@ import {
   Button,
   Card,
   ErrorState,
+  LoadProblem,
   Field,
   InlineAlert,
   Input,
@@ -462,11 +463,7 @@ export function MemoryPageViewPage() {
     return shell(
       <>
         {crumbOf(crumbPath(pathWords(pagePath)))}
-        <ErrorState
-          title="Could not load memory page"
-          message={formatErrorMessage(pageQuery.error, "This page may have been deleted or moved.")}
-          onRetry={() => void pageQuery.refetch()}
-        />
+        <LoadProblem what="page" error={pageQuery.error} onRetry={() => void pageQuery.refetch()} />
       </>,
     );
   }

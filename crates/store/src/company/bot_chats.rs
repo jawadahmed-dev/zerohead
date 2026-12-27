@@ -1659,6 +1659,11 @@ impl CompanyDb {
         })
     }
 
+    /// Whether this task is a chat whose timeline tells how each run ended.
+    pub fn is_in_bot_chats(&self, task: &TaskId) -> Result<bool> {
+        Ok(self.bot_chats_on()? && chat_opt(&self.conn(), task)?.is_some())
+    }
+
     pub fn bot_chat(&self, chat: &TaskId) -> Result<BotChat> {
         chat_in(&self.conn(), chat)
     }

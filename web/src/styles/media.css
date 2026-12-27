@@ -172,3 +172,10 @@
   color: var(--text);
   --text-muted: var(--text-secondary);
 }
+
+/* A finger can neither drop a file nor press the keys that paste one. The button is all there is. */
+@media (hover: none) and (pointer: coarse) {
+  .media-hint {
+    display: none;
+  }
+}

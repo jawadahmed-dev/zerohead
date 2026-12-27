@@ -104,6 +104,14 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
   const activeSection: SettingsSection = propSection ?? parsedParam ?? "general";
 
   const contentRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  // On a phone the sections are a strip that scrolls sideways, and the last ones start outside it.
+  useEffect(() => {
+    const nav = navRef.current;
+    const current = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && current) nav.scrollLeft = current.offsetLeft - nav.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2;
+  }, [activeSection]);
 
   // Scroll anchored cards into view on deep links (e.g. /settings/tools#composio).
   // Skip while redirecting a legacy `/settings#<hash>` URL so scroll runs after mount.
@@ -215,7 +223,7 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
         </header>
 
         <div className="settings-grid">
-          <nav className="settings-nav" aria-label="Settings sections">
+          <nav ref={navRef} className="settings-nav" aria-label="Settings sections">
             {visibleSections.map((item) => {
               const Icon = SECTION_ICONS[item.id];
               const isActive = item.id === activeSection;

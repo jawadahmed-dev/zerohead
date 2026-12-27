@@ -34,7 +34,7 @@ import { TrackerWriteCard } from "../components/TrackerWriteCard";
 import { SafeMarkdown } from "../components/memory/SafeMarkdown";
 import {
   Card,
-  ErrorState,
+  LoadProblem,
   InlineAlert,
   LoadingState,
   OfflineState,
@@ -43,7 +43,6 @@ import { hasAgentProjects } from "../api/serverInfo";
 import { findApprovalDecisionPath } from "../lib/approvals";
 import { useChatOfTask } from "../lib/botChats/links";
 import { EXTERNAL_STATE_TEXT, externalState } from "../lib/connectors";
-import { formatErrorMessage } from "../lib/errors";
 import { formatActor, formatTimestamp } from "../lib/format";
 import { memoryPageHref } from "../lib/memory";
 import { useNow } from "../lib/useNow";
@@ -110,14 +109,7 @@ function ApprovalDetailView({ approvalId }: { approvalId: string | undefined }) 
     return (
       <div className="space-y-4">
         {back}
-        <ErrorState
-          title="Could not load approval"
-          message={formatErrorMessage(
-            approvalQuery.error,
-            "This approval may not exist.",
-          )}
-          onRetry={() => void approvalQuery.refetch()}
-        />
+        <LoadProblem what="request" error={approvalQuery.error} onRetry={() => void approvalQuery.refetch()} />
       </div>
     );
   }

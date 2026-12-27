@@ -47,7 +47,7 @@ import app.zerohead.mobile.theme.Zh
 @Composable
 fun ApprovalsScreen(here: Here) {
     val all = rememberLive(here.computer, here.key("approvals/all"), ApprovalChanges::list) {
-        here.api.approvals.list("all")
+        here.api.approvals.all()
     }
     Screen(here.onBack) {
         item {

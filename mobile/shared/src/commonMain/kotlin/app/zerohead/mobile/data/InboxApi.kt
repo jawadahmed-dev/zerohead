@@ -69,8 +69,14 @@ class InboxApi internal constructor(private val company: CompanyApi) {
 }
 
 class ApprovalsApi internal constructor(private val company: CompanyApi) {
-    /** With [status] only those, such as `pending`. */
-    suspend fun list(status: String? = null): List<Approval> = company.read("approvals.list") { status?.let { put("status", it) } }.field("approvals")
+    /** Those that wait for him. */
+    suspend fun pending(): List<Approval> = company.read("approvals.list") {
+        put("status", "pending")
+        put("limit", 500)
+    }.field("approvals")
+
+    /** The newest, decided or not. The computer has no word for all of them: it is asked without a status. */
+    suspend fun all(): List<Approval> = company.read("approvals.list") { put("limit", 200) }.field("approvals")
 
     suspend fun get(approval: String): Approval = company.read("approvals.get") { put("approval_id", approval) }.field("approval")
 

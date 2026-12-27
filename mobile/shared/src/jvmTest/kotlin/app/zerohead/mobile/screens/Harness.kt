@@ -36,6 +36,7 @@ import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.contract.refusal
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
@@ -57,6 +58,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.swing.Swing
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -78,13 +80,19 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     private val asked = CopyOnWriteArrayList<JsonObject>()
     private val out = Channel<String>(Channel.UNLIMITED)
 
+    /** What a real computer would have refused. A screen may not show it, so [openApp] looks here. */
+    val refused = CopyOnWriteArrayList<String>()
+
     override suspend fun send(text: String) {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
         val answer = answers[method]
+        val wrong = refusal(method, request["params"] as? JsonObject ?: JsonObject(emptyMap()))
+        if (wrong != null) refused += wrong
         out.send(
-            if (answer != null) """{"id":${request["id"]},"ok":true,"result":$answer}"""
+            if (wrong != null) """{"id":${request["id"]},"ok":false,"error":{"code":"invalid","message":${JsonPrimitive("bad params: $wrong")}}}"""
+            else if (answer != null) """{"id":${request["id"]},"ok":true,"result":$answer}"""
             else """{"id":${request["id"]},"ok":false,"error":{"code":"not_found","message":"No answer for $method."}}""",
         )
     }
@@ -276,6 +284,7 @@ fun openApp(
                 CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
             }
         }, test = test)
+        assertEquals(emptyList(), computer.refused.distinct(), "the computer refuses these")
     } finally {
         scope.cancel()
     }

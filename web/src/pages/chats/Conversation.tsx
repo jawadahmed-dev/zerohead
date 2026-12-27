@@ -805,6 +805,7 @@ export function Conversation(props: ConversationProps) {
         chatId={taskId}
         bot={name}
         entries={ready ? entries : undefined}
+        begins={Boolean(reply || chat?.wait)}
         failed={page.isError && !page.data ? { onRetry: () => void page.refetch() } : undefined}
         now={now}
         // Just under the next one, so what stands between the entries is not new by itself.
