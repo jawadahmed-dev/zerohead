@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -59,24 +61,26 @@ internal fun OldChatsScreen(here: Here) {
         here.computer.oldChats.list().filter { it.availableIn(here.company.id) }
     }
     var query by rememberSaveable(here.company.id) { mutableStateOf("") }
-    Screen(here.onBack, backTo = "Open Chats") {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Old chats", style = Zh.type.strong)
-                Note("These are your chats from before bots had their own. You can read them, delete them, or go on with a bot.")
-                Input(query, { query = it }, "Search old chats", placeholder = "Search old chats")
+    Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+        Screen(here.onBack, backTo = "Open Chats") {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Old chats", style = Zh.type.strong)
+                    Note("These are your chats from before bots had their own. You can read them, delete them, or go on with a bot.")
+                    Input(query, { query = it }, "Search old chats", placeholder = "Search old chats")
+                }
             }
-        }
-        live(source, "Loading old chats…") { chats ->
-            val word = query.trim()
-            val matches = chats.filter { chat ->
-                listOfNotNull(chat.title, chat.lastPreview, chat.companyName).any { it.contains(word, ignoreCase = true) }
-            }
-            if (matches.isEmpty()) item { Note("No matching chats.") }
-            items(matches, { it.id }) { chat ->
-                ListRow(chat.title, listOfNotNull(chat.lastPreview ?: "Empty chat", if (chat.archivedAt != null) "Archived" else null,
-                    chat.companyName ?: if (chat.companyId == null) "Independent" else here.company.name, clockTime(chat.lastMessageAt, here.all.now)).joinToString(" · "),
-                    { here.go(OldChatRoute(chat.id)) }, noteLines = 3)
+            live(source, "Loading old chats…") { chats ->
+                val word = query.trim()
+                val matches = chats.filter { chat ->
+                    listOfNotNull(chat.title, chat.lastPreview, chat.companyName).any { it.contains(word, ignoreCase = true) }
+                }
+                if (matches.isEmpty()) item { Note("No matching chats.") }
+                items(matches, { it.id }) { chat ->
+                    ListRow(chat.title, listOfNotNull(chat.lastPreview ?: "Empty chat", if (chat.archivedAt != null) "Archived" else null,
+                        chat.companyName ?: if (chat.companyId == null) "Independent" else here.company.name, clockTime(chat.lastMessageAt, here.all.now)).joinToString(" · "),
+                        { here.go(OldChatRoute(chat.id)) }, noteLines = 3)
+                }
             }
         }
     }
@@ -95,7 +99,7 @@ internal fun OldChatScreen(here: Here, id: String) {
     var more by remember(here.computer, here.company.id, id) { mutableStateOf<Boolean?>(null) }
     var dialog by rememberSaveable(here.company.id, id) { mutableStateOf("") }
     val work = rememberWork()
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Lucide.ArrowLeft, "Back to old chats", onClick = here::back)

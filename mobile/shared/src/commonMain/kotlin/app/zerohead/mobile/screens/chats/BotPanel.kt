@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -94,7 +96,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     val budget = here.all.budgets.value?.budgets?.firstOrNull { it.agentId == agent }
     fun refresh() { bots.refresh(); here.all.bots.refresh() }
 
-    Column {
+    Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
             Text(bot?.name ?: name, style = Zh.type.strong)

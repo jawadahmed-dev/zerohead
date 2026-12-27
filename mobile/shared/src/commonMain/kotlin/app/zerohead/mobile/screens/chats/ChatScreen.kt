@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -61,7 +62,6 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.TopSurface
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -247,8 +247,8 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
 
     ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
-    Column(Modifier.fillMaxSize()) {
-        if (!reading) TopSurface {
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        if (!reading) Column {
             Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(horizontal = 6.dp, vertical = 7.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                 IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
                 chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 32.dp) }
