@@ -84,7 +84,8 @@ export function UpdatesCard() {
           {!current.can_update && current.why_not ? (
             <p className="text-xs text-[var(--text-secondary)]">{current.why_not}</p>
           ) : null}
-          {availableNotes.length > 0 && current.available ? (
+          {/* Update now shows what changed in its dialog. A remote session has no such dialog. */}
+          {availableNotes.length > 0 && current.available && !mayChange ? (
             <div className="space-y-2">
               <button
                 type="button"
@@ -109,7 +110,7 @@ export function UpdatesCard() {
               ) : null}
             </div>
           ) : null}
-          {installedNotes.length > 0 ? (
+          {installedNotes.length > 0 && !current.available ? (
             <div className="space-y-2">
               <button
                 type="button"
