@@ -13,6 +13,10 @@
   gap: 8px;
 }
 
+.inbox-filters-open {
+  display: none;
+}
+
 .inbox-filter-item {
   display: flex;
   flex-direction: column;
@@ -288,6 +292,17 @@
 @media (max-width: 640px) {
   .inbox-filters {
     align-items: stretch;
+  }
+
+  .inbox-filters-open {
+    display: inline-flex;
+    gap: 6px;
+    margin: 4px 0 0 -9px;
+    min-height: 44px;
+  }
+
+  .inbox-page .top .inbox-filters:not([data-open]) {
+    display: none;
   }
 
   .inbox-filter-item {

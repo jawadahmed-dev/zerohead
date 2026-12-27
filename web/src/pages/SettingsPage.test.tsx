@@ -7,6 +7,7 @@ import { appRoutes } from "../App";
 import { ApiProvider } from "../api/provider";
 import {
   INSTANCE_SETTINGS_API_LEVEL,
+  OPERATOR_API_LEVEL,
   RUNS_PER_HOUR_API_LEVEL,
   STANDALONE_CHAT_API_LEVEL,
   SUBAGENT_CONTROL_API_LEVEL,
@@ -305,6 +306,29 @@ describe("SettingsPage sections (plan/45)", () => {
         cleanup();
       }
     }
+  });
+
+  it("keeps the Operator under Advanced, and a link to it opens that", async () => {
+    await renderInShell({
+      entry: "/settings/tools",
+      routes: ROUTES,
+      serverApiLevel: OPERATOR_API_LEVEL,
+      handlers: FULL_HANDLERS,
+    });
+    const card = await screen.findByTestId("operator-card");
+    const advanced = card.closest("details")!;
+    expect(advanced).not.toHaveAttribute("open");
+    expect(advanced.querySelector("summary")).toHaveTextContent("Advanced");
+    expect(screen.getByTestId("openrouter-card").closest("details")).toBeNull();
+    cleanup();
+
+    await renderInShell({
+      entry: "/settings/tools#operator",
+      routes: ROUTES,
+      serverApiLevel: OPERATOR_API_LEVEL,
+      handlers: FULL_HANDLERS,
+    });
+    expect((await screen.findByTestId("operator-card")).closest("details")).toHaveAttribute("open");
   });
 
   it("redirects unknown /settings/:section routes to /settings/general", async () => {

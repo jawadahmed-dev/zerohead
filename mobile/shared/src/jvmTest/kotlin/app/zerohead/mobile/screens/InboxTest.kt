@@ -16,15 +16,18 @@ class InboxTest {
     @Test
     fun theInbox() = everyLook("inbox") {
         press("Inbox, 2 unread")
-        see("Search inbox items")
+        see("Search and filter")
+        assertFalse(has("Search inbox items"))
     }
 
     @Test
     fun searchAndMarkAll() = openApp(ANSWERS + ("inbox.mark_all_read" to "{}")) {
         press("Inbox, 2 unread")
+        press("Search and filter")
         type("Search inbox items", "supplier")
         see("Showing 1 of 5 items.")
         assertFalse(has("From a newer computer"))
+        see("Search and filter (on)")
         press("Reset filters")
         press("Mark all read")
         assertEquals("c1", sent("inbox.mark_all_read").word("company_id"))

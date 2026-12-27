@@ -21,7 +21,7 @@ import {
   totalCosts,
   type PeriodKey,
 } from "../lib/governance";
-import { formatMoneyE7 } from "../lib/money";
+import { formatMoneyE7, ROUNDED_UP } from "../lib/money";
 
 function PricedCell({ row }: { row: CostSummaryRow }) {
   const hasUnpriced = row.unpriced_input_tokens + row.unpriced_output_tokens > 0;
@@ -212,6 +212,9 @@ export function CostsPage() {
                 </div>
               ) : null}
             </div>
+            {totals.pricedE7 > 0 ? (
+              <p className="mt-2 text-xs text-[var(--text-muted)]">{ROUNDED_UP}</p>
+            ) : null}
             {totals.hasEstimated ? (
               <InlineAlert tone="warning" className="mt-3">
                 Estimates come from runs that ended without reporting usage. They are counted

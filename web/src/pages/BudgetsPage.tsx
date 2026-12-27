@@ -39,7 +39,7 @@ import {
   totalCosts,
   utcMonthStart,
 } from "../lib/governance";
-import { formatMoneyE7, sumE7 } from "../lib/money";
+import { formatMoneyE7, ROUNDED_UP, sumE7 } from "../lib/money";
 import { teamPath, teamPeople, teamsInOrder } from "../lib/teams";
 
 type Editing =
@@ -308,6 +308,9 @@ export function BudgetsPage() {
                 </>
               )}
             </p>
+            {totals.pricedE7 > 0 ? (
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">{ROUNDED_UP}</p>
+            ) : null}
             {totals.hasEstimated ? (
               <p
                 data-testid="company-estimated"

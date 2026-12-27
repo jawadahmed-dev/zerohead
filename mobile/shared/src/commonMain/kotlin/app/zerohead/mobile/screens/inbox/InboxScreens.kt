@@ -25,6 +25,7 @@ import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.memory
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberUiBlocks
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.cleanInboxWords
 import app.zerohead.mobile.lib.inboxKind
@@ -88,6 +89,7 @@ import kotlinx.coroutines.CancellationException
 fun InboxScreen(here: Here) {
     var search by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("all") }
+    var filters by rememberSaveable { mutableStateOf(false) }
     var earlierOpen by rememberSaveable { mutableStateOf(false) }
     val work = rememberWork()
     val all = here.all.inbox
@@ -116,14 +118,19 @@ fun InboxScreen(here: Here) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Say("Inbox", subtitle)
-                    Field("Search") { Input(search, { search = it }, "Search inbox items", placeholder = "Search inbox") }
-                    val kinds = (inboxKinds + available.map { it.kind }).distinct()
-                    Field("Kind") {
-                        Select("Kind", listOf(Option("all", "All kinds")) + kinds.map { Option(it, inboxKind(it)) }, kind, { kind = it })
+                    Actions {
+                        PlainButton(if (filtering) "Search and filter (on)" else "Search and filter", icon = Lucide.Search) { filters = !filters }
+                        if (!filtering) PlainButton("Mark all read", enabled = (inbox.unreadCount > 0 || available.any { it.readAt == null && it.doneAt == null }) && !work.busy) {
+                            work.run { here.api.inbox.markAllRead(); all.refresh() }
+                        }
                     }
-                    PlainButton("Reset filters", enabled = filtering) { search = ""; kind = "all" }
-                    if (!filtering) PlainButton("Mark all read", enabled = (inbox.unreadCount > 0 || available.any { it.readAt == null && it.doneAt == null }) && !work.busy) {
-                        work.run { here.api.inbox.markAllRead(); all.refresh() }
+                    if (filters) {
+                        Field("Search") { Input(search, { search = it }, "Search inbox items", placeholder = "Search inbox") }
+                        val kinds = (inboxKinds + available.map { it.kind }).distinct()
+                        Field("Kind") {
+                            Select("Kind", listOf(Option("all", "All kinds")) + kinds.map { Option(it, inboxKind(it)) }, kind, { kind = it })
+                        }
+                        PlainButton("Reset filters", enabled = filtering) { search = ""; kind = "all" }
                     }
                     Trouble(work.error)
                 }

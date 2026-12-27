@@ -1,6 +1,7 @@
 package app.zerohead.mobile.screens.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -56,6 +57,16 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
 
 private data class SettingsItem(val id: String, val draw: @Composable () -> Unit)
 
+/** What most owners never need. */
+@Composable
+private fun Advanced(open: Boolean, content: @Composable () -> Unit) {
+    var shown by rememberSaveable(open) { mutableStateOf(open) }
+    Column {
+        PlainButton("Advanced", icon = if (shown) Lucide.ChevronDown else Lucide.ChevronRight) { shown = !shown }
+        if (shown) Box(Modifier.padding(top = 8.dp)) { content() }
+    }
+}
+
 @Composable
 fun SettingsScreen(here: Here, first: String, card: String? = null) {
     var open by rememberSaveable(first, card) { mutableStateOf(first) }
@@ -92,12 +103,12 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         )
         SettingsSection.TOOLS -> listOf(
             SettingsItem("agent-tools") { AgentToolsSummaryCard(here) },
-            SettingsItem("operator") { OperatorCard(here) },
             SettingsItem("openrouter") { OpenRouterCard(here) },
             SettingsItem("browser") { BrowserCard(here) },
             SettingsItem("trackers") { TrackersCard(here) },
             SettingsItem("composio") { ComposioCard(here) },
             SettingsItem("voice") { VoiceCard(here) },
+            SettingsItem("operator") { Advanced(open = anchor == "operator") { OperatorCard(here) } },
         )
         SettingsSection.NOTIFICATIONS -> listOf(
             SettingsItem("notifications") { NotificationsCard(here) },
