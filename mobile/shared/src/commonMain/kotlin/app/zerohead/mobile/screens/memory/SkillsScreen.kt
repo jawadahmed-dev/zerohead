@@ -1,9 +1,15 @@
 package app.zerohead.mobile.screens.memory
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.SkillSummary
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
@@ -42,21 +48,21 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
         item {
             Say(if (companyOnly) "Company skills" else "Skills", "Save instructions you can reuse with a slash command.")
             MemoryReadOnly(here, agent)
+            if (here.canWriteMemory(agent) && scope != "commands") Actions(Modifier.padding(top = 12.dp)) {
+                if (agent == null) OutlineButton("Import / Link folder", icon = Lucide.Folder) { folders = true }
+                MainButton("New skill", icon = Lucide.Plus) { create = true }
+            }
             if (!companyOnly) Filters(
                 listOf(Filter("all", "All"), Filter("personal", "Personal"), Filter("company", "Company & Teams"), Filter("linked", "Linked"), Filter("commands", "Slash commands")),
                 scope, { scope = it },
             )
             Actions {
-                if (here.canWriteMemory(agent) && scope != "commands") {
-                    OutlineButton("New skill") { create = true }
-                    if (agent == null) OutlineButton("Import / Link folder") { folders = true }
-                }
                 if (scope == "commands" && here.levels.hasRemoteSettings) OutlineButton("Refresh commands", enabled = !refreshing.busy) {
                     refreshing.run { here.api.skills().refreshCommands(); commands.refresh() }
                 }
             }
             if (scope == "commands" && !here.levels.hasRemoteSettings) Note(ON_THE_COMPUTER)
-            Input(query, { query = it }, if (scope == "commands") "Filter slash commands" else "Filter skills", placeholder = "Filter skills by name, trigger, or path…")
+            Input(query, { query = it }, modifier = Modifier.padding(top = 10.dp), label = if (scope == "commands") "Filter slash commands" else "Filter skills", placeholder = "Filter skills by name, trigger, or path…")
             Trouble(refreshing.error)
         }
         if (scope == "commands") live(commands, "Loading slash commands…") { list ->
@@ -88,9 +94,13 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
             if (found.isEmpty() && stores.all { it.value != null }) item { Note("No skills found.") }
             items(found, key = { "${it.scope}/${it.path}" }) { skill ->
                 val title = "/${skill.slash.ifBlank { skill.slug }.trimStart('/')}"
-                val note = listOfNotNull(skill.name, skill.whenToUse.ifBlank { skill.description }.ifBlank { null }, skill.sourceName,
+                val note = listOfNotNull(skill.whenToUse.ifBlank { skill.description }.ifBlank { null }, skill.sourceName,
                     if (skill.readOnly) "Read only" else null).joinToString("\n")
-                ListRow(title, note, { here.go(skillRoute(skill.path, skill.scope, agent)) }, noteLines = Int.MAX_VALUE, trailing = { Chevron() })
+                ListRow(skill.name.ifBlank { title }, note, { here.go(skillRoute(skill.path, skill.scope, agent)) }, noteLines = Int.MAX_VALUE, trailing = { Chevron() },
+                    under = { Row(Modifier.padding(top = 5.dp), Arrangement.spacedBy(6.dp)) {
+                        Badge(title)
+                        Badge(when (skill.scope) { "personal", "personal_external" -> "Personal"; "external" -> "Linked"; else -> "Company" })
+                    } })
             }
         }
     }

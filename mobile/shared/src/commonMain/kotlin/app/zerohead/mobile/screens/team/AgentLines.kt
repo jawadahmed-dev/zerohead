@@ -216,8 +216,7 @@ internal fun AgentLines(
 
 @Composable
 internal fun EditableAgentRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
-    ListRow(label, value, onClick.takeIf { enabled }, noteLines = Int.MAX_VALUE,
-        trailing = if (enabled) { { app.zerohead.mobile.icons.Icon(Lucide.Pencil, size = 14.dp) } } else null)
+    EditRow(label, value, onClick.takeIf { enabled })
 }
 
 @Composable

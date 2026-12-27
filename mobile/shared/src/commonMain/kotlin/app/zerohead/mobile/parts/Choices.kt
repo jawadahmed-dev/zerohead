@@ -30,6 +30,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +58,7 @@ import app.zerohead.mobile.theme.Ease
 import app.zerohead.mobile.theme.Zh
 
 /** One thing a list offers. [group] is a heading over it and those after it. */
-class Option<out T>(val value: T, val label: String, val note: String? = null, val group: String? = null)
+class Option<out T>(val value: T, val label: String, val note: String? = null, val group: String? = null, val icon: ImageVector? = null)
 
 @Composable
 private fun <T> Options(title: String, options: List<Option<T>>, value: T, onValue: (T) -> Unit, end: Boolean, onClose: () -> Unit) =
@@ -221,13 +224,20 @@ fun Choice(title: String, note: String?, picked: Boolean, enabled: Boolean = tru
     }
 }
 
+/** Moves the row it stands in so that the one that is on can be read completely. */
+@Composable
+private fun Modifier.inSight(on: Boolean): Modifier {
+    val sight = remember { BringIntoViewRequester() }
+    LaunchedEffect(on) { if (on) sight.bringIntoView() }
+    return bringIntoViewRequester(sight)
+}
+
 class Filter<out T>(val value: T, val label: String, val count: Int? = null, val needsYou: Boolean = false)
 
-/** The filters over a list (`.filter`), each with how many there are. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The filters over a list (`.filter`), each with how many there are. One line, which moves sideways when it is too long. */
 @Composable
 fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
-    FlowRow(modifier.padding(top = 18.dp).selectableGroup(), Arrangement.spacedBy(4.dp)) {
+    Row(modifier.padding(top = 18.dp).horizontalScroll(rememberScrollState()).selectableGroup(), Arrangement.spacedBy(4.dp)) {
         for (filter in filters) {
             Chip(filter.label, filter.value == value, count = filter.count, needsYou = filter.needsYou) { onValue(filter.value) }
         }
@@ -237,19 +247,47 @@ fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifi
 @Composable
 fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: ImageVector? = null, count: Int? = null, needsYou: Boolean = false, role: Role = Role.Tab, onClick: () -> Unit) {
     val colors = Zh.colors
-    // The fill is 30 high as on the web, and the place to press is 44.
-    Box(modifier.clip(ControlShape).selectable(on, role = role, onClick = onClick).widthIn(min = Finger).heightIn(min = Finger), Alignment.Center) {
-        Row(
-            Modifier.background(if (on) colors.current else Color.Transparent, ControlShape).heightIn(min = 30.dp).padding(horizontal = 11.dp, vertical = 4.dp),
-            Arrangement.spacedBy(7.dp),
-            Alignment.CenterVertically,
-        ) {
+    Box(
+        modifier.inSight(on).clip(ControlShape).background(if (on) colors.current else Color.Transparent).selectable(on, role = role, onClick = onClick)
+            .widthIn(min = Finger).heightIn(min = Finger),
+        Alignment.Center,
+    ) {
+        Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             if (icon != null) Icon(icon, size = 15.dp, color = if (on) colors.text else colors.textMuted)
             Text(text, style = Zh.type.button.copy(fontWeight = FontWeight(if (on) 600 else 400)), color = if (on) colors.text else colors.textSecondary)
             if (count != null) Text("$count", style = Zh.type.small.copy(fontSize = 12.5.sp, fontWeight = FontWeight(500)), color = if (needsYou) colors.light else colors.textMuted)
         }
     }
 }
+
+/** Two or three choices in one frame with room around the one that is on (`.segmented`). [raised] fills the frame. */
+@Composable
+fun <T> Inset(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, raised: Boolean = false) {
+    val colors = Zh.colors
+    val wide = if (raised) Modifier.fillMaxWidth() else Modifier
+    Row(modifier.then(wide).clip(CardShape).background(if (raised) colors.raised else Color.Transparent).border(1.dp, colors.line, CardShape).padding(3.dp).selectableGroup(), Arrangement.spacedBy(2.dp)) {
+        for (option in options) {
+            val on = option.value == value
+            Row(
+                (if (raised) Modifier.weight(1f) else Modifier).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
+                    .selectable(on, role = Role.RadioButton) { if (!on) onValue(option.value) }
+                    .semantics { option.note?.let { contentDescription = it } }
+                    .heightIn(min = Finger).padding(horizontal = 11.dp),
+                Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                Alignment.CenterVertically,
+            ) {
+                val ink = if (on) colors.text else colors.textSecondary
+                if (option.icon != null) Icon(option.icon, size = 15.dp, color = ink)
+                Text(option.label, style = Zh.type.button.copy(fontWeight = FontWeight(if (on) 600 else 400)), color = ink)
+            }
+        }
+    }
+}
+
+/** What opens the rest of the filters (`.more-filters`). [on] says that one of them is in use. */
+@Composable
+fun MoreFilters(open: Boolean, on: Boolean, onOpen: (Boolean) -> Unit) =
+    PlainButton(if (on) "More filters (on)" else "More filters", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { onOpen(!open) }
 
 /** Two or three words beside each other, all as wide as the longest, one of them on (`.view-switch`). */
 @Composable
@@ -285,7 +323,7 @@ fun <T> Tabs(tabs: List<Pair<Option<T>, ImageVector?>>, value: T, onValue: (T) -
                 val on = tab.value == value
                 val ink = if (!on) colors.textSecondary else if (alpine) colors.actionText else colors.text
                 Row(
-                    Modifier.clip(ControlShape).background(if (!on) Color.Transparent else if (alpine) colors.action else colors.current)
+                    Modifier.inSight(on).clip(ControlShape).background(if (!on) Color.Transparent else if (alpine) colors.action else colors.current)
                         .selectable(on, role = Role.Tab) { onValue(tab.value) }.heightIn(min = Finger).padding(horizontal = 12.dp),
                     Arrangement.spacedBy(9.dp),
                     Alignment.CenterVertically,

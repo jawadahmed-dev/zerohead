@@ -37,7 +37,6 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.search.OperatorRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
-import app.zerohead.mobile.shared.AddFilesButton
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shared.rememberFiles
@@ -126,7 +125,6 @@ fun TaskDock(here: Here, fixed: Agent? = null, plans: Boolean = false, preferred
             if (fixed != null) "Send task to ${fixed.name}" else "Send task",
             busy = work.busy || files.busy, enterSends = true,
             actions = {
-                AddFilesButton(files, enabled = !work.busy)
                 DictateButton(here, enabled = !work.busy) { draft = listOf(draft, it).filter(String::isNotBlank).joinToString(" ") }
                 IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy, color = Zh.colors.textSecondary) { details = true }
             },

@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -67,7 +67,7 @@ fun RoutinesScreen(here: Here) {
                         }
                         if (changed) PlainButton("Reset", onClick = reset)
                     }
-                    PlainButton(if (agent.isNotEmpty() || order != "list") "More filters (on)" else "More filters") { more = !more }
+                    MoreFilters(more, agent.isNotEmpty() || order != "list") { more = it }
                     if (more) {
                         val ids = (all.map { it.agentId } + agent).filter(String::isNotBlank).distinct()
                         Field("Agent") {
@@ -208,7 +208,7 @@ fun RoutineScreen(here: Here, id: String) {
                 notice?.let { Alert(it, tone = AlertTone.SUCCESS) }
                 Trouble(work.error)
                 Label("What to do")
-                ListRow("What to do", routine.instructions.ifEmpty { "Nothing written. Each task has only its title." }, { editor = "instructions" }, noteLines = Int.MAX_VALUE)
+                EditRow("Instructions", routine.instructions.ifEmpty { "Nothing written. Each task has only its title." }, { editor = "instructions" })
                 Label("Settings")
                 Note("Press a line to change it.")
                 Hairline()
@@ -217,8 +217,7 @@ fun RoutineScreen(here: Here, id: String) {
                     Triple("schedule", "When", scheduleWords(routine.schedule)), Triple("time_zone", "Time zone", routine.timeZone),
                     Triple("notify", "Tell me", notifications.find { it.value == routine.notify }?.label ?: routine.notify),
                 )) {
-                    ListRow(label, value, { editor = field }, noteLines = Int.MAX_VALUE, line = false)
-                    Hairline()
+                    EditRow(label, value, { editor = field })
                 }
                 Label("Tasks it made")
             }

@@ -2,7 +2,10 @@ package app.zerohead.mobile.screens.inbox
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -12,13 +15,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ApprovalChanges
+import app.zerohead.mobile.data.MemoryChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.memory
-import app.zerohead.mobile.data.MemoryChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.lib.approvalActor
@@ -54,10 +58,14 @@ import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalBody
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.AskAnswers
@@ -73,6 +81,7 @@ import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -157,13 +166,17 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
     val unread = item.readAt == null && item.doneAt == null
     val content: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Actions {
-                Note(inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val said = inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)
+                val kind = said.substringBefore(" · ")
+                val amber = Zh.colors.light
+                Text(rich { if (item.needsYou) colored(kind, amber) else append(kind); append(said.removePrefix(kind)) },
+                    Modifier.weight(1f), Zh.type.small, Zh.colors.textMuted)
                 if (unread && item.kind != "run_limit") PlainButton("Mark read", enabled = !work.busy) {
                     work.run { here.api.inbox.markRead(item.id); here.all.inbox.refresh() }
                 }
             }
-            InboxRow(here, item.copy(title = title))
+            Text(title, Modifier.fillMaxWidth().press { here.go(item.approvalId?.takeIf { item.needsYou }?.let(::ApprovalRoute) ?: ItemRoute(item.id)) }.heightIn(min = 44.dp).wrapContentHeight(), Zh.type.strong)
             when {
                 approval?.ask != null && item.needsYou -> {
                     val bot = approvalActor(approval, here.all::nameOf)
@@ -198,7 +211,7 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
             Trouble(work.error)
         }
     }
-    if (item.needsYou) Raised { content() }
+    if (item.needsYou) Raised(Modifier.padding(bottom = 8.dp)) { content() }
     else {
         Hairline()
         content()

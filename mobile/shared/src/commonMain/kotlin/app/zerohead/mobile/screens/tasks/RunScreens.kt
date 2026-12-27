@@ -29,43 +29,44 @@ import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.countWord
 import app.zerohead.mobile.lib.describeRun
 import app.zerohead.mobile.lib.errorFirst
-import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.latestStep
+import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.rawLines
 import app.zerohead.mobile.lib.runAnswer
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.CenterLine
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
 import app.zerohead.mobile.parts.Filter
 import app.zerohead.mobile.parts.Filters
-import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MarkdownText
+import app.zerohead.mobile.parts.MoreFilters
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
-import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 
 internal fun storyContext(here: Here, run: Run): StoryContext {
     val task = here.all.task(run.taskId)
@@ -150,7 +151,7 @@ fun RunsScreen(here: Here) {
             }
             item {
                 Filters(listOf(Filter("all", "All", runs.size), Filter("going", "Going", going), Filter("failed", "Failed", failed)), scope, { scope = it })
-                PlainButton(if (filtered) "More filters (on)" else "More filters") { more = !more }
+                MoreFilters(more, filtered) { more = it }
                 if (more) {
                     Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it })
                     Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it })
@@ -174,8 +175,12 @@ fun RunsScreen(here: Here) {
                     else -> null
                 }
                 val state = runState(run, here.all.now, approval != null)
-                ListRow(runTitle(here, run), listOfNotNull(detail, state, runCost(run), clockTime(run.startedAt ?: run.createdAt, here.all.now)).joinToString(" · "),
-                    { here.go(RunRoute(run.id)) }, noteLines = 4,
+                ListRow(runTitle(here, run), detail,
+                    { here.go(RunRoute(run.id)) }, noteLines = 3,
+                    under = {
+                        StateWords(if (approval != null || run.status in setOf("failed", "timed_out")) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE,
+                            state, end = listOfNotNull(runCost(run), clockTime(run.startedAt ?: run.createdAt, here.all.now)).joinToString(" · "))
+                    },
                     leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null) })
             }
         }

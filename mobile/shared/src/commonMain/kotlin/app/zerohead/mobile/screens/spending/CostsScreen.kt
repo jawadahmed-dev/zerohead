@@ -29,7 +29,7 @@ fun CostsScreen(here: Here) {
         item {
             SpendingTabs(here, "costs")
             SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
-            Filters(listOf(Filter("this_month", "This month"), Filter("last_month", "Last month"), Filter("last_7_days", "Last 7 days")), period, { period = it })
+            Inset(listOf(Option("this_month", "This month"), Option("last_month", "Last month"), Option("last_7_days", "Last 7 days")), period, { period = it }, raised = true)
             Note("${utcWords(from)} to ${utcWords(to)} (end not included)", Modifier.padding(top = 4.dp, bottom = 12.dp))
         }
         live(byAgent, "Loading costs…") { agents ->

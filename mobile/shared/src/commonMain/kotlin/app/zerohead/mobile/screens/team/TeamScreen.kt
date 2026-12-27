@@ -21,8 +21,8 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
-import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
@@ -60,7 +60,7 @@ fun TeamScreen(here: Here) {
         if (here.all.failed && heading == null) item { Failed("Could not load your team.", onRetry = here.all::retry) }
         live(agents, "Loading your team.") {
             if (outline.isNotEmpty() || own.isNotEmpty()) item {
-                Segmented(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it }, Modifier.padding(top = 16.dp, bottom = 20.dp))
+                Inset(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it }, Modifier.padding(top = 16.dp, bottom = 20.dp))
             }
             if (outline.isNotEmpty()) {
                 item {

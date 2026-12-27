@@ -78,6 +78,7 @@ fun ListRow(
     line: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
+    under: (@Composable () -> Unit)? = null,
 ) {
     val boxed = LocalInListCard.current
     Column(modifier) {
@@ -91,6 +92,7 @@ fun ListRow(
             Column(Modifier.weight(1f)) {
                 Text(title, style = Zh.type.body.copy(fontSize = 14.5.sp, lineHeight = 19.5.sp, fontWeight = FontWeight(550)))
                 if (!note.isNullOrBlank()) Text(note, style = Zh.type.small.copy(lineHeight = 17.5.sp), color = noteColor, maxLines = noteLines)
+                under?.invoke()
             }
             trailing?.invoke(this)
         }
@@ -109,7 +111,61 @@ fun ListRow(
     line: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
-) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing)
+    under: (@Composable () -> Unit)? = null,
+) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing, under)
+
+/** A state in words with its dot. Amber when it waits for the owner. */
+@Composable
+fun StateWords(tone: Tone, words: String, modifier: Modifier = Modifier, end: String? = null) =
+    Row(modifier.fillMaxWidth().padding(top = 3.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+        Dot(tone, size = 6.dp)
+        Text(words, Modifier.weight(1f), Zh.type.small, if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
+        if (end != null) Text(end, style = Zh.type.small, color = Zh.colors.textMuted)
+    }
+
+/** What something is doing now and the rest about it, under its title (`.state-line`). */
+@Composable
+fun StateLine(tone: Tone, words: String, rest: String, modifier: Modifier = Modifier) = androidx.compose.foundation.layout.FlowRow(
+    modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(16.dp), Arrangement.spacedBy(4.dp),
+) {
+    Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Dot(tone)
+        Text(words, style = Zh.type.button)
+    }
+    if (rest.isNotEmpty()) Text(rest, style = Zh.type.button.copy(fontWeight = FontWeight(400)), color = Zh.colors.textSecondary)
+}
+
+/** One line that opens what stands under it (`.history-row`). */
+@Composable
+fun Fold(title: String, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxWidth().clip(CardShape).border(1.dp, Zh.colors.line, CardShape)) {
+        Row(
+            Modifier.fillMaxWidth().press { onOpen(!open) }.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            Text(title, Modifier.weight(1f), Zh.type.button.copy(fontWeight = FontWeight(400)), Zh.colors.textSecondary)
+            Icon(if (open) Lucide.ChevronUp else Lucide.ChevronDown, size = 15.dp, color = Zh.colors.textMuted)
+        }
+        if (open) Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp), content = content)
+    }
+
+/** One thing that can be changed: its name small, what it is now, and a pencil when it can be pressed (`.line`). */
+@Composable
+fun EditRow(label: String, value: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, note: String? = null) = Column(modifier) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 10.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            Text(label, style = Zh.type.small, color = Zh.colors.textMuted)
+            Text(value, style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 20.sp))
+            if (!note.isNullOrBlank()) Text(note, style = Zh.type.small, color = Zh.colors.textMuted)
+        }
+        if (onClick != null) Icon(Lucide.Pencil, size = 15.dp, color = Zh.colors.textMuted)
+    }
+    Hairline()
+}
 
 /** The box a short list stands in: a line above and below in Classic, a raised card in Alpine. */
 @Composable
@@ -134,6 +190,19 @@ fun Raised(modifier: Modifier = Modifier, content: @Composable ColumnScope.() ->
     Arrangement.spacedBy(10.dp),
     content = content,
 )
+
+/** What an agent needs from the owner (`.needs-card`): the one card with an amber line. */
+@Composable
+fun NeedsCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.fillMaxWidth().background(Zh.colors.raised, CardShape).border(1.dp, Zh.colors.light.copy(alpha = 0.5f), CardShape).padding(16.dp),
+    Arrangement.spacedBy(8.dp),
+) {
+    Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Dot(Tone.YOU)
+        Text(title, style = Zh.type.strong)
+    }
+    content()
+}
 
 /** The box of the web's `ui.tsx`, with a line around it. */
 @Composable

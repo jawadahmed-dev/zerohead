@@ -22,6 +22,7 @@ import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.RunStory
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.approvalActor
@@ -30,6 +31,7 @@ import app.zerohead.mobile.lib.describeRun
 import app.zerohead.mobile.lib.errorFirst
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.needsFromYou
+import app.zerohead.mobile.lib.requestLine
 import app.zerohead.mobile.lib.roundAnswer
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.taskCompletionBlocker
@@ -41,14 +43,18 @@ import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.CenterLine
+import app.zerohead.mobile.parts.Choice
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Dock
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
+import app.zerohead.mobile.parts.Fold
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
+import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.MarkdownText
+import app.zerohead.mobile.parts.NeedsCard
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
@@ -57,18 +63,23 @@ import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.StateLine
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.WriteBox
+import app.zerohead.mobile.parts.bold
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.inbox.InboxRow
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.shared.AddFilesButton
+import app.zerohead.mobile.shared.AttachMedia
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shared.PickedFiles
@@ -103,6 +114,7 @@ fun TaskScreen(here: Here, id: String) {
     var stopping by remember { mutableStateOf<Run?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
+    var past by rememberSaveable { mutableStateOf(false) }
     var roundPick by rememberSaveable { mutableStateOf("") }
     var completion by rememberSaveable { mutableStateOf(false) }
     var approving by remember { mutableStateOf<Approval?>(null) }
@@ -224,13 +236,14 @@ fun TaskScreen(here: Here, id: String) {
                 else -> taskStatus(current.status)
             }
             item {
-                TextLink("Tasks") { here.go(TasksRoute) }
-                Say(current.title, listOfNotNull("Task ${current.number}", state, if (current.kind == "personal") "You · Personal todo" else who ?: team?.let { "Given to ${it.name}" },
+                Note("Task ${current.number}")
+                Say(current.title)
+                StateLine(if (going != null && pending.isEmpty()) Tone.ALIVE else if ("waiting on you" in state.lowercase()) Tone.YOU else Tone.NONE, state, listOfNotNull(if (current.kind == "personal") "You · Personal todo" else who ?: team?.let { "Given to ${it.name}" },
                     "${runList.size} ${if (runList.size == 1) "run" else "runs"}".takeIf { runList.isNotEmpty() },
                     cost, spanWords(0, time).takeIf { time > 0 }, project?.name).joinToString(" · "))
-                Actions {
+                Actions(Modifier.padding(top = 10.dp)) {
                     if (going != null) PlainButton("Stop") { stopping = going }
-                    if (current.open) OutlineButton("Mark as done", enabled = !changing.busy) { complete() }
+                    if (current.open) OutlineButton("Mark as done", enabled = !changing.busy, icon = Lucide.Check) { complete() }
                     if (current.kind == "personal" && current.status == "done") OutlineButton("Reopen", enabled = !changing.busy) {
                         changing.run { api.tasks.setStatus(id, "todo"); refresh() }
                     }
@@ -238,16 +251,28 @@ fun TaskScreen(here: Here, id: String) {
                 Trouble(changing.error)
             }
             if (rounds.isNotEmpty()) item {
-                Select("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", rounds.mapIndexed { i, one -> Option(i.toString(), "Round ${i + 1} · ${clockTime(one.at, here.all.now)}") },
-                    selected.toString(), { roundPick = it })
+                Fold("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", past, { past = it }, Modifier.padding(top = 14.dp)) {
+                    for (at in rounds.indices.reversed()) Choice("Round ${at + 1} · ${clockTime(rounds[at].at, here.all.now)}",
+                        rounds[at].request.replace(Regex("\\s+"), " ").trim().take(120).ifEmpty { null }, at == selected) {
+                        roundPick = at.toString()
+                        past = false
+                    }
+                }
+                if (!newest) Actions {
+                    Note("Round ${selected + 1} of ${rounds.size}")
+                    TextLink("Back to the newest") { roundPick = "" }
+                }
             }
             if (newest) item {
-                if (pending.isNotEmpty() || asks != null || blocked && answer != null) Raised {
-                    Label("What ${pending.firstOrNull()?.let { approvalActor(it, here.all::nameOf) } ?: who ?: "the agent"} needs from you")
+                if (pending.isNotEmpty() || asks != null || blocked && answer != null) NeedsCard("What ${pending.firstOrNull()?.let { approvalActor(it, here.all::nameOf) } ?: who ?: "the agent"} needs from you", Modifier.padding(top = 16.dp)) {
                     for (request in pending) {
-                        Note(request.title)
-                        if (request.ask == null) OutlineButton("Look first") { approving = request }
-                        TextLink("Open approval") { here.go(ApprovalRoute(request.id)) }
+                        val asker = approvalActor(request, here.all::nameOf)
+                        Text(rich { bold(asker); append(" asks: ${request.title.trimEnd('.')}.") })
+                        requestLine(request, asker, null).takeIf(String::isNotBlank)?.let { Note(it) }
+                        Actions {
+                            if (request.ask == null) MainButton("Approve") { approving = request }
+                            PlainButton("Look first") { here.go(ApprovalRoute(request.id)) }
+                        }
                     }
                     asks?.question?.let { MarkdownText(it) }
                     asks?.asks?.forEach { MarkdownText("• $it") }
@@ -277,7 +302,8 @@ fun TaskScreen(here: Here, id: String) {
                     }
                     val selectedIds = shownRuns.map { it.id }
                     UiBlocks(here, relatedBlocks.filter { it.commentId == null && (it.runId in selectedIds || newest && it.runId !in runList.map(Run::id)) })
-                    Gallery(here, relatedFiles.filter { it.commentId == null && (it.runId in selectedIds || newest && it.runId == null) }.map { it.attachment })
+                    Gallery(here, relatedFiles.filter { it.commentId == null && (it.runId in selectedIds || newest && it.runId == null) }.map { it.attachment }) { attachments.refresh() }
+                    if (newest && current.kind != "chat") AttachMedia(here, id) { attachments.refresh() }
                     round?.comments.orEmpty().filter { it.author == "system" }.forEach { Note(it.body) }
                 }
             }

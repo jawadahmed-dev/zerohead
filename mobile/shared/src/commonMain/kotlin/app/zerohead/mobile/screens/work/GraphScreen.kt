@@ -4,8 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -22,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
@@ -121,20 +127,19 @@ internal fun GraphScreen(here: Here) {
             val active = if (working.isEmpty()) "Nobody is at work" else "${countWord(working.size).replaceFirstChar { it.uppercase() }} at work"
             val needs = if (needing.isEmpty()) "nobody needs you" else "${countWord(needing.size)} ${if (needing.size == 1) "needs" else "need"} you"
             Say(title, if (agents.isEmpty()) "Add an agent on Team and it shows here." else "$active, $needs.")
-            Input(query, { query = it }, "Search the graph", placeholder = "Search the graph")
+            Input(query, { query = it }, "Search the graph", Modifier.padding(top = 12.dp), placeholder = "Search the graph")
             if (query.isNotBlank()) {
                 Note(if (results.isEmpty()) "Nothing here has that name." else "${results.size} ${if (results.size == 1) "match" else "matches"}")
                 results.take(8).forEach { hit ->
                     ListRow(hit.label, hit.kind, { pick(hit.key); query = "" })
                 }
             }
-            PlainButton("Filters") { filters = true }
-            Actions {
+            Row(Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                Chip("Filters", false, icon = Lucide.SlidersHorizontal, role = androidx.compose.ui.semantics.Role.Button) { filters = true }
                 graphKinds.forEach { (kind, label) ->
                     val count = graph.nodes.count { it.kind == kind }
                     val on = kind !in hidden
-                    Button("$label $count", modifier = Modifier.semantics { stateDescription = if (on) "Shown" else "Hidden" },
-                        kind = if (on) ButtonKind.SECONDARY else ButtonKind.GHOST) {
+                    Chip(label, on, Modifier.semantics { stateDescription = if (on) "Shown" else "Hidden" }, count = count, role = androidx.compose.ui.semantics.Role.Checkbox) {
                         hidden = if (on) hidden + kind else hidden - kind
                         depth = 0
                     }

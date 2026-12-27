@@ -19,10 +19,22 @@ import kotlin.io.encoding.Base64
 internal class ChatMediaApi(private val company: CompanyApi) {
     private val computer get() = company.computer
 
-    suspend fun stage(file: PhoneFile, progress: (Int) -> Unit): String {
+    /** Adds a file to a task that exists already. It wakes nobody. */
+    suspend fun attach(file: PhoneFile, task: String, progress: (Int) -> Unit) {
+        val id = stage(file, task, progress)
+        try {
+            computer.change("attachments.upload_finish") { put("upload_id", id) }
+        } catch (problem: Throwable) {
+            abortAttachment(id)
+            throw problem
+        }
+    }
+
+    suspend fun stage(file: PhoneFile, task: String? = null, progress: (Int) -> Unit): String {
         val kind = mediaKind(file.name, file.mime, file.bytes.size)
         val start = company.change("attachments.upload_start") {
             put("kind", kind)
+            task?.let { put("task_id", it) }
             put("file_name", file.name)
             put("total_bytes", file.bytes.size)
         }

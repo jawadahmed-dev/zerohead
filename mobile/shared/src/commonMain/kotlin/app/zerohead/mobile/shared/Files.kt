@@ -23,17 +23,21 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
+import app.zerohead.mobile.data.media
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
+import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.model.Attachment
+import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Text
@@ -158,6 +162,43 @@ fun AddFilesButton(files: Files, enabled: Boolean = true) {
     }
 }
 
+/** Adds photos, videos and sound to a task that exists already. */
+@Composable
+fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
+    val work = rememberWork { it.words("The file could not be added.") }
+    val api = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
+    var progress by remember { mutableStateOf(0) }
+    val waiting = remember(task) { mutableStateListOf<PhoneFile>() }
+    val picker = rememberPhonePicker { result -> result.fold({ waiting.add(it) }, { work.error = it.words("The file could not be read.") }) } ?: return
+    var open by remember { mutableStateOf(false) }
+    val next = waiting.firstOrNull()
+    LaunchedEffect(next) {
+        if (next == null) return@LaunchedEffect
+        progress = 0
+        work.error = null
+        try {
+            api.attach(next, task) { progress = it }
+            onAdded()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            work.error = "${next.name}: ${problem.words("The file could not be added.")}"
+        }
+        waiting.remove(next)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            OutlineButton("Attach media", icon = Lucide.Paperclip, enabled = next == null) { open = true }
+            if (open) Menu("Attach media", { open = false }) {
+                MenuItem("Photos and videos", { open = false; picker.photos() }, Lucide.Images)
+                MenuItem("Choose files", { open = false; picker.documents() }, Lucide.Folder)
+            }
+        }
+        if (next != null) Note("Adding ${next.name}… $progress%")
+        Trouble(work.error)
+    }
+}
+
 @Composable
 fun PickedFiles(files: Files) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -180,16 +221,17 @@ fun PickedFiles(files: Files) {
 
 /** Files are read through the same company or old-chat scope they came from. */
 @Composable
-fun Gallery(here: Here, files: List<Attachment>) {
+fun Gallery(here: Here, files: List<Attachment>, onDeleted: (() -> Unit)? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (file in files) androidx.compose.runtime.key(here.company.id, file.id, file.chatId) {
-            GalleryFile(here, file)
+            GalleryFile(here, file, onDeleted)
         }
     }
 }
 
 @Composable
-private fun GalleryFile(here: Here, file: Attachment) {
+private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) {
+    var deleting by remember { mutableStateOf(false) }
     val viewer = rememberPhoneFileViewer()
     val work = rememberWork()
     val api = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
@@ -224,12 +266,18 @@ private fun GalleryFile(here: Here, file: Attachment) {
                 Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
             }
             ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
-            if (viewer != null && url == null) {
-                PlainButton("Share file", enabled = !work.busy) {
+            Actions {
+                if (viewer != null && url == null) PlainButton("Share file", enabled = !work.busy) {
                     work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
                 }
+                if (onDeleted != null) PlainButton("Delete", enabled = !work.busy) { deleting = true }
             }
             Trouble(work.error)
         }
+    }
+    if (deleting) ConfirmSheet("Delete ${file.title}?", "It is removed from this task for good.", "Delete", { deleting = false }, calm = true) {
+        here.api.media.delete(file.id, null)
+        deleting = false
+        onDeleted?.invoke()
     }
 }

@@ -6,12 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.ui.Alignment
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,19 +18,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
-import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.data.NewTask
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.TaskFilters
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.countWord
+import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.shortDuration
 import app.zerohead.mobile.lib.taskCompletionBlocker
 import app.zerohead.mobile.lib.taskDescendants
@@ -41,22 +43,24 @@ import app.zerohead.mobile.lib.taskStatuses
 import app.zerohead.mobile.lib.trackerProvider
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskCost
-import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.model.TaskTrackerLink
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Badge
-import app.zerohead.mobile.parts.Chip
-import app.zerohead.mobile.parts.Hairline
-import app.zerohead.mobile.parts.Segmented
 import app.zerohead.mobile.parts.Check
+import app.zerohead.mobile.parts.Chip
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Field
+import app.zerohead.mobile.parts.Filter
+import app.zerohead.mobile.parts.Filters
+import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.Input
+import app.zerohead.mobile.parts.Inset
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
+import app.zerohead.mobile.parts.MoreFilters
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
@@ -66,15 +70,16 @@ import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Sheet
+import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.shell.Here
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 
 internal val statusOptions = taskStatuses.map { Option(it, taskStatus(it)) }
 internal val priorityOptions = taskPriorities.map { Option(it, capitalize(it)) }
@@ -186,23 +191,18 @@ fun TasksScreen(here: Here) {
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FlowRow(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val choices = listOf("open" to "Open", "waiting" to "Waiting on you", "personal" to "My todos",
-                            "finished" to "Finished", "all" to "All")
-                        for ((choice, label) in choices) {
-                            val count = when (choice) { "open" -> openCount; "waiting" -> waitCount; else -> null }
-                            Chip(label, choice == filter, Modifier.widthIn(min = 44.dp), count = count, needsYou = choice == "waiting" && waitCount > 0) {
-                                filter = choice
-                            }
-                        }
-                    }
-                    Segmented(listOf(Option("list", "List"), Option("board", "Board")), view, { view = it })
+                    Filters(
+                        listOf(Filter("open", "Open", openCount), Filter("waiting", "Waiting on you", waitCount, waitCount > 0),
+                            Filter("personal", "My todos"), Filter("finished", "Finished"), Filter("all", "All")),
+                        filter, { filter = it },
+                    )
+                    Inset(listOf(Option("list", "List", icon = Lucide.List), Option("board", "Board", icon = Lucide.Columns3)), view, { view = it })
                     if (view == "list") Actions {
                         Chip("By agent", grouping == "agent") { grouping = "agent" }
                         Chip("All together", grouping == "flat") { grouping = "flat" }
                     }
                     Actions {
-                        PlainButton(if (activeFilters) "More filters (on)" else "More filters") { more = !more }
+                        MoreFilters(more, activeFilters) { more = it }
                         PlainButton("Runs") { here.go(RunsRoute) }
                     }
                     if (more) {
@@ -284,6 +284,7 @@ fun TasksScreen(here: Here) {
                             "unassigned" -> "Unassigned"
                             else -> here.all.nameOf(group)
                         })
+                        Hairline()
                     }
                     items(members, key = { it.id }) { task ->
                         TaskListRow(here, task, task.id in approvals, task.id in failed, task.id in needsAgent,
@@ -362,7 +363,7 @@ private fun TaskListRow(here: Here, task: Task, approval: Boolean, failed: Boole
         ". " + if (person) "You · Personal" else (who ?: team?.let { "Given to $it" } ?: "Nobody yet") + (project?.let { ", in $it" } ?: "") + "."
     val priced = cost?.costE7
     val price = if (priced != null) money(priced) + if (cost.unpriced) "+" else "" else "No price".takeIf { cost?.unpriced == true }
-    Column(Modifier.padding(bottom = 6.dp)) {
+    Column {
         ListRow(task.title, summary, { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE, line = false,
             leading = if (person) null else ({
                 AgentFace(task.assigneeAgentId, who ?: team ?: "?", ring = when (tone) {
@@ -370,14 +371,9 @@ private fun TaskListRow(here: Here, task: Task, approval: Boolean, failed: Boole
                     Tone.ALIVE -> Ring.WORKING
                     else -> null
                 })
-            }))
+            }), under = { StateWords(tone, title, end = price) })
         if (person) Check(if (task.status == "done") "Reopen ${task.title}" else "Mark ${task.title} as done", task.status == "done",
             { move(if (it) "done" else "todo") }, enabled = enabled)
-        Row(Modifier.padding(start = if (person) 2.dp else 40.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Dot(tone)
-            Note(listOfNotNull(title, price).joinToString(" · "))
-        }
         for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}")
         Hairline()
     }

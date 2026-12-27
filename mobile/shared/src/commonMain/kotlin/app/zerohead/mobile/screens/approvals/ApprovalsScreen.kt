@@ -2,12 +2,17 @@ package app.zerohead.mobile.screens.approvals
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.data.ApprovalChanges
@@ -26,17 +31,18 @@ import app.zerohead.mobile.parts.Empty
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Sub
 import app.zerohead.mobile.parts.Text
-import app.zerohead.mobile.theme.Zh
-import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.TextLink
-import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.live
+import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 @Composable
 fun ApprovalsScreen(here: Here) {
@@ -81,10 +87,10 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
     }
     var expanded by remember(approval.id) { mutableStateOf(false) }
     var answer by remember(approval.id) { mutableStateOf<String?>(null) }
-    Raised {
+    Raised(Modifier.padding(bottom = 8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Note(meta)
-            ListRow(approval.title, null, onClick = { here.go(ApprovalRoute(approval.id)) }, line = false)
+            Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = 44.dp).wrapContentHeight(), Zh.type.strong)
             if (pending && approval.ask != null) {
                 ApprovalBody(approval, bot, task, here.all.now, null)
                 if (answer == null) AskAnswers(here, approval, bot) { answer = it; here.all.inbox.refresh() }

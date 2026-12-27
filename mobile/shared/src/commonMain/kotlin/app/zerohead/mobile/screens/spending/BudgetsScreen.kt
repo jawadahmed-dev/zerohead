@@ -21,22 +21,22 @@ import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Instant
 
 private data class BudgetSubject(val scope: String, val id: String?, val name: String, val words: String)
 
 @Composable
 internal fun SpendingTabs(here: Here, selected: String) {
-    Segmented(listOf(Option("budgets", "Budgets"), Option("costs", "Costs"), Option("usage", "Usage")), selected, {
+    Inset(listOf(Option("budgets", "Budgets"), Option("costs", "Costs"), Option("usage", "Usage")), selected, {
         when (it) {
             "budgets" -> if (here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true) here.back()
                 else here.replace(SpendingRoute)
             "costs" -> if (selected == "budgets") here.go(CostsRoute) else here.replace(CostsRoute)
             "usage" -> if (selected == "budgets") here.go(UsageRoute) else here.replace(UsageRoute)
         }
-    }, Modifier.fillMaxWidth().padding(bottom = 16.dp))
+    }, Modifier.padding(bottom = 16.dp), raised = true)
 }
 
 internal fun spendingBack(here: Here): (() -> Unit)? =

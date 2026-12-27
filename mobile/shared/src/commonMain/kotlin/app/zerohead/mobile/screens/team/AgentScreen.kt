@@ -139,7 +139,7 @@ fun AgentScreen(here: Here, id: String) {
                     if (pending > 0) Raised(Modifier.padding(top = 12.dp)) {
                         Text("Waiting for you: $pending pending ${if (pending == 1) "approval" else "approvals"}.")
                         Note("The agent runs again, once, after you decide.")
-                        OutlineButton("Open approvals") { here.go(ApprovalsRoute) }
+                        MainButton("Open approvals") { here.go(ApprovalsRoute) }
                     }
                     agent.holds.map { it.type }.distinct().forEach { hold ->
                         when (hold) {
@@ -160,7 +160,13 @@ fun AgentScreen(here: Here, id: String) {
                 else Hairline()
             }
             items(if (allTasks) itsTasks else itsTasks.take(5), key = { "agent-task/${it.id}" }) { task ->
-                ListRow(task.title, "Task ${task.number} · ${taskStatus(task.status)}", { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE)
+                ListRow(task.title, "Task ${task.number}.", { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE,
+                    leading = { AgentFace(id, agent.name) }, under = {
+                        val asks = here.all.approvals.value.orEmpty().any { it.taskId == task.id && it.status == "pending" }
+                        val runs = task.open && here.all.runs.value.orEmpty().any { it.taskId == task.id && it.status == "running" }
+                        StateWords(if (asks) Tone.YOU else if (runs) Tone.ALIVE else Tone.NONE,
+                            if (asks) "Waiting on you" else if (runs) "Running" else if (task.status == "done") "Finished ${agoWords(task.updatedAt, here.all.now)}" else taskStatus(task.status))
+                    })
             }
             if (itsTasks.size > 5) item { TextLink(if (allTasks) "Recent tasks" else "All its tasks") { allTasks = !allTasks } }
             if (!retired) {
