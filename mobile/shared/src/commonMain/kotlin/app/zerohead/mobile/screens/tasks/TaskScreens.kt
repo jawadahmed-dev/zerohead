@@ -18,6 +18,7 @@ import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.TaskChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
@@ -90,7 +91,7 @@ fun TaskScreen(here: Here, id: String) {
     val links = rememberLive(here.computer, here.key("tracker-links/$id"), { it.name.startsWith("tracker.") }, ask = task.value?.kind == "work") {
         api.tasks.trackerLinks(listOf(id))
     }
-    val costs = rememberLive(here.computer, here.key("costs/by-task"), { RunChanges.list(it) || it.name == "run.event" }, ask = task.value?.kind == "work") {
+    val costs = rememberLive(here.computer, here.key("costs/by-task"), { it.name == "run.finished" }, ask = task.value?.kind == "work") {
         api.tasks.costs()
     }
     val work = rememberWork()
@@ -122,7 +123,7 @@ fun TaskScreen(here: Here, id: String) {
     val readRuns = (shownRuns + listOfNotNull(lastRun, going)).distinctBy { it.id }
     val stories = mutableMapOf<String, RunStory>()
     for (run in readRuns) {
-        val log = rememberLive(here.computer, here.key("run-log/${run.id}"), { RunChanges.log(it, run.id) }) { api.runs.log(run.id) }
+        val log = rememberRunLog(here, run.id)
         stories[run.id] = describeRun(log.value.orEmpty(), storyContext(here, run),
             live = run.status == "running" || run.status == "queued", leaveApprovalOut = true)
     }
@@ -235,8 +236,8 @@ fun TaskScreen(here: Here, id: String) {
                 }
                 Trouble(changing.error)
             }
-            if (rounds.size > 1) item {
-                Select("Rounds", rounds.mapIndexed { i, one -> Option(i.toString(), "Round ${i + 1} · ${clockTime(one.at, here.all.now)}") },
+            if (rounds.isNotEmpty()) item {
+                Select("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", rounds.mapIndexed { i, one -> Option(i.toString(), "Round ${i + 1} · ${clockTime(one.at, here.all.now)}") },
                     selected.toString(), { roundPick = it })
             }
             if (newest) item {
@@ -309,7 +310,7 @@ fun TaskScreen(here: Here, id: String) {
             item { TaskRelations(here, current, allTasks) }
             if (current.worktree != null) item { TaskWorktreePanel(here, current, ::refresh) }
             val taskLinks = links.value?.get(id).orEmpty()
-            if (taskLinks.isNotEmpty()) item { TaskTrackers(taskLinks) }
+            if (taskLinks.isNotEmpty()) item { TaskTrackers(here, taskLinks, pending) { links.refresh(); refresh() } }
             item {
                 PlainButton("Details") { editing = !editing }
                 if (editing) TaskEditor(here, current, allTasks, ::refresh)

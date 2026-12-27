@@ -87,13 +87,13 @@ fun shortStoryPath(path: String, base: String? = null): String {
     if (clean.startsWith('/') || Regex("^[A-Za-z]:/").containsMatchIn(clean)) {
         return clean.split('/').filter(String::isNotEmpty).let { if (it.size > 3) it.takeLast(3).joinToString("/") else clean }
     }
-    return clean.removePrefix("./")
+    return clean
 }
 
 private fun clipped(text: String, max: Int): String {
     if (text.length <= max) return text
     val cut = text.take(max)
-    return cut.substring(0, cut.lastIndexOf(' ').takeIf { it > max / 2 } ?: max).trimEnd() + "…"
+    return cut.substring(0, cut.lastIndexOf(' ').takeIf { it > max * 0.6 } ?: max).trimEnd() + "…"
 }
 
 private val shellWrapper = Regex("""^(?:\S*/)?(?:ba|z|da|k)?sh\s+-[a-z]*c\s+(['"])([\s\S]*)\1$""")

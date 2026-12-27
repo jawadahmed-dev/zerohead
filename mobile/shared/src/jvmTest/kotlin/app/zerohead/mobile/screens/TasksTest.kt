@@ -11,6 +11,13 @@ class TasksTest {
     }
 
     @Test
+    fun boardInEveryLook() = everyLook("tasks-board") {
+        press("Tasks")
+        press("Board")
+        scrollTo("Backlog")
+    }
+
+    @Test
     fun aTask() = openApp(ANSWERS + ("tasks.comment" to "{}")) {
         press("Tasks")
         see("Compare the prices")

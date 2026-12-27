@@ -24,6 +24,21 @@ class RunsTest {
     fun runningListInEveryLook() = everyLook("runs-list", answers) { runs() }
 
     @Test
+    fun liveFramesAppendOnlyToTheCurrentCompanyRun() = openApp(answers) {
+        runs()
+        press("Ada on Compare the prices of three suppliers")
+        see("Running the tests.")
+        scrollTo("Raw log")
+        press("Raw log")
+        val before = computer.params("runs.log").size
+        computer.event("run.event", """{"run_id":"r1","entry":{"seq":2,"at":$NOW,"event":{"type":"tool_result","name":"Bash","ok":true,"summary":"Foreign result"}}}""", company = "c2")
+        computer.event("run.event", """{"run_id":"r1","entry":{"seq":2,"at":$NOW,"event":{"type":"tool_result","name":"Bash","ok":true,"summary":"Tests passed"}}}""")
+        see("Tests passed")
+        assertEquals(before, computer.params("runs.log").size)
+        kotlin.test.assertFalse(has("Foreign result"))
+    }
+
+    @Test
     fun rawLogAndCancel() = openApp(answers) {
         runs()
         press("Ada on Compare the prices of three suppliers")

@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.lib.Ring
@@ -32,12 +33,12 @@ import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.latestStep
 import app.zerohead.mobile.lib.rawLines
 import app.zerohead.mobile.lib.runAnswer
-import app.zerohead.mobile.lib.shortDuration
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.ConfirmSheet
+import app.zerohead.mobile.parts.CenterLine
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
@@ -55,12 +56,16 @@ import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
+import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.CancellationException
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 internal fun storyContext(here: Here, run: Run): StoryContext {
     val task = here.all.task(run.taskId)
@@ -74,20 +79,32 @@ internal fun storyContext(here: Here, run: Run): StoryContext {
 
 @Composable
 fun RunLiveWords(here: Here, run: Run, fallback: String = "Working"): String {
-    val log = rememberLive(here.computer, here.key("run-log/${run.id}"), { RunChanges.log(it, run.id) }) { here.api.runs.log(run.id) }
+    val log = rememberRunLog(here, run.id)
     return if (log.value.isNullOrEmpty()) fallback else latestStep(log.value.orEmpty(), storyContext(here, run))
 }
 
 private val Run.going: Boolean get() = status == "queued" || status == "running"
 
-private fun runState(run: Run, now: Long, asked: Boolean): String = when (run.status) {
-    "queued" -> "Starting"
-    "running" -> "Running, ${shortDuration(run.startedAt ?: run.createdAt, now).replaceFirstChar(Char::lowercase)}"
+private fun outcomeWord(run: Run, asked: Boolean) = if (asked) "Ended" else when (run.status) {
     "failed" -> "Failed"
     "timed_out" -> "Timed out"
     "cancelled" -> "Stopped"
-    "succeeded" -> if (asked) "Waiting on you" else "Finished"
-    else -> capitalize(run.status.replace('_', ' '))
+    "succeeded" -> "Finished"
+    else -> "Ended"
+}
+
+private fun runState(run: Run, now: Long, asked: Boolean): String {
+    val duration = spanWords(run.startedAt ?: run.createdAt, run.finishedAt ?: now)
+    return when (run.status) {
+        "queued" -> "Starting"
+        "running" -> "Running, $duration"
+        else -> "${outcomeWord(run, asked)}, $duration"
+    }
+}
+
+private fun logTime(ms: Long): String {
+    val at = Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
+    return listOf(at.hour, at.minute, at.second).joinToString(":") { it.toString().padStart(2, '0') }
 }
 
 private fun runCost(run: Run): String? = run.costE7?.let(::money)
@@ -115,14 +132,21 @@ fun RunsScreen(here: Here) {
         live(feed, "Loading your runs.") { runs ->
             val going = runs.count { it.going }
             val failed = runs.count { it.status == "failed" || it.status == "timed_out" }
-            val waiting = runs.count { it.id in approvals || it.status == "failed" && it.seenAt == null }
+            val unseen = runs.count { it.status == "failed" && it.seenAt == null }
+            val zone = TimeZoneContext.System.currentTimeZone()
+            val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
+            val finished = runs.count { run -> run.status == "succeeded" && run.id !in approvals &&
+                run.finishedAt?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(zone).date == today } == true }
             item {
-                Say(when {
-                    runs.isEmpty() -> if (filtered) "No runs match these filters." else "No runs yet."
-                    waiting > 0 -> "${capitalize(countWord(waiting))} ${if (waiting == 1) "run needs" else "runs need"} you."
-                    going > 0 -> "${capitalize(countWord(going))} ${if (going == 1) "run is" else "runs are"} going."
-                    else -> "Nothing is running."
-                }, if (runs.isEmpty()) "A run appears here once an agent starts work." else "${runs.size} recent ${if (runs.size == 1) "run" else "runs"}.")
+                val goingWords = if (going == 0) "No run is going." else
+                    "${capitalize(countWord(going))} ${if (going == 1) "run is" else "runs are"} going."
+                val finishedWords = if (finished == 0) "Nothing has finished today." else "${capitalize(countWord(finished))} finished today."
+                when {
+                    runs.isEmpty() && filtered -> Say("No run matches these filters.", "Clear the filters to see every run.")
+                    runs.isEmpty() -> Say("No runs yet.", "A run starts when an agent has a task, or when you press Run now.")
+                    unseen > 0 -> Say(underlined("", "${capitalize(countWord(unseen))} ${if (unseen == 1) "run" else "runs"}", " failed."), "$goingWords $finishedWords")
+                    else -> Say(goingWords, finishedWords)
+                }
             }
             item {
                 Filters(listOf(Filter("all", "All", runs.size), Filter("going", "Going", going), Filter("failed", "Failed", failed)), scope, { scope = it })
@@ -145,6 +169,8 @@ fun RunsScreen(here: Here) {
                     run.status == "running" -> RunLiveWords(here, run)
                     approval != null -> "Asked you to approve: ${approval.title}"
                     run.status in setOf("failed", "timed_out") -> errorFirst(run.error)
+                    run.status == "queued" -> "Waiting to start."
+                    run.status == "succeeded" -> run.resultText?.replace(Regex("\\s+"), " ")?.trim()
                     else -> null
                 }
                 val state = runState(run, here.all.now, approval != null)
@@ -159,7 +185,7 @@ fun RunsScreen(here: Here) {
 @Composable
 fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
     val run = rememberLive(here.computer, here.key("run/$id"), { RunChanges.one(it, id) }) { here.api.runs.get(id) }
-    val log = rememberLive(here.computer, here.key("run-log/$id"), { RunChanges.log(it, id) }) { here.api.runs.log(id) }
+    val log = rememberRunLog(here, id)
     val found = run.value
     val taskId = found?.taskId
     val attachments = rememberLive(here.computer, here.key("task-files/${taskId.orEmpty()}"), { it.name.startsWith("attachment.") }, ask = taskId != null) {
@@ -182,13 +208,20 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
             val asked = here.all.approvals.value.orEmpty().firstOrNull { it.runId == id && it.status == "pending" }
             val story = describeRun(log.value.orEmpty(), context, value.going, leaveApprovalOut = asked != null)
             val raw = rawLines(log.value.orEmpty(), context, value.going)
-            val state = runState(value, here.all.now, asked != null)
+            val state = outcomeWord(value, asked != null)
             item {
                 Note(clockTime(started, here.all.now))
-                Say(if (chat != null) "$name in its chat" else task?.let { "$name on ${it.title}" } ?: "$name’s run", state)
-                Actions {
+                Say(if (chat != null) "$name in its chat" else task?.let { "$name on ${it.title}" } ?: "$name’s run")
+                CenterLine {
+                    AgentFace(value.agentId, name, ring = if (value.status == "running") Ring.WORKING else if (asked != null) Ring.YOU else null)
                     Note(name)
-                    if (!value.going && ended >= started) Note(spanWords(started, ended))
+                }
+                Actions {
+                    Note(when (value.status) {
+                        "queued" -> "Waiting to start"
+                        "running" -> spanWords(started, here.all.now)
+                        else -> "$state ${clockTime(ended, here.all.now)}, after ${spanWords(started, ended)}"
+                    })
                     value.inputTokens?.let { Note("$it tokens in, ${value.outputTokens ?: 0} out") }
                     runCost(value)?.let { Note(it) }
                     value.taskId?.let { taskId ->
@@ -207,8 +240,10 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                         TextLink("Open approval") { here.go(ApprovalRoute(asked.id)) }
                     }
                     value.status == "running" -> {
-                        Dot(Tone.ALIVE)
-                        Note(story.pending?.text ?: story.lastStep ?: "Working.")
+                        CenterLine {
+                            Dot(Tone.ALIVE)
+                            Note(story.pending?.text ?: story.lastStep ?: "Working.")
+                        }
                     }
                     value.status == "queued" -> Note("$name is waiting to start.")
                     value.status in setOf("failed", "timed_out") -> {
@@ -224,7 +259,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
             item { Filters(listOf(Filter("words", "In words"), Filter("raw", "Raw log")), tab, { tab = it }) }
             live(log, "Loading the run log…") {
                 if (tab == "raw") items(raw.lines, key = { it.seq }) { line ->
-                    Note(listOfNotNull(clockTime(line.at, here.all.now), line.name.takeIf(String::isNotBlank), line.outcome,
+                    Note(listOfNotNull(logTime(line.at), line.name.takeIf(String::isNotBlank), line.outcome,
                         line.took?.let { "${it} ms" }).joinToString(" · "))
                     if (line.text.isNotBlank()) Exact(line.text)
                     line.result?.let { Exact(it) }

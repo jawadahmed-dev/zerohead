@@ -46,7 +46,9 @@ class WhatHappenedTest {
         val log = fixture("codex-tool")
         val lines = rawLines(log).lines
         assertTrue(lines.any { it.name == "command_execution" })
-        assertTrue(lines.any { it.name == "file_change" })
+        val unmatched = entries("""[{"type":"tool_result","name":"file_change","ok":true,"summary":"src/file.kt"}]""")
+        assertEquals("file_change", rawLines(unmatched).lines.single().name)
+        assertEquals("Changed a file.", describeRun(unmatched).before.single().steps.single().text)
     }
 
     @Test

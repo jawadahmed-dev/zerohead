@@ -47,17 +47,19 @@ import kotlinx.serialization.json.contentOrNull
 @Composable
 fun UiBlocks(here: Here, blocks: List<UiBlock>) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (block in blocks) key(here.company.id, block.id, block.status, block.resolvedAt) {
-            if (block.companyId != null && block.companyId != here.company.id) return@key
-            Raised {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    when (block.kind) {
-                        "decision_card" -> DecisionBlock(here, block)
-                        "action_proposal" -> ProposalBlock(here, block)
-                        "entity_snapshot" -> SnapshotBlock(here, block.payload)
-                        "metric_table" -> MetricBlock(block.payload)
-                        "checklist_card" -> ChecklistBlock(here, block)
-                        else -> Note("This app cannot show this card.")
+        for (block in blocks) {
+            if (block.companyId != null && block.companyId != here.company.id) continue
+            key(here.company.id, block.id, block.status, block.resolvedAt) {
+                Raised {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when (block.kind) {
+                            "decision_card" -> DecisionBlock(here, block)
+                            "action_proposal" -> ProposalBlock(here, block)
+                            "entity_snapshot" -> SnapshotBlock(here, block.payload)
+                            "metric_table" -> MetricBlock(block.payload)
+                            "checklist_card" -> ChecklistBlock(here, block)
+                            else -> Note("This app cannot show this card.")
+                        }
                     }
                 }
             }

@@ -1,5 +1,9 @@
 package app.zerohead.mobile.data
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.RunLogEntry
 import app.zerohead.mobile.rpc.ServerEvent
@@ -55,12 +59,38 @@ class RunsApi internal constructor(private val company: CompanyApi) {
     }
 }
 
+/** Read the saved log on entry and reconnect, then append the live frames for this run. */
+@Composable
+fun rememberRunLog(here: Here, run: String): Live<List<RunLogEntry>> {
+    val computer = here.computer
+    val company = here.company.id
+    val key = here.key("run-log/$run")
+    val arrivals = remember(computer, key) { mutableMapOf<Long, RunLogEntry>() }
+    fun merge(saved: List<RunLogEntry>) = (saved + arrivals.values).distinctBy { it.seq }.sortedBy { it.seq }
+    val log = rememberLive(computer, key, { it.companyId == company && it.name == "run.finished" && RunChanges.one(it, run) }) {
+        val merged = merge(here.api.runs.log(run))
+        arrivals.clear()
+        merged
+    }
+    LaunchedEffect(computer, key, log) {
+        computer.rpc.events.collect { event ->
+            if (event.companyId == company && event.name == "run.event" && event.id("run_id") == run) {
+                val entry = runCatching { event.data.field<RunLogEntry>("entry") }.getOrNull()
+                if (entry != null) {
+                    arrivals[entry.seq] = entry
+                    val merged = merge(log.value.orEmpty())
+                    log.value = merged
+                    computer.kept[key] = merged
+                }
+            }
+        }
+    }
+    return log
+}
+
 object RunChanges {
     fun one(event: ServerEvent, run: String): Boolean = list(event) &&
         (event.idOf("run") == run || event.id("run_id") == run)
-
-    fun log(event: ServerEvent, run: String): Boolean = one(event, run) ||
-        event.name == "run.event" && event.id("run_id") == run
 
     fun feedback(event: ServerEvent): Boolean = event.name.startsWith("skill.")
 

@@ -10,6 +10,9 @@ data class ExternalAction(
     @SerialName("connector_name") val connectorName: String,
     val tool: String,
     @SerialName("arguments_summary") val argumentsSummary: String,
+    @SerialName("used_at") val usedAt: Long? = null,
+    @SerialName("expires_at") val expiresAt: Long? = null,
+    @SerialName("source_note_path") val sourceNotePath: String? = null,
 )
 
 @Serializable

@@ -52,6 +52,8 @@ data class TaskWorktree(
 
 @Serializable
 data class TaskTrackerLink(
+    @SerialName("integration_id") val integrationId: String,
+    @SerialName("external_id") val externalId: String,
     val kind: String,
     @SerialName("integration_name") val integrationName: String,
     @SerialName("external_key") val externalKey: String,

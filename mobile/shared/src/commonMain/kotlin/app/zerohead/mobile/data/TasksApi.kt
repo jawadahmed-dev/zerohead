@@ -92,6 +92,10 @@ class TasksApi internal constructor(private val company: CompanyApi) {
         }
     }
 
+    suspend fun syncTracker(integration: String): JsonObject = company.change("trackers.sync_now") {
+        put("integration_id", integration)
+    }.whole()
+
     suspend fun worktreeDiff(task: String): JsonObject = company.read("tasks.worktree_diff") { put("task_id", task) }.whole()
 
     suspend fun fileDiff(task: String, path: String): JsonObject = company.read("tasks.worktree_file_diff") {

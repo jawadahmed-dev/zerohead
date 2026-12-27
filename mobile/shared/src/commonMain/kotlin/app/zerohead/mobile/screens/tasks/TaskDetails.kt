@@ -14,8 +14,12 @@ import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.taskDescendants
 import app.zerohead.mobile.lib.taskStatus
+import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.text
+import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.lib.trackerProvider
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.TaskTrackerLink
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Field
@@ -24,6 +28,7 @@ import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
+import app.zerohead.mobile.parts.ON_THE_COMPUTER
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
@@ -35,6 +40,8 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.ModelChoice
 import app.zerohead.mobile.shared.ModelRow
+import app.zerohead.mobile.screens.approvals.ApprovalRoute
+import app.zerohead.mobile.screens.approvals.ApprovalsRoute
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -206,20 +213,42 @@ internal fun externalHttpUrl(raw: String?): String? = raw?.trim()?.takeIf { link
 }
 
 @Composable
-internal fun TaskTrackers(links: List<TaskTrackerLink>) {
+internal fun TaskTrackers(here: Here, links: List<TaskTrackerLink>, pending: List<Approval>, reload: () -> Unit) {
     val uri = LocalUriHandler.current
-    Label("Project trackers")
+    val work = rememberWork()
+    var notice by remember { mutableStateOf<String?>(null) }
+    Label("External tracker")
+    if (!here.levels.hasRemoteSettings) Note(ON_THE_COMPUTER)
     for (link in links) Raised {
         val url = externalHttpUrl(link.externalUrl)
         val title = "${trackerProvider(link.kind)} · ${link.integrationName} · ${link.externalKey}"
         if (url == null) Label(title) else TextLink(title) { uri.openUri(url) }
-        Note(link.externalStatus)
+        Note("External status: ${link.externalStatus.ifBlank { "Unknown" }}")
+        Note(link.lastSyncedAt?.let { "Synced ${agoWords(it, here.all.now)}" } ?: "Not synced yet")
         Note(when (link.syncState) {
             "synced" -> "Synced"
             "pending_approval" -> "Waiting for approval"
             "error" -> "Sync error"
             else -> capitalize(link.syncState.replace('_', ' '))
         })
+        if (link.syncState == "pending_approval") {
+            val request = pending.firstOrNull {
+                val tracker = trackerWrite(it)
+                tracker?.integrationId == link.integrationId && tracker.externalId == link.externalId
+            }
+            TextLink("Review in Approvals") { here.go(request?.let { ApprovalRoute(it.id) } ?: ApprovalsRoute) }
+        }
         link.lastError?.let { Trouble(it) }
+        if (here.levels.hasRemoteSettings) OutlineButton("Sync now", enabled = !work.busy) {
+            work.run {
+                notice = null
+                val report = here.api.tasks.syncTracker(link.integrationId)
+                report.text("error")?.let { error(it) }
+                notice = "Synced ${link.integrationName}."
+                reload()
+            }
+        }
     }
+    notice?.let { Note(it) }
+    Trouble(work.error)
 }

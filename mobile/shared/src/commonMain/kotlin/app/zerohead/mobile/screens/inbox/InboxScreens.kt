@@ -110,7 +110,9 @@ fun InboxScreen(here: Here) {
                     Say("Inbox", subtitle)
                     Field("Search") { Input(search, { search = it }, "Search inbox items", placeholder = "Search inbox") }
                     val kinds = (inboxKinds + available.map { it.kind }).distinct()
-                    Select("Kind", listOf(Option("all", "All kinds")) + kinds.map { Option(it, inboxKind(it)) }, kind, { kind = it })
+                    Field("Kind") {
+                        Select("Kind", listOf(Option("all", "All kinds")) + kinds.map { Option(it, inboxKind(it)) }, kind, { kind = it })
+                    }
                     PlainButton("Reset filters", enabled = filtering) { search = ""; kind = "all" }
                     if (!filtering) PlainButton("Mark all read", enabled = (inbox.unreadCount > 0 || available.any { it.readAt == null && it.doneAt == null }) && !work.busy) {
                         work.run { here.api.inbox.markAllRead(); all.refresh() }
@@ -155,7 +157,7 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
     val hasDetails = preview.more || blocks.isNotEmpty() || item.runId != null || rawTracker || approval?.handoff != null || item.proposalId != null
     val unread = item.readAt == null && item.doneAt == null
     val content: @Composable () -> Unit = {
-        Column(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(5.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Actions {
                 Note(inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now))
                 if (unread && item.kind != "run_limit") PlainButton("Mark read", enabled = !work.busy) {

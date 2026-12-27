@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.data.ApprovalChanges
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
@@ -26,7 +27,9 @@ import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Raised
-import app.zerohead.mobile.parts.Say
+import app.zerohead.mobile.parts.Sub
+import app.zerohead.mobile.parts.Text
+import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.PlainButton
@@ -41,7 +44,10 @@ fun ApprovalsScreen(here: Here) {
         here.api.approvals.list("all")
     }
     Screen(here.onBack) {
-        item { Say("Approvals", "Agents ask here before doing something you want to decide yourself.") }
+        item {
+            Text("Approvals", style = Zh.type.cardTitle.copy(fontSize = 18.sp, lineHeight = 25.sp))
+            Sub("Agents ask here before doing something you want to decide yourself.")
+        }
         live(here.all.approvals, "Loading approvals…") { pending ->
             item { Label("Waiting for you · ${pending.size}") }
             if (pending.isEmpty()) item {
@@ -78,7 +84,7 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
     Raised {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Note(meta)
-            ListRow(approval.title, null, onClick = { here.go(ApprovalRoute(approval.id)) })
+            ListRow(approval.title, null, onClick = { here.go(ApprovalRoute(approval.id)) }, line = false)
             if (pending && approval.ask != null) {
                 ApprovalBody(approval, bot, task, here.all.now, null)
                 if (answer == null) AskAnswers(here, approval, bot) { answer = it; here.all.inbox.refresh() }
