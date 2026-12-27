@@ -167,6 +167,9 @@ private class AndroidRecording(context: Context) : PhoneRecording {
     }
 }
 
+/** The provider only exposes the copy selected for viewing or sharing. */
+class PhoneMediaProvider : FileProvider()
+
 @Composable
 internal actual fun rememberPhoneFileViewer(): PhoneFileViewer? {
     val context = LocalContext.current

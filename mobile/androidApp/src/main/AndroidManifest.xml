@@ -16,7 +16,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Zerohead">
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="app.zerohead.mobile.platform.PhoneMediaProvider"
             android:authorities="${applicationId}.media"
             android:exported="false"
             android:grantUriPermissions="true">
