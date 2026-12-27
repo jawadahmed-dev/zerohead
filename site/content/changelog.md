@@ -1,11 +1,39 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.33.4, including updates to the local server, web app, terminal UI, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.34.0, including updates to the local server, web app, terminal UI, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.34.0 — 2026-12-28
+
+### Added
+
+- **Sign in to an agent tool without a terminal.** Claude Code, Codex, Cursor and Antigravity have a **Sign in** button in **Settings → Agent tools** and when you make your first bot. It opens the tool’s own page, on any device. A reply that failed because a tool is signed out links to it. OpenCode and Pi still need a terminal once.
+
+### Changed
+
+- **Home** has no box for a new task at the bottom any more. **New task** is at the top. Tasks and an agent’s page keep theirs, and the one on Tasks takes skills with `/`.
+- **Ask / Plan** is in **Search**, and the Operator’s settings are under **Advanced** in **Settings → Tools & integrations**.
+- On a phone, the search and filters of the Inbox open with one button.
+- **Spending** says beside a total that each cost is rounded up to the cent.
+- Paired devices can change the computer’s settings, including run limits, updates, connected apps, voice and the managed browser.
+- **Settings → Updates** only says that a new version is available. What changed is in the dialog that **Update now** opens, and no longer in both places.
+- **Installing an agent tool** says in plain words what happens. The command is one press away under **What will be run**. A connected tool that is not signed in says on its row what to do, and a first bot uses a tool that is signed in when there is one.
+- **Activity** is in sentences, such as “Ada finished a run”. The codes and IDs are under **Details**.
+- **New project** asks for a name and a folder. The rest is under **Advanced**.
+- **Remote access** points to **Pair a device** first. The command is under **Advanced**.
+
+### Fixed
+
+- A failed reply in a chat says why once. It was written up to three times.
+- A page of something that was deleted says so at once, instead of loading for two seconds and showing an ID.
+- A new bot’s chat no longer says that nothing runs when its introduction is about to.
+- A failed run in the Inbox has the name of its task.
+- An agent with a long name no longer breaks its page into one word a line, and its role is not written twice.
+- On a phone, Settings shows the section you are in, the confirmation of an approval is on the screen, and the tabs of Skills no longer overlap.
 
 ## 0.33.4 — 2026-12-27
 
