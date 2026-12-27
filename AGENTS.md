@@ -174,7 +174,12 @@ One run at a time owns a company's browser (`crates/server/src/browser/lease.rs`
 when the run ends, another conversation starts with no tabs, and Stop, Stop all, Take over and profile
 reset interrupt a running action at once without ending the run. A browser approval is bound to its
 tool, arguments, page, element and conversation, never to a run, so it still works after an idle
-shutdown or a restart once the page is open again. Test with
+shutdown or a restart once the page is open again. The next run of the same conversation keeps the
+tabs and the viewers. A page can close its own tab: send a tab's commands through `send_to_tab`, never
+`cdp.send_to_session`, so a dead tab is forgotten, and bring the tab that is left to the front, because a
+background tab sends no frames and ignores input. A popup (a page with an `openerId`) becomes the active
+tab. Only the browser's own `Target.setAutoAttach` reports popups, never a page's, and a paused page may
+not answer until it goes on, so wait for `Fetch.enable` alone before resuming it. Test with
 `cargo test -p zerohead-server --test managed_browser`.
 
 Launch policies (`crates/runner/src/restricted.rs`): `RunSpec.policy` is `Normal`, `AnswerOnly`

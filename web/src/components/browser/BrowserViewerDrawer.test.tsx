@@ -194,6 +194,24 @@ describe("BrowserViewerDrawer", () => {
     expect(screen.getByText(/frame #1/)).toBeInTheDocument();
   });
 
+  it("watches again when the computer dropped this viewer, once", async () => {
+    const { calls, emitInstall } = await mountTask();
+    await screen.findByTestId("browser-viewer-drawer");
+    fireEvent.click(screen.getByRole("button", { name: /Managed browser active/ }));
+    await screen.findByText(/Local stream · up to 12 fps/);
+    const watches = () => calls.filter((c) => c.method === "browser.watch").length;
+    expect(watches()).toBe(1);
+
+    const dropped = { session: { ...ACTIVE_SESSION, watcher_count: 0 } };
+    await emitInstall("browser.session_changed", dropped);
+    await waitFor(() => expect(watches()).toBe(2));
+
+    // Still zero is no news, so it does not ask in a loop.
+    await emitInstall("browser.session_changed", dropped);
+    await emitInstall("browser.session_changed", dropped);
+    expect(watches()).toBe(2);
+  });
+
   it("shows amber attention banner on takeover requested, supports active takeover navigation/input/handback, and stops browser", async () => {
     let session: BrowserSessionSummary = {
       ...ACTIVE_SESSION,
