@@ -4,6 +4,7 @@ import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.MemoryAuthor
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.TrackerWrite
 import app.zerohead.mobile.model.UpdateStatus
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -57,6 +58,7 @@ fun decidedWords(approved: Boolean, saved: Approval, bot: String, withReason: Bo
     val done = saved.status == "approved"
     val why = saved.reason?.trim().orEmpty()
     return when {
+        saved.kind == "tracker_write" -> if (done) "Approved. Check the task for delivery status." else why.ifEmpty { "Rejected. Nothing was sent." }
         saved.kind == "automation_change" && approved && !done -> why.ifEmpty { "The change was not made." }
         saved.hire != null && approved ->
             if (done) "Approved. ${saved.hire.text("name")} is in the team, paused: resume it to start its introduction. $again"
@@ -85,3 +87,62 @@ fun holdSentence(status: UpdateStatus?): String? = when (status?.phase?.state) {
     "trial" -> "zerohead ${status.running} has just started. New runs begin again in a moment."
     else -> null
 }
+
+fun approvalKind(kind: String): String = when (kind) {
+    "external_action" -> "Outside action"
+    "hire_agent" -> "New agent"
+    "delete_agent" -> "Delete an agent"
+    "automation_change" -> "Automatic work"
+    "tracker_write" -> "Tracker update"
+    "ask_bot" -> "Ask a bot"
+    "approval" -> "Approval"
+    else -> kind
+}
+
+fun trackerProvider(kind: String): String = when (kind) {
+    "linear" -> "Linear"
+    "clickup" -> "ClickUp"
+    else -> kind
+}
+
+private val trackerJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+private val trackerStatusNames = setOf("todo", "in_progress", "in_review", "blocked", "done", "cancelled")
+
+fun trackerWrite(approval: Approval): TrackerWrite? {
+    if (approval.kind != "tracker_write") return null
+    val request = try {
+        trackerJson.decodeFromString<TrackerWrite>(approval.details)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    val action = request.action
+    if (request.kind !in setOf("linear", "clickup")) return null
+    val complete = when (action.type) {
+        "update_status" -> action.fromStatus in trackerStatusNames && action.toStatus in trackerStatusNames &&
+            action.externalStateId != null && action.externalStateName != null
+        "post_comment" -> action.body != null && action.commentId != null
+        else -> false
+    }
+    return request.takeIf { complete }
+}
+
+fun trackerWriteLine(request: TrackerWrite): String {
+    val target = "${trackerProvider(request.kind)} ${request.externalKey}"
+    val action = request.action
+    return if (action.type == "update_status") {
+        "Update $target status (${taskStatus(action.fromStatus.orEmpty())} → ${taskStatus(action.toStatus.orEmpty())}, external: ${action.externalStateName})."
+    } else {
+        val body = action.body.orEmpty().replace(Regex("\\s+"), " ").trim()
+        "Post comment to $target: “${if (body.length > 140) body.take(139) + "…" else body}”"
+    }
+}
+
+fun actorWords(actor: String?, nameOf: (String) -> String): String = when (actor) {
+    null, "system" -> "System"
+    "user" -> "You"
+    else -> if (actor.startsWith("agent:")) nameOf(actor.removePrefix("agent:")) else actor
+}
+
+fun approvalActor(approval: Approval, nameOf: (String) -> String): String =
+    approval.agentId.takeIf(String::isNotBlank)?.let(nameOf)
+        ?: trackerWrite(approval)?.let { actorWords(it.actor, nameOf) } ?: "You"

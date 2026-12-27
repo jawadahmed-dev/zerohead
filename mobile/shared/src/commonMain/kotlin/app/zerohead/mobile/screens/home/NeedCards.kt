@@ -26,7 +26,7 @@ import app.zerohead.mobile.parts.bold
 import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
-import app.zerohead.mobile.screens.approvals.ON_THE_WEB
+import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.screens.connectors.ConnectorRoute
 import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
@@ -167,7 +167,7 @@ private fun ApprovalCard(here: Here, approval: Approval, first: Boolean, open: (
     }
     val say = rich { bold(bot); append(" asks: ${asSentence(approval.title)}") }
     val meta = AnnotatedString("${if (where.isEmpty()) "" else "$where "}Asked ${agoWords(approval.createdAt, all.now)}.")
-    if (approval.kind in ON_THE_WEB) Slip(say, meta, first, "Look first", null) { here.go(ApprovalRoute(approval.id)) }
+    if (approval.kind == "tracker_write" && trackerWrite(approval) == null) Slip(say, meta, first, "Look first", null) { here.go(ApprovalRoute(approval.id)) }
     else Slip(say, meta, first, "Approve", { PlainButton("Look first", onClick = look) }) { open(HomeSheet.Approve(approval)) }
 }
 

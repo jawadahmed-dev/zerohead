@@ -11,6 +11,10 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.lib.decidedWords
+import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.lib.trackerProvider
+import app.zerohead.mobile.lib.trackerWrite
+import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
@@ -41,15 +45,17 @@ private fun Throwable.decideWords(): String = when ((this as? ApiError)?.code) {
  */
 @Composable
 fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClose: () -> Unit, onDecided: (String) -> Unit) {
-    val bot = here.all.nameOf(approval.agentId)
+    val bot = approvalActor(approval, here.all::nameOf)
+    val tracker = trackerWrite(approval)
     val exact = rememberExact(here, approval)
     var yes by remember { mutableStateOf<Boolean?>(approve) }
     var reason by remember { mutableStateOf("") }
     val work = rememberWork { it.decideWords() }
     // What would be sent has to be on the screen first.
-    val unread = exact != null && exact.value == null
+    val unread = !canApprove(approval, exact)
     val deletes = approval.delete != null
     fun decide(choice: Boolean) = work.run {
+        if (approval.status != "pending" || choice && unread) return@run
         val why = reason.trim().ifEmpty { null }
         try {
             onDecided(decidedWords(choice, here.api.approvals.decide(approval.id, choice, why), bot, why != null))
@@ -82,9 +88,16 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
             onClose()
             here.go(ApprovalRoute(approval.id))
         }
-        Field("Reason (optional)", hint = "$bot is shown this the next time it runs.") {
+        Field("Reason (optional)", hint = if (tracker != null) "Saved in the approval record for your audit trail." else "$bot is shown this the next time it runs.") {
             Input(reason, { reason = it.take(MAX_REASON) }, "Reason (optional)", enabled = !work.busy, rows = 3)
         }
-        yes?.let { TicketText("${if (it) "Approve" else "Reject"} this request? $bot will be woken once and told your decision.") }
+        DictateButton(here, enabled = !work.busy) { reason = (reason + it).take(MAX_REASON) }
+        yes?.let {
+            val question = if (approval.kind == "tracker_write") {
+                val target = tracker?.let { "${trackerProvider(it.kind)} (${it.externalKey})" } ?: "the external tracker"
+                if (it) "Approve this request? Zerohead will send this update to $target." else "Reject this request? Nothing will be sent to $target."
+            } else "${if (it) "Approve" else "Reject"} this request? $bot will be woken once and told your decision."
+            TicketText(question)
+        }
     }
 }
