@@ -1,0 +1,182 @@
+package app.zerohead.mobile.lib
+
+import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.MemoryGraph
+import app.zerohead.mobile.model.Project
+import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.Team
+import kotlin.math.*
+
+internal data class CompanyNode(
+    val kind: String,
+    val id: String,
+    val title: String,
+    val detail: String = "",
+    val number: Long? = null,
+    val folder: String = "",
+    val tags: List<String> = emptyList(),
+    val open: Boolean = false,
+    val unassigned: Boolean = false,
+) {
+    val key get() = "$kind/$id"
+    val label get() = number?.let { "#$it $title" } ?: title
+}
+
+internal data class CompanyEdge(val from: String, val to: String, val kind: String)
+internal data class GraphPoint(val x: Float, val y: Float)
+internal data class CompanyConstellation(val nodes: List<CompanyNode>, val links: List<CompanyEdge>) {
+    private val byKey = nodes.associateBy { it.key }
+    private val linksByNode = links.flatMap { listOf(it.from to it, it.to to it) }.groupBy({ it.first }, { it.second })
+
+    fun node(key: String?) = byKey[key]
+
+    fun neighbours(key: String, linksOff: Set<String> = emptySet()): List<Pair<CompanyNode, String>> =
+        linksByNode[key].orEmpty().filterNot { it.kind in linksOff }.mapNotNull {
+            byKey[if (it.from == key) it.to else it.from]?.let { other -> other to it.kind }
+        }
+
+    fun around(key: String, depth: Int, linksOff: Set<String>): Set<String> {
+        val visited = mutableSetOf(key)
+        var step = setOf(key)
+        repeat(depth) {
+            step = step.flatMap { neighbours(it, linksOff) }.map { it.first.key }.filter(visited::add).toSet()
+        }
+        return visited
+    }
+
+    fun search(input: String): List<CompanyNode> {
+        val query = input.trim().lowercase()
+        if (query.isBlank()) return emptyList()
+        fun score(node: CompanyNode): Int {
+            val name = node.title.lowercase()
+            return when {
+                node.number?.toString() == query.removePrefix("#") -> 0
+                query.startsWith('#') -> -1
+                name == query -> 0
+                name.startsWith(query) -> 1
+                " $query" in name -> 2
+                query in name -> 3
+                query in node.detail.lowercase() -> 4
+                node.kind == "memory" && query in node.id.lowercase() -> 5
+                node.tags.any { query in it.lowercase() } -> 6
+                else -> -1
+            }
+        }
+        return nodes.map { it to score(it) }.filter { it.second >= 0 }
+            .sortedWith(compareBy({ it.second }, { -linksByNode[it.first.key].orEmpty().size }))
+            .map { it.first }
+    }
+}
+
+internal fun companyConstellation(
+    id: String,
+    name: String,
+    agents: List<Agent>,
+    teams: List<Team>,
+    projects: List<Project>,
+    tasks: List<Task>,
+    memory: MemoryGraph?,
+): CompanyConstellation {
+    val root = CompanyNode("company", id, name)
+    val work = tasks.filter { it.kind != "personal" && it.kind != "chat" }
+    val nodes = buildList {
+        add(root)
+        addAll(teams.map { CompanyNode("team", it.id, it.name) })
+        addAll(agents.map { CompanyNode("agent", it.id, it.name, it.title) })
+        addAll(projects.map { CompanyNode("project", it.id, it.name) })
+        addAll(work.map {
+            CompanyNode("task", it.id, it.title, it.status, it.number, open = it.open, unassigned = it.assigneeAgentId == null && it.assigneeTeamId == null)
+        })
+        addAll(memory?.pages.orEmpty().map { CompanyNode("memory", it.path, it.title, it.role.orEmpty(), folder = it.folder, tags = it.tags) })
+    }
+    val ids = nodes.mapTo(mutableSetOf()) { it.key }
+    val links = buildList {
+        fun link(from: String, to: String, kind: String) {
+            if (from in ids && to in ids && from != to) add(CompanyEdge(from, to, kind))
+        }
+        agents.forEach { agent ->
+            val from = "agent/${agent.id}"
+            when {
+                agent.reportsTo != null -> link(from, "agent/${agent.reportsTo}", "reports")
+                agent.teamId == null -> link(from, root.key, "top")
+            }
+            agent.teamId?.let { link(from, "team/$it", "member") }
+            agent.projectIds.forEach { link(from, "project/$it", "attached") }
+        }
+        teams.forEach { team ->
+            val from = "team/${team.id}"
+            when {
+                team.parentTeamId != null -> link(from, "team/${team.parentTeamId}", "team_inside")
+                team.parentAgentId != null -> link(from, "agent/${team.parentAgentId}", "team_under")
+                else -> link(from, root.key, "top")
+            }
+        }
+        work.forEach { task ->
+            val from = "task/${task.id}"
+            task.assigneeAgentId?.let { link(from, "agent/$it", "assigned") }
+            task.assigneeTeamId?.let { link(from, "team/$it", "assigned") }
+            task.projectId?.let { link(from, "project/$it", "in_project") }
+        }
+        memory?.pages.orEmpty().forEach { page ->
+            val to = "memory/${page.path}"
+            page.changedBy?.id?.takeIf { it.startsWith("agent:") }?.let { link("agent/${it.removePrefix("agent:")}", to, "authored") }
+            if (page.path.startsWith("teams/")) link(to, "team/${page.path.substringAfter('/').substringBefore('/')}", "team_memory")
+        }
+        memory?.links.orEmpty().forEach { link("memory/${it.from}", "memory/${it.to}", it.kind) }
+    }
+    return CompanyConstellation(nodes, links)
+}
+
+/** Lay out once per node set. Interaction only changes the canvas transform. */
+internal fun placeConstellation(nodes: List<CompanyNode>, edges: List<CompanyEdge>): Map<String, GraphPoint> {
+    val count = nodes.size
+    if (count == 0) return emptyMap()
+    val radius = max(74f, 24f * sqrt(count.toFloat()))
+    val index = nodes.mapIndexed { i, node -> node.key to i }.toMap()
+    val x = FloatArray(count)
+    val y = FloatArray(count)
+    for (i in 1 until count) {
+        val angle = i * 2.399963f
+        val ring = radius * sqrt(i.toFloat() / count)
+        x[i] = cos(angle) * ring
+        y[i] = sin(angle) * ring
+    }
+    val joins = edges.mapNotNull { edge ->
+        val a = index[edge.from]
+        val b = index[edge.to]
+        if (a == null || b == null) null else a to b
+    }
+    val dx = FloatArray(count)
+    val dy = FloatArray(count)
+    repeat(32) {
+        dx.fill(0f)
+        dy.fill(0f)
+        for (a in 0 until count) for (b in a + 1 until count) {
+            val vx = x[a] - x[b]
+            val vy = y[a] - y[b]
+            val squared = vx * vx + vy * vy + 4f
+            if (squared < 12000f) {
+                val push = 36f / squared
+                dx[a] += vx * push
+                dy[a] += vy * push
+                dx[b] -= vx * push
+                dy[b] -= vy * push
+            }
+        }
+        joins.forEach { (a, b) ->
+            val vx = x[a] - x[b]
+            val vy = y[a] - y[b]
+            val distance = sqrt(vx * vx + vy * vy + 1f)
+            val pull = ((distance - 54f) / distance) * .035f
+            dx[a] -= vx * pull
+            dy[a] -= vy * pull
+            dx[b] += vx * pull
+            dy[b] += vy * pull
+        }
+        for (i in 1 until count) {
+            x[i] = (x[i] + dx[i].coerceIn(-12f, 12f)) * .997f
+            y[i] = (y[i] + dy[i].coerceIn(-12f, 12f)) * .997f
+        }
+    }
+    return nodes.mapIndexed { i, node -> node.key to GraphPoint(x[i], y[i]) }.toMap()
+}
