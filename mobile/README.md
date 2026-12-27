@@ -8,7 +8,7 @@ The Android and iPhone apps. One Kotlin Multiplatform code base with one set of 
 | `androidApp/` | The Android app: one activity, the manifest, the icon |
 | `iosApp/` | The Xcode project: one Swift file, the icon, the settings |
 
-Inside `shared/src/commonMain`: `crypto/` and `connect/` (the encrypted channel and the service), `rpc/` (requests, events, reconnecting), `model/` (what is read), `data/` (the computer's methods, what an event changes, who is signed in), `ui/` (the screens). `androidMain` and `iosMain` hold only the key and secret storage.
+Inside `shared/src/commonMain`: `crypto/` and `connect/` (the encrypted channel and the service), `rpc/` (requests, events, reconnecting), and what the screens stand on. **Read [`FOUNDATION.md`](FOUNDATION.md) before you change or add a screen.** `androidMain` and `iosMain` hold only what each phone does in its own way: key and secret storage, settings, the bars.
 
 ## Try it on Android
 
@@ -37,9 +37,9 @@ It needs iOS 17 or newer.
 | Tests: encryption vectors, requests, every screen | `./gradlew :shared:jvmTest` (pictures of the screens: set `ZEROHEAD_SCREENSHOTS=<folder>`) |
 | The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root |
 | A real service and computer to try an app on | `pnpm --dir connect interop:mobile --hold`, then build with `-Pzerohead.connectUrl=<the address it prints>` and run `adb reverse tcp:<port> tcp:<port>` |
-| Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosArm64` |
+| Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosSimulatorArm64` |
 
-`ContractTest` fails when a field, method, event or colour used here is not in the generated types or `design/tokens.css` any more.
+The tests in `contract/` fail when a field, method, event, level or colour used here is not in the generated types, `web/src/api` or `design/tokens.css` any more.
 
 ## Release builds
 

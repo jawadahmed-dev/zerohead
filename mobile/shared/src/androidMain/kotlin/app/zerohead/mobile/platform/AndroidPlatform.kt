@@ -37,6 +37,7 @@ class AndroidPlatform(context: Context, override val serviceUrl: String, overrid
         "${Build.MANUFACTURER.replaceFirstChar(Char::titlecase)} ${Build.MODEL}".take(100)
     override val deviceKeys: DeviceKeyStore = AndroidDeviceKeys()
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
+    override val settings: SettingsStore = AndroidSettings(context.applicationContext)
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(OkHttp) {
         engine {
@@ -153,4 +154,12 @@ private class AndroidSecrets(context: Context) : SecretStore {
         const val ALIAS = "zerohead.secrets"
         const val NONCE = 12
     }
+}
+
+private class AndroidSettings(context: Context) : SettingsStore {
+    private val file = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    override fun get(name: String): String? = file.getString(name, null)
+
+    override fun set(name: String, value: String?) = file.edit { if (value == null) remove(name) else putString(name, value) }
 }

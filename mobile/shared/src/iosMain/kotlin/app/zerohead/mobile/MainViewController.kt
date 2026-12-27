@@ -1,7 +1,9 @@
 package app.zerohead.mobile
 
 import androidx.compose.ui.window.ComposeUIViewController
+import app.zerohead.mobile.platform.AppController
 import app.zerohead.mobile.platform.IosPlatform
+import app.zerohead.mobile.platform.shownController
 import platform.UIKit.UIViewController
 
 private val platform by lazy { IosPlatform() }
@@ -10,5 +12,5 @@ private val platform by lazy { IosPlatform() }
 @Suppress("unused", "FunctionName")
 fun MainViewController(): UIViewController {
     selfCheckIfAsked()
-    return ComposeUIViewController { ZeroheadApp(platform) }
+    return AppController(ComposeUIViewController { ZeroheadApp(platform) }).also { shownController = it }
 }

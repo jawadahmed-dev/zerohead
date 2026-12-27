@@ -1,0 +1,64 @@
+package app.zerohead.mobile.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+@Serializable
+data class ExternalAction(
+    @SerialName("connector_id") val connectorId: String,
+    @SerialName("connector_name") val connectorName: String,
+    val tool: String,
+    @SerialName("arguments_summary") val argumentsSummary: String,
+)
+
+@Serializable
+data class DeleteRequest(val name: String, val title: String = "")
+
+@Serializable
+data class AskRequest(
+    @SerialName("bot_name") val botName: String,
+    val brief: String,
+    @SerialName("done_when") val doneWhen: String? = null,
+    /** Kept whole: everything that is sent of a file is shown. */
+    val files: List<JsonObject> = emptyList(),
+    val because: String = "",
+    @SerialName("can_always") val canAlways: Boolean = false,
+)
+
+@Serializable
+data class ApprovalAsker(val name: String)
+
+@Serializable
+data class ApprovalHandoff(
+    @SerialName("asked_by") val askedBy: List<ApprovalAsker> = emptyList(),
+    @SerialName("task_number") val taskNumber: Long,
+    @SerialName("task_title") val taskTitle: String,
+    val destination: String? = null,
+)
+
+@Serializable
+data class Approval(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val details: String = "",
+    @SerialName("agent_id") val agentId: String,
+    @SerialName("run_id") val runId: String? = null,
+    @SerialName("task_id") val taskId: String? = null,
+    val status: String,
+    val reason: String? = null,
+    val external: ExternalAction? = null,
+    /** Kept whole, so a setting this app has no words for is still shown. */
+    val hire: JsonObject? = null,
+    val delete: DeleteRequest? = null,
+    val handoff: ApprovalHandoff? = null,
+    val ask: AskRequest? = null,
+    @SerialName("created_at") val createdAt: Long,
+)
+
+@Serializable
+data class ApprovalPayloadPart(val label: String? = null, val text: String)
+
+@Serializable
+data class ApprovalPayload(val parts: List<ApprovalPayloadPart>, val more: Boolean = false, val hidden: Boolean = false)

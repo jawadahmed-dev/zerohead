@@ -1,0 +1,93 @@
+package app.zerohead.mobile.data
+
+import app.zerohead.mobile.model.Approval
+import app.zerohead.mobile.model.ApprovalPayload
+import app.zerohead.mobile.model.Inbox
+import app.zerohead.mobile.model.InboxItem
+import app.zerohead.mobile.rpc.ServerEvent
+import kotlinx.serialization.json.put
+
+val CompanyApi.inbox get() = InboxApi(this)
+val CompanyApi.approvals get() = ApprovalsApi(this)
+
+class InboxApi internal constructor(private val company: CompanyApi) {
+    suspend fun list(): Inbox = company.read("inbox.list").whole()
+
+    suspend fun markRead(item: String) {
+        company.change("inbox.mark_read") { put("item_id", item) }
+    }
+
+    /** Also closes the item. A decision needs one of its options as [choice]. */
+    suspend fun answer(item: String, choice: String?, body: String?): InboxItem = company.change("inbox.answer") {
+        put("item_id", item)
+        choice?.let { put("choice", it) }
+        body?.let { put("body", it) }
+    }.field("item")
+
+    /** Allows more runs for something that reached its limit. A second press for the same limit adds nothing. */
+    suspend fun continueRuns(root: String, revision: Long) {
+        company.change("roots.continue") {
+            put("root_id", root)
+            put("expected_revision", revision)
+            put("request_id", "continue:$revision")
+        }
+    }
+}
+
+class ApprovalsApi internal constructor(private val company: CompanyApi) {
+    /** With [status] only those, such as `pending`. */
+    suspend fun list(status: String? = null): List<Approval> = company.read("approvals.list") { status?.let { put("status", it) } }.field("approvals")
+
+    suspend fun get(approval: String): Approval = company.read("approvals.get") { put("approval_id", approval) }.field("approval")
+
+    /** Every word an approval would send. */
+    suspend fun payload(approval: String): ApprovalPayload = company.read("approvals.payload") {
+        put("approval_id", approval)
+        put("whole", true)
+    }.whole()
+
+    /** The approval as it is afterwards: approving a hire can come back rejected, with why. */
+    suspend fun decide(approval: String, approve: Boolean, reason: String? = null): Approval = company.change("approvals.decide") {
+        put("approval_id", approval)
+        put("decision", if (approve) "approved" else "rejected")
+        reason?.let { put("reason", it) }
+    }.field("approval")
+
+    /** Whether one bot may ask another: `once`, `always` or `no`. */
+    suspend fun decideAsk(approval: String, decision: String) {
+        company.change("handoffs.decide") {
+            put("approval_id", approval)
+            put("decision", decision)
+        }
+    }
+}
+
+/**
+ * The computer sends one event for what happened, and not one for each thing that follows from it:
+ * a new approval is in the Inbox too, and only `approval.requested` says so.
+ */
+object InboxChanges {
+    private val NAMES = setOf(
+        "inbox.updated", "inbox.bulk_read", "root.updated", "bot_files.changed",
+        "task.created", "task.updated", "comment.created", "run.updated", "run.finished",
+        "approval.requested", "approval.decided", "approval.updated",
+        "memory.proposal_created", "memory.proposal_resolved",
+        "connector.created", "connector.updated", "connector.deleted", "app_sign_in.changed",
+        "routine.updated", "routine.deleted", "trigger.updated", "tracker.updated", "tracker.synced",
+        "ui_block.created", "ui_block.updated",
+    )
+
+    fun list(event: ServerEvent) = event.name in NAMES
+}
+
+object ApprovalChanges {
+    private val ALSO = setOf("connector.created", "connector.updated", "connector.deleted", "tracker.updated", "tracker.deleted", "tracker.synced", "task.updated")
+
+    fun list(event: ServerEvent) = event.name.startsWith("approval.") || event.name in ALSO
+
+    fun one(event: ServerEvent, approval: String) = when (event.name) {
+        "approval.requested", "approval.decided" -> event.idOf("approval") == approval
+        "approval.updated" -> event.id("approval_id") == approval
+        else -> event.name in ALSO
+    }
+}

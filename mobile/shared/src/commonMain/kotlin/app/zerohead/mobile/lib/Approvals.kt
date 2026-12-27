@@ -1,0 +1,87 @@
+package app.zerohead.mobile.lib
+
+import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.Approval
+import app.zerohead.mobile.model.MemoryAuthor
+import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.UpdateStatus
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/* What a request is about in one line, as `web/src/lib/{connectors,hiring,updates}.ts`. */
+
+/** "Task 14, Fix the login redirect". */
+fun taskLabel(task: Task): String = "Task ${task.number}, ${task.title}"
+
+fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
+
+/** Not an app: the words of a thread, on their way to another conversation. */
+const val THREAD_WORDS = "__thread__"
+
+/** What an outside call does, in one sentence. */
+fun externalLine(approval: Approval): String? = approval.external?.let {
+    when {
+        it.connectorId != THREAD_WORDS -> "Calls ${it.tool} on ${it.connectorName}."
+        it.tool == "report_up" -> "Sends a report from a thread to ${it.connectorName}."
+        else -> "Writes a comment from a thread on ${it.connectorName}."
+    }
+}
+
+/** "Bo, for Ada, who works for Cora". */
+fun askedBy(approval: Approval, bot: String): String {
+    val names = approval.handoff?.askedBy.orEmpty().map { it.name }
+    return (listOf(if (names.isEmpty()) bot else "$bot, for ${names[0]}") + names.drop(1).map { "who works for $it" }).joinToString(", ")
+}
+
+/** "Bo, for Ada. Task 41, Check the prices. Goes to Google Drive." */
+private fun askedLine(approval: Approval, bot: String): String? = approval.handoff?.let { handoff ->
+    listOfNotNull(askedBy(approval, bot), "Task ${handoff.taskNumber}, ${handoff.taskTitle}", handoff.destination?.let { "Goes to $it" })
+        .joinToString(" ") { "${it.trimEnd('.', '!', '?')}." }
+}
+
+/** The line under a request on a list. Empty when there is nothing to say. */
+fun requestLine(approval: Approval, bot: String, task: Task?): String = when {
+    approval.kind == "automation_change" -> approval.details.lines().drop(1).take(2).joinToString(" · ") + "."
+    approval.handoff != null -> askedLine(approval, bot).orEmpty()
+    approval.external != null -> externalLine(approval).orEmpty()
+    approval.hire != null -> approval.hire.let { "Wants to hire ${it.text("name")}, ${it.text("title")}, on ${adapterLabel(it.text("adapter").orEmpty())}." }
+    approval.delete != null -> approval.delete.let { "Wants ${it.name}, ${it.title}, deleted for good." }
+    task != null -> "${taskLabel(task)}."
+    else -> ""
+}
+
+/** What the owner is told once a decision is saved, as the computer left it. */
+fun decidedWords(approved: Boolean, saved: Approval, bot: String, withReason: Boolean): String {
+    val again = "$bot will run again once${if (withReason) ", and is shown your reason" else ""}."
+    val done = saved.status == "approved"
+    val why = saved.reason?.trim().orEmpty()
+    return when {
+        saved.kind == "automation_change" && approved && !done -> why.ifEmpty { "The change was not made." }
+        saved.hire != null && approved ->
+            if (done) "Approved. ${saved.hire.text("name")} is in the team, paused: resume it to start its introduction. $again"
+            else "${why.ifEmpty { "Not hired." }} Nothing was made. $again"
+        saved.delete != null && approved ->
+            if (done) "Approved. ${saved.delete.name} is deleted for good. $again" else "${why.ifEmpty { "Not deleted." }} Nothing was deleted. $again"
+        else -> "${if (approved) "Approved" else "Rejected"}. $again"
+    }
+}
+
+/** Who wrote a memory page. */
+fun authorName(author: MemoryAuthor, agents: List<Agent>): String = when {
+    author.id == "user" -> "You"
+    author.id == "system" -> "zerohead"
+    author.id.startsWith("agent:") -> author.id.removePrefix("agent:").let { id ->
+        agents.firstOrNull { it.id == id }?.name ?: author.name.trim().ifEmpty { "Agent ${id.take(8)}" }
+    }
+    else -> author.name.trim().ifEmpty { author.id }
+}
+
+/** Why no new run starts while zerohead updates itself. Null when it does not. */
+fun holdSentence(status: UpdateStatus?): String? = when (status?.phase?.state) {
+    "waiting" -> "Holding new runs to update zerohead." +
+        if (status.runsGoing > 0) " ${status.runsGoing} ${if (status.runsGoing == 1) "run is" else "runs are"} still going." else ""
+    "restarting" -> "Holding new runs while zerohead restarts to update."
+    "trial" -> "zerohead ${status.running} has just started. New runs begin again in a moment."
+    else -> null
+}

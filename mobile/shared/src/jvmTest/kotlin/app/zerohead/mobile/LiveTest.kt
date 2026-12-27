@@ -3,21 +3,20 @@ package app.zerohead.mobile
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
-import app.zerohead.mobile.crypto.AgreementKey
-import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.NewTask
+import app.zerohead.mobile.data.agents
+import app.zerohead.mobile.data.approvals
+import app.zerohead.mobile.data.chats
+import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.newKey
+import app.zerohead.mobile.data.runs
+import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.model.needsYou
-import app.zerohead.mobile.platform.DeviceKeyStore
-import app.zerohead.mobile.platform.Platform
-import app.zerohead.mobile.platform.SecretStore
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.rpc.start
-import io.ktor.client.HttpClient
-import io.ktor.client.HttpClientConfig
-import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -30,29 +29,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
-
-/** A phone that keeps everything in memory. */
-internal class MemoryPlatform(override val serviceUrl: String) : Platform {
-    override val deviceName = "Test phone"
-    override val appVersion = "0"
-    override val deviceKeys = object : DeviceKeyStore {
-        private var key: AgreementKey? = null
-        override suspend fun loadOrCreate() = key ?: Crypto.ephemeralKey().also { key = it }
-        override suspend fun delete() {
-            key = null
-        }
-    }
-    override val secrets = object : SecretStore {
-        private val values = mutableMapOf<String, String>()
-        override suspend fun get(name: String) = values[name]
-        override suspend fun set(name: String, value: String?) {
-            if (value == null) values.remove(name) else values[name] = value
-        }
-        override suspend fun clear() = values.clear()
-    }
-
-    override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(OkHttp) { configure() }
-}
 
 /**
  * The app's own code against a real service and a real computer. Skipped unless
@@ -98,31 +74,31 @@ class LiveTest {
         val computer = Computer(rpc)
         val api = computer.company(computer.companies().single().id)
         rpc.follow(setOf(api.id))
-        val agents = api.agents().associateBy { it.name }
+        val agents = api.agents.list().associateBy { it.name }
 
         // A task whose agent asks first: the request reaches the Inbox, is read and approved.
-        val task = api.createTask("Order the parts", "Three of each.", agents.getValue("Bo").id)
-        val item = eventually("the request in the Inbox") { api.inbox().items.firstOrNull { it.kind == "approval" && it.needsYou } }
-        val approval = api.approval(item.approvalId!!)
+        val task = api.tasks.create(NewTask("Order the parts", "Three of each.", agents.getValue("Bo").id))
+        val item = eventually("the request in the Inbox") { api.inbox.list().items.firstOrNull { it.kind == "approval" && it.needsYou } }
+        val approval = api.approvals.get(item.approvalId!!)
         assertEquals("pending", approval.status)
-        api.decide(approval.id, approve = true)
-        assertEquals("approved", api.approval(approval.id).status)
-        assertTrue(api.tasks().any { it.id == task.id })
-        api.comment(task.id, "Take the blue ones.")
-        assertTrue(api.comments(task.id).any { it.author == "user" && it.body == "Take the blue ones." })
-        assertTrue(api.runs(task.id).isNotEmpty())
-        api.setTaskStatus(task.id, "done")
-        assertEquals("done", api.task(task.id).status)
+        api.approvals.decide(approval.id, approve = true)
+        assertEquals("approved", api.approvals.get(approval.id).status)
+        assertTrue(api.tasks.list().any { it.id == task.id })
+        api.tasks.comment(task.id, "Take the blue ones.")
+        assertTrue(api.tasks.comments(task.id).any { it.author == "user" && it.body == "Take the blue ones." })
+        assertTrue(api.runs.list(task.id).isNotEmpty())
+        api.tasks.setStatus(task.id, "done")
+        assertEquals("done", api.tasks.get(task.id).status)
 
         // A chat: a message sent twice with one key is there once, and gets an answer.
-        assertTrue(api.bots().ready)
-        val chat = api.openBot(agents.getValue("Ada").id)
+        assertTrue(api.chats.list().ready)
+        val chat = api.chats.open(agents.getValue("Ada").id)
         val key = newKey()
-        repeat(2) { api.send(chat.taskId, chat.generation, key, "Good morning, é ✓") }
-        val page = eventually("the answer in the chat") { api.entries(chat.taskId).takeIf { page -> page.entries.any { it.kind == "reply" } } }
+        repeat(2) { api.chats.send(chat.taskId, chat.generation, key, "Good morning, é ✓") }
+        val page = eventually("the answer in the chat") { api.chats.entries(chat.taskId).takeIf { page -> page.entries.any { it.kind == "reply" } } }
         assertEquals(1, page.entries.count { it.kind == "owner" })
         assertEquals("Good morning, é ✓", page.entries.first { it.kind == "owner" }.text)
-        api.readChat(chat.taskId, page.chat.lastSeq)
+        api.chats.read(chat.taskId, page.chat.lastSeq)
 
         // The socket is replaced and everything goes on.
         disconnect()

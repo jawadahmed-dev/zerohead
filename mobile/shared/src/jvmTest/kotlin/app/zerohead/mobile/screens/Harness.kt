@@ -1,0 +1,290 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package app.zerohead.mobile.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DesktopComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.character.CharacterStage
+import app.zerohead.mobile.connect.ChannelClosed
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.MessageChannel
+import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.rpc.start
+import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.shell.Shell
+import app.zerohead.mobile.theme.Appearance
+import app.zerohead.mobile.theme.Design
+import app.zerohead.mobile.theme.ZeroheadTheme
+import app.zerohead.mobile.theme.Zh
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.swing.Swing
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.imageio.ImageIO
+import kotlin.test.assertEquals
+
+/** The four looks a screen is drawn in. */
+enum class TestLook(val design: Design, val dark: Boolean) {
+    CLASSIC_DARK(Design.CLASSIC, true), CLASSIC_LIGHT(Design.CLASSIC, false), ALPINE_DARK(Design.ALPINE, true), ALPINE_LIGHT(Design.ALPINE, false);
+
+    val file: String get() = name.lowercase().replace('_', '-')
+}
+
+/** Answers every request from a table and remembers what was asked for. */
+class TableComputer(answers: Map<String, String>) : MessageChannel {
+    /** Can be changed while the screen is open, followed by an event with [say]. */
+    val answers = java.util.concurrent.ConcurrentHashMap(answers)
+    private val asked = CopyOnWriteArrayList<JsonObject>()
+    private val out = Channel<String>(Channel.UNLIMITED)
+
+    override suspend fun send(text: String) {
+        val request = Json.parseToJsonElement(text).jsonObject
+        asked += request
+        val method = request.getValue("method").jsonPrimitive.content
+        val answer = answers[method]
+        out.send(
+            if (answer != null) """{"id":${request["id"]},"ok":true,"result":$answer}"""
+            else """{"id":${request["id"]},"ok":false,"error":{"code":"not_found","message":"No answer for $method."}}""",
+        )
+    }
+
+    override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
+        for (text in out) onMessage(text)
+        awaitCancellation()
+    }
+
+    override suspend fun close() = Unit
+
+    /** Something that happens on the computer by itself. */
+    fun event(name: String, data: String = "{}", company: String = "c1") = out.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+
+    /** What was sent with every call of a method, in order. */
+    fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }
+}
+
+fun JsonObject.word(name: String): String? = this[name]?.jsonPrimitive?.content
+
+/** A phone in a test: what stands on it, presses, pictures and checks. */
+class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int) {
+    private val pictures = System.getenv("ZEROHEAD_SCREENSHOTS")?.let(::File)
+
+    private fun all(matcher: SemanticsMatcher) = ui.onAllNodes(matcher, useUnmergedTree = false)
+
+    private fun named(name: String) = hasText(name) or hasContentDescription(name)
+
+    fun has(text: String): Boolean = all(hasText(text, substring = true) or hasContentDescription(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
+
+    fun see(text: String) = ui.waitUntil("“$text” on the screen", 10_000) { has(text) }
+
+    /** Scrolls the list on the screen to [text], which may not be there before. */
+    fun scrollTo(text: String) {
+        val list = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
+        ui.waitUntil("“$text” in the list", 10_000) {
+            try {
+                list.performScrollToNode(hasText(text, substring = true))
+                true
+            } catch (_: AssertionError) {
+                false
+            }
+        }
+    }
+
+    fun gone(text: String) = ui.waitUntil("“$text” gone from the screen", 10_000) { !has(text) }
+
+    fun waitFor(what: String, test: () -> Boolean) = ui.waitUntil(what, 10_000, test)
+
+    /** The last thing pressable with exactly this name, which is the one on top. */
+    fun button(name: String): SemanticsNodeInteraction {
+        val matcher = named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)
+        ui.waitUntil("“$name” to press", 10_000) { all(matcher).fetchSemanticsNodes().isNotEmpty() }
+        return all(matcher).let { it[it.fetchSemanticsNodes().lastIndex] }
+    }
+
+    fun enabled(name: String): Boolean = SemanticsProperties.Disabled !in button(name).fetchSemanticsNode().config
+
+    /** As a screen reader presses it: on the main thread, which the test's own mouse is not on. */
+    fun press(name: String) {
+        check(enabled(name)) { "“$name” cannot be pressed" }
+        button(name).performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+    }
+
+    fun type(field: String, text: String) {
+        val node = all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).onFirst()
+        node.performSemanticsAction(SemanticsActions.SetText) { val _ = it(androidx.compose.ui.text.AnnotatedString(text)) }
+        ui.waitForIdle()
+    }
+
+    /** Waits until [method] was called and gives what was sent. It was sent only once. */
+    fun sent(method: String): JsonObject {
+        waitFor("$method to be sent") { computer.params(method).isNotEmpty() }
+        ui.waitForIdle()
+        return computer.params(method).single()
+    }
+
+    /** Everything on the screen as a picture, dialogs too, when `ZEROHEAD_SCREENSHOTS=/some/folder` is set. */
+    fun picture(name: String) {
+        ui.waitForIdle()
+        val folder = pictures ?: return
+        folder.mkdirs()
+        ImageIO.write(ui.captureToImage().toAwtImage(), "png", folder.resolve("$name.png"))
+    }
+
+    /**
+     * What every screen has to be: nothing wider than the phone, nothing to press that is smaller than
+     * 44 dp or has no name, and no words cut where they were not meant to be.
+     */
+    fun check(name: String) {
+        ui.waitForIdle()
+        val wrong = mutableListOf<String>()
+        val roots = ui.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes()
+        for (root in roots) visit(root, false, wrong)
+        for (root in ui.onAllNodes(isRoot()).fetchSemanticsNodes()) presses(root, wrong)
+        assertEquals(emptyList(), wrong.distinct(), name)
+    }
+
+    private fun words(node: SemanticsNode): String =
+        (node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+            listOfNotNull(node.config.getOrNull(SemanticsProperties.EditableText)?.text)).joinToString(" ")
+
+    private fun visit(node: SemanticsNode, sideways: Boolean, wrong: MutableList<String>) {
+        val scrolls = sideways || SemanticsProperties.HorizontalScrollAxisRange in node.config
+        val screen = width * density
+        val box = node.positionInRoot
+        if (!scrolls && node.size.width > 0 && (box.x < -1 || box.x + node.size.width > screen + 1)) {
+            wrong += "“${words(node)}” reaches from ${box.x / density} to ${(box.x + node.size.width) / density} of $width dp"
+        }
+        val laid = mutableListOf<TextLayoutResult>()
+        val _ = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(laid)
+        for (text in laid) {
+            if (SemanticsProperties.EditableText in node.config) continue
+            val whole = text.layoutInput.maxLines == Int.MAX_VALUE
+            if (whole && (text.didOverflowHeight || text.didOverflowWidth)) wrong += "“${words(node)}” is cut"
+            val said = text.layoutInput.text
+            for (line in 0..<text.lineCount - 1) {
+                val end = text.getLineEnd(line)
+                if (end in 1..<said.length && said[end - 1].isLetter() && said[end].isLetter()) wrong += "“${words(node)}” is broken inside a word"
+            }
+            if (!scrolls && node.boundsInRoot.width > 0 && node.boundsInRoot.width < node.size.width - 1) wrong += "“${words(node)}” is cut at its side"
+        }
+        node.children.forEach { visit(it, scrolls, wrong) }
+    }
+
+    private fun presses(node: SemanticsNode, wrong: MutableList<String>) {
+        if (SemanticsActions.OnClick in node.config) {
+            val least = 44 * density - 1
+            if (node.size.width < least || node.size.height < least) wrong += "“${words(node)}” is ${node.size.width / density} by ${node.size.height / density} dp"
+            if (words(node).isBlank()) wrong += "something to press at ${node.positionInRoot} has no name"
+        }
+        node.children.forEach { presses(it, wrong) }
+    }
+}
+
+/**
+ * Draws [content] on a phone of [width] by [height] dp. The density is 2, so a picture has two pixels
+ * for each dp.
+ */
+fun onPhone(
+    look: TestLook = TestLook.CLASSIC_DARK,
+    width: Int = 390,
+    height: Int = 844,
+    fontScale: Float = 1f,
+    density: Float = 2f,
+    computer: TableComputer = TableComputer(emptyMap()),
+    content: @Composable () -> Unit,
+    test: TestPhone.() -> Unit,
+) = runDesktopComposeUiTest((width * density).toInt(), (height * density).toInt()) {
+    setContent {
+        CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) { content() }
+    }
+    TestPhone(this, computer, density, width).test()
+}
+
+/** The theme of a [look] with the page behind [content], for a part or a screen by itself. */
+@Composable
+fun Themed(look: TestLook, content: @Composable () -> Unit) = ZeroheadTheme(look.design, look.dark) {
+    // The furs are painted at once, so that every picture has them.
+    CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { content() } }
+}
+
+/** The whole app behind an open computer that answers from [answers]. */
+fun openApp(
+    answers: Map<String, String> = ANSWERS,
+    look: TestLook = TestLook.CLASSIC_DARK,
+    width: Int = 390,
+    height: Int = 844,
+    fontScale: Float = 1f,
+    paired: Boolean = false,
+    chosen: Map<String, String> = emptyMap(),
+    test: TestPhone.() -> Unit,
+) {
+    val computer = TableComputer(answers)
+    val scope = CoroutineScope(Dispatchers.Swing + Job())
+    val rpc = RpcClient { computer }
+    rpc.start(scope)
+    val signIn = SignIn("token", computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
+    val settings = chosen + mapOf("zerohead.design" to look.design.name.lowercase(), "zerohead.theme" to if (look.dark) "dark" else "light")
+    val platform = MemoryPlatform(chosen = settings)
+    val appearance = Appearance(platform.settings)
+    val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
+    try {
+        onPhone(look, width, height, fontScale, computer = computer, content = {
+            ZeroheadTheme(appearance.design, appearance.dark(look.dark), phone.agentsState) {
+                CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
+            }
+        }, test = test)
+    } finally {
+        scope.cancel()
+    }
+}
+
+/** Draws a screen in all four looks for its pictures, and checks it at both widths and at large letters. */
+fun everyLook(name: String, answers: Map<String, String> = ANSWERS, height: Int = 844, open: TestPhone.() -> Unit) {
+    for (look in TestLook.entries) openApp(answers, look, height = height) {
+        open()
+        picture("$name-${look.file}")
+    }
+    for (width in listOf(360, 412)) for (scale in listOf(1f, 1.6f)) openApp(answers, TestLook.entries.let { if (width == 360) it[0] else it[3] }, width, height, scale) {
+        open()
+        picture("$name-$width-x$scale")
+        check("$name at $width dp, letters × $scale")
+    }
+}

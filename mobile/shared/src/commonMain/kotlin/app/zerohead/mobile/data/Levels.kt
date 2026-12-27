@@ -1,0 +1,36 @@
+package app.zerohead.mobile.data
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import app.zerohead.mobile.rpc.ConnectionState
+
+/**
+ * What the computer's zerohead can do, by its `api_level`, under the names of
+ * `web/src/api/serverInfo.ts`. This app needs level 78 (`RpcClient.MIN_SERVER_API_LEVEL`), so
+ * everything up to there is always there and has no question here.
+ */
+class Levels(val level: Int) {
+    /** A bot's look and voice, and what it does at this moment. */
+    val hasBotCharacter: Boolean get() = level >= BOT_CHARACTER_API_LEVEL
+
+    /**
+     * A phone may change what only an app on the computer itself could before. On an older computer
+     * these settings can be read and not changed, and say `ON_THE_COMPUTER`.
+     */
+    val hasRemoteSettings: Boolean get() = level >= REMOTE_SETTINGS_API_LEVEL
+
+    companion object {
+        const val BOT_CHARACTER_API_LEVEL = 79
+        const val REMOTE_SETTINGS_API_LEVEL = 80
+    }
+}
+
+/** The level of the connected computer. It stays while the connection is gone for a moment. */
+@Composable
+fun rememberLevels(computer: Computer): Levels {
+    val level by produceState(computer.server?.apiLevel ?: 0, computer) {
+        computer.rpc.state.collect { if (it is ConnectionState.Connected) value = it.server.apiLevel }
+    }
+    return androidx.compose.runtime.remember(level) { Levels(level) }
+}

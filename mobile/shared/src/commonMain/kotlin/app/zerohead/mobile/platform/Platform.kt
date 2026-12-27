@@ -21,6 +21,8 @@ interface Platform {
 
     val secrets: SecretStore
 
+    val settings: SettingsStore
+
     fun httpClient(configure: HttpClientConfig<*>.() -> Unit): HttpClient
 }
 
@@ -43,4 +45,15 @@ interface SecretStore {
     suspend fun set(name: String, value: String?)
 
     suspend fun clear()
+}
+
+/**
+ * Small choices that are no secret, such as the theme. They are read at once, because the first frame
+ * needs them.
+ */
+interface SettingsStore {
+    fun get(name: String): String?
+
+    /** `null` removes it. */
+    fun set(name: String, value: String?)
 }

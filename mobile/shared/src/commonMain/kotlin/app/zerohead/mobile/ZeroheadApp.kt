@@ -1,51 +1,66 @@
 package app.zerohead.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.CharacterStage
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.parts.Failed
+import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.platform.Platform
-import app.zerohead.mobile.ui.ComputersScreen
-import app.zerohead.mobile.ui.Loading
-import app.zerohead.mobile.ui.OutlineButton
-import app.zerohead.mobile.ui.Shell
-import app.zerohead.mobile.ui.SignInScreen
-import app.zerohead.mobile.ui.Trouble
-import app.zerohead.mobile.ui.ZeroheadTheme
-import app.zerohead.mobile.ui.Zh
+import app.zerohead.mobile.platform.SystemBars
+import app.zerohead.mobile.platform.rememberStill
+import app.zerohead.mobile.screens.start.ComputersScreen
+import app.zerohead.mobile.screens.start.SignInScreen
+import app.zerohead.mobile.shell.LocalTops
+import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.shell.Shell
+import app.zerohead.mobile.theme.Appearance
+import app.zerohead.mobile.theme.ZeroheadTheme
+import app.zerohead.mobile.theme.Zh
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** The whole app. Each phone's own project only makes its [Platform] and shows this. */
+/** The whole app. Each phone's own project only makes its [Platform] and shows this. [paintOn] is for tests. */
 @Composable
-fun ZeroheadApp(platform: Platform) {
+fun ZeroheadApp(platform: Platform, paintOn: CoroutineDispatcher = Dispatchers.Default) {
     val scope = rememberCoroutineScope()
     val account = remember(platform) { Account(platform, scope) }
+    val appearance = remember(platform) { Appearance(platform.settings) }
     LaunchedEffect(account) { account.start() }
-    ZeroheadTheme {
-        Box(Modifier.fillMaxSize().background(Zh.colors.page).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            when (val stage = account.stage) {
-                Stage.Starting -> Loading()
-                is Stage.Failed -> Column(Modifier.padding(24.dp)) {
-                    Trouble(stage.message, Modifier.padding(bottom = 16.dp))
-                    OutlineButton("Try again") { scope.launch { account.start() } }
+    val stage = account.stage
+    // Another computer is another one of these: nothing of the one before stays.
+    val phone = remember((stage as? Stage.Open)?.api) { (stage as? Stage.Open)?.let { Phone(account, it, platform.appVersion, appearance) } }
+    val dark = appearance.dark(isSystemInDarkTheme())
+    val tops = remember { mutableIntStateOf(0) }
+    ZeroheadTheme(appearance.design, dark, phone?.agentsState, rememberStill()) {
+        SystemBars(topDark = dark || (Zh.look.alpine && tops.intValue > 0), bottomDark = dark, page = Zh.colors.page)
+        CharacterStage(paintOn) {
+            CompositionLocalProvider(LocalTops provides tops) {
+                Box(Modifier.fillMaxSize().background(Zh.colors.page)) {
+                    when (stage) {
+                        Stage.Starting -> Loading("Opening zerohead…", Modifier.safeDrawingPadding().align(Alignment.Center))
+                        is Stage.Failed -> Failed(stage.message, modifier = Modifier.safeDrawingPadding().padding(16.dp)) { scope.launch { account.start() } }
+                        Stage.SignedOut -> SignInScreen(account, platform.deviceName)
+                        is Stage.Computers -> ComputersScreen(account, stage)
+                        is Stage.Open -> if (phone != null) key(phone) { Shell(phone) }
+                    }
                 }
-                Stage.SignedOut -> SignInScreen(account)
-                is Stage.Computers -> ComputersScreen(account, stage)
-                // Another computer is another shell: nothing of the one before stays.
-                is Stage.Open -> key(stage.api) { Shell(account, stage, platform.appVersion) }
             }
         }
     }

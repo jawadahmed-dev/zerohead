@@ -37,9 +37,10 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
-            implementation(libs.compose.material3)
+            implementation(libs.compose.animation)
             implementation(libs.compose.resources)
             implementation(libs.navigation.compose)
+            implementation(libs.navigationevent.compose)
             implementation(libs.lifecycle.runtime.compose)
             implementation(libs.lifecycle.viewmodel.compose)
             implementation(libs.coroutines.core)
@@ -48,7 +49,7 @@ kotlin {
             implementation(libs.ktor.core)
             implementation(libs.ktor.websockets)
             implementation(libs.cryptography.core)
-            implementation(libs.markdown.m3)
+            implementation(libs.markdown)
         }
         androidMain.dependencies {
             implementation(libs.androidx.core)
@@ -84,7 +85,7 @@ tasks.withType<Test>().configureEach {
     val repo = rootDir.parentFile
     systemProperty("zerohead.repo", repo.path)
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(repo.resolve("web/src/api/generated")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(repo.resolve("web/src/api")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)
     // The first four are set by connect/scripts/interop-mobile.ts, which starts a computer and a service for LiveTest.
     listOf("ZEROHEAD_LIVE_URL", "ZEROHEAD_LIVE_CODE", "ZEROHEAD_LIVE_EMAIL", "ZEROHEAD_LIVE_PASSWORD", "ZEROHEAD_SCREENSHOTS").forEach { name ->

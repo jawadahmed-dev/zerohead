@@ -1,20 +1,29 @@
 import Shared
-import SwiftUI
+import UIKit
 
-/// Everything on the screen is drawn by `mobile/shared`. This only gives it a window.
+/// Everything on the screen is drawn by `mobile/shared`. This only gives it a window, and not through
+/// SwiftUI, whose own controller would choose the colour of the status bar.
 @main
-struct ZeroheadApp: App {
-    var body: some Scene {
-        WindowGroup {
-            SharedScreen().ignoresSafeArea()
-        }
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
     }
 }
 
-private struct SharedScreen: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
-    }
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
 
-    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = MainViewControllerKt.MainViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+    }
 }

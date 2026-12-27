@@ -33,6 +33,7 @@ import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSNumber
+import platform.Foundation.NSUserDefaults
 import platform.Foundation.create
 import platform.Security.SecAccessControlCreateWithFlags
 import platform.Security.SecItemAdd
@@ -82,6 +83,7 @@ class IosPlatform : Platform {
     override val deviceName = UIDevice.currentDevice.name.take(100)
     override val deviceKeys: DeviceKeyStore = IosDeviceKeys()
     override val secrets: SecretStore = IosSecrets()
+    override val settings: SettingsStore = IosSettings()
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(Darwin) { configure() }
 }
@@ -259,4 +261,12 @@ private class IosSecrets : SecretStore {
         ) { SecItemDelete(it) }
         check(status == errSecSuccess || status == errSecItemNotFound) { "The Keychain answered $status." }
     }
+}
+
+private class IosSettings : SettingsStore {
+    private val defaults = NSUserDefaults.standardUserDefaults
+
+    override fun get(name: String): String? = defaults.stringForKey(name)
+
+    override fun set(name: String, value: String?) = if (value == null) defaults.removeObjectForKey(name) else defaults.setObject(value, name)
 }

@@ -1,0 +1,182 @@
+# Building a screen in `mobile/`
+
+What every screen stands on. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
+
+Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
+
+| Folder | Contents |
+|---|---|
+| `theme/` | Colours, type, the owner's choice of look |
+| `parts/` | Components, one file for each topic |
+| `icons/` | Every Lucide icon that `web/src` uses |
+| `character/` | The bots' characters and `AgentFace` |
+| `lib/` | Rules without a screen, ported from `web/src/lib` |
+| `model/`, `data/` | What is read, and how, one file for each group |
+| `shell/` | The bars, navigation, and what all screens share (`Here`, `Overview`) |
+| `shared/` | Large pieces that several groups use: `ModelRow`, `FolderSheet`, `Files` with `Gallery`, `DictateButton`. Their names and parameters are fixed |
+| `screens/<group>/` | Screens and their routes |
+
+## Add a screen
+
+1. Its route is in `screens/<group>/<Group>Routes.kt` already, as `notHere<…>`. Put `screen<…>` in its place:
+
+   ```kotlin
+   screen<RunRoute>("Tasks") { RunScreen(here, it.toRoute<RunRoute>().id) }
+   ```
+
+   The word is what the row at the top calls the place. `null` leaves that row out.
+2. Write the screen in its own file in that folder.
+3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
+4. Add a test to `screens/<Group>Test.kt`.
+
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals chats connectors home inbox memory search settings spending start tasks team work`.
+
+A screen looks like this:
+
+```kotlin
+@Composable
+fun RunScreen(here: Here, id: String) {
+    val run = rememberLive(here.computer, here.key("run/$id"), { RunChanges.one(it, id) }) { here.api.runs.get(id) }
+    val work = rememberWork()
+    Screen(here.onBack) {
+        live(run, "Loading the run…") { run ->
+            item { Say("Ada worked on this", "4 minutes, $0.12") }
+            item { OutlineButton("Stop", enabled = !work.busy) { work.run { here.api.runs.cancel(id) } } }
+            item { Trouble(work.error) }
+        }
+    }
+}
+```
+
+## `Here`
+
+| Use | For |
+|---|---|
+| `here.go(RunRoute(id))`, `here.replace(…)`, `here.back()` | Moving. Any route opens over any screen |
+| `here.onBack` | For `Screen(here.onBack)`. Null on the first screen of a section |
+| `here.openChat(task, bot)` | A conversation, always in Chats |
+| `here.sections.open(Section.TEAM, AgentRoute(id))` | Another section, with something over it |
+| `here.api`, `here.computer` | The company, and the whole computer |
+| `here.all` | The shared lists. Do not read them again: agents, teams, tasks, the newest 100 runs, Inbox, pending approvals, bots, budgets, costs, projects, memory pages, proposals, connectors, triggers, tools |
+| `here.all.nameOf(id)`, `.lines[id]`, `.now` | A name (also of an archived agent), an agent's line, the time |
+| `here.levels` | What this computer can do |
+| `here.key("run/$id")` | The key of a `rememberLive`. It holds the company, so one never shows the other's data |
+
+State that has to come back after the screen was left goes into `rememberSaveable`, as text or a number and never as an enum or an object.
+
+## Data
+
+- **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date".
+- **Change** through `work.run { … }` of `rememberWork()`. A second press does nothing while the first is on its way, and `work.error` holds the words. A change is never sent twice, so never repeat one by yourself.
+- **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
+- **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.
+- **Models** hold only the fields used. What can be missing has a default. A kind or a status is a `String`, and one that is unknown is shown and never breaks.
+- **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `web/src/api/serverInfo.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
+
+## Components
+
+`PartsTest.kt` draws each of these. Change the two together.
+
+**Page**
+
+```kotlin
+Screen(here.onBack, dock = { Dock { WriteBox(text, { text = it }, "Write to Ada", "Write to Ada", "Send") { send() } } }) { item { … } }
+Say("Two agents are at work.", "Ada is on the prices.")      // the screen's sentence
+Label("At work")                                             // the name of a part
+Text("…"); Note("A quiet line."); TextLink("See all") { … }
+MarkdownText(body)                                           // what an agent wrote
+Exact("Dear Nordic Parts, …")                                // the exact words of something that is sent
+```
+
+**Lists**
+
+```kotlin
+ListCard { ListRow("Compare the prices", "Ada, 4 min", { here.go(…) }, leading = { AgentFace(id, "Ada", ring = Ring.WORKING) }, trailing = { Chevron() }) }
+Dot(Tone.YOU); Badge("In review", icon = Lucide.Clock)
+Facts(listOf(Fact("Runs", "3"), Fact("Folder", path, long = true)))
+BudgetBar(82, "82% of $50.00 used", warnAt = 80)
+Raised { … }; Card { … }
+```
+
+**Buttons**
+
+```kotlin
+MainButton("Approve") { … }              // at most one on a screen
+OutlineButton("Reject") { … }
+PlainButton("Look first") { … }
+QuietButton("Add details") { … }         // beside a field
+Actions { Button("Save") { … }; Button("Cancel", kind = ButtonKind.GHOST) { … } }   // cards in Settings, Memory, Approvals
+IconButton(Lucide.Settings, "Settings") { … }
+```
+
+**Fields and choices**
+
+```kotlin
+Field("Name", hint = "…", error = problem) { Input(name, { name = it }, "Name") }   // rows = 3 for more lines
+PasswordInput(state, "Password") { send() }
+Select("Tool", listOf(Option("claude", "Claude Code")), tool, { tool = it })        // on a page
+PickRow("Agent", options, agent, { agent = it })                                    // in a dialog
+Check("Tell me", on, { on = it }); Switch("Use every connector", on, { … }); Choice("Ask me first", "Every time.", picked) { … }
+Filters(listOf(Filter("open", "Open", 4)), filter, { filter = it }); Tabs(listOf(Option("raw", "Raw") to null), tab, { tab = it })
+```
+
+**Dialogs and menus**
+
+```kotlin
+if (open) Sheet("New routine", { open = false }, busy = work.busy, error = work.error,
+    out = { PlainButton("Cancel") { open = false } }, main = { MainButton("Create") { work.run { … } } }) { Field(…) { … } }
+if (asking) ConfirmSheet("Delete this routine?", "Its tasks stay.", "Delete", { asking = false }, calm = true) { here.api.…; asking = false }
+Box { IconButton(Lucide.Ellipsis, "More") { open = true }; if (open) Menu("More", { open = false }) { MenuItem("Rename", { … }, icon = Lucide.Pencil) } }
+```
+
+`calm = true` is for what stops, deletes, removes, archives or discards. Inside a dialog `Field`, `Input` and the buttons take the ticket's look by themselves.
+
+**States**
+
+```kotlin
+Loading("Reading the tasks…"); Empty("No routines yet", "…") { OutlineButton("New routine") { … } }
+Failed(words, onRetry = live::refresh); Trouble(work.error); Alert("Saved.", tone = AlertTone.SUCCESS)
+```
+
+**Settings**
+
+```kotlin
+SettingsCard("Run limits", Lucide.Gauge, actions = { … }) { SettingRow("At once", "2 runs") { Button("Change") { … } } }
+```
+
+Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`.
+
+**Colours and type:** `Zh.colors.textMuted`, `Zh.type.small`, `Zh.ink`, `Zh.look.alpine`, `Zh.still` (less motion). Never write a colour in a screen. `light` (amber) is only for what needs the owner, `water` only for what runs.
+
+**Characters:** `AgentFace(id, name, ring)` knows the bot's look and mood. `Character(look, mood = Mood.READ)` is the large one.
+
+**Icons:** after the web uses a new one, run `node mobile/scripts/icons.mjs` (needs `web/node_modules`).
+
+## Tests
+
+```kotlin
+class RunsTest {
+    private val answers = ANSWERS + ("runs.get" to """{"run":{…}}""") + ("runs.cancel" to "{}")
+
+    @Test
+    fun aRun() = everyLook("run", answers) { press("Compare the prices of three suppliers"); see("Stop") }
+
+    @Test
+    fun stopIsSentOnce() = openApp(answers) { …; press("Stop"); assertEquals("r1", sent("runs.cancel").word("run_id")) }
+}
+```
+
+- `openApp` starts the whole app against a table of answers. A method that is not in it gets an error, so add only your group's answers, in your own test.
+- `see`, `gone`, `has`, `scrollTo` (what is further down in a list is not there before), `press`, `type`, `enabled`, `sent`, `picture`, `check`. `computer.event("run.updated", data)` is something that happens by itself.
+- `everyLook` draws the four looks and checks 360 and 412 dp with letters at 1.0 and 1.6: nothing wider than the phone, nothing to press below 44 dp or without a name, no words cut.
+- One test: `./gradlew :shared:jvmTest --tests '*RunsTest*'`. For pictures set `ZEROHEAD_SCREENSHOTS=<folder>`, and look at them.
+- `compileKotlinIosSimulatorArm64` finds what the JVM allows and the iPhone does not. It works on Linux.
+
+## Rules
+
+- **Approve** stands only where everything it allows is on the screen. A kind this app does not show completely says "Look first" and where to answer (`lib/Approvals.kt`, `ON_THE_WEB`).
+- What does nothing yet is not drawn, or says so.
+- A state is always in words. A dot, a colour or a character only repeats it.
+- No Material component and no Compose dialog. `Sheet` and `Menu` are the only things over a page.
+- No password, code or key in `rememberSaveable`, a log or a test's text.
+- Warnings are errors.
