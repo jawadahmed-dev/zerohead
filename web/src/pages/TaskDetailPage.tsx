@@ -4,7 +4,7 @@ import { SlashInvocationChip } from "../components/slash/SlashInvocationChip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router";
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, CornerDownLeft, GitPullRequest, Link2, Save } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, CornerDownLeft, GitPullRequest, Link2, Loader2, Save } from "lucide-react";
 import {
   useAddTaskComment,
   useAgents,
@@ -792,7 +792,11 @@ export function TaskDetailPage() {
           aria-label={liveAssignee && !isCancelled ? `Send to ${liveAssignee.name}` : "Send the comment"}
           disabled={dockPending}
         >
-          <CornerDownLeft className="icon" aria-hidden="true" />
+          {dockPending ? (
+            <Loader2 className="icon animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          ) : (
+            <CornerDownLeft className="icon" aria-hidden="true" />
+          )}
         </button>
       </form>
     </>

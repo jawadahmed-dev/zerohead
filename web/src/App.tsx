@@ -11,6 +11,7 @@ import { chatPath } from "./lib/botChats/address";
 import { formatErrorMessage } from "./lib/errors";
 import { computerKey, startsHere, useFirstStart } from "./lib/firstStart";
 import { listRouteForDetailPath } from "./lib/routes";
+import { updatingSentence } from "./lib/updates";
 import { storedView } from "./lib/view";
 import { FirstCompanyPage } from "./pages/FirstCompanyPage";
 import { PairPage } from "./pages/PairPage";
@@ -337,7 +338,7 @@ function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
           label={
             connection.state === "authenticating"
               ? "Signing in…"
-              : "Connecting to zerohead…"
+              : (updatingSentence() ?? "Connecting to zerohead…")
           }
         />
       </div>
@@ -349,6 +350,14 @@ function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
       connection.state === "disconnected") &&
     !companies
   ) {
+    const updating = updatingSentence();
+    if (updating) {
+      return (
+        <div className="flex min-h-dvh items-center justify-center bg-[var(--bg)]">
+          <LoadingState label={updating} />
+        </div>
+      );
+    }
     return (
       <div className="flex min-h-dvh items-center justify-center bg-[var(--bg)] px-4">
         <div className="w-full max-w-md space-y-3">

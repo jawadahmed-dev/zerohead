@@ -30,7 +30,9 @@ import {
   useStandaloneChats,
   useTasks,
   useTeams,
+  useUpdateStatus,
 } from "../api/hooks";
+import { rememberUpdating, updatingSentence } from "../lib/updates";
 import { useApi } from "../api/provider";
 import { hasBotChats, hasInbox, hasRemotes, hasChatWriter, hasPersonalSkills } from "../api/serverInfo";
 import type { Company } from "../api/types";
@@ -252,7 +254,16 @@ export function AppShell({ companies }: { companies: Company[] }) {
     connection.retryAt !== null && connection.state === "reconnecting"
       ? ` Next try in ${Math.max(0, Math.ceil((connection.retryAt - clock) / 1000))}s.`
       : "";
-  const bannerMessage = localDown
+  const updateStatus = useUpdateStatus().data;
+  const thisComputer = !hosted && !isRemote;
+  useEffect(() => {
+    if (thisComputer && updateStatus) rememberUpdating(updateStatus);
+  }, [thisComputer, updateStatus]);
+  const updating =
+    thisComputer && connection.state !== "blocked" ? updatingSentence(Math.max(clock, Date.now())) : null;
+  const bannerMessage = updating
+    ? updating
+    : localDown
     ? localConnection.state === "reconnecting" || localConnection.reconnectAttempt > 0
       ? `Cannot reach this computer's zerohead server. Reconnecting (attempt ${localConnection.reconnectAttempt})… Cached data may be out of date.`
       : "Cannot reach this computer's zerohead server. Cached data may be out of date."
@@ -597,7 +608,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
               className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface-subtle)] px-4 py-2 text-xs text-[var(--text)]"
             >
               <div className="flex items-center gap-2">
-                {isConnecting ? (
+                {isConnecting || updating ? (
                   <Loader2
                     className="h-4 w-4 shrink-0 animate-spin text-[var(--text-secondary)]"
                     aria-hidden="true"
@@ -611,7 +622,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
                 <span>{bannerMessage}</span>
               </div>
               <div className="flex items-center gap-2">
-                {!isConnecting ? (
+                {!isConnecting && !updating ? (
                   <Button size="sm" variant="secondary" onClick={reconnectNow}>
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                     Reconnect
