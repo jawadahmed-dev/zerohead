@@ -1,34 +1,34 @@
 package app.zerohead.mobile.screens.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.zerohead.mobile.data.CompanySettingsChanges
+import app.zerohead.mobile.data.SettingsChanges
+import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.data.settings
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.Alert
-import app.zerohead.mobile.parts.Button
-import app.zerohead.mobile.parts.ButtonKind
-import app.zerohead.mobile.parts.Note
-import app.zerohead.mobile.parts.Option
-import app.zerohead.mobile.parts.Say
-import app.zerohead.mobile.parts.Screen
-import app.zerohead.mobile.parts.SettingRow
-import app.zerohead.mobile.parts.SettingsCard
-import app.zerohead.mobile.parts.Tabs
-import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.rpc.ConnectionState
-import app.zerohead.mobile.screens.start.ForgetSheet
+import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Section
+import kotlinx.coroutines.flow.first
 
 /** The five parts of Settings, with the names of `web/src/lib/settings.ts`. */
 enum class SettingsSection(val label: String, val icon: ImageVector) {
@@ -44,7 +44,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     fun about(company: String): String = when (this) {
         GENERAL -> "Theme, run limits, updates and account preferences."
         COMPANY -> "Policies, defaults and bundles for $company."
-        TOOLS -> "Agent tools, browser, project trackers, voice, OpenRouter and Composio."
+        TOOLS -> "Agent tools, operator, OpenRouter, browser, project trackers, Composio and voice."
         NOTIFICATIONS -> "Push alerts on this device and the chat bridge."
         DEVICES -> "Connection state, this device, Connect and paired devices."
     }
@@ -54,62 +54,101 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     }
 }
 
+private data class SettingsItem(val id: String, val draw: @Composable () -> Unit)
+
 @Composable
-fun SettingsScreen(here: Here, first: String) {
-    // By its name, which every phone can keep.
-    var open by rememberSaveable(first) { mutableStateOf(first) }
+fun SettingsScreen(here: Here, first: String, card: String? = null) {
+    var open by rememberSaveable(first, card) { mutableStateOf(first) }
+    var anchor by rememberSaveable(first, card) { mutableStateOf(card?.removePrefix("#")) }
     val section = SettingsSection.of(open)
-    Screen(here.onBack) {
-        item { Say("Settings", section.about(here.company.name)) }
-        item { Tabs(SettingsSection.entries.map { Option(it, it.label) to it.icon }, section, { open = it.id }, Modifier.padding(top = 14.dp).fillMaxWidth()) }
-        // Each section's cards are here, one file for each card.
-        item(key = section) {
-            Column(Modifier.padding(top = 16.dp), Arrangement.spacedBy(16.dp)) {
-                when (section) {
-                    SettingsSection.GENERAL -> {
-                        AppearanceCard(here.phone.appearance)
-                        OnTheWeb("Run limits, updates and old chats")
-                    }
-                    SettingsSection.COMPANY -> OnTheWeb("The company's policies, approvals, workspaces, fallback models and export")
-                    SettingsSection.TOOLS -> OnTheWeb("Agent tools, the operator, OpenRouter, the browser, project trackers, Composio and voice")
-                    SettingsSection.NOTIFICATIONS -> OnTheWeb("Push alerts and the chat bridge")
-                    SettingsSection.DEVICES -> {
-                        ThisPhoneCard(here)
-                        OnTheWeb("Pairing a device, remote access and the paired devices")
-                    }
+    val state = rememberLazyListState()
+    val companySettings = rememberLive(here.computer, here.key("company-settings"), CompanySettingsChanges::policies,
+        ask = section == SettingsSection.COMPANY && here.company.id.isNotEmpty(),
+    ) { here.api.settings.policies() }
+    val oldChats = rememberLive(here.computer, "old-chats-link", SettingsChanges::oldChats,
+        ask = section == SettingsSection.GENERAL,
+    ) { here.computer.settings.hasOldChats() }
+    val cards = when (section) {
+        SettingsSection.GENERAL -> buildList {
+            add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance, views = here.company.id.isNotEmpty()) })
+            if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
+            add(SettingsItem("concurrency") { ConcurrencyCard(here) })
+            add(SettingsItem("runs-per-hour") { RunsPerHourCard(here) })
+            add(SettingsItem("updates") { UpdatesCard(here) })
+        }
+        SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
+            SettingsItem("autonomy") { Label("Autonomy and approvals", top = 5.dp) },
+            SettingsItem("instructions") { OwnInstructionsCard(here, companySettings) },
+            SettingsItem("hiring") { HiringCard(here, companySettings) },
+            SettingsItem("company-skills") { CompanySkillsApprovalCard(here, companySettings) },
+            SettingsItem("subagent-control") { SubAgentControlCard(here, companySettings) },
+            SettingsItem("connectors") { ConnectorsForAgentsCard(here, companySettings) },
+            SettingsItem("outside-tools") { OutsideToolsCard(here, companySettings) },
+            SettingsItem("handoffs") { HandoffsCard(here) },
+            SettingsItem("execution") { Label("Workspaces, models and export", top = 5.dp) },
+            SettingsItem("worktrees") { WorkspaceSettingsCard(here, companySettings) },
+            SettingsItem("fallback-models") { DefaultFallbackCard(here, companySettings) },
+            SettingsItem("company-bundle") { ExportCompanyCard(here) },
+        )
+        SettingsSection.TOOLS -> listOf(
+            SettingsItem("agent-tools") { AgentToolsSummaryCard(here) },
+            SettingsItem("operator") { OperatorCard(here) },
+            SettingsItem("openrouter") { OpenRouterCard(here) },
+            SettingsItem("browser") { BrowserCard(here) },
+            SettingsItem("trackers") { TrackersCard(here) },
+            SettingsItem("composio") { ComposioCard(here) },
+            SettingsItem("voice") { VoiceCard(here) },
+        )
+        SettingsSection.NOTIFICATIONS -> listOf(
+            SettingsItem("notifications") { NotificationsCard() },
+            SettingsItem("chat-bridge") { ChatBridgeCard(here) },
+        )
+        SettingsSection.DEVICES -> listOf(
+            SettingsItem("connection") { ConnectionCard(here) },
+            SettingsItem("this-device") { ThisPhoneCard(here) },
+            SettingsItem("pair-device") { PairDeviceCard() },
+            SettingsItem("remote-access") { RemoteAccessCard(here) },
+            SettingsItem("other-computers") { OtherComputersCard() },
+            SettingsItem("paired-devices") { PairedDevicesCard(here) },
+        )
+    }
+    val anchoredIndex = cards.indexOfFirst { it.id == anchor }
+    var cardHeight by remember(anchor) { mutableIntStateOf(0) }
+    val backRow = if (here.onBack == null) 0 else 1
+    LaunchedEffect(section, anchor, anchoredIndex, backRow) {
+        if (anchoredIndex >= 0) {
+            snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+            state.scrollToItem(anchoredIndex + 2 + backRow)
+        } else state.scrollToItem(0)
+    }
+    Screen(here.onBack, state = state) {
+        item("settings-title") { Say("Settings", section.about(here.company.name)) }
+        item("settings-tabs") {
+            val sections = SettingsSection.entries.filter { it != SettingsSection.COMPANY || here.company.id.isNotEmpty() }
+            Tabs(sections.map { Option(it, it.label) to it.icon }, section, { next -> open = next.id; anchor = null },
+                Modifier.padding(top = 14.dp, bottom = 2.dp))
+        }
+        if (section == SettingsSection.COMPANY && cards.isEmpty()) {
+            item {
+                Note("Company policies apply once you create a company. Your install-wide tools, notifications and devices stay available here.")
+                TextLink("Back to General") { open = "general"; anchor = null }
+                TextLink("Create a company") { here.sections.open(Section.HOME) }
+            }
+        }
+        cards.forEach { cardItem ->
+            item(cardItem.id) {
+                key(here.company.id) {
+                    val measure = if (cardItem.id == anchor) Modifier.onSizeChanged { cardHeight = it.height } else Modifier
+                    Box(measure.padding(top = 16.dp)) { cardItem.draw() }
                 }
             }
         }
-    }
-}
-
-/** What a section does not have here yet. */
-@Composable
-private fun OnTheWeb(what: String) =
-    Note("$what are not in the phone app yet. They are in zerohead on your computer, and at connect.zerohead.app in the browser.")
-
-/** The computer this phone reaches, and the ways to leave it. */
-@Composable
-private fun ThisPhoneCard(here: Here) {
-    val stage = here.phone.stage
-    val paired = stage.signIn.paired
-    val connection by here.computer.rpc.state.collectAsStateWithLifecycle()
-    val work = rememberWork()
-    var leaving by rememberSaveable { mutableStateOf(false) }
-    SettingsCard(
-        "This phone", Lucide.Smartphone,
-        actions = {
-            Actions {
-                if (!paired) Button("Choose another computer", enabled = !work.busy) { work.run { here.phone.account.leaveComputer() } }
-                Button(if (paired) "Forget this computer" else "Sign out", kind = ButtonKind.GHOST, enabled = !work.busy) { leaving = true }
+        if (anchoredIndex >= 0) {
+            // Keep the target at the top even while cards beneath it are loading.
+            item("card-anchor-space") {
+                val tail = (state.layoutInfo.viewportSize.height - cardHeight).coerceAtLeast(0)
+                Spacer(Modifier.height(with(LocalDensity.current) { tail.toDp() }))
             }
-        },
-    ) {
-        val version = (connection as? ConnectionState.Connected)?.server?.version
-        SettingRow(stage.computer.name, if (connection is ConnectionState.Connected) "Connected" + version?.let { ", zerohead $it" }.orEmpty() else "Not connected right now")
-        stage.signIn.email?.let { SettingRow("Signed in as", it) }
-        SettingRow("zerohead for phones", here.phone.appVersion)
-        work.error?.let { Alert(it) }
+        }
     }
-    if (leaving) ForgetSheet(here.phone.account, paired) { leaving = false }
 }

@@ -1,41 +1,103 @@
 package app.zerohead.mobile.screens
 
+import app.zerohead.mobile.parts.ON_THE_COMPUTER
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SettingsTest {
-    private fun TestPhone.settings() {
-        see("needs you")
-        press("More")
-        press("Settings")
-        see("Theme, run limits, updates and account preferences.")
+    @Test
+    fun general() = everyLook("settings-general", SETTINGS_ANSWERS) { openSettings(); see("Appearance") }
+
+    @Test
+    fun company() = everyLook("settings-company", SETTINGS_ANSWERS) { openSettings("Company"); see("Instructions") }
+
+    @Test
+    fun tools() = everyLook("settings-tools", SETTINGS_ANSWERS) { openSettings("Tools & integrations"); see("Agent tools") }
+
+    @Test
+    fun notifications() = everyLook("settings-notifications", SETTINGS_ANSWERS) {
+        openSettings("Notifications & bridge")
+        see("Notifications for this phone are not in the app yet.")
+        see("Chat bridge")
     }
 
     @Test
-    fun general() = everyLook("settings") { settings() }
+    fun devices() = everyLook("settings-devices", SETTINGS_ANSWERS) { openSettings("Devices & remote"); see("This phone") }
 
     @Test
-    fun theLookChangesAtOnce() = openApp {
-        settings()
+    fun agentTools() = everyLook("settings-agent-tools", SETTINGS_ANSWERS) {
+        openSettings("Tools & integrations")
+        press("Open the list")
+        see("Claude Code")
+        see("signed in")
+    }
+
+    @Test
+    fun theLookChangesAtOnce() = openApp(SETTINGS_ANSWERS) {
+        openSettings()
         press("Switch to Alpine")
         see("Switch to Classic")
         press("Use light theme")
         see("Use dark theme")
-        picture("settings-changed")
+        picture("settings-appearance-changed")
         press("Open with Chats")
         see("Open with Workspace")
-        assertTrue(has("Settings"))
     }
 
     @Test
-    fun theOtherSectionsSayWhereTheyAre() = openApp {
-        settings()
-        for (section in listOf("Company", "Tools & integrations", "Notifications & bridge", "Devices & remote")) {
-            press(section)
-            see("not in the phone app yet")
-            check(section)
-        }
-        see("Studio Mac")
-        picture("settings-devices")
+    fun cardsFollowTheWebOrder() = openApp(SETTINGS_ANSWERS) {
+        openSettings()
+        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Ada", "What's new in 0.36.0")) scrollTo(label)
+        scrollTo("Settings")
+        press("Company")
+        for (label in listOf("Instructions", "Hiring", "Company skills", "Sub-agent control", "Connectors for agents", "Outside tools",
+            "Agents that ask each other", "Worktrees and sandboxes", "Default fallback models", "Company bundle",
+        )) scrollTo(label)
+        scrollTo("Settings")
+        press("Tools & integrations")
+        for (label in listOf("Agent tools", "Operator", "OpenRouter", "Managed browser", "Project trackers", "Composio", "Voice")) scrollTo(label)
+        scrollTo("Settings")
+        press("Devices & remote")
+        for (label in listOf("Connection", "This phone", "Pair a device", "Remote access", "Other computers", "Paired devices")) scrollTo(label)
+        see("Studio tablet")
+    }
+
+    @Test
+    fun olderComputerLeavesItsSettingsReadOnly() = openApp(SETTINGS_ANSWERS +
+        ("connect.status" to SETTINGS_ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":79")),
+    ) {
+        openSettings()
+        scrollTo("Runs at once")
+        see("2 runs at once (default)")
+        see(ON_THE_COMPUTER)
+        assertFalse(has("Maximum concurrent runs"))
+        scrollTo("Updates")
+        assertFalse(has("Check now"))
+        scrollTo("Settings")
+        press("Tools & integrations")
+        scrollTo("OpenRouter")
+        see(ON_THE_COMPUTER)
+        assertFalse(has("Save and test key"))
+        scrollTo("Voice")
+        see(ON_THE_COMPUTER)
+        assertFalse(has("Install whisper-cli"))
+        scrollTo("Settings")
+        press("Company")
+        scrollTo("Instructions")
+        assertTrue(enabled("Agents can change their own instructions"))
+    }
+
+    @Test
+    fun installSettingsAreAvailableWithoutACompany() = openApp(SETTINGS_ANSWERS + ("companies.list" to """{"companies":[]}""")) {
+        see("No company yet")
+        press("Settings")
+        see("Appearance")
+        press("Tools & integrations")
+        see("Agent tools")
+        scrollTo("Project trackers")
+        see("Create or select a company")
+        assertTrue(computer.params("companies.settings").isEmpty())
+        assertTrue(computer.params("trackers.list").isEmpty())
     }
 }

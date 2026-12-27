@@ -1,5 +1,6 @@
 package app.zerohead.mobile.shell
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -36,6 +38,7 @@ import app.zerohead.mobile.data.CompanyChanges
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.LocalMainButtons
@@ -70,7 +73,17 @@ fun Shell(phone: Phone) {
         key(company.id) { CompanyShell(phone, company, all, sections, connection) { chosen = it } }
         return
     }
-    if (all != null) return FirstCompanyScreen(phone)
+    if (all != null) {
+        if (sections.now == Section.SETTINGS) {
+            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection) {}
+        } else {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Box(Modifier.weight(1f)) { FirstCompanyScreen(phone) }
+                Button("Settings", Modifier.align(Alignment.CenterHorizontally)) { sections.open(Section.SETTINGS) }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         Screen { item { companies.error?.let { Failed(it, onRetry = companies::refresh) } ?: Loading("Loading your companies…") } }
     }
@@ -80,7 +93,7 @@ fun Shell(phone: Phone) {
 private fun CompanyShell(phone: Phone, company: Company, companies: List<Company>, sections: Sections, connection: ConnectionState, onCompany: (String) -> Unit) {
     val computer = phone.computer
     val api = remember(computer, company.id) { computer.company(company.id) }
-    LaunchedEffect(api) { computer.rpc.follow(setOf(company.id)) }
+    LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
     val all = rememberOverview(api)
     val levels = rememberLevels(computer)
     val state = all.result?.state
@@ -99,7 +112,7 @@ private fun CompanyShell(phone: Phone, company: Company, companies: List<Company
             val first = at != null && nav.previousBackStackEntry == null
             val mains = remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize().imePadding()) {
-                if (section != Section.CHATS) TopOfApp(here, agents = section == Section.HOME && first)
+                if (company.id.isNotEmpty() && section != Section.CHATS) TopOfApp(here, agents = section == Section.HOME && first)
                 Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                     if (section != Section.CHATS) Notices(connection, computer.rpc::retryNow)
                     if (place != null) PlaceRow(here, place, isMain = mains.intValue == 0)
@@ -109,7 +122,7 @@ private fun CompanyShell(phone: Phone, company: Company, companies: List<Company
                     if (section == Section.CHATS) Notices(connection, computer.rpc::retryNow)
                 }
                 // While something is typed the keyboard has their place.
-                if (section != Section.CHATS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
+                if (company.id.isNotEmpty() && section != Section.CHATS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
             }
             LaunchedEffect(sections.waiting) {
                 sections.waiting?.let {

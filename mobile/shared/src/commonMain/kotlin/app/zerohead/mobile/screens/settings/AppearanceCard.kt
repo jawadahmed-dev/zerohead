@@ -19,7 +19,7 @@ import app.zerohead.mobile.theme.Zh
 
 /** Design, theme and the view the app opens with (`ThemeCard`). It needs no computer. */
 @Composable
-fun AppearanceCard(appearance: Appearance) = SettingsCard("Appearance", Lucide.Contrast) {
+fun AppearanceCard(appearance: Appearance, views: Boolean = true) = SettingsCard("Appearance", Lucide.Contrast) {
     // All three as wide as each other.
     val same = Modifier.widthIn(min = 160.dp)
     val classic = appearance.design == Design.CLASSIC
@@ -35,7 +35,7 @@ fun AppearanceCard(appearance: Appearance) = SettingsCard("Appearance", Lucide.C
     }
     // The same choice as the switch at the top of the app. It changes the start, not this screen.
     val chats = appearance.view == ViewChoice.CHATS
-    SettingRow("zerohead opens with", if (chats) "Chats" else "Workspace") {
+    if (views) SettingRow("zerohead opens with", if (chats) "Chats" else "Workspace") {
         Button("Open with ${if (chats) "Workspace" else "Chats"}", same, icon = if (chats) Lucide.PanelLeft else Lucide.MessagesSquare) {
             appearance.chooseView(if (chats) ViewChoice.WORKSPACE else ViewChoice.CHATS)
         }
