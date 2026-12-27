@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -210,6 +210,40 @@ describe("App resilience: reconnects, company switch, resume, and revocation", (
     expect(screen.getByLabelText("Write a comment on this task")).toHaveValue(
       "Half-written comment draft",
     );
+  });
+
+  it("says it is updating while the computer restarts for that, also after a reload", async () => {
+    const answers = defaultHandler((frame, ws) => {
+      if (frame.method === "auth.login") {
+        ws.replyOk(frame.id, {
+          device: SAMPLE_DEVICE,
+          server: { version: "0.1.4", api_level: 8, min_app_level: 1 },
+        });
+        return true;
+      }
+      if (frame.method === "update.status") {
+        ws.replyOk(frame.id, {
+          mode: "auto", running: "0.1.4", can_update: true, runs_going: 0,
+          phase: { state: "restarting", version: "0.2.0" },
+        });
+        return true;
+      }
+    });
+    const { sockets } = mountApp("/tasks", answers);
+    await act(async () => sockets[0]!.triggerOpen());
+    await waitFor(() => expect(window.localStorage.getItem("zerohead.updating")).toMatch(/ 0\.2\.0$/));
+    expect(screen.queryByText(/Updating zerohead/)).toBeNull();
+
+    await act(async () => sockets[0]!.triggerClose());
+    expect(screen.getByText("Updating zerohead to 0.2.0. It will be back in a moment.")).toBeInTheDocument();
+    expect(screen.queryByText(/Connection lost/)).toBeNull();
+    cleanup();
+
+    // A page opened again meanwhile has asked the computer nothing yet.
+    const again = mountApp("/tasks", answers);
+    await act(async () => again.sockets[0]!.triggerClose());
+    expect(screen.getByText("Updating zerohead to 0.2.0. It will be back in a moment.")).toBeInTheDocument();
+    expect(screen.queryByText("Cannot reach the zerohead server")).toBeNull();
   });
 
   it("invalidates and refetches company data when switching A -> B -> A within staleTime and leaves detail route (I4 & M9 regression)", async () => {

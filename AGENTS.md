@@ -430,7 +430,7 @@ new-task-dictation.spec.ts` (`web/e2e/mockVoice.ts` answers the voice calls).
 | `crates/runner/ADAPTER-NOTES.md` | Real CLI flags, documented formats, and adapter command lines (`claude_code`, `codex`, `opencode`, `cursor`, `pi`, `http`, `process`), and what a tool call's `summary` holds (the key argument the app says in words; it is also what the raw log shows for a known tool) |
 | `crates/runner/tests/fixtures/` | Captured CLI output the stream parsers are tested against |
 | `.cargo/config.toml` | Where and how the TypeScript types are generated |
-| `.github/workflows/ci.yml` | CI on pull requests and `main`: fast checks only, on Linux, no tests: format, the lockfile, clippy (also with `embedded-web`), generated types, a lint of every workflow file (actionlint), the web app's typecheck and both builds, the design package's check, the Connect service's typecheck. Tests run locally before a pull request (the gate below) and on GitHub only by hand (`tests.yml`). Changes that only touch Markdown files or `site/` don't run it, except `DESIGN.md` |
+| `.github/workflows/ci.yml` | CI on pull requests and `main`: fast checks only, on Linux, no tests: format, the lockfile, clippy (also with `embedded-web`), generated types, a lint of every workflow file (actionlint), the web app's typecheck and both builds, the design package's check, the Connect service's typecheck. Related tests are run before a pull request (see "Run only the tests related to the change") and on GitHub only by hand. Changes that only touch Markdown files or `site/` don't run it, except `DESIGN.md` |
 | `.github/workflows/site.yml` | CI for the website: frozen install, typecheck, static export, links and CSP verification, and shell syntax checks for `install.sh` and `live.sh`. Runs for changes under `site/` (Markdown included), `design/` and the file itself |
 | `.github/workflows/release.yml` | Publishes a release when a change of `version` in `Cargo.toml` reaches `main`: it tags that commit `v<version>` itself (`scripts/release-plan.sh`; a version tag pushed by hand does the same; never a pull request), builds the Linux, macOS (Apple Silicon) and Windows x64 releases through `release-build.yml` (with the few-second check that each program runs and serves its web app; no tests), signs each in its own `sign_<platform>` job (environment `release`, the only jobs that hold the secret `RELEASE_SIGNING_KEY`, an Ed25519 private key in PEM; they run only `scripts/release-sign.sh` and hand the `.signed` statement on as an artifact; each `publish_<platform>` needs its own, so with no key nothing is published) and uploads it from `publish_<platform>`, the only jobs that hold the bucket's keys, which run no build or dependency code (`scripts/release-upload.sh`: nothing published is replaced, the installer is never moved back to an older version, `latest/<platform>` is written after its archive, and running a release again is safe). **Each platform is released on its own**: none waits for another, and one that fails to build or check keeps its previous version while the others are out. Last, `scripts/release-github.sh` writes the GitHub release with its notes and the SHA-256 of every published archive, and adds a late platform when it is published. It does not deploy the website. Actions pinned to commits. Needs the secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and, in the `release` environment, `RELEASE_SIGNING_KEY` (top of the file; `plan/10` §3 says how the owner sets the key up). 0.2.0 (2026-12-07) is the first release it signed |
 | `.github/workflows/deploy-site.yml` | Deploys the website by itself on every push to `main` that changes `site/` or `design/`, and only then, and by its "Run workflow" button. Validates and uploads `site/out` including dotfiles in a job with no secret, then restores it into `site/.output/public` and deploys it from another job (the only one with the Cloudflare token; it installs Wrangler alone, without install scripts), and checks that the live site serves that build (`site/scripts/live.sh`). Needs the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (set); the repository variable `SITE_REPO_URL` is the source's address (`https://github.com/Adoms-io/zerohead`, set 2026-12-07). Actions pinned to commits |
@@ -522,7 +522,7 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
 | Build | `cargo build --workspace` |
 | Test | `cargo test --workspace` (one crate: `cargo test -p zerohead-server`) |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
-| Lint for macOS and Windows, from Linux | `scripts/cross-lint.sh` (once: `rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc`). Run it before pushing; it catches code that is only used on one system |
+| Lint for macOS and Windows, from Linux | `scripts/cross-lint.sh` (once: `rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc`). Run it when a change has code that is only used on one system |
 | Format | `cargo fmt --all` (CI runs `cargo fmt --all --check`) |
 | Regenerate TypeScript types | `cargo test -p zerohead-core`, then commit `web/src/api/generated/` |
 | Run the server | `cargo run -p zerohead -- serve` (settings: `plan/05` §2). If an installed zerohead runs, add `--port` and `--home` |
@@ -563,7 +563,7 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
   In a browser test, `web/e2e/helpers.ts` has `settle` (two frames), `schedulerPass` (nothing else ran),
   `shareServer` (one server for several tests) and `lookFor` (one look for each screen size, for a test
   that checks no colour), and `page.clock` turns the page's timers.
-- The end-to-end gate is `crates/server/tests/e2e.rs`. Every change must keep it green.
+- The end-to-end gate is `crates/server/tests/e2e.rs`. Run it when a change touches the core loop (tasks, runs, the scheduler).
 - Connect tests in Rust use `zerohead_link::testing` (feature `test-support`): a stand-in service on
   loopback that issues real access passes. Nothing contacts a real service.
 - **Deploying:** the **Connect service** (`connect/` and the hosted app from `web/`) deploys by itself when a change
@@ -576,11 +576,13 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
   `NUXT_PUBLIC_REPO_URL` set only when that repository is public. `site/wrangler.jsonc` may name the site's own
   domain once the owner has named it; it never holds an account id or a secret. The agent changes nothing else
   in the owner's Cloudflare account.
-- **Tests do not run by themselves on GitHub.** Before a pull request is merged, run what covers the change: on
-  GitHub by hand (`branch-tests.yml` for chosen tests of a branch, `tests.yml` for all of them on all three systems;
-  the owner's wish of 2026-12-25: keep building off his machine), or locally (`cargo test --workspace`, `pnpm --dir web
-  test`, the browser tests for screens, `scripts/cross-lint.sh` for code used on one system only). CI on a pull
-  request checks only that everything formats, lints, type-checks and builds.
+- **Run only the tests related to the change** (the owner, 2026-12-27). Name the test file, module or spec that covers
+  what you changed (`cargo test -p zerohead-store --lib update::`, `pnpm --dir web exec vitest run <files>`, one browser
+  spec), once when the work is done and again only for what failed. Never run a whole suite (`cargo test --workspace`,
+  `pnpm --dir web test`, `pnpm --dir web e2e`, `tests.yml`) for a normal change, nor `scripts/cross-lint.sh` unless
+  the change has code for one system. A whole suite is for when the owner asks. Tests do not run by themselves on
+  GitHub. For a long one use `branch-tests.yml` with chosen tests, which keeps it off the owner's machine. CI on a
+  pull request checks only that everything formats, lints, type-checks and builds.
 - **Releases:** only `.github/workflows/release.yml` uploads to the R2 bucket `zerohead-downloads`. **A change of
   `version` in `Cargo.toml` that reaches `main` publishes a release**, so change it only in a release pull request
   the owner asked for, and never as part of other work. An agent never writes to the bucket (`wrangler r2 object

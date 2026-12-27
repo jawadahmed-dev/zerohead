@@ -201,6 +201,29 @@ describe("Owner attachments", () => {
     expect(sent[1]!.params).toEqual({ company_id, task_id, body: "My reference", staged_upload_ids: [image.name] });
   });
 
+  it("shows that the task page is sending until its files are up", async () => {
+    const user = userEvent.setup();
+    const { calls, sockets } = await setup(undefined, { "attachments.upload_start": () => NEVER_ANSWERED });
+    await screen.findByRole("button", { name: "Attach to comment" });
+    choose("Attach to comment", image);
+    await user.type(screen.getByLabelText("Write a comment on this task"), "My reference");
+    const send = screen.getByRole("button", { name: "Send the comment" });
+    expect(send.querySelector(".animate-spin")).toBeNull();
+    await user.click(send);
+    expect(await screen.findByText("sample.jpg · 0%")).toBeInTheDocument();
+    expect(send).toBeDisabled();
+    expect(send.querySelector(".animate-spin")).not.toBeNull();
+    await user.click(send);
+    expect(calls.filter(({ method }) => method === "attachments.upload_start")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Cancel upload" }));
+    const frame = sockets[0]!.sent.find((frame) => frame.method === "attachments.upload_start")!;
+    await act(async () => sockets[0]!.replyOk(frame.id, { upload_id: "u", chunk_size: 1 }));
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(send.querySelector(".animate-spin")).toBeNull();
+    expect(screen.getByLabelText("Write a comment on this task")).toHaveValue("My reference");
+  });
+
   it("preserves the comment draft and skips posting if a chunk fails", async () => {
     const user = userEvent.setup();
     const { calls } = await setup("/comments", {

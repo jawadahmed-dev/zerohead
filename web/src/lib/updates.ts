@@ -132,6 +132,27 @@ export function holdSentence(status: UpdateStatus | undefined): string | null {
   }
 }
 
+const UPDATING_KEY = "zerohead.updating";
+/** A computer that is away longer than this has a problem, whatever it was doing. */
+const UPDATING_FOR_MS = 10 * 60_000;
+
+/**
+ * Keeps in this browser that the computer is about to restart for an update, because it cannot
+ * say so while it is away. It also holds for a page that is opened or reloaded meanwhile.
+ */
+export function rememberUpdating(status: UpdateStatus, now = Date.now()): void {
+  if (status.phase.state !== "restarting") writeStorage(UPDATING_KEY, null);
+  else writeStorage(UPDATING_KEY, `${now} ${status.phase.version}`);
+}
+
+/** What to say while the computer does not answer, when that is because of an update. */
+export function updatingSentence(now = Date.now()): string | null {
+  const [at, version] = (readStorage(UPDATING_KEY) ?? "").split(" ");
+  const age = now - Number(at);
+  if (!version || !(age >= 0 && age < UPDATING_FOR_MS)) return null;
+  return `Updating zerohead to ${version}. It will be back in a moment.`;
+}
+
 export const NOTICE_DISMISSED_KEY = "zerohead.update_notice_dismissed";
 
 export function dismissedVersion(): string | null {

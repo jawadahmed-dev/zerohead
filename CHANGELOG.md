@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Shorter updates:** zerohead now copies its data before it stops, and after that only what changed since. On a slow or busy disk it used to be away for the whole copy. The version that is installed now makes the copy, so this helps from the update after this one.
+- While zerohead restarts for an update, the page says **Updating zerohead** and that it will be back in a moment, also when you reload it. It no longer says that the connection was lost.
+
+### Fixed
+
+- After you send a message with a large file on a task, the send button now shows that it is working until the file is up. It could not be pressed twice before either, but it looked as if it could. Other buttons that cannot be pressed at the moment now look that way too.
+
 ## [0.33.3] - 2026-12-27
 
 ### Changed

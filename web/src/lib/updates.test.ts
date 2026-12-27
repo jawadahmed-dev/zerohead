@@ -15,6 +15,8 @@ import {
   shouldShowPostUpdateBanner,
   updateLine,
   whatsNewHeading,
+  rememberUpdating,
+  updatingSentence,
 } from "./updates";
 import { UPDATE_NOTES_API_LEVEL } from "../api/serverInfo";
 
@@ -315,5 +317,18 @@ describe("release notes helpers (plan/37)", () => {
     expect(window.localStorage.getItem(POST_UPDATE_DISMISSED_KEY)).toBe("0.15.0");
     expect(localDismissedWhatsNew()).toBe("0.15.0");
     window.localStorage.clear();
+  });
+});
+
+describe("the words while the computer is away for an update", () => {
+  const at = (state: "restarting" | "trial") => status({ phase: { state, version: "0.2.0" } });
+
+  it("is said only for a restart that began a short while ago", () => {
+    expect(updatingSentence(NOW)).toBeNull();
+    rememberUpdating(at("restarting"), NOW);
+    expect(updatingSentence(NOW + 60_000)).toBe("Updating zerohead to 0.2.0. It will be back in a moment.");
+    expect(updatingSentence(NOW + 11 * 60_000)).toBeNull();
+    rememberUpdating(at("trial"), NOW + 60_000);
+    expect(updatingSentence(NOW + 60_000)).toBeNull();
   });
 });

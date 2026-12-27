@@ -5,13 +5,17 @@
 //! starts this helper, **that old program**, outside the unit (`systemd-run`). A broken new release
 //! therefore cannot break its own rollback. In order:
 //!
+//! Before anything stops: a first copy of the databases while the server still answers
+//! ([`copy_data_ahead`]), so that a slow disk does not keep the owner waiting later. It may fail.
+//!
 //! 0. [`Step::Recheck`]: the server still waits for this helper, shown by `.zerohead.new` still
 //!    being there: the server deletes it when it gives up after 5 minutes (and stops this helper
 //!    first), so a helper that was slow to get here stops nothing.
 //! 1. [`Step::StopUnit`]: stop the unit. No run is going (the server held new runs and waited), so
 //!    nothing is cancelled.
 //! 2. [`Step::CopyData`]: copy `instance.sqlite` and each company's database with SQLite's backup
-//!    API into `<data dir>/updates/<old version>/`. A new version may migrate them, and this
+//!    API into `<data dir>/updates/<old version>/`, writing only what changed since the first copy.
+//!    A new version may migrate them, and this
 //!    program then refuses them ("written by a newer zerohead").
 //! 3. [`Step::WriteTrial`]: write the phase `trial: <version>`.
 //! 4. [`Step::SwapProgram`]: rename `.zerohead.new` over `zerohead` (atomic).
@@ -32,7 +36,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use zerohead_core::UpdatePhase;
-use zerohead_store::{HelperOutcome, copy_data, data_copy_dir, restore_data, write_update_outcome};
+use zerohead_store::{
+    HelperOutcome, copy_data, copy_data_ahead, data_copy_dir, restore_data, write_update_outcome,
+};
+
+/// How long the copy made while the server still runs may take. The server gives up on this helper
+/// after 5 minutes, so it must end well before that.
+const COPY_AHEAD: Duration = Duration::from_secs(3 * 60);
 
 /// What the helper asks of the machine.
 pub trait Machine {
@@ -124,17 +134,38 @@ fn go(plan: &Plan, machine: &dyn Machine, out: &mut dyn Write) -> Result<(), Fai
     let say = |out: &mut dyn Write, text: &str| {
         let _ = writeln!(out, "{text}");
     };
+    let copy = data_copy_dir(&plan.home, &plan.from);
+    // Nothing of a copy that was not needed is left behind.
+    let without_copy = |failed: Failed| {
+        let _ = std::fs::remove_dir_all(&copy);
+        failed
+    };
+    if plan.new_file().exists() {
+        say(out, "Copying the data while zerohead still runs.");
+        match copy_data_ahead(&plan.home, &copy, COPY_AHEAD) {
+            Ok(true) => {}
+            Ok(false) => say(
+                out,
+                "That takes long, so the rest is copied after the stop.",
+            ),
+            Err(error) => say(
+                out,
+                &format!("Could not do that yet ({error}). It is copied after the stop."),
+            ),
+        }
+    }
     // 0. Right before the stop, not at the helper's start: whatever came before was slow.
     if !plan.new_file().exists() {
-        return Err(failed(Step::Recheck)(anyhow!(
+        return Err(without_copy(failed(Step::Recheck)(anyhow!(
             "the server gave up on this update and deleted the new program, so nothing was changed"
-        )));
+        ))));
     }
     // 1.
     say(out, "Stopping zerohead.");
-    machine.stop_unit().map_err(failed(Step::StopUnit))?;
+    machine
+        .stop_unit()
+        .map_err(|error| without_copy(failed(Step::StopUnit)(error)))?;
     // 2.
-    let copy = data_copy_dir(&plan.home, &plan.from);
     let copied =
         copy_data(&plan.home, &copy).map_err(|error| failed(Step::CopyData)(anyhow!("{error}")))?;
     say(
@@ -471,6 +502,18 @@ mod tests {
     impl Machine for Fake {
         fn stop_unit(&self) -> Result<()> {
             self.note("stop");
+            if *self.stops.borrow() == 0 {
+                // The server answers until now, so a copy is there already and is out of date.
+                let copy = data_copy_dir(&self.home, OLD).join("companies/c1/company.sqlite");
+                assert!(copy.is_file(), "the first copy is made before the stop");
+                rusqlite::Connection::open(self.home.join("companies/c1/company.sqlite"))
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO marks VALUES ('written at the last moment')",
+                        [],
+                    )
+                    .unwrap();
+            }
             *self.serving.borrow_mut() = None;
             *self.late.borrow_mut() = None;
             let nth = {
@@ -709,7 +752,11 @@ mod tests {
             .map(std::result::Result::unwrap)
             .collect();
         assert_eq!(marks, ["written by the old version"]);
-        assert!(copy.join("companies/c1/company.sqlite").is_file());
+        let company = rusqlite::Connection::open(copy.join("companies/c1/company.sqlite")).unwrap();
+        let last: String = company
+            .query_row("SELECT v FROM marks ORDER BY rowid DESC", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(last, "written at the last moment");
         // 3 and 6.
         let (phase, result, error, skip) = fixture.state();
         assert_eq!(phase, format!("done: {NEW}"));
@@ -771,7 +818,7 @@ mod tests {
         let count: i64 = company
             .query_row("SELECT count(*) FROM marks", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(count, 2, "also what the owner wrote after the first copy");
         let conn = rusqlite::Connection::open(home.join("instance.sqlite")).unwrap();
         let version: i64 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))

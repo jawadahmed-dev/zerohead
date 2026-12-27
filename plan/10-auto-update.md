@@ -108,6 +108,7 @@ The helper is the **old** program (`.zerohead.previous`), the one known to work,
 
 **The helper's part**, in this order:
 
+0. (2026-12-27) A first copy of the data while the server still answers, for at most 3 minutes, because the copy on a slow disk kept the service away for a minute. Step 2 then compares it block by block and writes only what differs. Its result is the same with no first copy, or a damaged one.
 1. `systemctl --user stop <unit>`. No run is going, so nothing is cancelled.
 2. **Copy the data.** `crates/store` refuses a database "written by a newer zerohead", so once the new version has started and migrated, the old program can no longer open the data. With the unit stopped and nothing writing, the helper copies `instance.sqlite` and each `companies/<id>/company.sqlite` with SQLite's backup API into `<data dir>/updates/<old version>/`. Memory repositories, run logs and `memory-index.sqlite` are not copied: no migration touches them today, and a release that changes them must say how it goes back. Only the last copy is kept; the next successful update deletes it.
 3. Write the update state `trial: <version>` in `instance.sqlite`.
