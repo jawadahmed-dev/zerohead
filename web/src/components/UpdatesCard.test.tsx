@@ -180,7 +180,7 @@ describe("Settings → Updates", () => {
     expect(screen.getByText(/Do this on the computer itself/)).toBeInTheDocument();
   });
 
-  it("shows pre-update and post-update What's new disclosures and confirmation preview at level 36", async () => {
+  it("says what changed only in the dialog of Update now", async () => {
     const user = userEvent.setup();
     const withNotes = {
       ...AVAILABLE,
@@ -216,30 +216,39 @@ describe("Settings → Updates", () => {
       36,
     );
 
-    // Pre-update disclosure
-    const preToggle = await screen.findByRole("button", { name: "What's new in 0.14.0–0.15.0" });
-    expect(preToggle).toHaveAttribute("aria-expanded", "false");
-    await user.click(preToggle);
-    const prePanel = await screen.findByTestId("updates-available-notes");
-    expect(prePanel).toHaveTextContent("Pre-update feature.");
-    expect(prePanel).toHaveTextContent("Intermediate fix.");
-    expect(prePanel.querySelector("img")).toBeNull();
-    expect(prePanel.querySelector("a[href^='javascript:']")).toBeNull();
-
-    // Post-update persistent disclosure
-    const postToggle = screen.getByRole("button", { name: "What's new in 0.14.0" });
-    await user.click(postToggle);
-    expect(await screen.findByTestId("updates-installed-notes")).toHaveTextContent(
-      "Current version summary.",
-    );
+    // The card only says that there is a new version. What changed is in the dialog.
+    expect(await screen.findByTestId("updates-line")).toHaveTextContent("0.15.0 is available.");
+    expect(
+      within(screen.getByTestId("updates-card")).queryByRole("button", { name: /What's new/ }),
+    ).toBeNull();
 
     // Pressing Update now opens confirmation sheet with preview instead of applying immediately.
     await user.click(screen.getByRole("button", { name: "Update now" }));
     expect(callsOf(calls, "update.apply")).toBe(0);
     const dialog = await screen.findByRole("dialog", { name: "Update zerohead to 0.15.0?" });
-    expect(within(dialog).getByTestId("updates-confirm-notes")).toHaveTextContent("Pre-update feature.");
+    const notes = within(dialog).getByTestId("updates-confirm-notes");
+    expect(notes).toHaveTextContent("Pre-update feature.");
+    expect(notes).toHaveTextContent("Intermediate fix.");
+    expect(notes.querySelector("img")).toBeNull();
+    expect(notes.querySelector("a[href^='javascript:']")).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Go back" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Update now" }));
     expect(callsOf(calls, "update.apply")).toBe(1);
+  });
+
+  it("keeps the notes of the running version when nothing newer is there", async () => {
+    const user = userEvent.setup();
+    await card(
+      {
+        "update.status": () => ({
+          ...AVAILABLE,
+          available: undefined,
+          installed_notes: [{ version: "0.14.0", notes: "### Added\n- Current version summary." }],
+        }),
+      },
+      36,
+    );
+    await user.click(await screen.findByRole("button", { name: "What's new in 0.14.0" }));
+    expect(screen.getByTestId("updates-installed-notes")).toHaveTextContent("Current version summary.");
   });
 });
