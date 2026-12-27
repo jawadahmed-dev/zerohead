@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
@@ -76,6 +77,7 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
     var path by remember { mutableStateOf(editing?.path.orEmpty()) }
     var mode by remember { mutableStateOf(if (editing == null) defaultMode else editing.workspaceMode ?: "in_place") }
+    var modeChosen by remember { mutableStateOf(false) }
     var branch by remember { mutableStateOf(editing?.baseBranch.orEmpty()) }
     var sandbox by remember { mutableStateOf(editing?.sandboxMode ?: "local") }
     var image by remember { mutableStateOf(setting("image", "zerohead-agent:latest")) }
@@ -86,6 +88,9 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
     var gitHint by remember { mutableStateOf<String?>(null) }
     var envHint by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(defaultMode) {
+        if (editing == null && !modeChosen && gitHint == null) mode = defaultMode
+    }
     fun config() = environmentConfig(sandbox, existing, image, network, host, user, remotePath)
     fun inspectFolder(target: String = path) {
         if (!remoteSettings || target.isBlank()) return
@@ -145,11 +150,15 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
             Trouble(inspect.error)
         } else Note(ON_THE_COMPUTER)
         PickRow("Workspace mode", listOf(Option("worktree", "Worktree (isolated per task)"), Option("in_place", "In place (shared folder)")),
-            mode, { mode = it }, hint = "Worktree gives every task its own git branch and folder so parallel agents never collide.", enabled = !work.busy)
+            mode, { mode = it; modeChosen = true }, hint = "Worktree gives every task its own git branch and folder so parallel agents never collide.", enabled = !work.busy)
         if (mode == "worktree") Field("Base branch", hint = "Leave blank to auto-detect from origin/HEAD or the current branch.") {
             Input(branch, { branch = it }, "Base branch", placeholder = "main", mono = true, enabled = !work.busy)
         }
-        PickRow("Environment", sandboxWords.map { Option(it.key, it.value) }, sandbox, { sandbox = it; envHint = null }, enabled = !work.busy)
+        val environments = sandboxWords.map { Option(it.key, it.value) }
+        val chooseEnvironment: (String) -> Unit = { sandbox = it; envHint = null }
+        if (LocalDensity.current.fontScale >= 1.45f) {
+            Field("Environment") { Select("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy) }
+        } else PickRow("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy)
         when (sandbox) {
             "docker" -> {
                 Field("Container image") { Input(image, { image = it; envHint = null }, "Container image", mono = true, enabled = !work.busy) }

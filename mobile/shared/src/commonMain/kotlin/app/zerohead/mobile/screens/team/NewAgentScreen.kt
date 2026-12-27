@@ -56,10 +56,10 @@ fun NewAgentScreen(here: Here) {
     }
     val agent = made
     if (agent != null) {
-        Sheet("Meet ${agent.name}", { here.back() }, busy = work.busy, error = work.error,
-            out = { PlainButton("Close", enabled = !work.busy) { here.back() } },
+        Sheet("Meet ${agent.name}", { here.back() }, tone = SheetTone.ONBOARDING, busy = work.busy, error = work.error,
+            out = { OutlineButton("Done", enabled = !work.busy) { here.back() } },
             main = {
-                MainButton("Open its chat", enabled = !work.busy) {
+                MainButton("Talk to ${agent.name}", enabled = !work.busy) {
                     work.run {
                         val chat = here.api.chats.open(agent.id)
                         here.back()
@@ -89,7 +89,7 @@ fun NewAgentScreen(here: Here) {
         "An agent tool you connected on this computer.", "It can see tasks assigned to itself and anyone below it in the tree.")
     val routerProblem = if (tool == "openrouter") slugProblem(model.model.orEmpty()) else null
     Sheet(
-        heading[activeStep], ::close, lead = leads[activeStep], busy = work.busy, error = problem ?: work.error,
+        heading[activeStep], ::close, lead = leads[activeStep], tone = SheetTone.ONBOARDING, busy = work.busy, error = problem ?: work.error,
         out = { if (activeStep > 0) OutlineButton("Back", enabled = !work.busy) { step--; problem = null } else PlainButton("Cancel", onClick = ::close) },
         main = {
             if (activeStep > 0) PlainButton("Cancel", enabled = !work.busy, onClick = ::close)

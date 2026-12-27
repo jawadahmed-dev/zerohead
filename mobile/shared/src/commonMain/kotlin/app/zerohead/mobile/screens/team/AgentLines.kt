@@ -85,8 +85,14 @@ internal fun AgentLines(
     val notesFile = files?.files?.find { it.path == NOTES_FILE }
     val soul = files?.files?.find { it.path == SOUL_FILE }
     val lines = buildList {
-        add(AgentLineField("name", "Name", agent.name, hint = "What to call this agent.", check = { if (it.isBlank()) "Give the agent a name." else null }))
-        add(AgentLineField("title", "What it does", agent.title, hint = "A short description of its work.", check = { if (it.isBlank()) "Say what the agent does." else null }))
+        add(AgentLineField("name", "Name", agent.name, check = { if (it.isBlank()) "Name is required." else null }))
+        add(AgentLineField("title", "What it does", agent.title, agent.title.trim().ifEmpty { "Not said" }, check = {
+            when {
+                it.isBlank() -> "Say what it does in a few words."
+                it.length > 200 -> "Title must be at most 200 characters."
+                else -> null
+            }
+        }))
         add(selectLine("reports_to", "Reports to", agent.reportsTo.orEmpty(),
             listOf(Option("", "You")) + managers.map { Option(it.id, it.name) }, "Who this agent reports to.", team != null || agent.independent)
             .let { if (reports == null) it else it.copy(shown = reports) })
@@ -95,7 +101,8 @@ internal fun AgentLines(
                 teams.filter { agentAboveTeam(it.id, teams) !in below }.map { Option(it.id, teamPath(it, teams)) }, "Joining a team changes who this agent reports to."))
         }
         add(AgentLineField("project_ids", "Projects", "", agent.projectIds.joinToString(", ") { id ->
-            here.all.projects.value.orEmpty().find { it.id == id }?.name ?: id
+            (here.all.projects.value.orEmpty().find { it.id == id }?.name ?: id) +
+                if (id == agent.defaultProjectId) " (default)" else ""
         }.ifEmpty { "None" }))
         add(onOffLine("independent", "Works on its own", agent.independent,
             "Its own memory, outside the team. It can work on its own when it has no manager, team or direct reports.", !canWorkAlone && !agent.independent))
@@ -113,9 +120,11 @@ internal fun AgentLines(
         if (defaults?.granularConnectorAccess == true) add(triLine("use_all_connectors", "Uses every connector", agent.useAllConnectors,
             defaults.agentsUseAllConnectors, "Whether this agent may use every enabled connector."))
         val fullBlocked = agent.independent || agent.trust == "low"
-        add(triLine("full_subagent_control", "Has full control of its sub-agents", agent.fullSubagentControl,
-            defaults?.agentsFullSubagentControl ?: false, "It can manage runs, budgets, connector grants and settings for agents below it in the team.", fullBlocked)
-            .let { if (fullBlocked) it.copy(shown = "Off") else it })
+        if (!agent.independent) {
+            add(triLine("full_subagent_control", "Has full control of its sub-agents", agent.fullSubagentControl,
+                defaults?.agentsFullSubagentControl ?: false, "It can manage runs, budgets, connector grants and settings for agents below it in the team.", fullBlocked)
+                .let { if (fullBlocked) it.copy(shown = "Unavailable for low-trust agents") else it })
+        }
         add(selectLine("workspace_mode", "Workspace mode", agent.workspaceMode.orEmpty(),
             listOf(Option("", "Follow project setting"), Option("worktree", "Per-task git worktree"), Option("in_place", "In place (shared folder)")),
             "Overrides the project's workspace mode when this agent runs on a git project."))
@@ -156,7 +165,12 @@ internal fun AgentLines(
             "ticks" -> splitTicks(value).joinToString(", ").ifEmpty { "None" }
             else -> value.ifEmpty { field.defaultLabel }
         }
-        EditableAgentRow(field.label, if (field.key == "effort") effortLabels[shown] ?: shown else shown, !readOnly && !work.busy) { select("config/${field.key}") }
+        val label = when (field.key) {
+            "effort" -> effortLabels[shown] ?: shown
+            "model" -> fallbackModels(agent.adapter).find { it.id == value }?.label ?: shown
+            else -> shown
+        }
+        EditableAgentRow(field.label, label, !readOnly && !work.busy) { select("config/${field.key}") }
     }
     tool?.secrets?.let { spec ->
         val names = (config[spec.key] as? JsonObject)?.keys.orEmpty()

@@ -12,6 +12,7 @@ import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.AgentModel
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.screens.settings.SettingsRoute
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -79,7 +80,7 @@ internal fun ModelSheet(
     }
     val filtered = available.filter { candidate ->
         (tab != "pinned" || key(candidate.id) in pins) &&
-            (term.isEmpty() || listOfNotNull(candidate.label, candidate.id, candidate.resolvedId).any { it.contains(term, ignoreCase = true) })
+            (term.isEmpty() || listOfNotNull(candidate.label, candidate.id, candidate.resolvedId, candidate.description, toolLabel).any { it.contains(term, ignoreCase = true) })
     }
     val showOlder = older || term.isNotEmpty() || tab == "pinned"
     val busy = refresh.busy || saving
@@ -104,6 +105,7 @@ internal fun ModelSheet(
             PlainButton("Tools", icon = Lucide.Plus) { tools = !tools }
         }
         if (tools) {
+            TextLink("Connect more agent tools") { close(); here.go(SettingsRoute("tools")) }
             current?.accountNote?.let { Note(it) }
             current?.problem?.let { Note(it) }
             if (here.levels.hasRemoteSettings) OutlineButton(if (refresh.busy) "Refreshing…" else "Refresh models", enabled = !busy) {

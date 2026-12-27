@@ -20,7 +20,7 @@ fun UsageScreen(here: Here) {
     val windows = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
     val cooldowns = rememberLive(here.computer, "usage/cooldowns", SpendingChanges::cooldowns) { here.computer.usage.cooldowns() }
     val now = here.all.now
-    Screen(here.onBack) {
+    Screen(spendingBack(here)) {
         item {
             SpendingTabs(here, "usage")
             SpendingHeading("Subscription usage", "How full each agent type's subscription windows are, as last reported by a run.")

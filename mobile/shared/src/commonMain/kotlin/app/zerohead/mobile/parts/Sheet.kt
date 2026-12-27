@@ -68,7 +68,7 @@ import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.theme.ticketSky
 
 /** The picture follows the stakes: BIG for a first start, CALM for what stops, deletes or removes. */
-enum class SheetTone { BIG, NORMAL, CALM, PICKER }
+enum class SheetTone { BIG, NORMAL, CALM, PICKER, ONBOARDING }
 
 /** A longer title is set smaller, so it never pushes the line under it out of the window. */
 private const val LONG_TITLE_CHARS = 90
@@ -144,10 +144,11 @@ fun Sheet(
             Alignment.Center,
         ) {
             val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-            if (tone == SheetTone.PICKER) {
-                PickerPanel(title, close, busy, error, out, main,
-                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing)
-                        .heightIn(max = if (typing) maxHeight else maxHeight * 0.72f).widthIn(max = 560.dp),
+            if (tone == SheetTone.PICKER || tone == SheetTone.ONBOARDING) {
+                val onboarding = tone == SheetTone.ONBOARDING
+                val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
+                PlainPanel(title, lead, close, busy, error, out, main, onboarding,
+                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
                     content,
                 )
                 return@BoxWithConstraints
@@ -168,26 +169,34 @@ fun Sheet(
     }
 }
 
-/** The model picker follows the bottom edge and keeps its actions in reach. */
+/** The bottom picker and onboarding use a flat surface with fixed actions. */
 @Composable
-private fun PickerPanel(
-    title: String, close: () -> Unit, busy: Boolean, error: String?,
-    out: (@Composable () -> Unit)?, main: (@Composable () -> Unit)?, modifier: Modifier,
+private fun PlainPanel(
+    title: String, lead: String?, close: () -> Unit, busy: Boolean, error: String?,
+    out: (@Composable () -> Unit)?, main: (@Composable () -> Unit)?, onboarding: Boolean, modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Zh.colors
     CompositionLocalProvider(LocalMainButtons provides null) {
-        Column(modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
-            .background(colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
-            Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
+        val shape = if (onboarding) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+        Column(modifier.fillMaxWidth().clip(shape)
+            .background(if (onboarding) colors.page else colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
+            if (!onboarding) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
                 .width(36.dp).height(3.dp).background(colors.line, RoundedCornerShape(3.dp)))
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
-                IconButton(Lucide.X, "Close model picker", enabled = !busy, onClick = close)
+                if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
+                else Box(Modifier.weight(1f))
+                IconButton(Lucide.X, if (onboarding) "Close" else "Close model picker", enabled = !busy, onClick = close)
             }
             Hairline()
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), content = content)
+            Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())
+                .fillMaxWidth().padding(horizontal = 14.dp, vertical = if (onboarding) 14.dp else 6.dp)) {
+                if (onboarding) {
+                    Text(title, Modifier.semantics { heading() }, Zh.type.ticketTitle)
+                    lead?.let { Note(it, Modifier.padding(top = 6.dp, bottom = 10.dp)) }
+                }
+                content()
+            }
             Hairline()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 if (error != null) Alert(error, Modifier.padding(bottom = 6.dp))
@@ -284,7 +293,7 @@ private fun Picture(sky: Color, tone: SheetTone, large: Boolean, low: Boolean, r
             SheetTone.BIG -> 0.9f
             SheetTone.NORMAL -> 0.34f
             SheetTone.CALM -> 0.74f
-            SheetTone.PICKER -> 0.34f
+            SheetTone.PICKER, SheetTone.ONBOARDING -> 0.34f
         },
         Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier.aspectRatio(shape)),
         wide = if (calm) 820.dp else null,

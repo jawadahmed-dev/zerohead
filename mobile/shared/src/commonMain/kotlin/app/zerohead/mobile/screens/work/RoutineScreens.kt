@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.work
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
@@ -61,7 +62,9 @@ fun RoutinesScreen(here: Here) {
             } else {
                 item {
                     Actions {
-                        Filters(listOf(Filter("all", "All"), Filter("active", "Active"), Filter("paused", "Paused")), show, { show = it })
+                        listOf("all" to "All", "active" to "Active", "paused" to "Paused").forEach { (value, label) ->
+                            Chip(label, show == value, Modifier.widthIn(min = Finger)) { show = value }
+                        }
                         if (changed) PlainButton("Reset", onClick = reset)
                     }
                     PlainButton(if (agent.isNotEmpty() || order != "list") "More filters (on)" else "More filters") { more = !more }
@@ -282,7 +285,10 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
                 }
                 if (problem == null) {
                     val value = if (field == "instructions") text else text.trim()
-                    val unchanged = if (field == "schedule") schedule == routine.schedule.draft() else value == initial
+                    val unchanged = if (field == "schedule") {
+                        val original = routine.schedule.draft()
+                        original.problem() == null && schedule.wire() == original.wire()
+                    } else value == initial
                     if (unchanged) close() else work.run {
                         saved(here.api.projects.updateRoutine(routine.id, buildJsonObject {
                             put(field, if (field == "schedule") schedule.wire() else JsonPrimitive(value))

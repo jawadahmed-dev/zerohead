@@ -1,9 +1,12 @@
 package app.zerohead.mobile.screens.team
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
@@ -52,11 +55,16 @@ fun AgentScreen(here: Here, id: String) {
     var stopping by remember(here.api, id) { mutableStateOf<Run?>(null) }
     var allTasks by rememberSaveable(here.company.id, id) { mutableStateOf(false) }
     var allRuns by rememberSaveable(here.company.id, id) { mutableStateOf(false) }
+    var runLimit by rememberSaveable(here.company.id, id) { mutableIntStateOf(100) }
     var details by rememberSaveable(here.company.id, id) { mutableStateOf(false) }
     val liveTasks = here.all.tasks
     val liveRuns = here.all.runs
     val itsTasks = liveTasks.value.orEmpty().filter { it.assigneeAgentId == id }.sortedWith(compareByDescending<app.zerohead.mobile.model.Task> { it.open }.thenByDescending { it.updatedAt })
-    val itsRuns = liveRuns.value.orEmpty().filter { it.agentId == id }
+    val allAgentRuns = rememberLive(here.computer, here.key("agent/$id/runs/$runLimit"), RunChanges::list, ask = allRuns) {
+        here.api.agents.recentRuns(id, runLimit)
+    }
+    val itsRuns = if (allRuns) allAgentRuns.value ?: liveRuns.value.orEmpty().filter { it.agentId == id }
+        else liveRuns.value.orEmpty().filter { it.agentId == id }.take(5)
     val budget = here.all.budgets.value?.budgets?.find { it.agentId == id }
     val reports = here.all.agentList.filter { it.reportsTo == id }
     val manager = agent?.reportsTo?.let(here.all::nameOf)
@@ -77,8 +85,11 @@ fun AgentScreen(here: Here, id: String) {
                 agentSpendWords(here, agent.id, budget),
             ).joinToString(" · ")
             item {
-                Say(title, meta) {
-                    AgentFace(id, agent.name, Modifier.padding(top = 5.dp), ring = line?.ring, mood = Mood.SLEEP.takeIf { retired }, size = 34.dp)
+                Say(title) {
+                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AgentFace(id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { retired }, size = 31.dp)
+                        Note(meta, Modifier.weight(1f))
+                    }
                 }
                 Actions(Modifier.padding(top = 12.dp)) {
                     val chat = here.all.bots.value?.bots?.find { it.agentId == id }
@@ -163,17 +174,21 @@ fun AgentScreen(here: Here, id: String) {
             }
             item {
                 Label("Recent runs")
-                if (liveRuns.value == null) Loaded(liveRuns, "Loading its runs.") {}
+                if (allRuns && allAgentRuns.value == null) Loaded(allAgentRuns, "Loading its runs.") {}
+                else if (liveRuns.value == null) Loaded(liveRuns, "Loading its runs.") {}
                 else if (itsRuns.isEmpty()) Note("None yet.")
                 else Hairline()
             }
-            items(if (allRuns) itsRuns else itsRuns.take(5), key = { "agent-run/${it.id}" }) { run ->
+            items(itsRuns, key = { "agent-run/${it.id}" }) { run ->
                 val task = here.all.task(run.taskId)
                 val name = if (run.purpose == "chat") "A reply in a chat" else task?.title ?: run.taskId?.let { "Task ${it.take(8)}" } ?: "Run ${run.id.take(8)}"
                 ListRow(name, capitalize(run.status.replace('_', ' ')), { here.go(RunRoute(run.id)) }, noteLines = Int.MAX_VALUE)
                 if (run.status == "running") OutlineButton("Stop the run") { stopping = run }
             }
-            if (itsRuns.size > 5) item { TextLink(if (allRuns) "Recent runs" else "All its runs") { allRuns = !allRuns } }
+            if (allRuns || itsRuns.isNotEmpty()) item { TextLink(if (allRuns) "Recent runs" else "All its runs") { allRuns = !allRuns } }
+            if (allRuns && (allAgentRuns.value?.size ?: 0) >= runLimit && runLimit < 500) item {
+                PlainButton("Load older runs") { runLimit = (runLimit + 100).coerceAtMost(500) }
+            }
             item {
                 Label("Instructions and settings")
                 AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, ::saved)
@@ -225,6 +240,7 @@ fun AgentScreen(here: Here, id: String) {
             here.api.runs.cancel(run.id)
             stopping = null
             liveRuns.refresh()
+            if (allRuns) allAgentRuns.refresh()
         }
     }
 }

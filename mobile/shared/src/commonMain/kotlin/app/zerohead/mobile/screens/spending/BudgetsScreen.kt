@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens.spending
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Lucide
@@ -34,12 +36,15 @@ internal fun SpendingTabs(here: Here, selected: String) {
             "costs" -> if (selected == "budgets") here.go(CostsRoute) else here.replace(CostsRoute)
             "usage" -> if (selected == "budgets") here.go(UsageRoute) else here.replace(UsageRoute)
         }
-    }, Modifier.padding(bottom = 16.dp))
+    }, Modifier.fillMaxWidth().padding(bottom = 16.dp))
 }
+
+internal fun spendingBack(here: Here): (() -> Unit)? =
+    here.onBack.takeUnless { here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true }
 
 @Composable
 internal fun SpendingHeading(title: String, detail: String) {
-    Text(title, style = Zh.type.field.copy(fontWeight = FontWeight(650)))
+    Text(title, style = Zh.type.field.copy(fontSize = 18.sp, fontWeight = FontWeight(650)))
     Note(detail, Modifier.padding(top = 4.dp, bottom = 16.dp))
 }
 

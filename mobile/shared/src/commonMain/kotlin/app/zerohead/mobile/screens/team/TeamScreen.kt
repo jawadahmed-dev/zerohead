@@ -1,10 +1,19 @@
 package app.zerohead.mobile.screens.team
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
@@ -12,6 +21,7 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
+import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
@@ -30,6 +40,10 @@ fun TeamScreen(here: Here) {
     val roster = agents.value.orEmpty()
     val outline = teamOutline(roster, teams)
     val own = roster.filter { it.independent }
+    val openWork = here.all.tasks.value.orEmpty().filter { it.open && it.kind != "chat" }
+    val runningTasks = here.all.runs.value.orEmpty().filter { it.status == "running" }.mapNotNull { it.taskId }.toSet()
+    val waitingTasks = (here.all.approvals.value.orEmpty().filter { it.status == "pending" }.mapNotNull { it.taskId } +
+        teamTasksWaiting(openWork, roster, teams).map { it.task.id }).toSet()
     val heading = if (here.all.result != null) teamHeading(roster, here.all.lines) else null
     Screen(here.onBack) {
         item {
@@ -51,7 +65,20 @@ fun TeamScreen(here: Here) {
             if (outline.isNotEmpty()) {
                 item {
                     Hairline()
-                    ListRow("You", "The owner. Approvals and budgets end with you.", null, noteLines = Int.MAX_VALUE)
+                    if (view == "flow") {
+                        val handoffs = openWork.filter { it.assigneeAgentId != null || it.assigneeTeamId != null }
+                        val going = handoffs.count { it.id in runningTasks }
+                        val waiting = handoffs.count { it.id in waitingTasks }
+                        Note(listOfNotNull(
+                            "${handoffs.size} active ${if (handoffs.size == 1) "handoff" else "handoffs"}",
+                            "$going running".takeIf { going > 0 }, "$waiting needs you".takeIf { waiting > 0 },
+                        ).joinToString(" · "), Modifier.padding(vertical = 8.dp))
+                    }
+                    Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Badge("You", strong = true)
+                        Note("The owner. Approvals and budgets end with you.", Modifier.weight(1f))
+                    }
+                    Hairline()
                 }
                 items(outline, key = { row -> when (row) { is OutlineRow.OfAgent -> "agent/${row.agent.id}"; is OutlineRow.OfTeam -> "team/${row.team.id}" } }) { row ->
                     val inset = (row.depth + 1).coerceAtMost(4) * 18
@@ -59,20 +86,24 @@ fun TeamScreen(here: Here) {
                         is OutlineRow.OfAgent -> {
                             val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
                             val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
-                            val task = if (view == "flow") here.all.tasks.value.orEmpty().filter { it.open && it.assigneeAgentId == row.agent.id }.size else null
-                            TeamAgentRow(here, row.agent, listOfNotNull(reports, leads, task?.let { "$it open ${if (it == 1) "task" else "tasks"}" }), inset)
+                            TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset)
+                            if (view == "flow") Handoffs(here, openWork.filter { it.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
                         }
-                        is OutlineRow.OfTeam -> ListRow(
-                            row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
-                            { sheet = row.team.id }, Modifier.padding(start = inset.dp), noteLines = Int.MAX_VALUE,
-                            leading = { Badge(row.team.name.take(1).uppercase()) },
-                        )
+                        is OutlineRow.OfTeam -> {
+                            ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
+                                { sheet = row.team.id }, branch(inset), noteLines = Int.MAX_VALUE,
+                                leading = { Badge(row.team.name.take(1).uppercase()) })
+                            if (view == "flow") Handoffs(here, openWork.filter { it.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, inset)
+                        }
                     }
                 }
             }
             if (own.isNotEmpty()) {
                 item { Label("On their own"); Hairline() }
-                items(own, key = { "own/${it.id}" }) { agent -> TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0) }
+                items(own, key = { "own/${it.id}" }) { agent ->
+                    TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0)
+                    if (view == "flow") Handoffs(here, openWork.filter { it.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 0)
+                }
             }
         }
         if (archived.isNotEmpty()) item {
@@ -97,10 +128,47 @@ internal const val ARCHIVE_DAYS = 30L * 86_400_000L
 private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset: Int, archived: Boolean = false) {
     val line = here.all.lines[agent.id]
     val role = listOfNotNull(agent.title.takeIf(String::isNotBlank)?.let(::asSentence)) + reports
-    ListRow(agent.name, (role + listOfNotNull(line?.text?.takeIf(String::isNotBlank))).joinToString("\n"),
-        { here.go(AgentRoute(agent.id)) }, Modifier.padding(start = inset.dp), noteLines = Int.MAX_VALUE,
-        noteColor = if (line?.needsYou == true) Zh.colors.light else Zh.colors.textMuted,
-        leading = { AgentFace(agent.id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { archived }, size = 34.dp) })
+    Row(branch(inset).fillMaxWidth().press { here.go(AgentRoute(agent.id)) }
+        .heightIn(min = Finger).padding(horizontal = 2.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        AgentFace(agent.id, agent.name, ring = line?.ring, mood = Mood.SLEEP.takeIf { archived }, size = 34.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(agent.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
+            if (role.isNotEmpty()) Note(role.joinToString(" "))
+            if (!line?.text.isNullOrBlank()) Note(line?.text.orEmpty(), Modifier.padding(top = 3.dp),
+                color = if (line?.needsYou == true) Zh.colors.light else Zh.colors.textSecondary)
+        }
+    }
+    Hairline()
+}
+
+@Composable
+private fun branch(inset: Int): Modifier {
+    if (inset == 0) return Modifier
+    val line = Zh.colors.line
+    return Modifier.drawBehind {
+        val left = (inset.dp - 11.dp).toPx()
+        val top = minOf(size.height, 33.dp.toPx())
+        drawLine(line, Offset(left, 0f), Offset(left, top), strokeWidth = 1.dp.toPx())
+        drawLine(line, Offset(left, top), Offset(inset.dp.toPx() - 3.dp.toPx(), top), strokeWidth = 1.dp.toPx())
+    }.padding(start = inset.dp)
+}
+
+@Composable
+private fun Handoffs(here: Here, work: List<app.zerohead.mobile.model.Task>, running: Set<String>, waiting: Set<String>, inset: Int) {
+    val ordered = work.sortedWith(compareBy<app.zerohead.mobile.model.Task> {
+        when (it.id) { in waiting -> 0; in running -> 1; else -> 2 }
+    }.thenByDescending { it.updatedAt })
+    for (task in ordered) {
+        val status = when (task.id) {
+            in waiting -> if (task.assigneeTeamId != null && task.askedAgentId == null) "Pick an agent" else "Waiting on you"
+            in running -> "Working"
+            else -> taskStatus(task.status)
+        }
+        ListRow(task.title, "Task ${task.number} · $status", { here.go(TaskRoute(task.id)) },
+            Modifier.padding(start = (inset + 20).dp), noteLines = Int.MAX_VALUE,
+            noteColor = if (task.id in waiting) Zh.colors.light else if (task.id in running) Zh.colors.water else Zh.colors.textMuted)
+    }
 }
 
 @Composable

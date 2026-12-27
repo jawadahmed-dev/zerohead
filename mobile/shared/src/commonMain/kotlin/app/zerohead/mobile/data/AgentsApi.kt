@@ -38,6 +38,11 @@ class AgentsApi internal constructor(private val company: CompanyApi) {
         company.change("agents.run_now") { put("agent_id", agent) }
     }
 
+    suspend fun recentRuns(agent: String, limit: Int): List<Run> = company.read("runs.list") {
+        put("agent_id", agent)
+        put("limit", limit)
+    }.field("runs")
+
     suspend fun connectorGrants(agent: String): List<AgentConnectorGrant> = company.read("connectors.grants") {
         put("agent_id", agent)
     }.field("grants")

@@ -1,10 +1,12 @@
 package app.zerohead.mobile.screens.spending
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
@@ -23,7 +25,7 @@ fun CostsScreen(here: Here) {
     val byAgent = if (period == "this_month") here.all.costs else
         rememberLive(here.computer, here.key("costs/agent/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to) }
     val byDay = rememberLive(here.computer, here.key("costs/day/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to, "day") }
-    Screen(here.onBack) {
+    Screen(spendingBack(here)) {
         item {
             SpendingTabs(here, "costs")
             SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
@@ -72,13 +74,20 @@ fun CostsScreen(here: Here) {
 @Composable
 private fun CostTable(title: String, first: String, rows: List<CostRow>, name: (CostRow) -> String) {
     Label(title)
+    val wideWords = LocalDensity.current.fontScale >= 1.45f
     Card(pad = 0.dp) {
-        CostCells(first, "Priced", "Estimated", "No price reported")
-        for (row in rows) {
-            Hairline()
-            val tokens = if (row.unpricedInputTokens + row.unpricedOutputTokens == 0L) "—"
-            else "${countTokens(row.unpricedInputTokens)} in / ${countTokens(row.unpricedOutputTokens)} out"
-            CostCells(name(row), pricedCell(row), if (row.estimatedCostE7 == 0L) "—" else money(row.estimatedCostE7), tokens)
+        Column {
+            if (!wideWords) CostCells(first, "Priced", "Estimated", "No price reported")
+            for ((index, row) in rows.withIndex()) {
+                if (index > 0 || !wideWords) Hairline()
+                val tokens = if (row.unpricedInputTokens + row.unpricedOutputTokens == 0L) "—"
+                else "${countTokens(row.unpricedInputTokens)} in / ${countTokens(row.unpricedOutputTokens)} out"
+                val estimate = if (row.estimatedCostE7 == 0L) "—" else money(row.estimatedCostE7)
+                if (wideWords) Column(Modifier.padding(12.dp)) {
+                    Text(name(row))
+                    Facts(listOf(Fact("Priced", pricedCell(row)), Fact("Estimated", estimate), Fact("No price reported", tokens)))
+                } else CostCells(name(row), pricedCell(row), estimate, tokens)
+            }
         }
     }
 }
