@@ -216,29 +216,30 @@ fun rememberNow(every: Duration = 30.seconds): State<Long> = produceState(Clock.
 @Composable
 internal fun rememberOverview(api: CompanyApi): Overview {
     val computer = api.computer
+    val companyOpen = api.id.isNotEmpty()
     fun key(name: String) = "${api.id}/$name"
-    val agents = rememberLive(computer, key("agents"), AgentChanges::list) { api.agents.list() }
-    val gone = rememberLive(computer, key("agents/gone"), AgentChanges::gone) { api.agents.gone() }
-    val teams = rememberLive(computer, key("teams"), AgentChanges::teams) { api.teams.list() }
-    val tasks = rememberLive(computer, key("tasks"), TaskChanges::list) { api.tasks.list() }
-    val runs = rememberLive(computer, key("runs"), RunChanges::list) { api.runs.list(limit = 100) }
-    val unseenFailed = rememberLive(computer, key("runs/unseen"), RunChanges::list) { api.runs.list(limit = 500, unseenFailed = true) }
-    val inbox = rememberLive(computer, key("inbox"), InboxChanges::list) { api.inbox.list() }
-    val approvals = rememberLive(computer, key("approvals/pending"), ApprovalChanges::list) { api.approvals.list("pending") }
-    val bots = rememberLive(computer, key("bots"), BotChatChanges::list) { api.chats.list() }
-    val budgets = rememberLive(computer, key("budgets"), SpendingChanges::budgets) { api.spending.budgets() }
-    val projects = rememberLive(computer, key("projects"), ProjectChanges::list) { api.projects.list() }
-    val pages = rememberLive(computer, key("memory"), { MemoryChanges.pages(it, null) }) { api.memory().pages() }
-    val proposals = rememberLive(computer, key("memory/proposals"), MemoryChanges::proposals) { api.memory().proposals() }
-    val connectors = rememberLive(computer, key("connectors"), ConnectorChanges::list) { api.connectors.list() }
-    val triggers = rememberLive(computer, key("triggers"), ConnectorChanges::triggers) { api.connectors.triggers() }
+    val agents = rememberLive(computer, key("agents"), AgentChanges::list, ask = companyOpen) { api.agents.list() }
+    val gone = rememberLive(computer, key("agents/gone"), AgentChanges::gone, ask = companyOpen) { api.agents.gone() }
+    val teams = rememberLive(computer, key("teams"), AgentChanges::teams, ask = companyOpen) { api.teams.list() }
+    val tasks = rememberLive(computer, key("tasks"), TaskChanges::list, ask = companyOpen) { api.tasks.list() }
+    val runs = rememberLive(computer, key("runs"), RunChanges::list, ask = companyOpen) { api.runs.list(limit = 100) }
+    val unseenFailed = rememberLive(computer, key("runs/unseen"), RunChanges::list, ask = companyOpen) { api.runs.list(limit = 500, unseenFailed = true) }
+    val inbox = rememberLive(computer, key("inbox"), InboxChanges::list, ask = companyOpen) { api.inbox.list() }
+    val approvals = rememberLive(computer, key("approvals/pending"), ApprovalChanges::list, ask = companyOpen) { api.approvals.list("pending") }
+    val bots = rememberLive(computer, key("bots"), BotChatChanges::list, ask = companyOpen) { api.chats.list() }
+    val budgets = rememberLive(computer, key("budgets"), SpendingChanges::budgets, ask = companyOpen) { api.spending.budgets() }
+    val projects = rememberLive(computer, key("projects"), ProjectChanges::list, ask = companyOpen) { api.projects.list() }
+    val pages = rememberLive(computer, key("memory"), { MemoryChanges.pages(it, null) }, ask = companyOpen) { api.memory().pages() }
+    val proposals = rememberLive(computer, key("memory/proposals"), MemoryChanges::proposals, ask = companyOpen) { api.memory().proposals() }
+    val connectors = rememberLive(computer, key("connectors"), ConnectorChanges::list, ask = companyOpen) { api.connectors.list() }
+    val triggers = rememberLive(computer, key("triggers"), ConnectorChanges::triggers, ask = companyOpen) { api.connectors.triggers() }
     // No event says that a tool was connected, so an agent's event and time do.
     val tools = rememberLive(computer, "tools", { it.name.startsWith("agent.") }, every = 60.seconds) { computer.install.tools() }
     val openRouter = rememberLive(computer, "openrouter", InstallChanges::openRouter) { computer.install.openRouter() }
 
     val time = rememberNow()
     val from = utcMonthStart(time.value)
-    val costs = rememberLive(computer, key("costs/$from"), SpendingChanges::costs) { api.spending.costs(from, utcMonthStart(from, 1)) }
+    val costs = rememberLive(computer, key("costs/$from"), SpendingChanges::costs, ask = companyOpen) { api.spending.costs(from, utcMonthStart(from, 1)) }
 
     val everyone = agents.value.orEmpty()
     // Only these propose into a memory of their own: the others write into it at once.
