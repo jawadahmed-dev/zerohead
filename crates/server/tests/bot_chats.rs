@@ -630,6 +630,8 @@ async fn stop_ends_everything_and_the_last_reply_can_be_asked_for_again() {
     let page = w.page(&main).await;
     assert_eq!(page["chat"]["state"], "failed");
     assert_eq!(page["entries"][3]["run"]["error"], "It broke");
+    // The failed reply says why. No other line repeats it.
+    assert_eq!(kinds(&page), ["owner", "owner", "failure", "failure"]);
     assert_eq!(page["chat"]["retry_seq"], 4);
     assert_eq!(
         w.fails(

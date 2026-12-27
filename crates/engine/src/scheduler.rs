@@ -2052,7 +2052,10 @@ impl Engine {
         if db.outlived_its_chat(&run.id)? {
             return Ok(());
         }
-        if let Some(task_id) = &run.task_id {
+        // In a chat the failed reply is an entry of its own, with the reason and Retry.
+        if let Some(task_id) = &run.task_id
+            && !db.is_in_bot_chats(task_id)?
+        {
             let error = run.error.as_deref().unwrap_or("no error was reported");
             let body = format!("Run {how}: {error}. It will not be retried automatically.");
             self.add_comment(company_id, &Actor::System, task_id, &body)?;

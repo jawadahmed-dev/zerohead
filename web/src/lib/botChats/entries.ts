@@ -70,6 +70,8 @@ function replyEntry(entry: BotEntry, run: BotRun | undefined, body: string, fact
   const state =
     !run || run.status === "succeeded" ? "done" : run.status === "cancelled" ? "stopped" : ("failed" as const);
   const from = run?.started_at ?? run?.created_at;
+  // A tool that fails gives its reason as its answer too. It is said once, under the reply.
+  if (state === "failed" && body.trim() && body.trim() === run?.error?.trim()) body = "";
   return {
     kind: "reply",
     seq: entry.seq,
@@ -156,7 +158,7 @@ export function chatEntry(entry: BotEntry, facts: EntryFacts): ChatEntry | null 
       if (!run) return { ...base, kind: "failure", body: body || `${bot} could not answer.` };
       // The reply after it tells the rest.
       if (run.retried) {
-        return { ...base, kind: "note", body: `${runModel(run) || "The first model"} failed, so another one answered.` };
+        return { ...base, kind: "note", body: `${runModel(run) || "The first model"} failed, so another one was tried.` };
       }
       return replyEntry(entry, run, body, facts);
     }
