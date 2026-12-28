@@ -32,7 +32,9 @@ $app = Join-Path $env:LOCALAPPDATA 'Programs\zerohead-desktop'
 $own = Join-Path $env:LOCALAPPDATA 'app.zerohead.desktop'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead'
 $ownKey = 'HKCU:\Software\zerohead\zerohead'
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# The app's plugin writes the second one when it runs as an administrator, as on GitHub's runner.
+$runKeys = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+function Get-LoginEntry { @($runKeys | Where-Object { Get-ItemProperty $_ -Name zerohead -ErrorAction SilentlyContinue }) }
 $links = @((Join-Path ([Environment]::GetFolderPath('Programs')) 'zerohead.lnk'), (Join-Path ([Environment]::GetFolderPath('Desktop')) 'zerohead.lnk'))
 foreach ($there in @($data, $app, $own, $uninstallKey, $ownKey) + $links) {
   if (Test-Path -LiteralPath $there) { throw "$there is on this computer: this test would touch it" }
@@ -258,7 +260,7 @@ public static class StandIn {
   $script:serverPid = Get-ListenerPid
   Test-Service 'its first start'
   Save-Screen 'windows-first-start'
-  Check 'the app starts at login' ($null -ne (Get-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue))
+  Check "the app starts at login ($(Get-LoginEntry))" (@(Get-LoginEntry).Count -eq 1)
 
   # The app closes at an upgrade, and the service goes on: the same process answers.
   Check 'an upgrade over the running app works' ((Run $setup '/P /UPDATE') -eq 0)
@@ -277,7 +279,7 @@ public static class StandIn {
   Uninstall
   Check 'the uninstaller closes the running app' ($script:appProcess.WaitForExit(5000))
   Test-Gone
-  Check 'it no longer starts at login' ($null -eq (Get-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue))
+  Check 'it no longer starts at login' (@(Get-LoginEntry).Count -eq 0)
   Check 'the scheduled task is gone' ($null -eq (Get-TestTask))
   Check 'its process has ended and nothing answers' (-not (Get-Process -Id $script:serverPid -ErrorAction SilentlyContinue) -and (Get-ListenerPid) -eq 0)
   Check 'the installed server is gone' (-not (Test-Path -LiteralPath $installed))
@@ -295,7 +297,7 @@ public static class StandIn {
   Start-Sleep -Seconds 1
   # All of these are this test's: none existed when it began.
   Remove-Item -LiteralPath $data, $app, $own, $tmp -Recurse -Force -ErrorAction SilentlyContinue
-  Remove-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue
+  Remove-ItemProperty $runKeys -Name zerohead -ErrorAction SilentlyContinue
   Remove-Item -Path $uninstallKey, $ownKey -Recurse -Force -ErrorAction SilentlyContinue
   $links | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
 }
