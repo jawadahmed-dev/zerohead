@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "testRunner": "vitest",
+  "vitest": { "configFile": "vitest.mutation.config.ts", "related": true },
+  "coverageAnalysis": "perTest",
+  "ignoreStatic": true,
+  "mutator": { "excludedMutations": ["StringLiteral"] },
+  "mutate": ["device/*.ts"],
+  "ignorePatterns": [".wrangler"],
+  "reporters": ["clear-text", "json", "html"],
+  "clearTextReporter": { "allowColor": false, "logTests": false },
+  "concurrency": 4
+}

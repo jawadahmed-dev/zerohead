@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Task, Team } from "../api/types";
 import {
+  agentAboveTeam,
   agentsByTeam,
+  teamAndInside,
+  teamPeople,
   reportsThroughWords,
   teamOutline,
   teamPath,
@@ -232,5 +235,39 @@ describe("the assignee menu (plan/22 milestone 3)", () => {
     expect(assigneeFields("", true)).toEqual({ assignee_agent_id: null, assignee_team_id: null });
     // A computer below level 21 is never sent a team field.
     expect(assigneeFields("", false)).toEqual({ assignee_agent_id: null });
+  });
+});
+
+describe("everyone in a team", () => {
+  // A team's budget counts these agents, so one too few lets spend through.
+  it("is who is in it and in every team inside it, in whatever order they are listed", () => {
+    const { agents, teams } = org();
+    const deep = [team("Icons", { parent_team_id: "Frontend" }), ...teams].reverse();
+    const all = [...agents, agent("Ira", { team_id: "Icons" })];
+    expect([...teamAndInside("Developers", deep)].sort()).toEqual(["Backend", "Developers", "Frontend", "Icons"]);
+    expect(teamPeople("Developers", all, deep).map((a) => a.id).sort()).toEqual(["Ben", "Fay", "Ira"]);
+    expect(teamPeople("Design", all, deep).map((a) => a.id)).toEqual(["Dee"]);
+    expect(teamPeople("Icons", all, deep).map((a) => a.id)).toEqual(["Ira"]);
+  });
+
+  it("does not hang on teams that sit in each other", () => {
+    const circle = [team("a", { parent_team_id: "b" }), team("b", { parent_team_id: "a" })];
+    expect([...teamAndInside("a", circle)].sort()).toEqual(["a", "b"]);
+    expect(agentAboveTeam("a", circle)).toBeNull();
+    expect(teamPath(circle[0]!, circle)).toBe("b › a");
+  });
+
+  it("is led by the nearest agent going up", () => {
+    const teams = [team("top", { parent_agent_id: "Cora" }), team("mid", { parent_team_id: "top", parent_agent_id: "Max" }), team("low", { parent_team_id: "mid" }), team("lost", { parent_team_id: "gone" })];
+    expect(["top", "mid", "low", "lost", "none"].map((id) => agentAboveTeam(id, teams))).toEqual(["Cora", "Max", "Max", null, null]);
+  });
+
+  it("asks nothing of the owner about a task that is over, or whose team is not known yet", () => {
+    const given = (extra: object) => ({ id: "t", status: "todo", assignee_team_id: "top", ...extra }) as Task;
+    const waits = (task: Task) => teamTasksWaiting([task], [], [team("other"), team("top")]).map((item) => item.team.id);
+    expect(waits(given({}))).toEqual(["top"]);
+    for (const over of [{ status: "done" }, { status: "cancelled" }, { assignee_team_id: "gone" }, { assignee_team_id: null }]) {
+      expect(waits(given(over))).toEqual([]);
+    }
   });
 });

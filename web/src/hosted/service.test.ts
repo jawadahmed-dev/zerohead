@@ -14,11 +14,15 @@ import {
   forgetDevice,
   getAccount,
   getMarketing,
+  listDevices,
+  removePushSubscription,
+  renameComputer,
   resendMarketingConfirmation,
   setMarketing,
   signIn,
   signOut,
   signUp,
+  vapidPublicKey,
 } from "./service";
 
 function respond(status: number, body: unknown) {
@@ -89,6 +93,52 @@ describe("the account calls", () => {
     await expect(signIn("a@b.co", "x")).rejects.toMatchObject({ status: 403, code: "plan_limit_exceeded" });
     respond(502, "not json");
     await expect(signIn("a@b.co", "x")).rejects.toBeInstanceOf(DeviceRequestError);
+  });
+
+  it("sends what was typed as JSON, and no body where there is none", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ devices: [] }));
+    await signIn("a@b.co", "pw-12345678");
+    await listDevices();
+    const [asked, read] = spy.mock.calls.map(([, init]) => init!);
+    expect(JSON.parse(asked!.body as string)).toEqual({ email: "a@b.co", password: "pw-12345678" });
+    expect(asked!.headers).toEqual({ "content-type": "application/json" });
+    expect([read!.body, read!.headers]).toEqual([undefined, undefined]);
+  });
+
+  it("always has words for a failure", async () => {
+    const says = async (status: number, body: unknown) => {
+      respond(status, body);
+      return signIn("a@b.co", "x").catch((error: DeviceRequestError) => [error.code, error.message]);
+    };
+    expect(await says(403, { error: { code: "limit", message: "One device only." } })).toEqual(["limit", "One device only."]);
+    expect(await says(401, { code: "WRONG", message: "Wrong password." })).toEqual(["WRONG", "Wrong password."]);
+    for (const body of [null, {}, { error: {} }, { error: { code: 4, message: ["x"] } }]) {
+      expect(await says(502, body)).toEqual(["request_failed", "The service answered 502."]);
+    }
+  });
+
+  it("takes a token of the wrong shape for a link that does not work, and no other failure", async () => {
+    respond(400, { error: { code: "invalid", message: "x" } });
+    expect(await confirmMarketing("tok")).toBe("not_valid");
+    respond(500, { error: { code: "internal_error", message: "x" } });
+    await expect(confirmMarketing("tok")).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("is done when there was no push subscription to remove, but not when the service failed", async () => {
+    const spy = respond(404, { error: { code: "not_found", message: "x" } });
+    await expect(removePushSubscription("d/1")).resolves.toBeUndefined();
+    expect([spy.mock.calls[0]![1]!.method, spy.mock.calls[0]![0]]).toEqual(["DELETE", "/v1/devices/d%2F1/push-subscription"]);
+    respond(500, { error: { code: "internal_error", message: "x" } });
+    await expect(removePushSubscription("d1")).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("names a computer and reads the push key", async () => {
+    const spy = respond(200, { computer: { id: "c/1", name: "Studio" } });
+    expect((await renameComputer("c/1", "Studio")).name).toBe("Studio");
+    const [url, init] = spy.mock.calls[0]!;
+    expect([init!.method, url, JSON.parse(init!.body as string)]).toEqual(["PATCH", "/v1/computers/c%2F1", { name: "Studio" }]);
+    respond(200, { vapid_public_key: "BK" });
+    expect(await vapidPublicKey()).toBe("BK");
   });
 
   it("no session is `null`, not an error, and not a failed request; any other failure is", async () => {

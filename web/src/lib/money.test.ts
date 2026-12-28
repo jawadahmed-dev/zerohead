@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatMoneyE7,
   formatPlainDollars,
+  formatPricedOrNull,
   parseDollarsToE7,
   percentOf,
   sumE7,
@@ -112,6 +113,20 @@ describe("percentOf and sumE7", () => {
     expect(percentOf(250_000_000, 100_000_000)).toBe(250);
     expect(percentOf(1, 0)).toBe(100);
     expect(percentOf(0, 0)).toBe(0);
+  });
+
+  it("counts nothing for what is no whole number of units", () => {
+    expect([percentOf(NaN, 100), percentOf(1.5, 100), percentOf(50, NaN), percentOf(-1, 100), percentOf(1, -1)]).toEqual([0, 0, 0, 0, 100]);
+    expect(sumE7([1, NaN, 2.5, Infinity, 2])).toBe(3);
+  });
+
+  it("writes an amount that can be typed again, and nothing for one that cannot", () => {
+    expect([0, 1, 125_000_000, 250_000_000].map(formatPlainDollars)).toEqual(["0", "0.0000001", "12.5", "25"]);
+    expect([-1, 1.5, NaN].map(formatPlainDollars)).toEqual(["", "", ""]);
+  });
+
+  it("never shows an unknown price as nothing", () => {
+    expect([formatPricedOrNull(null), formatPricedOrNull(undefined), formatPricedOrNull(0), formatPricedOrNull(1)]).toEqual([null, null, "$0.00", "$0.01"]);
   });
 
   it("sums without drift", () => {

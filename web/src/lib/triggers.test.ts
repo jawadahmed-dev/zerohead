@@ -227,6 +227,31 @@ describe("trigger config form", () => {
     expect(parseTriggerCap("")).toBeNull();
   });
 
+  // A cap read wrong starts more runs than the owner allowed.
+  it("takes a cap only as a whole number up to 60", () => {
+    expect([" 6 ", "00", "007"].map(parseTriggerCap)).toEqual([6, 0, 7]);
+    expect(["6x", "x6", "6 0", "1e1", "+6", "99999999999999999999"].map(parseTriggerCap)).toEqual([null, null, null, null, null, null]);
+  });
+
+  it("calls the options changed as soon as one of them is", () => {
+    const field = (name: string, initial: string) => ({ name, initial }) as never;
+    const says = (over: object) =>
+      describeTriggerDefaults({ rule: "create_task", template: " ", perHour: "6", perDay: "30", resume: "owner", optionalFields: [], values: {}, ...over });
+    expect(says({})).toBe("Defaults: up to 6/hr, 30/day · pauses for you at cap.");
+    expect(says({ perHour: "7" })).toBe("Options: up to 7/hr, 30/day · pauses for you at cap.");
+    expect(says({ perDay: "31" })).toBe("Options: up to 6/hr, 31/day · pauses for you at cap.");
+    expect(says({ perDay: "x" })).toMatch(/^Options: check task caps/);
+    expect(says({ resume: "auto" })).toBe("Options: up to 6/hr, 30/day · auto-resumes at cap.");
+    expect(says({ template: "{subject}" })).toMatch(/^Options: .* · custom title\.$/);
+    const record = { rule: "record" };
+    const [preset, empty] = [field("a", " x "), field("b", "")];
+    expect(says({ ...record, optionalFields: [preset], values: { a: "x" } })).toBe("Defaults: using default trigger settings.");
+    expect(says({ ...record, optionalFields: [preset, empty], values: { a: "x " } })).toBe("Defaults: 2 trigger settings (1 preset).");
+    expect(says({ ...record, optionalFields: [empty] })).toBe("Defaults: 1 optional trigger setting.");
+    expect(says({ ...record, optionalFields: [empty, empty] })).toBe("Defaults: 2 optional trigger settings.");
+    expect(says({ ...record, optionalFields: [preset, empty], values: { a: "", b: "y" } })).toBe("Options: 2 custom trigger settings.");
+  });
+
   it("handles falsy defaults (false, 0, empty/populated lists) cleanly through partition and build", () => {
     const fields = configFields({
       type: "object",

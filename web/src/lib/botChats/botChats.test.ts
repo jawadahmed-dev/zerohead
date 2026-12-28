@@ -387,6 +387,66 @@ describe("drafts", () => {
     vi.useRealTimers();
   });
 
+  it("writes at once when the page goes, and one time only", () => {
+    vi.useFakeTimers();
+    const storage = new Memory();
+    const written = vi.spyOn(storage, "setItem");
+    const drafts = new Drafts(storage);
+    drafts.set("a", { text: "Hel" });
+    vi.advanceTimersByTime(299);
+    drafts.set("a", { text: "Hello" });
+    vi.advanceTimersByTime(299);
+    expect(written).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(new Drafts(storage).get("a").text).toBe("Hello");
+    vi.advanceTimersByTime(1_000);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(written).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("reads back only what is a draft", () => {
+    const storage = new Memory();
+    const put = (key: string, value: unknown) => storage.setItem(`zerohead.bot_draft.${key}`, JSON.stringify(value));
+    put("words", { text: "Hi", quote: { seq: "1", text: "x" } });
+    put("quote", { text: "", quote: { seq: 1, from: "bot", text: "x" } });
+    put("number", { text: 4 });
+    put("nothing", null);
+    put("empty", { text: "  " });
+    storage.setItem("zerohead.other", JSON.stringify({ text: "No" }));
+    const drafts = new Drafts(storage);
+    expect([...drafts.heldKeys()].sort()).toEqual(["quote", "words"]);
+    expect(drafts.get("words")).toEqual({ text: "Hi" });
+    expect(drafts.get("quote").quote?.seq).toBe(1);
+    expect(drafts.get("number")).toEqual({ text: "" });
+  });
+
+  it("tells who listens, until he stops", () => {
+    const drafts = new Drafts(null);
+    const heard = vi.fn();
+    const stop = drafts.subscribe(heard);
+    drafts.set("a", { text: "H" });
+    drafts.drop();
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect([drafts.get("a"), drafts.heldKeys().size]).toEqual([{ text: "" }, 0]);
+    stop();
+    drafts.set("a", { text: "H" });
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the newer quote when a message is put back, and the blanks he typed", () => {
+    const drafts = new Drafts(null);
+    const quote = (seq: number) => ({ seq, from: "bot" as const, text: "q" }) as never;
+    drafts.set("a", { text: "  " });
+    expect(drafts.get("a").text).toBe("  ");
+    drafts.putBack("a", "older", quote(1));
+    expect(drafts.get("a")).toEqual({ text: "older", quote: quote(1) });
+    drafts.putBack("a", "oldest", quote(2));
+    expect(drafts.get("a")).toEqual({ text: "oldest\n\nolder", quote: quote(1) });
+    drafts.set("a", { quote: undefined });
+    expect("quote" in drafts.get("a")).toBe(false);
+  });
+
   it("says which conversations have one, and only when that changes", () => {
     const drafts = new Drafts(null);
     drafts.set("a", { text: "H" });
@@ -534,6 +594,145 @@ describe("the outbox", () => {
     expect(outbox.all()[0]).toMatchObject({ state: "failed", error: "You cancelled the upload." });
     expect(state.sent).toEqual([]);
     expect(outbox.all()[0]!.percent).toBeUndefined();
+  });
+
+  it("sends what it was given: the quote, and no field for what there is not", async () => {
+    const { outbox, ports } = setUp();
+    outbox.add(message("a", { quote: { seq: 4, from: "bot", text: "q" } as never }));
+    outbox.add(message("b"));
+    await settle();
+    expect(ports.send.mock.calls.map(([params]) => params)).toEqual([
+      { company_id: "co", task_id: "t", generation: 1, key: "a", body: "a", reply_to_seq: 4 },
+      { company_id: "co", task_id: "t", generation: 1, key: "b", body: "b" },
+    ]);
+  });
+
+  it("waits, and does not fail, when the connection goes while it sends", async () => {
+    const { outbox, state, ports } = setUp();
+    ports.send.mockImplementationOnce(async () => {
+      state.connected = false;
+      throw lost();
+    });
+    outbox.add(message("a"));
+    outbox.add(message("b"));
+    await settle();
+    expect(states(outbox)).toEqual(["offline", "offline"]);
+    expect(outbox.all().every((m) => m.error === undefined)).toBe(true);
+    state.connected = true;
+    // A connection that came back is a new start: three tries again.
+    state.answers = [lost(), lost(), 1];
+    outbox.resume();
+    await settle();
+    expect(states(outbox)).toEqual(["sent", "sent"]);
+  });
+
+  it("does not hold one chat back for another", async () => {
+    const { outbox, state, ports } = setUp();
+    ports.send.mockImplementationOnce(() => new Promise(() => undefined));
+    outbox.add(message("a"));
+    outbox.add(message("b"));
+    outbox.add(message("c", { chat: "d" }));
+    await settle();
+    expect(state.sent).toEqual(["c"]);
+    expect(states(outbox)).toEqual(["sending", "sending", "sent"]);
+  });
+
+  it("sends nothing again when the connection comes back and nothing waited for it", async () => {
+    const { outbox, state } = setUp();
+    state.answers = [new ApiError({ code: "conflict", message: "No." })];
+    outbox.add(message("a"));
+    await settle();
+    outbox.resume();
+    await settle();
+    expect(state.sent).toEqual(["a"]);
+    expect(states(outbox)).toEqual(["failed"]);
+  });
+
+  it("brings files again for a message that was refused, but not for one whose answer was lost", async () => {
+    const { outbox, state, ports } = setUp();
+    const files = [new File(["x"], "a.png")];
+    state.answers = [lost(), lost(), lost()];
+    outbox.add(message("a", { files }));
+    await settle();
+    outbox.sendAgain("a");
+    await settle();
+    expect(ports.stage).toHaveBeenCalledTimes(1);
+    state.answers = [new ApiError({ code: "conflict", message: "No." })];
+    outbox.add(message("b", { files }));
+    await settle();
+    outbox.sendAgain("b");
+    await settle();
+    expect(ports.stage).toHaveBeenCalledTimes(3);
+    expect(states(outbox)).toEqual(["sent", "sent"]);
+  });
+
+  it("forgets the files on the computer of a message that is taken back", async () => {
+    const { outbox, state } = setUp();
+    state.answers = [lost(), lost(), lost()];
+    outbox.add(message("a", { files: [new File(["x"], "a.png")] }));
+    outbox.add(message("b"));
+    await settle();
+    expect(outbox.take("a")?.files).toHaveLength(1);
+    expect(state.unstaged).toEqual(["up-a.png"]);
+    expect(outbox.all().map((m) => m.key)).toEqual(["b"]);
+    expect(outbox.take("gone")).toBeUndefined();
+  });
+
+  it("says how far all its files are, and forgets the first when the second does not get there", async () => {
+    const { outbox, state, ports } = setUp();
+    const seen: (number | undefined)[] = [];
+    outbox.subscribe(() => void seen.push(outbox.all()[0]?.percent));
+    ports.stage.mockImplementation(async (_m: OutMessage, file: File, progress: (n: number) => void) => {
+      progress(file.size / 2);
+      if (file.name === "b.png") throw new ApiError({ code: "invalid", message: "Too big." });
+      return `up-${file.name}`;
+    });
+    outbox.add(message("a", { files: [new File(["x".repeat(20)], "a.png"), new File(["x".repeat(80)], "b.png")] }));
+    await settle();
+    expect(seen.filter((percent, i) => percent !== undefined && percent !== seen[i - 1])).toEqual([0, 10, 20, 60]);
+    expect(state.unstaged).toEqual(["up-a.png"]);
+    expect(state.sent).toEqual([]);
+    expect(outbox.all()[0]).toMatchObject({ state: "failed", refused: true, error: "Too big." });
+    expect(outbox.all()[0]!.percent).toBeUndefined();
+  });
+
+  it("drops everything at a sign-out, and stops what is on its way", async () => {
+    const storage = new Memory();
+    const { outbox, state } = setUp(storage);
+    outbox.add(message("a", { files: [new File(["x"], "a.png")] }));
+    expect(storage.length).toBe(1);
+    outbox.drop();
+    await settle();
+    expect([outbox.all(), state.sent, storage.length]).toEqual([[], [], 0]);
+  });
+
+  it("takes out only messages of that chat that are over and among its entries", async () => {
+    const { outbox, state } = setUp();
+    outbox.add(message("a"));
+    outbox.add(message("b"));
+    outbox.add(message("c", { chat: "d" }));
+    await settle();
+    state.connected = false;
+    outbox.add(message("e"));
+    const [, b, , e] = outbox.all();
+    outbox.settled("c", [b!, e!]);
+    expect(outbox.all().map((m) => m.key)).toEqual(["b", "c", "e"]);
+    const before = outbox.all();
+    outbox.settled("c", [b!, e!]);
+    expect(outbox.all()).toBe(before);
+  });
+
+  it("keeps nothing of what was sent, and reads back only what is a message", async () => {
+    const storage = new Memory();
+    const { outbox } = setUp(storage);
+    outbox.add(message("a"));
+    await settle();
+    expect(storage.length).toBe(0);
+    storage.setItem("zerohead.bot_outbox.local", JSON.stringify([null, { key: "x", chat: "c" }, { key: 1, chat: "c", body: "b" }, { key: "y", body: "b" }, message("ok", { refused: true })]));
+    expect(setUp(storage).outbox.all()).toMatchObject([{ key: "ok", state: "failed", refused: undefined }]);
+    storage.setItem("zerohead.bot_outbox.local", "{");
+    expect(setUp(storage).outbox.all()).toEqual([]);
+    expect(new Outbox(setUp().ports, storage, "other").all()).toEqual([]);
   });
 
   it("never sends by itself what was on its way before a reload", async () => {

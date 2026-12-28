@@ -54,4 +54,17 @@ describe("pairing with a code", () => {
     await expect(client.pair("ABCDE-FGHJK", "Phone")).rejects.toBeInstanceOf(DeviceRequestError);
     expect(await client.pairedSession()).toBeNull();
   });
+
+  it("returns the computer this device is paired with, and removes the device itself", async () => {
+    const paired = { device: { id: "d1", name: "Phone" }, computer: { id: "c1", name: "Studio" } };
+    const { client, calls } = clientWith((_url, init) =>
+      init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ paired }),
+    );
+    expect(await client.pairedSession()).toEqual(paired);
+    await client.forgetPaired();
+    expect(calls.map(({ url, init }) => [init.method, url])).toEqual([
+      ["GET", "https://connect.example/v1/pairing/session"],
+      ["DELETE", "https://connect.example/v1/devices/me"],
+    ]);
+  });
 });

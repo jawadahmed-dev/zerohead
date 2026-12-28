@@ -32,6 +32,33 @@ it("falls back to files, preserves meaningful names and handles nameless media",
   ]);
 });
 
+it("renames only what the browser named, by the type of the file", () => {
+  const names = (...files: [string, string][]) =>
+    clipboardMedia({ files: files.map(([name, type]) => new File(["a"], name, { type })) } as unknown as DataTransfer).map((f) => f.name);
+  expect(names(["my image.png", "image/png"], ["image of a cat.png", "image/png"], ["blob.tar.png", "image/png"])).toEqual([
+    "my image.png", "image of a cat.png", "blob.tar.png",
+  ]);
+  expect(names(["Pasted image.png", "image/png"], ["pasted-image.jpg", "image/jpeg"], ["image.png", "application/octet-stream"], ["VIDEO.MP4", ""])).toEqual([
+    expect.stringMatching(/^image-\d+-\d+\.png$/), expect.stringMatching(/^image-\d+-\d+\.jpg$/),
+    expect.stringMatching(/^image-\d+-\d+\.png$/), expect.stringMatching(/^video-\d+-\d+\.mp4$/),
+  ]);
+  // Renamed, an SVG could pass for a picture that is allowed.
+  expect(names(["image.svg", "image/svg+xml"])).toEqual(["image.svg"]);
+});
+
+it("takes media by its name when the browser gives no type, and nothing that only mentions one", () => {
+  const taken = (name: string, type = "") => clipboardMedia({ files: [new File(["a"], name, { type })] } as unknown as DataTransfer).length;
+  expect(["a.png", "a.jpg", "a.JPEG", "a.webm", "a.flac", "a.opus"].map((name) => taken(name))).toEqual([1, 1, 1, 1, 1, 1]);
+  expect([taken("a.png.txt"), taken("png"), taken("a", "text/image/png"), taken("a.pdf", "application/pdf")]).toEqual([0, 0, 0, 0]);
+});
+
+it("counts every file over the limit, and says nothing of a limit that was not reached", () => {
+  expect(validateMediaBatch([image], 0, true)).toEqual({ accepted: [image], rejected: [] });
+  const over = validateMediaBatch([image, image, image], MAX_STAGED_FILES_PER_BATCH, true);
+  expect(over.accepted).toEqual([]);
+  expect(over.rejected).toEqual([expect.stringContaining("(3 skipped)")]);
+});
+
 it("leaves text and non-media alone", () => {
   expect(clipboardMedia({ items: [{ kind: "string" }], files: [new File(["a"], "file.txt")] } as unknown as DataTransfer))
     .toEqual([]);

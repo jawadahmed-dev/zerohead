@@ -1,5 +1,6 @@
 import { isApiError } from "../api/types";
 import { externalLine } from "./connectors";
+import { stripInlineMarkdown } from "./inbox";
 import { parseTrackerWriteRequest, TRACKER_WRITE_KIND, trackerWriteSummary } from "./trackers";
 
 /** Default path where the server writes a decision into company memory. */
@@ -108,11 +109,10 @@ export interface ApprovalAsk {
 /** Markdown marks removed, so a heading or a list item reads as a sentence. */
 function plainText(markdown: string): string {
   return markdown
-    .replace(/^\s{0,3}(#{1,6}|[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/[*_`]+/g, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
+    .split("\n")
+    .map((line) => stripInlineMarkdown(line.trim()))
+    .filter(Boolean)
+    .join(" ");
 }
 
 function firstSentence(text: string, max = 240): string {

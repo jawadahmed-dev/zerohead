@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { BotFileInfo, BotFilesView } from "../api/types";
+import type { BotFileInfo, BotFilesView, InboxItem } from "../api/types";
 import {
+  agentFileHref,
   charCount,
   fileLineWords,
+  fileOf,
+  fileQuestionFromInbox,
   fileQuestions,
   fileStateWords,
   longWords,
   lookalikeWords,
   questionWords,
+  sameQuestion,
   textDiff,
   untilDecided,
   unusableWords,
@@ -43,6 +47,34 @@ describe("what the owner is asked about an agent's files", () => {
 
   it("is nothing for an archived agent, whose changed file has no question", () => {
     expect(fileQuestions(view(file({ state: "changed" })))).toEqual([]);
+  });
+
+  it("asks about a file that is gone or cannot be read, and not about one that is only not written yet", () => {
+    const asked = (state: string) => fileQuestions(view(file({ state: state as never, review_id: "r1" }))).map((q) => q.kind);
+    expect([asked("deleted"), asked("unusable"), asked("waiting"), asked("saved")]).toEqual([["deleted"], ["unusable"], [], []]);
+  });
+
+  it("reads the same question from the Inbox, and none from an item that is done or another kind", () => {
+    const item = (title: string, over: Partial<InboxItem> = {}) =>
+      ({ kind: "bot_file", title, bot_file_path: "soul.md", done_at: null, ...over }) as InboxItem;
+    const kind = (title: string) => fileQuestionFromInbox(item(title))?.kind;
+    expect(kind("Ada's instructions were changed outside zerohead")).toBe("changed");
+    expect(kind("Ada's instructions were deleted outside zerohead")).toBe("deleted");
+    expect(kind("Ada's instructions file cannot be read")).toBe("unusable");
+    expect(kind("Ada suggested a change to its instructions")).toBe("suggested");
+    for (const over of [{ done_at: 1 }, { kind: "approval" }, { bot_file_path: null }, { bot_file_path: "notes/a.md" }]) {
+      expect(fileQuestionFromInbox(item("x", over as never))).toBeNull();
+    }
+    const [soul, notes] = [{ path: "soul.md", kind: "changed" }, { path: "memory.md", kind: "changed" }] as const;
+    expect([sameQuestion(soul, { ...soul }), sameQuestion(soul, notes), sameQuestion(soul, { ...soul, kind: "deleted" })]).toEqual([true, false, false]);
+  });
+
+  it("opens the page at a file only for a file that has one", () => {
+    expect(agentFileHref("a/1")).toBe("/agents/a%2F1");
+    expect(agentFileHref("a1", "memory.md")).toBe("/agents/a1?file=memory.md");
+    expect(agentFileHref("a1", "notes/a.md")).toBe("/agents/a1");
+    expect(fileOf(view(file(), file({ path: "memory.md", approved: "n" })), "memory.md")?.approved).toBe("n");
+    expect([fileOf(view(file()), "memory.md"), fileOf(null, "soul.md")]).toEqual([undefined, undefined]);
   });
 
   it("is said in one sentence, whatever is asked", () => {
@@ -112,6 +144,37 @@ describe("the difference between two texts", () => {
     expect(textDiff("same", "same")).toBe("");
     // Lines that only moved apart are not said twice.
     expect(textDiff("a\nb\nc", "a\nx\nb\ny\nc")).toBe("@@\n a\n+x\n b\n+y\n c");
+  });
+
+  // The owner decides from this text, so what it shows must be exactly the two texts.
+  it("gives both texts back, and never says more changed than did", () => {
+    const pieces = ["a", "b", "c", "a b", ""];
+    let seed = 7;
+    const next = (below: number) => (seed = (seed * 48_271) % 2_147_483_647) % below;
+    const some = () => Array.from({ length: next(7) + 1 }, () => pieces[next(pieces.length)]!);
+    const longest = (a: string[], b: string[]): number =>
+      !a.length || !b.length
+        ? 0
+        : a[0] === b[0]
+          ? 1 + longest(a.slice(1), b.slice(1))
+          : Math.max(longest(a.slice(1), b), longest(a, b.slice(1)));
+    for (let round = 0; round < 300; round += 1) {
+      const [a, b] = [["start", ...some(), "end"], ["start", ...some(), "end"]];
+      const diff = textDiff(a.join("\n"), b.join("\n")).split("\n").filter((line) => line !== "@@" && line !== "");
+      const side = (mark: string) => diff.filter((line) => line[0] === mark).map((line) => line.slice(1));
+      const same = longest(a, b);
+      expect([side("-").length, side("+").length]).toEqual([a.length - same, b.length - same]);
+      // Where nothing was left out, each side reads as its text.
+      if (side(" ").length === same) {
+        const reads = (mark: string) => diff.filter((line) => line[0] === " " || line[0] === mark).map((line) => line.slice(1));
+        expect([reads("-"), reads("+")]).toEqual([a, b]);
+      }
+    }
+  });
+
+  it("shows three lines on each side of a change", () => {
+    const lines = Array.from({ length: 9 }, (_, i) => `${i}`);
+    expect(textDiff(lines.join("\n"), lines.with(4, "new").join("\n"))).toBe("@@\n 1\n 2\n 3\n-4\n+new\n 5\n 6\n 7");
   });
 
   it("leaves out what is far from any change", () => {

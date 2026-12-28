@@ -39,6 +39,22 @@ describe("classifyUploadFile", () => {
   });
 });
 
+it("goes by the type the browser gives, and by the end of the name only without one", () => {
+  const kind = (name: string, type = "") => {
+    const result = classifyUploadFile(new File(["x"], name, { type }));
+    return result.ok ? result.kind : null;
+  };
+  expect([kind("x.png.exe"), kind("x.mp4.txt"), kind("x.mp3.html"), kind("png")]).toEqual([null, null, null, null]);
+  expect([kind("x.png", "text/html"), kind("x.mp4", "application/pdf"), kind("x", " IMAGE/PNG ; a=b")]).toEqual([null, null, "image"]);
+  expect(classifyUploadFile(new File(["x"], "x.svg.png")).ok).toBe(true);
+});
+
+it("takes no audio where the computer is too old for it, and says so", () => {
+  expect(classifyUploadFile(new File(["x"], "x.wav"), false)).toEqual({ ok: false, error: expect.stringMatching(/^Update zerohead/) });
+  expect(classifyUploadFile(new File(["x"], "x.txt"), false)).toEqual({ ok: false, error: expect.not.stringContaining("MP3") });
+  expect(classifyUploadFile(new File(["x"], "x.png"), false).ok).toBe(true);
+});
+
 const base = { companyId: "co", taskId: "task", file: new File(["abc"], "x.jpg") };
 const start = { upload_id: "u", chunk_size: 2 };
 
@@ -99,6 +115,19 @@ describe("uploadTaskAttachment", () => {
     await expect(uploadTaskAttachment({ ...base, client: { rpc } })).rejects.toThrow("Rejected");
     expect(rpc).toHaveBeenLastCalledWith("attachments.upload_abort", { upload_id: "u" });
   });
+});
+
+// Without the check, a size of 0 sends the same piece for ever.
+it.each([0, -2, 0.5, NaN])("stops when the computer asks for pieces of %s bytes", async (chunk_size) => {
+  const rpc = vi.fn().mockResolvedValueOnce({ ...start, chunk_size }).mockResolvedValueOnce({});
+  await expect(uploadTaskAttachment({ ...base, client: { rpc } })).rejects.toThrow("Invalid upload chunk size.");
+  expect(rpc.mock.calls.map(([name]) => name)).toEqual(["attachments.upload_start", "attachments.upload_abort"]);
+});
+
+it("sends nothing of a file it does not take", async () => {
+  const rpc = vi.fn();
+  await expect(uploadTaskAttachment({ ...base, client: { rpc }, file: new File(["x"], "x.svg") })).rejects.toThrow(/SVG/);
+  expect(rpc).not.toHaveBeenCalled();
 });
 
 it("stages audio for a chat without a company, task or finish call", async () => {
