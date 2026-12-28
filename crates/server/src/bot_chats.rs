@@ -12,17 +12,18 @@ use zerohead_core::{
     BotChatsBringResult, BotChatsContentParams, BotChatsContentResult,
     BotChatsContinueAsWorkParams, BotChatsCreateThreadParams, BotChatsEntriesParams,
     BotChatsListParams, BotChatsListResult, BotChatsLookingParams, BotChatsOpenParams,
-    BotChatsOpenResult, BotChatsReadParams, BotChatsReadResult, BotChatsRenameParams,
-    BotChatsResultsParams, BotChatsResultsResult, BotChatsRetryParams, BotChatsRetryWorkParams,
-    BotChatsSearchParams, BotChatsSearchResult, BotChatsSendParams, BotChatsSendResult,
-    BotChatsSetModelParams, BotChatsSetStartParams, BotChatsSettingsParams, BotChatsStarParams,
-    BotChatsStarResult, BotChatsStartFreshParams, BotChatsStartFreshResult, BotChatsStopResult,
-    BotChatsTakeBackParams, BotChatsTakeBackResult, BotChatsWorkParams, BotConversation, BotDoing,
-    BotEntriesPage, BotEntry, BotFacts, BotResult, BotRow, BotSearchHit, BotSourceChat, BotStart,
-    BotState, BotThread, BotWait, BotWork, CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES,
-    CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId, ContextSource, DeviceId, Event, InboxItem,
-    MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface, SummaryKind, TaskComment, TaskId,
-    TaskStatus, ThreadFacts, ThreadFrom, ThreadState, ThreadsReturn, now_ms,
+    BotChatsOpenResult, BotChatsReactParams, BotChatsReactResult, BotChatsReadParams,
+    BotChatsReadResult, BotChatsRenameParams, BotChatsResultsParams, BotChatsResultsResult,
+    BotChatsRetryParams, BotChatsRetryWorkParams, BotChatsSearchParams, BotChatsSearchResult,
+    BotChatsSendParams, BotChatsSendResult, BotChatsSetModelParams, BotChatsSetStartParams,
+    BotChatsSettingsParams, BotChatsStarParams, BotChatsStarResult, BotChatsStartFreshParams,
+    BotChatsStartFreshResult, BotChatsStopResult, BotChatsTakeBackParams, BotChatsTakeBackResult,
+    BotChatsWorkParams, BotConversation, BotDoing, BotEntriesPage, BotEntry, BotFacts, BotResult,
+    BotRow, BotSearchHit, BotSourceChat, BotStart, BotState, BotThread, BotWait, BotWork,
+    CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES, CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId,
+    ContextSource, DeviceId, Event, InboxItem, MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface,
+    SummaryKind, TaskComment, TaskId, TaskStatus, ThreadFacts, ThreadFrom, ThreadState,
+    ThreadsReturn, now_ms,
 };
 use zerohead_engine::agent_config::mask_approval;
 use zerohead_store::{
@@ -935,6 +936,16 @@ pub(crate) fn star(state: &AppState, p: BotChatsStarParams) -> Outcome<BotChatsS
         .engine
         .announce_chat(&p.company_id, &db.bot_chat(&p.task_id)?);
     Ok(BotChatsStarResult { starred: p.starred })
+}
+
+/// It wakes nobody. The bot is told of it with its next reply.
+pub(crate) fn react(state: &AppState, p: BotChatsReactParams) -> Outcome<BotChatsReactResult> {
+    let db = ready(state, &p.company_id)?;
+    let reactions = db.react_as_owner(&p.task_id, p.seq, p.emoji.as_deref())?;
+    state
+        .engine
+        .announce_chat(&p.company_id, &db.bot_chat(&p.task_id)?);
+    Ok(BotChatsReactResult { reactions })
 }
 
 pub(crate) fn settings(state: &AppState, p: BotChatsSettingsParams) -> Outcome<BotResult> {

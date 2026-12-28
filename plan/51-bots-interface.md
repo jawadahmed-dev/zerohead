@@ -244,6 +244,15 @@ Nothing else crosses. The main chat's searches, summaries and memory pages leave
 | Back to the other chats | Passages from other chats are looked up by themselves, and the bot is told the last thing said in each | Only what the owner brings over |
 | Thread notes to the bot's memory | The bot may save something "everywhere" by itself | Only through a card |
 
+### 4.3 Emojis (the owner, 2026-12-28)
+
+The owner can put one emoji on a reply of the bot, and the bot one on a message of the owner (`message_react`). A new one replaces the last, and either side can take its own away.
+
+- The owner's emoji starts no run. The bot is told of it with its next reply, with the start of the message it is on, also when that message is older than what the prompt shows.
+- A thumbs up can answer a question of the bot. It never approves anything that needs Approve.
+- It is not an entry of the chat, so it counts as nothing unread and sends no notification.
+- With Answer only the bot puts none.
+
 ## 5. Bots handing work to bots
 
 **One tool:** `ask_bot {bot, brief, done_when, reply: "result" | "advice" | "none", files?}`. It makes a normal task for the other bot.

@@ -30,6 +30,7 @@ import app.zerohead.mobile.model.Attachment
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotDoing
 import app.zerohead.mobile.model.BotEntry
+import app.zerohead.mobile.model.BotReaction
 import app.zerohead.mobile.model.BotList
 import app.zerohead.mobile.model.BotLook
 import app.zerohead.mobile.model.BotPage
@@ -45,6 +46,7 @@ class ChatsContract : Contract(
     "BotThread" to BotThread.serializer(), "BotRow" to BotRow.serializer(), "BotChatsListResult" to BotList.serializer(), "BotWait" to BotWait.serializer(),
     "BotRun" to BotRun.serializer(), "BotConversation" to BotConversation.serializer(), "Attachment" to Attachment.serializer(), "BotEntry" to BotEntry.serializer(),
     "BotEntriesPage" to BotPage.serializer(),
+    "BotReaction" to BotReaction.serializer(),
     "BotVoice" to BotVoice.serializer(),
     "BotChatModel" to BotChatModel.serializer(),
     "BotStart" to BotStart.serializer(),

@@ -207,6 +207,7 @@ pub(crate) enum Kind {
     MemoryRead,
     MemorySearch,
     ChatSearch,
+    MessageReact,
     MemoryList,
     MemoryWrite,
     TaskGet,
@@ -239,6 +240,7 @@ fn zerohead_kind(name: &str) -> Option<Kind> {
         "task_create" => Kind::TaskCreate,
         "memory_search" => Kind::MemorySearch,
         "chat_search" => Kind::ChatSearch,
+        "message_react" => Kind::MessageReact,
         "memory_list" => Kind::MemoryList,
         "memory_read" => Kind::MemoryRead,
         "memory_write" => Kind::MemoryWrite,
@@ -992,6 +994,11 @@ fn say(action: &Action, tense: Tense, context: &SayContext<'_>) -> Vec<Part> {
                 ]
             }
         }
+        Kind::MessageReact => vec![text(if detail.is_empty() {
+            format!("{} an emoji away", verb("Took", "Taking"))
+        } else {
+            format!("{} with {detail}", verb("Reacted", "Reacting"))
+        })],
         Kind::MemoryList => vec![text(format!(
             "{} through the memory pages",
             verb("Looked", "Looking")

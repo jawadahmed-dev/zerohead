@@ -1799,3 +1799,65 @@ fn drafts_count_files_thread_notes_and_the_skill_body_before_accepting_a_message
     assert!(check(&[], None).is_err());
     assert!(f.db.pending_wakeups().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_emoji_starts_nothing_and_the_bot_is_told_with_its_next_reply() {
+    let f = fixture(|_| {});
+    let ada = f.bot("Ada");
+    let chat = f.main(&ada);
+    let first = f.turn(&chat, "Hello", "Shall I order the paper?").await;
+    assert!(first.contains("message_react") && !first.contains("## New reactions"));
+    let runs = f.runs().len();
+    f.db.react_as_owner(&chat, 2, Some("🎉")).unwrap();
+    // The last one counts, and only one stays.
+    let kept = f.db.react_as_owner(&chat, 2, Some("👍")).unwrap();
+    assert_eq!(kept.len(), 1);
+    f.tick().await;
+    assert_eq!(f.runs().len(), runs, "an emoji costs nothing");
+    assert!(
+        f.db.react_as_owner(&chat, 1, Some("👍")).is_err(),
+        "his own"
+    );
+    assert!(f.db.react_as_owner(&chat, 2, Some("👍 and more")).is_err());
+
+    // The next reply is told, with the words it is about.
+    f.say(&chat, "By Friday");
+    let (run, prompt) = f.start(&chat).await;
+    let said = section(&prompt, "New reactions");
+    assert!(said.contains("👍 on your message of "), "{said}");
+    assert!(said.contains("> Shall I order the paper?"), "{said}");
+    assert!(!prompt.contains("🎉"));
+    let older = section(&prompt, "Earlier messages");
+    assert!(
+        older.contains("(The owner reacted to this with 👍.)"),
+        "{older}"
+    );
+    assert!(section(&prompt, "New message").contains("Owner, message 3 ("));
+
+    // The bot's goes on the newest message it answers, and only on the owner's.
+    let (_, seq) = f.db.react_as_bot(&run.id, None, Some("❤")).unwrap();
+    assert_eq!(seq, 3);
+    f.db.react_as_bot(&run.id, Some(1), Some("👋")).unwrap();
+    assert!(f.db.react_as_bot(&run.id, Some(2), Some("👋")).is_err());
+    let late = f.say(&chat, "One more thing");
+    assert!(
+        f.db.react_as_bot(&run.id, Some(late), Some("👋")).is_err(),
+        "it has not read this one"
+    );
+    f.end(&run.id, RunOutcome::Succeeded, "Ordered.").await;
+    assert!(
+        f.db.react_as_bot(&run.id, None, Some("👋")).is_err(),
+        "over"
+    );
+
+    let (run, prompt) = f.start(&chat).await;
+    assert!(!prompt.contains("## New reactions"), "it was told already");
+    assert!(
+        prompt.contains("(You reacted to this with ❤️.)"),
+        "{prompt}"
+    );
+    f.end(&run.id, RunOutcome::Succeeded, "Yes").await;
+    f.db.react_as_owner(&chat, 2, None).unwrap();
+    let prompt = f.turn(&chat, "Thanks", "Sure").await;
+    assert!(!prompt.contains("👍"), "{prompt}");
+}

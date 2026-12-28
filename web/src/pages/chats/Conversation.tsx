@@ -19,6 +19,7 @@ import {
   useRetryReply,
   useRetryWork,
   useSetThreadStart,
+  useReactToEntry,
   useStarEntry,
   useStartFresh,
   useStopBotChat,
@@ -29,7 +30,7 @@ import { useBotFiles, useResolveBotFile } from "../../api/botFiles";
 import { queryKeys } from "../../api/events";
 import { useAnswerInbox, useCancelRun, useRunLog, useUpdateAgent } from "../../api/hooks";
 import { useApi } from "../../api/provider";
-import { hasHandoffs } from "../../api/serverInfo";
+import { hasHandoffs, hasReactions } from "../../api/serverInfo";
 import {
   isApiError,
   type AdapterKind,
@@ -331,6 +332,7 @@ export function Conversation(props: ConversationProps) {
 
   const createThread = useCreateThread();
   const star = useStarEntry();
+  const react = useReactToEntry();
   const takeBack = useTakeBack();
   const stop = useStopBotChat();
   const stopWork = useStopWork();
@@ -825,6 +827,12 @@ export function Conversation(props: ConversationProps) {
         onAct={onAct}
         link={link}
         messageMenu={messageMenu}
+        onReact={
+          hasReactions(connection.server)
+            ? (seq, emoji) =>
+                void act(() => react.mutateAsync({ ...here, seq, ...(emoji ? { emoji } : {}) }), "Your emoji could not be saved.")
+            : undefined
+        }
         files={filesOf}
         cards={(entry) => {
           const card = bySeq.get(entry.seq)?.card;

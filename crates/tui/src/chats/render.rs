@@ -1734,6 +1734,16 @@ fn entry_lines(
             });
         }
     }
+    for reaction in &entry.reactions {
+        let who = match reaction.by {
+            zerohead_core::ReactionBy::Owner => "You",
+            zerohead_core::ReactionBy::Bot => name,
+        };
+        lines.push(muted_line(
+            format!("{who} reacted with {}", one_line(&reaction.emoji)),
+            palette,
+        ));
+    }
     if facts.work() {
         for row in &entry.work {
             let row = app.chats.current_work(row);

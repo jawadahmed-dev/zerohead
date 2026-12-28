@@ -928,3 +928,43 @@ fn continuing_in_another_company_asks_before_switching() {
     assert_eq!(app.handle_key(confirm), KeyAction::SwitchCompany(other.id));
     assert!(app.chat_calls.is_empty());
 }
+
+#[test]
+fn an_emoji_goes_on_a_reply_and_the_bots_is_shown() {
+    let bots = json!({"reactions": [{"by": "bot", "emoji": "🎉", "at": 1}]});
+    let mut app = current(
+        json!({}),
+        vec![
+            entry(MAIN, 1, "owner", "It is sold", bots),
+            entry(MAIN, 2, "reply", "Shall I tell them?", json!({})),
+        ],
+    );
+    assert!(see(&app).contains("Ada reacted with 🎉"));
+    key(&mut app, 'a');
+    assert!(
+        !see(&app).contains("React with an emoji"),
+        "an older computer"
+    );
+    press(&mut app, KeyCode::Esc);
+    app.api_level = zerohead_core::REACTIONS_API_LEVEL;
+    key(&mut app, 'a');
+    key(&mut app, 'e');
+    let ask = Ask::React {
+        task: MAIN.into(),
+        seq: 2,
+        emoji: Some("👍".into()),
+    };
+    assert_eq!(key(&mut app, '1'), std::slice::from_ref(&ask));
+    let kept = vec![zerohead_core::BotReaction {
+        by: zerohead_core::ReactionBy::Owner,
+        emoji: "👍".into(),
+        at: 2,
+    }];
+    answer(&mut app, ask, Ok(Got::Reacted(kept)));
+    assert!(see(&app).contains("You reacted with 👍"));
+    key(&mut app, 'a');
+    key(&mut app, 'e');
+    assert!(see(&app).contains("Remove your emoji"));
+    let away = key(&mut app, '0');
+    assert!(matches!(&away[..], [Ask::React { emoji: None, .. }]));
+}

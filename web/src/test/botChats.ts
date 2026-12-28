@@ -429,6 +429,12 @@ export class FakeBotChats {
         this.tell(task);
         return { starred: entry.starred };
       }
+      case "bot_chats.react": {
+        const entry = this.of(task).entries.find((e) => e.seq === params.seq)!;
+        entry.reactions = params.emoji ? [{ by: "owner", emoji: params.emoji as string, at: 1 }] : undefined;
+        this.tell(task);
+        return { reactions: entry.reactions ?? [] };
+      }
       case "bot_chats.settings": {
         const { company_id: _company, agent_id, ...change } = params;
         const bot = this.bots.get(agent_id as string)!;
