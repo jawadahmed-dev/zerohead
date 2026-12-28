@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Notifications in the desktop app** have a switch and a test in **Settings → Notifications**.
+
 ### Changed
 
 - **Search (Ctrl/Cmd+K) stays empty until you type.** Each kind of result then starts with six, and **Show more** adds the next ones, also for older messages and more notes. The phone apps do the same.

@@ -652,8 +652,14 @@ async fn serve_inner<T: Transport>(
                 }
             }
             notice = crate::notices::next(&mut session.notices) => match notice {
-                Ok(notice) => {
+                Ok((only, notice)) => {
                     let Some(device) = &session.device else { continue };
+                    if only.is_none()
+                        && matches!(notice, zerohead_core::NoticePosted::Alert { .. })
+                        && !notices_on(state, device).await
+                    {
+                        continue;
+                    }
                     if !still_there(state, device, &mut checked_at).await {
                         return Stop::Ended(Ended::Revoked);
                     }
@@ -786,6 +792,15 @@ async fn device_exists(state: &AppState, device: &DeviceId) -> bool {
     matches!(
         tokio::task::spawn_blocking(move || store.device_exists(&device)).await,
         Ok(Ok(true))
+    )
+}
+
+/// Whether the owner left alerts on for this device. An alert is shown when that cannot be read.
+async fn notices_on(state: &AppState, device: &DeviceId) -> bool {
+    let (store, device) = (state.store.clone(), device.clone());
+    !matches!(
+        tokio::task::spawn_blocking(move || store.notices_on(&device)).await,
+        Ok(Ok(false))
     )
 }
 
@@ -1335,8 +1350,7 @@ async fn handle(
             session.subscriptions.remove(&company_id);
             rpc::result(Empty {})
         }
-        "notices.listen" => {
-            let Empty {} = params(raw)?;
+        "notices.listen" | "notices.status" | "notices.update" | "notices.test" => {
             still_known(&state, &device).await?;
             if session.remote {
                 return Err(RpcError::conflict(
@@ -1344,10 +1358,35 @@ async fn handle(
                 )
                 .into());
             }
-            session
-                .notices
-                .get_or_insert_with(|| state.notices.listen());
-            rpc::result(Empty {})
+            if method == "notices.update" {
+                let zerohead_core::NoticesUpdateParams { alerts } = params(raw)?;
+                let (store, device) = (state.store.clone(), device.clone());
+                blocking(move || Ok(store.set_notices_on(&device, alerts)?)).await?;
+            } else {
+                let Empty {} = params(raw)?;
+            }
+            match method.as_str() {
+                "notices.listen" => {
+                    session
+                        .notices
+                        .get_or_insert_with(|| state.notices.listen(device));
+                    rpc::result(Empty {})
+                }
+                "notices.test" => {
+                    if !state.notices.test(&device) {
+                        return Err(RpcError::invalid(
+                            "The zerohead app on this computer is not connected. Quit it, open it again, then try once more.",
+                        )
+                        .into());
+                    }
+                    rpc::result(Empty {})
+                }
+                _ => {
+                    let listening = state.notices.listens(&device);
+                    let alerts = blocking(move || Ok(state.store.notices_on(&device)?)).await?;
+                    rpc::result(zerohead_core::NoticesStatus { alerts, listening })
+                }
+            }
         }
         // The owner's Connect calls that wait on the service.
         "connect.account"

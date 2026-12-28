@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell, BellOff, BellRing } from "lucide-react";
 import { useApi } from "../api/provider";
-import { hasLiveNotifications } from "../api/serverInfo";
+import { hasLiveNotifications, hasNoticeControls } from "../api/serverInfo";
 import { useHosted } from "../hosted/context";
-import { desktopApp } from "../lib/desktop";
+import { desktopApp, type DesktopApp } from "../lib/desktop";
 import {
   browserPushEnv,
   disablePush,
@@ -132,24 +133,7 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
     );
   }
 
-  if (desktop) {
-    return (
-      <Card id="notifications" className="space-y-3 p-4">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-          <Bell className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-          Notifications on this device
-        </h2>
-        <p
-          data-testid="notifications-state"
-          data-state="desktop"
-          className="text-sm text-[var(--text-secondary)]"
-        >
-          The zerohead app on this computer shows them, also when its window is closed. To turn them
-          off, use this computer's own notification settings.
-        </p>
-      </Card>
-    );
-  }
+  if (desktop) return <DesktopNotificationsCard />;
 
   async function run(action: () => Promise<void>, failure: string) {
     setBusy(true);
@@ -182,12 +166,7 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
       <p data-testid="notifications-state" data-state={state.kind} className="text-sm text-[var(--text-secondary)]">
         {STATE_TEXT[state.kind]}
       </p>
-      <p className="text-xs text-[var(--text-muted)]">
-        You get one when an agent asks for an approval, a run fails, a budget warning or stop
-        happens, spend cannot be recorded, or a subscription window fills. Also when an agent
-        asks you a question, a team's task is waiting for you to pick an agent, or a Composio
-        account an agent needs has expired.
-      </p>
+      <WhenYouGetOne />
 
       {error ? <InlineAlert>{error}</InlineAlert> : null}
       {notice ? <InlineAlert tone="success">{notice}</InlineAlert> : null}
@@ -286,6 +265,110 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
             Alerts still arrive either way. A phone starts with this on, a desktop with it off.
           </p>
         </>
+      ) : null}
+    </Card>
+  );
+}
+
+function WhenYouGetOne() {
+  return (
+    <p className="text-xs text-[var(--text-muted)]">
+      You get one when an agent asks for an approval, a run fails, a budget warning or stop
+      happens, spend cannot be recorded, or a subscription window fills. Also when an agent
+      asks you a question, a team's task is waiting for you to pick an agent, or a Composio
+      account an agent needs has expired.
+    </p>
+  );
+}
+
+/** Where a system keeps its own switch for the app's notifications. */
+const SYSTEM_SETTINGS: Record<DesktopApp["platform"], string> = {
+  macos: "System Settings, under Notifications",
+  windows: "Windows Settings, under System, then Notifications",
+  linux: "your system's notification settings",
+};
+
+/**
+ * In zerohead's desktop app, which shows the notifications itself. The computer keeps the choice
+ * for this device, so the page needs nothing from the app.
+ */
+function DesktopNotificationsCard() {
+  const { client, connection } = useApi();
+  const queryClient = useQueryClient();
+  const known = connection.state === "connected" && hasNoticeControls(connection.server);
+  const status = useQuery({
+    queryKey: ["notices.status"],
+    queryFn: () => client.rpc("notices.status"),
+    enabled: known,
+    // The app connects by itself, and nothing tells the page.
+    refetchOnMount: "always",
+  });
+  const change = useMutation({
+    mutationFn: (alerts: boolean) => client.rpc("notices.update", { alerts }),
+    onSuccess: (saved) => queryClient.setQueryData(["notices.status"], saved),
+  });
+  const test = useMutation({ mutationFn: () => client.rpc("notices.test") });
+  const on = status.data?.alerts ?? true;
+  const place = SYSTEM_SETTINGS[desktopApp()?.platform ?? "linux"];
+  const error = change.error ?? test.error ?? status.error;
+
+  return (
+    <Card id="notifications" className="space-y-3 p-4">
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+        {on ? (
+          <Bell className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+        ) : (
+          <BellOff className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+        )}
+        Notifications on this computer
+      </h2>
+      <p
+        data-testid="notifications-state"
+        data-state="desktop"
+        className="text-sm text-[var(--text-secondary)]"
+      >
+        {on
+          ? "zerohead tells you when something needs you, also while its window is closed."
+          : "Off. What needs you is still in your Inbox, and the zerohead icon is marked."}
+      </p>
+      {on ? <WhenYouGetOne /> : null}
+      {status.data ? (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <label className="line-switch" htmlFor="desktop-alerts-switch">
+            <input
+              id="desktop-alerts-switch"
+              type="checkbox"
+              role="switch"
+              aria-label="Show notifications"
+              checked={on}
+              disabled={change.isPending}
+              onChange={(event) => {
+                test.reset();
+                change.mutate(event.target.checked);
+              }}
+            />
+            <span className="line-track" aria-hidden="true" />
+            <span className="text-sm text-[var(--text)]">Show notifications</span>
+          </label>
+          {on ? (
+            <Button
+              variant="secondary"
+              disabled={test.isPending}
+              onClick={() => {
+                change.reset();
+                test.mutate();
+              }}
+            >
+              Send a test
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <InlineAlert>{formatErrorMessage(error, "Could not do that. Try again.")}</InlineAlert>
+      ) : null}
+      {test.isSuccess && on ? (
+        <InlineAlert tone="success">Test sent. If you do not see it, allow zerohead in {place}.</InlineAlert>
       ) : null}
     </Card>
   );

@@ -213,7 +213,9 @@ Also not here: Intel Macs, Windows and Linux on ARM, the Mac App Store, the Micr
 - An alert: `{"kind":"alert","title","body","navigate"}`, for everything that is sent as an alert by push.
 - The live status of a company: `{"kind":"live","company_id","state","title","body","navigate"}`, where `state` is `quiet`, `working`, `needs` or `stopped`. It is sent once for each company at the start, and then when it changes.
 
-**The app and its page.** The page gets `window.__ZEROHEAD_DESKTOP__ = {version, platform}` and nothing else. With it, Settings → Notifications says that the app shows them and offers no push.
+**Alerts on or off** (API level 85). The server keeps the choice for each device, and the app and its page are one device, so the page needs no command of the app. `notices.update {"alerts": false}` keeps alerts from every connection of that device, and the live status still comes. `notices.test {}` sends an alert to that device only, and fails when its app does not listen. `notices.status {}` answers `{"alerts", "listening"}`. All three are refused through the relay.
+
+**The app and its page.** The page gets `window.__ZEROHEAD_DESKTOP__ = {version, platform}` and nothing else. With it, Settings → Notifications has **Show notifications** and **Send a test** for the app and offers no push.
 
 **Files of a release.** `releases/<zerohead version>/zerohead-desktop-<zerohead version>-<name>`, with `windows-x86_64-setup.exe`, `macos-aarch64.dmg`, `linux-x86_64.deb`, `linux-x86_64.rpm` and `linux-x86_64.AppImage` as names. `latest/desktop-<system>` (`windows-x86_64`, `macos-aarch64`, `linux-x86_64`) names them in the form of the other `latest/` files. `https://zerohead.app/download/desktop/<windows|macos|linux-deb|linux-rpm|linux-appimage>` leads to the newest one. The updater reads `latest/desktop-<system>.json`.
 
