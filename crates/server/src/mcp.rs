@@ -995,7 +995,7 @@ const FULL_SUBAGENT_TOOLS: [Tool; 11] = [
 ];
 
 /// The names of every zerohead tool, the gated ones after the fixed ones.
-const TOOL_NAMES: [&str; 72] = [
+const TOOL_NAMES: [&str; 73] = [
     "task_get",
     "task_list_mine",
     "task_list_below",
@@ -1058,6 +1058,7 @@ const TOOL_NAMES: [&str; 72] = [
     "run_cancel",
     "skill_list",
     "chat_search",
+    "message_react",
     "start_thread",
     "start_work",
     "ask_bot",
@@ -1347,6 +1348,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "run_cancel" => parse(arguments).and_then(|args| caller.run_cancel(args)),
         "skill_list" => parse(arguments).and_then(|args| caller.skill_list(args)),
         "chat_search" => parse(arguments).and_then(|args| caller.chat_search(args)),
+        "message_react" => parse(arguments).and_then(|args| caller.message_react(args)),
         "start_thread" => parse(arguments).and_then(|args| caller.start_thread(args)),
         "start_work" => parse(arguments).and_then(|args| caller.start_work(args)),
         "ask_bot" => parse(arguments).and_then(|args| caller.ask_bot(args)),

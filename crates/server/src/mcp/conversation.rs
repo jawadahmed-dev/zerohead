@@ -48,6 +48,16 @@ pub(super) const CHAT_SEARCH: Tool = Tool {
     required: &["query"],
 };
 
+const MESSAGE_REACT: Tool = Tool {
+    name: "message_react",
+    description: "Put one emoji on a message of the owner, as people do in a chat. Without `seq` \
+                  it goes on the newest message you answer; the number of another one stands beside \
+                  it. A new emoji replaces your last one there, and leaving out `emoji` takes it \
+                  away. It is no answer to a question.",
+    properties: r#"{"emoji": {"type": "string", "description": "Exactly one emoji, such as 👍."}, "seq": {"type": "integer", "minimum": 1}}"#,
+    required: &[],
+};
+
 /// What a bot has only while it talks in its main chat, for its own threads.
 const MAIN_CHAT: [Tool; 7] = [
     Tool {
@@ -236,6 +246,7 @@ impl Offer {
     pub fn chat_tools(&self) -> impl Iterator<Item = &'static Tool> {
         let own = |tool: &&'static Tool| self.has(tool.name);
         let all = std::iter::once(&CHAT_SEARCH)
+            .chain(std::iter::once(&MESSAGE_REACT))
             .chain(&MAIN_CHAT)
             .chain(std::iter::once(&START_WORK))
             .chain(&ASK);
@@ -255,6 +266,8 @@ impl Offer {
         self.nothing.is_none()
             && if tool == CHAT_SEARCH.name {
                 self.chat_search
+            } else if tool == MESSAGE_REACT.name {
+                self.talk != Talk::None
             } else if tool == START_WORK.name {
                 self.talk == Talk::Thread
             } else if ASK.iter().any(|ask| ask.name == tool) {
@@ -272,6 +285,13 @@ pub(super) struct ChatSearchArgs {
     query: String,
     before: Option<i64>,
     limit: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReactArgs {
+    emoji: Option<String>,
+    seq: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -634,6 +654,19 @@ impl Caller<'_> {
             "more": more,
         })
         .to_string())
+    }
+
+    pub(super) fn message_react(&self, args: ReactArgs) -> ToolOutcome {
+        let seq = self
+            .state
+            .engine
+            .react_in_chat(self.context, args.seq, args.emoji.as_deref())
+            .map_err(|error| error.to_string())?;
+        Ok(if args.emoji.is_some() {
+            format!("Your emoji is on message {seq}.")
+        } else {
+            format!("There is no emoji of yours on message {seq}.")
+        })
     }
 
     pub(super) fn start_thread(&self, args: WorkArgs) -> ToolOutcome {

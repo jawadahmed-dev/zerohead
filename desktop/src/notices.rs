@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// The first level with `notices.listen`. An older server gives no notices.
-pub const NOTICES_API_LEVEL: u64 = 83;
+pub const NOTICES_API_LEVEL: u64 = 84;
 
 const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 600;

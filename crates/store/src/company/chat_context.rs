@@ -6,12 +6,14 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use zerohead_core::{AgentId, HandoffReply, RunId, SlashInvocation, TaskId, TaskStatus};
+use zerohead_core::{
+    AgentId, BotReaction, HandoffReply, RunId, SlashInvocation, TaskId, TaskStatus,
+};
 
 use super::attachments::{StoredAttachment, read_stored_attachment};
 use super::bot_chats::{BotChat, BotChatEntry, ContextSource, chat_in, entry_from_row};
 use super::chat_summaries::START_MAX_CHARS;
-use super::{CompanyDb, tasks};
+use super::{CompanyDb, reactions, tasks};
 use crate::db::{get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
 
@@ -36,6 +38,8 @@ pub struct ChatLine {
     pub reply: Option<HandoffReply>,
     /// The `/` command the owner sent it with.
     pub invocation: Option<SlashInvocation>,
+    /// The emojis on it. Only [`CompanyDb::chat_for_run`] fills them in.
+    pub reactions: Vec<BotReaction>,
 }
 
 /// What a thread starts from.
@@ -68,6 +72,8 @@ pub struct ChatForRun {
     pub left_out: bool,
     /// The messages the inputs reply to, by their place.
     pub quoted: HashMap<i64, ChatLine>,
+    /// The bot's replies the owner reacted to since it last answered, oldest reaction first.
+    pub reacted: Vec<ChatLine>,
 }
 
 /// One task the bot still has to do.
@@ -177,6 +183,7 @@ fn line_from_row(row: &Row<'_>) -> rusqlite::Result<ChatLine> {
             .as_deref()
             .and_then(zerohead_core::parse_enum),
         invocation: tasks::parse_invocation(row.get("invocation")?, "invocation")?,
+        reactions: Vec::new(),
         agent,
         entry,
     })
@@ -397,6 +404,7 @@ impl CompanyDb {
             work_number: None,
             reply: None,
             invocation: send.invocation.cloned(),
+            reactions: vec![],
         };
         Ok(ChatForRun {
             start: start_of(&conn, &chat)?,
@@ -406,6 +414,7 @@ impl CompanyDb {
             older: vec![],
             left_out: false,
             quoted,
+            reacted: vec![],
         })
     }
 
@@ -437,7 +446,7 @@ impl CompanyDb {
              AND e.chat_task_id = ?2 AND e.generation = ?3 ORDER BY e.seq",
             said_sql(&line_columns())
         ))?;
-        let inputs = statement
+        let mut inputs = statement
             .query_map(
                 params![run.as_str(), id.as_str(), chat.generation],
                 line_from_row,
@@ -478,6 +487,18 @@ impl CompanyDb {
                 quoted.insert(seq, line);
             }
         }
+        let mut reacted = Vec::new();
+        for seq in reactions::new_of_owner(&conn, &chat, run)? {
+            let one = Stretch {
+                after: seq - 1,
+                through: seq,
+                ..now
+            };
+            reacted.extend(newest_lines(&conn, one, None, |_| true)?.pop());
+        }
+        for line in inputs.iter_mut().chain(&mut older).chain(&mut reacted) {
+            line.reactions = reactions::of_entry(&conn, &id, line.entry.seq)?;
+        }
         Ok(ChatForRun {
             start: start_of(&conn, &chat)?,
             left_out: out
@@ -487,6 +508,7 @@ impl CompanyDb {
             inputs,
             older,
             quoted,
+            reacted,
         })
     }
 

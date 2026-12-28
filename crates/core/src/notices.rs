@@ -1,4 +1,4 @@
-//! Notices over `/ws` for the desktop app (`plan/55` §13, API level 83): what Web Push sends, for
+//! Notices over `/ws` for the desktop app (`plan/55` §13, API level 84): what Web Push sends, for
 //! a program on this computer that has no push.
 
 use serde::{Deserialize, Serialize};

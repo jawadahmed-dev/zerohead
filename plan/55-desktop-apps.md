@@ -208,7 +208,7 @@ Also not here: Intel Macs, Windows and Linux on ARM, the Mac App Store, the Micr
 
 `service status --json` opens no database for writing. A test service is named with `ZEROHEAD_SERVICE_NAME` and `ZEROHEAD_SERVICE_RUNTIME`, and the usual folder can be moved with `ZEROHEAD_INSTALL_DIR`, as `install.sh` allows.
 
-**Notices over `/ws`** (API level 83). `notices.listen {}` turns them on for that connection, only on this computer: a session through the relay is refused. From then on the connection gets the install event `notice.posted`:
+**Notices over `/ws`** (API level 84). `notices.listen {}` turns them on for that connection, only on this computer: a session through the relay is refused. From then on the connection gets the install event `notice.posted`:
 
 - An alert: `{"kind":"alert","title","body","navigate"}`, for everything that is sent as an alert by push.
 - The live status of a company: `{"kind":"live","company_id","state","title","body","navigate"}`, where `state` is `quiet`, `working`, `needs` or `stopped`. It is sent once for each company at the start, and then when it changes.

@@ -250,6 +250,18 @@ pub(crate) fn thread_notes_section(prompt: &mut String, notes: &str) {
 }
 
 /// When and how to ask another bot. Only where the owner lets bots ask each other.
+/// Only for a reply that has zerohead's tools.
+pub(crate) const REACTIONS_NOTE: &str = "
+## Emojis
+
+- You can put one emoji on the owner's message with message_react, as people do in a chat: for a \
+thank you, good news or a joke, or to show that you saw something. Most messages need none, and one \
+that asks for something still gets an answer. When the emoji says it all, keep the reply to a few \
+words.
+- Read the owner's emojis as part of what is said, for tone as well as meaning, also those put on \
+your messages.
+";
+
 pub(crate) const ASK_NOTE: &str = "
 ## Asking another bot
 

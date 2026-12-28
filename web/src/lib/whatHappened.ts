@@ -129,6 +129,7 @@ export type Kind =
   | "memory_read"
   | "memory_search"
   | "chat_search"
+  | "message_react"
   | "memory_list"
   | "memory_write"
   | "task_get"
@@ -161,6 +162,7 @@ const ZEROHEAD_TOOLS: Record<string, Kind> = {
   task_create: "task_create",
   memory_search: "memory_search",
   chat_search: "chat_search",
+  message_react: "message_react",
   memory_list: "memory_list",
   memory_read: "memory_read",
   memory_write: "memory_write",
@@ -517,6 +519,8 @@ function say(action: Action, tense: Tense, context: SayContext): Part[] {
       return detail
         ? [t(`${verb("Searched", "Searching")} this conversation for `), code(shorten(detail, 48))]
         : [t(`${verb("Searched", "Searching")} this conversation`)];
+    case "message_react":
+      return [t(detail ? `${verb("Reacted", "Reacting")} with ${detail}` : verb("Took an emoji away", "Taking an emoji away"))];
     case "memory_list":
       return [t(`${verb("Looked", "Looking")} through the memory pages`)];
     case "memory_write":

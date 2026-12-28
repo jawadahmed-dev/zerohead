@@ -8,6 +8,7 @@ import type { ChatEntry, EntryOf, Quote } from "./chatTypes";
 import { costWords, requestTitle, secondsWords } from "./chatWords";
 import { MessageMenu } from "./ChatMenu";
 import { GoTo } from "./GoTo";
+import { Reaction, ReactMenu } from "./Reaction";
 import { HandoffCard, HandoffResult } from "./handoffs/HandoffCard";
 import { idOf } from "./handoffs/handoffWords";
 import { StateDot, WorkCard, type CardContext } from "./ThreadCards";
@@ -32,6 +33,8 @@ export interface EntryTools extends Omit<CardContext, "now"> {
   /** What a reply did, for one without `steps`. Asked for when its fold is opened, not before. */
   steps?: (entry: EntryOf<"reply">) => ReactNode;
   onQuote: (seq: number) => void;
+  /** Puts the owner's emoji on a reply, or takes it away. Unset: the computer cannot. */
+  onReact?: (seq: number, emoji?: string) => void;
 }
 
 interface EntryProps {
@@ -258,7 +261,16 @@ function Owner({ entry, tools }: { entry: EntryOf<"owner">; tools: EntryTools })
       </Message>
     </div>
   );
-  if (delivery?.state !== "failed") return message;
+  if (delivery?.state !== "failed") {
+    return entry.reaction ? (
+      <>
+        {message}
+        <Reaction emoji={entry.reaction} by={tools.bot} />
+      </>
+    ) : (
+      message
+    );
+  }
   const press = (word: string, act: "send_again" | "take_out") => (
     <button type="button" className="btn btn-plain" onClick={() => tools.onAct({ do: act, key: delivery.key })}>{word}</button>
   );
@@ -275,7 +287,7 @@ function Owner({ entry, tools }: { entry: EntryOf<"owner">; tools: EntryTools })
 }
 
 function Reply({ entry, tools }: { entry: EntryOf<"reply">; tools: EntryTools }) {
-  const { bot } = tools;
+  const { bot, onReact } = tools;
   const writing = entry.state === "writing";
   // Before the first word there is nothing to draw: the line above the message box says it.
   if (writing && !entry.body) return null;
@@ -302,6 +314,9 @@ function Reply({ entry, tools }: { entry: EntryOf<"reply">; tools: EntryTools })
       ) : null}
       {tools.cards?.(entry)}
       {tools.files?.(entry)}
+      {entry.reaction ? (
+        <Reaction emoji={entry.reaction} by="You" onRemove={onReact && (() => onReact(entry.seq))} />
+      ) : null}
       {writing ? null : (
         <>
           <div className="chat-under">
@@ -310,6 +325,9 @@ function Reply({ entry, tools }: { entry: EntryOf<"reply">; tools: EntryTools })
                 {facts ? <span>{facts}</span> : null}
                 {log.href || log.onPress ? <GoTo go={log} className="chat-log">Show the raw log</GoTo> : null}
               </Did>
+            ) : null}
+            {onReact && entry.state === "done" ? (
+              <ReactMenu bot={bot} current={entry.reaction} onReact={(emoji) => onReact(entry.seq, emoji)} />
             ) : null}
             {tools.messageMenu ? (
               <MessageMenu label="More for this message" items={() => tools.messageMenu!(entry)} />

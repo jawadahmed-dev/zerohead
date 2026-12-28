@@ -68,6 +68,9 @@ export function failureWords(run: BotRun): string {
   return /[.!?]$/.test(said) ? said : `${said}.`;
 }
 
+/** Each message has the emoji of one side at most: nobody reacts to his own. */
+const reactionOf = ({ reactions }: BotEntry) => (reactions?.[0] ? { reaction: reactions[0].emoji } : {});
+
 function replyEntry(entry: BotEntry, run: BotRun | undefined, body: string, facts: EntryFacts): EntryOf<"reply"> {
   const state =
     !run || run.status === "succeeded" ? "done" : run.status === "cancelled" ? "stopped" : ("failed" as const);
@@ -79,6 +82,7 @@ function replyEntry(entry: BotEntry, run: BotRun | undefined, body: string, fact
     seq: entry.seq,
     created_at: entry.at,
     starred: entry.starred,
+    ...reactionOf(entry),
     body,
     state,
     ...quoteOf(entry),
@@ -140,7 +144,7 @@ const HANDOFF_STATE: Record<TaskStatus, EntryOf<"handoff">["state"]> = {
 /** One entry, or null for one that says nothing. */
 export function chatEntry(entry: BotEntry, facts: EntryFacts): ChatEntry | null {
   const { bot, names, threads } = facts;
-  const base = { seq: entry.seq, created_at: entry.at, starred: entry.starred };
+  const base = { seq: entry.seq, created_at: entry.at, starred: entry.starred, ...reactionOf(entry) };
   const body = facts.whole.get(entry.seq) ?? entry.text ?? "";
   const who = entry.from_agent_id && (names.get(entry.from_agent_id) ?? "Another bot");
   const { source, task } = entry;
