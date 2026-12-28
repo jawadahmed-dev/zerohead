@@ -33,8 +33,8 @@ actual fun rememberStill(): Boolean {
 }
 
 /**
- * The controller of the app's window. The phone asks it for the colour of the status bar, which is
- * light in Alpine also on a light page, so it is no answer that a theme could give.
+ * The controller of the app's window. The phone asks it for the colour of the status bar, which follows
+ * the owner's choice of light or dark and not only the phone's.
  */
 internal class AppController(private val content: UIViewController) : UIViewController(nibName = null, bundle = null) {
     private var topDark = false

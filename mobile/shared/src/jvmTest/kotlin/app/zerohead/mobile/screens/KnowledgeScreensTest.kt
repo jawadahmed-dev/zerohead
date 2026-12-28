@@ -119,6 +119,20 @@ class KnowledgeScreensTest {
     }
 
     @Test
+    fun everythingIsInOneListAndCanBeNarrowed() = everyLook("library", answers + mapOf(
+        "memory.list" to """{"pages":[{"path":"decisions/paper.md","title":"Paper for the notebook","changed_at":${NOW - 60_000},"changed_by":{"id":"agent:a1","name":"Ada"}}]}""",
+        "attachments.list_company" to """{"total_count":1,"items":[{"source_kind":"task","task_title":"Launch","attachment":{"id":"f1","title":"The launch page","kind":"link","url":"https://nordic.example","agent_id":"a2","created_at":${NOW - 120_000}}}]}""",
+    )) {
+        press("Library")
+        see("Paper for the notebook")
+        see("The launch page")
+        press("Made by, Made by anyone")
+        press("Ada")
+        see("Paper for the notebook")
+        see("Made by, Ada")
+    }
+
+    @Test
     fun search() = everyLook("knowledge-search", answers) {
         press("Search workspace")
         type("Search workspace", "Compare the prices")
