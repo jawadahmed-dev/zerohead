@@ -235,6 +235,40 @@ describe("tools, in words", () => {
     }
   });
 
+  // The same cases are in the terminal's and the phone apps' tests: keep the three in step.
+  it.each([
+    [`mysql --password "correct V" db`, `mysql --password … db`],
+    [`mysql --password='correct V' db`, `mysql --password=… db`],
+    [`API_KEY="abc V" ./run`, `API_KEY=… ./run`],
+    [`API_KEY="abc \\" V" ./run`, `API_KEY=… ./run`],
+    [`env "API_KEY=abc V" ./run`, `env API_KEY=… ./run`],
+    [`curl -H "Bearer V" x`, `curl -H "Bearer … …`],
+    [`curl -H "Authorization: Bearer V" x`, `curl -H "Authorization: Bearer …`],
+    [`curl -H "Authorization: Basic V" x`, `curl -H "Authorization: Basic …`],
+    [`curl -H 'X-Api-Key: V' x`, `curl -H 'X-Api-Key: … …`],
+    [`curl -H X-Api-Key:V x`, `curl -H X-Api-Key:… x`],
+    [`curl -H "Accept: text/html" x`, `curl -H "Accept: text/html" …`],
+    [`curl -u me:V x`, `curl -u me:… x`],
+    [`curl --user "me:my V" x`, `curl --user me:… x`],
+    [`curl https://me:V@host.test/x`, `curl https://…@host.test/x`],
+    [`git clone https://V@host.test/x`, `git clone https://…@host.test/x`],
+    [`curl "https://host.test/x?a=1&api_key=V&b=2"`, `curl "https://host.test/x?a=1&api_key=…&b=2"`],
+    [`ssh box sh -c 'API_KEY="abc V" ./run'`, `ssh box sh -c …`],
+    [`sh -c 'API_KEY="abc V" ./run'`, `API_KEY=… ./run`],
+    [`x sh -c 'API_KEY="abc V" ./run'`, `x sh -c API_KEY=… …`],
+    [`mysql -u root -pV db`, `mysql -u root -p… …`],
+    [`mkdir -pv a`, `mkdir -pv a`],
+    [`tool --token --verbose`, `tool --token --verbose`],
+    [`tool --token`, `tool --token`],
+    [`echo https://host.test:8080/a@b`, `echo https://host.test:8080/a@b`],
+  ])("hides the secret in %s", (command, words) => {
+    // Put together here, so that no line looks like a real secret to a secret scanner.
+    const value = ["made", "up", "123"].join("");
+    const line = said([call("Bash", command.replaceAll("V", value))])[0]!;
+    expect(line).not.toContain(value);
+    expect(line).toBe(`Ran ${words}${words.endsWith("…") ? "" : "."}`);
+  });
+
   it("makes a path short", () => {
     expect(shortPath("/work/site/src/a.rs", "/work/site")).toBe("src/a.rs");
     expect(shortPath("/home/ada/code/site/src/a.rs")).toBe("code/site/src/a.rs".split("/").slice(-3).join("/"));
