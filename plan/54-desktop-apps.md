@@ -1,6 +1,6 @@
 # 54 — Desktop apps for Windows, macOS and Linux
 
-> **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestone 0 is done but for a real Mac and Windows window (§10). It replaces "Desktop app: deferred" in `plan/03`.
+> **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestone 0 is done and the rest is being built (§13 has the interfaces between the parts). It replaces "Desktop app: deferred" in `plan/03`.
 
 A person downloads one file, opens it, and has zerohead in a window of its own, signed in, with the background service running. No terminal, no pairing code, no address to type.
 
@@ -162,7 +162,7 @@ Each is a branch and a pull request.
 - **One real fault, fixed:** nobody could scroll back in a chat while a bot was writing. WebKit reports the wheel before it moves the page, and following the end cancelled the move (`useKeptPlace.ts`). It concerned Safari on the hosted app too. By touch on an iPhone it is not tried.
 - **Left as they are:** with older messages loading under a fast wheel, a line can jump by about 40 px for one frame. At 200 percent text on a phone, two rows of the bot list are cut. The circle that opens when the theme changes was not confirmed.
 - **A real window on Linux** with the versions Tauri 2.13 uses (wry 0.58, WebKitGTK 2.52): pairing by a link works, it is still signed in after a restart, the service worker is there, push is not. It can record voice in every format we use, but it refuses the microphone until the shell answers its question, so the shell has to.
-- **Not tried:** a real window on macOS and on Windows. The Mac's comes first, in GitHub's runner, before the shell is built on it. Windows' web view is Chromium, which is what the app is tested in.
+- **Real windows on macOS and Windows**, in GitHub's runners, with the published 0.34.0: both pair by a link, are still signed in after a restart, load the fonts and have the recorder. The Mac recorded from its microphone. Push is missing on the Mac.
 
 **Repository.** `desktop/` is a Cargo workspace of its own. In the main one, `cargo clippy --workspace` would need GTK and WebKit on every Linux machine and in CI.
 
@@ -193,6 +193,30 @@ zerohead's own signature on updates stays, on all three.
 - What speaks for it is real: every new screen is made twice. If keeping them level costs more than it gives, making the phone apps smaller (chats, Inbox, approvals, tasks) is the cheaper way out.
 
 Also not here: Intel Macs, Windows and Linux on ARM, the Mac App Store, the Microsoft Store, Homebrew and winget, working offline from the server, and a window for a computer elsewhere that runs no zerohead here (the hosted app does that).
+
+## 13. The interfaces between the parts
+
+**What the app asks of the server program** (`crates/cli`). The app always runs the copy it carries for `service install` and `service uninstall`, and the installed one for the rest. Each command prints one JSON object as its last line of stdout. It ends with 0, or with another code and `{"ok":false,"error":"<a sentence for the person>"}`.
+
+| Command | Answer |
+|---|---|
+| `service status --json` | `ok`, `version` (of the program asked), `service` (`installed`, `not_installed`, `no_manager`), `reason` (why there is no manager, or null), `running`, `ours` (this service's own process holds the port), `answers` (the version that answers at the address, or null), `address` (`http://localhost:4747`), `port`, `home`, `program` (`{path, version}` in the usual folder, or null), `git` (`{found, path}`, as the service would find it; the stub in `/usr/bin/git` of a Mac without the developer tools is not found) |
+| `service install --from-app --json` | Puts itself in the usual folder unless the same or a newer version is there, adds the login shell's `PATH` to the one the service has, installs and starts the service, and answers as `status` does |
+| `service uninstall --from-app --json` | Removes the service, the installed program, what updates left beside it, and on Windows its `PATH` entry. Answers `ok` and `home`, the data that stays |
+| `pair --json --home <home> --port <port>` | `ok`, `code`, `url`, `port`, `expires_in_s` |
+
+`service status --json` opens no database for writing. A test service is named with `ZEROHEAD_SERVICE_NAME` and `ZEROHEAD_SERVICE_RUNTIME`, and the usual folder can be moved with `ZEROHEAD_INSTALL_DIR`, as `install.sh` allows.
+
+**Notices over `/ws`** (API level 82). `notices.listen {}` turns them on for that connection, only on this computer: a session through the relay is refused. From then on the connection gets the install event `notice.posted`:
+
+- An alert: `{"kind":"alert","title","body","navigate"}`, for everything that is sent as an alert by push.
+- The live status of a company: `{"kind":"live","company_id","state","title","body","navigate"}`, where `state` is `quiet`, `working`, `needs` or `stopped`. It is sent once for each company at the start, and then when it changes.
+
+**The app and its page.** The page gets `window.__ZEROHEAD_DESKTOP__ = {version, platform}` and nothing else. With it, Settings → Notifications says that the app shows them and offers no push.
+
+**Files of a release.** `releases/<zerohead version>/zerohead-desktop-<zerohead version>-<name>`, with `windows-x86_64-setup.exe`, `macos-aarch64.dmg`, `linux-x86_64.deb`, `linux-x86_64.rpm` and `linux-x86_64.AppImage` as names. `latest/desktop-<system>` (`windows-x86_64`, `macos-aarch64`, `linux-x86_64`) names them in the form of the other `latest/` files. `https://zerohead.app/download/desktop/<windows|macos|linux-deb|linux-rpm|linux-appimage>` leads to the newest one. The updater reads `latest/desktop-<system>.json`.
+
+**Names.** Product `zerohead`, identifier `app.zerohead.desktop`, program `zerohead-desktop`, the carried server `zerohead` (`zerohead.exe`) in the app's resources. On Windows it is installed in `%LOCALAPPDATA%\Programs\zerohead-desktop`.
 
 ## Sources
 

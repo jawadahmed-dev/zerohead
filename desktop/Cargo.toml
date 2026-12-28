@@ -1,0 +1,16 @@
+# A workspace of its own: Tauri needs GTK and WebKit on Linux, which the server's build must not.
+[workspace]
+
+[package]
+name = "zerohead-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2.13", features = ["tray-icon"] }
