@@ -3,6 +3,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime'
 import { type Page } from '../../lib/content/load'
 import { textOf } from '../../lib/content/markdown'
+import { DownloadApp } from '../DownloadApp'
 import { CloneCommand } from './CloneCommand'
 import { Note } from './Note'
 import { ProsePre } from './ProsePre'
@@ -21,7 +22,7 @@ const components: Partial<Components> = {
   h6: heading('h6'),
   pre: ({ node, children }) => <ProsePre code={node ? textOf(node) : ''}>{children}</ProsePre>,
 }
-Object.assign(components, { note: Note, 'clone-command': CloneCommand })
+Object.assign(components, { note: Note, 'clone-command': CloneCommand, 'download-app': DownloadApp })
 
 export function Article({ page }: { page: Page }) {
   return <div className="prose">{toJsxRuntime(page.article, {

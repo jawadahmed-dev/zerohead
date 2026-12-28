@@ -41,6 +41,16 @@ Cloudflare Web Analytics counts visits to the site. It sets no cookie and does n
 
 We also count how often visitors copy an install command, press **Get started** or open GitHub: one daily number for each, by country, in the same database, with no IP address, cookie or identifier. A browser that sends Do Not Track or Global Privacy Control is not counted. To stop floods, Cloudflare counts requests from an address for a minute and keeps nothing after that.
 
+::if-desktop
+## The desktop app
+
+The desktop app has a version of its own and asks our download server which one is the newest. That request carries no account and no ID. The setting in Settings → Updates is for both, so **Off** stops this check too.
+
+The app keeps what signs it in to zerohead in a file on your computer that only your user can read. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
+
+Downloads of the app are counted like the other downloads, as described under "This website".
+
+::end-if
 ## zerohead Connect
 
 Connect is the optional service that lets you reach your computer from another device. You only use it if you sign up or pair a device. It keeps:

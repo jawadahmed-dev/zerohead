@@ -283,6 +283,22 @@ describe("Notifications on this device", () => {
     expect(await screen.findByText(/spend cannot be recorded/i)).toBeInTheDocument();
   });
 
+  it("in the desktop app it says that the app shows them, and offers and registers no push", async () => {
+    window.__ZEROHEAD_DESKTOP__ = { version: "0.1.0", platform: "windows" };
+    onTestFinished(() => {
+      delete window.__ZEROHEAD_DESKTOP__;
+    });
+    // As WebView2 is: push is there, and a subscription from before would notify twice.
+    const { browser } = standInBrowser({ permission: "granted", existing: true });
+    const view = mount(browser);
+    await view.open();
+    const state = await screen.findByTestId("notifications-state");
+    expect(state).toHaveAttribute("data-state", "desktop");
+    expect(state).toHaveTextContent(/The zerohead app on this computer shows them/);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(view.calls.some((call) => call.method.startsWith("push."))).toBe(false);
+  });
+
   it("the Settings screen includes the card and, in a browser without push (jsdom), says so instead of failing", async () => {
     // Settings uses the real browser object, which in jsdom has no push APIs.
     const view = mount(standInBrowser().browser, undefined, "settings");

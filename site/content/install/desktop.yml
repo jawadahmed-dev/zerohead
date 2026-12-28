@@ -1,0 +1,74 @@
+status: It installs on Linux (x86_64), macOS (Apple Silicon) and Windows 10/11 (x64) today.
+app:
+  downloads:
+    - system: windows
+      heading: Windows
+      needs: Windows 10 or 11, x64
+      guide: /docs/get-started/install#on-windows
+      files:
+        - label: Download for Windows
+          short: Windows
+          href: /download/desktop/windows
+      steps:
+        - Open the file you downloaded. Windows says **Windows protected your PC**.
+        - Select **More info**, then **Run anyway**.
+        - Follow the setup. Its last step opens zerohead.
+      note: On a PC with Smart App Control turned on, there is no **Run anyway** and zerohead cannot be installed. A company PC can forbid it too.
+    - system: macos
+      heading: Mac
+      needs: Apple Silicon only, not Intel
+      guide: /docs/get-started/install#on-a-mac
+      files:
+        - label: Download for Mac
+          short: Mac
+          href: /download/desktop/macos
+      steps:
+        - Open the file you downloaded and drag zerohead to **Applications**.
+        - Open zerohead. Your Mac refuses the first time. Select **Done**.
+        - Open **System Settings**, then **Privacy & Security**. Scroll down to **Security** and select **Open Anyway**. The button is there for about an hour after you tried to open zerohead.
+        - Confirm that you want to open it, with your Mac's password if it asks.
+    - system: linux
+      heading: Linux
+      needs: Intel or AMD, x86_64
+      guide: /docs/get-started/install#on-linux
+      files:
+        - label: Download for Linux (.deb)
+          short: .deb
+          href: /download/desktop/linux-deb
+        - label: Download for Linux (.rpm)
+          short: .rpm
+          href: /download/desktop/linux-rpm
+        - label: Download for Linux (AppImage)
+          short: AppImage
+          href: /download/desktop/linux-appimage
+      steps:
+        - Choose **.deb** for Ubuntu, Debian or Mint, **.rpm** for Fedora or openSUSE, and **AppImage** for any other.
+        - Open the .deb or .rpm. Your software centre shows zerohead. Select **Install**, then open zerohead from your apps.
+        - For the AppImage, allow the file to run as a program in its properties, then open it.
+  others: Other systems
+  help: What to press when you open it
+  phone: zerohead installs on a computer. Open this page on your Windows PC, Mac or Linux computer to download it.
+  phoneLink: See how it installs
+  terminal: Use a terminal instead
+  closing: Download zerohead and open it. It sets itself up and signs you in, and every run stays inside your budgets and approvals.
+start:
+  title: Install it.
+  commands:
+    - label: Linux (x86_64) and macOS (Apple Silicon — Intel Macs not supported), in a terminal
+      code: curl -fsSL https://zerohead.app/install.sh | sh
+      systems: [linux, macos]
+    - label: Windows 10/11 (x64), in PowerShell
+      code: irm https://zerohead.app/install.ps1 | iex
+      note: "Requires Git for Windows. Agents run with your Windows user's permissions with no built-in sandbox by default (Claude Code has no sandbox on Windows; use a Docker or SSH project sandbox if you need isolation)."
+      systems: [windows]
+  others: Other systems
+  scripts:
+    - label: install.sh
+      href: /install.sh
+    - label: install.ps1
+      href: /install.ps1
+  requires: "Requires git (for company memory) and at least one supported agent CLI installed and signed in."
+  text: This installs zerohead for your user, starts it in the background, and prints a link to pair your browser.
+  link:
+    label: Read the install guide
+    to: /docs/get-started/install
