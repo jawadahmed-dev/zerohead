@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens.tasks
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
@@ -30,17 +33,22 @@ import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.TaskFilters
-import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.TaskNeed
+import app.zerohead.mobile.lib.TaskState
+import app.zerohead.mobile.lib.TaskStateFacts
+import app.zerohead.mobile.lib.asSentence
 import app.zerohead.mobile.lib.capitalize
-import app.zerohead.mobile.lib.countWord
+import app.zerohead.mobile.lib.groupByState
 import app.zerohead.mobile.lib.money
-import app.zerohead.mobile.lib.shortDuration
 import app.zerohead.mobile.lib.taskCompletionBlocker
 import app.zerohead.mobile.lib.taskDescendants
 import app.zerohead.mobile.lib.taskPriorities
+import app.zerohead.mobile.lib.taskState
 import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.taskStatuses
 import app.zerohead.mobile.lib.trackerProvider
+import app.zerohead.mobile.model.Approval
+import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskCost
 import app.zerohead.mobile.model.TaskTrackerLink
@@ -53,6 +61,7 @@ import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Filter
 import app.zerohead.mobile.parts.Filters
 import app.zerohead.mobile.parts.Hairline
+import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Inset
 import app.zerohead.mobile.parts.Label
@@ -60,26 +69,25 @@ import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.MoreFilters
+import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Say
+import app.zerohead.mobile.parts.SceneShape
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.StateWords
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.shell.Here
-import kotlin.time.Instant
-import kotlinx.datetime.TimeZoneContext
-import kotlinx.datetime.toLocalDateTime
+import app.zerohead.mobile.theme.Zh
 
 internal val statusOptions = taskStatuses.map { Option(it, taskStatus(it)) }
 internal val priorityOptions = taskPriorities.map { Option(it, capitalize(it)) }
@@ -89,7 +97,7 @@ internal val priorityOptions = taskPriorities.map { Option(it, capitalize(it)) }
 fun TasksScreen(here: Here) {
     var filter by rememberSaveable { mutableStateOf("open") }
     var view by rememberSaveable { mutableStateOf("list") }
-    var grouping by rememberSaveable { mutableStateOf("agent") }
+    val grouping = here.phone.appearance.tasksGrouping
     var more by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf("") }
@@ -106,15 +114,19 @@ fun TasksScreen(here: Here) {
     val links = rememberLive(here.computer, here.key("tracker-links/${ids.sorted().joinToString(",")}"), { it.name.startsWith("tracker.") }, ask = ids.isNotEmpty()) {
         here.api.tasks.trackerLinks(ids)
     }
-    val approvals = here.all.approvals.value.orEmpty().mapNotNull { it.taskId }.toSet()
-    val failed = here.all.unseenFailed.value.orEmpty().mapNotNull { it.taskId }.toSet()
+    val approvals = here.all.approvals.value.orEmpty().filter { it.taskId != null }.associateBy { it.taskId }
+    val failed = here.all.unseenFailed.value.orEmpty().filter { it.status == "failed" && it.seenAt == null }.mapNotNull { it.taskId }.toSet()
     val needsAgent = here.all.inbox.value?.items.orEmpty().filter { it.kind == "team_task" && it.doneAt == null }.mapNotNull { it.taskId }.toSet()
-    val waits = approvals + failed + needsAgent
+    val waits = approvals.keys + failed + needsAgent
     val costRows = rememberLive(here.computer, here.key("costs/by-task"), { it.name == "run.finished" }, ask = ids.isNotEmpty()) {
         here.api.tasks.costs()
     }
     val costs = costRows.value.orEmpty().associateBy { it.taskId }
     val runs = here.all.runs.value.orEmpty().groupBy { it.taskId }
+    val agents = here.all.agentList.associateBy { it.id }
+    fun state(task: Task) = taskState(task, TaskStateFacts(
+        here.all.now, agents[task.assigneeAgentId], task.id in approvals, task.id in failed, runs[task.id].orEmpty(), task.id in needsAgent,
+    ))
     val running = runs.filterValues { list -> list.any { it.status == "running" } }.keys
     val filters = TaskFilters(status, owner, project, title, priority, hierarchy)
     val narrowed = tasks.filter(filters::matches)
@@ -128,13 +140,9 @@ fun TasksScreen(here: Here) {
         }
     }.sortedWith(compareBy<Task> { if (it.id in waits) 0 else if (it.id in running) 1 else 2 }
         .thenByDescending { it.updatedAt }.thenByDescending { it.number })
-    val openCount = narrowed.count(Task::open)
     val waitCount = narrowed.count { it.id in waits }
-    val runCount = narrowed.count { it.open && it.id in running }
-    val zone = TimeZoneContext.System.currentTimeZone()
-    val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
-    val doneCount = narrowed.count { it.status == "done" && Instant.fromEpochMilliseconds(it.updatedAt).toLocalDateTime(zone).date == today }
     val activeFilters = filters != TaskFilters()
+    val filtersOpen = more || activeFilters || filter == "waiting" || filter == "all"
     fun refresh() = here.all.tasks.refresh()
     fun move(task: Task, to: String, include: Boolean? = null) {
         if (task.status == to || work.busy) return
@@ -160,6 +168,24 @@ fun TasksScreen(here: Here) {
         }
     }
 
+    @Composable
+    fun Row(task: Task) = TaskListRow(here, task, state(task), approvals[task.id], runs[task.id].orEmpty(),
+        links.value?.get(task.id).orEmpty(), costs[task.id], !work.busy, { move(task, it) })
+
+    @Composable
+    fun Top() {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Say("Tasks", modifier = Modifier.weight(1f))
+            if (filter != "week") {
+                IconButton(Lucide.SlidersHorizontal, if (activeFilters) "More filters (on)" else "More filters") { more = !more }
+                Inset(listOf(Option("list", "", "List", icon = Lucide.List), Option("board", "", "Board", icon = Lucide.Columns3)), view, { view = it })
+            }
+        }
+        Filters(listOf(Filter("open", "Now"), Filter("week", "Every week"), Filter("personal", "My todos"), Filter("finished", "Finished")), filter, { filter = it }, Modifier.padding(bottom = 6.dp))
+    }
+
+    if (filter == "week") return WeekView(here) { Top() }
+
     Screen(here.onBack, dock = {
         TaskDock(here, preferred = when {
             filter == "personal" -> Assignee.PERSONAL
@@ -169,58 +195,32 @@ fun TasksScreen(here: Here) {
     }) {
         live(here.all.tasks, "Loading your tasks.") {
             item {
-                val heading = when {
-                    tasks.isEmpty() -> "No tasks yet."
-                    narrowed.isEmpty() -> "Tasks"
-                    waitCount > 0 -> "${capitalize(countWord(waitCount))} ${if (waitCount == 1) "task waits" else "tasks wait"} on you."
-                    openCount > 0 -> "${capitalize(countWord(openCount))} ${if (openCount == 1) "task is" else "tasks are"} open."
-                    else -> "Nothing is open."
-                }
-                val subtitle = when {
-                    tasks.isEmpty() -> "Add a personal todo or give a task to an agent."
-                    narrowed.isEmpty() -> null
-                    openCount == 0 && waitCount == 0 -> if (narrowed.size == 1) "The one task is finished." else "All ${countWord(narrowed.size)} tasks are finished."
-                    else -> listOfNotNull(
-                        "${countWord(openCount)} open".takeIf { waitCount > 0 },
-                        "${countWord(runCount)} running".takeIf { runCount > 0 },
-                        "${countWord(doneCount)} finished today".takeIf { doneCount > 0 },
-                    ).joinToString(", ").let { if (it.isEmpty()) "Nothing waits on you." else capitalize(it) + "." }
-                }
-                if (waitCount > 0) Say(underlined("", heading.substringBeforeLast(" wait"), heading.substringAfterLast(" wait").let { " wait$it" }), subtitle)
-                else Say(heading, subtitle)
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Filters(
-                        listOf(Filter("open", "Open", openCount), Filter("waiting", "Waiting on you", waitCount, waitCount > 0),
-                            Filter("personal", "My todos"), Filter("finished", "Finished"), Filter("all", "All")),
-                        filter, { filter = it },
-                    )
-                    Inset(listOf(Option("list", "List", icon = Lucide.List), Option("board", "Board", icon = Lucide.Columns3)), view, { view = it })
-                    if (view == "list") Actions {
-                        Chip("By agent", grouping == "agent") { grouping = "agent" }
-                        Chip("All together", grouping == "flat") { grouping = "flat" }
-                    }
+                Top()
+                if (tasks.isEmpty()) Note("No tasks yet. Add a personal todo or give a task to an agent.")
+                if (filtersOpen) Column(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(6.dp)) {
                     Actions {
-                        MoreFilters(more, activeFilters) { more = it }
-                        PlainButton("Runs") { here.go(RunsRoute) }
+                        Chip("Waiting on you", filter == "waiting", count = waitCount, needsYou = waitCount > 0) { filter = "waiting" }
+                        Chip("All", filter == "all") { filter = "all" }
                     }
-                    if (more) {
-                        Field("Title or #number") { Input(title, { title = it }, "Filter by title or number", placeholder = "Title or #42") }
-                        Select("Status", listOf(Option("", "Any status")) + statusOptions, status, { status = it })
-                        Select("Priority", listOf(Option("", "Any priority")) + priorityOptions, priority, { priority = it })
-                        Select("Owner", listOf(Option("", "Any owner"), Option("personal", "Personal (Me)"), Option("unassigned", "Nobody yet")) +
-                            here.all.agentList.map { Option(it.id, it.name) }, owner, { owner = it })
-                        Select("Project", listOf(Option("", "Any project"), Option("none", "No project")) +
-                            here.all.projects.value.orEmpty().map { Option(it.id, it.name) }, project, { project = it })
-                        Select("Hierarchy", listOf(Option("", "All tasks"), Option("top", "Top-level only"),
-                            Option("subtasks", "Subtasks only")), hierarchy, { hierarchy = it })
-                        if (activeFilters) PlainButton("Clear filters") {
-                            title = ""; status = ""; priority = ""; owner = ""; project = ""; hierarchy = ""
+                    if (view == "list") Actions {
+                        for ((by, label) in listOf("state" to "By what it needs", "agent" to "By agent", "flat" to "All together")) {
+                            Chip(label, grouping == by, role = Role.RadioButton) { here.phone.appearance.groupTasks(by) }
                         }
                     }
-                    Trouble(work.error)
+                    Field("Title or #number") { Input(title, { title = it }, "Filter by title or number", placeholder = "Title or #42") }
+                    Select("Status", listOf(Option("", "Any status")) + statusOptions, status, { status = it })
+                    Select("Priority", listOf(Option("", "Any priority")) + priorityOptions, priority, { priority = it })
+                    Select("Owner", listOf(Option("", "Any owner"), Option("personal", "Personal (Me)"), Option("unassigned", "Nobody yet")) +
+                        here.all.agentList.map { Option(it.id, it.name) }, owner, { owner = it })
+                    Select("Project", listOf(Option("", "Any project"), Option("none", "No project")) +
+                        here.all.projects.value.orEmpty().map { Option(it.id, it.name) }, project, { project = it })
+                    Select("Hierarchy", listOf(Option("", "All tasks"), Option("top", "Top-level only"),
+                        Option("subtasks", "Subtasks only")), hierarchy, { hierarchy = it })
+                    if (activeFilters) PlainButton("Clear filters") {
+                        title = ""; status = ""; priority = ""; owner = ""; project = ""; hierarchy = ""
+                    }
                 }
+                Trouble(work.error)
             }
             if (shown.isEmpty() && tasks.isNotEmpty()) item {
                 Note(if (narrowed.isEmpty() && activeFilters) "No task matches these filters." else when (filter) {
@@ -251,8 +251,7 @@ fun TasksScreen(here: Here) {
                                 if (cards.isEmpty()) Note("No tasks here.")
                                 for (task in cards) androidx.compose.runtime.key(task.id) {
                                     Raised {
-                                        TaskListRow(here, task, task.id in approvals, task.id in failed, task.id in needsAgent,
-                                            links.value?.get(task.id).orEmpty(), costs[task.id], !work.busy, { move(task, it) })
+                                        Row(task)
                                         MoveTask(task, !work.busy, { move(task, it) })
                                     }
                                 }
@@ -260,10 +259,22 @@ fun TasksScreen(here: Here) {
                         }
                     }
                 }
-            } else if (grouping == "flat") {
-                items(shown, key = { it.id }) { task ->
-                    TaskListRow(here, task, task.id in approvals, task.id in failed, task.id in needsAgent,
-                        links.value?.get(task.id).orEmpty(), costs[task.id], !work.busy, { move(task, it) })
+            } else if (grouping == "flat" || (grouping == "state" && filter == "finished")) {
+                items(shown, key = { it.id }) { Row(it) }
+            } else if (grouping == "state") {
+                for ((need, members) in groupByState(shown, ::state)) {
+                    if (need == TaskNeed.WAITING) item(key = "group/$need") {
+                        Column(Modifier.padding(top = 8.dp).fillMaxWidth().background(Zh.colors.raised, SceneShape).padding(horizontal = 14.dp, vertical = 12.dp)) {
+                            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                                GroupName(need.label)
+                                NeedsDisc(members.size)
+                            }
+                            for (task in members) androidx.compose.runtime.key(task.id) { Row(task) }
+                        }
+                    } else {
+                        item(key = "group/$need") { GroupName(need.label, Modifier.padding(top = 22.dp, bottom = 2.dp)) }
+                        items(members, key = { it.id }) { Row(it) }
+                    }
                 }
             } else {
                 val groups = shown.groupBy {
@@ -278,18 +289,14 @@ fun TasksScreen(here: Here) {
                 for (group in order.distinct()) {
                     val members = groups[group] ?: continue
                     item(key = "group/$group") {
-                        Label(when (group) {
-                            "waiting" -> "Waiting on you"
+                        GroupName(when (group) {
+                            "waiting" -> "Needs you"
                             "personal" -> "My todos"
                             "unassigned" -> "Unassigned"
                             else -> here.all.nameOf(group)
-                        })
-                        Hairline()
+                        }, Modifier.padding(top = 22.dp, bottom = 2.dp))
                     }
-                    items(members, key = { it.id }) { task ->
-                        TaskListRow(here, task, task.id in approvals, task.id in failed, task.id in needsAgent,
-                            links.value?.get(task.id).orEmpty(), costs[task.id], !work.busy, { move(task, it) })
-                    }
+                    items(members, key = { it.id }) { Row(it) }
                 }
             }
         }
@@ -331,51 +338,39 @@ internal fun CompleteTaskSheet(task: Task, tasks: List<Task>, busy: Boolean, err
 }
 
 @Composable
-private fun TaskListRow(here: Here, task: Task, approval: Boolean, failed: Boolean, pick: Boolean, links: List<TaskTrackerLink>,
+internal fun GroupName(text: String, modifier: Modifier = Modifier) = Text(text, modifier.semantics { heading() }, Zh.type.slip)
+
+@Composable
+private fun TaskListRow(here: Here, task: Task, state: TaskState, asked: Approval?, runs: List<Run>, links: List<TaskTrackerLink>,
                         cost: TaskCost?, enabled: Boolean, move: (String) -> Unit) {
-    val history = here.all.runs.value.orEmpty().filter { it.taskId == task.id }
-    val running = history.firstOrNull { it.status == "running" }
     val who = task.assigneeAgentId?.let(here.all::nameOf)
     val person = task.kind == "personal"
-    val title = when {
-        person -> taskStatus(task.status)
-        approval -> "Waiting on you"
-        failed -> "Failed"
-        pick && task.open -> "Pick an agent"
-        task.status == "done" -> "Finished ${agoWords(task.updatedAt, here.all.now)}"
-        !task.open -> taskStatus(task.status)
-        running != null -> "Running, ${shortDuration(running.startedAt ?: running.createdAt, here.all.now).replaceFirstChar(Char::lowercase)}"
-        history.any { it.status == "queued" } -> "Starting"
-        history.firstOrNull()?.status == "failed" -> "Last run failed"
-        task.status == "todo" && who != null -> "Next up"
-        task.status in listOf("todo", "backlog") && task.assigneeTeamId != null -> "With its team"
-        task.status in listOf("todo", "backlog") && who == null -> "Needs an agent"
-        else -> taskStatus(task.status)
-    }
-    val tone = when {
-        !person && (approval || failed || pick) -> Tone.YOU
-        running != null && task.open -> Tone.ALIVE
-        else -> Tone.NONE
-    }
     val project = here.all.projects.value.orEmpty().firstOrNull { it.id == task.projectId }?.name
     val team = here.all.teams.value.orEmpty().firstOrNull { it.id == task.assigneeTeamId }?.name
-    val summary = "Task ${task.number}" + (if (task.priority == "medium") "" else ", ${task.priority} priority") +
-        ". " + if (person) "You · Personal" else (who ?: team?.let { "Given to $it" } ?: "Nobody yet") + (project?.let { ", in $it" } ?: "") + "."
+    val going = runs.firstOrNull { it.status == "running" }
+    val facts = "Task ${task.number}" + (if (task.priority == "high" || task.priority == "urgent") ", ${task.priority} priority" else "") +
+        ". " + (if (person) "You · Personal" else (who ?: team?.let { "Given to $it" } ?: "Nobody yet")) + (project?.let { ", in $it" } ?: "") + "."
+    // What matters now: the question that waits, else the step it is at.
+    val line = when {
+        person -> facts
+        asked != null -> "${if (asked.agentId.isEmpty()) "You asked" else "${here.all.nameOf(asked.agentId)} asks"}: ${asSentence(asked.title)}"
+        going != null -> RunLiveWords(here, going)
+        else -> facts
+    }
     val priced = cost?.costE7
     val price = if (priced != null) money(priced) + if (cost.unpriced) "+" else "" else "No price".takeIf { cost?.unpriced == true }
     Column {
-        ListRow(task.title, summary, { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE, line = false,
+        ListRow(task.title, line, { here.go(TaskRoute(task.id)) }, noteLines = 3, line = false,
             leading = if (person) null else ({
-                AgentFace(task.assigneeAgentId, who ?: team ?: "?", ring = when (tone) {
+                AgentFace(task.assigneeAgentId, who ?: team ?: "?", ring = when (state.tone) {
                     Tone.YOU -> Ring.YOU
                     Tone.ALIVE -> Ring.WORKING
                     else -> null
                 })
-            }), under = { StateWords(tone, title, end = price) })
+            }), under = { StateWords(state.tone, state.text, end = price) })
         if (person) Check(if (task.status == "done") "Reopen ${task.title}" else "Mark ${task.title} as done", task.status == "done",
             { move(if (it) "done" else "todo") }, enabled = enabled)
         for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}")
-        Hairline()
     }
 }
 

@@ -13,13 +13,13 @@
 | The device key | Made in the phone's key hardware (Android Keystore, Secure Enclave), for key agreement only. It cannot be read out, also not by the app. The sign-in and the remembered computer keys are encrypted on the phone, and are in no backup. |
 | Oldest systems | Android 12 (API 31, the first whose Keystore does key agreement) and iOS 17. |
 | Oldest computer | API level 78. An older one is told to update. |
-| Look | Classic, light and dark with the system. The colours are held to `design/tokens.css` by a test. |
+| Look | The web app's ("Base camp", `plan/56`), light and dark with the system. The colours are held to `design/tokens.css` by a test. |
 
 ## 2. What is built
 
 - **Getting in:** pairing by code, account sign-in, the list of computers, signing out and forgetting. Both remove the phone at the service. The first company or bot can be made on the phone.
 - **The channel:** HPKE, framing, pacing, the pinned computer key, reconnecting with the same waits and words as the web app. A request that changes something is never sent twice.
-- **The web app's screens:** Home, Inbox, Approvals, Chats, Tasks and Runs, Team and agents, Routines, Projects, Spending, Memory, Skills, Connectors, Media, Graph, Views, Activity, search, Quick Capture and the Operator. They follow the web's phone layout, in Classic and Alpine, light and dark.
+- **The web app's screens:** Today, Team with its chats, Tasks with Every week, the Library, Inbox, Approvals, Runs, agents, Routines, Projects, Spending, Memory, Skills, Connectors, Media, Graph, Views, Activity, search, Quick Capture and the Operator. They follow the web's phone layout and its one look, light and dark.
 - **Approvals:** Approve appears only when everything it allows is on the screen (`canApprove`). For an outside action that is every word from `approvals.payload`.
 - **Chats:** replies while they are written, threads, the tool and model of a chat, Answer only, files, dictation, and the cards agents show, which are answered in place.
 - **Settings:** all five sections. The computer's own settings can be changed from any paired device from API level 80. On an older computer they are read-only. Connect account, starting a pairing code, other computers and company bundles by path stay on the computer.
@@ -40,14 +40,7 @@
 | 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
-**Not in the phone apps yet.** The web app's new shape (`plan/56`):
-
-- one app in place of Chats and Workspace, with Today, Team, Tasks and Library at the bottom, and its colours and title font
-- Today with the team in the landscape, the first request in full, and questions from the Inbox answered there
-- one card for work with several parts, and who is still working over the message box
-- Tasks by what they need, and Every week
-- the Library with everything in one list
-- settings as lines, with a search, plainer section names and what is left of a subscription
+**Not in the phone apps yet:** nothing that is known.
 
 A pull request that changes the web app and leaves something out here says so in this place.
 

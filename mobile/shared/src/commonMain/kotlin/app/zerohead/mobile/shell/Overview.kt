@@ -47,6 +47,7 @@ import app.zerohead.mobile.lib.agentLine
 import app.zerohead.mobile.lib.agentsByTeam
 import app.zerohead.mobile.lib.computeAgentsState
 import app.zerohead.mobile.lib.fileQuestion
+import app.zerohead.mobile.lib.needsByAgent
 import app.zerohead.mobile.lib.needsInstallKey
 import app.zerohead.mobile.lib.setupSteps
 import app.zerohead.mobile.lib.teamTasksWaiting
@@ -81,7 +82,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * What the whole app shows of one company, kept current for as long as it is open: the lists that
  * several screens need, and from them the agents' state, each agent's line and the counts. A port of
- * `useAgentsState` and `useAgentRows`, so the page's tint, Home, the strip and Team never disagree.
+ * `useAgentsState` and `useAgentRows`, so Today, the team and the numbers never disagree.
  */
 @Stable
 class Overview internal constructor(
@@ -153,6 +154,7 @@ class Overview internal constructor(
                 approvals = approvals.value.orEmpty(),
                 proposals = proposals.value.orEmpty() + ownProposals.value.value.orEmpty().values.flatten(),
                 budgets = budgets.value ?: Budgets(),
+                inbox = inbox.value?.items.orEmpty(),
                 unseenFailed = unseenFailed.value.orEmpty(),
                 runs = runs.value.orEmpty(),
                 tools = tools.value,
@@ -187,6 +189,9 @@ class Overview internal constructor(
 
     /** All agents in the order of the org tree. */
     val inOrder: List<Agent> by derivedStateOf { agentsByTeam(agentList, teams.value.orEmpty()).flatMap { it.agents } }
+
+    /** How many things each agent waits for. */
+    val needsOf: Map<String, Int> by derivedStateOf { needsByAgent(result?.needs.orEmpty()) }
 
     val month: CostTotals? by derivedStateOf { costs.value?.let(::totalCosts) }
 

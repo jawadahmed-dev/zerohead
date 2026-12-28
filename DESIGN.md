@@ -272,7 +272,7 @@ components:
 
 The app and the website have one look, **base camp** (`data-design="camp"`, plan 56): pale green or deep pine pages, white or pine cards with 14 to 20 px corners, Gabarito for titles, and the ridge as the place where the team stands. Light and dark are the same design. Settings → General → Appearance in the app and a button in the website's top bar choose between them, or they follow the system.
 
-**Classic** and **Alpine**, the looks before it, are still in the frontmatter and the tokens because the phone apps use them until they get this design (`plan/53`). The component and type examples in the frontmatter describe Alpine. Each origin stores its own choice in the browser.
+**Classic** and **Alpine**, the looks before it, are still in the frontmatter and the tokens, and nothing uses them any more. The component and type examples in the frontmatter describe Alpine. Each origin stores its own choice in the browser.
 
 The app opens on **Today**: a sentence that says the state, the team in the landscape, then what needs the owner. The page has the same colour whatever the agents do. The sun says it.
 

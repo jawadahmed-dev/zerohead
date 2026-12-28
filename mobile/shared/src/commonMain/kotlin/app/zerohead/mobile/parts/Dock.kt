@@ -51,6 +51,8 @@ fun WriteBox(
     /** Off: what is written cannot be sent as it is. */
     canSend: Boolean = true,
     onCaret: ((Int?) -> Unit)? = null,
+    /** Who gets it. Then the words have the whole line, and this and the buttons stand under them. */
+    who: (@Composable () -> Unit)? = null,
     /** Other buttons, before the one that sends. */
     actions: (@Composable RowScope.() -> Unit)? = null,
     onSend: () -> Unit,
@@ -59,15 +61,14 @@ fun WriteBox(
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
     val ready = value.isNotBlank() && enabled && canSend && !busy
-    Row(
-        modifier.fillMaxWidth().background(colors.raised, InputShape)
-            .border(if (focused) 2.dp else 1.dp, if (focused) colors.text else colors.fieldLine, InputShape)
-            .padding(start = 16.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
+    val box = modifier.fillMaxWidth().background(colors.raised, InputShape)
+        .border(if (focused) 2.dp else 1.dp, if (focused) colors.text else colors.fieldLine, InputShape)
+
+    @Composable
+    fun Field(at: Modifier) {
         val style = Zh.type.field
         Entry(
-            value, onValue, Modifier.weight(1f).align(Alignment.CenterVertically).semantics { contentDescription = label }, style,
+            value, onValue, at.semantics { contentDescription = label }, style,
             if (enterSends) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = 6), interactions, enabled, readOnly = busy,
             KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = if (enterSends) ImeAction.Send else ImeAction.Default),
             onGo = { if (ready) onSend() }, onCaret = onCaret,
@@ -77,11 +78,26 @@ fun WriteBox(
                 inner()
             }
         }
+    }
+
+    @Composable
+    fun RowScope.Buttons() {
         actions?.invoke(this)
         if (busy) {
             Box(Modifier.heightIn(min = Finger).padding(horizontal = 13.dp), Alignment.Center) { Spinner() }
         } else {
             IconButton(Lucide.CornerDownLeft, send, enabled = ready, color = if (ready) colors.text else colors.textMuted, onClick = onSend)
+        }
+    }
+
+    if (who == null) Row(box.padding(start = 16.dp, end = 6.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.Bottom) {
+        Field(Modifier.weight(1f).align(Alignment.CenterVertically))
+        Buttons()
+    } else Column(box.padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 5.dp)) {
+        Field(Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { who() }
+            Buttons()
         }
     }
 }

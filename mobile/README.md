@@ -53,4 +53,4 @@ An emulator needs a system image with Google Play. `pnpm --dir connect interop:m
 - **Android:** `./gradlew :androidApp:bundleRelease` signs with your upload key when `ZEROHEAD_ANDROID_KEYSTORE`, `ZEROHEAD_ANDROID_KEYSTORE_PASSWORD`, `ZEROHEAD_ANDROID_KEY_ALIAS` and `ZEROHEAD_ANDROID_KEY_PASSWORD` are set. Keep the key outside the repository.
 - **iPhone:** Product → Archive in Xcode.
 
-The fonts are Figtree, Newsreader and IBM Plex Mono under the SIL Open Font License (`design/fonts/LICENSES/`). The icons are Lucide (ISC).
+The fonts are Gabarito, Figtree and IBM Plex Mono under the SIL Open Font License (`design/fonts/LICENSES/`). The icons are Lucide (ISC).

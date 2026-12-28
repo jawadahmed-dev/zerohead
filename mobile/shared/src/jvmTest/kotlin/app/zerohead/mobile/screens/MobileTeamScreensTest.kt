@@ -28,8 +28,10 @@ class MobileTeamScreensTest {
     )
 
     private fun TestPhone.team() {
-        see("needs you")
-        press("Team")
+        see("need you")
+        press("Team, 1 with something new")
+        press("More about the team")
+        press("Teams and settings")
         see("New agent")
     }
 

@@ -10,6 +10,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class ItemRoute(val id: String)
 
 fun NavGraphBuilder.inboxScreens(here: Here) {
-    screen<InboxRoute>("Inbox") { InboxScreen(here) }
-    screen<ItemRoute>("Inbox") { ItemScreen(here, it.toRoute<ItemRoute>().id) }
+    screen<InboxRoute> { InboxScreen(here) }
+    screen<ItemRoute> { ItemScreen(here, it.toRoute<ItemRoute>().id) }
 }

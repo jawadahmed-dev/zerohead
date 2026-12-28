@@ -35,6 +35,11 @@ class KnowledgeScreensTest {
         press(name)
     }
 
+    private fun TestPhone.library(part: String) {
+        press("Library")
+        press(part)
+    }
+
     @Test
     fun connectors() = everyLook("knowledge-connectors", answers) {
         section("Connectors")
@@ -63,14 +68,14 @@ class KnowledgeScreensTest {
 
     @Test
     fun memory() = everyLook("knowledge-memory", answers) {
-        section("Memory")
+        library("Pages")
         see("One page in memory.")
         see("Search memory")
     }
 
     @Test
     fun memoryEditKeepsItsRevision() = openApp(answers + ("memory.write" to "{}")) {
-        section("Memory")
+        library("Pages")
         scrollTo("Paper for the notebook")
         press("Paper for the notebook")
         see("Use cream stock.")
@@ -87,7 +92,7 @@ class KnowledgeScreensTest {
 
     @Test
     fun skills() = everyLook("knowledge-skills", answers) {
-        section("Skills")
+        library("Skills")
         see("New skill")
         see("Weekly letter")
     }
@@ -109,7 +114,7 @@ class KnowledgeScreensTest {
 
     @Test
     fun media() = everyLook("knowledge-media", answers) {
-        section("Media")
+        library("All files")
         see("No media in this company yet")
     }
 

@@ -278,7 +278,7 @@ private fun openInboxTarget(here: Here, item: InboxItem) {
 }
 
 @Composable
-private fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
+internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     if (!item.needsYou) return
     val work = rememberWork()
     var answer by rememberSaveable { mutableStateOf("") }

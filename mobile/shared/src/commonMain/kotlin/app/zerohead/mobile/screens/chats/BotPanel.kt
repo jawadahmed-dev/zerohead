@@ -99,7 +99,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
     Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-            Text(bot?.name ?: name, style = Zh.type.strong)
+            Text("What ${bot?.name ?: name} is on", style = Zh.type.strong)
         }
         Screen {
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
@@ -163,7 +163,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
                             { filePath = file.path }, line = false)
                     }
                     item {
-                        PlainButton("Notes, people, skills", icon = Lucide.Folder) { here.sections.open(Section.MEMORY, MemoryRoute(agent)) }
+                        PlainButton("Notes, people, skills", icon = Lucide.Folder) { here.sections.open(Section.LIBRARY, MemoryRoute(agent)) }
                         if (member?.independent == true) {
                             ListRow("Company memory", if (view.companyRead) "On" else "Off", {
                                 filePath = ""
@@ -171,7 +171,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
                             }, line = false)
                         }
                         if (member?.independent != true || view.companyRead) {
-                            PlainButton("Company memory", icon = Lucide.Folder) { here.sections.open(Section.MEMORY) }
+                            PlainButton("Company memory", icon = Lucide.Folder) { here.sections.open(Section.LIBRARY, app.zerohead.mobile.screens.memory.MemoryRoute()) }
                         }
                         Note("A bot that can run commands on this computer could open another bot’s files. Undo puts a page back, but cannot take back what a bot has already read.")
                     }
@@ -221,7 +221,7 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
                     }
                     ListRow("Spending", listOfNotNull(money(cost).takeIf { cost > 0 || !unpriced }, budget?.let { "of ${money(it.limitE7)}" },
                         "Some cost unknown".takeIf { unpriced }).joinToString(" "), { here.sections.open(Section.SPENDING) }, line = false)
-                    PlainButton("Open in Workspace") { here.sections.open(Section.TEAM, AgentRoute(agent)) }
+                    PlainButton("How $name works") { here.sections.open(Section.TEAM, AgentRoute(agent)) }
                 }
             }
         }
@@ -327,7 +327,7 @@ private fun BotFileSheet(here: Here, bot: BotRow?, agent: String, name: String, 
             Note("What changed")
             Exact(file.diff ?: file.observed.orEmpty())
         } else if (file.shortened) Note("The change is too long to show here. Open ${file.path} on the computer before you decide.")
-        if (review == null && bot != null) PlainButton("Open in Workspace") {
+        if (review == null && bot != null) PlainButton("How $name works") {
             close()
             here.sections.open(Section.TEAM, AgentRoute(agent))
         }

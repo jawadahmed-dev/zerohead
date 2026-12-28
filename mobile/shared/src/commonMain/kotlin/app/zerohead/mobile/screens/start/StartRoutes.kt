@@ -9,5 +9,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object NewCompanyRoute
 
 fun NavGraphBuilder.startScreens(here: Here) {
-    screen<NewCompanyRoute>(null) { NewCompanyScreen(here) }
+    screen<NewCompanyRoute> { NewCompanyScreen(here) }
 }

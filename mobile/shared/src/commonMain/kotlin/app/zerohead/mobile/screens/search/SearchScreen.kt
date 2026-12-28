@@ -70,7 +70,6 @@ internal fun SearchScreen(here: Here) {
     val local = buildList {
         add(SearchGroup("Commands", listOf(
             SearchRow("New task", "Action") { here.replace(NewTaskRoute()) },
-            SearchRow("Switch to Chats", "Action") { here.back(); here.sections.open(Section.CHATS) },
             SearchRow("Switch theme", "Action") {
                 here.phone.appearance.chooseTheme(if (dark) ThemeChoice.LIGHT else ThemeChoice.DARK)
                 commandStatus = if (dark) "Switched to light theme." else "Switched to dark theme."
@@ -89,7 +88,7 @@ internal fun SearchScreen(here: Here) {
             val botRow = SearchRow(bot.name, "Chat") {
                 here.back()
                 if (bot.taskId != null) here.openChat(bot.taskId, bot.name)
-                else here.sections.open(Section.CHATS)
+                else here.sections.open(Section.TEAM)
             }
             listOf(botRow) + bot.threads.filter { it.state != "not_sent" }.map { thread ->
                 SearchRow(thread.title, "Thread with ${bot.name}") { here.back(); here.openChat(thread.taskId, bot.name) }
@@ -120,10 +119,10 @@ internal fun SearchScreen(here: Here) {
             SearchRow("Memory changes") { here.replace(MemoryChangesRoute()) },
             SearchRow("Memory proposals") { here.replace(MemoryProposalsRoute()) },
             SearchRow("Settings / General") { here.replace(SettingsRoute("general")) },
-            SearchRow("Settings / Company") { here.replace(SettingsRoute("company")) },
-            SearchRow("Settings / Tools & integrations") { here.replace(SettingsRoute("tools")) },
+            SearchRow("Settings / Your team’s rules") { here.replace(SettingsRoute("company")) },
+            SearchRow("Settings / Apps and tools") { here.replace(SettingsRoute("tools")) },
             SearchRow("Settings / Notifications") { here.replace(SettingsRoute("notifications")) },
-            SearchRow("Settings / Devices & remote") { here.replace(SettingsRoute("devices")) },
+            SearchRow("Settings / Phone and other devices") { here.replace(SettingsRoute("devices")) },
         )))
     }.map { group ->
         if (group.name == "Notes & People") group else group.copy(rows = group.rows.map { row -> row to

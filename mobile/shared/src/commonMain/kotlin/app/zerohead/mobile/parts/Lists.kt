@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -44,7 +46,7 @@ import app.zerohead.mobile.theme.Zh
 @Composable
 fun Hairline(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.dp).background(Zh.colors.line))
 
-/** Rows in Alpine's card have room at their sides. */
+/** Rows in a card have room at their sides. */
 private val LocalInListCard = compositionLocalOf { false }
 
 /** What a row's state is. The words beside it always say the same. */
@@ -65,7 +67,7 @@ fun Dot(tone: Tone, modifier: Modifier = Modifier, size: Dp = 7.dp) {
 
 /**
  * A line of a list that opens something: who or what is in front, a title, what stands under it and
- * what is at its end, with a hairline under it. In Alpine a list stands in a [ListCard].
+ * what is at its end, with a hairline under it. A short list stands in a [ListCard].
  */
 @Composable
 fun ListRow(
@@ -79,18 +81,25 @@ fun ListRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     under: (@Composable () -> Unit)? = null,
+    /** Right after the title, such as a [RoleTag]. */
+    beside: (@Composable () -> Unit)? = null,
 ) {
     val boxed = LocalInListCard.current
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier)
-                .heightIn(min = 56.dp).padding(horizontal = if (boxed) 16.dp else 2.dp, vertical = if (boxed) 14.dp else 10.dp),
+                .heightIn(min = 56.dp).padding(horizontal = if (boxed) 16.dp else 8.dp, vertical = if (boxed) 14.dp else 10.dp),
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
             leading?.invoke()
             Column(Modifier.weight(1f)) {
-                Text(title, style = Zh.type.body.copy(fontSize = 14.5.sp, lineHeight = 19.5.sp, fontWeight = FontWeight(550)))
+                val style = Zh.type.body.copy(lineHeight = 20.sp, fontWeight = FontWeight(600))
+                if (beside == null) Text(title, style = style)
+                else androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = style)
+                    beside()
+                }
                 if (!note.isNullOrBlank()) Text(note, style = Zh.type.small.copy(lineHeight = 17.5.sp), color = noteColor, maxLines = noteLines)
                 under?.invoke()
             }
@@ -112,7 +121,9 @@ fun ListRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
     under: (@Composable () -> Unit)? = null,
-) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing, under)
+    /** Right after the title, such as a [RoleTag]. */
+    beside: (@Composable () -> Unit)? = null,
+) = ListRow(AnnotatedString(title), note, onClick, modifier, noteColor, noteLines, line, leading, trailing, under, beside)
 
 /** A state in words with its dot. Amber when it waits for the owner. */
 @Composable
@@ -167,20 +178,10 @@ fun EditRow(label: String, value: String, onClick: (() -> Unit)?, modifier: Modi
     Hairline()
 }
 
-/** The box a short list stands in: a line above and below in Classic, a raised card in Alpine. */
+/** The box a short list stands in: a raised card. */
 @Composable
-fun ListCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val colors = Zh.colors
-    if (Zh.look.alpine) {
-        CompositionLocalProvider(LocalInListCard provides true) {
-            Column(modifier.fillMaxWidth().clip(CardShape).background(colors.raised).border(1.dp, colors.line, CardShape), content = content)
-        }
-    } else {
-        Column(modifier.fillMaxWidth()) {
-            Hairline()
-            content()
-        }
-    }
+fun ListCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = CompositionLocalProvider(LocalInListCard provides true) {
+    Column(modifier.fillMaxWidth().clip(CardShape).background(Zh.colors.raised), content = content)
 }
 
 /** Work that is grouped, or that needs a decision: one step of surface colour and no line (`.slip`). */
@@ -208,7 +209,7 @@ fun NeedsCard(title: String, modifier: Modifier = Modifier, content: @Composable
 @Composable
 fun Card(modifier: Modifier = Modifier, pad: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
     val colors = Zh.colors
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val shape = CardShape
     Column(
         modifier.fillMaxWidth().clip(shape).background(colors.raised).border(1.dp, colors.line, shape).padding(pad),
         Arrangement.spacedBy(12.dp),
@@ -299,6 +300,25 @@ fun Badge(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null
         Text(text, style = Zh.type.small.copy(fontSize = 12.sp, fontWeight = FontWeight(500)), color = if (strong) colors.text else colors.textSecondary)
     }
 }
+
+/** The sun: how many things need the owner (`.needs-disc`). What it stands on says the same in words. */
+@Composable
+fun NeedsDisc(count: Int, modifier: Modifier = Modifier) = Box(
+    modifier.heightIn(min = 22.dp).widthIn(min = 22.dp).background(Zh.colors.needsDisc, androidx.compose.foundation.shape.RoundedCornerShape(11.dp)).padding(horizontal = 6.dp),
+    Alignment.Center,
+) {
+    Text(
+        if (count > 99) "99+" else "$count", Modifier.semantics { hideFromAccessibility() },
+        Zh.type.small.copy(fontSize = 13.sp, lineHeight = 22.sp, fontWeight = FontWeight(700)), Zh.colors.needsDiscText,
+    )
+}
+
+/** What somebody is here for, beside the name (`.role-tag`). */
+@Composable
+fun RoleTag(text: String, modifier: Modifier = Modifier) = Text(
+    text, modifier.background(Zh.colors.current, ControlShape).padding(horizontal = 7.dp),
+    Zh.type.small.copy(fontSize = 12.sp, lineHeight = 19.sp, fontWeight = FontWeight(500)), Zh.colors.textSecondary, maxLines = 1,
+)
 
 /** A number for the eye. [words] say it to a screen reader. */
 @Composable

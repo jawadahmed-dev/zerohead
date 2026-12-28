@@ -66,7 +66,7 @@ class CharacterTest {
 
     @Test
     fun allOfThem() = onPhone(width = 700, height = 900, content = {
-        Themed(TestLook.CLASSIC_DARK) {
+        Themed(TestLook.DARK) {
             Column {
                 Text("Every body, colour and mood")
                 Mood.entries.chunked(5).forEachIndexed { row, moods ->

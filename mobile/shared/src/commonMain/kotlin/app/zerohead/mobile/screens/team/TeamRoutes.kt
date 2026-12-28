@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 
 /** The team and one agent. An agent's own memory is `MemoryRoute(agent)`. */
 fun NavGraphBuilder.teamScreens(here: Here) {
-    screen<TeamRoute>("Team") { TeamScreen(here) }
-    screen<AgentRoute>("Team") { AgentScreen(here, it.toRoute<AgentRoute>().id) }
-    screen<NewAgentRoute>(null) { NewAgentScreen(here) }
+    screen<TeamRoute> { TeamScreen(here) }
+    screen<AgentRoute> { AgentScreen(here, it.toRoute<AgentRoute>().id) }
+    screen<NewAgentRoute> { NewAgentScreen(here) }
 }

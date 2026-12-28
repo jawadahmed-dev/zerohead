@@ -49,10 +49,10 @@ Suggested order: documents in the Library, steps that follow each other, group c
 
 ## 4. Left to do, and decided while building
 
-- **The phone apps** still have the old navigation and colours (`plan/53` §4).
+- **The phone apps** have the same shape and look (`mobile/`). Team is the list of chats there, and Teams and settings is in its menu.
 - **The website** has the same look since the same day, without the Classic and Alpine switch. Its home page shows a notebook shop as the sample company, in plain words, and leaves the technical details to the docs. The characters are drawn by `design/character/` in both.
-- **Classic and Alpine** stay in `design/tokens.css` only for the phone apps. Remove them when those have this look.
-- **The live notification** (`crates/server/src/live.rs`) and the phone apps do not count questions from the Inbox in "N things need you". Today does, so the two numbers can differ.
+- **Classic and Alpine** are used by nothing any more. They are still in `design/tokens.css`, `DESIGN.md` and `design/scripts/check.mjs`, and can be removed.
+- **The live notification** (`crates/server/src/live.rs`) does not count questions from the Inbox in "N things need you". Today does, so the two numbers can differ.
 - **No box on Today.** The approved picture had a box for new work. The owner decided on 2026-12-28 that Today has none: new work starts in a chat or with **New task**.
 - **Approving** stays in its dialog, also from a line on Today, because the exact words must be seen first.
 - **The week** is worked out in the app, from each routine's own zone, and shown in the time of the device (`web/src/lib/week.ts`). What was due earlier today is shown only where the computer kept a record.

@@ -17,12 +17,12 @@ import kotlinx.serialization.Serializable
 
 /** What is under More about the work itself. */
 fun NavGraphBuilder.workScreens(here: Here) {
-    screen<GraphRoute>("Graph") { GraphScreen(here) }
-    screen<ViewsRoute>("Views") { ViewsScreen(here) }
-    screen<ViewRoute>("Views") { ViewsScreen(here, it.toRoute<ViewRoute>().id) }
-    screen<MediaRoute>("Media") { MediaScreen(here) }
-    screen<ProjectsRoute>("Projects") { ProjectsScreen(here) }
-    screen<RoutinesRoute>("Routines") { RoutinesScreen(here) }
-    screen<RoutineRoute>("Routines") { RoutineScreen(here, it.toRoute<RoutineRoute>().id) }
-    screen<ActivityRoute>("Activity") { ActivityScreen(here) }
+    screen<GraphRoute> { GraphScreen(here) }
+    screen<ViewsRoute> { ViewsScreen(here) }
+    screen<ViewRoute> { ViewsScreen(here, it.toRoute<ViewRoute>().id) }
+    screen<MediaRoute> { MediaScreen(here) }
+    screen<ProjectsRoute> { ProjectsScreen(here) }
+    screen<RoutinesRoute> { RoutinesScreen(here) }
+    screen<RoutineRoute> { RoutineScreen(here, it.toRoute<RoutineRoute>().id) }
+    screen<ActivityRoute> { ActivityScreen(here) }
 }

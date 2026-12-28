@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +38,6 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.theme.PagePaper
 import app.zerohead.mobile.theme.Zh
 
 /** Under what opened it, or above where there is no room, and never over the edge of the screen. */
@@ -67,25 +65,18 @@ fun Menu(
     end: Boolean = true,
     minWidth: Dp = 200.dp,
     maxWidth: Dp = 340.dp,
-    /** From the top of the app, whose colours are its own: the list has the page's. */
-    fromTop: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val place = with(density) { Beside(end, 8.dp.roundToPx(), 8.dp.roundToPx()) }
     Popup(place, onClose, PopupProperties(focusable = true)) {
-        val drawn: @Composable () -> Unit = {
-            val colors = Zh.colors
-            CompositionLocalProvider(LocalMainButtons provides null) {
-                Column(
-                    Modifier.width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
-                        .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
-                        .verticalScroll(rememberScrollState()).padding(6.dp).semantics { paneTitle = title },
-                    content = content,
-                )
-            }
-        }
-        if (fromTop) PagePaper(drawn) else drawn()
+        val colors = Zh.colors
+        Column(
+            Modifier.width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
+                .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
+                .verticalScroll(rememberScrollState()).padding(6.dp).semantics { paneTitle = title },
+            content = content,
+        )
     }
 }
 

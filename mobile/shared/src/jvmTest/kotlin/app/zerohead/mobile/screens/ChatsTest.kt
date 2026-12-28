@@ -32,16 +32,35 @@ class ChatsTest {
 
     @Test
     fun theBots() = everyLook("chats", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         see("Supplier prices")
     }
 
     @Test
     fun theConversation() = everyLook("chat", running) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         see("And with shipping?")
         see("Ada is working on an answer.")
+    }
+
+    private fun ask(seq: Int, bot: String, what: String, state: String) =
+        """{"seq":$seq,"kind":"handoff","at":$NOW,"handoff":{"id":"h$seq","bot":"$bot","what":"$what","state":"$state"}}"""
+    private fun thread(id: String, title: String, state: String) = """{"id":"w$id","thread":{"task_id":"$id","title":"$title"},"state":"$state"}"""
+
+    @Test
+    fun workInPartsIsOneCardWithWhoDoesWhat() = everyLook("chat-parts", answers + mapOf(
+        "bot_chats.stop_handoff" to "{}",
+        "bot_chats.entries" to """{"chat":{"task_id":"ch1","agent_id":"a1","is_main":true,"generation":4,"state":"done","asks":[]},"entries":[
+            {"seq":1,"kind":"owner","at":$NOW,"text":"Get the launch ready"},
+            {"seq":2,"kind":"work","at":$NOW,"work":[${thread("ch2", "Supplier prices", "done")},${thread("ch3", "Launch letter", "working")}]},
+            ${ask(3, "a2", "Order the labels", "done")},${ask(4, "a3", "Test the box", "working")}]}""",
+    )) {
+        press("Team, 1 with something new")
+        press("Ada")
+        see("Ada asked 2 bots")
+        see("1 of 2 done")
+        see("Kit is still working on this")
     }
 
     private fun failed(run: String, text: String = "", more: String = "") = answers + ("bot_chats.entries" to
@@ -52,7 +71,7 @@ class ChatsTest {
     fun aFailedReplySaysWhyOnceAndWhereToSignIn() = everyLook("chat-failed", failed(
         """"status":"failed","error":"Not logged in · Please run /login"""", "Not logged in · Please run /login", ""","retry_seq":2""",
     )) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         see("This reply failed: Claude Code is not signed in on your computer.")
         assertFalse(has("Please run /login"))
@@ -62,7 +81,7 @@ class ChatsTest {
 
     @Test
     fun aReplyThatAnotherModelTookOverIsALine() = openApp(failed(""""status":"failed","error":"overloaded","retried":true""")) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         see("Claude Code failed, so another one was tried.")
         assertFalse(has("This reply failed"))
@@ -72,12 +91,12 @@ class ChatsTest {
     fun aNewBotIntroducesItself() {
         fun empty(more: String) = answers + ("bot_chats.entries" to """{"chat":{"task_id":"ch1","agent_id":"a1","generation":1,"state":"working","asks":[]$more},"entries":[]}""")
         openApp(empty(""","wait":{"why":"next_pass"}""")) {
-            press("Chats, 1 with something new")
+            press("Team, 1 with something new")
             press("Ada")
             see("Ada introduces itself first. You can write already.")
         }
         openApp(empty("")) {
-            press("Chats, 1 with something new")
+            press("Team, 1 with something new")
             press("Ada")
             see("Say hello to Ada. Nothing runs until you write.")
         }
@@ -92,7 +111,7 @@ class ChatsTest {
                 .replace("\"seq\":1,", "\"seq\":1,\"reactions\":[{\"by\":\"bot\",\"emoji\":\"👀\",\"at\":1}],"),
             "bot_chats.react" to "{\"reactions\":[]}",
         )) {
-            press("Chats, 1 with something new")
+            press("Team, 1 with something new")
             press("Ada")
             see("Ada reacted with 👀")
             press("React to this reply")
@@ -109,7 +128,7 @@ class ChatsTest {
 
     @Test
     fun sendsAMessageOnce() = openApp(running) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         type("Message Ada", "Thanks")
         press("Send")
@@ -120,7 +139,7 @@ class ChatsTest {
 
     @Test
     fun streamsOnlyTheActiveReply() = openApp(running) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         val looking = sent("bot_chats.looking")
         assertEquals("true", looking.word("live"))
@@ -142,14 +161,14 @@ class ChatsTest {
 
     @Test
     fun newBot() = everyLook("new-bot", answers) {
-        press("Chats, 1 with something new")
-        press("New bot")
+        press("Team, 1 with something new")
+        press("Add a teammate")
         see("What should it do?")
     }
 
     @Test
     fun menu() = everyLook("chat-menu", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("More for Ada")
         see("Find in this chat")
@@ -157,7 +176,7 @@ class ChatsTest {
 
     @Test
     fun startFreshAsksFirst() = everyLook("start-fresh", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("More for Ada")
         press("Start fresh")
@@ -167,7 +186,7 @@ class ChatsTest {
 
     @Test
     fun newThread() = everyLook("new-thread", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("More for Ada")
         computer.answers["bot_chats.entries"] = """{"entries":[],"chat":{"task_id":"ch2","agent_id":"a1","title":"New thread","is_main":false,"generation":1,"state":"not_sent","start":{"source":"summary","source_task_id":"ch1","up_to":$NOW,"can_return":false}}}"""
@@ -179,7 +198,7 @@ class ChatsTest {
 
     @Test
     fun panel() = everyLook("bot-panel", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("Open Ada’s panel")
         see("Files and memory")
@@ -187,7 +206,7 @@ class ChatsTest {
 
     @Test
     fun character() = everyLook("bot-character", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("Open Ada’s panel")
         scrollTo("Settings")
@@ -199,7 +218,7 @@ class ChatsTest {
 
     @Test
     fun chatModel() = everyLook("chat-model", answers) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("More for Ada")
         press("Tool and model")
@@ -208,8 +227,8 @@ class ChatsTest {
 
     @Test
     fun oldChats() = everyLook("old-chats", answers) {
-        press("Chats, 1 with something new")
-        press("Menu")
+        press("Team, 1 with something new")
+        press("More about the team")
         press("Old chats")
         see("Launch notes")
         assertTrue(!has("Another company's chat"))
@@ -217,8 +236,8 @@ class ChatsTest {
 
     @Test
     fun oldConversation() = everyLook("old-conversation", answers) {
-        press("Chats, 1 with something new")
-        press("Menu")
+        press("Team, 1 with something new")
+        press("More about the team")
         press("Old chats")
         press("Launch notes")
         see("Which paper?")
@@ -228,8 +247,8 @@ class ChatsTest {
 
     @Test
     fun carriesAnOldChatIntoAThreadWithoutSending() = openApp(answers) {
-        press("Chats, 1 with something new")
-        press("Menu")
+        press("Team, 1 with something new")
+        press("More about the team")
         press("Old chats")
         press("Launch notes")
         press("Continue with a bot")
@@ -248,7 +267,7 @@ class ChatsTest {
             ("approvals.list" to """{"approvals":[]}""") +
             ("approvals.get" to """{"approval":{"id":"p7","kind":"external_action","title":"Send the order","details":"","agent_id":"a1","status":"pending","created_at":$NOW,"external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"cut"}}}"""),
     ) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         see("Please send 30 housings to our workshop.")
         press("Approve")
@@ -260,7 +279,7 @@ class ChatsTest {
         answers + ("bot_chats.entries" to """{"entries":[{"seq":5,"kind":"card","at":$NOW,"card":{"id":"b1","company_id":"c1","kind":"checklist_card","status":"active","created_at":$NOW,"payload":{"title":"Before the order","interactive":true,"items":[{"label":"Count the boxes","checked":false}]}}}],"chat":{"task_id":"ch1","agent_id":"a1","title":"Ada","is_main":true,"generation":1,"state":"done"}}""") +
             ("ui_blocks.toggle_check" to """{"id":"b1","company_id":"c1","kind":"checklist_card","status":"active","created_at":$NOW,"payload":{"title":"Before the order","interactive":true,"items":[{"label":"Count the boxes","checked":true}]}}"""),
     ) {
-        press("Chats, 1 with something new")
+        press("Team, 1 with something new")
         press("Ada")
         press("Count the boxes")
         assertTrue(sent("ui_blocks.toggle_check").toString().contains("b1"))

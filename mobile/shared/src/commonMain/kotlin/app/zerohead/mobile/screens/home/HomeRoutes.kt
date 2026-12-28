@@ -8,5 +8,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object HomeRoute
 
 fun NavGraphBuilder.homeScreens(here: Here) {
-    screen<HomeRoute>("Home") { HomeScreen(here) }
+    screen<HomeRoute> { HomeScreen(here) }
 }

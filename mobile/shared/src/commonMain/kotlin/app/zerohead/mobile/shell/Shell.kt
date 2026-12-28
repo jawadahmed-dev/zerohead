@@ -12,12 +12,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,14 +44,12 @@ import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
-import app.zerohead.mobile.parts.LocalMainButtons
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
-import app.zerohead.mobile.theme.ViewChoice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -73,9 +69,8 @@ fun Shell(phone: Phone) {
     val levels = rememberLevels(computer)
     val telemetry = rememberLive(computer, "telemetry", { false }, ask = levels.hasTelemetry) { computer.telemetry.status() }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    val current = rememberSaveable(saver = keepSection) { mutableStateOf(if (phone.appearance.view == ViewChoice.CHATS) Section.CHATS else Section.HOME) }
-    val lastWork = rememberSaveable(saver = keepSection) { mutableStateOf(Section.HOME) }
-    val sections = remember { Sections(current, lastWork) }
+    val current = rememberSaveable(saver = keepSection) { mutableStateOf(Section.TODAY) }
+    val sections = remember { Sections(current) }
     var startingFirst by remember(computer) { mutableStateOf(false) }
     val all = companies.value
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
@@ -119,7 +114,7 @@ fun Shell(phone: Phone) {
                     FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, chat ->
                         companies.value = all.filterNot { it.id == made.id } + made
                         chosen = made.id
-                        if (chat != null) sections.open(Section.CHATS, chat)
+                        if (chat != null) sections.open(Section.TEAM, chat)
                         startingFirst = false
                         companies.refresh()
                     }
@@ -149,9 +144,6 @@ private fun CompanyShell(
     val api = remember(computer, company.id) { computer.company(company.id) }
     LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
     val all = rememberOverview(api)
-    val state = all.result?.state
-    LaunchedEffect(state) { phone.agentsState = state }
-    DisposableEffect(phone) { onDispose { phone.agentsState = null } }
     val kept = rememberSaveableStateHolder()
 
     CompositionLocalProvider(LocalCast provides all.cast, LocalTelemetry provides telemetry) {
@@ -161,21 +153,16 @@ private fun CompanyShell(
             val nav = rememberNavController()
             val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, onCompany) }
             val at by nav.currentBackStackEntryAsState()
-            val place = at?.destination?.label?.toString()
             val first = at != null && nav.previousBackStackEntry == null
+            val whole = at?.destination?.label == WHOLE
             // A page of a computer needs all of the phone.
             val browsing = at?.destination?.hasRoute<BrowserRoute>() == true
-            val whole = section == Section.CHATS || browsing
-            val mains = remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize().imePadding()) {
-                if (company.id.isNotEmpty() && !whole) TopOfApp(here, agents = section == Section.HOME && first)
+                if (company.id.isNotEmpty() && !whole) TopOfApp(here)
                 Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                     if (!whole) Notices(connection, computer.rpc::retryNow)
                     if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
-                    if (place != null) PlaceRow(here, place, isMain = mains.intValue == 0)
-                    CompositionLocalProvider(LocalMainButtons provides mains) {
-                        NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }
-                    }
+                    NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }
                     if (whole) Notices(connection, computer.rpc::retryNow)
                 }
                 // While something is typed the keyboard has their place.
@@ -187,11 +174,11 @@ private fun CompanyShell(
                     nav.navigate(it)
                 }
             }
-            // The first screen of a section leads back to Home, and Home out of the app.
-            Back(first && section != Section.HOME && section != Section.CHATS) { sections.open(Section.HOME) }
+            // The first screen of a section leads back to Today, and Today out of the app.
+            Back(first && section != Section.TODAY) { sections.open(Section.TODAY) }
         }
     }
 }
 
-/** By its name, which every phone can keep. A section a later version does not have becomes Home. */
-private val keepSection = Saver<MutableState<Section>, String>({ it.value.name }, { name -> mutableStateOf(Section.entries.find { it.name == name } ?: Section.HOME) })
+/** By its name, which every phone can keep. A section a later version does not have becomes Today. */
+private val keepSection = Saver<MutableState<Section>, String>({ it.value.name }, { name -> mutableStateOf(Section.entries.find { it.name == name } ?: Section.TODAY) })

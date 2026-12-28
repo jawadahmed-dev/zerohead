@@ -11,7 +11,7 @@ class SettingsIntegrationTest {
     fun botToolsCanSaveAfterCheckingTheOperatorModel() = openApp(SETTINGS_ANSWERS +
         ("operator.config_set" to SETTINGS_ANSWERS.getValue("operator.config_get").replace("\"enabled\":false", "\"enabled\":true")),
     ) {
-        openSettings("Tools & integrations")
+        openSettings("Apps and tools")
         scrollTo("Advanced")
         press("Advanced")
         scrollTo("Enable operator")
@@ -31,7 +31,7 @@ class SettingsIntegrationTest {
 
     @Test
     fun browserSendsNormalizedCompanyDomainLists() = openApp(SETTINGS_ANSWERS + ("browser.policy_set" to settingsBrowserPolicy)) {
-        openSettings("Tools & integrations")
+        openSettings("Apps and tools")
         scrollTo("Domain allowlist")
         type("Domain allowlist", "Example.COM, *.docs.example.com\nexample.com")
         scrollTo("Save policy")
@@ -44,7 +44,7 @@ class SettingsIntegrationTest {
 
     @Test
     fun changingChatOptionsKeepsOtherSavedFields() = openApp(SETTINGS_ANSWERS + ("chat.set_options" to settingsBridge)) {
-        openSettings("Notifications & bridge")
+        openSettings("Notifications")
         scrollTo("Titles only")
         press("Titles only")
         val patch = sent("chat.set_options")
@@ -57,7 +57,7 @@ class SettingsIntegrationTest {
 
     @Test
     fun slackAndWhatsAppHaveTheirOwnCredentialForms() = openApp(SETTINGS_ANSWERS) {
-        openSettings("Notifications & bridge")
+        openSettings("Notifications")
         scrollTo("WhatsApp")
         press("Slack")
         see("Slack app-level token (Socket Mode)")
@@ -78,7 +78,7 @@ class SettingsIntegrationTest {
         "composio.cli_login" to """{"offered":true,"phase":"waiting","login_url":"https://example.invalid/sign-in","install":{"output":[]}}""",
         "composio.set_triggers" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
     )) {
-        openSettings("Tools & integrations")
+        openSettings("Apps and tools")
         scrollTo("Composio")
         scrollTo("Sign in")
         press("Sign in")
@@ -94,7 +94,7 @@ class SettingsIntegrationTest {
     fun fallbackCanSaveAnOrderedDefaultChain() = openApp(SETTINGS_ANSWERS +
         ("companies.update_settings" to """{"settings":{"default_fallback_chain":[{"adapter":"claude_code"}]}}"""),
     ) {
-        openSettings("Company")
+        openSettings("Your team’s rules")
         scrollTo("Default fallback models")
         press("Set up")
         press("Add fallback model")

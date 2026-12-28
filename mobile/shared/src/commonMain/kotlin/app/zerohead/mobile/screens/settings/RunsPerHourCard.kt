@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.SettingsChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.settings
-import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
@@ -19,7 +18,6 @@ import kotlin.time.Duration.Companion.seconds
 internal fun RunsPerHourCard(here: Here) = RunLimitCard(
     here,
     title = "Runs per agent per hour",
-    icon = Lucide.Timer,
     label = "Maximum runs each agent starts in an hour",
     note = "At the limit an agent's work waits. Each run spends your subscription or budget.",
     interval = "per agent per hour",

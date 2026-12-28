@@ -231,7 +231,7 @@
 }
 
 /*
- * Base camp, the one look of the app and the website (plan/56). The phone apps still use the two above.
+ * Base camp, the one look of the app and the website (plan/56). Nothing uses the two above any more.
  * Its surfaces are the same in every state of the agents: the sun says when the owner is needed.
  */
 :root[data-design="camp"] {

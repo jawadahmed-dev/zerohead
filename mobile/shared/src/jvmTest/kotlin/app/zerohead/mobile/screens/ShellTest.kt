@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 class ShellTest {
     @Test
     fun theMoreMenu() = everyLook("more") {
-        see("needs you")
+        see("need you")
         press("More")
         see("Graph")
         see("1 setup step left")
@@ -17,11 +17,12 @@ class ShellTest {
 
     @Test
     fun everySectionOpensAndSaysWhatItIs() = openApp {
-        see("needs you")
-        for (section in Section.entries.filter { it.inMore }) {
+        see("need you")
+        for (section in Section.entries.filterNot { it.inBar }) {
             press("More")
             press(section.label)
-            see(section.label)
+            // These start with a sentence, as on the web.
+            see(mapOf(Section.GRAPH to "Search the graph", Section.RUNS to "run is going", Section.ROUTINES to "No routines yet")[section] ?: section.label)
             check(section.label)
         }
     }
@@ -31,8 +32,8 @@ class ShellTest {
         press("Tasks")
         press("Compare the prices of three suppliers")
         scrollTo("And with shipping?")
-        press("Team")
-        see("Buys what the workshop needs")
+        press("Team, 1 with something new")
+        see("Supplier prices")
         press("Tasks")
         scrollTo("And with shipping?")
         // Pressed again it goes back to its first screen.
@@ -42,18 +43,20 @@ class ShellTest {
     }
 
     @Test
-    fun chatsIsTheOtherView() = openApp {
-        press("Tasks")
-        see("Order the parts")
-        press("Chats, 1 with something new")
+    fun theTeamIsAListOfChats() = openApp {
+        press("Team, 1 with something new")
         see("Supplier prices")
-        assertFalse(has("New task"))
-        press("Workspace")
-        see("Order the parts")
+        press("Supplier prices")
+        // A conversation has all of the phone.
+        gone("Library")
     }
 
     @Test
-    fun itOpensWithTheChosenView() = openApp(chosen = mapOf("zerohead.view" to "chats")) { see("Supplier prices") }
+    fun theFourPlaces() = everyLook("places") {
+        see("need you")
+        for (place in listOf("Tasks", "Library")) press(place)
+        see("Everything")
+    }
 
     @Test
     fun anotherCompanyShowsNothingOfTheFirst() = openApp(ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Acme Robotics"},{"id":"c2","name":"Beta"}]}""")) {
@@ -81,7 +84,7 @@ class ShellTest {
 
     @Test
     fun theFirstStepsAreInMore() = openApp {
-        see("needs you")
+        see("need you")
         press("More")
         press("1 setup step left")
         see("Write a memory page")

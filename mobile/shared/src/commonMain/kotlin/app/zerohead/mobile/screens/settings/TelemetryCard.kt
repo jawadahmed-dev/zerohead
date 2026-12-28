@@ -27,7 +27,7 @@ internal fun TelemetryCard(here: Here) {
     SettingsCard("Usage statistics", Lucide.ChartNoAxesColumn) {
         Loaded(status, "Loading this setting.") { current ->
             Switch("Send usage statistics", current.enabled, { on -> work.run { status.value = api.turn(on) } },
-                enabled = mayChange && !work.busy, indicatorFirst = true)
+                enabled = mayChange && !work.busy)
             Note(
                 "Once a day, a small message helps us see how zerohead is used: counts of your agents, tasks and runs, which parts are set up, " +
                     "the version, your system and country, and a random ID. It never holds names, messages, memory, file paths, email addresses " +

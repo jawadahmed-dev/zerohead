@@ -13,7 +13,8 @@ class UiBlocksTest {
 
     @Test
     fun aDecisionCardUsesItsOwnMethodAndKeepsTheExactOptionValue() = openApp(answers) {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Choose a finish")
         assertFalse(has("Your answer"))
         scrollTo("Matte")

@@ -21,7 +21,7 @@ class NotificationsScreenTest {
         openApp(answers, notifications = phone, service = service) {
             press("More")
             press("Settings")
-            press("Notifications & bridge")
+            press("Notifications")
             see("Off on this phone.")
             picture("notifications-off")
             press("Turn on notifications")
@@ -62,7 +62,7 @@ class NotificationsScreenTest {
     fun aPressFindsTheCompanyItIsIn() {
         val phone = MemoryNotifications()
         openApp(ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Acme Robotics"},{"id":"c2","name":"Beta"}]}"""), notifications = phone, service = service) {
-            see("needs you")
+            see("need you")
             phone.pressed.value = Pressed("/", "c2")
             see("Switch company, now Beta")
         }
