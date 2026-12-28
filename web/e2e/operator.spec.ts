@@ -405,12 +405,12 @@ test.describe.serial("Phase 2 Operator UI matrix (light/dark × desktop/mobile +
           const searchDialog = page.getByRole("dialog", { name: "Search workspace" });
           await expect(searchDialog).toBeVisible();
           const searchInput = searchDialog.getByRole("searchbox");
-          await expect(
-            searchDialog.getByRole("link", { name: /Morning check/ }),
-          ).toBeVisible({ timeout: 10_000 });
+          // Nothing is listed until something is typed.
+          await expect(searchDialog.locator('[data-command-item="true"]')).toHaveCount(0);
+          await searchInput.fill("Release");
           await expect(
             searchDialog.getByRole("link", { name: /Release Runbook/ }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout: 10_000 });
 
           if (vp.isPhone) {
             await assertMobileOperatorTargets(page, `command-bar-${scheme}`, [
@@ -420,7 +420,7 @@ test.describe.serial("Phase 2 Operator UI matrix (light/dark × desktop/mobile +
             ]);
           }
 
-          // Type to filter local results: Morning check stays visible while Release Runbook filters out.
+          // Other words: Morning check shows and Release Runbook goes.
           await searchInput.fill("Morning");
           await expect(searchDialog.getByRole("link", { name: /Morning check/ })).toBeVisible();
           await expect(searchDialog.getByRole("link", { name: /Release Runbook/ })).toHaveCount(0);
@@ -443,13 +443,14 @@ test.describe.serial("Phase 2 Operator UI matrix (light/dark × desktop/mobile +
           });
           await cspCheck.assertNoCspViolations(`memory-jump-${scheme}-${vp.name}`);
 
-          // Re-open Ctrl+K: on mobile test unfiltered long-list Pause all routines scroll-into-view;
-          // on desktop filter via keyboard. Verify confirm-first, Cancel focus, Escape, and zero mutations.
+          // Re-open Ctrl+K: press Pause all routines on mobile,
+          // and use the keyboard on desktop. Verify confirm-first, Cancel focus, Escape, and zero mutations.
           const beforePauseCount = wsSent.filter((s) => s.includes('"routines.pause"')).length;
           await page.keyboard.press("Control+k");
           const searchDialog2 = page.getByRole("dialog", { name: "Search workspace" });
           await expect(searchDialog2).toBeVisible();
           if (vp.isPhone) {
+            await searchDialog2.getByRole("searchbox").fill("pause");
             const pauseAction = searchDialog2.getByRole("button", { name: /Pause all routines/ });
             await pauseAction.scrollIntoViewIfNeeded();
             await pauseAction.click();

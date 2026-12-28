@@ -224,6 +224,7 @@ it.each([true, false])(
     expect(place.getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+    fireEvent.change(within(dialog).getByRole("searchbox"), { target: { value: "skills" } });
     const link = within(dialog).getByRole("link", { name: "Skills" });
     expect(link).toHaveAttribute("href", "/skills");
   },

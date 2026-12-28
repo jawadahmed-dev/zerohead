@@ -366,7 +366,23 @@ impl Store {
         let deleted = self
             .conn()
             .execute("DELETE FROM devices WHERE id = ?1", [id.as_str()])?;
+        self.set_notices_on(id, true)?;
         Ok(deleted == 1)
+    }
+
+    /// Whether the desktop app of this device shows alerts. On until it is turned off.
+    pub fn notices_on(&self, id: &DeviceId) -> Result<bool> {
+        Ok(self.get_setting(&notices_key(id))?.is_none())
+    }
+
+    pub fn set_notices_on(&self, id: &DeviceId, on: bool) -> Result<()> {
+        let key = notices_key(id);
+        if !on {
+            return self.set_setting(&key, "1");
+        }
+        self.conn()
+            .execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     // Settings
@@ -388,6 +404,10 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn notices_key(id: &DeviceId) -> String {
+    format!("notices_off:{id}")
 }
 
 fn company_from_row(row: &Row<'_>) -> rusqlite::Result<Company> {

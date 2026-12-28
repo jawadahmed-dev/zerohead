@@ -121,6 +121,21 @@ class KnowledgeScreensTest {
     }
 
     @Test
+    fun searchListsNothingUntilWordsAndThenAFewAtATime() = openApp(answers + mapOf(
+        "routines.list" to (1..8).joinToString(",", """{"routines":[""", "]}") { """{"id":"r$it","title":"Paper check $it","paused":false}""" },
+    )) {
+        press("Search workspace")
+        see("Type to find a screen")
+        assertTrue(!has("Switch theme"))
+        type("Search workspace", "Paper check")
+        see("Paper check 6")
+        assertTrue(!has("Paper check 7"))
+        press("Show more routines")
+        see("Paper check 8")
+        assertTrue(!has("Show more routines"))
+    }
+
+    @Test
     fun capture() = everyLook("knowledge-capture", answers) {
         press("Capture")
         see("Quick Capture")

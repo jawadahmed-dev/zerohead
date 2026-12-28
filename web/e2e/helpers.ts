@@ -202,7 +202,9 @@ export async function openSection(page: Page, isPhone: boolean, name: string): P
   if (label === "Team") {
     if (isPhone) {
       await page.getByRole("button", { name: "Search workspace" }).click();
-      await page.getByRole("dialog").getByRole("link", { name: "Team", exact: true }).click();
+      const search = page.getByRole("dialog", { name: "Search workspace" });
+      await search.getByRole("searchbox").fill("Team");
+      await search.getByRole("link", { name: "Team", exact: true }).click();
     } else {
       await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Team", exact: true }).click();
     }

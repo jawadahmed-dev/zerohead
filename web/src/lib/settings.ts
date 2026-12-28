@@ -60,7 +60,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: "notifications",
     path: SETTINGS_PATHS.notifications,
     label: "Notifications",
-    description: "Push alerts on this device and the chat bridge.",
+    description: "Alerts on this device and the chat bridge.",
     scope: "install",
   },
   {

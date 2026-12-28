@@ -28,6 +28,9 @@ import kotlinx.coroutines.delay
 private data class SearchRow(val title: String, val note: String? = null, val route: () -> Unit)
 private data class SearchGroup(val name: String, val rows: List<SearchRow>)
 
+/** How many results of one kind are shown at first, and how many each press of Show more adds. */
+private const val SEARCH_PAGE = 6
+
 @Composable
 internal fun SearchScreen(here: Here) {
     val api = here.api.search
@@ -36,11 +39,12 @@ internal fun SearchScreen(here: Here) {
     val dark = Zh.look.dark
     var input by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf(input.trim()) }
-    var showingAll by rememberSaveable { mutableStateOf(false) }
     var confirmPause by remember { mutableStateOf(false) }
     var commandStatus by remember { mutableStateOf<String?>(null) }
     val commandWork = rememberWork()
     val words = input.trim()
+    val shown = remember(words) { mutableStateMapOf<String, Int>() }
+    fun shownOf(name: String) = shown[name] ?: SEARCH_PAGE
     LaunchedEffect(input) { delay(250); query = input.trim() }
     val views = rememberLive(here.computer, here.key("lenses"), ViewChanges::list) { here.api.views.list() }
     val routines = rememberLive(here.computer, here.key("search/routines"), SearchChanges::routines) { api.routines() }
@@ -87,7 +91,7 @@ internal fun SearchScreen(here: Here) {
                 if (bot.taskId != null) here.openChat(bot.taskId, bot.name)
                 else here.sections.open(Section.CHATS)
             }
-            listOf(botRow) + if (words.isBlank()) emptyList() else bot.threads.filter { it.state != "not_sent" }.map { thread ->
+            listOf(botRow) + bot.threads.filter { it.state != "not_sent" }.map { thread ->
                 SearchRow(thread.title, "Thread with ${bot.name}") { here.back(); here.openChat(thread.taskId, bot.name) }
             }
         }))
@@ -149,42 +153,50 @@ internal fun SearchScreen(here: Here) {
         out = { PlainButton("Close", onClick = here::back) },
         main = {},
     ) {
-        Input(input, { input = it; showingAll = false; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
+        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
         OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
         Trouble(commandWork.error)
-        if (words.isNotBlank() && total == 0) {
-            if (query != words || !messages.settled && online || !recall.settled && online) Note("Searching workspace…")
-            else Note("No results for “$words”.")
-        }
-        local.filter { it.rows.isNotEmpty() }.forEach { group ->
-            Label(group.name)
-            (if (showingAll) group.rows else group.rows.take(if (words.isBlank()) 4 else 8)).forEach { row ->
-                ListRow(row.title, row.note, row.route, noteLines = Int.MAX_VALUE, trailing = { Chevron() })
+        if (words.isBlank()) {
+            // Nothing is listed until something is typed.
+            if (commandStatus == null) Note("Type to find a screen, task, chat or note, or a command such as New task.")
+        } else {
+            if (total == 0) {
+                if (query != words || !messages.settled && online || !recall.settled && online) Note("Searching workspace…")
+                else Note("No results for “$words”.")
             }
-        }
-        if (slash.isNotEmpty()) {
-            Label("Slash commands")
-            slash.take(if (showingAll) slash.size else 8).forEach { command ->
-                val label = "/${command.qualifiedName.ifBlank { command.name }.trimStart('/')}"
-                ListRow(label, command.description, command.skillPath?.let { path -> { here.replace(skillRoute(path, command.skillScope.orEmpty())) } }, noteLines = Int.MAX_VALUE)
+            local.filter { it.rows.isNotEmpty() }.forEach { group ->
+                Label(group.name)
+                group.rows.take(shownOf(group.name)).forEach { row ->
+                    ListRow(row.title, row.note, row.route, noteLines = Int.MAX_VALUE, trailing = { Chevron() })
+                }
+                if (group.rows.size > shownOf(group.name)) ShowMore(group.name) { shown[group.name] = shownOf(group.name) + SEARCH_PAGE }
             }
-        }
-        if (messageRows.isNotEmpty()) {
-            Label("Messages")
-            messageRows.take(if (showingAll) messageRows.size else 8).forEach { hit -> SearchMessage(here, hit) }
-            if (showingAll) next?.let { cursor ->
-                PlainButton("Load more messages", enabled = !loadMore.busy) {
-                    loadMore.run {
+            if (slash.isNotEmpty()) {
+                val name = "Slash commands"
+                Label(name)
+                slash.take(shownOf(name)).forEach { command ->
+                    val label = "/${command.qualifiedName.ifBlank { command.name }.trimStart('/')}"
+                    ListRow(label, command.description, command.skillPath?.let { path -> { here.replace(skillRoute(path, command.skillScope.orEmpty())) } }, noteLines = Int.MAX_VALUE)
+                }
+                if (slash.size > shownOf(name)) ShowMore(name) { shown[name] = shownOf(name) + SEARCH_PAGE }
+            }
+            if (messageRows.isNotEmpty()) {
+                val name = "Messages"
+                Label(name)
+                messageRows.take(shownOf(name)).forEach { hit -> SearchMessage(here, hit) }
+                if (messageRows.size > shownOf(name) || next != null) ShowMore(name, enabled = !loadMore.busy) {
+                    val wanted = shownOf(name) + SEARCH_PAGE
+                    val cursor = next
+                    if (messageRows.size >= wanted || cursor == null) shown[name] = wanted
+                    else loadMore.run {
                         val page = api.messages(query, cursor)
                         hits = (hits + page.hits).distinctBy { it.taskId to it.seq }
                         next = page.next
+                        shown[name] = wanted
                     }
                 }
             }
-        }
-        if (!showingAll && (local.any { it.rows.size > if (words.isBlank()) 4 else 8 } || messageRows.size > 8 || slash.size > 8 || next != null)) {
-            PlainButton("Show all results") { showingAll = true }
         }
         if (words.isNotBlank() && recall.error != null) Failed("Notes and people could not be searched.", onRetry = recall::refresh)
         if (words.isNotBlank() && messages.error != null) Failed("Messages could not be searched.", onRetry = messages::refresh)
@@ -205,6 +217,11 @@ internal fun SearchScreen(here: Here) {
             confirmPause = false
         }
     }
+}
+
+@Composable
+private fun ShowMore(name: String, enabled: Boolean = true, onClick: () -> Unit) {
+    PlainButton("Show more ${name.lowercase()}", enabled = enabled, onClick = onClick)
 }
 
 @Composable

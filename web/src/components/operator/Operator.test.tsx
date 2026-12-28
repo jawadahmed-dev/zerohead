@@ -264,6 +264,11 @@ async function openOperator(user: ReturnType<typeof userEvent.setup>, words = ""
   await user.click(await within(dialog).findByTestId("command-bar-ask-plan"));
 }
 
+/** Nothing is listed until something is typed. */
+function look(dialog: HTMLElement, words: string) {
+  fireEvent.change(within(dialog).getByRole("searchbox"), { target: { value: words } });
+}
+
 describe("Command bar local flows and API level gating", () => {
   it("hides Operator UI and makes zero operator RPCs below API level 65", async () => {
     const { calls } = await renderInShell({
@@ -314,14 +319,17 @@ describe("Command bar local flows and API level gating", () => {
     expect(settingsLink).toHaveAttribute("href", "/settings/tools#operator");
 
     // Routines, connectors, and memory jumps appear once open.
+    look(dialog, "daily release");
     expect(await within(dialog).findByRole("link", { name: /Daily release check/ })).toHaveAttribute(
       "href",
       "/routines/rt-1",
     );
+    look(dialog, "github");
     expect(within(dialog).getByRole("link", { name: /GitHub Main/ })).toHaveAttribute(
       "href",
       "/connectors/conn-1",
     );
+    look(dialog, "architecture");
     expect(within(dialog).getByRole("link", { name: /Architecture Handbook/ })).toHaveAttribute(
       "href",
       "/memory/page/knowledge/architecture.md",
@@ -885,6 +893,7 @@ describe("Command bar local flows and API level gating", () => {
     // 2. Clicking company button in WorkspaceBar also triggers UnsavedGuard; Discard changes switches and redirects detail route.
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog2 = await screen.findByRole("dialog", { name: "Search workspace" });
+    look(dialog2, "beta");
     await user.click(within(dialog2).getByRole("button", { name: /Beta Labs/ }));
     const guard2 = await screen.findByRole("dialog", { name: "Discard unsaved changes?" });
     await user.click(within(guard2).getByRole("button", { name: "Discard changes" }));
@@ -1007,6 +1016,7 @@ describe("Command bar local flows and API level gating", () => {
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
     expect(pendingRoutines.length).toBeGreaterThanOrEqual(1);
+    look(dialog, "pause all");
     await user.click(within(dialog).getByRole("button", { name: /Pause all routines/ }));
     expect(within(dialog).getByTestId("workspace-command-status")).toHaveTextContent(
       /Loading current routines/i,
@@ -1113,7 +1123,9 @@ describe("Command bar local flows and API level gating", () => {
     expect(await screen.findByText("Create your first company")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+    look(dialog, "general");
     expect(within(dialog).getByRole("link", { name: /Settings \/ General/ })).toBeInTheDocument();
+    look(dialog, "switch theme");
     await user.click(within(dialog).getByRole("button", { name: /Switch theme/ }));
     expect(within(dialog).getByTestId("workspace-command-status")).toHaveTextContent(
       /Switched to (light|dark) theme\./,
@@ -1150,6 +1162,7 @@ describe("Command bar local flows and API level gating", () => {
       // Run Switch theme via Ctrl+K (light -> dark).
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
       const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+      look(dialog, "switch theme");
       await user.click(within(dialog).getByRole("button", { name: /Switch theme/ }));
       fireEvent.keyDown(dialog, { key: "Escape" });
 
@@ -1193,7 +1206,9 @@ describe("Command bar local flows and API level gating", () => {
 
     await user.click(screen.getByRole("button", { name: "Search workspace" }));
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+    look(dialog, "general");
     expect(within(dialog).getByRole("link", { name: /Settings \/ General/ })).toBeInTheDocument();
+    look(dialog, "switch theme");
     await user.click(within(dialog).getByRole("button", { name: /Switch theme/ }));
     expect(within(dialog).getByTestId("workspace-command-status")).toHaveTextContent(
       /Switched to (light|dark) theme\./,

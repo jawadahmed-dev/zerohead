@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every week** in Tasks shows your routines on the next seven days, with **Pause** and **Do it now**.
 - **Library** holds the pages, pictures, videos, recordings and skills of your team, with everything in one list and one search.
 - **Search in Settings**, and what is left of your subscriptions, for the tools that report it.
+- **Notifications in the desktop app** have a switch and a test in **Settings → Notifications**.
 
 ### Changed
 
@@ -25,6 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Search in Chats:** picking a result right after typing no longer brings you back to the chat you came from.
+
+## [0.37.0] - 2026-12-28
+
+### Changed
+
+- **Search (Ctrl/Cmd+K) stays empty until you type.** Each kind of result then starts with six, and **Show more** adds the next ones, also for older messages and more notes.
+
+### Fixed
+
+- **Reasons on approvals** keep every character of names and paths, such as `user_sessions` and `logs/*.gz`.
+- **Search** also finds words that come late in a very long title.
 
 ## [0.36.0] - 2026-12-28
 
