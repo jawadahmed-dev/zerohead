@@ -3,6 +3,7 @@
 //! itself updates on its own, and most releases need nothing from this app.
 
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -191,9 +192,12 @@ async fn check(app: &AppHandle, mode: Mode, asked: bool) {
     let ours = replaces_itself();
     let settings = state.store.settings();
     let same = |known: &Option<String>| known.as_deref() == Some(version.as_str());
-    let seen = app
-        .get_webview_window(window::MAIN)
-        .is_some_and(|window| window.is_visible().unwrap_or(true));
+    // A window that is just being opened counts as open.
+    let seen = state.busy.try_lock().is_err()
+        || state.wanted.load(Ordering::SeqCst)
+        || app
+            .get_webview_window(window::MAIN)
+            .is_some_and(|window| window.is_visible().unwrap_or(true));
     let next = what_to_do(
         mode,
         asked,
