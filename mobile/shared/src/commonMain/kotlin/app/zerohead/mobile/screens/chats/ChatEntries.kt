@@ -31,6 +31,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.adapterLabel
+import app.zerohead.mobile.lib.asksForBrowser
 import app.zerohead.mobile.lib.replyEnded
 import app.zerohead.mobile.lib.runModel
 import app.zerohead.mobile.lib.saysSignedOut
@@ -68,6 +69,8 @@ import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.approvals.AskAnswers
 import app.zerohead.mobile.screens.approvals.canApprove
 import app.zerohead.mobile.screens.approvals.rememberExact
+import app.zerohead.mobile.screens.browser.BrowserRoute
+import app.zerohead.mobile.screens.browser.rememberBrowser
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
@@ -268,6 +271,9 @@ internal fun ChatQuestion(here: Here, ask: InboxItem, bot: String, refresh: () -
         if (ask.body.isNotBlank() && ask.body != ask.title) MarkdownText(ask.body)
         when {
             ask.kind in setOf("question", "action_needed") -> {
+                if (asksForBrowser(ask, rememberBrowser(here, ask = ask.kind == "action_needed").value?.firstOrNull())) {
+                    OutlineButton("Open browser takeover", enabled = !work.busy) { here.go(BrowserRoute(bot)) }
+                }
                 Input(answer, { answer = it }, "Your answer", placeholder = "Your answer", rows = 2, enabled = !work.busy)
                 MainButton("Answer", enabled = !work.busy && answer.isNotBlank()) {
                     work.run {

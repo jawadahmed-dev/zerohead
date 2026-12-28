@@ -27,6 +27,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.lib.asksForBrowser
 import app.zerohead.mobile.lib.cleanInboxWords
 import app.zerohead.mobile.lib.inboxKind
 import app.zerohead.mobile.lib.inboxKinds
@@ -71,6 +72,8 @@ import app.zerohead.mobile.screens.approvals.ApprovalBody
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.AskAnswers
 import app.zerohead.mobile.screens.approvals.rememberExact
+import app.zerohead.mobile.screens.browser.BrowserRoute
+import app.zerohead.mobile.screens.browser.rememberBrowser
 import app.zerohead.mobile.screens.connectors.ConnectorRoute
 import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
 import app.zerohead.mobile.screens.spending.SpendingRoute
@@ -251,6 +254,10 @@ private fun targetLabel(here: Here, item: InboxItem): String? = when {
 
 @Composable
 private fun InboxTarget(here: Here, item: InboxItem, enabled: Boolean, open: () -> Unit) {
+    val browser = rememberBrowser(here, ask = item.kind == "action_needed" && item.needsYou).value?.firstOrNull()
+    if (item.needsYou && asksForBrowser(item, browser)) OutlineButton("Open browser takeover", enabled = enabled) {
+        here.go(BrowserRoute(item.agentId?.let(here.all::nameOf)))
+    }
     targetLabel(here, item)?.let { PlainButton(it, enabled = enabled, onClick = open) }
 }
 

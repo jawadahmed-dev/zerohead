@@ -1723,7 +1723,9 @@ impl BrowserSession {
         Ok(())
     }
 
-    /// Starts CDP `Page.startScreencast` on `tab_id`.
+    /// Starts CDP `Page.startScreencast` on `tab_id`, or starts it again with other settings.
+    /// Chromium refuses to start one that is running, so it is stopped first. It sends every
+    /// painted frame: a page that stands still is painted once.
     pub async fn start_screencast(
         &self,
         tab_id: &str,
@@ -1731,10 +1733,12 @@ impl BrowserSession {
         quality: u8,
         max_width: u32,
         max_height: u32,
-        every_nth_frame: u32,
     ) -> Result<()> {
         self.touch().await;
         let session_id = self.session_id_for_tab(tab_id).await?;
+        let _ = self
+            .send_to_tab(&session_id, "Page.stopScreencast", json!({}))
+            .await;
         self.send_to_tab(
             &session_id,
             "Page.startScreencast",
@@ -1743,7 +1747,7 @@ impl BrowserSession {
                 "quality": quality.clamp(10, 100),
                 "maxWidth": max_width.clamp(160, 1920),
                 "maxHeight": max_height.clamp(120, 1080),
-                "everyNthFrame": every_nth_frame.max(1),
+                "everyNthFrame": 1,
             }),
         )
         .await?;

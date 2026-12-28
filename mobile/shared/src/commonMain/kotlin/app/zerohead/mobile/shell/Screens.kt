@@ -2,6 +2,7 @@ package app.zerohead.mobile.shell
 
 import androidx.navigation.NavGraphBuilder
 import app.zerohead.mobile.screens.approvals.approvalScreens
+import app.zerohead.mobile.screens.browser.browserScreens
 import app.zerohead.mobile.screens.chats.chatScreens
 import app.zerohead.mobile.screens.connectors.connectorScreens
 import app.zerohead.mobile.screens.home.homeScreens
@@ -29,5 +30,6 @@ internal fun NavGraphBuilder.allScreens(here: Here) {
     spendingScreens(here)
     settingsScreens(here)
     searchScreens(here)
+    browserScreens(here)
     startScreens(here)
 }

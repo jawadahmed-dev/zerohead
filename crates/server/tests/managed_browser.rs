@@ -102,6 +102,8 @@ struct MockCdpState {
     key_events: Vec<Value>,
     inserted_texts: Vec<String>,
     screencast_starts: Vec<Value>,
+    /// The tab sessions with a screencast. As Chromium does, it refuses to start one twice.
+    screencast_on: Vec<Option<String>>,
     screencast_stops: u32,
     screencast_acks: Vec<i64>,
     navigated_urls: Vec<String>,
@@ -281,11 +283,23 @@ impl MockCdp {
                                     }
                                     "Page.captureScreenshot" => json!({ "data": png_b64 }),
                                     "Page.startScreencast" => {
-                                        state.lock().await.screencast_starts.push(params);
+                                        let mut state = state.lock().await;
+                                        if state.screencast_on.contains(&session_id) {
+                                            drop(state);
+                                            let refused = json!({ "id": id, "error": { "code": -32000, "message": "Screencast is already active" } });
+                                            let _ = write.send(Message::Text(refused.to_string().into())).await;
+                                            continue;
+                                        }
+                                        state.screencast_on.push(session_id.clone());
+                                        state.screencast_starts.push(params);
                                         json!({})
                                     }
                                     "Page.stopScreencast" => {
-                                        state.lock().await.screencast_stops += 1;
+                                        let mut state = state.lock().await;
+                                        if state.screencast_on.contains(&session_id) {
+                                            state.screencast_on.retain(|on| *on != session_id);
+                                            state.screencast_stops += 1;
+                                        }
                                         json!({})
                                     }
                                     "Page.screencastFrameAck" => {
@@ -2446,6 +2460,18 @@ async fn settings_and_adaptive_screencast_streaming_over_local_and_connect() {
         remote_watch_resp["result"]["session"]["watcher_count"],
         json!(2)
     );
+    {
+        // Started again for the second one: a page that stands still is painted once per start,
+        // and only when every frame is asked for.
+        let state = cdp.state.lock().await;
+        assert_eq!(state.screencast_starts.len(), 2);
+        assert!(
+            state
+                .screencast_starts
+                .iter()
+                .all(|start| start["everyNthFrame"] == json!(1))
+        );
+    }
 
     // Emit 3 identical frames from mock CDP -> unchanged-frame deduplication sends only 1 frame!
     let frame_a = base64::engine::general_purpose::STANDARD.encode(vec![0xAA; 2048]);
@@ -2556,13 +2582,15 @@ async fn settings_and_adaptive_screencast_streaming_over_local_and_connect() {
         .await["session"]
         .clone();
     assert_eq!(unwatched["watcher_count"], json!(1));
-    assert_eq!(cdp.state.lock().await.screencast_stops, 0);
+    assert_eq!(cdp.state.lock().await.screencast_on.len(), 1);
 
     // Close remote Connect session without calling unwatch -> disconnect cleanup stops screencast!
     remote.close();
     drop(remote);
     until("screencast stops on last watcher disconnect", || {
-        cdp.state.try_lock().is_ok_and(|s| s.screencast_stops >= 1)
+        cdp.state
+            .try_lock()
+            .is_ok_and(|s| s.screencast_on.is_empty())
     })
     .await;
 
