@@ -43,6 +43,7 @@ import {
   getPwaUpdateState,
   subscribePwaUpdate,
 } from "../lib/pwa";
+import { onDesktopNavigate } from "../lib/desktop";
 import { listRouteForDetailPath } from "../lib/routes";
 import { agentsByTeam, teamPath } from "../lib/teams";
 import { useAgentRows } from "../lib/useAgentRows";
@@ -208,6 +209,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener?.("message", onMessage);
   }, [navigate]);
+  useEffect(() => onDesktopNavigate((path) => void navigate(path)), [navigate]);
 
   const localDown =
     isRemote &&
