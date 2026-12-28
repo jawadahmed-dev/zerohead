@@ -408,6 +408,9 @@ const AUTH_SCHEME = /^(bearer|basic|digest|token)$/i;
 const USER_OPTION = /^(-u|--user)$/;
 const SCRIPT_OPTION = /^-([a-z]*c|command)$/i;
 
+/** Programs whose `-p` is a password. Elsewhere it is a package, a port or a folder. */
+const PASSWORD_PROGRAM = /^(?:.*\/)?(mysql\w*|mariadb[\w-]*|sshpass|login)$/i;
+
 const bareWord = (word: string) => word.replace(/^["']+|["']+$/g, "");
 const isAssignment = (word: string) => ASSIGNMENT.test(word);
 const isSecretWithValue = (word: string) => word.includes("=") && SECRET_OPTION.test(word.slice(0, word.indexOf("=")));
@@ -464,28 +467,33 @@ function maskAddress(word: string): string {
  * follows a secret option, `Bearer`, a secret header or `-u name:`. `crates/tui`
  * (`what_happened.rs`) and `mobile` (`WhatHappened.kt`) do the same.
  */
-function hideSecrets(command: string): string[] {
+function hideSecrets(command: string, rules: { raw?: boolean; hides?: (name: string) => boolean } = {}): string[] {
   const words = secretWords(command);
+  const hides = rules.hides ?? (() => true);
+  const takesPassword = (at: number) => words.slice(0, at).some((word) => PASSWORD_PROGRAM.test(bareWord(word)));
   const out: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i]!;
     const bare = bareWord(word);
     const next = words[i + 1];
     const header = SECRET_HEADER.exec(bare);
-    if (isAssignment(bare) || isSecretWithValue(bare)) {
+    const option = SECRET_OPTION.test(bare) && (!rules.raw || !/^-p$/i.test(bare) || (bare === "-p" && takesPassword(i)));
+    if ((isAssignment(bare) && hides(bare.slice(0, bare.indexOf("=")))) || isSecretWithValue(bare)) {
       out.push(`${bare.slice(0, bare.indexOf("="))}=…`);
     } else if (header && header[3]) {
       out.push(`${word.slice(0, word.indexOf(`${header[2]}:`))}${header[2]}:…`);
-    } else if (header || BEARER.test(bare) || SECRET_OPTION.test(bare)) {
+    } else if (header || BEARER.test(bare) || option) {
       out.push(word);
       if (next === undefined) continue;
       if (header && AUTH_SCHEME.test(bareWord(next)) && words[i + 2] !== undefined) {
         out.push(next, "…");
         i += 2;
-      } else if (!SECRET_OPTION.test(bare) || !next.startsWith("-")) {
+      } else if (!option || !next.startsWith("-")) {
         out.push("…");
         i += 1;
       }
+    } else if (/^-p./.test(bare) && takesPassword(i)) {
+      out.push("-p…");
     } else if (USER_OPTION.test(bare) && next !== undefined && bareWord(next).includes(":")) {
       const user = bareWord(next);
       out.push(word, `${user.slice(0, user.indexOf(":"))}:…`);
@@ -495,6 +503,33 @@ function hideSecrets(command: string): string[] {
     }
   }
   return out;
+}
+
+const SECRET_NAME = /token|key|secret|passw|passphrase|auth|credential|cookie/i;
+/** `"api_key": "abc"`, as a program prints it. */
+const SECRET_FIELD =
+  /(["'][\w-]*(?:authorization|api[-_]?key|token|secret|password|cookie)[\w-]*["']\s*:\s*)(["'])(?:\\.|(?!\2).)*\2/gi;
+
+/** A whole command for the raw log, as it was written unless something in it is hidden. */
+function redactCommand(command: string): string {
+  const shown = hideSecrets(command, { raw: true }).join(" ");
+  return shown === secretWords(command).join(" ") ? command : shown;
+}
+
+/**
+ * What a program or the agent wrote, for the raw log. Unlike in a command, an assigned value is
+ * hidden only when its name says it is a secret, because `exit_status=1` is what a reader looks for.
+ */
+function redactOutput(text: string): string {
+  return text
+    .split("\n")
+    .map((whole) => {
+      const line = whole.replace(SECRET_FIELD, "$1$2…$2");
+      const words = secretWords(line);
+      const shown = hideSecrets(line, { raw: true, hides: (name) => SECRET_NAME.test(name) }).join(" ");
+      return shown === words.join(" ") ? line : `${/^\s*/.exec(line)![0]}${shown}`;
+    })
+    .join("\n");
 }
 
 /** The command's first words, enough to tell it apart, with nothing that looks like a secret. */
@@ -1915,6 +1950,12 @@ export function rawLines(
         });
         break;
     }
+  }
+  // Last, because Pi's words come in pieces and a secret can be cut between two.
+  for (const line of lines) {
+    const command = line.kind === "call" && classify(line.name, context)?.kind === "command";
+    line.text = command ? redactCommand(line.text) : redactOutput(line.text);
+    if (line.result) line.result = redactOutput(line.result);
   }
   tech.windows = [...windows.values()];
   return { lines, tech };

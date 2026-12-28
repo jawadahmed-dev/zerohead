@@ -568,6 +568,33 @@ describe("the raw log", () => {
     expect(raw([result("X", true, "not ok")]).lines[0]).toMatchObject({ name: "X", text: "", result: "not ok" });
   });
 
+  // The same cases are in the phone apps' tests.
+  it("hides secrets in commands, output, words and errors, and leaves everything else as it was", () => {
+    const value = ["made", "up", "123"].join("");
+    const v = (line: string) => line.replaceAll("V", value);
+    const command = (line: string) => raw([call("Bash", v(line))]).lines[0]!.text;
+    expect(command(`curl -H "X-Api-Key: V" x`)).toBe(`curl -H "X-Api-Key: … x`);
+    expect(command(`sh -c 'API_KEY="abc V" ./run --all'`)).toBe("sh -c API_KEY=… ./run --all'");
+    expect(command("A=1 ./run")).toBe("A=… ./run");
+    for (const same of ["cargo test -p web auth", "docker run -p 80:80 x", "mkdir -p a/b", "ssh -P 22 box"]) expect(command(same)).toBe(same);
+    expect(command("sshpass -p V ssh box")).toBe("sshpass -p … ssh box");
+    expect(command("docker login -u me -p V")).toBe("docker login -u me -p …");
+    expect(command("ls  -la\n  && pwd")).toBe("ls  -la\n  && pwd");
+
+    const output = (line: string) => raw([{ type: "stderr", line: v(line) }]).lines[0]!.text;
+    expect(output("  API_KEY=V  failed, exit_status=1")).toBe("  API_KEY=… failed, exit_status=1");
+    expect(output("exit_status=1  don't  stop")).toBe("exit_status=1  don't  stop");
+    expect(output(`{"api_key": "V W", "id": "7"}`)).toBe(`{"api_key": "…", "id": "7"}`);
+    expect(output("one\n  Authorization: Bearer V\n  two")).toBe("one\n  Authorization: Bearer …\n  two");
+    expect(output("DATABASE_URL=postgres://me:V@db.test/x")).toBe("DATABASE_URL=postgres://…@db.test/x");
+
+    const answered = raw([call("Bash", "env"), result("Bash", true, v("TOKEN=V"))]).lines[0]!;
+    expect(answered.result).toBe("TOKEN=…");
+    // A secret that comes in two pieces.
+    const pieces = raw([text("Bearer made"), text("up123 ok")], { adapter: "pi" }).lines[0]!;
+    expect(pieces.text).toBe("Bearer … ok");
+  });
+
   it("shortens files only, and says how a run ended", () => {
     const context: SayContext = { projectPath: "/w" };
     expect(raw([call("Read", "/w/a.rs"), call("Bash", "/w/a.rs, b"), call("mcp__zerohead__task_get", "{}")], context).lines.map((l) => [l.name, l.text])).toEqual([

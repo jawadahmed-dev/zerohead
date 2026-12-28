@@ -93,6 +93,8 @@ class WhatHappenedTest {
             """ssh box sh -c 'API_KEY="abc V" ./run'""" to """ssh box sh -c …""",
             """sh -c 'API_KEY="abc V" ./run'""" to """API_KEY=… ./run""",
             """x sh -c 'API_KEY="abc V" ./run'""" to "x sh -c API_KEY=… …",
+            "mysql -u root -pV db" to "mysql -u root -p… …",
+            "mkdir -pv a" to "mkdir -pv a",
             """tool --token --verbose""" to """tool --token --verbose""",
             """tool --token""" to """tool --token""",
             """echo https://host.test:8080/a@b""" to """echo https://host.test:8080/a@b""",
@@ -102,6 +104,28 @@ class WhatHappenedTest {
             assertFalse(value in line, line)
             assertEquals("Running $words" + if (words.endsWith("…")) "" else ".", line)
         }
+    }
+
+    /** The same cases are in web/src/lib/whatHappenedEdges.test.ts. */
+    @Test
+    fun rawLogHidesSecretsAndLeavesEverythingElse() {
+        val value = listOf("made", "up", "123").joinToString("")
+        fun event(fields: String) = rawLines(entries("[{$fields}]")).lines.single().text
+        fun command(line: String) = event(""""type":"tool_call","name":"Bash","summary":${Json.encodeToString(line.replace("V", value))}""")
+        fun output(line: String) = event(""""type":"stderr","line":${Json.encodeToString(line.replace("V", value))}""")
+        assertEquals("curl -H \"X-Api-Key: … x", command("curl -H \"X-Api-Key: V\" x"))
+        assertEquals("sh -c API_KEY=… ./run --all'", command("sh -c 'API_KEY=\"abc V\" ./run --all'"))
+        assertEquals("A=… ./run", command("A=1 ./run"))
+        assertEquals("sshpass -p … ssh box", command("sshpass -p V ssh box"))
+        assertEquals("docker login -u me -p …", command("docker login -u me -p V"))
+        for (same in listOf("cargo test -p web auth", "docker run -p 80:80 x", "mkdir -p a/b", "ssh -P 22 box", "ls  -la\n  && pwd")) {
+            assertEquals(same, command(same))
+        }
+        assertEquals("  API_KEY=… failed, exit_status=1", output("  API_KEY=V  failed, exit_status=1"))
+        assertEquals("exit_status=1  don't  stop", output("exit_status=1  don't  stop"))
+        assertEquals("""{"api_key": "…", "id": "7"}""", output("""{"api_key": "V W", "id": "7"}"""))
+        assertEquals("one\n  Authorization: Bearer …\n  two", output("one\n  Authorization: Bearer V\n  two"))
+        assertEquals("DATABASE_URL=postgres://…@db.test/x", output("DATABASE_URL=postgres://me:V@db.test/x"))
     }
 
     @Test

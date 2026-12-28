@@ -924,6 +924,12 @@ fn mask_address(word: &str) -> String {
     masked
 }
 
+/// Programs whose `-p` is a password. Elsewhere it is a package, a port or a folder.
+fn is_password_program(word: &str) -> bool {
+    let name = word.rsplit('/').next().unwrap_or(word).to_ascii_lowercase();
+    name.starts_with("mysql") || name.starts_with("mariadb") || name == "sshpass" || name == "login"
+}
+
 /// The words of a command with what looks like a secret cut out. Matches `hideSecrets` in the web
 /// app and `hideSecrets` in the phone apps: every assigned value, and what follows a secret option,
 /// `Bearer`, a secret header or `-u name:`.
@@ -953,6 +959,13 @@ pub(crate) fn hide_secrets(command: &str) -> Vec<String> {
                 out.push("…".into());
                 index += 1;
             }
+        } else if bare.len() > 2
+            && bare.starts_with("-p")
+            && words[..index - 1]
+                .iter()
+                .any(|word| is_password_program(strip_quotes(word)))
+        {
+            out.push("-p…".into());
         } else if is_user_option(bare)
             && let Some((user, _)) = next.and_then(|next| strip_quotes(next).split_once(':'))
         {
@@ -2973,6 +2986,8 @@ mod tests {
                 r#"x sh -c 'API_KEY="abc V" ./run'"#,
                 r#"x sh -c API_KEY=… …"#,
             ),
+            (r#"mysql -u root -pV db"#, r#"mysql -u root -p… …"#),
+            (r#"mkdir -pv a"#, r#"mkdir -pv a"#),
             (r#"tool --token --verbose"#, r#"tool --token --verbose"#),
             (r#"tool --token"#, r#"tool --token"#),
             (

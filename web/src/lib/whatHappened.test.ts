@@ -256,6 +256,8 @@ describe("tools, in words", () => {
     [`ssh box sh -c 'API_KEY="abc V" ./run'`, `ssh box sh -c …`],
     [`sh -c 'API_KEY="abc V" ./run'`, `API_KEY=… ./run`],
     [`x sh -c 'API_KEY="abc V" ./run'`, `x sh -c API_KEY=… …`],
+    [`mysql -u root -pV db`, `mysql -u root -p… …`],
+    [`mkdir -pv a`, `mkdir -pv a`],
     [`tool --token --verbose`, `tool --token --verbose`],
     [`tool --token`, `tool --token`],
     [`echo https://host.test:8080/a@b`, `echo https://host.test:8080/a@b`],
