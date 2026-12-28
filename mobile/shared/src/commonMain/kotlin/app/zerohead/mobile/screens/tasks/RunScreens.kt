@@ -60,6 +60,7 @@ import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
+import app.zerohead.mobile.screens.browser.BrowserNow
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
@@ -203,7 +204,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
     MarkInboxTarget(here, run = id)
     MarkFailedSeen(here, listOfNotNull(found)) { run.refresh() }
     Screen(here.onBack) {
-        live(run, "Loading run…") { value ->
+        live(run, "Loading run…", "run") { value ->
             val task = here.all.task(value.taskId)
             val chat = here.all.chatOf(value.taskId)
             val name = here.all.nameOf(value.agentId)
@@ -237,6 +238,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                     if (value.status == "running") PlainButton("Stop") { stopping = true }
                 }
             }
+            item("browser") { BrowserNow(here, name) }
             val answer = runAnswer(value, story)
             item {
                 when {

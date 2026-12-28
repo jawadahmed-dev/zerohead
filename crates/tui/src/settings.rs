@@ -467,6 +467,8 @@ pub enum SettingsCall {
     LoadOperator,
     /// `handoffs.settings`, `handoffs.configure` and `handoffs.revoke` (API level 78).
     Handoffs(crate::handoffs::RulesCall),
+    /// `telemetry.*` (API level 82).
+    Telemetry(crate::telemetry::TelemetryCall),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -553,6 +555,10 @@ pub enum SettingsResult {
     TrackerTested(Result<String, String>),
     Operator(Result<Box<OperatorConfigView>, String>),
     Handoffs(Box<crate::handoffs::RulesResult>),
+    Telemetry(
+        crate::telemetry::TelemetryCall,
+        Result<crate::telemetry::TelemetryAnswer, String>,
+    ),
 }
 
 #[derive(Debug, Clone)]
@@ -851,6 +857,9 @@ pub async fn execute(client: &RpcClient, call: SettingsCall) -> SettingsResult {
                 .map(Box::new)
                 .map_err(words),
         ),
+        SettingsCall::Telemetry(call) => {
+            SettingsResult::Telemetry(call.clone(), crate::telemetry::execute(client, call).await)
+        }
         SettingsCall::Handoffs(call) => {
             SettingsResult::Handoffs(Box::new(crate::handoffs::execute_rules(client, call).await))
         }
@@ -984,6 +993,7 @@ pub enum Section {
     Trackers,
     Operator,
     Handoffs,
+    Telemetry,
 }
 
 impl Section {
@@ -1004,12 +1014,13 @@ impl Section {
             Section::Trackers => "Project trackers",
             Section::Operator => "Operator",
             Section::Handoffs => "Agents that ask each other",
+            Section::Telemetry => "Usage statistics",
         }
     }
 
     pub fn group(self) -> SettingsGroup {
         match self {
-            Section::Overview | Section::Updates => SettingsGroup::General,
+            Section::Overview | Section::Updates | Section::Telemetry => SettingsGroup::General,
             Section::Export | Section::Handoffs => SettingsGroup::Company,
             Section::Tools
             | Section::Operator
@@ -1221,6 +1232,8 @@ pub struct Settings {
     pub operator_max_scroll: std::cell::Cell<usize>,
     /// `handoffs.settings` for the active company (`export_company`, API level 78).
     pub handoffs: crate::handoffs::Rules,
+    /// Usage statistics of the computer on show. Home reads the notice from it.
+    pub telemetry: crate::telemetry::Telemetry,
 }
 
 impl Default for Settings {
@@ -1264,6 +1277,7 @@ impl Default for Settings {
             operator: Load::default(),
             operator_max_scroll: std::cell::Cell::new(usize::MAX),
             handoffs: crate::handoffs::Rules::default(),
+            telemetry: Default::default(),
         }
     }
 }
@@ -1275,6 +1289,9 @@ pub fn overview_rows(view: &SettingsView<'_>) -> Vec<(Section, char)> {
     // General
     if view.api_level >= UPDATE_API_LEVEL {
         rows.push((Section::Updates, 'u'));
+    }
+    if view.api_level >= zerohead_core::TELEMETRY_API_LEVEL {
+        rows.push((Section::Telemetry, 's'));
     }
     // Company
     if view.api_level >= crate::actions::TEMPLATES_API_LEVEL {
@@ -1455,6 +1472,11 @@ impl Settings {
             view.api_level >= OPERATOR_API_LEVEL,
         );
         calls.extend(rules);
+        if matches!(section, Section::Overview | Section::Telemetry)
+            && view.api_level >= zerohead_core::TELEMETRY_API_LEVEL
+        {
+            calls.extend(self.telemetry_open());
+        }
         calls
     }
 
@@ -1595,6 +1617,7 @@ impl Settings {
         self.trackers.asked = false;
         self.operator.asked = false;
         self.handoffs.load.asked = false;
+        self.telemetry.load.asked = false;
         self.handoffs.note = None;
         self.export_preview.clear();
         self.open_calls(self.section, view)
@@ -2147,6 +2170,9 @@ impl Settings {
                 self.operator
                     .done(result.map(|boxed| *boxed), "operator settings");
             }
+            SettingsResult::Telemetry(call, result) => {
+                applied.notice = self.telemetry_apply(&call, result);
+            }
             SettingsResult::Handoffs(answer) => {
                 applied.calls.extend(self.rules_answer(*answer));
             }
@@ -2294,6 +2320,7 @@ impl Settings {
             (Section::Trackers, _) => self.trackers_key(key, view),
             (Section::Operator, _) => self.operator_key(key),
             (Section::Handoffs, _) => self.rules_key(key.code),
+            (Section::Telemetry, _) => self.telemetry_section_key(key.code, view),
         }
     }
 

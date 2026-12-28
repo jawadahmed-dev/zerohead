@@ -8,6 +8,8 @@
  *                                              ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE=<service account
  *                                              .json> also sends real notifications through Google
  *
+ * The bots' browser is part of it when Playwright's Chromium is installed.
+ *
  * Needs, for the first, what `mobile/README.md` lists. Local only, not part of CI.
  * Nothing is deployed, nothing outside this machine is contacted (without that file), and no real agent runs: every
  * agent is the stand-in program, in a home folder of its own.
@@ -15,7 +17,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -73,6 +78,36 @@ function isolatedPath(tmp: string): string {
     if (found) fs.symlinkSync(found, path.join(bin, program));
   }
   return bin;
+}
+
+/** Playwright's Chromium, or nothing when it is not installed. */
+function chromium(): string | undefined {
+  const { chromium } = createRequire(path.join(webDir, "package.json"))("@playwright/test") as { chromium: { executablePath(): string } };
+  const file = chromium.executablePath();
+  return fs.existsSync(file) ? file : undefined;
+}
+
+/** A page with a form, and the one it leads to. What is done on them is told at `/said`. */
+async function signInPage(cleanups: Array<() => Promise<void>>): Promise<string> {
+  const said: string[] = [];
+  const page = (title: string, body: string) => `<!doctype html><title>${title}</title>
+    <script>const say = (words) => fetch("/say?" + encodeURIComponent(words))</script>${body}`;
+  const site = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    if (url.pathname === "/say") said.push(decodeURIComponent(url.search.slice(1)));
+    if (url.pathname === "/say" || url.pathname === "/said") return void response.end(said.join("\n"));
+    response.end(url.pathname === "/in"
+      ? page("Signed in", `<body style="height:5000px"><script>say("signed in"); onscroll = () => say("scrolled")</script>`)
+      : page("Sign in", `<form action="/in"><input name="code" oninput="say('typed ' + this.value)"
+          style="position:fixed;left:100px;top:100px;width:200px;height:40px"></form>`));
+  });
+  await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+  cleanups.push(async () => {
+    site.closeAllConnections();
+    site.close();
+  });
+  return `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
 }
 
 async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold: boolean): Promise<void> {
@@ -137,16 +172,33 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const password = randomUUID();
   await local.call("connect.account", { mode: "sign_up", name: "Owner", email, password });
   const company = ((await local.call("companies.create", { name: "Acme Robotics" }))["company"] as { id: string }).id;
-  const agent = (name: string, title: string, scenarioName: string) =>
+  const agent = (name: string, title: string, scenarioName: string, command = fakeAgent, more: Json = {}) =>
     local.call("agents.create", {
       company_id: company,
       name,
       title,
       adapter: "claude_code",
-      adapter_config: { command: fakeAgent, env: { ZEROHEAD_FAKE_SCENARIO: scenarioName } },
+      adapter_config: { command, env: { ZEROHEAD_FAKE_SCENARIO: scenarioName } },
+      ...more,
     });
   await agent("Ada", "Writes and answers", "text_only");
   await agent("Bo", "Asks before it acts", "ask_approval");
+  const browser = chromium();
+  const page = browser ? await signInPage(cleanups) : undefined;
+  if (browser) {
+    // Opens a page and asks the owner to take over, then answers as the others do.
+    const command = path.join(tmp, "opens-a-page.sh");
+    const asks = `"$ZEROHEAD_BIN" agent browser`;
+    fs.writeFileSync(command, `#!/bin/sh
+{ ${asks} open '${page}' && ${asks} request-takeover 'The shop asks for a code'; } </dev/null >'${tmp}/browser.log' 2>&1
+exec '${fakeAgent}' "$@"
+`, { mode: 0o755 });
+    await local.call("browser.config_set", { binary_path: browser });
+    await local.call("browser.policy_set", { company_id: company, allow_localhost: true });
+    await agent("Cy", "Uses the browser", "text_only", command, { browser_enabled: true });
+  } else {
+    console.log("Playwright's Chromium is not installed, so the bots' browser is left out");
+  }
   const newCode = async () => {
     await until("the computer to reach the relay", 60_000, async () => {
       const status = (await local.call("connect.status"))["status"] as { relay: string };
@@ -175,10 +227,13 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
         ZEROHEAD_LIVE_CODE: await newCode(),
         ZEROHEAD_LIVE_EMAIL: email,
         ZEROHEAD_LIVE_PASSWORD: password,
+        ...(page ? { ZEROHEAD_LIVE_BROWSER: page } : {}),
       },
     },
   );
   await exited(gradle);
+  const asked = path.join(tmp, "browser.log");
+  if (gradle.exitCode !== 0 && fs.existsSync(asked)) console.log(`The agent's browser said:\n${fs.readFileSync(asked, "utf8")}`);
   assert(gradle.exitCode === 0, `LiveTest failed. The computer's log ends with:\n${log.slice(-2_000)}`);
 }
 

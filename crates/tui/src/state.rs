@@ -3161,6 +3161,7 @@ impl AppState {
             | InstallEvent::InstanceSettingsChanged { .. }
             | InstallEvent::BrowserSessionChanged { .. }
             | InstallEvent::BrowserFrame { .. }
+            | InstallEvent::NoticePosted(_)
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => false,
@@ -3816,6 +3817,9 @@ impl AppState {
                     self.show_all_needs = !self.show_all_needs;
                     self.clamp_selected_need();
                     return KeyAction::None;
+                }
+                KeyCode::Char('T' | 'O') if self.telemetry_notice() => {
+                    return calls_action(self.telemetry_key(key.code).unwrap_or_default());
                 }
                 KeyCode::Char('w') => {
                     if self.home_whats_new_visible()
@@ -8224,6 +8228,7 @@ impl AppState {
             }
             InstallEvent::InstanceSettingsChanged { .. }
             | InstallEvent::BrowserFrame { .. }
+            | InstallEvent::NoticePosted(_)
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => {}

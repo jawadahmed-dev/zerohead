@@ -421,7 +421,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
                 Trouble(paging.error)
             }
-            if (page.entries.isEmpty() && chat.isMain) item("hello") { Note("Say hello to $name.") }
+            if (page.entries.isEmpty() && chat.isMain) item("hello") {
+                Note(if (chat.reply != null || chat.wait != null) "$name introduces itself first. You can write already."
+                    else "Say hello to $name. Nothing runs until you write.")
+            }
             if (!chat.isMain && chat.start != null) item("start") {
                 ThreadStart(here, chat, name, writable, ::refresh)
             }

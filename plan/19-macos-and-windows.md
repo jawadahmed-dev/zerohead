@@ -157,7 +157,7 @@ refuse when something else answers on the port, wait for health, print the pairi
   reachable from WSL at milestone 5.
 - **Later, for signed installers:** an Apple Developer Program membership (99 USD a year) with a
   Developer ID Application certificate and an App Store Connect API key for notarizing; for Windows,
-  an Azure Trusted Signing account (checked 2026-12-28: it does not take Malaysia, `plan/54` §9) or an OV
+  an Azure Trusted Signing account (checked 2026-12-28: it does not take Malaysia, `plan/55` §9) or an OV
   code-signing certificate. Both go into the `release` environment as secrets.
 
 ## 9. Milestones

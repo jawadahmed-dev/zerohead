@@ -2,6 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 
+import { AppStats, type AppStatsData } from './AppStats'
+
 interface Row {
   day: string
   kind: 'install' | 'update' | 'direct'
@@ -57,7 +59,7 @@ function DailyChart({ days }: { days: Group[] }) {
   const width = Math.min(36, Math.max(6, Math.floor((chartW - gap * (count - 1)) / count)))
   const start = Math.max(0, Math.floor((chartW - width * count - gap * (count - 1)) / 2))
   return <section className="stats-section">
-    <h2>Recent activity</h2>
+    <h3>Recent activity</h3>
     <p className="stats-note">Downloads a day, in UTC. Days without any are left out.</p>
     <div className="stats-chart-wrap">
       <svg className="stats-chart" viewBox="0 0 600 120" role="img"
@@ -82,7 +84,7 @@ function DailyChart({ days }: { days: Group[] }) {
 function Breakdown({ title, rows, label }: { title: string; rows: Group[]; label: (name: string) => ReactNode }) {
   const max = Math.max(1, ...rows.map(row => row.total))
   return <section className="stats-section">
-    <h2>{title}</h2>
+    <h3>{title}</h3>
     <ul className="stats-list">
       {rows.map(row => {
         const width = Math.max(4, Math.round(row.total / max * 100))
@@ -106,6 +108,7 @@ function Breakdown({ title, rows, label }: { title: string; rows: Group[]; label
 
 export function DownloadStats() {
   const [rows, setRows] = useState<Row[]>()
+  const [app, setApp] = useState<AppStatsData>()
   const [failed, setFailed] = useState(false)
   const [chosen, setChosen] = useState(noFilter)
 
@@ -113,7 +116,9 @@ export function DownloadStats() {
     const abort = new AbortController()
     fetch('/api/stats', { signal: abort.signal }).then(async response => {
       if (!response.ok) throw new Error('Download counts are unavailable')
-      setRows((await response.json()).rows)
+      const stats = await response.json()
+      setRows(stats.rows)
+      setApp(stats.app)
     }).catch(() => { if (!abort.signal.aborted) setFailed(true) })
     return () => abort.abort()
   }, [])
@@ -132,6 +137,8 @@ export function DownloadStats() {
     ['All downloads', sum()], ['Installs', sum('install')], ['Updates', sum('update')], ['Direct', sum('direct')],
   ]
   return <>
+    {app && <AppStats app={app} countryLabel={countryLabel} platformLabel={platformLabel} />}
+    <h2 className="stats-part">Downloads</h2>
     <div className="stats-filters">
       {([['version', 'Version', 'All versions'], ['country', 'Country', 'All countries'], ['platform', 'Platform', 'All platforms']] as const)
         .map(([key, title, all]) => <label key={key}>
@@ -159,7 +166,7 @@ export function DownloadStats() {
       <Breakdown title="By platform" rows={groupBy(shown, 'platform')} label={platformLabel} />
     </>}
     <section className="stats-section stats-foot">
-      <h2>What is counted</h2>
+      <h3>What is counted</h3>
       <p className="stats-note">
         An install is a download by the install command, an update is one by zerohead itself, and a direct download is one with a browser. They are downloads, not people: installing twice counts twice, and your own computers are in here too. Release checks, scripts and link crawlers are left out. Counts before 14 December 2026 were not checked for them.
       </p>

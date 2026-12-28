@@ -28,6 +28,9 @@ class Live<T : Any> internal constructor(initial: T?) {
     var error by mutableStateOf<String?>(null)
         internal set
 
+    /** The computer's word for [error], such as `not_found`. */
+    internal var code by mutableStateOf<String?>(null)
+
     internal val again = Channel<Unit>(Channel.CONFLATED)
 
     /** There is an answer, or there will be none for now. */
@@ -73,10 +76,17 @@ fun <T : Any> rememberLive(
                 val value = currentLoad()
                 live.value = value
                 live.error = null
+                live.code = null
                 computer.kept[key] = value
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                live.code = (error as? ApiError)?.code
+                // What was deleted is not shown as if it were only out of date.
+                if (live.code == "not_found") {
+                    live.value = null
+                    computer.kept.remove(key)
+                }
                 live.error = error.words()
             }
             // Several events for one change become one more request.

@@ -49,6 +49,7 @@ import { OwnInstructionsCard } from "../components/OwnInstructionsCard";
 import { PairDeviceCard } from "../components/PairDeviceCard";
 import { RemoteAccessCard } from "../components/RemoteAccessCard";
 import { SubAgentControlCard } from "../components/SubAgentControlCard";
+import { TelemetryCard } from "../components/TelemetryCard";
 import { ThemeCard } from "../components/ThemeCard";
 import { UpdatesCard } from "../components/UpdatesCard";
 import { WorkspaceSettingsCard } from "../components/WorkspaceSettingsCard";
@@ -274,6 +275,7 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
                 {hasInstanceSettings(server) ? <ConcurrencyCard /> : null}
                 {hasRunsPerHour(server) ? <RunsPerHourCard /> : null}
                 <UpdatesCard />
+                <TelemetryCard />
                 {/* The account's own choice, at the service: a device paired with a code has no account. */}
                 {NewsByEmailCard && hosted?.account ? (
                   <Suspense fallback={null}>

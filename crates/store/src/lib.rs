@@ -20,6 +20,7 @@ mod personal_skills;
 mod push;
 mod secret;
 mod standalone_chat;
+mod telemetry;
 mod ui_blocks;
 mod update;
 mod usage;
@@ -92,6 +93,7 @@ pub use standalone_chat::{
     StandaloneChatCost, StandaloneChatFinish, StandaloneChatPatch, StoredStandaloneChat,
     derive_standalone_chat_title,
 };
+pub use telemetry::{TelemetryCounts, TelemetryState};
 pub use update::{
     HelperOutcome, UpdateCheck, UpdateMode, UpdatePhase, UpdateState, copy_data, copy_data_ahead,
     data_copy_dir, prune_data_copies, restore_data, write_update_outcome,

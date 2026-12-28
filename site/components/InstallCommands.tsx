@@ -4,6 +4,7 @@ import { Check, ChevronRight, Copy } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { useClipboard } from '../hooks/useClipboard'
 import type { Install, InstallCommand, InstallSystem } from '../lib/content/schema'
+import { countPress } from '../lib/count'
 import { DownloadCount } from './DownloadCount'
 
 function systemFromBrowser(): InstallSystem | null {
@@ -41,7 +42,7 @@ export function InstallCommands({ start, trustSource, repoUrl }: {
 }) {
   const [system, setSystem] = useState<InstallSystem | null>(null)
   useEffect(() => setSystem(systemFromBrowser()), [])
-  const { copied, copy } = useClipboard()
+  const { copied, copy } = useClipboard(text => countPress(text.includes('install.ps1') ? 'copy_install_windows' : 'copy_install_unix'))
   const commands = start.commands ?? (start.code ? [{ label: '', code: start.code }] : [])
   const leadIndex = Math.max(0, commands.findIndex(command => system !== null && command.systems?.includes(system)))
   const lead = commands[leadIndex]

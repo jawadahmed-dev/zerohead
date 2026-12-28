@@ -203,6 +203,8 @@ pub(crate) struct Session {
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
     here: Option<&'static str>,
+    /// Set by `notices.listen`: the alerts and live statuses this connection asked for.
+    notices: Option<crate::notices::Listening>,
     /// Active browser screencast watchers owned by this connection (`company_id -> watcher_id`).
     watched_browsers: HashMap<CompanyId, u64>,
     /// Per-connection sender for `browser.frame` events (populated inside `serve`).
@@ -649,6 +651,25 @@ async fn serve_inner<T: Transport>(
                     return Stop::Ended(Ended::Gone);
                 }
             }
+            notice = crate::notices::next(&mut session.notices) => match notice {
+                Ok(notice) => {
+                    let Some(device) = &session.device else { continue };
+                    if !still_there(state, device, &mut checked_at).await {
+                        return Stop::Ended(Ended::Revoked);
+                    }
+                    session.seq += 1;
+                    let frame = InstallEventFrame {
+                        seq: session.seq,
+                        event: InstallEvent::NoticePosted(notice),
+                    };
+                    if send(transport, &frame).await.is_err() {
+                        return Stop::Ended(Ended::Gone);
+                    }
+                }
+                // An alert was lost. The client connects again and learns what is true now.
+                Err(RecvError::Lagged(_)) => return Stop::Ended(Ended::Lagged),
+                Err(RecvError::Closed) => return Stop::Ended(Ended::ServerStopping),
+            },
             Some(event)=session.operator.event()=>{
                 let Some(device)=&session.device else{continue};
                 if !device_exists(state,device).await{return Stop::Ended(Ended::Revoked)}
@@ -1312,6 +1333,20 @@ async fn handle(
         "events.unsubscribe" => {
             let EventsUnsubscribeParams { company_id } = params(raw)?;
             session.subscriptions.remove(&company_id);
+            rpc::result(Empty {})
+        }
+        "notices.listen" => {
+            let Empty {} = params(raw)?;
+            still_known(&state, &device).await?;
+            if session.remote {
+                return Err(RpcError::conflict(
+                    "Only a program on the computer itself gets its notices this way.",
+                )
+                .into());
+            }
+            session
+                .notices
+                .get_or_insert_with(|| state.notices.listen());
             rpc::result(Empty {})
         }
         // The owner's Connect calls that wait on the service.

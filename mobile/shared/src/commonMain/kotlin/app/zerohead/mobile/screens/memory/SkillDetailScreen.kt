@@ -22,7 +22,7 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
     val current = detail.value
     val writable = current?.summary?.readOnly == false && current.summary.scope !in listOf("external", "personal_external") && here.canWriteMemory(agent)
     Screen(here.onBack, "Skills") {
-        live(detail, "Loading skill…") { skill ->
+        live(detail, "Loading skill…", "skill") { skill ->
             item {
                 if (editing == "form" && writable) {
                     SkillEditor(here, personal, agent, skill, { editing = "" }) {

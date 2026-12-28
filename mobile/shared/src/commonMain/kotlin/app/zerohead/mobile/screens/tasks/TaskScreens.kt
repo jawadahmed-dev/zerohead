@@ -76,6 +76,7 @@ import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.inbox.InboxRow
+import app.zerohead.mobile.screens.browser.BrowserNow
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.shared.AddFilesButton
@@ -220,7 +221,7 @@ fun TaskScreen(here: Here, id: String) {
             }
         }
     })) {
-        live(task, "Loading task…") { current ->
+        live(task, "Loading task…", "task") { current ->
             val project = here.all.projects.value.orEmpty().firstOrNull { current.projectId == it.id }
             val team = here.all.teams.value.orEmpty().firstOrNull { current.assigneeTeamId == it.id }
             val time = runList.filter { it.status != "queued" }.sumOf { run ->
@@ -250,6 +251,7 @@ fun TaskScreen(here: Here, id: String) {
                 }
                 Trouble(changing.error)
             }
+            if (current.kind != "personal") item("browser") { BrowserNow(here, who) }
             if (rounds.isNotEmpty()) item {
                 Fold("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", past, { past = it }, Modifier.padding(top = 14.dp)) {
                     for (at in rounds.indices.reversed()) Choice("Round ${at + 1} · ${clockTime(rounds[at].at, here.all.now)}",

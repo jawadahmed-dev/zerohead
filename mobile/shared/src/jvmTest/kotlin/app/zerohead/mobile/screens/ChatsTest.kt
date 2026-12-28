@@ -2,6 +2,7 @@ package app.zerohead.mobile.screens
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ChatsTest {
@@ -41,6 +42,45 @@ class ChatsTest {
         press("Ada")
         see("And with shipping?")
         see("Ada is working on an answer.")
+    }
+
+    private fun failed(run: String, text: String = "", more: String = "") = answers + ("bot_chats.entries" to
+        """{"chat":{"task_id":"ch1","agent_id":"a1","generation":4,"state":"done","asks":[]$more},"entries":[{"seq":1,"kind":"owner","at":$NOW,"text":"Who is cheapest?"},
+            {"seq":2,"kind":"failure","at":$NOW,"text":"$text","run":{"id":"r2","adapter":"claude_code","created_at":$NOW,$run}}]}""")
+
+    @Test
+    fun aFailedReplySaysWhyOnceAndWhereToSignIn() = everyLook("chat-failed", failed(
+        """"status":"failed","error":"Not logged in · Please run /login"""", "Not logged in · Please run /login", ""","retry_seq":2""",
+    )) {
+        press("Chats, 1 with something new")
+        press("Ada")
+        see("This reply failed: Claude Code is not signed in on your computer.")
+        assertFalse(has("Please run /login"))
+        see("Try again")
+        see("Sign in to Claude Code")
+    }
+
+    @Test
+    fun aReplyThatAnotherModelTookOverIsALine() = openApp(failed(""""status":"failed","error":"overloaded","retried":true""")) {
+        press("Chats, 1 with something new")
+        press("Ada")
+        see("Claude Code failed, so another one was tried.")
+        assertFalse(has("This reply failed"))
+    }
+
+    @Test
+    fun aNewBotIntroducesItself() {
+        fun empty(more: String) = answers + ("bot_chats.entries" to """{"chat":{"task_id":"ch1","agent_id":"a1","generation":1,"state":"working","asks":[]$more},"entries":[]}""")
+        openApp(empty(""","wait":{"why":"next_pass"}""")) {
+            press("Chats, 1 with something new")
+            press("Ada")
+            see("Ada introduces itself first. You can write already.")
+        }
+        openApp(empty("")) {
+            press("Chats, 1 with something new")
+            press("Ada")
+            see("Say hello to Ada. Nothing runs until you write.")
+        }
     }
 
     @Test

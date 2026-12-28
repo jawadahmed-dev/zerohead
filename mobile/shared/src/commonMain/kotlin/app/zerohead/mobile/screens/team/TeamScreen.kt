@@ -41,6 +41,7 @@ fun TeamScreen(here: Here) {
     val outline = teamOutline(roster, teams)
     val own = roster.filter { it.independent }
     val openWork = here.all.tasks.value.orEmpty().filter { it.open && it.kind != "chat" }
+    val given = remember(here.all.tasks.value, roster, teams) { handoffs(here.all.tasks.value.orEmpty(), roster, teams) }
     val runningTasks = here.all.runs.value.orEmpty().filter { it.status == "running" }.mapNotNull { it.taskId }.toSet()
     val waitingTasks = (here.all.approvals.value.orEmpty().filter { it.status == "pending" }.mapNotNull { it.taskId } +
         teamTasksWaiting(openWork, roster, teams).map { it.task.id }).toSet()
@@ -66,11 +67,10 @@ fun TeamScreen(here: Here) {
                 item {
                     Hairline()
                     if (view == "flow") {
-                        val handoffs = openWork.filter { it.assigneeAgentId != null || it.assigneeTeamId != null }
-                        val going = handoffs.count { it.id in runningTasks }
-                        val waiting = handoffs.count { it.id in waitingTasks }
-                        Note(listOfNotNull(
-                            "${handoffs.size} active ${if (handoffs.size == 1) "handoff" else "handoffs"}",
+                        val going = given.count { it.task.id in runningTasks }
+                        val waiting = given.count { it.task.id in waitingTasks }
+                        Note(if (given.isEmpty()) "No active delegations right now. Reporting lines and teams are shown below." else listOfNotNull(
+                            "${given.size} active ${if (given.size == 1) "handoff" else "handoffs"}",
                             "$going running".takeIf { going > 0 }, "$waiting needs you".takeIf { waiting > 0 },
                         ).joinToString(" · "), Modifier.padding(vertical = 8.dp))
                     }
@@ -87,13 +87,13 @@ fun TeamScreen(here: Here) {
                             val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
                             val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
                             TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset)
-                            if (view == "flow") Handoffs(here, openWork.filter { it.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
+                            if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
                         }
                         is OutlineRow.OfTeam -> {
                             ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
                                 { sheet = row.team.id }, branch(inset), noteLines = Int.MAX_VALUE,
                                 leading = { Badge(row.team.name.take(1).uppercase()) })
-                            if (view == "flow") Handoffs(here, openWork.filter { it.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, inset)
+                            if (view == "flow") Handoffs(here, given.filter { it.task.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, inset)
                         }
                     }
                 }
@@ -102,7 +102,7 @@ fun TeamScreen(here: Here) {
                 item { Label("On their own"); Hairline() }
                 items(own, key = { "own/${it.id}" }) { agent ->
                     TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0)
-                    if (view == "flow") Handoffs(here, openWork.filter { it.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 0)
+                    if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 0)
                 }
             }
         }
@@ -135,7 +135,7 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset:
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(agent.name, style = Zh.type.body.copy(fontWeight = FontWeight(650)))
             if (role.isNotEmpty()) Note(role.joinToString(" "))
-            if (line != null && line.text.isNotBlank()) Note(line.text, Modifier.padding(top = 3.dp),
+            if (line != null && line.short.isNotBlank()) Note(line.short, Modifier.padding(top = 3.dp),
                 color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
         }
     }
@@ -155,17 +155,18 @@ private fun branch(inset: Int): Modifier {
 }
 
 @Composable
-private fun Handoffs(here: Here, work: List<app.zerohead.mobile.model.Task>, running: Set<String>, waiting: Set<String>, inset: Int) {
-    val ordered = work.sortedWith(compareBy<app.zerohead.mobile.model.Task> {
-        when (it.id) { in waiting -> 0; in running -> 1; else -> 2 }
-    }.thenByDescending { it.updatedAt })
-    for (task in ordered) {
+private fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, waiting: Set<String>, inset: Int) {
+    val ordered = work.sortedWith(compareBy<Handoff> {
+        when (it.task.id) { in waiting -> 0; in running -> 1; else -> 2 }
+    }.thenByDescending { it.task.updatedAt })
+    for (given in ordered) {
+        val task = given.task
         val status = when (task.id) {
             in waiting -> if (task.assigneeTeamId != null && task.askedAgentId == null) "Pick an agent" else "Waiting on you"
             in running -> "Working"
-            else -> taskStatus(task.status)
+            else -> given.routing?.let { "Routing via $it" } ?: taskStatus(task.status)
         }
-        ListRow(task.title, "Task ${task.number} · $status", { here.go(TaskRoute(task.id)) },
+        ListRow(task.title, listOf("Task ${task.number}", given.detail, status).filter(String::isNotEmpty).joinToString(" · "), { here.go(TaskRoute(task.id)) },
             Modifier.padding(start = (inset + 20).dp), noteLines = Int.MAX_VALUE,
             noteColor = if (task.id in waiting) Zh.colors.light else if (task.id in running) Zh.colors.water else Zh.colors.textMuted)
     }

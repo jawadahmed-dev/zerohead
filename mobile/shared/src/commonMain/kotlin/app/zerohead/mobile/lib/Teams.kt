@@ -117,3 +117,43 @@ fun teamTasksWaiting(tasks: List<Task>, agents: List<Agent>, teams: List<Team>):
     val asked = agents.firstOrNull { it.id == task.askedAgentId && it.status == "active" }
     if (above != null && asked?.id == above) null else TeamTask(task, team)
 }
+
+/** One open task as work given on: who it came from, and what it is a part of. [routing] is the agent asked to place a team's task. */
+class Handoff(val task: Task, val detail: String, val routing: String? = null)
+
+/** The open work that was given on, as `web/src/lib/orgFlow.ts` picks it. An agent's own task without parts is not. */
+fun handoffs(tasks: List<Task>, agents: List<Agent>, teams: List<Team>): List<Handoff> {
+    val agentById = agents.associateBy { it.id }
+    val teamById = teams.associateBy { it.id }
+    val taskById = tasks.associateBy { it.id }
+    val open = tasks.filter { it.open && it.kind != "chat" }
+    val parts = open.mapNotNull { it.parentTaskId }.groupingBy { it }.eachCount()
+    val waiting = teamTasksWaiting(tasks, agents, teams).mapTo(mutableSetOf()) { it.task.id }
+    fun name(id: String) = agentById[id]?.name ?: "An agent"
+    return open.mapNotNull { task ->
+        val parent = task.parentTaskId?.let(taskById::get)
+        val creator = task.createdBy.takeIf { it.startsWith("agent:") }?.removePrefix("agent:")
+        val owner = task.createdBy == "user"
+        val subtasks = parts[task.id] ?: 0
+        val team = task.assigneeTeamId?.let(teamById::get)
+        val from = if (team != null) creator?.let(::name) ?: if (owner) "You" else parent?.assigneeAgentId?.let(::name)
+        else {
+            val assignee = task.assigneeAgentId?.let(agentById::get) ?: return@mapNotNull null
+            val other = creator?.takeIf { it != assignee.id }
+            if (!owner && other == null && task.parentTaskId == null && subtasks == 0) return@mapNotNull null
+            other?.let(::name)
+                ?: parent?.assigneeAgentId?.takeIf { it != assignee.id }?.let(::name)
+                ?: parent?.assigneeTeamId?.let(teamById::get)?.name
+                ?: if (owner) "You" else null
+        }
+        Handoff(
+            task,
+            listOfNotNull(
+                from?.let { "From $it" },
+                parent?.let { "Subtask of #${it.number}" },
+                "$subtasks open ${if (subtasks == 1) "subtask" else "subtasks"}".takeIf { subtasks > 0 },
+            ).joinToString(" · "),
+            task.askedAgentId?.takeIf { team != null && task.id !in waiting }?.let(agentById::get)?.name,
+        )
+    }
+}

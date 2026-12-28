@@ -206,7 +206,7 @@ class AgentsStateTest {
         assertEquals("Held until you acknowledge", line(agent("a", fault)).text)
         assertEquals(AgentLine("Paused until 13:00, usage window full"), line(agent("a", usage)))
         assertEquals(AgentLine("Waiting for room in the budget"), line(agent("a", reserved)))
-        assertEquals(AgentLine("Designer, idle"), line(agent("a")))
+        assertEquals(AgentLine("Designer, idle", short = "Idle"), line(agent("a")))
         assertEquals("Designer, paused", line(agent("a", status = "paused")).text)
         val tool = HarnessInfo("claude_code", "Claude Code", "not_connected")
         assertEquals(AgentLine("Claude Code is not connected", true, Ring.YOU), line(agent("a"), context(waiting = tool)))

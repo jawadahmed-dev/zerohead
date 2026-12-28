@@ -142,7 +142,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 283] = [
+pub const METHODS: [&str; 287] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -232,6 +232,7 @@ pub const METHODS: [&str; 283] = [
     "push.unsubscribe",
     "push.test",
     "push.set_live",
+    "notices.listen",
     "connect.status",
     "connect.refuse",
     "connect.allow",
@@ -426,6 +427,9 @@ pub const METHODS: [&str; 283] = [
     "people.resolve",
     "instance.settings",
     "instance.update_settings",
+    "telemetry.status",
+    "telemetry.update",
+    "telemetry.preview",
 ];
 
 // Plain HTTP: the routes a WebSocket can't serve.
@@ -1784,6 +1788,8 @@ pub struct Methods {
     pub push_test: MethodDef<Empty, Empty>,
     #[ts(rename = "push.set_live")]
     pub push_set_live: MethodDef<PushSetLiveParams, PushLiveResult>,
+    #[ts(rename = "notices.listen")]
+    pub notices_listen: MethodDef<Empty, Empty>,
     #[ts(rename = "connect.status")]
     pub connect_status: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.refuse")]
@@ -2279,6 +2285,13 @@ pub struct Methods {
     pub instance_update_settings: MethodDef<InstanceSettingsUpdateParams, InstanceSettingsResult>,
     #[ts(rename = "instance.run_usage")]
     pub instance_run_usage: MethodDef<Empty, crate::instance::InstanceRunUsageResult>,
+    #[ts(rename = "telemetry.status")]
+    pub telemetry_status: MethodDef<Empty, crate::telemetry::TelemetryStatus>,
+    #[ts(rename = "telemetry.update")]
+    pub telemetry_update:
+        MethodDef<crate::telemetry::TelemetryUpdateParams, crate::telemetry::TelemetryStatus>,
+    #[ts(rename = "telemetry.preview")]
+    pub telemetry_preview: MethodDef<Empty, crate::telemetry::TelemetryPreviewResult>,
     #[ts(rename = "browser.status")]
     pub browser_status: MethodDef<Empty, crate::browser::BrowserStatus>,
     #[ts(rename = "browser.config_get")]

@@ -123,6 +123,7 @@ zerohead is a single Rust server with an embedded web app and terminal UI (\`zer
 
 - [Settings](${site}/docs/reference/settings): Server environment variables, CLI flags, data folder layout, and defaults.
 - [Command line](${site}/docs/reference/command-line): Complete \`zerohead\` CLI commands and flags.
+- [Usage statistics](${site}/docs/reference/usage-statistics): What zerohead sends about its use once a day, and how to turn it off.
 
 ## Optional
 

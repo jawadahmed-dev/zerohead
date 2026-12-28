@@ -45,7 +45,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     fun about(company: String): String = when (this) {
         GENERAL -> "Theme, run limits, updates and account preferences."
         COMPANY -> "Policies, defaults and bundles for $company."
-        TOOLS -> "Agent tools, operator, OpenRouter, browser, project trackers, Composio and voice."
+        TOOLS -> "Agent tools, OpenRouter, browser, project trackers, Composio and voice."
         NOTIFICATIONS -> "Push alerts on this device and the chat bridge."
         DEVICES -> "Connection state, this device, Connect and paired devices."
     }
@@ -86,6 +86,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             add(SettingsItem("concurrency") { ConcurrencyCard(here) })
             add(SettingsItem("runs-per-hour") { RunsPerHourCard(here) })
             add(SettingsItem("updates") { UpdatesCard(here) })
+            if (here.levels.hasTelemetry) add(SettingsItem("usage-statistics") { TelemetryCard(here) })
         }
         SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
             SettingsItem("autonomy") { Label("Autonomy and approvals", top = 5.dp) },

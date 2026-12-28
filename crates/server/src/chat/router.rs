@@ -2841,6 +2841,7 @@ mod tests {
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),
             update: crate::update::UpdateOptions::default(),
+            telemetry: Default::default(),
             composio_cli: crate::ComposioCliOptions::default(),
         })
         .await
@@ -3072,6 +3073,7 @@ mod tests {
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),
             update: crate::update::UpdateOptions::default(),
+            telemetry: Default::default(),
             composio_cli: crate::ComposioCliOptions::default(),
         })
         .await

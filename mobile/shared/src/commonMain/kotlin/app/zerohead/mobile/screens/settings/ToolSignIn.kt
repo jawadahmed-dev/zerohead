@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.agentTools
+import app.zerohead.mobile.lib.signInAdvice
 import app.zerohead.mobile.model.HarnessInfo
 import app.zerohead.mobile.model.SettingsHarnessResult
 import app.zerohead.mobile.parts.*
@@ -40,7 +41,7 @@ internal fun ToolSignIn(computer: Computer, info: HarnessInfo, refresh: () -> Un
     }
     if (going == null && current.check?.signIn != "not_signed_in") return
     if (!current.canSignIn) {
-        Note("Not signed in. Open ${current.program} once in a terminal on your computer and sign in there.")
+        signInAdvice(current)?.let { Note(it) }
         return
     }
     val api = computer.agentTools

@@ -3,9 +3,9 @@ title: Privacy policy
 description: What zerohead, this website and zerohead Connect keep about you, and why.
 ---
 
-Effective 27 December 2026.
+Effective 28 December 2026.
 
-zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them. This page says what reaches us and what you can do about it.
+zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them. Once a day it sends us usage statistics, which you can turn off. This page says what reaches us and what you can do about it.
 
 Questions or requests: [support@zerohead.app](mailto:support@zerohead.app).
 
@@ -15,13 +15,31 @@ Your computer keeps a record of which runs belong to the same request, when you 
 
 Everything zerohead keeps is in its data folder on your computer: your companies, tasks, runs, company memory, each agent's own files and notes, budgets and the keys you enter. Keys and connector credentials are sealed with a key that never leaves your computer.
 
-Once a day, zerohead checks for a new version. It asks our download server which version is the newest and sends nothing about you: no account, no ID, no usage. You can turn the check off in Settings → Updates, or with `zerohead update --mode off`.
+Once a day, zerohead checks for a new version. It asks our download server which version is the newest and sends nothing about you. You can turn the check off in Settings → Updates, or with `zerohead update --mode off`.
+
+### Usage statistics
+
+Once a day, zerohead sends us a small message about how it is used. This is on by default. The app tells you before the first message is sent, and you can turn it off there, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. A zerohead built from source sends none.
+
+The message holds:
+
+- a random ID made on your computer for this install
+- the version of zerohead and the system it runs on
+- whether you opened zerohead since the last message
+- how many companies and agents you have, how many tasks and messages you wrote, and how many runs ended or failed
+- which kinds of agent tool ran, and which parts of zerohead are set up
+
+It never holds names, titles, messages, prompts, memory, files or their paths, email addresses, account IDs or keys. [Usage statistics](/docs/reference/usage-statistics) shows a whole message.
+
+Our server adds the country Cloudflare reads from the connection and does not store your IP address. We keep the messages in Cloudflare D1, use them only to improve zerohead, share them with no analytics company, and delete each one after 400 days. Turning statistics off deletes the ID from your computer. To have messages that already arrived deleted, email us the ID, which Settings shows, before you turn them off.
 
 ## This website
 
 zerohead.app is a static site hosted by Cloudflare. It sets no cookies. Your browser stores your website appearance preferences locally. Change them with the design and light or dark buttons at the top of the page.
 
 Cloudflare Web Analytics counts visits to the site. It sets no cookie and does not follow you to other sites. Cloudflare also keeps request logs, which include your IP address, as part of running the site. Downloads of zerohead come from Cloudflare's storage in the same way. When the installer, zerohead's updater or your browser downloads a release archive, our download server adds one to a daily count in Cloudflare D1. Each count is for one release version, platform, country (the code Cloudflare attaches to the request) and way of downloading. No IP address, cookie or identifier is stored in those counts. The site shows only the total.
+
+We also count how often visitors copy an install command, press **Get started** or open GitHub: one daily number for each, by country, in the same database, with no IP address, cookie or identifier. A browser that sends Do Not Track or Global Privacy Control is not counted. To stop floods, Cloudflare counts requests from an address for a minute and keeps nothing after that.
 
 ## zerohead Connect
 
