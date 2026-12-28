@@ -72,7 +72,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
         Field("Company name", hint = if (made != null) "It is made already. Only the bot is missing." else null) {
             Input(company, { company = it }, "Company name", enabled = !work.busy && made == null)
         }
-        if (tool != null) Note("It answers with ${tool.label}" + if (signedOut) ", once you are signed in to it." else ". Nothing runs until you write.")
+        if (tool != null) Note("It answers with ${tool.label}" + if (signedOut) ", once you are signed in to it." else ". It writes to you first.")
         Trouble(work.error)
         MainButton(if (work.busy) "Starting…" else "Start chatting", enabled = tool != null && !signedOut && !work.busy) {
             val harness = tool ?: return@MainButton

@@ -1496,8 +1496,7 @@ async fn work_prompts_are_the_same_with_chats_on() {
         let f = switched_off(|_| {});
         if on {
             f.db.reconcile_bot_chats(true).unwrap();
-            // How to ask another bot is said only where the owner lets them. That is new with
-            // chats, and it is all that is.
+            // How to ask another bot is said only where the owner lets them.
             f.db.configure_handoffs(Some(zerohead_core::HandoffMode::Off), None, 0)
                 .unwrap();
         }
@@ -1516,13 +1515,67 @@ async fn work_prompts_are_the_same_with_chats_on() {
         f.db.request_owner_run(&ada.id, None).unwrap();
         f.tick().await;
         let run = f.runs().pop().unwrap();
-        let mut both = format!("{work}\n{}", f.given(&run.id).prompt);
+        // Acting on its own is new with chats, and it is all that is. It stands at the end.
+        let without = |prompt: String| {
+            let at = prompt.find("\n## Taking the initiative\n");
+            assert_eq!(at.is_some(), on, "{prompt}");
+            prompt[..at.unwrap_or(prompt.len())].to_owned()
+        };
+        let next = without(f.given(&run.id).prompt);
+        let mut both = format!("{}\n{next}", without(work));
         for id in ids {
             both = both.replace(&id, "<id>");
         }
         prompts.push(both);
     }
     assert_eq!(prompts[0], prompts[1]);
+}
+
+#[tokio::test]
+async fn the_lead_is_told_to_move_things_forward_from_its_first_reply() {
+    const FIRST: &str = "go further than a greeting in this first reply";
+    const LEAD: &str = "\n## You are the lead\n";
+    const ALL: &str = "\n## Taking the initiative\n";
+    let f = fixture(|_| {});
+    let meet = |name: &str| {
+        let made =
+            f.db.create_agent_with_introduction(new_agent(name), name, "You have just joined.");
+        made.unwrap()
+    };
+    let (ada, chat) = meet("Ada");
+    let (bo, other) = meet("Bo");
+    f.tick().await;
+    let prompt_of = |chat: &TaskId| {
+        let run = f.run_of(chat).expect("the introduction runs");
+        let prompt = f.given(&run.id).prompt;
+        (run, prompt)
+    };
+    let (run, first) = prompt_of(&chat.id);
+    for said in [FIRST, LEAD, ALL] {
+        assert_eq!(count(&first, said), 1, "{said} in\n{first}");
+    }
+    let (others, prompt) = prompt_of(&other.id);
+    assert!(prompt.contains(ALL) && !prompt.contains(LEAD) && !prompt.contains(FIRST));
+    f.end(&run.id, RunOutcome::Succeeded, "Hello.").await;
+    f.end(&others.id, RunOutcome::Succeeded, "Hello.").await;
+
+    // The first reply is over. It still is the lead, but not in a thread.
+    let next = f.turn(&chat.id, "Plan my week", "Done.").await;
+    assert!(next.contains(LEAD) && !next.contains(FIRST), "{next}");
+    let thread = f.thread(&ada, ThreadStart::Without, None);
+    let prompt = f.turn(&thread, "Only this", "Yes.").await;
+    assert!(prompt.contains(ALL) && !prompt.contains(LEAD), "{prompt}");
+
+    // The owner gives the lead to another bot.
+    f.sql(&format!(
+        "UPDATE bots SET lead = 0; INSERT INTO bots (agent_id, lead) VALUES ('{}', 1)
+             ON CONFLICT (agent_id) DO UPDATE SET lead = 1;",
+        bo.id
+    ));
+    assert_eq!(f.db.lead_bot().unwrap(), Some(bo.id.clone()));
+    assert!(!f.turn(&chat.id, "And now?", "Yes.").await.contains(LEAD));
+    let now = f.turn(&other.id, "And you?", "Yes.").await;
+    assert!(now.contains(LEAD) && !now.contains(FIRST), "{now}");
 }
 
 #[tokio::test]

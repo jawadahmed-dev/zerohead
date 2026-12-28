@@ -90,6 +90,8 @@ pub(crate) struct Conversation<'a> {
     pub teams: &'a [TeamBrief],
     pub has_reports: bool,
     pub full_subagent_control: bool,
+    /// It is the company's lead, which acts on its own the most.
+    pub lead: bool,
     /// The bots it asked from this chat, and whether it can ask any now.
     pub asks: &'a [AskLine],
     pub can_ask: bool,
@@ -341,6 +343,9 @@ impl Conversation<'_> {
         }
         if !self.about.trim().is_empty() {
             let _ = write!(prompt, "\n{}\n", self.about.trim());
+            if self.lead && main && !self.answer_only && !self.last_run && read.older.is_empty() {
+                prompt.push_str(prompt::LEAD_FIRST_REPLY);
+            }
         }
         if let Some(start) = &read.start {
             start_section(&mut prompt, db, start);
@@ -365,6 +370,15 @@ impl Conversation<'_> {
             }
             if agent.browser_enabled {
                 prompt.push_str(prompt::MANAGED_BROWSER_NOTE);
+            }
+            // In its last run it only answers. A thread is about one subject, never the whole.
+            if !self.last_run {
+                prompt::initiative_section(
+                    &mut prompt,
+                    self.lead && main,
+                    self.has_reports,
+                    self.can_ask,
+                );
             }
         }
         match self.memory {

@@ -75,7 +75,7 @@ class StartTest {
         }
         openApp(none + ("harness.list" to """{"harnesses":[${tool("claude_code", "Claude Code", ""","check":{"checked_at":1,"sign_in":"not_signed_in"}""")},
             ${tool("codex", "Codex", ""","check":{"checked_at":1,"sign_in":"signed_in"}""")}]}""")) {
-            see("It answers with Codex. Nothing runs until you write.")
+            see("It answers with Codex. It writes to you first.")
         }
     }
 

@@ -1,11 +1,27 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.34.0, including updates to the local server, web app, terminal UI, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.35.0, including updates to the local server, web app, terminal UI, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.35.0 — 2026-12-28
+
+### Added
+
+- **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The terminal has the notice and the setting too. Settings shows the exact message.
+
+### Changed
+
+- **Bots act more on their own.** They start on what is clear instead of asking whether to begin, recommend the next step, and point out what is stuck. Approvals, budgets and limits stay as they are.
+- **Your lead bot does this the most.** It keeps your goals and open work in view, breaks goals into steps, hands work to the other bots and suggests routines for you to approve.
+- **Your first bot writes first.** It says how it understands its job, does a first small piece of it and asks what it needs to know. This is one run. Before, it waited for your first message.
+
+### Fixed
+
+- **Watching a bot's browser from another device** showed no picture while the page stood still. It comes at once now, also for a second device that watches.
 
 ## 0.34.0 — 2026-12-28
 

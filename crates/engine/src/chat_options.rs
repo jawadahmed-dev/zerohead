@@ -160,7 +160,9 @@ impl Engine {
             work: &[],
             threads: &[],
             teams: &[],
-            has_reports: false,
+            // Its words about them stay, unlike the lists.
+            has_reports: !db.agents_below(&agent.id)?.is_empty(),
+            lead: db.lead_bot()?.as_ref() == Some(&agent.id),
             full_subagent_control: false,
         };
         if draft.prompt(db, agent.adapter).is_none() {
