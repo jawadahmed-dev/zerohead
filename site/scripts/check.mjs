@@ -786,7 +786,7 @@ async function checkDownloads() {
         for (const [path, where] of [['/', '.hero'], ['/', '.closing'], [INSTALL, '.article']]) {
           const label = `${name} ${width} ${scheme} ${path} ${where}`
           await page.goto(url + path, { waitUntil: 'networkidle' })
-          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), lead, label)
+          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), phone && where === '.hero' ? ['/download/android'] : lead, label)
           assert.deepEqual(await shown(page, `${where} .download-others a`), phone || lead === all ? [] : all.filter(href => !lead.includes(href)), label)
           if (where !== '.article') {
             assert.equal(await page.locator(`${where} .download-steps:visible`).count(), where === '.hero' || phone ? 0 : lead === all ? 3 : 1, label)

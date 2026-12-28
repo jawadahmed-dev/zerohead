@@ -41,6 +41,8 @@ const download = z.object({
   guide: text,
   // The first file is the main button, the rest stand beside it.
   files: z.array(z.object({ label: text, short: text, href: z.string().regex(/^\/download\/desktop\/[a-z-]+$/) })).min(1),
+  // What the system says before it opens the app, and why.
+  verify: text.optional(),
   steps: z.array(text).min(1),
   note: text.optional(),
 })
@@ -74,7 +76,17 @@ export const installSchema = z.object({
     help: text,
     phone: text,
     phoneLink: text,
+    phones: z.object({
+      heading: text,
+      android: z.object({ name: text, needs: text, label: text, steps: text }),
+      iphone: z.object({ name: text, soon: text }),
+      text,
+      link,
+    }),
+    started: z.object({ heading: text, steps: z.array(text).min(1), link }),
+    more: text,
     terminal: text,
+    terminalText: text,
     closing: text,
   }).optional(),
 })

@@ -15,7 +15,7 @@ const files = new Set((await readdir(root, { recursive: true, withFileTypes: tru
   .filter(entry => entry.isFile())
   .map(entry => relative(root, join(entry.parentPath, entry.name))))
 // The Worker answers these from the bucket.
-const downloads = new Set(manifest.install.app?.downloads.flatMap(({ files }) => files.map(file => file.href)))
+const downloads = new Set(['/download/android', ...manifest.install.app?.downloads.flatMap(({ files }) => files.map(file => file.href)) ?? []])
 const counts = { links: 0, assets: 0, framework: 0, sitemap: 0, redirects: 0, fragments: 0 }
 
 function* elements(node) {
