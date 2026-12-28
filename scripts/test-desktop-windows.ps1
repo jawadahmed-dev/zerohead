@@ -64,10 +64,16 @@ function Get-State {
   }
   return ($lines -join "`n")
 }
-function Test-Data([string]$After) { Check "the data folder is untouched after $After" ((Get-State) -ceq $script:before) }
+function Test-Data([string]$After) {
+  $now = Get-State
+  Check "the data folder is untouched after $After" ($now -ceq $script:before)
+  if ($now -cne $script:before) {
+    Compare-Object ($script:before -split "`n") ($now -split "`n") | ForEach-Object { Write-Host "  | $($_.SideIndicator) $($_.InputObject)" }
+  }
+}
 function Test-Installed([string]$After) {
   $files = @(Get-ChildItem -LiteralPath $app -Recurse -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName.Substring($app.Length + 1) } | Sort-Object)
-  Check "the app is in Programs\zerohead-desktop after $After ($($files -join ', '))" (($files -join '|') -eq 'uninstall.exe|zerohead-desktop.exe|zerohead.exe')
+  Check "the app is in Programs\zerohead-desktop after $After ($($files -join ', '))" (-not (Compare-Object $files @('uninstall.exe', 'zerohead-desktop.exe', 'zerohead.exe')))
   $said = (& (Join-Path $app 'zerohead.exe') --version | Out-String).Trim()
   Check "it carries zerohead $version" ($said -ceq "zerohead $version")
 }
