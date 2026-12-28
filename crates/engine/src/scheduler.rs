@@ -1113,6 +1113,7 @@ impl Engine {
             let settings = db.handoff_settings()?;
             settings.mode != zerohead_core::HandoffMode::Off && !settings.paused
         };
+        let lead = db.lead_bot()?.as_ref() == Some(&agent.id);
         if let (Some(talk), Some(brief)) = (&talk, &brief) {
             let answer_only = db.answer_only(run_id)?;
             let main = talk.chat.is_main && !answer_only;
@@ -1156,6 +1157,7 @@ impl Engine {
                 full_subagent_control: db
                     .effective_full_subagent_control(&agent.id)
                     .unwrap_or(false),
+                lead,
                 asks: &db.asks_of_chat(&talk.chat.task_id)?,
                 can_ask,
             }
@@ -1215,9 +1217,17 @@ impl Engine {
         );
         // Work a thread made. There is none while chats are off.
         prompt::thread_notes_section(&mut prompt, &notes);
+        let asked = match &brief {
+            Some(brief) if chats_on => db.asked_for(&brief.task.id)?,
+            _ => None,
+        };
+        // What another bot asked for ends with its answer, and the last run of a start only answers.
+        if chats_on && asked.is_none() && !context.cause.final_answer {
+            prompt::initiative_section(&mut prompt, lead, has_reports, can_ask);
+        }
         if chats_on && let Some(brief) = &brief {
-            if let Some(asked) = db.asked_for(&brief.task.id)? {
-                prompt::asked_section(&mut prompt, &asked);
+            if let Some(asked) = &asked {
+                prompt::asked_section(&mut prompt, asked);
             }
             if can_ask {
                 prompt.push_str(prompt::ASK_NOTE);

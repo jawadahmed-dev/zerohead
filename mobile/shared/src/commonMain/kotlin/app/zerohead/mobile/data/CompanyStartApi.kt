@@ -38,6 +38,7 @@ class CompanyStartApi internal constructor(private val computer: Computer) {
             put("name", name)
             put("title", title)
             put("adapter", harness)
+            put("introduce", true)
             if (what != line || line != title) put("instructions", what)
         }.field("agent")
     }
