@@ -17,6 +17,7 @@ import {
   hasHandoffs,
   hasRemotes,
   hasTelemetry,
+  hasTimeLimit,
   hasUpdates,
   hasAllConnectors,
   hasComposio,
@@ -42,6 +43,7 @@ import { CompanySkillsApprovalCard } from "../components/CompanySkillsApprovalCa
 import { ComposioCard } from "../components/ComposioCard";
 import { ConcurrencyCard } from "../components/ConcurrencyCard";
 import { RunsPerHourCard } from "../components/RunsPerHourCard";
+import { ContinueByItselfCard, RunMinutesCard } from "../components/TimeLimitCards";
 import { ConnectorsForAgentsCard } from "../components/ConnectorsForAgentsCard";
 import { DefaultFallbackCard } from "../components/DefaultFallbackCard";
 import { ExportCompanyCard } from "../components/ExportCompanyCard";
@@ -216,6 +218,8 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
     Object.entries({
       concurrency: hasInstanceSettings(server),
       "runs-per-hour": hasRunsPerHour(server),
+      "time-limit": hasTimeLimit(server),
+      "continue-by-itself": hasTimeLimit(server),
       updates: hasUpdates(server),
       "usage-statistics": hasTelemetry(server),
       instructions: hasOwnInstructions(server),
@@ -321,6 +325,8 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
                   <div className="settings-lines">
                     {hasInstanceSettings(server) ? <ConcurrencyCard /> : null}
                     {hasRunsPerHour(server) ? <RunsPerHourCard /> : null}
+                    <RunMinutesCard />
+                    <ContinueByItselfCard />
                   </div>
                 ) : null}
                 <UpdatesCard />

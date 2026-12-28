@@ -129,7 +129,7 @@ fn render_run(
     let mut lines = vec![
         bold("Runs", palette),
         Line::raw(""),
-        status_line(run.status, palette),
+        status_line(run, palette),
         text_line(name, palette),
         muted_line(task_words(app, run), palette),
     ];
@@ -474,7 +474,7 @@ fn run_row(app: &AppState, run: &Run, selected: bool, palette: &Palette) -> Vec<
     spans.push(Span::styled(
         format!(
             "{}  {}  {}",
-            run_status_word(run.status),
+            run_words(run),
             agent_name(app, run.agent_id.as_str()),
             task_words(app, run)
         ),
@@ -558,15 +558,15 @@ fn approval_line(
     Line::from(Span::styled(text, style))
 }
 
-fn status_line(status: RunStatus, palette: &Palette) -> Line<'static> {
+fn status_line(run: &zerohead_core::Run, palette: &Palette) -> Line<'static> {
     let mut spans = Vec::new();
-    match status {
+    match run.status {
         RunStatus::Running => spans.push(Span::styled("● ", water(palette))),
         RunStatus::Failed => spans.push(Span::styled("▲ ", text_style(palette))),
         _ => {}
     }
     spans.push(Span::styled(
-        run_status_word(status),
+        run_words(run),
         text_style(palette).add_modifier(Modifier::BOLD),
     ));
     Line::from(spans)
@@ -803,6 +803,14 @@ fn status_name(status: ApprovalStatus) -> &'static str {
     }
 }
 
+fn run_words(run: &zerohead_core::Run) -> &'static str {
+    if run.continues {
+        crate::what_happened::OUT_OF_TIME_CONTINUING
+    } else {
+        run_status_word(run.status)
+    }
+}
+
 fn run_status_word(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Queued => "Queued",
@@ -810,7 +818,7 @@ fn run_status_word(status: RunStatus) -> &'static str {
         RunStatus::Succeeded => "Succeeded",
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
-        RunStatus::TimedOut => "Timed out",
+        RunStatus::TimedOut => "Ran out of time",
     }
 }
 

@@ -56,4 +56,9 @@ fallback_index?: number,
 /**
  * Git branch used when this run executed in a per-task worktree (`plan/34`, API level 39).
  */
-worktree_branch?: string, created_at: number, updated_at: number, };
+worktree_branch?: string, 
+/**
+ * The time limit ended this run and its work goes on by itself in the next run
+ * (`plan/57`, API level 87). Omitted when it does not.
+ */
+continues?: boolean, created_at: number, updated_at: number, };

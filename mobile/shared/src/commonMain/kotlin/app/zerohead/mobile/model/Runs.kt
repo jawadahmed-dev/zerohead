@@ -11,6 +11,8 @@ data class Run(
     @SerialName("task_id") val taskId: String? = null,
     val status: String,
     val error: String? = null,
+    /** Its time was over, and its work goes on by itself in the next run. */
+    val continues: Boolean = false,
     /** `chat`, `summary` or `work`. Older runs say nothing. */
     val purpose: String? = null,
     @SerialName("cost_e7") val costE7: Long? = null,
@@ -32,6 +34,9 @@ data class Run(
     @SerialName("output_tokens") val outputTokens: Long? = null,
     @SerialName("worktree_branch") val worktreeBranch: String? = null,
 )
+
+/** It ended before it was done, and nothing goes on by itself. */
+val Run.fell: Boolean get() = status == "failed" || status == "timed_out" && !continues
 
 @Serializable
 data class RunLogEntry(val seq: Long, val at: Long, val event: JsonObject)

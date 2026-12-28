@@ -1214,7 +1214,8 @@ fn push_finished_row(
     let ended = match run.status {
         RunStatus::Failed => Some("failed"),
         RunStatus::Cancelled => Some("was cancelled"),
-        RunStatus::TimedOut => Some("timed out"),
+        RunStatus::TimedOut if run.continues => Some("ran out of time, continuing"),
+        RunStatus::TimedOut => Some("ran out of time"),
         _ => None,
     };
     let headline = match (ended, task) {
@@ -1242,8 +1243,8 @@ fn push_finished_row(
     let mut meta_parts = Vec::new();
     if run.status == RunStatus::Failed {
         meta_parts.push("▲ Failed.".into());
-    } else if run.status == RunStatus::TimedOut {
-        meta_parts.push("▲ Timed out.".into());
+    } else if run.status == RunStatus::TimedOut && !run.continues {
+        meta_parts.push("▲ Ran out of time.".into());
     }
     if let Some(t) = task {
         meta_parts.push(format!("Task #{}.", t.number));
@@ -2915,6 +2916,7 @@ mod tests {
             fallback_reason: None,
             fallback_index: None,
             worktree_branch: None,
+            continues: false,
             root_id: None,
             origin: None,
             purpose: None,

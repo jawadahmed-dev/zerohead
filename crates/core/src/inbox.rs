@@ -60,6 +60,9 @@ pub enum InboxItemKind {
     RunLimit,
     /// An agent's `soul.md` or `memory.md` was changed outside zerohead, or the agent suggested a change.
     BotFile,
+    /// Work that ran out of time and does not go on by itself. **Continue** (`runs.continue`)
+    /// starts one run (`plan/57`).
+    TimeLimit,
 }
 
 impl InboxItemKind {
@@ -76,6 +79,7 @@ impl InboxItemKind {
                 | Self::SkillProposal
                 | Self::RunLimit
                 | Self::BotFile
+                | Self::TimeLimit
         )
     }
 }
@@ -1233,6 +1237,7 @@ mod tests {
             InboxItemKind::SkillProposal,
             InboxItemKind::RunLimit,
             InboxItemKind::BotFile,
+            InboxItemKind::TimeLimit,
         ] {
             assert!(kind.needs_answer(), "{kind:?} should need an answer");
         }

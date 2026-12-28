@@ -385,10 +385,10 @@ describe("one run's story", () => {
   it("a time limit is said in minutes when it is whole ones", () => {
     const words = (seconds: number) => storyOf(input({ status: "timed_out", error: `timed out after ${seconds} s` })).at(-1);
     expect([30, 60, 90, 600].map(words)).toEqual([
-      "Timed out after 30 seconds.",
-      "Timed out after 1 minute.",
-      "Timed out after 90 seconds.",
-      "Timed out after 10 minutes.",
+      "Ran out of time after 30 seconds.",
+      "Ran out of time after 1 minute.",
+      "Ran out of time after 90 seconds.",
+      "Ran out of time after 10 minutes.",
     ]);
   });
 

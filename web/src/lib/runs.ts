@@ -1,6 +1,6 @@
 import type { Approval, Run } from "../api/types";
 import { asSentence, clockTime, countWord } from "./agentsState";
-import { errorWords, spanWords } from "./whatHappened";
+import { errorWords, OUT_OF_TIME_CONTINUING, spanWords } from "./whatHappened";
 
 /**
  * The Runs list and one run's facts in words (plan/17 §6). Pure: the pages draw what this says.
@@ -20,7 +20,7 @@ export function parseRunFilter(value: string | null): RunFilter {
 }
 
 const isGoing = (run: Run) => run.status === "running" || run.status === "queued";
-const isFailed = (run: Run) => run.status === "failed" || run.status === "timed_out";
+const isFailed = (run: Run) => run.status === "failed" || (run.status === "timed_out" && !run.continues);
 
 export function filterRuns(runs: readonly Run[], filter: RunFilter): Run[] {
   if (filter === "going") return runs.filter(isGoing);
@@ -105,7 +105,7 @@ const ENDED: Record<string, string> = {
   succeeded: "Finished",
   failed: "Failed",
   cancelled: "Stopped",
-  timed_out: "Timed out",
+  timed_out: "Ran out of time",
 };
 
 function took(run: Run, now: number): string {
@@ -120,6 +120,7 @@ export function runState(run: Run, now: number, options: { asked: boolean; seenM
   }
   const span = took(run, now);
   if (options.asked) return { text: `Ended, ${span}`, tone: "plain", alert: false, ring: "you" };
+  if (run.continues) return { text: OUT_OF_TIME_CONTINUING, tone: "plain", alert: false, ring: undefined };
   if (unseenFailure(run, options.seenMark)) return { text: `Failed, ${span}`, tone: "you", alert: false, ring: "you" };
   return { text: `${ENDED[run.status] ?? "Ended"}, ${span}`, tone: "plain", alert: isFailed(run), ring: undefined };
 }
@@ -153,5 +154,6 @@ export function runFacts(run: Run, now: number, options: { asked: boolean }): Ru
   if (run.status === "running") return { state: took(run, now), alert: false, live: true };
   const word = options.asked ? "Ended" : (ENDED[run.status] ?? "Ended");
   const at = clockTime(run.finished_at ?? run.updated_at, now);
+  if (run.continues) return { state: `Ran out of time ${at}, continuing`, alert: false, live: false };
   return { state: `${word} ${at}, after ${took(run, now)}`, alert: !options.asked && isFailed(run), live: false };
 }

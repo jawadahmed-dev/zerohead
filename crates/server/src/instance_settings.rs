@@ -1,13 +1,16 @@
-//! Install-wide run limits (`max_runs`, `runs_per_hour`), persisted in `instance.sqlite` and
-//! broadcast to signed-in sessions when changed (API levels 60 and 69).
+//! Install-wide run limits (`max_runs`, `runs_per_hour`, `run_minutes`) and whether work goes on by
+//! itself once when its time runs out, persisted in `instance.sqlite` and broadcast to signed-in
+//! sessions when changed (API levels 60, 69 and 87).
 
 use std::ops::RangeInclusive;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tokio::sync::broadcast;
 use zerohead_core::{
-    DEFAULT_MAX_RUNS, DEFAULT_RUNS_PER_HOUR, InstanceSettings, InstanceSettingsUpdateParams,
-    MAX_MAX_RUNS, MAX_RUNS_PER_HOUR, MIN_MAX_RUNS, MIN_RUNS_PER_HOUR, MaxRunsSource, RpcError,
+    DEFAULT_MAX_RUNS, DEFAULT_RUN_MINUTES, DEFAULT_RUNS_PER_HOUR, InstanceSettings,
+    InstanceSettingsUpdateParams, MAX_MAX_RUNS, MAX_RUN_MINUTES, MAX_RUNS_PER_HOUR, MIN_MAX_RUNS,
+    MIN_RUN_MINUTES, MIN_RUNS_PER_HOUR, MaxRunsSource, RpcError,
 };
 use zerohead_engine::Engine;
 use zerohead_store::{Store, StoreError};
@@ -15,18 +18,23 @@ use zerohead_store::{Store, StoreError};
 /// Setting keys in `instance.sqlite`'s `settings` table.
 pub const MAX_RUNS_SETTING: &str = "max_runs";
 pub const RUNS_PER_HOUR_SETTING: &str = "runs_per_hour";
+pub const RUN_MINUTES_SETTING: &str = "run_minutes";
+pub const CONTINUE_AFTER_TIME_LIMIT_SETTING: &str = "continue_after_time_limit";
 
 /// An explicit startup override of a run limit, winning over `instance.sqlite` for this process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupOverride<T> {
-    /// Set via the CLI flag (`--max-runs`, `--runs-per-hour`).
+    /// Set via the CLI flag (`--max-runs`, `--runs-per-hour`, `--run-timeout-s`).
     Flag(T),
-    /// Set via the environment variable (`ZEROHEAD_MAX_RUNS`, `ZEROHEAD_RUNS_PER_HOUR`).
+    /// Set via the environment variable (`ZEROHEAD_MAX_RUNS`, `ZEROHEAD_RUNS_PER_HOUR`,
+    /// `ZEROHEAD_RUN_TIMEOUT_S`).
     Env(T),
 }
 
 pub type MaxRunsOverride = StartupOverride<usize>;
 pub type RunsPerHourOverride = StartupOverride<u32>;
+/// In seconds, as the flag and the variable give it.
+pub type RunTimeoutOverride = StartupOverride<u64>;
 
 impl<T> StartupOverride<T> {
     fn into_parts(self) -> (T, MaxRunsSource) {
@@ -74,6 +82,39 @@ pub(crate) fn resolve_startup_runs_per_hour(
     })
 }
 
+/// The same for the time limit of a run (saved as `5..=240` minutes). An override is in seconds and
+/// can be any time from one second on.
+pub(crate) fn resolve_startup_run_timeout(
+    store: &Store,
+    override_value: Option<RunTimeoutOverride>,
+    default_run_timeout: Duration,
+) -> Result<(Duration, MaxRunsSource), StoreError> {
+    if let Some(over) = override_value {
+        let (seconds, source) = over.into_parts();
+        return Ok((Duration::from_secs(seconds.max(1)), source));
+    }
+    let range = MIN_RUN_MINUTES..=MAX_RUN_MINUTES;
+    Ok(match saved_limit(store, RUN_MINUTES_SETTING, range)? {
+        Some(minutes) => (minutes_long(minutes), MaxRunsSource::Setting),
+        None => (default_run_timeout, MaxRunsSource::Default),
+    })
+}
+
+/// Whether work goes on by itself once when its time runs out. A saved value that cannot be read
+/// starts nothing by itself.
+pub(crate) fn resolve_startup_continue(store: &Store, default: bool) -> Result<bool, StoreError> {
+    Ok(
+        match store.get_setting(CONTINUE_AFTER_TIME_LIMIT_SETTING)? {
+            Some(saved) => saved.trim() == "true",
+            None => default,
+        },
+    )
+}
+
+fn minutes_long(minutes: u32) -> Duration {
+    Duration::from_secs(u64::from(minutes) * 60)
+}
+
 /// A saved limit within `range`; anything else is said in the log and ignored.
 fn saved_limit(
     store: &Store,
@@ -100,6 +141,7 @@ fn saved_limit(
 struct Sources {
     max_runs: MaxRunsSource,
     runs_per_hour: MaxRunsSource,
+    run_minutes: MaxRunsSource,
 }
 
 /// Serializes writes to the run limits and broadcasts [`InstanceSettings`] snapshots.
@@ -109,12 +151,17 @@ pub(crate) struct InstanceSettingsRuntime {
 }
 
 impl InstanceSettingsRuntime {
-    pub(crate) fn new(max_runs: MaxRunsSource, runs_per_hour: MaxRunsSource) -> Self {
+    pub(crate) fn new(
+        max_runs: MaxRunsSource,
+        runs_per_hour: MaxRunsSource,
+        run_minutes: MaxRunsSource,
+    ) -> Self {
         let (events, _) = broadcast::channel(16);
         Self {
             sources: Mutex::new(Sources {
                 max_runs,
                 runs_per_hour,
+                run_minutes,
             }),
             events,
         }
@@ -135,8 +182,10 @@ impl InstanceSettingsRuntime {
         engine: &Engine,
         params: &InstanceSettingsUpdateParams,
     ) -> Result<InstanceSettings, RpcError> {
-        if params.max_runs.is_none() && params.runs_per_hour.is_none() {
-            return Err(RpcError::invalid("give max_runs or runs_per_hour"));
+        if *params == InstanceSettingsUpdateParams::default() {
+            return Err(RpcError::invalid(
+                "give max_runs, runs_per_hour, run_minutes or continue_after_time_limit",
+            ));
         }
         let mut sources = self.lock();
         if let Some(value) = params.max_runs {
@@ -161,6 +210,19 @@ impl InstanceSettingsRuntime {
                 ],
             )?;
         }
+        if let Some(value) = params.run_minutes {
+            check(
+                value,
+                sources.run_minutes,
+                MIN_RUN_MINUTES..=MAX_RUN_MINUTES,
+                "run_minutes",
+                [
+                    "Time limit of one run",
+                    "--run-timeout-s",
+                    "ZEROHEAD_RUN_TIMEOUT_S",
+                ],
+            )?;
+        }
         if let Some(value) = params.max_runs {
             save(store, MAX_RUNS_SETTING, value)?;
             engine.set_max_runs(value as usize);
@@ -170,6 +232,15 @@ impl InstanceSettingsRuntime {
             save(store, RUNS_PER_HOUR_SETTING, value)?;
             engine.set_runs_per_hour(value);
             sources.runs_per_hour = MaxRunsSource::Setting;
+        }
+        if let Some(value) = params.run_minutes {
+            save(store, RUN_MINUTES_SETTING, value)?;
+            engine.set_run_timeout(minutes_long(value));
+            sources.run_minutes = MaxRunsSource::Setting;
+        }
+        if let Some(on) = params.continue_after_time_limit {
+            save(store, CONTINUE_AFTER_TIME_LIMIT_SETTING, on)?;
+            engine.set_continue_after_time_limit(on);
         }
         let settings = snapshot(engine, *sources);
         let _ = self.events.send(settings.clone());
@@ -195,6 +266,12 @@ fn snapshot(engine: &Engine, sources: Sources) -> InstanceSettings {
         min_runs_per_hour: MIN_RUNS_PER_HOUR,
         max_runs_per_hour: MAX_RUNS_PER_HOUR,
         runs_per_hour_source: sources.runs_per_hour,
+        run_minutes: u32::try_from(engine.run_timeout().as_secs().div_ceil(60)).unwrap_or(u32::MAX),
+        default_run_minutes: DEFAULT_RUN_MINUTES,
+        min_run_minutes: MIN_RUN_MINUTES,
+        max_run_minutes: MAX_RUN_MINUTES,
+        run_minutes_source: sources.run_minutes,
+        continue_after_time_limit: engine.continue_after_time_limit(),
     }
 }
 
@@ -226,7 +303,7 @@ fn check(
     Ok(())
 }
 
-fn save(store: &Store, key: &str, value: u32) -> Result<(), RpcError> {
+fn save(store: &Store, key: &str, value: impl ToString) -> Result<(), RpcError> {
     store.set_setting(key, &value.to_string()).map_err(|error| {
         tracing::error!(%error, key, "could not save a run limit");
         RpcError::internal("internal error")

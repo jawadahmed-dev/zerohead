@@ -126,4 +126,20 @@ class InboxTest {
         type("Search inbox items", "parts")
         see("Showing 1 of 1 items.")
     }
+
+    @Test
+    fun workThatRanOutOfTimeGoesOn() = openApp(ANSWERS + mapOf(
+        "inbox.list" to """{"unread_count":1,"needs_count":1,"items":[{"id":"l1","kind":"time_limit","title":"Compare the suppliers","body":"It went on by itself once and reached the time limit of 30 minutes again.","task_id":"t1","run_id":"r9","agent_id":"a2","created_at":$NOW}]}""",
+        "runs.continue" to """{"started":true}""",
+    )) {
+        see("need")
+        press("More")
+        press("Inbox")
+        scrollTo("Compare the suppliers")
+        press("Compare the suppliers")
+        press("Continue")
+        val request = sent("runs.continue")
+        assertEquals("r9", request.word("run_id"))
+        assertEquals("continue:r9", request.word("request_id"))
+    }
 }

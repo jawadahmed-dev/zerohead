@@ -94,10 +94,14 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
             if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
-            add(SettingsItem("concurrency", setOf("runs-per-hour")) {
+            add(SettingsItem("concurrency", setOf("runs-per-hour", "time-limit", "continue-by-itself")) {
                 SettingLines {
                     ConcurrencyCard(here)
                     RunsPerHourCard(here)
+                    if (here.levels.hasTimeLimit) {
+                        RunMinutesCard(here)
+                        ContinueByItselfCard(here)
+                    }
                 }
             })
             add(SettingsItem("updates") { UpdatesCard(here) })

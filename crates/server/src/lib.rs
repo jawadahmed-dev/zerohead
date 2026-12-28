@@ -44,7 +44,8 @@ mod ws;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
-    MAX_RUNS_SETTING, MaxRunsOverride, RUNS_PER_HOUR_SETTING, RunsPerHourOverride, StartupOverride,
+    CONTINUE_AFTER_TIME_LIMIT_SETTING, MAX_RUNS_SETTING, MaxRunsOverride, RUN_MINUTES_SETTING,
+    RUNS_PER_HOUR_SETTING, RunTimeoutOverride, RunsPerHourOverride, StartupOverride,
 };
 pub use push::{PushMessage, PushTransport};
 
@@ -99,6 +100,9 @@ pub struct Config {
     /// Explicit `--runs-per-hour` / `ZEROHEAD_RUNS_PER_HOUR` override from the CLI. Wins over any
     /// saved `runs_per_hour` setting for this process.
     pub runs_per_hour_override: Option<RunsPerHourOverride>,
+    /// Explicit `--run-timeout-s` / `ZEROHEAD_RUN_TIMEOUT_S` override from the CLI, in seconds. Wins
+    /// over any saved `run_minutes` setting for this process.
+    pub run_timeout_override: Option<RunTimeoutOverride>,
     /// Where push messages go. `None` uses the built-in HTTPS sender, which runs only when a
     /// subscription exists.
     pub push: Option<Arc<dyn PushTransport>>,
@@ -178,7 +182,7 @@ pub(crate) struct AppState {
     /// Updating this program: the daily check, the hold, the `update.*` methods.
     pub updates: Arc<update::Updates>,
     pub telemetry: Arc<telemetry::Telemetry>,
-    /// Install-wide settings (`max_runs`, `runs_per_hour`) and live `instance.settings_changed` broadcasts.
+    /// Install-wide settings (`max_runs`, `runs_per_hour`, `run_minutes`) and live `instance.settings_changed` broadcasts.
     pub instance_settings: Arc<instance_settings::InstanceSettingsRuntime>,
     /// Ephemeral HMAC key for local `/api/attachments/*` session cookies (`plan/44`).
     pub media_cookie_key: [u8; 32],
@@ -432,7 +436,6 @@ impl Server {
                 })
             })
         });
-        let run_timeout = config.engine.run_timeout;
         let (effective_max_runs, max_runs_source) = instance_settings::resolve_startup_max_runs(
             &store,
             config.max_runs_override,
@@ -444,6 +447,15 @@ impl Server {
                 config.runs_per_hour_override,
                 config.engine.runs_per_hour,
             )?;
+        let (run_timeout, run_minutes_source) = instance_settings::resolve_startup_run_timeout(
+            &store,
+            config.run_timeout_override,
+            config.engine.run_timeout,
+        )?;
+        let continue_after_time_limit = instance_settings::resolve_startup_continue(
+            &store,
+            config.engine.continue_after_time_limit,
+        )?;
         let (install_events, _) = broadcast::channel(1024);
         let harnesses = Arc::new(harness::Harnesses::new(
             store.clone(),
@@ -452,6 +464,8 @@ impl Server {
         let engine_config = EngineConfig {
             max_runs: effective_max_runs,
             runs_per_hour: effective_runs_per_hour,
+            run_timeout,
+            continue_after_time_limit,
             harness_commands: Some({
                 let harnesses = harnesses.clone();
                 let events = install_events.clone();
@@ -469,6 +483,7 @@ impl Server {
         let instance_settings = Arc::new(instance_settings::InstanceSettingsRuntime::new(
             max_runs_source,
             runs_per_hour_source,
+            run_minutes_source,
         ));
         let chat_mcp_url = engine_config.mcp_url.clone();
         let engine = Engine::new(store.clone(), engine_config);

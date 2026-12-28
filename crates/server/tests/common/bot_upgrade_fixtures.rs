@@ -461,6 +461,7 @@ pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUs
         },
         max_runs_override: None,
         runs_per_hour_override: Some(RunsPerHourOverride::Flag(0)),
+        run_timeout_override: None,
         push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),

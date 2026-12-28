@@ -3,6 +3,7 @@ import { agoWords, clockTime, countWord, goingRuns, runIs, shortDuration, type A
 import { formatDuration } from "./format";
 import type { StateTone } from "./tasks";
 import { formatMoneyE7, sumE7 } from "./money";
+import { OUT_OF_TIME_CONTINUING } from "./whatHappened";
 
 /**
  * The Team screen and one agent's page (plan/07 §3): the org tree as an outline, the sentence
@@ -231,7 +232,9 @@ export function runStateWords(run: Run, now: number, seenMark = true): RunState 
         ? { text: "Failed", tone: "you" }
         : { text: `Failed ${ago}`, tone: "plain", alert: true };
     case "timed_out":
-      return { text: `Timed out ${ago}`, tone: "plain", alert: true };
+      return run.continues
+        ? { text: OUT_OF_TIME_CONTINUING, tone: "plain" }
+        : { text: `Ran out of time ${ago}`, tone: "plain", alert: true };
     case "cancelled":
       return { text: `Stopped ${ago}`, tone: "plain" };
     case "succeeded":

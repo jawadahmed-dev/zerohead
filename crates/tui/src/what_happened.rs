@@ -1825,6 +1825,9 @@ fn minutes(seconds: u64) -> String {
     }
 }
 
+/// The state of a run whose work goes on by itself after its time was over (`plan/57`).
+pub const OUT_OF_TIME_CONTINUING: &str = "Ran out of time, continuing";
+
 const NOT_RETRIED: &str = "It will not be retried automatically.";
 
 fn cap1(text: &str) -> String {
@@ -1901,16 +1904,23 @@ fn end_step(input: &RunInput<'_>, run: &RunSteps, said: bool) -> Option<(Step, O
         },
         RunOutcome::TimedOut => {
             let seconds = error.as_deref().and_then(timeout_seconds);
+            let after = seconds.map_or_else(String::new, |s| format!(" after {}", minutes(s)));
+            let (tone, words) = if record.continues {
+                (
+                    StepTone::Plain,
+                    format!("Ran out of time{after}, continuing."),
+                )
+            } else {
+                (
+                    StepTone::Failed,
+                    format!("Ran out of time{after}. {NOT_RETRIED}"),
+                )
+            };
             Step {
                 key: format!("{}:end", record.id),
                 at: Some(at),
-                tone: StepTone::Failed,
-                parts: vec![text(format!(
-                    "{} {NOT_RETRIED}",
-                    seconds
-                        .map(|seconds| format!("Timed out after {}.", minutes(seconds)))
-                        .unwrap_or_else(|| "Timed out.".into())
-                ))],
+                tone,
+                parts: vec![text(words)],
                 full: None,
             }
         }
@@ -2551,6 +2561,7 @@ mod tests {
             fallback_reason: None,
             fallback_index: None,
             worktree_branch: None,
+            continues: false,
             root_id: None,
             origin: None,
             purpose: None,
@@ -2763,7 +2774,7 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|line| line.starts_with("Timed out after 10 minutes.")),
+                .any(|line| line.starts_with("Ran out of time after 10 minutes.")),
             "{lines:?}"
         );
     }
@@ -3071,7 +3082,7 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|line| line.starts_with("Timed out after 10 minutes.")),
+                .any(|line| line.starts_with("Ran out of time after 10 minutes.")),
             "{lines:?}"
         );
     }

@@ -1636,6 +1636,7 @@ mod tests {
             fallback_reason: None,
             fallback_index: None,
             worktree_branch: None,
+            continues: false,
             root_id: None,
             origin: None,
             purpose: None,

@@ -22,6 +22,9 @@ class TaskStateFacts(
     val pickAgent: Boolean = false,
 )
 
+/** A run whose work goes on by itself after its time was over (`plan/57`). */
+const val OUT_OF_TIME_CONTINUING = "Ran out of time, continuing"
+
 /**
  * What a task is doing, in words, first match wins: waiting on the owner, a failed run not yet opened,
  * a run going, its agent held, then its own status. One that is over says so and nothing else.
@@ -42,6 +45,9 @@ fun taskState(task: Task, facts: TaskStateFacts): TaskState {
         if (heldByCompanyBudget(agent)) return you("Held, company budget used up")
         if (heldByTeamBudget(agent)) return you("Held, team budget used up")
         if (heldByOwnBudget(agent)) return you("Held, budget used up")
+    }
+    facts.runs.firstOrNull()?.takeIf { it.status == "timed_out" && task.status != "blocked" && task.status != "in_review" }?.let {
+        return if (it.continues) TaskState(OUT_OF_TIME_CONTINUING) else TaskState("Ran out of time")
     }
     if (facts.runs.firstOrNull()?.status == "failed") return TaskState("Last run failed", failed = true)
     val waits = task.status == "backlog" || task.status == "todo"

@@ -36,7 +36,7 @@ data class Inbox(
 
 /** The kinds that wait for the owner. Everything else in the Inbox is only to read. */
 private val NEEDS_ANSWER = setOf(
-    "question", "action_needed", "decision", "approval", "run_limit", "team_task", "skill_proposal", "bot_file",
+    "question", "action_needed", "decision", "approval", "run_limit", "team_task", "skill_proposal", "bot_file", "time_limit",
 )
 
 val InboxItem.needsYou: Boolean get() = doneAt == null && kind in NEEDS_ANSWER

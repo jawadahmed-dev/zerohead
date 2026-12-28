@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxItem, Routine } from "../api/types";
-import { INBOX_API_LEVEL, SKILLS_API_LEVEL, UI_BLOCKS_API_LEVEL } from "../api/serverInfo";
+import { INBOX_API_LEVEL, SKILLS_API_LEVEL, TIME_LIMIT_API_LEVEL, UI_BLOCKS_API_LEVEL } from "../api/serverInfo";
 import { ADA, COMPANY, renderInShell } from "../test/harness";
 import { InboxPage } from "./InboxPage";
 import { RoutineDetailPage } from "./RoutineDetailPage";
@@ -67,6 +67,34 @@ describe("Inbox screen and routine Tell me", () => {
     expect(press).toHaveBeenCalledTimes(2);
     expect(press.mock.calls[0]![0]).toMatchObject({ company_id: COMPANY.id, root_id: "start", expected_revision: 14 });
     expect(press.mock.calls[1]![0]).toEqual(press.mock.calls[0]![0]);
+  });
+
+  it("lets work that ran out of time go on, once for each press", async () => {
+    const user = userEvent.setup();
+    let items = [inboxItem({
+      id: "late", kind: "time_limit", source: "system", title: "Plan the launch", run_id: "run-2",
+      body: "It went on by itself once and reached the time limit of 30 minutes again.",
+    })];
+    const press = vi.fn((_params: Record<string, unknown>) => {
+      items = [];
+      return { started: true };
+    });
+    await renderInShell({
+      entry: "/inbox", routes: [{ path: "inbox", element: <InboxPage /> }], serverApiLevel: TIME_LIMIT_API_LEVEL,
+      handlers: {
+        "inbox.list": () => ({ items, unread_count: items.length, needs_count: items.length }),
+        "runs.continue": press,
+      },
+    });
+    const list = within(await screen.findByTestId("inbox-needs-list"));
+    expect(list.getByText("Ran out of time")).toBeInTheDocument();
+    expect(list.getByRole("heading", { name: "Plan the launch" })).toBeInTheDocument();
+    expect(list.getByText(/reached the time limit of 30 minutes again/)).toBeInTheDocument();
+    await user.dblClick(list.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Continue" })).toBeNull());
+    expect(press.mock.calls.map(([params]) => params)).toEqual([
+      { company_id: COMPANY.id, run_id: "run-2", request_id: "continue:run-2" },
+    ]);
   });
 
   it("asks nothing of a computer below INBOX_API_LEVEL", async () => {

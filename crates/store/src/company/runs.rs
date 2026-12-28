@@ -11,6 +11,7 @@ use super::CompanyDb;
 use super::roots::{self, Start};
 use super::run_lanes::{self, Admission, Admitted};
 use super::tasks::checkout;
+use super::time_limit::CONTINUES;
 use super::wakeups::{self, Eligibility, Input};
 use crate::db::{bad_value, get_enum, get_id, get_opt_id};
 use crate::{Result, StoreError};
@@ -604,6 +605,9 @@ impl CompanyDb {
             )?;
         }
         wakeups::split(&tx, wakeup, now)?;
+        if let Some(task) = &wakeup.task_id {
+            super::time_limit::close(&tx, task, now)?;
+        }
         if final_answer
             || (bounded
                 && used + 1 >= allowed - 1
@@ -631,13 +635,13 @@ impl CompanyDb {
     /// The newest `limit` runs, newest first.
     pub fn list_runs(&self, filter: &RunFilter, limit: u32) -> Result<Vec<Run>> {
         let conn = self.conn();
-        let mut statement = conn.prepare(
-            "SELECT * FROM runs
+        let mut statement = conn.prepare(&format!(
+            "SELECT *, {CONTINUES} AS continues FROM runs
              WHERE (?1 IS NULL OR agent_id = ?1) AND (?2 IS NULL OR task_id = ?2)
                AND (?4 = 0 OR (status = 'failed' AND seen_at IS NULL AND purpose IS NOT 'summary'))
                AND (?5 IS NULL OR status = ?5)
-             ORDER BY id DESC LIMIT ?3",
-        )?;
+             ORDER BY id DESC LIMIT ?3"
+        ))?;
         let status = filter.status.map(|status| enum_str(&status).to_owned());
         let runs = statement.query_map(
             params![
@@ -692,7 +696,7 @@ impl CompanyDb {
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
-            "SELECT * FROM runs
+            "SELECT *, {CONTINUES} AS continues FROM runs
              WHERE (?1 IS NULL OR task_id = ?1)
                AND (?2 IS NULL OR status = ?2)
                AND agent_id IN ({placeholders})
@@ -747,11 +751,11 @@ impl CompanyDb {
     pub fn last_run_with_result(&self, task_id: &TaskId) -> Result<Option<Run>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
-            "SELECT runs.* FROM runs JOIN agents ON agents.id = runs.agent_id
+            &format!("SELECT runs.*, {CONTINUES} AS continues FROM runs JOIN agents ON agents.id = runs.agent_id
              WHERE runs.task_id = ?1 AND runs.status NOT IN ('queued', 'running')
                AND agents.trust <> 'low' AND runs.purpose IS NOT 'summary'
                AND TRIM(COALESCE(runs.result_text, ''), ' ' || char(9, 10, 13)) <> ''
-             ORDER BY runs.id DESC LIMIT 1",
+             ORDER BY runs.id DESC LIMIT 1"),
         )?;
         let mut runs = statement.query_map(params![task_id.as_str()], run_from_row)?;
         Ok(runs.next().transpose()?)
@@ -782,7 +786,7 @@ impl CompanyDb {
     pub fn unfinished_runs(&self) -> Result<Vec<Run>> {
         let conn = self.conn();
         let mut statement =
-            conn.prepare("SELECT * FROM runs WHERE status IN ('queued', 'running') ORDER BY id")?;
+            conn.prepare(&format!("SELECT *, {CONTINUES} AS continues FROM runs WHERE status IN ('queued', 'running') ORDER BY id"))?;
         let runs = statement.query_map([], run_from_row)?;
         Ok(runs.collect::<rusqlite::Result<_>>()?)
     }
@@ -966,7 +970,9 @@ impl CompanyDb {
         finish: RunFinish,
         requeue_wakeup: bool,
     ) -> Result<Run> {
-        Ok(self.finish_inner(id, finish, requeue_wakeup, false)?.0)
+        Ok(self
+            .finish_inner(id, finish, requeue_wakeup, false, false)?
+            .0)
     }
 
     /// The scheduler's success and any fan-in it releases are one commit.
@@ -976,7 +982,19 @@ impl CompanyDb {
         finish: RunFinish,
         requeue: bool,
     ) -> Result<(Run, Option<zerohead_core::TaskComment>)> {
-        self.finish_inner(id, finish, requeue, true)
+        self.finish_inner(id, finish, requeue, true, false)
+    }
+
+    /// As [`Self::finish_and_settle`]. When the time limit ended the run, `goes_on` lets its work go
+    /// on by itself, once (`time_limit.rs`).
+    pub fn finish_and_go_on(
+        &self,
+        id: &RunId,
+        finish: RunFinish,
+        requeue: bool,
+        goes_on: bool,
+    ) -> Result<(Run, Option<zerohead_core::TaskComment>)> {
+        self.finish_inner(id, finish, requeue, true, goes_on)
     }
 
     fn finish_inner(
@@ -985,6 +1003,7 @@ impl CompanyDb {
         finish: RunFinish,
         requeue_wakeup: bool,
         settle: bool,
+        goes_on: bool,
     ) -> Result<(Run, Option<zerohead_core::TaskComment>)> {
         let now = now_ms();
         let mut conn = self.conn();
@@ -1043,10 +1062,13 @@ impl CompanyDb {
                     params![task_id.as_str(), now],
                 )?;
             }
-            super::inbox::record_failed_run_inbox(&tx, &run, now)?;
+            if !super::time_limit::after_run(&tx, &run, goes_on, now)? {
+                super::inbox::record_failed_run_inbox(&tx, &run, now)?;
+            }
             super::inbox::sync_blocked_task_after_run(&tx, &run, now)?;
             super::chat_summaries::after_reply(&tx, &run, now)?;
         }
+        let run = get_run(&tx, id)?;
         let comment = if settle && run.status == RunStatus::Succeeded {
             Self::auto_done_in(&tx, &run)?.map(|(_, comment)| comment)
         } else {
@@ -1183,7 +1205,7 @@ impl CompanyDb {
 
 pub(super) fn get_run(conn: &Connection, id: &RunId) -> Result<Run> {
     conn.query_row(
-        "SELECT * FROM runs WHERE id = ?1",
+        &format!("SELECT *, {CONTINUES} AS continues FROM runs WHERE id = ?1"),
         [id.as_str()],
         run_from_row,
     )
@@ -1259,6 +1281,7 @@ fn run_from_row(row: &Row<'_>) -> rusqlite::Result<Run> {
         fallback_index: row.get("fallback_index")?,
         model_source,
         worktree_branch: row.get("worktree_branch")?,
+        continues: row.get("continues")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })

@@ -12,7 +12,8 @@ export function needsAnswer(kind: InboxItemKind): boolean {
     kind === "run_limit" ||
     kind === "team_task" ||
     kind === "skill_proposal" ||
-    kind === "bot_file"
+    kind === "bot_file" ||
+    kind === "time_limit"
   );
 }
 
@@ -33,6 +34,7 @@ export const INBOX_KIND_LABEL: Record<InboxItemKind, string> = {
   spend_anomaly: "Spend spike",
   run_limit: "Run limit",
   bot_file: "Agent file",
+  time_limit: "Ran out of time",
 };
 
 export const INBOX_KIND_FILTER_OPTIONS = Object.entries(INBOX_KIND_LABEL) as [InboxItemKind, string][];

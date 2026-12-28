@@ -609,6 +609,11 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree_branch: Option<String>,
+    /// The time limit ended this run and its work goes on by itself in the next run
+    /// (`plan/57`, API level 87). Omitted when it does not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub continues: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }

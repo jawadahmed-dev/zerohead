@@ -114,11 +114,11 @@ export interface AgentsStateResult {
   runningAgentIds: string[];
 }
 
-const ASKED_KINDS: ReadonlySet<string> = new Set(["question", "action_needed", "decision", "run_limit"]);
+const ASKED_KINDS: ReadonlySet<string> = new Set(["question", "action_needed", "decision", "run_limit", "time_limit"]);
 
 /**
  * What waits for the owner in the Inbox and is no other need: a question, something to do, a
- * decision, or a limit to raise. Approvals, team tasks, proposals and files are asked on their own.
+ * decision, a limit to raise, or work that ran out of time. Approvals, team tasks, proposals and files are asked on their own.
  */
 export function onlyAsked(items: readonly InboxItem[] | undefined): InboxItem[] {
   return (items ?? [])

@@ -102,13 +102,13 @@ internal fun NeedCard(here: Here, need: Need, first: Boolean, open: (HomeSheet) 
                 val chat = all.chatOf(item.taskId)
                 if (chat != null) here.openChat(item.taskId!!, chat.name) else here.go(item.taskId?.takeIf { all.task(it) != null }?.let(::TaskRoute) ?: ItemRoute(item.id))
             }
-            SlipWords(AnnotatedString(title), AnnotatedString("$bot asks this." + if (first || body.isEmpty()) "" else " ${inboxPreview(body, title, true).text}")) {
+            SlipWords(AnnotatedString(title), AnnotatedString((if (item.kind == "time_limit") "$bot ran out of time." else "$bot asks this.") + if (first || body.isEmpty()) "" else " ${inboxPreview(body, title, true).text}")) {
                 if (first && body.isNotEmpty()) MarkdownText(body)
                 // A decision with several fields has its own controls in the Inbox.
                 if (blocks.value.orEmpty().any { it.inboxItemId == item.id && it.kind == "decision_card" && it.status == "active" }) {
                     OutlineButton("Decide") { here.go(ItemRoute(item.id)) }
                 } else {
-                    if (answering || item.kind == "decision" || item.kind == "run_limit") InboxAnswer(here, item)
+                    if (answering || item.kind == "decision" || item.kind == "run_limit" || item.kind == "time_limit") InboxAnswer(here, item)
                     Actions {
                         if (!answering && (item.kind == "question" || item.kind == "action_needed")) OutlineButton("Answer") { answering = true }
                         PlainButton("Look first", onClick = look)

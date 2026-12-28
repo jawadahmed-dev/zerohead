@@ -21,13 +21,16 @@ import app.zerohead.mobile.shell.Here
 
 internal data class RunLimit(val value: Int, val default: Int, val min: Int, val max: Int, val source: String)
 
+internal fun runs(many: Int, interval: String) = "${if (many == 1) "run" else "runs"} $interval"
+
 @Composable
 internal fun RunLimitCard(
     here: Here,
     title: String,
     label: String,
     note: String,
-    interval: String,
+    /** What stands after the number: "2 runs at once", "30 minutes". */
+    unit: (Int) -> String,
     field: String,
     flag: String,
     variable: String,
@@ -47,7 +50,7 @@ internal fun RunLimitCard(
             else -> null
         }
         val readOnly = !here.levels.hasRemoteSettings || override != null
-        SettingLine(title, note, "${limit.value} ${if (limit.value == 1) "run" else "runs"} $interval", if (readOnly) null else ({
+        SettingLine(title, note, "${limit.value} ${unit(limit.value)}", if (readOnly) null else ({
             Button(if (open) "Close" else "Change", Modifier.semantics { contentDescription = "${if (open) "Close" else "Change"} $title" }) { open = !open }
         })) {
             override?.let { Note("Overridden by the $it for this server process. The saved setting cannot be changed while this override is active.") }

@@ -1,4 +1,5 @@
 use super::roots::{self, Start};
+use super::time_limit::BY_ITSELF;
 use crate::{Result, StoreError};
 use rusqlite::{Connection, OptionalExtension, params};
 use zerohead_core::{AgentId, RunId, TaskId, WakeReason, WakeupId, enum_str};
@@ -80,7 +81,7 @@ pub(super) fn insert(
         if id.is_some() {
             // An indirect edge carries the cause's budget into the destination's
             // conversation. A retry or decision must still match its own generation.
-            let retry = matches!(input.kind, "fallback" | "retry");
+            let retry = matches!(input.kind, "fallback" | "retry" | BY_ITSELF);
             let indirect = line.chat != id
                 || matches!(
                     reason,
@@ -109,6 +110,8 @@ pub(super) fn insert(
     let origin = match input.kind {
         "intro" | "report" | "occurrence" | "approval" | "retry" | "fallback" | "summary"
         | START_KIND => input.kind,
+        // It takes the inputs of the run before it, as a fallback does.
+        BY_ITSELF => "fallback",
         _ if owner => "owner",
         _ if matches!(input.start, Start::Heartbeat(..)) => "occurrence",
         _ => &enum_str(&reason),

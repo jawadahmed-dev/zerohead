@@ -1268,8 +1268,11 @@ function minutes(seconds: number): string {
   return `${seconds} seconds`;
 }
 
-/** zerohead never retries a run by itself; a failed run says so, as the engine's own note did. */
+/** A failed run is not retried by itself and says so, as the engine's own note did. */
 const NOT_RETRIED = "It will not be retried automatically.";
+
+/** The state of a run whose work goes on by itself after its time was over (`plan/57`). */
+export const OUT_OF_TIME_CONTINUING = "Ran out of time, continuing";
 
 /** The engine's note on a task when a run fails or times out: the run's ending and the lead say all of it. */
 const RUN_ENDED_NOTE = /^Run (failed|timed out): /;
@@ -1320,7 +1323,7 @@ export function runOutcome(run: Run, end?: RunSteps["end"]): "succeeded" | "fail
     : null;
 }
 
-function timedOutWords(error: string | null): string {
+function outOfTime(error: string | null): string {
   const seconds = /timed out after (\d+) s/.exec(error ?? "")?.[1];
   return seconds ? ` after ${minutes(Number(seconds))}` : "";
 }
@@ -1369,7 +1372,9 @@ function endPassage(input: RunInput, run: RunSteps): Passage | null {
     case "cancelled":
       return passage("soft", `Stopped before it finished.${cost}`);
     default:
-      return passage("failed", `Timed out${timedOutWords(error)}.`);
+      return r.continues
+        ? passage("soft", `Ran out of time${outOfTime(error)}, continuing.`)
+        : passage("failed", `Ran out of time${outOfTime(error)}.`);
   }
 }
 
@@ -1425,7 +1430,9 @@ export function runLead(
       };
     }
     case "timed_out":
-      return { kind: "failed", text: `The run timed out${timedOutWords(error)}.`, error: [], note: NOT_RETRIED };
+      return r.continues
+        ? { kind: "plain", text: `The run ran out of time${outOfTime(error)}, continuing.` }
+        : { kind: "failed", text: `The run ran out of time${outOfTime(error)}.`, error: [], note: NOT_RETRIED };
     case "cancelled":
       return { kind: "plain", text: "The run was stopped before it finished." };
     default:
@@ -1736,7 +1743,7 @@ function group(input: WhatHappenedInput, described: RoundRun[]): Round[] {
     const last = round.runs[round.runs.length - 1]?.input.run;
     let state: RoundState = "finished";
     if (!last) state = "quiet";
-    else if (last.status === "queued") state = "starting";
+    else if (last.status === "queued" || last.continues) state = "starting";
     else if (last.status === "running") state = "running";
     else if (asking.length > 0) state = "waiting";
     else if (last.status === "failed" || last.status === "timed_out") state = "failed";

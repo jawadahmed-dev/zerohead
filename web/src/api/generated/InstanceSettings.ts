@@ -45,4 +45,30 @@ max_runs_per_hour: number,
 /**
  * Where `runs_per_hour` came from.
  */
-runs_per_hour_source: MaxRunsSource, };
+runs_per_hour_source: MaxRunsSource, 
+/**
+ * How long one run may take, in minutes (API level 87). Rounded up when this process was
+ * started with a limit in seconds. A run that has started keeps the limit it started with.
+ */
+run_minutes: number, 
+/**
+ * Default time limit used when no saved setting or startup override is set.
+ */
+default_run_minutes: number, 
+/**
+ * Shortest time limit accepted by `instance.update_settings`.
+ */
+min_run_minutes: number, 
+/**
+ * Longest time limit accepted by `instance.update_settings`.
+ */
+max_run_minutes: number, 
+/**
+ * Where `run_minutes` came from.
+ */
+run_minutes_source: MaxRunsSource, 
+/**
+ * Whether work that reaches its time limit goes on by itself, once, before the owner is asked
+ * (API level 87).
+ */
+continue_after_time_limit: boolean, };

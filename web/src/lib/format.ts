@@ -59,7 +59,7 @@ export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   succeeded: "Succeeded",
   failed: "Failed",
   cancelled: "Cancelled",
-  timed_out: "Timed out",
+  timed_out: "Ran out of time",
 };
 
 export const ADAPTER_LABELS: Record<AdapterKind, string> = {

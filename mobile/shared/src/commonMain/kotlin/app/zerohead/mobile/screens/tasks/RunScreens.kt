@@ -19,6 +19,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.lib.OUT_OF_TIME_CONTINUING
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.RunStory
 import app.zerohead.mobile.lib.StoryContext
@@ -36,6 +37,8 @@ import app.zerohead.mobile.lib.runAnswer
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.Run
+import app.zerohead.mobile.model.fell
+import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CenterLine
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -61,6 +64,7 @@ import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.browser.BrowserNow
+import app.zerohead.mobile.screens.inbox.InboxAnswer
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
@@ -89,7 +93,7 @@ private val Run.going: Boolean get() = status == "queued" || status == "running"
 
 private fun outcomeWord(run: Run, asked: Boolean) = if (asked) "Ended" else when (run.status) {
     "failed" -> "Failed"
-    "timed_out" -> "Timed out"
+    "timed_out" -> "Ran out of time"
     "cancelled" -> "Stopped"
     "succeeded" -> "Finished"
     else -> "Ended"
@@ -100,6 +104,7 @@ private fun runState(run: Run, now: Long, asked: Boolean): String {
     return when (run.status) {
         "queued" -> "Starting"
         "running" -> "Running, $duration"
+        "timed_out" if run.continues -> OUT_OF_TIME_CONTINUING
         else -> "${outcomeWord(run, asked)}, $duration"
     }
 }
@@ -133,7 +138,7 @@ fun RunsScreen(here: Here) {
     Screen(here.onBack) {
         live(feed, "Loading your runs.") { runs ->
             val going = runs.count { it.going }
-            val failed = runs.count { it.status == "failed" || it.status == "timed_out" }
+            val failed = runs.count { it.fell }
             val unseen = runs.count { it.status == "failed" && it.seenAt == null }
             val zone = TimeZoneContext.System.currentTimeZone()
             val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
@@ -161,7 +166,7 @@ fun RunsScreen(here: Here) {
             }
             val shown = runs.filter { when (scope) {
                 "going" -> it.going
-                "failed" -> it.status in setOf("failed", "timed_out")
+                "failed" -> it.fell
                 else -> true
             } }
             if (shown.isEmpty() && runs.isNotEmpty()) item { Note(if (scope == "failed") "No run failed." else "No run is going.") }
@@ -170,7 +175,7 @@ fun RunsScreen(here: Here) {
                 val detail = when {
                     run.status == "running" -> RunLiveWords(here, run)
                     approval != null -> "Asked you to approve: ${approval.title}"
-                    run.status in setOf("failed", "timed_out") -> errorFirst(run.error)
+                    run.fell -> errorFirst(run.error)
                     run.status == "queued" -> "Waiting to start."
                     run.status == "succeeded" -> run.resultText?.replace(Regex("\\s+"), " ")?.trim()
                     else -> null
@@ -179,7 +184,7 @@ fun RunsScreen(here: Here) {
                 ListRow(runTitle(here, run), detail,
                     { here.go(RunRoute(run.id)) }, noteLines = 3,
                     under = {
-                        StateWords(if (approval != null || run.status in setOf("failed", "timed_out")) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE,
+                        StateWords(if (approval != null || run.fell) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE,
                             state, end = listOfNotNull(runCost(run), clockTime(run.startedAt ?: run.createdAt, here.all.now)).joinToString(" · "))
                     },
                     leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null) })
@@ -240,6 +245,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
             }
             item("browser") { BrowserNow(here, name) }
             val answer = runAnswer(value, story)
+            val outOfTime = here.all.inbox.value?.items.orEmpty().firstOrNull { it.kind == "time_limit" && it.needsYou && it.runId == id }
             item {
                 when {
                     asked != null -> {
@@ -253,8 +259,13 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                         }
                     }
                     value.status == "queued" -> Note("$name is waiting to start.")
-                    value.status in setOf("failed", "timed_out") -> {
-                        Note(if (value.status == "timed_out") "The run timed out." else "The run failed. ${errorFirst(story.error ?: value.error)}")
+                    value.continues -> Note("The run ran out of time, continuing.")
+                    outOfTime != null -> {
+                        Note("The run ran out of time. What it did so far is kept. Continue lets it go on from there.")
+                        InboxAnswer(here, outOfTime)
+                    }
+                    value.fell -> {
+                        Note(if (value.status == "timed_out") "The run ran out of time." else "The run failed. ${errorFirst(story.error ?: value.error)}")
                         Note("It will not be retried automatically.")
                     }
                     value.status == "cancelled" -> Note("The run was stopped before it finished.")

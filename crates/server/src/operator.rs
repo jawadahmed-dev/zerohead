@@ -381,6 +381,7 @@ mod tests {
             engine: Default::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
+            run_timeout_override: None,
             push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions {

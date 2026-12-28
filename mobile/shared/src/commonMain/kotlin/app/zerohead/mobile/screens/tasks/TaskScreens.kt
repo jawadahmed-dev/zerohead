@@ -41,6 +41,7 @@ import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CenterLine
@@ -77,6 +78,7 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
 import app.zerohead.mobile.screens.inbox.InboxRow
 import app.zerohead.mobile.screens.browser.BrowserNow
+import app.zerohead.mobile.screens.inbox.InboxAnswer
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.shared.AddFilesButton
@@ -265,6 +267,7 @@ fun TaskScreen(here: Here, id: String) {
                     TextLink("Back to the newest") { roundPick = "" }
                 }
             }
+            val outOfTime = here.all.inbox.value?.items.orEmpty().firstOrNull { it.kind == "time_limit" && it.needsYou && it.taskId == id }
             if (newest) item {
                 if (pending.isNotEmpty() || asks != null || blocked && answer != null) NeedsCard("What ${pending.firstOrNull()?.let { approvalActor(it, here.all::nameOf) } ?: who ?: "the agent"} needs from you", Modifier.padding(top = 16.dp)) {
                     for (request in pending) {
@@ -279,16 +282,21 @@ fun TaskScreen(here: Here, id: String) {
                     asks?.question?.let { MarkdownText(it) }
                     asks?.asks?.forEach { MarkdownText("• $it") }
                 }
-                for (ask in here.all.inbox.value?.items.orEmpty().filter { it.taskId == id && it.needsYou && it.approvalId == null }) InboxRow(here, ask)
+                for (ask in here.all.inbox.value?.items.orEmpty().filter { it.taskId == id && it.needsYou && it.approvalId == null && it.kind != "time_limit" }) InboxRow(here, ask)
                 if (going != null) {
                     val story = stories[going.id]
                     CenterLine {
                         Dot(Tone.ALIVE)
                         Note(story?.pending?.text ?: story?.lastStep ?: "Working.")
                     }
-                } else if (lastRun?.status in setOf("failed", "timed_out")) {
+                } else if (lastRun?.continues == true) {
+                    Note("The run ran out of time, continuing.")
+                } else if (outOfTime != null) {
+                    Note("The run ran out of time. What it did so far is kept. Continue lets it go on from there.")
+                    InboxAnswer(here, outOfTime)
+                } else if (lastRun?.fell == true) {
                     val stopped = checkNotNull(lastRun)
-                    Note("The run ${if (stopped.status == "timed_out") "timed out" else "failed"}. ${errorFirst(stories[stopped.id]?.error ?: stopped.error)}")
+                    Note("The run ${if (stopped.status == "timed_out") "ran out of time" else "failed"}. ${errorFirst(stories[stopped.id]?.error ?: stopped.error)}")
                     Note("It will not be retried automatically.${who?.let { " Write to $it below to have it try again." }.orEmpty()}")
                 }
             }

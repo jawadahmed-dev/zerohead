@@ -65,6 +65,7 @@ mod teams;
 mod trackers;
 pub use trackers::*;
 mod telemetry;
+mod time_limit;
 mod triggers;
 mod ui_blocks;
 mod wakeups;

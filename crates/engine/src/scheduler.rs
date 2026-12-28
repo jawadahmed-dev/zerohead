@@ -384,6 +384,27 @@ impl Engine {
         (planned, None)
     }
 
+    fn publish_item(&self, company: &CompanyId, item: Option<zerohead_core::InboxItem>) {
+        if let Some(item) = item.map(Box::new) {
+            self.publish(company, Event::InboxUpdated { item });
+        }
+    }
+
+    /// The owner lets work that ran out of time go on (`plan/57`). Returns whether this press
+    /// started something, and not one that was sent before.
+    pub fn continue_run(&self, p: &zerohead_core::rpc::RunsContinueParams) -> Result<bool> {
+        let db = self.inner.store.company(&p.company_id)?;
+        let started = db.continue_run(&p.run_id, &p.request_id)?;
+        if started && let Some(task) = db.get_run(&p.run_id)?.task_id {
+            self.publish_item(&p.company_id, db.time_limit_item(&task)?);
+            let task = db.get_task(&task)?;
+            self.publish(&p.company_id, Event::TaskUpdated { task });
+            self.announce_changed_chats(&p.company_id, &db);
+            self.inner.wake_scheduler.notify_one();
+        }
+        Ok(started)
+    }
+
     pub(crate) fn publish_root_updates(&self, company: &CompanyId, db: &CompanyDb) {
         match db.take_root_updates() {
             Ok(updates) => {
@@ -664,10 +685,16 @@ impl Engine {
                 now,
                 month: (from, to),
                 runs_per_hour: i64::from(self.runs_per_hour()),
-                run_timeout_ms: i64::try_from(self.inner.config.run_timeout.as_millis())
-                    .unwrap_or(i64::MAX),
+                run_timeout_ms: i64::try_from(self.run_timeout().as_millis()).unwrap_or(i64::MAX),
                 owner_slot: slot == Slot::Owner,
                 shared_folder: folder.as_deref(),
+            };
+            let asked_to_go_on = match &wakeup.task_id {
+                Some(task) => db
+                    .time_limit_item(task)?
+                    .filter(|item| item.done_at.is_none())
+                    .and_then(|item| item.task_id),
+                None => None,
             };
             // Checks everything once more and the task out. `None` means that something changed or
             // another run still holds the task: try again later.
@@ -699,6 +726,12 @@ impl Engine {
                 continue;
             };
             let run = admitted.run;
+            // Its start answered this.
+            if let Some(asked) = asked_to_go_on
+                && let Ok(answered) = db.time_limit_item(&asked)
+            {
+                self.publish_item(company_id, answered);
+            }
             if target.fallback_index.is_some() {
                 let _ = db.add_activity(
                     &Actor::System,
@@ -1051,6 +1084,7 @@ impl Engine {
                     } else {
                         last_run(db, &task)
                     },
+                    ran_out_of_time: !is_chat && db.ran_out_of_time_before(&task.id, run_id)?,
                     team: if is_chat {
                         None
                     } else {
@@ -2011,7 +2045,12 @@ impl Engine {
 
         let summary = context.cause.purpose == "summary";
         requeue_wakeup &= !context.cause.final_answer && !summary;
-        let (run, comment) = db.finish_and_settle(&context.run_id, finish, requeue_wakeup)?;
+        let (run, comment) = db.finish_and_go_on(
+            &context.run_id,
+            finish,
+            requeue_wakeup,
+            self.continue_after_time_limit(),
+        )?;
         if let Err(error) = self.refresh_holds(&context.company_id, db, clock) {
             tracing::error!(run = %context.run_id, %error, "could not refresh budget holds after finishing run");
         }
@@ -2050,6 +2089,17 @@ impl Engine {
             }),
         )?;
         self.publish(company_id, Event::RunFinished { run: run.clone() });
+        if let Some(task) = run
+            .task_id
+            .as_ref()
+            .filter(|_| run.status == RunStatus::TimedOut)
+        {
+            let asked = db.time_limit_item(task)?;
+            self.publish_item(
+                company_id,
+                asked.filter(|item| item.run_id.as_ref() == Some(&run.id)),
+            );
+        }
         // How a summary ended is kept with it, and the chat goes on without one.
         if requeued_for_fallback || run.purpose == Some(Purpose::Summary) {
             return Ok(());
@@ -2067,7 +2117,12 @@ impl Engine {
             && !db.is_in_bot_chats(task_id)?
         {
             let error = run.error.as_deref().unwrap_or("no error was reported");
-            let body = format!("Run {how}: {error}. It will not be retried automatically.");
+            let next = if run.continues {
+                "It goes on by itself."
+            } else {
+                "It will not be retried automatically."
+            };
+            let body = format!("Run {how}: {error}. {next}");
             self.add_comment(company_id, &Actor::System, task_id, &body)?;
         }
         Ok(())

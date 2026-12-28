@@ -28,12 +28,16 @@ class Levels(val level: Int) {
     /** The owner's own order of the agents. */
     val hasAgentOrder: Boolean get() = level >= AGENT_ORDER_API_LEVEL
 
+    /** Work that reaches its time limit goes on by itself once. */
+    val hasTimeLimit: Boolean get() = level >= TIME_LIMIT_API_LEVEL
+
     companion object {
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80
         const val TELEMETRY_API_LEVEL = 82
         const val REACTIONS_API_LEVEL = 83
         const val AGENT_ORDER_API_LEVEL = 86
+        const val TIME_LIMIT_API_LEVEL = 87
     }
 }
 

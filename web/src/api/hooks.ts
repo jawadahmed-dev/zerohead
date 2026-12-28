@@ -1075,6 +1075,19 @@ export function useMarkRunSeen() {
   });
 }
 
+/** The owner lets work that ran out of time go on (`plan/57`). */
+export function useContinueRun() {
+  const { client } = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { company_id: CompanyId; run_id: RunId }) =>
+      await client.rpc("runs.continue", { ...params, request_id: `continue:${params.run_id}` }),
+    onSettled: async (_answer, _error, params) => {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.inbox(params.company_id) });
+    },
+  });
+}
+
 /**
  * Marks each failed run in `runs` that has not been seen: the owner opened it, or the task it
  * belongs to. It changes nothing else and wakes nothing (plan/07 §2). At most one call is in

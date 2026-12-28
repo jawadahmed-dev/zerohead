@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { useAnswerInbox } from "../../api/hooks";
 import type { CompanyId, InboxItem } from "../../api/types";
 import { GoTo } from "../bots/GoTo";
@@ -19,12 +19,15 @@ export function NeedCard({
   item,
   bot,
   look,
+  act,
   slim = false,
 }: {
   companyId: CompanyId;
   item: InboxItem;
   bot: string;
   look?: Go & { label?: string };
+  /** Another button that answers it, first in the row. */
+  act?: ReactNode;
   /** One line with its answers. The field for words opens with a press. */
   slim?: boolean;
 }) {
@@ -59,11 +62,12 @@ export function NeedCard({
         <b dir="auto">{title}</b>
       </p>
       <p className="chat-small" dir={slim ? "auto" : undefined}>
-        <bdi>{bot}</bdi> asks this.{slim && body && body !== title ? ` ${body}` : ""}
+        <bdi>{bot}</bdi> {item.kind === "time_limit" ? "ran out of time." : "asks this."}{slim && body && body !== title ? ` ${body}` : ""}
       </p>
       {!slim && body && body !== title ? <p className="chat-small chat-as-typed" dir="auto">{body}</p> : null}
-      {options.length > 0 || look || (slim && answers) ? (
+      {options.length > 0 || act || look || (slim && answers) ? (
         <div className="chat-card-acts">
+          {act}
           {options.map((option) => (
             <button key={option} type="button" className="btn" dir="auto" aria-disabled={busy !== null || undefined} onClick={() => send(option)}>
               {option}

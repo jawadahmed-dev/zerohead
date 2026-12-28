@@ -130,11 +130,11 @@ class AgentsStateResult(
     val runningAgentIds: List<String> = running.map { it.agentId }.distinct()
 }
 
-private val ASKED = setOf("question", "action_needed", "decision", "run_limit")
+private val ASKED = setOf("question", "action_needed", "decision", "run_limit", "time_limit")
 
 /**
  * What waits for the owner in the Inbox and is no other need: a question, something to do, a decision,
- * or a limit to raise. Approvals, team tasks, proposals and files are asked on their own.
+ * a limit to raise, or work that ran out of time. Approvals, team tasks, proposals and files are asked on their own.
  */
 fun onlyAsked(items: List<InboxItem>): List<InboxItem> = items.filter { it.doneAt == null && it.kind in ASKED }.sortedBy { it.createdAt }
 

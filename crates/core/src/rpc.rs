@@ -143,7 +143,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 292] = [
+pub const METHODS: [&str; 293] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -187,6 +187,7 @@ pub const METHODS: [&str; 292] = [
     "runs.log",
     "runs.cancel",
     "runs.mark_seen",
+    "runs.continue",
     "activity.list",
     "memory.list",
     "memory.graph",
@@ -1167,6 +1168,24 @@ pub struct RunsMarkSeenParams {
     pub run_id: RunId,
 }
 
+/// The owner lets work that ran out of time go on (`plan/57`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RunsContinueParams {
+    pub company_id: CompanyId,
+    /// The run that ran out of time.
+    pub run_id: RunId,
+    /// One for each press, so a press that is sent again starts nothing more.
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RunsContinueResult {
+    /// `false` when this press was there already.
+    pub started: bool,
+}
+
 // Activity
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1717,6 +1736,8 @@ pub struct Methods {
     pub runs_cancel: MethodDef<RunsCancelParams, Empty>,
     #[ts(rename = "runs.mark_seen")]
     pub runs_mark_seen: MethodDef<RunsMarkSeenParams, RunResult>,
+    #[ts(rename = "runs.continue")]
+    pub runs_continue: MethodDef<RunsContinueParams, RunsContinueResult>,
     #[ts(rename = "activity.list")]
     pub activity_list: MethodDef<ActivityListParams, ActivityListResult>,
     #[ts(rename = "memory.list")]

@@ -1482,7 +1482,7 @@ async fn a_hung_agent_is_killed_at_the_timeout() {
         h.comments(&task),
         [(
             Actor::System,
-            "Run timed out: timed out after 1 s. It will not be retried automatically.".to_owned()
+            "Run timed out: timed out after 1 s. It goes on by itself.".to_owned()
         )]
     );
     assert_eq!(h.db.get_task(&task.id).unwrap().checkout_run_id, None);
@@ -1492,7 +1492,8 @@ async fn a_hung_agent_is_killed_at_the_timeout() {
         "a timed-out run leaves its task open"
     );
     h.run_once().await;
-    assert_eq!(h.runs().len(), 1, "a timed-out run is not retried");
+    h.run_once().await;
+    assert_eq!(h.runs().len(), 2, "it goes on by itself once");
 }
 
 #[tokio::test]

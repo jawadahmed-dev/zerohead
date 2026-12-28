@@ -35,6 +35,7 @@ import { useApi } from "../api/provider";
 import type { AdapterKind, Agent, Approval, ModelOption, Run, TaskId } from "../api/types";
 import { ApproveSheet } from "../components/ApproveSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
+import { ContinueWork, useTimeLimitItem } from "../components/ContinueWork";
 import { SafeMarkdown } from "../components/memory/SafeMarkdown";
 import { MediaUploads, useMediaUploads } from "../components/attachments/MediaUploads";
 import { AttachmentGallery } from "../components/attachments/AttachmentGallery";
@@ -179,6 +180,7 @@ export function TaskDetailPage() {
   // Opening a task is opening its runs and its Inbox items.
   useMarkFailedRunsSeen(activeCompanyId, runsQuery.data);
   useMarkInboxReadForTarget(activeCompanyId, taskId ? { task_id: taskId } : {});
+  const outOfTime = useTimeLimitItem(activeCompanyId, { task: taskId ?? "" });
   const now = useNow(true, 30_000);
 
   const updateTask = useUpdateTask();
@@ -1056,10 +1058,17 @@ export function TaskDetailPage() {
                       {lead.text}
                     </p>
                     {lead.error.length > 0 ? <pre className="cmd">{lead.error.slice(-ERROR_LINES).join("\n")}</pre> : null}
-                    <p className="lead-note">
-                      {lead.note}
-                      {assignee ? ` Write to ${assignee.name} below to have it try again.` : null}
-                    </p>
+                    {outOfTime?.run_id ? (
+                      <>
+                        <p className="lead-note">What it did so far is kept. Continue lets it go on from there.</p>
+                        <ContinueWork companyId={companyId} runId={outOfTime.run_id} main />
+                      </>
+                    ) : (
+                      <p className="lead-note">
+                        {lead.note}
+                        {assignee ? ` Write to ${assignee.name} below to have it try again.` : null}
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="lead-now">{lead.text}</p>

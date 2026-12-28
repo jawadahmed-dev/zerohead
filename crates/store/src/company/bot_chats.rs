@@ -1191,7 +1191,7 @@ fn close_waiting(
     }
     let questions = ids(&format!(
         "SELECT id FROM inbox_items WHERE done_at IS NULL
-         AND kind IN ('question', 'action_needed', 'decision')
+         AND kind IN ('question', 'action_needed', 'decision', 'time_limit')
          AND (task_id IN {its_tasks} OR (task_id IS NULL AND run_id IN {its_runs}))"
     ))?;
     for id in questions {

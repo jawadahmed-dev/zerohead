@@ -20,7 +20,7 @@ const STATUSES: [&str; 7] = [
     "Succeeded",
     "Failed",
     "Cancelled",
-    "Timed out",
+    "Ran out of time",
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -647,6 +647,7 @@ mod tests {
             fallback_reason: None,
             fallback_index: None,
             worktree_branch: None,
+            continues: false,
             root_id: None,
             origin: None,
             purpose: None,

@@ -834,7 +834,7 @@ function RunningRow({
 const ENDED: Record<string, string> = {
   failed: "failed",
   cancelled: "was stopped",
-  timed_out: "timed out",
+  timed_out: "ran out of time",
 };
 
 function FinishedRow({
@@ -850,7 +850,7 @@ function FinishedRow({
   chatHref?: string | null;
   now: number;
 }) {
-  const ended = ENDED[run.status];
+  const ended = run.continues ? "ran out of time, continuing" : ENDED[run.status];
   // An unknown price is said as nothing, never as $0.
   const cost =
     run.cost_e7 != null
@@ -859,7 +859,7 @@ function FinishedRow({
         ? `Estimated ${formatMoneyE7(run.estimated_cost_e7)}`
         : null;
   const at = clockTime(run.finished_at ?? run.updated_at, now);
-  const failed = run.status === "failed" || run.status === "timed_out";
+  const failed = run.status === "failed" || (run.status === "timed_out" && !run.continues);
   // Under the title: the agent's answer, or the first line of why it failed.
   const under = failed ? errorWords(run.error).first : ended ? "" : (run.result_text?.trim() ?? "");
   return (
