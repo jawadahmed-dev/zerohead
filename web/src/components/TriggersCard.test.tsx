@@ -36,6 +36,7 @@ const trigger: Trigger = {
   paused: false,
   held: { cap: "day", limit: 30, since: 1 },
   tasks_today: 30,
+  steps: [],
   created_at: 1,
   updated_at: 1,
 };

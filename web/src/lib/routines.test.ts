@@ -11,6 +11,7 @@ const routine = (over: Partial<Routine> = {}): Routine => ({
   time_zone: "Asia/Kuala_Lumpur",
   paused: false,
   notify: "each_time",
+  steps: [],
   created_at: 0,
   updated_at: 0,
   ...over,

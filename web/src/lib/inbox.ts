@@ -29,6 +29,7 @@ export const INBOX_KIND_LABEL: Record<InboxItemKind, string> = {
   failed_run: "Run failed",
   routine_result: "Routine",
   routine_paused: "Routine paused",
+  steps_stopped: "Steps stopped",
   expired_account: "Account expired",
   skill_proposal: "Skill proposal",
   spend_anomaly: "Spend spike",

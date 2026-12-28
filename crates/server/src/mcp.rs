@@ -23,10 +23,10 @@ use zerohead_core::{
     AttachmentKind, Budget, BudgetId, BudgetScope, BudgetsSetParams, CommentId, CompanyId,
     ComposioAccountStatus, Connector, ConnectorGrantScope, ConnectorId, ConnectorKind, Event,
     FallbackMode, FallbackTarget, MAX_ATTACHMENTS_PER_RUN, MAX_MEDIA_BYTES_PER_RUN, MemoryPlace,
-    ProjectId, Routine, RoutineId, RoutineNotify, RoutineSchedule, RoutinesCreateParams,
-    RoutinesUpdateParams, RpcError, RunEvent, RunId, RunLogEntry, RunStatus, Task, TaskId,
-    TaskKind, TaskPriority, TaskStatus, TeamId, TeamPlace, Trigger, TriggerId, TriggerResume,
-    TriggerRule, TriggersCreateParams, TriggersDeleteParams, TriggersTypesParams,
+    NextStep, Occasion, ProjectId, Routine, RoutineId, RoutineNotify, RoutineSchedule,
+    RoutinesCreateParams, RoutinesUpdateParams, RpcError, RunEvent, RunId, RunLogEntry, RunStatus,
+    Task, TaskId, TaskKind, TaskPriority, TaskStatus, TeamId, TeamPlace, Trigger, TriggerId,
+    TriggerResume, TriggerRule, TriggersCreateParams, TriggersDeleteParams, TriggersTypesParams,
     TriggersUpdateParams, WorkspaceMode, enum_str, now_ms, parse_enum,
 };
 use zerohead_engine::memory::{
@@ -808,14 +808,14 @@ const TOOLS: [Tool; 50] = [
                       ({kind: 'weekdays', days: ['mon',...], at: 'HH:MM'}), or every_hours \
                       ({kind: 'every_hours', hours: 1..24}) in an IANA time_zone (e.g. 'UTC' or \
                       'America/New_York').",
-        properties: r#"{"title": {"type": "string", "description": "Short title (max 200 chars)."}, "instructions": {"type": "string", "description": "Task instructions run on each due time (max 10000 chars)."}, "agent_id": {"type": "string", "description": "Optional target agent (defaults to yourself; must be yourself or a live subordinate below you)."}, "schedule": {"type": "object", "description": "One of {\"kind\":\"daily\",\"at\":\"HH:MM\"}, {\"kind\":\"weekdays\",\"days\":[\"mon\",...],\"at\":\"HH:MM\"}, or {\"kind\":\"every_hours\",\"hours\":1..24}."}, "time_zone": {"type": "string", "description": "IANA time zone name such as UTC or America/New_York."}, "paused": {"type": "boolean", "description": "Optional; create paused so it does not run until resumed."}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"], "description": "Owner notification mode (default: each_time)."}}"#,
+        properties: r#"{"title": {"type": "string", "description": "Short title (max 200 chars)."}, "instructions": {"type": "string", "description": "Task instructions run on each due time (max 10000 chars)."}, "agent_id": {"type": "string", "description": "Optional target agent (defaults to yourself; must be yourself or a live subordinate below you)."}, "schedule": {"type": "object", "description": "One of {\"kind\":\"daily\",\"at\":\"HH:MM\"}, {\"kind\":\"weekdays\",\"days\":[\"mon\",...],\"at\":\"HH:MM\"}, or {\"kind\":\"every_hours\",\"hours\":1..24}."}, "time_zone": {"type": "string", "description": "IANA time zone name such as UTC or America/New_York."}, "paused": {"type": "boolean", "description": "Optional; create paused so it does not run until resumed."}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"], "description": "Owner notification mode (default: each_time)."}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
         required: &["title", "schedule", "time_zone"],
     },
     Tool {
         name: "routine_update",
         description: "Ask the owner to update a routine owned by you or a live subordinate below you. If changing agent_id, \
                       the new agent must also be you or a live subordinate below you.",
-        properties: r#"{"routine_id": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "agent_id": {"type": "string"}, "schedule": {"type": "object"}, "time_zone": {"type": "string"}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"]}}"#,
+        properties: r#"{"routine_id": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "agent_id": {"type": "string"}, "schedule": {"type": "object"}, "time_zone": {"type": "string"}, "notify": {"type": "string", "enum": ["each_time", "only_when_needed", "never"]}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
         required: &["routine_id"],
     },
     Tool {
@@ -874,7 +874,7 @@ const TOOLS: [Tool; 50] = [
                       Defaults to rule 'record' (no agent_id); when rule is 'create_task', defaults \
                       agent_id to yourself or targets a live subordinate below you. Defaults to \
                       6/hr and 30/day (hard ceiling 60/day).",
-        properties: r#"{"connector_id": {"type": "string"}, "slug": {"type": "string", "description": "Composio trigger type slug from trigger_types."}, "config": {"type": "object", "description": "Trigger settings object matching the type's config schema."}, "rule": {"type": "string", "enum": ["record", "create_task"]}, "agent_id": {"type": "string", "description": "Target agent for create_task (defaults to yourself; must be yourself or a live subordinate). Omit for record."}, "template": {"type": "string", "description": "Optional task title template using {field} placeholders (max 200 chars)."}, "per_hour": {"type": "integer", "minimum": 0, "maximum": 60}, "per_day": {"type": "integer", "minimum": 0, "maximum": 60}, "resume": {"type": "string", "enum": ["owner", "auto"]}}"#,
+        properties: r#"{"connector_id": {"type": "string"}, "slug": {"type": "string", "description": "Composio trigger type slug from trigger_types."}, "config": {"type": "object", "description": "Trigger settings object matching the type's config schema."}, "rule": {"type": "string", "enum": ["record", "create_task"]}, "agent_id": {"type": "string", "description": "Target agent for create_task (defaults to yourself; must be yourself or a live subordinate). Omit for record."}, "template": {"type": "string", "description": "Optional task title template using {field} placeholders (max 200 chars)."}, "per_hour": {"type": "integer", "minimum": 0, "maximum": 60}, "per_day": {"type": "integer", "minimum": 0, "maximum": 60}, "resume": {"type": "string", "enum": ["owner", "auto"]}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
         required: &["connector_id", "slug"],
     },
     Tool {
@@ -882,7 +882,7 @@ const TOOLS: [Tool; 50] = [
         description: "Update an in-scope Composio trigger (pause/resume, rule, target agent, template, \
                       hourly/daily caps, or resume mode). Changes need owner approval except pause and \
                       resume of an approved rule. Agents cannot release trigger cap holds.",
-        properties: r#"{"trigger_id": {"type": "string"}, "paused": {"type": "boolean"}, "rule": {"type": "string", "enum": ["record", "create_task"]}, "agent_id": {"type": ["string", "null"]}, "template": {"type": ["string", "null"]}, "per_hour": {"type": "integer", "minimum": 0, "maximum": 60}, "per_day": {"type": "integer", "minimum": 0, "maximum": 60}, "resume": {"type": "string", "enum": ["owner", "auto"]}}"#,
+        properties: r#"{"trigger_id": {"type": "string"}, "paused": {"type": "boolean"}, "rule": {"type": "string", "enum": ["record", "create_task"]}, "agent_id": {"type": ["string", "null"]}, "template": {"type": ["string", "null"]}, "per_hour": {"type": "integer", "minimum": 0, "maximum": 60}, "per_day": {"type": "integer", "minimum": 0, "maximum": 60}, "resume": {"type": "string", "enum": ["owner", "auto"]}, "steps": {"type": "array", "maxItems": 5, "description": "What follows its task, in order: when one is done, the next agent gets a task with the answer before it. Each agent must be you or a live subordinate below you. Give all of them; [] takes them away.", "items": {"type": "object", "properties": {"agent_id": {"type": "string"}, "instructions": {"type": "string", "description": "What this step does (max 4000 chars)."}}, "required": ["agent_id", "instructions"]}}}"#,
         required: &["trigger_id"],
     },
     Tool {
@@ -1805,6 +1805,7 @@ struct RoutineCreateArgs {
     time_zone: String,
     paused: Option<bool>,
     notify: Option<RoutineNotify>,
+    steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Deserialize)]
@@ -1816,6 +1817,7 @@ struct RoutineUpdateArgs {
     schedule: Option<RoutineSchedule>,
     time_zone: Option<String>,
     notify: Option<RoutineNotify>,
+    steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Deserialize)]
@@ -1851,6 +1853,8 @@ struct TriggerCreateArgs {
     per_day: Option<u32>,
     #[serde(default)]
     resume: Option<TriggerResume>,
+    #[serde(default)]
+    steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Deserialize)]
@@ -1870,6 +1874,8 @@ struct TriggerUpdateArgs {
     per_day: Option<u32>,
     #[serde(default)]
     resume: Option<TriggerResume>,
+    #[serde(default)]
+    steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Deserialize)]
@@ -3179,6 +3185,10 @@ impl Caller<'_> {
         let filtered: Vec<Routine> = routines
             .into_iter()
             .filter(|routine| scope.contains(&routine.agent_id))
+            .map(|mut routine| {
+                hide_steps(&scope, &mut routine.steps, &mut routine.last_occasion);
+                routine
+            })
             .collect();
         Ok(json!({"routines": filtered}).to_string())
     }
@@ -3188,6 +3198,7 @@ impl Caller<'_> {
             .agent_id
             .unwrap_or_else(|| self.context.agent_id.clone());
         require_working_agent_in_scope(self.db, &self.context.agent_id, &agent_id)?;
+        require_steps_in_scope(self.db, &self.context.agent_id, args.steps.as_deref())?;
         ask_automation(
             self.state,
             self.context,
@@ -3200,6 +3211,7 @@ impl Caller<'_> {
                 time_zone: args.time_zone,
                 paused: args.paused,
                 notify: args.notify,
+                steps: args.steps,
             }),
         )
     }
@@ -3209,6 +3221,7 @@ impl Caller<'_> {
         if let Some(ref agent_id) = args.agent_id {
             require_working_agent_in_scope(self.db, &self.context.agent_id, agent_id)?;
         }
+        require_steps_in_scope(self.db, &self.context.agent_id, args.steps.as_deref())?;
         ask_automation(
             self.state,
             self.context,
@@ -3221,8 +3234,19 @@ impl Caller<'_> {
                 schedule: args.schedule,
                 time_zone: args.time_zone,
                 notify: args.notify,
+                steps: args.steps,
             }),
         )
+    }
+
+    /// A routine as this agent may see it.
+    fn routine_answer(&self, mut routine: Routine) -> ToolOutcome {
+        hide_steps(
+            &self.scope()?,
+            &mut routine.steps,
+            &mut routine.last_occasion,
+        );
+        Ok(json!({"routine": routine}).to_string())
     }
 
     fn routine_pause(&self, args: RoutineIdArgs) -> ToolOutcome {
@@ -3237,7 +3261,7 @@ impl Caller<'_> {
                 now_ms(),
             )
             .map_err(|error| error.to_string())?;
-        Ok(json!({"routine": routine}).to_string())
+        self.routine_answer(routine)
     }
 
     fn routine_resume(&self, args: RoutineIdArgs) -> ToolOutcome {
@@ -3263,7 +3287,7 @@ impl Caller<'_> {
                 now_ms(),
             )
             .map_err(|error| error.to_string())?;
-        Ok(json!({"routine": routine}).to_string())
+        self.routine_answer(routine)
     }
 
     fn routine_delete(&self, args: RoutineIdArgs) -> ToolOutcome {
@@ -3293,6 +3317,12 @@ impl Caller<'_> {
                 now_ms(),
             )
             .map_err(|error| error.to_string())?;
+        let mut routine = routine;
+        hide_steps(
+            &self.scope()?,
+            &mut routine.steps,
+            &mut routine.last_occasion,
+        );
         Ok(json!({"routine": routine, "task": self.shown([&task])?.remove(0)}).to_string())
     }
 
@@ -3370,6 +3400,10 @@ impl Caller<'_> {
         let filtered: Vec<Trigger> = triggers
             .into_iter()
             .filter(|trigger| trigger_is_in_scope(&accessible, &scope, trigger))
+            .map(|mut trigger| {
+                hide_steps(&scope, &mut trigger.steps, &mut trigger.last_occasion);
+                trigger
+            })
             .collect();
         Ok(json!({"triggers": filtered}).to_string())
     }
@@ -5204,6 +5238,34 @@ fn asked_work(
         .map_err(|error| error.to_string())
 }
 
+/// Every step an agent asks for is for itself or for somebody below it.
+fn require_steps_in_scope(
+    db: &CompanyDb,
+    caller: &AgentId,
+    steps: Option<&[NextStep]>,
+) -> Result<(), String> {
+    for step in steps.unwrap_or_default() {
+        require_working_agent_in_scope(db, caller, &step.agent_id)?;
+    }
+    Ok(())
+}
+
+/// The owner can have set steps for agents this one does not manage. It learns that they are
+/// there, not what they are told.
+fn hide_steps(scope: &HashSet<AgentId>, steps: &mut [NextStep], last: &mut Option<Occasion>) {
+    const HIDDEN: &str = "(for an agent that is not below you)";
+    for step in steps {
+        if !scope.contains(&step.agent_id) {
+            step.instructions = HIDDEN.into();
+        }
+    }
+    for step in last.iter_mut().flat_map(|last| &mut last.steps) {
+        if !scope.contains(&step.agent_id) {
+            step.instructions = HIDDEN.into();
+        }
+    }
+}
+
 fn ask_automation(
     state: &AppState,
     context: &RunContext,
@@ -5231,13 +5293,14 @@ async fn async_trigger_create(
     if cancel.is_cancelled() {
         return Err("The run ended.".into());
     }
-    let (store, company_id, caller, connector_id, rule, requested_agent) = (
+    let (store, company_id, caller, connector_id, rule, requested_agent, steps) = (
         state.store.clone(),
         context.company_id.clone(),
         context.agent_id.clone(),
         args.connector_id.clone(),
         args.rule,
         args.agent_id.clone(),
+        args.steps.clone(),
     );
     let resolved_agent = tokio::task::spawn_blocking(move || -> Result<Option<AgentId>, String> {
         let db = store.company(&company_id).map_err(|e| e.to_string())?;
@@ -5245,6 +5308,7 @@ async fn async_trigger_create(
         if crate::composio_cli::is_cli_connector(&app) {
             return Err("This app does not support triggers.".into());
         }
+        require_steps_in_scope(&db, &caller, steps.as_deref())?;
         match rule {
             TriggerRule::Record => {
                 if requested_agent.is_some() {
@@ -5276,6 +5340,7 @@ async fn async_trigger_create(
             per_hour: args.per_hour,
             per_day: args.per_day,
             resume: args.resume,
+            steps: args.steps,
         }),
     )
 }
@@ -5290,14 +5355,16 @@ async fn async_trigger_update(
         return Err("agents cannot release trigger cap holds; the owner must release them".into());
     }
     let args: TriggerUpdateArgs = parse(arguments)?;
-    let (store, company_id, caller, trigger_id, rule_patch, agent_patch) = (
+    let (store, company_id, caller, trigger_id, rule_patch, agent_patch, steps) = (
         state.store.clone(),
         context.company_id.clone(),
         context.agent_id.clone(),
         args.trigger_id.clone(),
         args.rule,
         args.agent_id.clone(),
+        args.steps.clone(),
     );
+    let resumes = args.paused == Some(false);
     let resolved_agent_patch =
         tokio::task::spawn_blocking(move || -> Result<Option<Option<AgentId>>, String> {
             let db = store.company(&company_id).map_err(|e| e.to_string())?;
@@ -5308,6 +5375,11 @@ async fn async_trigger_update(
                 .map_err(|e| e.to_string())?;
             if !trigger_is_in_scope(&accessible, &scope, &existing) {
                 return Err(format!("you do not have access to trigger {trigger_id}"));
+            }
+            require_steps_in_scope(&db, &caller, steps.as_deref())?;
+            // Before anything changes at the app.
+            if resumes {
+                require_steps_in_scope(&db, &caller, Some(&existing.steps))?;
             }
             let next_rule = rule_patch.unwrap_or(existing.rule);
             match agent_patch {
@@ -5346,6 +5418,7 @@ async fn async_trigger_update(
         per_day: args.per_day,
         resume: args.resume,
         release: None,
+        steps: args.steps,
     };
     let toggle = p.paused.is_some()
         && p.rule.is_none()
@@ -5353,7 +5426,8 @@ async fn async_trigger_update(
         && p.template.is_none()
         && p.per_hour.is_none()
         && p.per_day.is_none()
-        && p.resume.is_none();
+        && p.resume.is_none()
+        && p.steps.is_none();
     if !toggle
         // Switching it off is a change at the app too.
         || asked_work(state, context)?.is_some()
@@ -5370,10 +5444,23 @@ async fn async_trigger_update(
             zerohead_store::AutomationEdit::ChangeTrigger(p),
         );
     }
-    let result = crate::triggers::update(state, &actor, p, cancel)
+    let mut trigger = crate::triggers::update(state, &actor, p, cancel)
         .await
-        .map_err(|failure| failure.0.message)?;
-    Ok(json!({"trigger": result.trigger}).to_string())
+        .map_err(|failure| failure.0.message)?
+        .trigger;
+    let (store, company_id, caller) = (
+        state.store.clone(),
+        context.company_id.clone(),
+        context.agent_id.clone(),
+    );
+    let scope = tokio::task::spawn_blocking(move || -> Result<HashSet<AgentId>, String> {
+        let db = store.company(&company_id).map_err(|e| e.to_string())?;
+        caller_scope(&db, &caller)
+    })
+    .await
+    .map_err(|_| "internal error".to_owned())??;
+    hide_steps(&scope, &mut trigger.steps, &mut trigger.last_occasion);
+    Ok(json!({"trigger": trigger}).to_string())
 }
 
 async fn async_trigger_delete(
@@ -5399,6 +5486,8 @@ async fn async_trigger_delete(
         if !trigger_is_in_scope(&accessible, &scope, &existing) {
             return Err(format!("you do not have access to trigger {trigger_id}"));
         }
+        // Before anything changes at the app.
+        require_steps_in_scope(&db, &caller, Some(&existing.steps))?;
         Ok(())
     })
     .await

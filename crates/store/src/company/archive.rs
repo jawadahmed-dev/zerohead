@@ -289,6 +289,7 @@ pub(super) fn archive_in(
         )?;
         // Another bot can wait for it, and is told now that nothing comes.
         super::handoffs::settle(tx, &task_id, now)?;
+        super::steps::left_alone(tx, &task_id, &because, now)?;
         tasks.push(get_task(tx, &task_id)?);
         comments.push(comment);
     }

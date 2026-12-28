@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { useApi } from "../../api/provider";
-import { hasInbox } from "../../api/serverInfo";
-import type { Agent, AgentId, CompanyId, Routine, RoutineNotify, RoutinesCreateParams } from "../../api/types";
+import { hasInbox, hasSteps } from "../../api/serverInfo";
+import type { Agent, AgentId, CompanyId, NextStep, Routine, RoutineNotify, RoutinesCreateParams } from "../../api/types";
 import { formatErrorMessage } from "../../lib/errors";
 import {
   NEW_SCHEDULE,
@@ -11,11 +11,13 @@ import {
   scheduleOf,
   scheduleProblem,
 } from "../../lib/routines";
+import { cleanSteps, stepsProblem } from "../../lib/steps";
 import { Sheet, SheetStub } from "../Sheet";
 import { PickRow } from "../ticket";
 import { Button, Field, Input, Textarea } from "../ui";
 import { VoiceDictateButton } from "../voice/VoiceDictateButton";
 import { ScheduleField } from "./ScheduleField";
+import { StepsField } from "./StepsField";
 
 /**
  * New routine: its title, what to do, the agent, when, and the zone (the browser's to start
@@ -72,11 +74,13 @@ function NewRoutineForm({
 }) {
   const { connection } = useApi();
   const inboxOn = hasInbox(connection.server);
+  const stepsOn = hasSteps(connection.server);
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
   const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const [agent, setAgent] = useState<string>(agentId ?? agents[0]?.id ?? "");
+  const [steps, setSteps] = useState<NextStep[]>([]);
   const [schedule, setSchedule] = useState(NEW_SCHEDULE);
   const [zone, setZone] = useState(browserZone);
   const [notify, setNotify] = useState<RoutineNotify>("each_time");
@@ -93,7 +97,7 @@ function NewRoutineForm({
       ? "Give the routine a title."
       : !agent
         ? "Choose the agent it gives the task to."
-        : scheduleProblem(schedule) ?? (zone.trim() ? null : "Choose a time zone.");
+        : stepsProblem(steps, agent, agents) ?? scheduleProblem(schedule) ?? (zone.trim() ? null : "Choose a time zone.");
     if (problem) {
       setError(problem);
       return;
@@ -110,6 +114,7 @@ function NewRoutineForm({
         schedule: scheduleOf(schedule),
         time_zone: zone.trim(),
         ...(inboxOn ? { notify } : {}),
+        ...(steps.length > 0 ? { steps: cleanSteps(steps) } : {}),
       });
       onCreated(routine);
     } catch (err) {
@@ -191,6 +196,24 @@ function NewRoutineForm({
           ))}
         </PickRow>
       )}
+      {stepsOn && agents.length > 0 ? (
+        <div className="tk-field">
+          <span className="tk-label">What follows</span>
+          <StepsField
+            id="routine-new-steps"
+            steps={steps}
+            set={setSteps}
+            agents={agents}
+            nameOf={(id) => agents.find((a) => a.id === id)?.name ?? "An agent"}
+            busy={busy}
+          />
+          <p className="tk-hint">
+            {steps.length > 0
+              ? "Each step gets its own task when the one before is done, and is given its result."
+              : "Another agent can take over when the task is done."}
+          </p>
+        </div>
+      ) : null}
       <ScheduleField id="routine-new-when" label="When" draft={schedule} set={setSchedule} busy={busy} />
       <Field
         label="Time zone"

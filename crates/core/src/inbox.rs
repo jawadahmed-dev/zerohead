@@ -51,6 +51,8 @@ pub enum InboxItemKind {
     RoutineResult,
     /// A routine that paused itself because its agent was archived or deleted.
     RoutinePaused,
+    /// Steps that follow each other stopped before the last one (`plan/59`, API level 89).
+    StepsStopped,
     /// A Composio account an agent needs expired.
     ExpiredAccount,
     /// A low-trust or approval-gated skill proposal waiting for the owner (`plan/33`).
@@ -152,6 +154,9 @@ pub struct InboxItem {
     /// File path (`soul.md` or `memory.md`) for `kind = "bot_file"` (`plan/51` §6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_file_path: Option<String>,
+    /// The occasion that stopped, for `kind = "steps_stopped"` (`steps.go_on`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occasion_id: Option<crate::ids::OccasionId>,
     /// When the owner opened the item (or its task/run).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_at: Option<i64>,
@@ -1248,6 +1253,7 @@ mod tests {
             InboxItemKind::FailedRun,
             InboxItemKind::RoutineResult,
             InboxItemKind::RoutinePaused,
+            InboxItemKind::StepsStopped,
             InboxItemKind::ExpiredAccount,
             InboxItemKind::SpendAnomaly,
         ] {

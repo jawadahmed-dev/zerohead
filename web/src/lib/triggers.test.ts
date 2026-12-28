@@ -28,6 +28,7 @@ const base: Trigger = {
   resume: "owner",
   paused: false,
   tasks_today: 3,
+  steps: [],
   created_at: 0,
   updated_at: 0,
 };

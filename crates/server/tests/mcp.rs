@@ -1624,6 +1624,73 @@ async fn task_create_extended_and_task_update_enforce_scope_exclusivity_and_bloc
 }
 
 #[tokio::test]
+async fn an_agent_sets_steps_only_for_agents_below_it_and_reads_no_other() {
+    let mut org = org().await;
+    let c = org.company_id.clone();
+    let id = |org: &Org, name: &str| org.member(name).id.as_str().unwrap().to_owned();
+    let (boss, worker, peer) = (id(&org, "Boss"), id(&org, "Worker"), id(&org, "Peer"));
+    let new = |to: &str| {
+        json!({
+            "title": "Evening post",
+            "schedule": {"kind": "daily", "at": "18:00"},
+            "time_zone": "UTC",
+            "steps": [{"agent_id": to, "instructions": "Check it."}],
+        })
+    };
+    assert!(
+        org.tool("Boss", "routine_create", new(&peer))
+            .await
+            .is_err()
+    );
+    let asked: Value = serde_json::from_str(
+        &org.tool("Boss", "routine_create", new(&worker))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    // The owner reads every step before he agrees.
+    let approval = org
+        .client
+        .ok(
+            "approvals.get",
+            json!({"company_id": c, "approval_id": asked["approval_id"]}),
+        )
+        .await;
+    let words = approval["approval"]["details"].as_str().unwrap();
+    assert!(words.contains("Then Worker: Check it."), "{words}");
+    org.client.approve_automation(&c, &asked).await;
+
+    // Steps the owner set for an agent that is not below Boss.
+    let made = org
+        .client
+        .ok(
+            "routines.create",
+            json!({
+                "company_id": c, "title": "Mixed", "agent_id": boss,
+                "schedule": {"kind": "daily", "at": "07:00"}, "time_zone": "UTC",
+                "steps": [{"agent_id": peer, "instructions": "The secret plan."}],
+            }),
+        )
+        .await;
+    let mixed = json!({"routine_id": made["routine"]["id"]});
+    let listed = org.tool("Boss", "routine_list", json!({})).await.unwrap();
+    assert!(!listed.contains("secret plan"), "{listed}");
+    assert!(listed.contains("Check it."), "{listed}");
+    for tool in ["routine_run_now", "routine_delete"] {
+        assert!(
+            org.tool("Boss", tool, mixed.clone()).await.is_err(),
+            "{tool}"
+        );
+    }
+    let paused = org
+        .tool("Boss", "routine_pause", mixed.clone())
+        .await
+        .unwrap();
+    assert!(!paused.contains("secret plan"), "{paused}");
+    assert!(org.tool("Boss", "routine_resume", mixed).await.is_err());
+}
+
+#[tokio::test]
 async fn agent_routines_and_connector_discovery_enforce_tree_and_grant_boundaries() {
     async fn approve(org: &mut Org, ask: Value, title: &str) -> Value {
         let params = json!({"company_id":org.company_id});

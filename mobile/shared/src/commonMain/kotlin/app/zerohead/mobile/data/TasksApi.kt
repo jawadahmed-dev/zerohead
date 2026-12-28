@@ -1,5 +1,7 @@
 package app.zerohead.mobile.data
 
+import app.zerohead.mobile.model.Occasion
+import app.zerohead.mobile.model.StepsOfTask
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.TaskTrackerLink
 import app.zerohead.mobile.model.TaskFile
@@ -39,6 +41,15 @@ class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun list(): List<Task> = company.read("tasks.list").field("tasks")
 
     suspend fun get(task: String): Task = company.read("tasks.get") { put("task_id", task) }.field("task")
+
+    /** The occasion a task is a step of, when it is one. */
+    suspend fun steps(task: String): StepsOfTask = company.read("steps.of_task") { put("task_id", task) }.whole()
+
+    /** Lets a stopped occasion go on, with [agent] for the next step this time. */
+    suspend fun goOn(occasion: String, agent: String?): Occasion = company.change("steps.go_on") {
+        put("occasion_id", occasion)
+        agent?.let { put("agent_id", it) }
+    }.field("occasion")
 
     suspend fun comments(task: String): List<TaskComment> = company.read("tasks.comments") { put("task_id", task) }.field("comments")
 
@@ -142,6 +153,9 @@ object TaskChanges {
         "approval.decided", "tracker.synced", "tracker.updated" -> true
         else -> false
     }
+
+    /** A step's state is told with the routine or trigger it belongs to, and with the tasks. */
+    fun steps(event: ServerEvent) = event.name in setOf("task.created", "task.updated", "routine.updated", "trigger.updated")
 
     fun comments(event: ServerEvent) = event.name == "comment.created"
 }

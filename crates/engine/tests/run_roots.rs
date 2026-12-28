@@ -481,6 +481,7 @@ fn the_same_new_routine_waits_once_and_applies_once() {
             time_zone: "UTC".into(),
             paused: None,
             notify: None,
+            steps: None,
         });
         let a = engine
             .request_automation(&c, &ada.id, &run.id, edit.clone())
@@ -542,6 +543,7 @@ fn the_owners_pause_needs_the_owner_and_unrelated_edits_keep_a_request_good() {
                 time_zone: "UTC".into(),
                 paused: None,
                 notify: None,
+                steps: None,
             }),
         )
         .unwrap();
@@ -625,6 +627,7 @@ fn interrupted_trigger_setup_is_reported_once_and_never_reclaimed() {
                 per_hour: None,
                 per_day: None,
                 resume: None,
+                steps: None,
             }),
         )
     };

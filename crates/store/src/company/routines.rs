@@ -7,13 +7,14 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::json;
 use zerohead_core::{
-    Actor, AgentId, AgentStatus, ROUTINE_MAX_PER_DAY, ROUTINE_MIN_GAP_MS, Routine, RoutineId,
-    RoutineNotify, RoutineOutcome, RoutineSchedule, Task, TaskId, TaskKind, TaskPriority,
-    TaskStatus, Weekday, enum_str, format_clock, parse_clock,
+    Actor, AgentId, AgentStatus, NextStep, ROUTINE_MAX_PER_DAY, ROUTINE_MIN_GAP_MS, Routine,
+    RoutineId, RoutineNotify, RoutineOutcome, RoutineSchedule, Task, TaskId, TaskKind,
+    TaskPriority, TaskStatus, Weekday, enum_str, format_clock, parse_clock,
 };
 
 use super::CompanyDb;
 use super::TaskPatch;
+use super::steps::{self, Cause, Source};
 use super::tasks::{
     emit_closure_wakeups, get_task, insert_activity, insert_task_bundle, update_task_inner,
 };
@@ -37,6 +38,9 @@ pub struct NewRoutine {
     pub time_zone: String,
     pub paused: bool,
     pub notify: RoutineNotify,
+    /// What follows its task (`plan/59`).
+    #[serde(default)]
+    pub steps: Vec<NextStep>,
     /// When the schedule was saved: `every_hours` counts from here.
     pub anchor_at: i64,
 }
@@ -50,6 +54,7 @@ pub struct RoutinePatch {
     pub time_zone: Option<String>,
     pub paused: Option<bool>,
     pub notify: Option<RoutineNotify>,
+    pub steps: Option<Vec<NextStep>>,
 }
 
 /// One due time of a routine, or a press of Run now, as the engine hands it over.
@@ -132,6 +137,7 @@ impl CompanyDb {
         let id = RoutineId::new();
         let parts = Parts::of(&new.schedule)?;
         working_agent(tx, &new.agent_id)?;
+        steps::check(tx, Some(&new.agent_id), &new.steps)?;
         let next_due_at = if new.paused {
             None
         } else {
@@ -139,8 +145,9 @@ impl CompanyDb {
         };
         tx.execute(
             "INSERT INTO routines (id, title, instructions, agent_id, kind, at_minute, days,
-                 every_hours, time_zone, anchor_at, paused, notify, next_due_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14)",
+                 every_hours, time_zone, anchor_at, paused, notify, next_due_at, created_at, updated_at,
+                 steps)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?14, ?15)",
             params![
                 id.as_str(),
                 new.title,
@@ -156,6 +163,7 @@ impl CompanyDb {
                 enum_str(&new.notify),
                 next_due_at,
                 now,
+                steps::to_column(&new.steps)?,
             ],
         )?;
         tx.execute(
@@ -269,14 +277,16 @@ impl CompanyDb {
                 || patch.schedule.is_some()
                 || patch.time_zone.is_some()
                 || patch.notify.is_some()
+                || patch.steps.is_some()
             {
                 return Err(super::automation::needs_owner());
             }
             super::automation::check_target(&tx, caller, &view(&tx, id)?.agent_id)?;
-            if patch.paused == Some(false)
-                && !super::automation::authorized(&tx, id.as_str(), false)?
-            {
-                return Err(super::automation::needs_owner());
+            if patch.paused == Some(false) {
+                if !super::automation::authorized(&tx, id.as_str(), false)? {
+                    return Err(super::automation::needs_owner());
+                }
+                super::automation::check_steps_reach(&tx, caller, &view(&tx, id)?.steps)?;
             }
         }
         let result = Self::update_routine_in(&tx, actor, id, patch, action, now, next_due)?;
@@ -300,6 +310,10 @@ impl CompanyDb {
         if agent_id != before.agent_id || (before.paused && !paused) {
             working_agent(tx, &agent_id)?;
         }
+        let next_steps = patch.steps.unwrap_or_else(|| before.steps.clone());
+        if agent_id != before.agent_id || next_steps != before.steps || (before.paused && !paused) {
+            steps::check(tx, Some(&agent_id), &next_steps)?;
+        }
         let schedule = patch.schedule.unwrap_or_else(|| before.schedule.clone());
         let time_zone = patch.time_zone.unwrap_or_else(|| before.time_zone.clone());
         let parts = Parts::of(&schedule)?;
@@ -317,15 +331,38 @@ impl CompanyDb {
             before.next_due_at
         };
         let notify = patch.notify.unwrap_or(before.notify);
+        let title = patch.title.unwrap_or_else(|| before.title.clone());
+        let instructions = patch
+            .instructions
+            .unwrap_or_else(|| before.instructions.clone());
+        // What has not started of the last occasion does not start any more. Who is told about it
+        // (`notify`) is not part of the work.
+        let cause = if paused && !before.paused {
+            Some(Cause::Paused)
+        } else if retimed
+            || agent_id != before.agent_id
+            || title != before.title
+            || instructions != before.instructions
+            || next_steps != before.steps
+        {
+            Some(Cause::Changed)
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            let source = Source::Routine(id.clone());
+            steps::stop_source(tx, &source, cause, None, actor != &Actor::User, now)?;
+        }
         tx.execute(
             "UPDATE routines SET title = ?2, instructions = ?3, agent_id = ?4, kind = ?5,
                  at_minute = ?6, days = ?7, every_hours = ?8, time_zone = ?9,
-                 anchor_at = ?10, paused = ?11, notify = ?12, next_due_at = ?13, updated_at = ?14
+                 anchor_at = ?10, paused = ?11, notify = ?12, next_due_at = ?13, updated_at = ?14,
+                 steps = ?15
              WHERE id = ?1",
             params![
                 id.as_str(),
-                patch.title.unwrap_or(before.title),
-                patch.instructions.unwrap_or(before.instructions),
+                title,
+                instructions,
                 agent_id.as_str(),
                 parts.kind,
                 parts.at_minute,
@@ -337,6 +374,7 @@ impl CompanyDb {
                 enum_str(&notify),
                 next_due_at,
                 now,
+                steps::to_column(&next_steps)?,
             ],
         )?;
         if !paused {
@@ -372,8 +410,18 @@ impl CompanyDb {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Actor::Agent(caller) = actor {
-            super::automation::check_target(&tx, caller, &view(&tx, id)?.agent_id)?;
+            let routine = view(&tx, id)?;
+            super::automation::check_target(&tx, caller, &routine.agent_id)?;
+            super::automation::check_steps_reach(&tx, caller, &routine.steps)?;
         }
+        steps::stop_source(
+            &tx,
+            &Source::Routine(id.clone()),
+            Cause::Gone,
+            None,
+            false,
+            now,
+        )?;
         let removed = tx.execute("DELETE FROM routines WHERE id = ?1", [id.as_str()])?;
         if removed == 0 {
             return Err(StoreError::NotFound(format!("routine {id}")));
@@ -486,6 +534,20 @@ impl CompanyDb {
                 "the routine changed while it was being run. Try again.".into(),
             ));
         }
+        if let Actor::Agent(caller) = actor {
+            super::automation::check_steps_reach(&tx, caller, &row.steps)?;
+            // A line of steps would hand words on past the rules for what one bot asks another.
+            if !row.steps.is_empty()
+                && let Some(run) = run
+                && super::guard::chain_of_run(&tx, run)?.is_some()
+            {
+                return Err(StoreError::Conflict(
+                    "another bot asked for this work, and a routine with steps is not run from it. \
+                     Tell the owner."
+                        .into(),
+                ));
+            }
+        }
         match decide(&tx, &row, fire)? {
             Decision::Pause(why) | Decision::Skip(why) => Err(StoreError::Conflict(why)),
             Decision::Create => {
@@ -514,6 +576,7 @@ impl CompanyDb {
     ) -> Result<Task> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        steps::forget(&tx, task_id)?;
         let (before, task) = update_task_inner(
             &tx,
             task_id,
@@ -680,8 +743,16 @@ fn decide(tx: &Transaction<'_>, row: &StoredRow, fire: &RoutineFire) -> Result<D
             "{name}'s tool is at its usage limit."
         )));
     }
-    if open_task(tx, &row.id)?.is_some() {
-        return Ok(Decision::Skip("the last one is still open.".into()));
+    // One occasion at a time: the next one waits until every step of the last one is over.
+    let source = Source::Routine(row.id.clone());
+    if let Some(open) = open_task(tx, &row.id)? {
+        return Ok(Decision::Skip(match steps::still_going(tx, &source)? {
+            Some(words) if steps::is_later_step(tx, &open)? => words,
+            _ => "the last one is still open.".into(),
+        }));
+    }
+    if let Some(words) = steps::still_going(tx, &source)? {
+        return Ok(Decision::Skip(words));
     }
     let (in_day, last): (u32, Option<i64>) = tx.query_row(
         "SELECT COUNT(*) FILTER (WHERE routine_slot_at > ?2), MAX(routine_slot_at)
@@ -741,6 +812,14 @@ fn create_task(
         params![task_id.as_str(), row.id.as_str(), fire.slot_at],
     )?;
     let task = get_task(tx, &task_id)?;
+    steps::begin(
+        tx,
+        &Source::Routine(row.id.clone()),
+        (&row.agent_id, &row.instructions),
+        &row.steps,
+        &task,
+        fire.now,
+    )?;
     note(
         tx,
         &row.id,
@@ -786,6 +865,9 @@ fn pause(tx: &Transaction<'_>, id: &RoutineId, why: &str, now: i64) -> Result<()
         "UPDATE routines SET paused = 1, next_due_at = NULL, updated_at = ?2 WHERE id = ?1",
         params![id.as_str(), now],
     )?;
+    // The item about the pause tells the owner.
+    let source = Source::Routine(id.clone());
+    steps::stop_source(tx, &source, Cause::Paused, Some(why.to_owned()), false, now)?;
     let words = format!("Paused: {why}");
     note(tx, id, RoutineOutcome::Paused, &words, now)?;
     insert_activity(
@@ -894,6 +976,7 @@ struct StoredRow {
     anchor_at: i64,
     paused: bool,
     next_due_at: Option<i64>,
+    steps: Vec<NextStep>,
 }
 
 impl StoredRow {
@@ -907,7 +990,8 @@ impl StoredRow {
 
 fn stored(conn: &Connection, id: &RoutineId) -> Result<StoredRow> {
     conn.query_row(
-        "SELECT id, agent_id, title, instructions, time_zone, anchor_at, paused, next_due_at
+        "SELECT id, agent_id, title, instructions, time_zone, anchor_at, paused, next_due_at,
+             steps
          FROM routines WHERE id = ?1",
         [id.as_str()],
         |row| {
@@ -920,6 +1004,7 @@ fn stored(conn: &Connection, id: &RoutineId) -> Result<StoredRow> {
                 anchor_at: row.get("anchor_at")?,
                 paused: row.get("paused")?,
                 next_due_at: row.get("next_due_at")?,
+                steps: steps::from_column(row)?,
             })
         },
     )
@@ -929,6 +1014,7 @@ fn stored(conn: &Connection, id: &RoutineId) -> Result<StoredRow> {
 
 pub(super) fn view(conn: &Connection, id: &RoutineId) -> Result<Routine> {
     let open_task_id = open_task(conn, id)?;
+    let last_occasion = steps::last_of(conn, &Source::Routine(id.clone()))?;
     conn.query_row(
         "SELECT * FROM routines WHERE id = ?1",
         [id.as_str()],
@@ -958,6 +1044,8 @@ pub(super) fn view(conn: &Connection, id: &RoutineId) -> Result<Routine> {
                 last_note: row.get("last_note")?,
                 last_at: row.get("last_at")?,
                 open_task_id: open_task_id.clone(),
+                steps: steps::from_column(row)?,
+                last_occasion: last_occasion.clone(),
                 created_at: row.get("created_at")?,
                 updated_at: row.get("updated_at")?,
             })
@@ -988,6 +1076,7 @@ mod tests {
                 time_zone: "UTC".into(),
                 paused,
                 notify: RoutineNotify::EachTime,
+                steps: Vec::new(),
                 anchor_at: 0,
             },
             0,
@@ -1309,6 +1398,7 @@ mod tests {
                 time_zone: "UTC".into(),
                 paused: false,
                 notify: RoutineNotify::EachTime,
+                steps: Vec::new(),
                 anchor_at: 0,
             },
             0,
@@ -1370,6 +1460,7 @@ mod tests {
                     time_zone: "UTC".into(),
                     paused: false,
                     notify: RoutineNotify::EachTime,
+                    steps: Vec::new(),
                     anchor_at: 0,
                 },
                 1_000,

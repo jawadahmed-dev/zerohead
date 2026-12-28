@@ -13,10 +13,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.*
+import app.zerohead.mobile.model.NextStep
 import app.zerohead.mobile.model.Routine
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.DictateButton
+import app.zerohead.mobile.shared.OccasionSteps
+import app.zerohead.mobile.shared.StepsField
+import app.zerohead.mobile.shared.stepsHint
+import app.zerohead.mobile.shared.stepsText
 import app.zerohead.mobile.shell.Here
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.serialization.json.*
@@ -131,6 +136,7 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
     var title by remember { mutableStateOf("") }
     var instructions by remember { mutableStateOf("") }
     var agent by remember { mutableStateOf(agentId ?: agents.firstOrNull()?.id.orEmpty()) }
+    var steps by remember { mutableStateOf(emptyList<NextStep>()) }
     var schedule by remember { mutableStateOf(ScheduleDraft()) }
     var zone by remember { mutableStateOf(TimeZoneContext.System.currentTimeZone().id) }
     var notify by remember { mutableStateOf("each_time") }
@@ -143,12 +149,13 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
                 problem = when {
                     title.isBlank() -> "Give the routine a title."
                     agent.isBlank() -> "Choose the agent it gives the task to."
-                    else -> schedule.problem() ?: if (zone.isBlank()) "Choose a time zone." else null
+                    else -> stepsProblem(steps, agent, agents) ?: schedule.problem() ?: if (zone.isBlank()) "Choose a time zone." else null
                 }
                 if (problem == null) work.run {
                     val made = here.api.projects.createRoutine(buildJsonObject {
                         put("title", title.trim()); put("instructions", instructions); put("agent_id", agent)
                         put("schedule", schedule.wire()); put("time_zone", zone.trim()); put("notify", notify)
+                        if (steps.isNotEmpty()) put("steps", stepsWire(steps))
                     })
                     onClose()
                     onCreated(made)
@@ -165,6 +172,9 @@ internal fun NewRoutineSheet(here: Here, agentId: String? = null, onClose: () ->
         }
         if (agents.isEmpty()) Note("Make an agent first: a routine gives its tasks to one.")
         else PickRow("Agent", agents.map { Option(it.id, it.name) }, agent, { agent = it }, enabled = !work.busy)
+        if (here.levels.hasSteps && agents.isNotEmpty()) Field("What follows", hint = stepsHint(steps)) {
+            StepsField(here, steps, { steps = it }, !work.busy)
+        }
         ScheduleField(schedule, { schedule = it }, !work.busy)
         Field("Time zone", hint = "Its times are in this zone, summer time included.") {
             Input(zone, { zone = it }, "Time zone", enabled = !work.busy)
@@ -209,6 +219,14 @@ fun RoutineScreen(here: Here, id: String) {
                 Trouble(work.error)
                 Label("What to do")
                 EditRow("Instructions", routine.instructions.ifEmpty { "Nothing written. Each task has only its title." }, { editor = "instructions" })
+                if (here.levels.hasSteps) {
+                    Label("What follows")
+                    EditRow("Steps", stepsText(here, routine.steps).ifEmpty { "Nothing. The task is all there is to it." }, { editor = "steps" })
+                    routine.lastOccasion?.let { last ->
+                        Note("Last time: ${last.title}", Modifier.padding(top = 12.dp))
+                        OccasionSteps(here, last) { changed = null; routines.refresh() }
+                    }
+                }
                 Label("Settings")
                 Note("Press a line to change it.")
                 Hairline()
@@ -264,12 +282,15 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
         "instructions" -> Triple("What to do", routine.instructions, "The description of each task it makes.")
         "title" -> Triple("Title", routine.title, "Each task is called this, with its date.")
         "agent_id" -> Triple("Agent", routine.agentId, "Who gets each task it makes.")
+        "steps" -> Triple("What follows", "", if (routine.lastOccasion?.state == "open" && routine.steps.isNotEmpty())
+            "Each step gets its own task when the one before is done. Saving stops the steps that have not started yet." else "")
         "schedule" -> Triple("When", "", "It is next due at the first such time from now; missed times are not made up.")
         "time_zone" -> Triple("Time zone", routine.timeZone, "Its times are in this zone, summer time included.")
         else -> Triple("Tell me", routine.notify, "When to send a notification for this routine.")
     }
     var text by remember(field) { mutableStateOf(initial) }
     var schedule by remember(field) { mutableStateOf(routine.schedule.draft()) }
+    var steps by remember(field) { mutableStateOf(routine.steps) }
     var problem by remember(field) { mutableStateOf<String?>(null) }
     val work = rememberWork()
     Sheet(label, close, busy = work.busy, error = problem ?: work.error,
@@ -280,6 +301,7 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
                     field == "title" && text.isBlank() -> "Give the routine a title."
                     field == "time_zone" && text.isBlank() -> "Choose a time zone."
                     field == "schedule" -> schedule.problem()
+                    field == "steps" -> stepsProblem(steps, routine.agentId, here.all.agentList)
                     else -> null
                 }
                 if (problem == null) {
@@ -287,10 +309,11 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
                     val unchanged = if (field == "schedule") {
                         val original = routine.schedule.draft()
                         original.problem() == null && schedule.wire() == original.wire()
-                    } else value == initial
+                    } else if (field == "steps") stepsWire(steps) == stepsWire(routine.steps)
+                    else value == initial
                     if (unchanged) close() else work.run {
                         saved(here.api.projects.updateRoutine(routine.id, buildJsonObject {
-                            put(field, if (field == "schedule") schedule.wire() else JsonPrimitive(value))
+                            put(field, when (field) { "schedule" -> schedule.wire(); "steps" -> stepsWire(steps); else -> JsonPrimitive(value) })
                         }))
                         close()
                     }
@@ -299,6 +322,7 @@ private fun RoutineEditSheet(here: Here, routine: Routine, field: String, close:
         },
     ) {
         when (field) {
+            "steps" -> { StepsField(here, steps, { steps = it }, !work.busy); Note(hint.ifEmpty { stepsHint(steps) }) }
             "schedule" -> { ScheduleField(schedule, { schedule = it }, !work.busy); Note(hint) }
             "agent_id" -> {
                 val agents = here.all.agentList.map { Option(it.id, it.name) }

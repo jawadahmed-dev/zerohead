@@ -72,7 +72,9 @@ impl Engine {
         run: &RunId,
         mut edit: zerohead_store::AutomationEdit,
     ) -> Result<Approval> {
-        use crate::routines::{check_instructions, check_schedule, check_title, check_zone};
+        use crate::routines::{
+            check_instructions, check_schedule, check_steps, check_title, check_zone,
+        };
         use zerohead_store::AutomationEdit::*;
         let db = self.inner.store.company(company)?;
         match &mut edit {
@@ -81,6 +83,7 @@ impl Engine {
                 check_instructions(&p.instructions)?;
                 check_schedule(&p.schedule)?;
                 check_zone(&p.time_zone)?;
+                p.steps = p.steps.take().map(check_steps).transpose()?;
             }
             ChangeRoutine(p) => {
                 p.title = p.title.as_deref().map(check_title).transpose()?;
@@ -93,6 +96,7 @@ impl Engine {
                 if let Some(v) = &p.time_zone {
                     check_zone(v)?;
                 }
+                p.steps = p.steps.take().map(check_steps).transpose()?;
             }
             Trigger(p) => {
                 if &p.company_id != company || !p.config.is_object() && !p.config.is_null() {
@@ -111,8 +115,10 @@ impl Engine {
                 if let Some(v) = &p.template {
                     crate::triggers::check_template(v)?;
                 }
+                p.steps = p.steps.take().map(check_steps).transpose()?;
             }
             ChangeTrigger(p) => {
+                p.steps = p.steps.take().map(check_steps).transpose()?;
                 self.check_trigger_patch(
                     company,
                     &p.trigger_id,
@@ -123,6 +129,7 @@ impl Engine {
                         per_hour: p.per_hour,
                         per_day: p.per_day,
                         resume: p.resume,
+                        steps: p.steps.clone(),
                         paused: p.paused,
                         release: false,
                     },
@@ -387,6 +394,7 @@ impl Engine {
         )?;
         if let Some(event) = decided.automation {
             self.publish(company_id, event);
+            self.announce_steps(company_id);
         }
         let approval = decided.approval;
         if approval.kind == zerohead_core::AUTOMATION_CHANGE_KIND

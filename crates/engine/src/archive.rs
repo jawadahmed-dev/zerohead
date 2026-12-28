@@ -57,6 +57,7 @@ impl Engine {
         }
         self.announce_ended(company_id, db, archived.ended);
         self.announce_routines(company_id, db, &archived.routines);
+        self.announce_steps(company_id);
         // The agent left its team, so a team budget may count less now: work the holds out
         // again, whether or not any team moved with it.
         self.refresh_team_holds(company_id);

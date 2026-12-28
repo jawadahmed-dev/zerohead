@@ -12,11 +12,13 @@ import {
   useUpdateRoutine,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasInbox, hasRoutines } from "../api/serverInfo";
-import type { RoutineNotify, RoutinesUpdateParams } from "../api/types";
+import { hasInbox, hasRoutines, hasSteps } from "../api/serverInfo";
+import type { NextStep, RoutineNotify, RoutinesUpdateParams } from "../api/types";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { Line, Pick, useLineEditor } from "../components/agent/AgentLines";
+import { OccasionSteps } from "../components/routines/OccasionSteps";
 import { ScheduleField } from "../components/routines/ScheduleField";
+import { StepsField, StepsShown } from "../components/routines/StepsField";
 import { ErrorState, InlineAlert, OfflineState } from "../components/ui";
 import { VoiceDictateButton } from "../components/voice/VoiceDictateButton";
 import { formatErrorMessage } from "../lib/errors";
@@ -33,6 +35,7 @@ import {
   scheduleWords,
   type ScheduleDraft,
 } from "../lib/routines";
+import { cleanSteps, stepsProblem } from "../lib/steps";
 import { NoRoutinesHere, agentNameOf } from "./RoutinesPage";
 
 const sameDraft = (a: ScheduleDraft, b: ScheduleDraft) => JSON.stringify(scheduleOf(a)) === JSON.stringify(scheduleOf(b));
@@ -106,6 +109,10 @@ export function RoutineDetailPage() {
   const now = Date.now();
   const save = (patch: Omit<RoutinesUpdateParams, "company_id" | "routine_id">) =>
     update.mutateAsync({ company_id: companyId, routine_id: routine.id, ...patch });
+  const nameOf = (id: string) => agentNameOf(known.data, id);
+  // An older computer has no steps, and sends none.
+  const steps = routine.steps ?? [];
+  const occasion = routine.last_occasion;
   const zones = knownZones();
   const made = tasks.data ?? [];
 
@@ -217,6 +224,50 @@ export function RoutineDetailPage() {
               />
             </div>
           </section>
+
+          {hasSteps(connection.server) ? (
+            <section aria-labelledby="routine-steps-title" data-testid="routine-steps">
+              <h2 className="label" id="routine-steps-title">
+                What follows
+              </h2>
+              <div className="prose-box">
+                <Line<NextStep[]>
+                  editor={editor}
+                  readOnly={false}
+                  id="steps"
+                  label="What follows"
+                  prose
+                  long
+                  group
+                  shown={
+                    steps.length > 0 ? (
+                      <StepsShown steps={steps} nameOf={nameOf} />
+                    ) : (
+                      <span className="line-quiet">Nothing. The task is all there is to it.</span>
+                    )
+                  }
+                  saved={steps}
+                  clean={(draft) => (JSON.stringify(cleanSteps(draft)) === JSON.stringify(steps) ? steps : cleanSteps(draft))}
+                  check={(draft) => stepsProblem(draft, routine.agent_id, agents.data ?? [])}
+                  field={({ draft, set, id, busy }) => (
+                    <StepsField id={id} steps={draft} set={set} agents={agents.data ?? []} nameOf={nameOf} busy={busy} />
+                  )}
+                  hint={() =>
+                    occasion?.state === "open" && steps.length > 0
+                      ? "Each step gets its own task when the one before is done. Saving stops the steps that have not started yet."
+                      : "Each step gets its own task when the one before is done, and is given its result."
+                  }
+                  save={(value) => save({ steps: value })}
+                />
+              </div>
+              {occasion ? (
+                <>
+                  <h3 className="occasion-title">Last time: {occasion.title}</h3>
+                  <OccasionSteps companyId={companyId} occasion={occasion} nameOf={nameOf} />
+                </>
+              ) : null}
+            </section>
+          ) : null}
 
           <section aria-labelledby="routine-settings-title">
             <h2 className="label" id="routine-settings-title">

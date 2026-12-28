@@ -63,6 +63,7 @@ describe("weekOf", () => {
     time_zone: zone,
     paused: false,
     notify: "each_time",
+    steps: [],
     created_at: 1,
     updated_at: 1,
     ...extra,

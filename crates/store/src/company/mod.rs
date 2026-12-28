@@ -60,6 +60,8 @@ mod runs;
 /// The sign-in of a connector the owner signed in to.
 mod sign_ins;
 mod skills;
+mod steps;
+pub use steps::ChangedOccasion;
 mod tasks;
 mod teams;
 mod trackers;
@@ -168,6 +170,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0056_bot_reactions.sql"),
     include_str!("../../migrations/company/0057_agent_order.sql"),
     include_str!("../../migrations/company/0058_document_attachments.sql"),
+    include_str!("../../migrations/company/0059_steps.sql"),
 ];
 
 pub struct CompanyDb {
@@ -2361,6 +2364,7 @@ pub(crate) mod tests {
                     time_zone: "UTC".into(),
                     paused: false,
                     notify: zerohead_core::RoutineNotify::default(),
+                    steps: Vec::new(),
                     anchor_at: 1_000,
                 },
                 1_000,

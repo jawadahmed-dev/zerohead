@@ -541,6 +541,7 @@ fn execute(
                 time_zone: "UTC".into(),
                 paused: None,
                 notify: *notify,
+                steps: None,
             };
             if let Some(run) = proposal {
                 let a = state.engine.request_automation(

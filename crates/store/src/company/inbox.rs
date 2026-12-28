@@ -130,6 +130,10 @@ pub(super) fn inbox_item_from_row(row: &Row<'_>) -> rusqlite::Result<InboxItem> 
                 .map(str::to_owned)
         })
         .flatten();
+    let occasion_id = cause_key
+        .as_deref()
+        .and_then(|key| key.strip_prefix(super::steps::STOPPED_KEY))
+        .map(zerohead_core::OccasionId::from);
     Ok(InboxItem {
         root_id: get_opt_id(row, "root_id")?,
         root_revision: row.get("root_revision")?,
@@ -147,6 +151,7 @@ pub(super) fn inbox_item_from_row(row: &Row<'_>) -> rusqlite::Result<InboxItem> 
         connector_id: get_opt_id(row, "connector_id")?,
         proposal_id: row.get("proposal_id")?,
         bot_file_path,
+        occasion_id,
         read_at: row.get("read_at")?,
         done_at: row.get("done_at")?,
         created_at: row.get("created_at")?,
@@ -1270,7 +1275,11 @@ pub(super) fn sync_task_inbox(
     }
 
     // 4. Routine's task finished (`plan/29` §5).
-    if after.status == TaskStatus::Done && before.is_none_or(|b| b.status != TaskStatus::Done) {
+    //    A step that another one follows says nothing yet (`plan/59`): the last one does.
+    if after.status == TaskStatus::Done
+        && before.is_none_or(|b| b.status != TaskStatus::Done)
+        && super::steps::tells_its_end(tx, &after.id)?
+    {
         let routine_info: Option<(String, String)> = tx
             .query_row(
                 "SELECT r.id, r.title FROM tasks t

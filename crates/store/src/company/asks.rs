@@ -600,7 +600,7 @@ fn chosen(
 
 /// Gives the files to the new task. Only the rows are new: a file on disk stays as long as a row
 /// names it.
-fn copy_files(
+pub(super) fn copy_files(
     tx: &Transaction<'_>,
     files: &[AttachmentId],
     task: &TaskId,

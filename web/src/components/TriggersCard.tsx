@@ -13,16 +13,20 @@ import {
   useTriggerTypes,
   useUpdateTrigger,
 } from "../api/hooks";
+import { useApi } from "../api/provider";
+import { hasSteps } from "../api/serverInfo";
 import type {
   Agent,
   CompanyId,
   Connector,
+  NextStep,
   Trigger,
   TriggerResume,
   TriggerRule,
 } from "../api/types";
 import { formatErrorMessage } from "../lib/errors";
 import { formatRelativeTime, formatTimestamp } from "../lib/format";
+import { cleanSteps, stepsProblem } from "../lib/steps";
 import { COMPOSIO_SETTINGS_PATH, REMOTE_ACCESS_SETTINGS_PATH } from "../lib/settings";
 import {
   TRIGGER_DEFAULT_PER_DAY,
@@ -41,6 +45,8 @@ import {
   partitionConfigFields,
   type ConfigField,
 } from "../lib/triggers";
+import { OccasionSteps } from "./routines/OccasionSteps";
+import { StepsField, StepsShown } from "./routines/StepsField";
 import { Button, Card, Field, InlineAlert, Input, LoadingState, Select } from "./ui";
 
 /**
@@ -125,6 +131,8 @@ export function TriggersCard({
               companyId={companyId}
               trigger={trigger}
               agentName={nameOf(trigger.agent_id)}
+              agents={agents}
+              nameOf={(id) => nameOf(id) ?? "An agent"}
               taskNumber={taskNumber}
             />
           ))}
@@ -138,11 +146,15 @@ function TriggerRow({
   companyId,
   trigger,
   agentName,
+  agents,
+  nameOf,
   taskNumber,
 }: {
   companyId: CompanyId;
   trigger: Trigger;
   agentName: string | null;
+  agents: Agent[];
+  nameOf: (id: string) => string;
   taskNumber: (id: string) => number | undefined;
 }) {
   const update = useUpdateTrigger();
@@ -152,6 +164,9 @@ function TriggerRow({
   // The hold this row last asked to release: its button stays gone, so a second press finds nothing.
   const [released, setReleased] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The steps while they are being changed, or null.
+  const [steps, setSteps] = useState<NextStep[] | null>(null);
+  const stepsOn = hasSteps(useApi().connection.server) && trigger.rule === "create_task";
   const lock = useRef(false);
   const busy = update.isPending || remove.isPending;
   const hold = describeHold(trigger);
@@ -193,6 +208,54 @@ function TriggerRow({
           {hold}
         </p>
       ) : null}
+      {stepsOn && steps === null && (trigger.steps?.length ?? 0) > 0 ? (
+        <div data-testid="trigger-steps">
+          <StepsShown steps={trigger.steps} nameOf={nameOf} />
+        </div>
+      ) : null}
+      {stepsOn && trigger.last_occasion ? (
+        <OccasionSteps companyId={companyId} occasion={trigger.last_occasion} nameOf={nameOf} />
+      ) : null}
+      {steps !== null ? (
+        <div className="space-y-2.5">
+          <StepsField
+            id={`trigger-${trigger.id}-steps`}
+            steps={steps}
+            set={setSteps}
+            agents={agents}
+            nameOf={nameOf}
+            busy={busy}
+          />
+          {trigger.last_occasion?.state === "open" ? (
+            <p className="text-xs text-[var(--text-muted)]">
+              Saving stops the steps that have not started yet.
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSteps(null)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                const problem = stepsProblem(steps, trigger.agent_id, agents);
+                if (problem) {
+                  setError(problem);
+                  return;
+                }
+                void send(async () => {
+                  await update.mutateAsync({ ...ids, steps: cleanSteps(steps) });
+                  setSteps(null);
+                }, "Could not save the steps.");
+              }}
+            >
+              Save the steps
+            </Button>
+          </div>
+        </div>
+      ) : null}
       {error ? <InlineAlert>{error}</InlineAlert> : null}
       <div className="flex flex-wrap gap-2">
         {hold && released !== trigger.held?.since ? (
@@ -230,6 +293,11 @@ function TriggerRow({
         >
           {trigger.paused ? "Resume" : "Pause"}
         </Button>
+        {stepsOn && steps === null ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSteps(trigger.steps ?? [])}>
+            {(trigger.steps?.length ?? 0) > 0 ? "Change the steps" : "Add steps"}
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={() => setShowEvents((v) => !v)}>
           {showEvents ? "Hide events" : "Events"}
         </Button>
@@ -381,6 +449,8 @@ function AddTrigger({
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [ruleChoice, setRuleChoice] = useState<TriggerRule | null>(null);
   const [agentChoice, setAgentChoice] = useState<string | null>(null);
+  const stepsOn = hasSteps(useApi().connection.server);
+  const [steps, setSteps] = useState<NextStep[]>([]);
   const [template, setTemplate] = useState("");
   const [perHour, setPerHour] = useState(String(TRIGGER_DEFAULT_PER_HOUR));
   const [perDay, setPerDay] = useState(String(TRIGGER_DEFAULT_PER_DAY));
@@ -467,11 +537,17 @@ function AddTrigger({
       per_hour?: number;
       per_day?: number;
       resume?: TriggerResume;
+      steps?: NextStep[];
     } = {};
 
     if (rule === "create_task") {
       if (!effectiveAgentId) {
         setError("Choose the agent its tasks go to.");
+        return;
+      }
+      const problem = stepsProblem(steps, effectiveAgentId, agents);
+      if (problem) {
+        setError(problem);
         return;
       }
       const hour = parseTriggerCap(perHour);
@@ -487,6 +563,7 @@ function AddTrigger({
         per_hour: hour,
         per_day: day,
         resume,
+        ...(steps.length > 0 ? { steps: cleanSteps(steps) } : {}),
       };
     }
 
@@ -588,6 +665,25 @@ function AddTrigger({
           </Field>
         ) : null}
       </div>
+
+      {stepsOn && rule === "create_task" ? (
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-[var(--text)]">What follows</p>
+          <StepsField
+            id="trigger-steps"
+            steps={steps}
+            set={setSteps}
+            agents={agents}
+            nameOf={(id) => agents.find((a) => a.id === id)?.name ?? "An agent"}
+            busy={create.isPending}
+          />
+          <p className="text-xs text-[var(--text-muted)]">
+            {steps.length > 0
+              ? "Each step gets its own task when the one before is done, and is given its result."
+              : "Another agent can take over when the task is done."}
+          </p>
+        </div>
+      ) : null}
 
       {hasMoreOptions ? (
         <div className="space-y-3 border-t border-[var(--border)] pt-2.5">

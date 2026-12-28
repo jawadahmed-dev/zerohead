@@ -745,6 +745,7 @@ impl CompanyDb {
         // After the inputs of this change, because work that waits for a run is not over.
         if before_root.status.is_closed() && !after_root.status.is_closed() {
             super::handoffs::opened_again(&tx, id, now)?;
+            super::steps::opened_again(&tx, id, actor, now)?;
         }
 
         if root_needs_update {
@@ -1489,7 +1490,8 @@ fn update_task_inner_at(
                 "SELECT routine_id IS NOT NULL FROM tasks WHERE id = ?1",
                 [id.as_str()],
                 |row| row.get::<_, bool>(0),
-            )? {
+            )? || super::steps::is_step(tx, id)?
+            {
                 return Err(StoreError::Invalid(
                     "A routine task cannot become a personal todo.".into(),
                 ));
@@ -1885,6 +1887,11 @@ fn emit_closure_wakeups_batch(
                 ),
             )?;
         }
+    }
+
+    // 3. The step that follows a closed one (`plan/59`), whoever closed it and however.
+    for after in &newly_closed {
+        super::steps::settle(tx, &after.id, now)?;
     }
 
     Ok(())

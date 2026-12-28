@@ -48,6 +48,9 @@ data class Trigger(
     @SerialName("per_hour") val perHour: Int = 1,
     @SerialName("per_day") val perDay: Int = 5,
     @SerialName("open_task_id") val openTaskId: String? = null,
+    /** What follows a task it makes, from level 89. */
+    val steps: List<NextStep> = emptyList(),
+    @SerialName("last_occasion") val lastOccasion: Occasion? = null,
 )
 
 @Serializable

@@ -143,7 +143,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 293] = [
+pub const METHODS: [&str; 295] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -293,6 +293,8 @@ pub const METHODS: [&str; 293] = [
     "routines.resume",
     "routines.delete",
     "routines.run_now",
+    "steps.of_task",
+    "steps.go_on",
     "teams.list",
     "teams.create",
     "teams.update",
@@ -1968,6 +1970,10 @@ pub struct Methods {
     #[ts(rename = "routines.run_now")]
     pub routines_run_now:
         MethodDef<crate::routines::RoutineParams, crate::routines::RoutineRunNowResult>,
+    #[ts(rename = "steps.of_task")]
+    pub steps_of_task: MethodDef<crate::steps::StepsOfTaskParams, crate::steps::StepsOfTaskResult>,
+    #[ts(rename = "steps.go_on")]
+    pub steps_go_on: MethodDef<crate::steps::StepsGoOnParams, crate::steps::StepsGoOnResult>,
     #[ts(rename = "teams.list")]
     pub teams_list: MethodDef<crate::teams::TeamsListParams, crate::teams::TeamsListResult>,
     #[ts(rename = "teams.create")]

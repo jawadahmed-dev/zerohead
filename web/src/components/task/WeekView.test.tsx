@@ -16,6 +16,7 @@ const DAILY: Routine = {
   paused: false,
   notify: "each_time",
   next_due_at: new Date(2026, 0, 14, 9, 0).getTime(),
+  steps: [],
   created_at: 1,
   updated_at: 1,
 };

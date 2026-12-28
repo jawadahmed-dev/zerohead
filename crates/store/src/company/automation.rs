@@ -2,7 +2,7 @@
 //! and application read the same rows under IMMEDIATE, including who may ask.
 use super::{
     ApprovalRequest, CompanyDb, NewRoutine, NewTrigger, RoutinePatch, TriggerPatch,
-    get_working_agent_in, routines, teams, triggers,
+    get_working_agent_in, routines, steps, teams, triggers,
 };
 use crate::{Result, StoreError};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -107,6 +107,18 @@ pub(super) fn check_trigger(tx: &Transaction<'_>, caller: &AgentId, t: &Trigger)
     Ok(())
 }
 
+/// An agent starts steps only for agents in its reach. Pausing them needs less.
+pub(super) fn check_steps_reach(
+    tx: &Transaction<'_>,
+    caller: &AgentId,
+    steps: &[NextStep],
+) -> Result<()> {
+    for step in steps {
+        check_target(tx, caller, &step.agent_id)?;
+    }
+    Ok(())
+}
+
 /// "hour", "2 hours", "90 minutes", for after "every".
 fn interval_words(seconds: i64) -> String {
     let (count, unit) = match seconds {
@@ -139,6 +151,16 @@ pub(super) fn set_authorized(
         )?;
     }
     Ok(())
+}
+
+/// "Then Bo: Check it.", one line for each step, in full: the owner agrees to all of it.
+fn steps_words(tx: &Transaction<'_>, steps: &[NextStep]) -> Result<String> {
+    let mut words = String::new();
+    for step in steps {
+        let name = teams::read_agent(tx, &step.agent_id)?.name;
+        words.push_str(&format!("\nThen {name}: {}", step.instructions));
+    }
+    Ok(words)
 }
 
 fn routine_words(r: &NewRoutine, name: &str) -> String {
@@ -280,6 +302,7 @@ fn review(
                         time_zone: p.time_zone.clone(),
                         paused: p.paused.unwrap_or(false),
                         notify: p.notify.unwrap_or_default(),
+                        steps: p.steps.clone().unwrap_or_default(),
                         anchor_at: 0,
                     },
                 )
@@ -303,9 +326,14 @@ fn review(
                     time_zone: old.time_zone,
                     paused: old.paused,
                     notify: old.notify,
+                    steps: old.steps,
                     anchor_at: 0,
                 };
                 before = routine_words(&r, &target(&r.agent_id)?.name);
+                for step in &r.steps {
+                    target(&step.agent_id)?;
+                }
+                before.push_str(&steps_words(tx, &r.steps)?);
                 if let AutomationEdit::ChangeRoutine(p) = edit {
                     if let Some(v) = &p.title {
                         r.title = v.clone()
@@ -325,12 +353,19 @@ fn review(
                     if let Some(v) = p.notify {
                         r.notify = v
                     }
+                    if let Some(v) = &p.steps {
+                        r.steps = v.clone()
+                    }
                 } else {
                     r.paused = false;
                 }
                 (Some(id.clone()), r)
             };
             let name = target(&r.agent_id)?.name;
+            for step in &r.steps {
+                target(&step.agent_id)?;
+            }
+            steps::check(tx, Some(&r.agent_id), &r.steps)?;
             let destination = id
                 .as_ref()
                 .map(ToString::to_string)
@@ -342,7 +377,7 @@ fn review(
                     "{} routine for {name}",
                     if id.is_some() { "Change" } else { "New" }
                 ),
-                routine_words(&r, &name),
+                routine_words(&r, &name) + &steps_words(tx, &r.steps)?,
                 Change::Routine(id, r),
             )
         }
@@ -365,6 +400,7 @@ fn review(
                             per_hour: p.per_hour.unwrap_or(TRIGGER_DEFAULT_PER_HOUR),
                             per_day: p.per_day.unwrap_or(TRIGGER_DEFAULT_PER_DAY),
                             resume: p.resume.unwrap_or_default(),
+                            steps: p.steps.clone().unwrap_or_default(),
                         },
                         false,
                         app,
@@ -395,6 +431,7 @@ fn review(
                         per_hour: old.per_hour,
                         per_day: old.per_day,
                         resume: old.resume,
+                        steps: old.steps,
                     };
                     before = trigger_words(
                         &t,
@@ -405,6 +442,10 @@ fn review(
                             .transpose()?,
                         old.paused,
                     );
+                    for step in &t.steps {
+                        target(&step.agent_id)?;
+                    }
+                    before.push_str(&steps_words(tx, &t.steps)?);
                     let paused = p.paused.unwrap_or(old.paused);
                     if paused != old.paused {
                         provision = Some(Provision::Toggle(t.composio_trigger_id.clone(), !paused));
@@ -415,6 +456,7 @@ fn review(
                     t.per_hour = p.per_hour.unwrap_or(t.per_hour);
                     t.per_day = p.per_day.unwrap_or(t.per_day);
                     t.resume = p.resume.unwrap_or(t.resume);
+                    t.steps = p.steps.clone().unwrap_or(t.steps);
                     (Some(old.id), t, paused, app, acct)
                 }
                 _ => unreachable!(),
@@ -434,6 +476,10 @@ fn review(
                 return Err(stale());
             }
             triggers::check_caps(t.per_hour, t.per_day)?;
+            for step in &t.steps {
+                target(&step.agent_id)?;
+            }
+            steps::check(tx, t.agent_id.as_ref(), &t.steps)?;
             let destination = id
                 .as_ref()
                 .map(ToString::to_string)
@@ -445,7 +491,7 @@ fn review(
                     "{} trigger for {app}",
                     if id.is_some() { "Change" } else { "New" }
                 ),
-                trigger_words(&t, &app, name, paused),
+                trigger_words(&t, &app, name, paused) + &steps_words(tx, &t.steps)?,
                 Change::Trigger(id, t, paused),
             )
         }
@@ -738,6 +784,7 @@ pub(super) fn settle(
                     time_zone: Some(r.time_zone),
                     paused: Some(r.paused),
                     notify: Some(r.notify),
+                    steps: Some(r.steps),
                 };
                 CompanyDb::update_routine_in(tx, &actor, &id, patch, "routine.updated", now, due)?
             } else {
@@ -756,6 +803,7 @@ pub(super) fn settle(
                     per_hour: Some(t.per_hour),
                     per_day: Some(t.per_day),
                     resume: Some(t.resume),
+                    steps: Some(t.steps),
                     paused: Some(paused),
                     release: false,
                 };

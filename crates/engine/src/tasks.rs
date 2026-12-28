@@ -298,6 +298,7 @@ impl Engine {
                 },
             );
         }
+        self.announce_steps(company_id);
         Ok(outcome)
     }
 

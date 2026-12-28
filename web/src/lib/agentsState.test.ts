@@ -663,6 +663,7 @@ describe("an expired Composio account", () => {
       resume: "owner",
       paused: false,
       tasks_today: 30,
+      steps: [],
       created_at: 0,
       updated_at: 0,
       ...extra,

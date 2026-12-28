@@ -7,6 +7,10 @@ import app.zerohead.mobile.model.Connector
 import app.zerohead.mobile.model.Trigger
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.shared.OccasionSteps
+import app.zerohead.mobile.shared.StepsField
+import app.zerohead.mobile.shared.stepsHint
+import app.zerohead.mobile.shared.stepsText
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.*
 
@@ -51,6 +55,10 @@ internal fun ConnectorTriggers(here: Here, connector: Connector) {
             Card {
                 Text(trigger.name)
                 Note(if (trigger.rule == "record") "Records events" else "Creates a task for ${here.all.nameOf(trigger.agentId)}")
+                if (here.levels.hasSteps && trigger.rule == "create_task") {
+                    if (trigger.steps.isNotEmpty()) Note(stepsText(here, trigger.steps))
+                    trigger.lastOccasion?.let { last -> OccasionSteps(here, last) { triggers.refresh() } }
+                }
                 if (trigger.paused) Note("Paused")
                 else trigger.held?.takeIf { trigger.rule == "create_task" }?.let { hold ->
                     Note("Reached its limit of ${hold.limit} tasks ${if (hold.cap == "day") "today" else "this hour"}.")
@@ -136,6 +144,8 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
     var hour by remember { mutableStateOf(trigger?.perHour?.toString() ?: "6") }
     var day by remember { mutableStateOf(trigger?.perDay?.toString() ?: "30") }
     var resume by remember { mutableStateOf(trigger?.resume ?: "owner") }
+    var steps by remember { mutableStateOf(trigger?.steps.orEmpty()) }
+    var problem by remember { mutableStateOf<String?>(null) }
     val list = types?.value.orEmpty()
     val current = list.firstOrNull { it.slug == selected } ?: list.singleOrNull()
     val fields = remember(current) { current?.config?.let(::triggerFields).orEmpty() }
@@ -145,12 +155,13 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
     val dayCap = triggerCap(day)
     Sheet(
         if (trigger == null) "Add a trigger" else "Edit ${trigger.name}",
-        close, busy = work.busy, error = work.error,
+        close, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
         main = {
             MainButton(if (trigger == null) "Add trigger" else "Save trigger",
                 enabled = !work.busy && (trigger != null || current != null) && (!creates || agent.isNotBlank() && hourCap != null && dayCap != null)) {
-                work.run {
+                problem = if (creates) stepsProblem(steps, agent, bots) else null
+                if (problem == null) work.run {
                     val fieldsToSend: JsonObjectBuilder.() -> Unit = {
                         put("rule", rule)
                         if (creates) {
@@ -159,6 +170,7 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
                             put("per_hour", requireNotNull(hourCap))
                             put("per_day", requireNotNull(dayCap))
                             put("resume", resume)
+                            if (here.levels.hasSteps && stepsWire(steps) != stepsWire(trigger?.steps.orEmpty())) put("steps", stepsWire(steps))
                         } else if (trigger != null) {
                             put("agent_id", JsonNull)
                             put("template", JsonNull)
@@ -200,6 +212,10 @@ private fun TriggerEditor(here: Here, connector: Connector, trigger: Trigger?, c
         if (creates) {
             Field("Agent") {
                 Select("Agent", listOf(Option("", "Choose an agent")) + bots.map { Option(it.id, it.name) }, agent, { agent = it }, enabled = !work.busy)
+            }
+            if (here.levels.hasSteps) Field("What follows", hint = if (trigger?.lastOccasion?.state == "open" && trigger.steps.isNotEmpty())
+                "Changing them stops the steps that have not started yet." else stepsHint(steps)) {
+                StepsField(here, steps, { steps = it }, !work.busy)
             }
             Field("Task title (optional)") { Input(template, { template = it }, "Task title (optional)", enabled = !work.busy) }
             Field("Tasks an hour, at most", hint = "0 to 60") { Input(hour, { hour = it }, "Tasks an hour, at most", enabled = !work.busy) }

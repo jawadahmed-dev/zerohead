@@ -1075,6 +1075,10 @@ impl CompanyDb {
             None
         };
         super::handoffs::after_run(&tx, &run, now)?;
+        if let Some(task) = &run.task_id {
+            // It can have closed its task before it ended. Its answer is there only now.
+            super::steps::settle(&tx, task, now)?;
+        }
         tx.commit()?;
         Ok((run, comment))
     }
@@ -1198,6 +1202,8 @@ impl CompanyDb {
         }
         // Work that ended without anybody noticing, and what this restart ended.
         super::handoffs::settle_all(&tx, now)?;
+        // The scheduler's pass says what is wrong when one cannot be decided.
+        let _ = super::steps::settle_all(&tx, now)?;
         tx.commit()?;
         Ok(failed_runs)
     }

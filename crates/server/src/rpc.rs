@@ -17,8 +17,9 @@ use zerohead_core::{
     MemoryGraphLink, MemoryGraphLinkKind, MemoryGraphPage, MemoryPlace, MemoryProposalResolution,
     RoutineParams, RoutineResult, RoutineRunNowResult, RoutinesCreateParams, RoutinesListParams,
     RoutinesListResult, RoutinesUpdateParams, RpcError, SlashExecuteParams, SlashInvocation,
-    SlashOutcome, SlashSurface, TaskId, TaskKind, TaskPriority, TaskStatus, TeamId, TeamParams,
-    TeamResult, TeamsCreateParams, TeamsListParams, TeamsListResult, TeamsUpdateParams, now_ms,
+    SlashOutcome, SlashSurface, StepsGoOnParams, StepsGoOnResult, StepsOfTaskParams,
+    StepsOfTaskResult, TaskId, TaskKind, TaskPriority, TaskStatus, TeamId, TeamParams, TeamResult,
+    TeamsCreateParams, TeamsListParams, TeamsListResult, TeamsUpdateParams, now_ms,
 };
 use zerohead_engine::bot_files::check_bot_text;
 use zerohead_engine::memory::{
@@ -298,6 +299,8 @@ pub(crate) fn dispatch(
         "routines.resume" => call(raw, |p| routines_resume(state, p)),
         "routines.delete" => call(raw, |p| routines_delete(state, p)),
         "routines.run_now" => call(raw, |p| routines_run_now(state, p)),
+        "steps.of_task" => call(raw, |p| steps_of_task(state, p)),
+        "steps.go_on" => call(raw, |p| steps_go_on(state, p)),
         "teams.list" => call(raw, |p| teams_list(state, p)),
         "teams.create" => call(raw, |p| teams_create(state, p)),
         "teams.update" => call(raw, |p| teams_update(state, p)),
@@ -1265,6 +1268,22 @@ fn routines_run_now(state: &AppState, p: RoutineParams) -> Outcome<RoutineRunNow
         .engine
         .run_routine_now(&p.company_id, &p.routine_id, now_ms())?;
     Ok(RoutineRunNowResult { routine, task })
+}
+
+/// The steps a task is one of (`plan/59`), for its page. A task of no such line has none.
+fn steps_of_task(state: &AppState, p: StepsOfTaskParams) -> Outcome<StepsOfTaskResult> {
+    let db = state.store.company(&p.company_id)?;
+    Ok(StepsOfTaskResult {
+        occasion: db.occasion_of_task(&p.task_id)?,
+    })
+}
+
+fn steps_go_on(state: &AppState, p: StepsGoOnParams) -> Outcome<StepsGoOnResult> {
+    let (occasion, task) =
+        state
+            .engine
+            .go_on_with_steps(&p.company_id, &p.occasion_id, p.agent_id.as_ref())?;
+    Ok(StepsGoOnResult { occasion, task })
 }
 
 // Tasks

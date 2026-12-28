@@ -394,6 +394,7 @@ async fn provision_create(
         per_hour: p.per_hour.unwrap_or(TRIGGER_DEFAULT_PER_HOUR),
         per_day: p.per_day.unwrap_or(TRIGGER_DEFAULT_PER_DAY),
         resume: p.resume.unwrap_or_default(),
+        steps: p.steps.clone().unwrap_or_default(),
     };
     Ok(new)
 }
@@ -417,6 +418,7 @@ pub(crate) async fn update(
         per_hour: p.per_hour,
         per_day: p.per_day,
         resume: p.resume,
+        steps: p.steps,
         release: p.release == Some(true),
     };
     // The whole change is checked before anything changes at Composio.

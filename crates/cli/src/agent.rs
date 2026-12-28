@@ -709,6 +709,9 @@ pub(crate) enum RoutineAction {
         /// Owner notification mode (`each_time`, `only_when_needed`, or `never`).
         #[arg(long)]
         notify: Option<String>,
+        /// What follows its task, in order, as a JSON list of `{"agent_id", "instructions"}`.
+        #[arg(long = "steps-json", value_name = "JSON")]
+        steps_json: Option<String>,
     },
     /// Update an in-scope routine (`routine_update`).
     Update {
@@ -736,6 +739,9 @@ pub(crate) enum RoutineAction {
         time_zone: Option<String>,
         #[arg(long)]
         notify: Option<String>,
+        /// What follows its task, in order, as a JSON list of `{"agent_id", "instructions"}`.
+        #[arg(long = "steps-json", value_name = "JSON")]
+        steps_json: Option<String>,
     },
     /// Pause an in-scope routine (`routine_pause`).
     Pause { routine_id: String },
@@ -781,6 +787,9 @@ pub(crate) enum TriggerAction {
         /// How a held trigger resumes: `owner` or `auto`.
         #[arg(long)]
         resume: Option<String>,
+        /// What follows its task, in order, as a JSON list of `{"agent_id", "instructions"}`.
+        #[arg(long = "steps-json", value_name = "JSON")]
+        steps_json: Option<String>,
     },
     /// Update an in-scope Composio trigger (`trigger_update`).
     Update {
@@ -812,6 +821,9 @@ pub(crate) enum TriggerAction {
         /// How a held trigger resumes: `owner` or `auto`.
         #[arg(long)]
         resume: Option<String>,
+        /// What follows its task, in order, as a JSON list of `{"agent_id", "instructions"}`.
+        #[arg(long = "steps-json", value_name = "JSON")]
+        steps_json: Option<String>,
     },
     /// Delete an in-scope Composio trigger (`trigger_delete`).
     Delete { trigger_id: String },
@@ -1152,6 +1164,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 time_zone,
                 paused,
                 notify,
+                steps_json,
             } => {
                 let schedule =
                     parse_routine_schedule(daily, weekdays, at, every_hours, schedule_json)?
@@ -1176,6 +1189,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 if paused {
                     arguments["paused"] = json!(true);
                 }
+                add_steps(&mut arguments, steps_json)?;
                 ("routine_create".into(), arguments)
             }
             RoutineAction::Update {
@@ -1191,6 +1205,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 schedule_json,
                 time_zone,
                 notify,
+                steps_json,
             } => {
                 let schedule =
                     parse_routine_schedule(daily, weekdays, at, every_hours, schedule_json)?;
@@ -1210,6 +1225,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 if let Some(schedule) = schedule {
                     arguments["schedule"] = schedule;
                 }
+                add_steps(&mut arguments, steps_json)?;
                 ("routine_update".into(), arguments)
             }
             RoutineAction::Pause { routine_id } => {
@@ -1245,6 +1261,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 per_hour,
                 per_day,
                 resume,
+                steps_json,
             } => {
                 let mut arguments = object([
                     ("connector_id", Some(connector)),
@@ -1273,6 +1290,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 if let Some(per_day) = per_day {
                     arguments["per_day"] = json!(per_day);
                 }
+                add_steps(&mut arguments, steps_json)?;
                 ("trigger_create".into(), arguments)
             }
             TriggerAction::Update {
@@ -1286,6 +1304,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 per_hour,
                 per_day,
                 resume,
+                steps_json,
             } => {
                 let mut arguments = object([
                     ("trigger_id", Some(trigger_id)),
@@ -1309,6 +1328,7 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 if let Some(per_day) = per_day {
                     arguments["per_day"] = json!(per_day);
                 }
+                add_steps(&mut arguments, steps_json)?;
                 ("trigger_update".into(), arguments)
             }
             TriggerAction::Delete { trigger_id } => {
@@ -1783,6 +1803,19 @@ fn browser_action_to_tool(action: BrowserAgentAction) -> (String, Value) {
             ]),
         ),
     }
+}
+
+/// Puts `--steps-json` into the arguments of a routine or trigger tool.
+fn add_steps(arguments: &mut Value, steps_json: Option<String>) -> Result<(), String> {
+    if let Some(text) = steps_json {
+        let steps: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("The steps are not JSON: {error}"))?;
+        if !steps.is_array() {
+            return Err("The steps must be a JSON list.".to_owned());
+        }
+        arguments["steps"] = steps;
+    }
+    Ok(())
 }
 
 /// Parses one of the CLI routine schedule flags into the MCP `RoutineSchedule` JSON object.

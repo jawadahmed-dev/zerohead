@@ -1047,6 +1047,33 @@ fn inbox_summary(
                     });
                 }
             }
+            (_, InboxItemKind::StepsStopped) => {
+                if item.read_at.is_none() {
+                    to_read += 1;
+                }
+                let notify = item
+                    .routine_id
+                    .as_ref()
+                    .and_then(|rid| routines_by_id.get(rid))
+                    .map(|r| r.notify)
+                    .unwrap_or(RoutineNotify::EachTime);
+                if notify != RoutineNotify::Never {
+                    // The task's page shows all steps and has the way to go on.
+                    let nav = item
+                        .task_id
+                        .as_ref()
+                        .map(|tid| format!("/tasks/{tid}"))
+                        .unwrap_or_else(|| "/inbox".into());
+                    alerts.push(Alert {
+                        id: format!("steps_stopped:{}", item.id),
+                        notice: Notice {
+                            title: "Steps stopped".into(),
+                            body: clip(&one_line(&item.title), 200),
+                            navigate: nav,
+                        },
+                    });
+                }
+            }
             (_, InboxItemKind::InReview) if item.read_at.is_none() => {
                 to_read += 1;
             }

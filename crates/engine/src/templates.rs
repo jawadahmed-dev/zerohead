@@ -23,8 +23,8 @@ use zerohead_core::{
     DEFAULT_RESERVATION_E7, ExportOptions, ExportStrippedCounts, FallbackMode, FallbackTarget,
     ImportMapping, ImportResult, MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UPLOAD_BYTES,
     MAX_BUNDLE_FILES, MAX_BUNDLE_PAGE_BYTES, MAX_BUNDLE_UNCOMPRESSED_BYTES, MAX_FALLBACK_CHAIN,
-    RoutineNotify, RoutineSchedule, SecretWarning, TaskKind, TaskPriority, TaskStatus, TeamId,
-    TeamPlace, TemplateSummary, enum_str, now_ms,
+    NextStep, RoutineNotify, RoutineSchedule, SecretWarning, TaskKind, TaskPriority, TaskStatus,
+    TeamId, TeamPlace, TemplateSummary, enum_str, now_ms,
 };
 use zerohead_memory::{Author, MemoryRepo, validate_path as validate_memory_path};
 use zerohead_runner::harness;
@@ -387,6 +387,15 @@ struct ManifestRoutine {
     #[serde(default)]
     paused: bool,
     #[serde(default)]
+    instructions: String,
+    /// What follows its task (`plan/59`). Last, because each is a table of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<ManifestStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ManifestStep {
+    agent: String,
     instructions: String,
 }
 
@@ -826,6 +835,19 @@ fn apply_import_in_staging(
         } else {
             routine.time_zone.clone()
         };
+        let steps = routine
+            .steps
+            .iter()
+            .map(|step| {
+                let agent_id = agent_ids.get(&step.agent).cloned().ok_or_else(|| {
+                    EngineError::Invalid(format!("unknown routine agent `{}`", step.agent))
+                })?;
+                Ok(NextStep {
+                    agent_id,
+                    instructions: step.instructions.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         db.create_routine(
             NewRoutine {
                 title: routine.title.clone(),
@@ -835,6 +857,7 @@ fn apply_import_in_staging(
                 time_zone,
                 paused: true,
                 notify: routine.notify,
+                steps,
                 anchor_at: now - now.rem_euclid(60_000),
             },
             now,
@@ -1135,6 +1158,25 @@ fn build_export_bundle(
             continue;
         };
         let slug = routine_slugs.alloc(&r.title, "routine");
+        // Steps go along whole or not at all: a line with a hole in it is another line.
+        let steps: Option<Vec<ManifestStep>> = r
+            .steps
+            .iter()
+            .map(|step| {
+                Some(ManifestStep {
+                    agent: agent_id_to_slug.get(&step.agent_id)?.clone(),
+                    instructions: normalize_lf(&step.instructions),
+                })
+            })
+            .collect();
+        let steps = steps.filter(|_| db.check_steps(Some(&r.agent_id), &r.steps).is_ok());
+        if steps.is_none() {
+            preview_warnings.push(format!(
+                "The steps after \"{}\" were left out, because one of them cannot be done as it is \
+                 set up now.",
+                r.title
+            ));
+        }
         manifest_routines.push(ManifestRoutine {
             slug,
             title: r.title,
@@ -1144,6 +1186,7 @@ fn build_export_bundle(
             notify: r.notify,
             paused: r.paused,
             instructions: normalize_lf(&r.instructions),
+            steps: steps.unwrap_or_default(),
         });
     }
     manifest_routines.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -2091,6 +2134,7 @@ fn parse_bundle_files(
                 zerohead_core::ROUTINE_INSTRUCTIONS_CHARS
             )));
         }
+        validate_routine_steps(r, &manifest.agents)?;
         validate_routine_schedule(&r.schedule)?;
         if !r.time_zone.eq_ignore_ascii_case("local") {
             crate::routines::zone_of(&r.time_zone)?;
@@ -2290,6 +2334,37 @@ fn validate_bundle_fallback_chain(chain: &[FallbackTarget]) -> Result<()> {
         let cfg = crate::fallback::target_to_config(target);
         agent_config::check_strings(&cfg).map_err(EngineError::Invalid)?;
         agent_config::prepare(target.adapter, None, &cfg).map_err(EngineError::Invalid)?;
+    }
+    Ok(())
+}
+
+/// The rules `create_routine` has for steps, before anything of the bundle is made.
+fn validate_routine_steps(routine: &ManifestRoutine, agents: &[ManifestAgent]) -> Result<()> {
+    let steps: Vec<NextStep> = routine
+        .steps
+        .iter()
+        .map(|step| NextStep {
+            agent_id: AgentId::from(step.agent.as_str()),
+            instructions: step.instructions.clone(),
+        })
+        .collect();
+    zerohead_core::check_steps_text(&steps)
+        .map_err(|why| EngineError::Invalid(format!("routine `{}`: {why}", routine.slug)))?;
+    let mut before = agents.iter().find(|agent| agent.slug == routine.agent);
+    for step in &routine.steps {
+        let Some(agent) = agents.iter().find(|agent| agent.slug == step.agent) else {
+            return Err(EngineError::Invalid(format!(
+                "routine `{}` references unknown agent `{}`",
+                routine.slug, step.agent
+            )));
+        };
+        if before.is_some_and(|b| b.trust == AgentTrust::Low && b.slug != agent.slug) {
+            return Err(EngineError::Invalid(format!(
+                "routine `{}` hands the words of an agent with low trust to `{}`",
+                routine.slug, step.agent
+            )));
+        }
+        before = Some(agent);
     }
     Ok(())
 }
@@ -3129,6 +3204,81 @@ mod tests {
                 .join("agents/solo/memory/knowledge/notes.md")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn steps_travel_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = test_engine(dir.path());
+        let company = engine.store().create_company("Acme").unwrap();
+        let db = engine.store().company(&company.id).unwrap();
+        let company_dir = engine.store().company_dir(&company.id);
+        let agent = |name: &str| {
+            db.create_agent(NewAgent {
+                name: name.into(),
+                title: "Writer".into(),
+                reports_to: None,
+                adapter: AdapterKind::ClaudeCode,
+                adapter_config: json!({}),
+                trust: AgentTrust::Trusted,
+                heartbeat_interval_s: None,
+                instructions: String::new(),
+                independent: false,
+                paused: false,
+                project_ids: vec![],
+                default_project_id: None,
+                fallback_chain: Vec::new(),
+                fallback_mode: None,
+                workspace_mode: None,
+                full_subagent_control: None,
+            })
+            .unwrap()
+        };
+        let (ada, bo) = (agent("Ada"), agent("Bo"));
+        db.create_routine(
+            NewRoutine {
+                title: "Evening post".into(),
+                instructions: "Write a post.".into(),
+                agent_id: ada.id.clone(),
+                schedule: RoutineSchedule::Daily { at: "18:00".into() },
+                time_zone: "UTC".into(),
+                paused: false,
+                notify: RoutineNotify::EachTime,
+                steps: vec![NextStep {
+                    agent_id: bo.id.clone(),
+                    instructions: "Check it.\nThen say so.".into(),
+                }],
+                anchor_at: 0,
+            },
+            0,
+            &|_, _, _| None,
+        )
+        .unwrap();
+
+        let (files, _, _, _) =
+            build_export_bundle(&company, &db, &company_dir, &ExportOptions::default()).unwrap();
+        let manifest: BundleManifest =
+            toml::from_str(std::str::from_utf8(&files["company.toml"]).unwrap()).unwrap();
+        assert_eq!(manifest.routines[0].steps[0].agent, "bo");
+        assert_eq!(
+            manifest.routines[0].steps[0].instructions,
+            "Check it.\nThen say so."
+        );
+        validate_routine_steps(&manifest.routines[0], &manifest.agents).unwrap();
+        let mut wrong = manifest.routines[0].clone();
+        wrong.steps[0].agent = "nobody".into();
+        assert!(validate_routine_steps(&wrong, &manifest.agents).is_err());
+        let mut low = manifest.agents.clone();
+        low.iter_mut().find(|a| a.slug == "ada").unwrap().trust = AgentTrust::Low;
+        assert!(validate_routine_steps(&manifest.routines[0], &low).is_err());
+
+        // With one of them gone, none goes along, and the owner is told.
+        engine.archive_agent(&company.id, &bo.id).unwrap();
+        let (files, preview, _, _) =
+            build_export_bundle(&company, &db, &company_dir, &ExportOptions::default()).unwrap();
+        let text = std::str::from_utf8(&files["company.toml"]).unwrap();
+        assert!(!text.contains("Then say so."), "{text}");
+        assert!(preview.warnings.iter().any(|w| w.contains("Evening post")));
     }
 
     #[test]
