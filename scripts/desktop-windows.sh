@@ -22,10 +22,9 @@ esac
 
 get_tauri_cli "$target"
 carry_server "$server_dir" windows-x86_64 zerohead.exe
-# The C runtime inside, as in the server, so the app needs no Visual C++ runtime.
-export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
 build_app "$target" nsis
-scripts/check-windows-imports.sh "desktop/target/$target/release/zerohead-desktop.exe"
+# Tauri puts the Visual C++ runtime inside by itself, so nobody has to install it.
+scripts/check-windows-imports.sh --system-ucrt "desktop/target/$target/release/zerohead-desktop.exe"
 
 releases="$out/releases/$version"
 mkdir -p "$releases"

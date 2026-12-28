@@ -7,11 +7,14 @@
 #   scripts/release-upload.sh <release folder> <version> [<platform>...]
 #
 # The platforms are linux-x86_64, macos-aarch64 and windows-x86_64; with none named, all three
-# must be in the folder. Needs R2_ACCOUNT_ID, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and `aws`.
+# must be in the folder. The desktop app's are the same with desktop- before them (scripts/desktop-*.sh),
+# and are always named. scripts/release-files.sh has the files of each. Needs R2_ACCOUNT_ID, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and `aws`.
 #
 #   releases/<version>/zerohead-<version>-<platform>.tar.gz(.sha256, .signed)   never replaced
 #                      (.zip instead of .tar.gz for windows-x86_64)
+#   releases/<version>/zerohead-desktop-<version>-<name>(.sha256, .signed)      never replaced
 #   latest/<platform>                                                          written last
+#   latest/desktop-<system>.json     what the app's updater reads, only when its file has a .sig
 #
 # Its rules, where "every platform" is every one named (or all three when none is):
 #   - Every platform is checked before anything is uploaded: a folder missing one, or with no
@@ -28,15 +31,19 @@
 #     the same bytes.
 #   - A version whose archive is in the bucket keeps what is published: a release made before
 #     signing existed gets no .signed file now.
+#   - The app's updater needs a signature of the very file that is published. It goes up as <file>.sig
+#     before the file (scripts/desktop-update-sign.py), and the .json is made from the published one. A
+#     version published without a .sig gets no .json, and the one of the version before stays.
 #   - A question the bucket did not answer is an error. It is never read as "not there".
 #   - Run again for a version that is fully published, it uploads nothing and succeeds; for one
 #     whose upload stopped halfway, it uploads what is missing, platform by platform, and writes
 #     latest/ from the published checksums.
 #
-# It prints sha256_<platform, with _ for ->=<checksum of the published archive> for each platform,
-# and appends those lines to $GITHUB_OUTPUT when set.
+# It prints sha256_<platform, with _ for ->=<checksum of the published archive> for each platform
+# (for the desktop app, sha256_desktop_<the end of the file's name, with _> for each file), and appends those lines to $GITHUB_OUTPUT when set.
 set -euo pipefail
 
+files_of="$(dirname "$0")/release-files.sh"
 dist="${1:?usage: scripts/release-upload.sh <release folder> <version> [<platform>...]}"
 version="${2:?usage: scripts/release-upload.sh <release folder> <version> [<platform>...]}"
 shift 2
@@ -58,26 +65,41 @@ fail() {
 }
 
 # The folder, every platform, before anything is asked of the bucket.
-declare -A file sum type
+# `files` has each platform's file names, `sum` each file's checksum.
+declare -A files sum
 for p in "${platforms[@]}"; do
-  case "$p" in
-    linux-x86_64 | macos-aarch64) ext=tar.gz type[$p]=application/gzip ;;
-    windows-x86_64) ext=zip type[$p]=application/zip ;;
-    *) fail "zerohead has no release for '$p'; nothing uploaded" ;;
-  esac
+  files[$p]="$("$files_of" "$p" "$version" 2>/dev/null)" || fail "zerohead has no release for '$p'; nothing uploaded"
   latest_file="$dist/latest/$p"
   [ -f "$latest_file" ] || fail "$dist has no latest/$p; nothing uploaded"
   [ "$(sed -n 's/^version=//p' "$latest_file")" = "$version" ] || fail "the $p build in $dist is not version $version"
-  file[$p]="$(sed -n 's/^file=//p' "$latest_file")"
-  sum[$p]="$(sed -n 's/^sha256=//p' "$latest_file")"
-  [ "${file[$p]}" = "zerohead-$version-$p.$ext" ] || fail "latest/$p in $dist names '${file[$p]}', not the archive of $version"
-  archive="$dist/releases/$version/${file[$p]}"
-  [ -f "$archive" ] && [ -f "$archive.sha256" ] || fail "$dist has no $p archive with its checksum for $version"
-  [ -f "$archive.signed" ] || fail "$dist has no signed statement for $p $version (scripts/release-sign.sh); nothing uploaded"
-  [ "$(sed -n 's/^platform=//p' "$archive.signed")" = "$p" ] && [ "$(sed -n 's/^version=//p' "$archive.signed")" = "$version" ] &&
-    [ "$(sed -n 's/^file=//p' "$archive.signed")" = "${file[$p]}" ] && [ "$(sed -n 's/^sha256=//p' "$archive.signed")" = "${sum[$p]}" ] ||
-    fail "the signed statement in $dist does not name $p, ${file[$p]} and checksum ${sum[$p]}; nothing uploaded"
+  [ "$(sed -n 's/^file=//p' "$latest_file")" = "${files[$p]}" ] || fail "latest/$p in $dist names '$(sed -n 's/^file=//p' "$latest_file")', not the files of $version"
+  for f in ${files[$p]}; do
+    sum[$f]="$(sed -n "/^file=$f\$/{n;s/^sha256=//p;}" "$latest_file")"
+    [ -n "${sum[$f]}" ] || fail "latest/$p in $dist has no checksum for $f; nothing uploaded"
+    archive="$dist/releases/$version/$f"
+    [ -f "$archive" ] && [ -f "$archive.sha256" ] || fail "$dist has no $f with its checksum for $version"
+    [ -f "$archive.signed" ] || fail "$dist has no signed statement for $f (scripts/release-sign.sh); nothing uploaded"
+    [ "$(sed -n 's/^platform=//p' "$archive.signed")" = "$p" ] && [ "$(sed -n 's/^version=//p' "$archive.signed")" = "$version" ] &&
+      [ "$(sed -n 's/^file=//p' "$archive.signed")" = "$f" ] && [ "$(sed -n 's/^sha256=//p' "$archive.signed")" = "${sum[$f]}" ] ||
+      fail "the signed statement in $dist does not name $p, $f and checksum ${sum[$f]}; nothing uploaded"
+  done
 done
+content_type() {
+  case "$1" in
+    *.tar.gz) echo application/gzip ;;
+    *.zip) echo application/zip ;;
+    *) echo application/octet-stream ;;
+  esac
+}
+# The file the desktop app's updater takes, and how Tauri names the system.
+update_file() {
+  case "$1" in
+    desktop-windows-x86_64) echo "zerohead-desktop-$version-windows-x86_64-setup.exe" ;;
+    desktop-macos-aarch64) echo "zerohead-desktop-$version-macos-aarch64.app.tar.gz" ;;
+    desktop-linux-x86_64) echo "zerohead-desktop-$version-linux-x86_64.AppImage" ;;
+  esac
+}
+tauri_target() { sed 's/^desktop-//; s/^macos/darwin/' <<<"$1"; }
 
 notes_file="$dist/releases/$version/notes.json"
 notes_signed="$dist/releases/$version/notes.json.signed"
@@ -153,24 +175,27 @@ done
 # keeps what is published, and its published checksum is the one latest/ will name.
 pids=()
 for p in "${platforms[@]}"; do
-  (
-    key="releases/$version/${file[$p]}"
-    archive="$dist/$key"
-    if there "$key"; then
-      was="$(s3 cp "s3://$bucket/$key.sha256" - | cut -d' ' -f1)"
-      case "$was" in
-        "" | *[!0-9a-f]*) fail "$key in the bucket has no readable checksum" ;;
-      esac
-      printf '%s' "$was" >"$work/published-$p"
-      echo "$key was uploaded before; it is kept."
-      exit 0
-    fi
-    immutable "$archive.sha256" "$key.sha256" "text/plain; charset=utf-8"
-    immutable "$archive.signed" "$key.signed" "text/plain; charset=utf-8"
-    immutable "$archive" "$key" "${type[$p]}"
-    printf '%s' "${sum[$p]}" >"$work/published-$p"
-  ) &
-  pids+=("$!")
+  for f in ${files[$p]}; do
+    (
+      key="releases/$version/$f"
+      archive="$dist/$key"
+      if there "$key"; then
+        was="$(s3 cp "s3://$bucket/$key.sha256" - | cut -d' ' -f1)"
+        case "$was" in
+          "" | *[!0-9a-f]*) fail "$key in the bucket has no readable checksum" ;;
+        esac
+        printf '%s' "$was" >"$work/published-$f"
+        echo "$key was uploaded before; it is kept."
+        exit 0
+      fi
+      immutable "$archive.sha256" "$key.sha256" "text/plain; charset=utf-8"
+      immutable "$archive.signed" "$key.signed" "text/plain; charset=utf-8"
+      if [ -f "$archive.sig" ]; then immutable "$archive.sig" "$key.sig" "text/plain; charset=utf-8"; fi
+      immutable "$archive" "$key" "$(content_type "$f")"
+      printf '%s' "${sum[$f]}" >"$work/published-$f"
+    ) &
+    pids+=("$!")
+  done
 done
 
 if [ "$has_notes" -eq 1 ]; then
@@ -188,19 +213,33 @@ if [ "$has_notes" -eq 1 ]; then
 fi
 wait_all "${pids[@]}"
 
-declare -A published
-for p in "${platforms[@]}"; do
-  published[$p]="$(cat "$work/published-$p")"
-done
-
-# Then latest/, for every platform, from what is published.
+# Then latest/, for every platform, from what is published. The updater's .json goes before
+# latest/<platform>, so a version that latest/ names is finished.
 pids=()
 for p in "${platforms[@]}"; do
   if [ "${current[$p]}" = "$version" ]; then
     echo "latest/$p names $version already."
   else
     (
-      printf 'version=%s\nfile=%s\nsha256=%s\n' "$version" "${file[$p]}" "${published[$p]}" >"$work/latest-$p"
+      app_version="$(sed -n 's/^app_version=//p' "$dist/latest/$p")"
+      printf 'version=%s\n' "$version" >"$work/latest-$p"
+      [ -z "$app_version" ] || printf 'app_version=%s\n' "$app_version" >>"$work/latest-$p"
+      for f in ${files[$p]}; do
+        printf 'file=%s\nsha256=%s\n' "$f" "$(cat "$work/published-$f")" >>"$work/latest-$p"
+      done
+      f="$(update_file "$p")"
+      if [ -n "$f" ]; then
+        # A signature goes up just before its file, so it is of that file, also when an upload was finished later.
+        if there "releases/$version/$f.sig"; then
+          printf '{"version":"%s","pub_date":"%s","platforms":{"%s":{"url":"%s","signature":"%s"}}}\n' \
+            "$app_version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(tauri_target "$p")" \
+            "https://zerohead.app/download/releases/$version/$f" "$(s3 cp "s3://$bucket/releases/$version/$f.sig" - | tr -d '\n')" >"$work/$p.json"
+          s3 cp "$work/$p.json" "s3://$bucket/latest/$p.json" \
+            --cache-control "public, max-age=300" --content-type "application/json; charset=utf-8"
+        else
+          echo "$f has no signature for the app's updater, so latest/$p.json is left as it is."
+        fi
+      fi
       s3 cp "$work/latest-$p" "s3://$bucket/latest/$p" \
         --cache-control "public, max-age=300" --content-type "text/plain; charset=utf-8"
     ) &
@@ -209,5 +248,9 @@ for p in "${platforms[@]}"; do
 done
 [ ${#pids[@]} -eq 0 ] || wait_all "${pids[@]}"
 for p in "${platforms[@]}"; do
-  printf 'sha256_%s=%s\n' "${p//-/_}" "${published[$p]}" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+  for f in ${files[$p]}; do
+    name="$p"
+    case "$p" in desktop-*) name="${f/#zerohead-desktop-$version/desktop}" ;; esac
+    printf 'sha256_%s=%s\n' "${name//[-.]/_}" "$(cat "$work/published-$f")" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+  done
 done

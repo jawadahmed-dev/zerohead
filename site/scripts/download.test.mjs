@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import worker from '../worker/download.js'
+import worker, { parseArchiveKey } from '../worker/download.js'
 
 const files = {
   'latest/linux-x86_64': 'version=0.1.0\nfile=zerohead-0.1.0-linux-x86_64.tar.gz\nsha256=00\n',
@@ -19,7 +19,17 @@ const files = {
   'latest/windows-x86_64': 'version=0.1.0\nfile=zerohead-0.1.0-windows-x86_64.zip\nsha256=00\n',
   'releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip': 'PK',
   'releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip.sha256': '00  zerohead-0.1.0-windows-x86_64.zip\n',
-  'releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip.signed': 'zerohead release\n'
+  'releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip.signed': 'zerohead release\n',
+  'latest/desktop-windows-x86_64': 'version=0.1.0\napp_version=0.7.0\nfile=zerohead-desktop-0.1.0-windows-x86_64-setup.exe\nsha256=00\n',
+  'releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe': 'MZ',
+  'releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe.signed': 'zerohead release\n',
+  'releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe.sig': 'c2ln',
+  'latest/desktop-windows-x86_64.json': '{"version":"0.7.0"}\n',
+  'latest/desktop-linux-x86_64': 'version=0.1.0\napp_version=0.7.0\n' + ['deb', 'rpm', 'AppImage']
+    .map(end => `file=zerohead-desktop-0.1.0-linux-x86_64.${end}\nsha256=00\n`).join(''),
+  'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.deb': 'deb',
+  'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.rpm': 'rpm',
+  'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.AppImage': 'app'
 }
 
 // The parts of R2's API the Worker uses: head(), and get() with a Range header. Like the local R2
@@ -233,6 +243,68 @@ test('counts installers, the updater and browsers, and nothing else', async () =
   const res = await worker.fetch(new Request('https://zerohead.app/api/downloads'), statsEnv)
   assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
   assert.deepEqual(await res.json(), { total: 4 })
+})
+
+test('desktop: a short way to the newest file of each kind, and 404 before the first release', async () => {
+  const release = '/download/releases/0.1.0/zerohead-desktop-0.1.0-'
+  for (const [name, file] of [['windows', 'windows-x86_64-setup.exe'], ['linux-deb', 'linux-x86_64.deb'],
+    ['linux-rpm', 'linux-x86_64.rpm'], ['linux-appimage', 'linux-x86_64.AppImage']]) {
+    for (const method of ['GET', 'HEAD']) {
+      const res = await get(`/download/desktop/${name}`, { method, redirect: 'manual' })
+      assert.equal(res.status, 302)
+      assert.equal(res.headers.get('location'), release + file)
+      assert.equal(res.headers.get('cache-control'), 'public, max-age=300')
+    }
+    assert.equal((await get(release + file)).status, 200)
+  }
+  // No Mac app is published here.
+  for (const name of ['macos', 'linux', 'windows/x', 'toString', '']) {
+    const res = await get(`/download/desktop/${name}`)
+    assert.equal(res.status, 404, name)
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+  }
+  assert.equal((await get('/download/desktop/windows', { method: 'POST' })).status, 405)
+  bucket.broken = true
+  try {
+    assert.equal((await get('/download/desktop/windows')).status, 502)
+  } finally {
+    bucket.broken = false
+  }
+})
+
+test('desktop: the files as what they are', async () => {
+  const type = async path => (await get(`/download/${path}`)).headers.get('content-type')
+  assert.equal(await type('releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe'), 'application/vnd.microsoft.portable-executable')
+  assert.equal(await type('releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.deb'), 'application/vnd.debian.binary-package')
+  assert.equal(await type('releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe.sig'), 'text/plain; charset=utf-8')
+  assert.equal(await type('latest/desktop-linux-x86_64'), 'text/plain; charset=utf-8')
+  const update = await get('/download/latest/desktop-windows-x86_64.json')
+  assert.equal(update.headers.get('content-type'), 'application/json; charset=utf-8')
+  assert.equal(update.headers.get('cache-control'), 'public, max-age=300')
+})
+
+test('desktop: downloads are counted as platforms of their own', async () => {
+  const db = makeFakeDb()
+  const pending = []
+  const ask = (path, agent) => worker.fetch(reqWithCf(path, { headers: { 'user-agent': agent }, redirect: 'manual' }, { country: 'MY' }),
+    { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
+  const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0'
+  const release = '/download/releases/0.1.0/zerohead-desktop-0.1.0-'
+  await ask('/download/desktop/linux-deb', firefox)
+  await ask(release + 'linux-x86_64.deb', firefox)
+  await ask(release + 'windows-x86_64-setup.exe', firefox)
+  await ask(release + 'linux-x86_64.AppImage', 'tauri-plugin-updater/2.9.0')
+  await ask('/download/latest/desktop-windows-x86_64.json', 'tauri-plugin-updater/2.9.0')
+  await ask(release + 'windows-x86_64-setup.exe.signed', firefox)
+  await ask(release + 'windows-x86_64-setup.exe.sig', firefox)
+  await ask(ARCHIVE, firefox)
+  await Promise.all(pending)
+  assert.deepEqual([...db.rows.values()].map(({ kind, version, platform, count }) => [kind, version, platform, count]), [
+    ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 1], ['direct', '0.1.0', 'desktop-windows-x86_64', 1],
+    ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 1], ['direct', '0.1.0', 'linux-x86_64', 1],
+  ])
+  assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.dmg'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
+  assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.app.tar.gz'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
 })
 
 test('the installers say who they are', async () => {

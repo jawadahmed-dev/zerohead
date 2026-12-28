@@ -58,5 +58,21 @@ echo "by hand" >>"$tmp/body"
 run aaa bbb ccc
 check "words edited by hand stay" [ "$rc" = 0 -a "$(did)" = view -a "$(tail -n 1 "$tmp/body")" = "by hand" ]
 
+
+# The desktop app comes later, from a job of its own, and platforms can come after it.
+rm "$tmp/body"
+run aaa "" ccc
+desktop() { grep -c '^| \[zerohead-desktop-0.2.0-' "$tmp/body"; }
+export SHA256_DESKTOP_WINDOWS=ddd SHA256_DESKTOP_DEB=eee
+run aaa "" ccc
+check "the desktop app's files are added when they are published" [ "$rc" = 0 -a "$(did)" = edit -a "$(desktop)" = 2 -a "$(rows)" = 2 ]
+check "with their own checksum" grep -qF 'zerohead-desktop-0.2.0-windows-x86_64-setup.exe) | `ddd` |' "$tmp/body"
+run "" "" ""
+check "and again changes nothing" [ "$rc" = 0 -a "$(did)" = view ]
+unset SHA256_DESKTOP_WINDOWS SHA256_DESKTOP_DEB
+run aaa bbb ccc
+check "a server platform that comes later keeps the desktop app's rows" [ "$rc" = 0 -a "$(did)" = edit -a "$(desktop)" = 2 -a "$(rows)" = 3 ]
+check "and nothing is still to come" [ "$(grep -cF "$later" "$tmp/body")" = 0 ]
+
 [ "$failures" -eq 0 ] || { echo "$failures check(s) failed."; exit 1; }
 echo "All release-github checks passed."

@@ -4,7 +4,11 @@
 //     (.github/workflows/release.yml):
 //       releases/<version>/<file>   never changes, cached for a year
 //       latest/<platform>           names the latest release, cached for 5 minutes (linux-x86_64,
-//                                   macos-aarch64, windows-x86_64; the archive is a .zip on Windows)
+//                                   macos-aarch64, windows-x86_64; the archive is a .zip on Windows).
+//                                   latest/desktop-<system> names the desktop app's files, and
+//                                   latest/desktop-<system>.json is for its updater
+//   - https://zerohead.app/download/desktop/<windows|macos|linux-deb|linux-rpm|linux-appimage>: a
+//     redirect to the newest file of the desktop app, cached for 5 minutes, or 404 before there is one.
 //   - https://zerohead.app/api/downloads: the total number of downloads, public.
 //   - https://zerohead.app/api/stats: the daily counts by version, platform and country, for the
 //     owner. Cloudflare Access asks for a sign-in on /stats and /api/stats, and this Worker checks
@@ -18,6 +22,15 @@
 const YEAR = 'public, max-age=31536000, immutable'
 const SHORT = 'public, max-age=300'
 const ARCHIVE_KEY = /^releases\/([^/]+)\/zerohead-\1-([a-z0-9_-]+)\.(?:tar\.gz|zip)$/
+const DESKTOP_KEY = /^releases\/([^/]+)\/zerohead-desktop-\1-([a-z0-9_-]+?)(?:-setup\.exe|\.dmg|\.app\.tar\.gz|\.(deb|rpm|AppImage))$/
+// What a person asks for, the latest/ file that names it, and how its name ends.
+const DESKTOP = {
+  windows: ['latest/desktop-windows-x86_64', '-setup.exe'],
+  macos: ['latest/desktop-macos-aarch64', '.dmg'],
+  'linux-deb': ['latest/desktop-linux-x86_64', '.deb'],
+  'linux-rpm': ['latest/desktop-linux-x86_64', '.rpm'],
+  'linux-appimage': ['latest/desktop-linux-x86_64', '.AppImage']
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -35,6 +48,8 @@ export default {
       return notFound()
     }
     if (!key || key.split('/').some(part => part === '' || part === '.' || part === '..')) return notFound()
+
+    if (key.startsWith('desktop/')) return handleDesktop(key.slice('desktop/'.length), env)
 
     const ranged = request.method === 'GET' && request.headers.has('range')
     let object
@@ -97,18 +112,41 @@ export default {
   }
 }
 
+// The desktop app is counted as platforms of its own, desktop-windows-x86_64 and so on, with the
+// package at the end on Linux.
 export function parseArchiveKey(key) {
   const m = ARCHIVE_KEY.exec(key)
-  if (!m) return null
-  return { version: m[1], platform: m[2] }
+  if (m) return { version: m[1], platform: m[2] }
+  const d = DESKTOP_KEY.exec(key)
+  if (!d) return null
+  return { version: d[1], platform: `desktop-${d[2]}${d[3] ? `-${d[3].toLowerCase()}` : ''}` }
 }
 
-// install.sh and install.ps1 send "zerohead-install", the updater "zerohead". A plain curl or
+async function handleDesktop(name, env) {
+  if (!Object.hasOwn(DESKTOP, name)) return notFound()
+  const [latest, end] = DESKTOP[name]
+  let names
+  try {
+    const object = await env.DOWNLOADS.get(latest)
+    if (!object) return notFound()
+    names = await new Response(object.body).text()
+  } catch {
+    return text(502, 'The downloads cannot be read right now. Try again later.\n')
+  }
+  const version = /^version=(\d+\.\d+\.\d+)$/m.exec(names)?.[1]
+  const file = [...names.matchAll(/^file=(.+)$/gm)].map(m => m[1])
+    .find(file => file.startsWith(`zerohead-desktop-${version}-`) && file.endsWith(end))
+  if (!version || !file) return text(502, 'The downloads cannot be read right now. Try again later.\n')
+  return text(302, '', { location: `/download/releases/${version}/${file}`, 'cache-control': SHORT })
+}
+
+// install.sh and install.ps1 send "zerohead-install", the updater "zerohead", and the desktop app's
+// updater the name of Tauri's plugin. A plain curl or
 // script is a release check or a crawler, so it counts as nothing.
 export function classifyKind(userAgent) {
   const agent = (userAgent || '').toLowerCase()
   if (agent.startsWith('zerohead-install')) return 'install'
-  if (/^zerohead(?:\/|$)/.test(agent)) return 'update'
+  if (/^(?:zerohead|tauri-plugin-updater)(?:\/|$)/.test(agent)) return 'update'
   if (agent.startsWith('mozilla/') && !/bot|crawl|spider|chatgpt|externalhit|preview|headless|powershell/.test(agent)) return 'direct'
   return null
 }
@@ -217,8 +255,12 @@ function span(range, size) {
 function contentType(key) {
   if (key.endsWith('.tar.gz')) return 'application/gzip'
   if (key.endsWith('.zip')) return 'application/zip'
+  if (key.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable'
+  if (key.endsWith('.dmg')) return 'application/x-apple-diskimage'
+  if (key.endsWith('.deb')) return 'application/vnd.debian.binary-package'
+  if (key.endsWith('.rpm')) return 'application/x-rpm'
   if (key.endsWith('.json')) return 'application/json; charset=utf-8'
-  if (key.endsWith('.sha256') || key.endsWith('.signed') || key.startsWith('latest/')) return 'text/plain; charset=utf-8'
+  if (key.endsWith('.sha256') || key.endsWith('.signed') || key.endsWith('.sig') || key.startsWith('latest/')) return 'text/plain; charset=utf-8'
   return 'application/octet-stream'
 }
 

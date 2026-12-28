@@ -55,7 +55,7 @@ if command -v apt-get >/dev/null; then
   quiet apt-get update
   quiet apt-get install -y --no-install-recommends xvfb xauth x11-utils dbus dbus-x11 procps imagemagick
 else
-  quiet dnf install -y --setopt=install_weak_deps=False xorg-x11-server-Xvfb xorg-x11-xauth xwininfo dbus-daemon dbus-x11 procps-ng ImageMagick which
+  quiet dnf install -y --setopt=install_weak_deps=False xorg-x11-server-Xvfb xorg-x11-xauth xwininfo dbus-daemon dbus-x11 procps-ng ImageMagick which diffutils findutils
 fi
 [ "$(sha256sum "$package" | cut -d' ' -f1)" = "$(sed -n "/^file=$file\$/{n;s/^sha256=//p}" "$latest")" ] || die "the file is not the one latest/ names"
 
@@ -89,7 +89,7 @@ if [ "$kind" = appimage ]; then
   # No FUSE in a container.
   export APPIMAGE_EXTRACT_AND_RUN=1
   app="$home/zerohead.AppImage"
-  (cd /tmp && "$app" --appimage-extract 'usr/lib/zerohead/zerohead' >/dev/null)
+  (cd /tmp && env -u APPIMAGE_EXTRACT_AND_RUN "$app" --appimage-extract 'usr/lib/zerohead/zerohead' >/dev/null)
   server=/tmp/squashfs-root/usr/lib/zerohead/zerohead
 else
   server=/usr/lib/zerohead/zerohead
