@@ -165,7 +165,7 @@ test("an agent that works and answers at once, on every screen and look", async 
 
         // ---- Team ----
         await page.goto(`${server.baseUrl}/agents`);
-        await expect(main.getByRole("list", { name: "Your team" }).getByRole("link").filter({ hasText: "Engineer" })).toContainText(ada);
+        await expect(main.getByRole("list", { name: "Your team", exact: true }).getByRole("link").filter({ hasText: "Engineer" })).toContainText(ada);
         await shoot("team");
 
         // ---- The agent: each running run has its own Stop, in the column of the costs ----

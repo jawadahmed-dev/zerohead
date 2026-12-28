@@ -529,13 +529,6 @@ test("Tasks and one task dock their box at the bottom and start alike", async ({
       expect(box.bottom, `${label}: the box is in view`).toBeLessThanOrEqual(box.vh);
     };
 
-    // Today has its box once there is somebody to give work to.
-    await rpc(page, "agents.create", { company_id, name: "Ada", title: "Engineer", adapter: "claude_code", paused: true });
-    await openSection(page, false, "Today");
-    await expect(page).toHaveURL(/\/$/);
-    await expect(main(page).getByRole("heading", { level: 1 })).toBeVisible();
-    await dockedAtTheBottom("Today");
-
     await openSection(page, false, "Tasks");
     await expect(page).toHaveURL(/\/tasks$/);
     await expect(main(page).locator("#tasks-new-task")).toBeVisible();

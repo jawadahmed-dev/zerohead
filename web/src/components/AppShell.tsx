@@ -29,7 +29,7 @@ import {
 import { rememberUpdating, updatingSentence } from "../lib/updates";
 import { useApi } from "../api/provider";
 import { hasBotChats, hasInbox, hasPersonalSkills, hasRemotes, hasChatWriter } from "../api/serverInfo";
-import type { Company } from "../api/types";
+import type { Agent, Company } from "../api/types";
 import { needsByAgent } from "../lib/agentsState";
 import { pendingByAgent } from "../lib/governance";
 import {
@@ -45,7 +45,7 @@ import { useAgentsState, useAgentsStateAttribute, useAgentsStateTab } from "../l
 import { useNow } from "../lib/useNow";
 import { AddComputerSheet } from "./AddComputerSheet";
 import { AgentFace, CastContext } from "./AgentFace";
-import { newWith } from "../lib/botChats/links";
+import { canChat, newWith } from "../lib/botChats/links";
 import { castOf } from "../lib/botChats/mood";
 import { CompanySwitcher } from "./CompanySwitcher";
 import { ComputerSwitcher } from "./ComputerSwitcher";
@@ -300,8 +300,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
       ? [{ to: "/chat", label: "Chat", icon: MessagesSquare, here: isStandaloneChat, count: 0 }]
       : []),
   ];
-  const openIn = (agentId: string) =>
-    bots?.bots.some((bot) => bot.agent_id === agentId) ? chatPath({ agentId }) : `/agents/${agentId}`;
+  const openIn = (agent: Agent) => (chatsOn && canChat(agent) ? chatPath({ agentId: agent.id }) : `/agents/${agent.id}`);
   const search = [
     { to: "/", label: "Today" },
     { to: "/tasks", label: "Tasks" },
@@ -435,7 +434,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
                         );
                         return (
                           <li key={agent.id}>
-                            <Link to={openIn(agent.id)} className="agent-row" aria-current={here ? "page" : undefined}>
+                            <Link to={openIn(agent)} className="agent-row" aria-current={here ? "page" : undefined}>
                               <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
                               <span className="agent-text">
                                 <span className="agent-name">

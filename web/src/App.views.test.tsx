@@ -108,6 +108,19 @@ describe("one app", () => {
     expect(path()).toBe("/tasks?show=all");
   });
 
+  it("opens the chat of a teammate the list of chats has not heard of yet, and an agent's page for a program", async () => {
+    const eve = { ...ADA, id: "agent-9", name: "Eve" };
+    const script = { ...ADA, id: "agent-8", name: "Script", adapter: "process" };
+    const { path } = await open("/tasks", {
+      handlers: { "agents.list": (p) => ({ agents: p.archived || p.deleted ? [] : [ADA, eve, script] }) },
+    });
+    const side = await sidebar();
+    await userEvent.click(await within(side).findByRole("link", { name: /^Eve/ }));
+    expect(path()).toBe("/chats/agent-9");
+    expect(await screen.findByText("Loading the chat…")).toBeInTheDocument();
+    expect(within(await sidebar()).getByRole("link", { name: /^Script/ })).toHaveAttribute("href", "/agents/agent-8");
+  });
+
   it("starts on Today, and an address opens where it leads", async () => {
     const { path, router } = await open("/");
     await sidebar();

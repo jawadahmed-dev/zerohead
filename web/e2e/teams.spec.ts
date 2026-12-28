@@ -126,7 +126,7 @@ for (const size of SIZES) {
 
       // ---- The Team page ----
       await openSection(page, size.isPhone, "Agents");
-      const tree = main(page).getByRole("list", { name: "Your team" });
+      const tree = main(page).getByRole("list", { name: "Your team", exact: true });
       await expect(tree.getByRole("button", { name: /^Team Design/ })).toContainText("under Cora");
       await expect(tree.getByRole("button", { name: /^Team Frontend/ })).toBeVisible();
       await expect(tree.getByRole("button", { name: /^Team Backend/ })).toBeVisible();

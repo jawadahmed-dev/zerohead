@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { installLoopbackConnectCspSimulation } from "./connectCsp";
-import { APPEARANCES, assertScreenLayout, ensureScreenshotDirs, openSection, rpc, saveScreenshot, setAppearance, shareServer, watchPage } from "./helpers";
+import { APPEARANCES, assertScreenLayout, ensureScreenshotDirs, openSection, rpc, saveScreenshot, setAppearance, settle, shareServer, watchPage } from "./helpers";
 import { FAKE_AGENT_BIN } from "./server";
 
 // Graph against the real server with a made-up company: one agent runs, one waits on the owner, the
@@ -239,7 +239,8 @@ test("On a phone, a tapped item stays clear of the zoom buttons, and a project o
     await page.getByRole("button", { name: "Reset the graph" }).tap();
     await expect(page.getByRole("region", { name: "Uma" })).toHaveCount(0);
 
-    // An agent in no team says so.
+    // An agent in no team says so. The map takes the room of the closed details first.
+    await settle(page);
     const cora = await rect(node(page, /^Agent Cora/));
     await page.touchscreen.tap(cora.x + cora.width / 2, cora.y + cora.height / 2);
     await expect(page.getByRole("region", { name: "Cora" })).toContainText("Not in a team.");

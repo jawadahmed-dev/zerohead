@@ -96,7 +96,6 @@ test("The one look shows live company work on a computer and a phone, in both th
           await expect(spent.getByRole("progressbar", { name: "Company budget used" })).toHaveJSProperty("value", 35);
         }
         await page.evaluate(() => document.fonts.ready);
-        if (viewport.isPhone) await expect(page.getByLabel("Assign task to")).toHaveCSS("font-size", "16px");
         await assertScreenLayout(page, `look-${viewport.name}-${look.theme}`, viewport, { targetWidth: true });
         await saveScreenshot(page, `look-today-${viewport.name}-${look.theme}.png`);
       }

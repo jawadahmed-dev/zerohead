@@ -105,7 +105,7 @@ for (const size of SIZES) {
 
       // ---- Team ----
       await openSection(page, size.isPhone, "Agents");
-      const tree = main(page).getByRole("list", { name: "Your team" });
+      const tree = main(page).getByRole("list", { name: "Your team", exact: true });
       await expect(tree).toBeVisible();
       await expect(tree.getByRole("link", { name: /^Ada/ })).toContainText("Leads Bo and Cy");
       await expect(tree.getByRole("link", { name: /^Bo/ })).toContainText("Reports to Ada");

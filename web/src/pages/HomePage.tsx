@@ -15,7 +15,6 @@ import {
   useUpdateStatus,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { useBotChats } from "../api/botChats";
 import { canChangeSettings, hasBotChats, hasRunLimits } from "../api/serverInfo";
 import {
   isApiError,
@@ -78,7 +77,7 @@ import { formatMoneyE7, sumE7 } from "../lib/money";
 import { teamPeople } from "../lib/teams";
 import { chatPath } from "../lib/botChats/address";
 import { partitionInbox } from "../lib/inbox";
-import { useChatPaths } from "../lib/botChats/links";
+import { canChat, useChatPaths } from "../lib/botChats/links";
 import { useSignInAgain } from "../components/connectors/signIn/SignInAgain";
 import { useAgentLines } from "../lib/useAgentRows";
 import { useNow, useThisMonth } from "../lib/useNow";
@@ -108,7 +107,6 @@ export function HomePage() {
   const monthRange = useThisMonth();
   const inbox = useInbox(companyId).data;
   const toRead = useMemo(() => partitionInbox(inbox?.items ?? []).toRead.length, [inbox]);
-  const bots = useBotChats(companyId, hasBotChats(connection.server)).data?.bots;
   const costsQuery = useCostsSummary(companyId, monthRange, "agent");
   const dismissNotes = useDismissUpdateNotes();
   const now = useNow(true, 30_000);
@@ -541,7 +539,7 @@ export function HomePage() {
           <Scene
             sun={(result?.needs.length ?? 0) > 0}
             rows={rows}
-            hrefOf={(id) => (bots?.some((bot) => bot.agent_id === id) ? chatPath({ agentId: id }) : `/agents/${id}`)}
+            hrefOf={(agent) => (hasBotChats(connection.server) && canChat(agent) ? chatPath({ agentId: agent.id }) : `/agents/${agent.id}`)}
           >
             <h1 className="say">
               {sentence ? (

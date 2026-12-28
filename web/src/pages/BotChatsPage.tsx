@@ -14,6 +14,7 @@ import { orderBots } from "../components/bots/botList";
 import type { BotTool, Go, Loadable, NewBot, RailPlace } from "../components/bots/types";
 import { LoadingState } from "../components/ui";
 import { assistantsPath, chatPath, readChatAddress } from "../lib/botChats/address";
+import { canChat } from "../lib/botChats/links";
 import { chatKey } from "../lib/botChats/drafts";
 import { keepList, keptList, wasRead } from "../lib/botChats/kept";
 import { newBotParams } from "../lib/botChats/newBot";
@@ -301,6 +302,8 @@ function Chats({ companyId }: { companyId: CompanyId }) {
     if (!bot) {
       if (list.data) {
         if (!list.data.ready) return <div className="chats-empty"><p>Chats could not be prepared yet.</p></div>;
+        // A teammate made a moment ago comes into the list by itself.
+        if (agent && canChat(agent)) return <div className="chats-empty"><p role="status">Loading the chat…</p></div>;
         return <Gone words="This bot is gone, or it can’t chat." button="All chats" go={linkTo(go, chatPath({ search: searched }))} />;
       }
       return list.isError ? (

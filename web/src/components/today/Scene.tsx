@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import type { Agent } from "../../api/types";
 import type { AgentRowData } from "../../lib/useAgentRows";
 import { AgentFace } from "../AgentFace";
 import "./today.css";
@@ -25,7 +26,7 @@ export function Scene({
 }: {
   sun: boolean;
   rows: readonly AgentRowData[];
-  hrefOf: (agentId: string) => string;
+  hrefOf: (agent: Agent) => string;
   children: ReactNode;
 }) {
   const cast = onStage(rows);
@@ -42,7 +43,7 @@ export function Scene({
         <ul className="scene-cast" aria-label="Your team now">
           {cast.slice(0, SHOWN).map(({ agent, line }) => (
             <li key={agent.id}>
-              <Link to={hrefOf(agent.id)}>
+              <Link to={hrefOf(agent)}>
                 <AgentFace id={agent.id} name={agent.name} ring={line.ring} stage />
                 <span className="scene-name">{agent.name}</span>
                 <span className="scene-doing" title={line.text}>{line.short ?? line.text}</span>
