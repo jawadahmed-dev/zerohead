@@ -308,6 +308,10 @@ function Messages(props: BotTranscriptProps & { entries: readonly ChatEntry[] })
           look();
           reading?.onScroll();
         }}
+        onWheel={(event) => {
+          reading?.inputProps.onWheel();
+          place.onWheel(event);
+        }}
         onClickCapture={(event) => place.onPress(event.target)}
       >
         {older ? (
