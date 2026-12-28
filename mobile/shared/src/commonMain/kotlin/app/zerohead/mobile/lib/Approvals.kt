@@ -95,6 +95,7 @@ fun approvalKind(kind: String): String = when (kind) {
     "automation_change" -> "Automatic work"
     "tracker_write" -> "Tracker update"
     "ask_bot" -> "Ask a bot"
+    "plan" -> "Plan"
     "approval" -> "Approval"
     else -> kind
 }

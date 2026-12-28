@@ -165,7 +165,7 @@ fun TasksScreen(here: Here) {
             filter == "personal" -> Assignee.PERSONAL
             owner.isNotBlank() && owner != "unassigned" -> owner
             else -> null
-        })
+        }, skills = true)
     }) {
         live(here.all.tasks, "Loading your tasks.") {
             item {

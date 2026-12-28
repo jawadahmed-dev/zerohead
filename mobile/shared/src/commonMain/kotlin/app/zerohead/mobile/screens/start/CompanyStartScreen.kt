@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.start
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.firstTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.ChatRoute
@@ -22,13 +23,13 @@ internal fun NewCompanyScreen(here: Here) {
 }
 
 @Composable
-fun FirstCompanyScreen(phone: Phone, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit) {
+fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit) {
     val computer = phone.computer
     val paired = phone.stage.signIn.paired
     var leaving by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
     Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
-        if (mode == null) FirstBot(computer, starting, created, { mode = it })
+        if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
         else {
             Card {
                 Say("Create your first company", "Start blank, pick a starter template, or import a portable bundle.")
@@ -42,9 +43,9 @@ fun FirstCompanyScreen(phone: Phone, starting: () -> Unit, created: (Company, Ch
 }
 
 @Composable
-private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit, other: (String) -> Unit) {
+private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> Unit, created: (Company, ChatRoute?) -> Unit, other: (String) -> Unit) {
     val tools = rememberLive(computer, "first-start/harnesses", { it.name.startsWith("harness.") }) { computer.install.tools() }
-    val tool = tools.value?.firstOrNull { it.state == "connected" }
+    val tool = firstTool(tools.value)
     val signedOut = tool?.check?.signIn == "not_signed_in"
     // The computer forgets what it found when it starts again, so a tool is looked at once.
     val unchecked = tool?.takeIf { it.check == null }?.harness
@@ -60,7 +61,10 @@ private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company
     Card {
         Say("Start with one bot", "It gets its own chat, files and memory. You can add more bots later.")
         if (tool != null) ToolSignIn(computer, tool) { tools.refresh() }
-        if (tools.value != null && tool == null) Note("Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. What you write here is kept.")
+        if (tools.value != null && tool == null) {
+            Note("Connect a tool first. A bot answers with a tool on this computer, such as Claude Code or Codex. You need an account for the tool. What you write here is kept.")
+            MainButton("Open Agent tools", onClick = openTools)
+        }
         if (!tools.settled) Loading("Checking your tools…")
         if (tools.error != null) Failed("Your tools could not be checked.", onRetry = tools::refresh)
         Field("Bot’s name") { Input(bot, { bot = it }, "Bot’s name", enabled = !work.busy) }
@@ -68,7 +72,7 @@ private fun FirstBot(computer: Computer, starting: () -> Unit, created: (Company
         Field("Company name", hint = if (made != null) "It is made already. Only the bot is missing." else null) {
             Input(company, { company = it }, "Company name", enabled = !work.busy && made == null)
         }
-        if (tool != null) Note("It answers with ${tool.label}. Nothing runs until you write.")
+        if (tool != null) Note("It answers with ${tool.label}" + if (signedOut) ", once you are signed in to it." else ". Nothing runs until you write.")
         Trouble(work.error)
         MainButton(if (work.busy) "Starting…" else "Start chatting", enabled = tool != null && !signedOut && !work.busy) {
             val harness = tool ?: return@MainButton

@@ -223,9 +223,10 @@ enum class Ring { WORKING, YOU }
 
 /**
  * What an agent does, in a line. [more] is the end that says it does more than the line names: where
- * the line is cut to fit, this part stays and the task's title gives way.
+ * the line is cut to fit, this part stays and the task's title gives way. [short] is the line without
+ * the agent's role, for a screen that has the role right beside it.
  */
-data class AgentLine(val text: String, val needsYou: Boolean = false, val ring: Ring? = null, val more: String = "")
+data class AgentLine(val text: String, val needsYou: Boolean = false, val ring: Ring? = null, val more: String = "", val short: String = text)
 
 /** The last to start first. The IDs settle a tie, so the same runs always come in the same order. */
 fun goingRuns(runs: List<Run>): List<Run> =
@@ -288,7 +289,8 @@ fun agentLine(agent: Agent, context: AgentContext): AgentLine {
     if (usageUntil != null) return AgentLine("Paused until ${clockTime(usageUntil, now, context.zone)}, usage window full")
     if (agent.holds.any { it.type == "budget_reserved" }) return AgentLine("Waiting for room in the budget")
     agent.limitedUntil?.takeIf { it > now }?.let { return AgentLine("Paused until ${clockTime(it, now, context.zone)}, hourly run limit") }
-    return AgentLine("${agent.title.trim().ifEmpty { "Agent" }}, ${if (agent.status == "paused") "paused" else "idle"}")
+    val rest = if (agent.status == "paused") "paused" else "idle"
+    return AgentLine("${agent.title.trim().ifEmpty { "Agent" }}, $rest", short = capitalize(rest))
 }
 
 /** The runs that ended today, by this phone's day, newest first. */

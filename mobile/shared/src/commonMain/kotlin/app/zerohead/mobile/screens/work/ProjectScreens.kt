@@ -30,12 +30,12 @@ fun ProjectsScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Text("Projects", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
-            Note("Working folders on this machine where agents run tasks.", Modifier.padding(top = 4.dp))
+            Note("Folders on this computer that your agents work in.", Modifier.padding(top = 4.dp))
             MainButton("New project", Modifier.padding(top = 12.dp, bottom = 16.dp), icon = Lucide.Plus, onClick = create)
         }
         live(projects, "Loading projects…") { rows ->
             if (rows.isEmpty()) item {
-                Empty("No projects yet", "Add a working folder so tasks can run inside your repository.", Lucide.FolderGit2) {
+                Empty("No projects yet", "Add a folder, and give it to a task. The agent then works on the files in it.", Lucide.FolderGit2) {
                     OutlineButton("Create project", onClick = create)
                 }
             } else item {
@@ -88,6 +88,7 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
     var gitHint by remember { mutableStateOf<String?>(null) }
     var envHint by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var advanced by remember { mutableStateOf(sandbox != "local") }
     LaunchedEffect(defaultMode) {
         if (editing == null && !modeChosen && gitHint == null) mode = defaultMode
     }
@@ -102,14 +103,14 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
                 if (editing == null) mode = if (info.isGitRepo) defaultMode else "in_place"
                 if (info.isGitRepo && branch.isBlank()) branch = info.defaultBranch.orEmpty()
                 gitHint = if (info.isGitRepo) info.defaultBranch?.let { "Git repository detected (default branch: $it)." }
-                    ?: "Git repository detected." else "Not a git repository. Tasks will run in place."
+                    ?: "Git repository detected." else "Folder found. Agents work directly on the files in it."
             }
         }
     }
     val action = if (editing == null) "Create project" else "Save project"
     Sheet(
         editing?.let { "Edit ${it.name}" } ?: "New project", close,
-        lead = "Agents run inside this folder whenever a task belongs to the project.", busy = work.busy,
+        lead = "Agents work in this folder whenever a task belongs to the project.", busy = work.busy,
         error = problem ?: work.error, out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
         main = {
             MainButton(if (work.busy) "Saving…" else action, enabled = !work.busy) {
@@ -137,8 +138,8 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
     ) {
         Field("Name") { Input(name, { name = it }, "Name", placeholder = "Web app", enabled = !work.busy) }
         Field("Working folder", hint = if (remoteSettings)
-            "Must be an absolute path on the machine running zerohead (e.g. /home/you/projects/app or C:\\dev\\app)."
-        else "Type an absolute path on that computer (folder browsing is only available on the computer itself).") {
+            "Choose it with Browse, or type its full path."
+        else "Type the folder’s full path on that computer. Browsing only works on the computer itself.") {
             Input(path, { path = it; gitHint = null }, "Working folder", placeholder = "/home/user/projects/my-app", mono = true, enabled = !work.busy)
         }
         if (remoteSettings) {
@@ -149,39 +150,41 @@ private fun ProjectSheet(here: Here, editing: Project?, defaultMode: String, clo
             gitHint?.let { Note(it) }
             Trouble(inspect.error)
         } else Note(ON_THE_COMPUTER)
-        PickRow("Workspace mode", listOf(Option("worktree", "Worktree (isolated per task)"), Option("in_place", "In place (shared folder)")),
-            mode, { mode = it; modeChosen = true }, hint = "Worktree gives every task its own git branch and folder so parallel agents never collide.", enabled = !work.busy)
-        if (mode == "worktree") Field("Base branch", hint = "Leave blank to auto-detect from origin/HEAD or the current branch.") {
-            Input(branch, { branch = it }, "Base branch", placeholder = "main", mono = true, enabled = !work.busy)
-        }
-        val environments = sandboxWords.map { Option(it.key, it.value) }
-        val chooseEnvironment: (String) -> Unit = { sandbox = it; envHint = null }
-        if (LocalDensity.current.fontScale >= 1.45f) {
-            Field("Environment") { Select("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy) }
-        } else PickRow("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy)
-        when (sandbox) {
-            "docker" -> {
-                Field("Container image") { Input(image, { image = it; envHint = null }, "Container image", mono = true, enabled = !work.busy) }
-                PickRow("Network", listOf(Option("bridge", "Bridge (API access)"), Option("none", "None (offline / local model)")),
-                    network, { network = it; envHint = null }, enabled = !work.busy)
+        Fold("Advanced", advanced, { advanced = it }) {
+            PickRow("Workspace mode", listOf(Option("worktree", "Worktree (isolated per task)"), Option("in_place", "In place (shared folder)")),
+                mode, { mode = it; modeChosen = true }, hint = "Worktree gives every task its own git branch and folder so parallel agents never collide.", enabled = !work.busy)
+            if (mode == "worktree") Field("Base branch", hint = "Leave blank to auto-detect from origin/HEAD or the current branch.") {
+                Input(branch, { branch = it }, "Base branch", placeholder = "main", mono = true, enabled = !work.busy)
             }
-            "ssh" -> {
-                Field("SSH host") { Input(host, { host = it; envHint = null }, "SSH host", placeholder = "dev.example.com", mono = true, enabled = !work.busy) }
-                Field("SSH user (optional)") { Input(user, { user = it; envHint = null }, "SSH user (optional)", placeholder = "deploy", mono = true, enabled = !work.busy) }
-                Field("Remote folder path") { Input(remotePath, { remotePath = it; envHint = null }, "Remote folder path", placeholder = "/srv/repos/my-app", mono = true, enabled = !work.busy) }
-            }
-        }
-        if (sandbox != "local" && remoteSettings) {
-            OutlineButton(if (environment.busy) "Checking…" else "Test connection", enabled = !work.busy && !environment.busy) {
-                val kind = sandbox
-                val target = config()
-                environment.run {
-                    val result = here.api.projects.check(kind, target)
-                    if (kind == sandbox && target == config()) envHint = result.detail
+            val environments = sandboxWords.map { Option(it.key, it.value) }
+            val chooseEnvironment: (String) -> Unit = { sandbox = it; envHint = null }
+            if (LocalDensity.current.fontScale >= 1.45f) {
+                Field("Environment") { Select("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy) }
+            } else PickRow("Environment", environments, sandbox, chooseEnvironment, enabled = !work.busy)
+            when (sandbox) {
+                "docker" -> {
+                    Field("Container image") { Input(image, { image = it; envHint = null }, "Container image", mono = true, enabled = !work.busy) }
+                    PickRow("Network", listOf(Option("bridge", "Bridge (API access)"), Option("none", "None (offline / local model)")),
+                        network, { network = it; envHint = null }, enabled = !work.busy)
+                }
+                "ssh" -> {
+                    Field("SSH host") { Input(host, { host = it; envHint = null }, "SSH host", placeholder = "dev.example.com", mono = true, enabled = !work.busy) }
+                    Field("SSH user (optional)") { Input(user, { user = it; envHint = null }, "SSH user (optional)", placeholder = "deploy", mono = true, enabled = !work.busy) }
+                    Field("Remote folder path") { Input(remotePath, { remotePath = it; envHint = null }, "Remote folder path", placeholder = "/srv/repos/my-app", mono = true, enabled = !work.busy) }
                 }
             }
-            envHint?.let { Note(it) }
-            Trouble(environment.error)
+            if (sandbox != "local" && remoteSettings) {
+                OutlineButton(if (environment.busy) "Checking…" else "Test connection", enabled = !work.busy && !environment.busy) {
+                    val kind = sandbox
+                    val target = config()
+                    environment.run {
+                        val result = here.api.projects.check(kind, target)
+                        if (kind == sandbox && target == config()) envHint = result.detail
+                    }
+                }
+                envHint?.let { Note(it) }
+                Trouble(environment.error)
+            }
         }
     }
     if (picker) FolderSheet(here, "Choose working folder", path.ifBlank { null }, { picker = false }) { selected ->

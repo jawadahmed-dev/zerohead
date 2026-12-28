@@ -35,7 +35,7 @@ internal fun MemoryPageScreen(here: Here, path: String, agent: String?) {
                 editing = false
                 page.refresh()
             }, { editing = false }, page.value?.revision)
-        } else live(page, "Loading this page.") { entry ->
+        } else live(page, "Loading this page.", "page") { entry ->
             item {
                 Say(entry.title, path)
                 MemoryReadOnly(here, agent)

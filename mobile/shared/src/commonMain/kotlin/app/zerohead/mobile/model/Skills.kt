@@ -13,6 +13,8 @@ data class SkillSummary(
     @SerialName("read_only") val readOnly: Boolean = false,
     @SerialName("frontmatter_error") val frontmatterError: String? = null,
     @SerialName("source_name") val sourceName: String? = null,
+    @SerialName("team_id") val teamId: String? = null,
+    @SerialName("applies_to") val appliesTo: SkillAppliesTo = SkillAppliesTo(),
     val stats: SkillStats = SkillStats(),
 )
 
@@ -90,5 +92,9 @@ data class SlashEntry(
     @SerialName("skill_path") val skillPath: String? = null,
     @SerialName("skill_scope") val skillScope: String? = null,
     @SerialName("qualified_name") val qualifiedName: String = "",
+    @SerialName("requires_qualification") val requiresQualification: Boolean = false,
     @SerialName("argument_hint") val argumentHint: String? = null,
-)
+    @SerialName("runs_without_args") val runsWithoutArgs: Boolean = false,
+) {
+    val command get() = if (requiresQualification) qualifiedName else name
+}
