@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-28
+
 ### Added
 
-- **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The phone apps and the terminal have the notice and the setting too. Settings shows the exact message.
+- **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The terminal has the notice and the setting too. Settings shows the exact message.
 
 ### Changed
 
