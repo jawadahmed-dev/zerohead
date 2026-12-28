@@ -120,3 +120,15 @@ test('fails for missing or unexpected HTML', async t => {
   await rm(join(dir, '404.html'))
   await assert.rejects(externalizeFlight(dir, routes), /Missing HTML: 404.html/)
 })
+
+test('allows Google Analytics only in a build that has it', async t => {
+  const dir = await fixture(t)
+  await externalizeFlight(dir, routes)
+  const without = await run(dir, false, routes, false)
+  assert.doesNotMatch(without.policy, /google|img-src/)
+  const having = await run(dir, false, routes, true)
+  assert.match(having.policy, /script-src [^;]*https:\/\/www\.googletagmanager\.com\/gtag\/;/)
+  assert.doesNotMatch(having.policy, /unsafe|doubleclick/)
+  await assert.rejects(run(dir, true, routes, false), /differs/)
+  await run(dir, true, routes, true)
+})

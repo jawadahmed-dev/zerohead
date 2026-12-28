@@ -14,8 +14,12 @@ export function buildConfig(env = process.env) {
   const workspace = cargo.match(/\[workspace\.package\]([\s\S]*?)(?:\n\[|$)/)?.[1]
   const version = workspace?.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1]
   if (!version) throw new Error('Could not read [workspace.package] version from Cargo.toml')
+  // The ID of the Google Analytics property. It is public: every visitor's browser sees it.
+  const analyticsId = (env.GA_MEASUREMENT_ID ?? '').trim()
+  if (analyticsId && !/^G-[A-Z0-9]{4,20}$/.test(analyticsId)) throw new Error(`GA_MEASUREMENT_ID is not a measurement ID: ${analyticsId}`)
   return {
     version,
+    analyticsId,
     siteUrl: (env.NUXT_PUBLIC_SITE_URL || 'https://zerohead.app').replace(/\/+$/, ''),
     repoUrl: (env.NUXT_PUBLIC_REPO_URL ?? '').replace(/\/+$/, ''),
   }

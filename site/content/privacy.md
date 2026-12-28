@@ -3,7 +3,7 @@ title: Privacy policy
 description: What zerohead, this website and zerohead Connect keep about you, and why.
 ---
 
-Effective 28 December 2026.
+Effective 29 December 2026.
 
 zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them. Once a day it sends us usage statistics, which you can turn off. This page says what reaches us and what you can do about it.
 
@@ -35,12 +35,28 @@ Our server adds the country Cloudflare reads from the connection and does not st
 
 ## This website
 
-zerohead.app is a static site hosted by Cloudflare. It sets no cookies. Your browser stores your website appearance preferences locally. Change them with the design and light or dark buttons at the top of the page.
+zerohead.app is a static site hosted by Cloudflare. Your browser stores your choice of light or dark locally. Change it with the button at the top of the page.
 
+::unless-analytics
+The site sets no cookies.
+
+::end-if
 Cloudflare Web Analytics counts visits to the site. It sets no cookie and does not follow you to other sites. Cloudflare also keeps request logs, which include your IP address, as part of running the site. Downloads of zerohead come from Cloudflare's storage in the same way. When the installer, zerohead's updater or your browser downloads a release archive, our download server adds one to a daily count in Cloudflare D1. Each count is for one release version, platform, country (the code Cloudflare attaches to the request) and way of downloading. No IP address, cookie or identifier is stored in those counts. The site shows only the total.
 
 We also count how often visitors copy an install command, press **Get started** or open GitHub: one daily number for each, by country, in the same database, with no IP address, cookie or identifier. A browser that sends Do Not Track or Global Privacy Control is not counted. To stop floods, Cloudflare counts requests from an address for a minute and keeps nothing after that.
 
+::if-analytics
+### Analytics cookies
+
+The site asks whether it may use Google Analytics. Until you press **Allow**, nothing is loaded from Google, nothing is sent to it and no cookie is set. If you press **No thanks**, it stays that way, and the site works the same.
+
+If you allow it, Google Analytics sets two cookies, `_ga` and one that starts with `_ga_`. They hold a random ID, so that we can tell a new visitor from one who came back, and last 13 months at most. Google then receives the pages you open, the site you came from, the links and download buttons you press, your kind of browser and device, and your IP address, from which it works out your rough location. We use this to see how people find zerohead and where they stop. The advertising features are off. Google handles the data for us as described in [how Google uses information from sites that use its services](https://policies.google.com/technologies/partner-sites), and may do so outside your country.
+
+Change your mind at any time with **Cookie settings** at the bottom of every page. Saying no there also deletes the cookies. Your choice is kept in your browser, not by us. If your browser sends Do Not Track or Global Privacy Control, the site does not ask and uses no analytics cookies.
+
+This is about the website only. The zerohead you install, the phone apps and zerohead Connect have no Google Analytics.
+
+::end-if
 ::if-desktop
 ## The desktop app
 
