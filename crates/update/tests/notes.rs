@@ -2,7 +2,7 @@
 //! filtering, size/line caps, and graceful fallback when notes are missing or untrusted.
 mod common;
 use common::*;
-use zerohead_update::{Outcome, ReleaseNoteEntry};
+use zerohead_update::{Outcome, ReleaseNoteEntry, Tuning};
 
 fn entry(version: &str, date: Option<&str>, notes: &str) -> ReleaseNoteEntry {
     ReleaseNoteEntry {
@@ -158,4 +158,75 @@ fn oversized_notes_body_and_line_caps_work() {
     let lines: Vec<&str> = found2.notes()[0].notes.lines().collect();
     assert_eq!(lines.len(), 200);
     assert_eq!(lines.last().copied(), Some("…"));
+}
+
+#[test]
+fn a_signed_statement_about_another_file_gives_no_notes() {
+    let bucket = Bucket::new();
+    bucket.publish(Release::good("0.15.0"));
+    let json = serde_json::to_vec(&[entry("0.15.0", None, "- Notes.")]).unwrap();
+    let notes_of = |file: &str| {
+        let signed_part = format!(
+            "zerohead release notes\nkey={}\nversion=0.15.0\nfile={file}\nsha256={}\n",
+            bucket.key.id(),
+            sha256_hex(&json)
+        );
+        let signature = bucket.key.sign(signed_part.as_bytes());
+        std::fs::write(bucket.path("releases/0.15.0/notes.json"), &json).unwrap();
+        std::fs::write(
+            bucket.path("releases/0.15.0/notes.json.signed"),
+            format!("{signed_part}signature={signature}\n"),
+        )
+        .unwrap();
+        let server = Server::start(bucket.dir.path());
+        let Outcome::Available(found) = server.updater("0.14.0", &[bucket.key.public]).check()
+        else {
+            panic!("the notes must not block the release");
+        };
+        found.notes().len()
+    };
+    assert_eq!(notes_of("notes.json"), 1);
+    assert_eq!(notes_of("other.json"), 0);
+}
+
+#[test]
+fn notes_exactly_at_the_size_limit_are_read_and_one_byte_more_is_not() {
+    let bucket = Bucket::new();
+    let mut release = Release::good("0.15.0");
+    release.notes = Some(vec![entry("0.15.0", None, "- Notes.")]);
+    bucket.publish(release);
+    let size = std::fs::metadata(bucket.path("releases/0.15.0/notes.json"))
+        .unwrap()
+        .len();
+    let server = Server::start(bucket.dir.path());
+    for (max_notes, expected) in [(size, 1), (size - 1, 0)] {
+        let updater = server
+            .updater("0.14.0", &[bucket.key.public])
+            .with_tuning(Tuning {
+                max_notes,
+                ..Tuning::default()
+            });
+        let Outcome::Available(found) = updater.check() else {
+            panic!("the notes must not block the release");
+        };
+        assert_eq!(found.notes().len(), expected, "limit {max_notes}");
+    }
+}
+
+#[test]
+fn notes_of_a_version_that_is_never_released_are_left_out() {
+    let bucket = Bucket::new();
+    let mut release = Release::good("0.15.0");
+    release.notes = Some(vec![
+        entry("0.15.0-rc.1", None, "- A trial."),
+        entry("0.14.1+local", None, "- A build of someone's own."),
+        entry("v0.14.2", None, "- Not a version."),
+        entry("0.14.3", None, "- Real."),
+    ]);
+    bucket.publish(release);
+    let server = Server::start(bucket.dir.path());
+    let Outcome::Available(found) = server.updater("0.14.0", &[bucket.key.public]).check() else {
+        panic!("expected available");
+    };
+    assert_eq!(found.notes(), &[entry("0.14.3", None, "- Real.")]);
 }
