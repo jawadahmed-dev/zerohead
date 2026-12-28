@@ -23,6 +23,26 @@ internal data class CompanyNode(
     val label get() = number?.let { "#$it $title" } ?: title
 }
 
+/** What a link is called in the filters, and from each of its ends (`LINK_WORDS`). */
+internal class LinkWords(val key: String, val from: String, val to: String)
+
+internal val LINK_WORDS = linkedMapOf(
+    "top" to LinkWords("At the top, under you", "At the top of", "At the top"),
+    "reports" to LinkWords("Reports to", "Reports to", "Leads"),
+    "member" to LinkWords("Member of team", "In team", "Members"),
+    "team_under" to LinkWords("Team under agent", "Sits under", "Teams under it"),
+    "team_inside" to LinkWords("Team inside team", "Inside", "Teams inside it"),
+    "assigned" to LinkWords("Assigned to", "Assigned to", "Assigned work"),
+    "in_project" to LinkWords("Task in project", "In project", "Tasks in it"),
+    "attached" to LinkWords("Project attached to agent", "Attached projects", "Attached to"),
+    "subtask" to LinkWords("Subtask of", "Subtask of", "Subtasks"),
+    "blocks" to LinkWords("Blocks", "Blocks", "Blocked by"),
+    "mentions" to LinkWords("Note mentions person", "Mentions", "Mentioned in"),
+    "references" to LinkWords("Memory links to page", "Links to", "Linked from"),
+    "team_memory" to LinkWords("Team memory", "Memory of", "Team memory"),
+    "authored" to LinkWords("Last edited memory", "Last edited", "Last edited by"),
+)
+
 internal data class CompanyEdge(val from: String, val to: String, val kind: String)
 internal data class GraphPoint(val x: Float, val y: Float)
 internal data class CompanyConstellation(val nodes: List<CompanyNode>, val links: List<CompanyEdge>) {
@@ -48,9 +68,11 @@ internal data class CompanyConstellation(val nodes: List<CompanyNode>, val links
 
     fun node(key: String?) = byKey[key]
 
+    /** Each with what the link is called from here. */
     fun neighbours(key: String, linksOff: Set<String> = emptySet()): List<Pair<CompanyNode, String>> =
         linksByNode[key].orEmpty().filterNot { it.kind in linksOff }.mapNotNull {
-            byKey[if (it.from == key) it.to else it.from]?.let { other -> other to it.kind }
+            val words = LINK_WORDS[it.kind]
+            byKey[if (it.from == key) it.to else it.from]?.let { other -> other to ((if (it.from == key) words?.from else words?.to) ?: it.kind) }
         }
 
     fun around(key: String, depth: Int, linksOff: Set<String>): Set<String> {
@@ -134,6 +156,8 @@ internal fun companyConstellation(
             task.assigneeAgentId?.let { link(from, "agent/$it", "assigned") }
             task.assigneeTeamId?.let { link(from, "team/$it", "assigned") }
             task.projectId?.let { link(from, "project/$it", "in_project") }
+            task.parentTaskId?.let { link(from, "task/$it", "subtask") }
+            task.blockedBy.distinct().forEach { link("task/$it", from, "blocks") }
         }
         memory?.pages.orEmpty().forEach { page ->
             val to = "memory/${page.path}"

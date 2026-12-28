@@ -44,6 +44,7 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.LocalMainButtons
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.theme.ViewChoice
@@ -106,7 +107,7 @@ fun Shell(phone: Phone) {
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.weight(1f)) {
-                    FirstCompanyScreen(phone, { startingFirst = true }) { made, chat ->
+                    FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, chat ->
                         companies.value = all.filterNot { it.id == made.id } + made
                         chosen = made.id
                         if (chat != null) sections.open(Section.CHATS, chat)

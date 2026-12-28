@@ -89,7 +89,11 @@ class SkillsApi internal constructor(private val company: CompanyApi, private va
         }
     }
 
-    suspend fun commands(): List<SlashEntry> = company.read("slash.catalog") { put("surface", "home_dock") }.field("entries")
+    /** With [assignee] only those that this agent can reach. */
+    suspend fun commands(assignee: String? = null): List<SlashEntry> = company.read("slash.catalog") {
+        put("surface", "home_dock")
+        assignee?.let { put("agent_id", it) }
+    }.field("entries")
 
     suspend fun refreshCommands() {
         company.computer.read("harness.commands") { put("refresh", true) }

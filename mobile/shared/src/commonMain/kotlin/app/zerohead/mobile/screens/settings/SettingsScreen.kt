@@ -45,7 +45,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     fun about(company: String): String = when (this) {
         GENERAL -> "Theme, run limits, updates and account preferences."
         COMPANY -> "Policies, defaults and bundles for $company."
-        TOOLS -> "Agent tools, operator, OpenRouter, browser, project trackers, Composio and voice."
+        TOOLS -> "Agent tools, OpenRouter, browser, project trackers, Composio and voice."
         NOTIFICATIONS -> "Push alerts on this device and the chat bridge."
         DEVICES -> "Connection state, this device, Connect and paired devices."
     }

@@ -107,7 +107,7 @@ fun InboxScreen(here: Here) {
             val shown = available.filter { item ->
                 val who = item.agentId?.let(here.all::nameOf)
                 (kind == "all" || kind == item.kind) && inboxMatches(search,
-                    cleanInboxWords(item.title, names, fallback = true),
+                    titleOf(here, item, names),
                     if (item.kind == "approval") "" else cleanInboxWords(item.body, names), who)
             }
             val needs = available.count { it.needsYou }
@@ -154,6 +154,10 @@ fun InboxScreen(here: Here) {
     }
 }
 
+/** The computer calls every failed run "Run failed", as its kind says already. The task's name says more. */
+private fun titleOf(here: Here, item: InboxItem, names: Map<String, String>): String =
+    item.taskId?.takeIf { item.kind == "failed_run" }?.let(here.all::task)?.title ?: cleanInboxWords(item.title, names, fallback = true)
+
 private fun isTrackerBody(item: InboxItem, approval: Approval?): Boolean =
     approval?.kind == "tracker_write" || approval == null && item.approvalId != null &&
         item.body.trimStart().startsWith("{") && ("external_key" in item.body || "integration_id" in item.body)
@@ -164,7 +168,7 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
     var expanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val open = expanded ?: activeDecision
     val work = rememberWork()
-    val title = cleanInboxWords(item.title, names, fallback = true)
+    val title = titleOf(here, item, names)
     val body = cleanInboxWords(item.body, names)
     val tracker = approval?.let(::trackerWrite)
     val rawTracker = isTrackerBody(item, approval)
@@ -403,7 +407,7 @@ fun ItemScreen(here: Here, id: String) {
             live(inbox) { item { Note("This is not in the Inbox any more.") } }
         } else {
             val names = here.all.agentList.associate { it.id to it.name }
-            val title = cleanInboxWords(item.title, names, fallback = true)
+            val title = titleOf(here, item, names)
             val body = cleanInboxWords(item.body, names)
             val shown = blocks.value.orEmpty().filter { it.inboxItemId == id }
             item { Say(title, inboxNote(item, item.agentId?.let(here.all::nameOf), here.all.now)) }

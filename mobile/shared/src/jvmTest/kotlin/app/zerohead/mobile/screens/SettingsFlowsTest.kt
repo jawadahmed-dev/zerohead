@@ -128,9 +128,13 @@ class SettingsFlowsTest {
         press("Open the list")
         scrollTo("Codex")
         press("Install Codex")
+        see("for you only")
+        assertFalse(has("npm install"))
+        press("What will be run")
         see("npm install -g @openai/codex")
+        picture("settings-tool-install")
         assertTrue(computer.params("harness.install").isEmpty())
-        press("Run the installer")
+        press("Install it")
         assertEquals("npm install -g @openai/codex", sent("harness.install").word("confirm"))
     }
 

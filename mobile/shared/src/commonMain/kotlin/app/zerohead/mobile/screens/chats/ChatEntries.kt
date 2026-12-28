@@ -30,7 +30,10 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
-import app.zerohead.mobile.lib.errorFirst
+import app.zerohead.mobile.lib.adapterLabel
+import app.zerohead.mobile.lib.replyEnded
+import app.zerohead.mobile.lib.runModel
+import app.zerohead.mobile.lib.saysSignedOut
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.model.BotAsk
@@ -66,6 +69,7 @@ import app.zerohead.mobile.screens.approvals.AskAnswers
 import app.zerohead.mobile.screens.approvals.canApprove
 import app.zerohead.mobile.screens.approvals.rememberExact
 import app.zerohead.mobile.screens.inbox.ItemRoute
+import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.Gallery
@@ -85,13 +89,17 @@ internal fun ChatEntry(
     var whole by remember(entry.seq, entry.text) { mutableStateOf<String?>(null) }
     var open by rememberSaveable(entry.seq) { mutableStateOf(false) }
     var did by rememberSaveable(entry.seq) { mutableStateOf(false) }
-    val text = whole ?: entry.text
+    val run = entry.run
+    val ended = replyEnded(run)
+    // A tool that fails gives its reason as its answer too. It is said once, under the reply.
+    val text = (whole ?: entry.text)?.takeUnless { ended != null && it.trim() == run?.error?.trim() }
     val at = clockTime(entry.at, here.all.now)
     val owner = entry.kind == "owner"
-    val message = owner || entry.kind == "reply"
+    val message = owner || entry.kind == "reply" || entry.kind == "failure" && run != null && !run.retried
     if (message || entry.kind in setOf("brought", "message", "result")) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (owner) Arrangement.End else Arrangement.Start,
-            verticalAlignment = Alignment.CenterVertically) {
+        if (ended == null || !text.isNullOrBlank() || entry.attachments.isNotEmpty()) Row(
+            Modifier.fillMaxWidth(), if (owner) Arrangement.End else Arrangement.Start, Alignment.CenterVertically,
+        ) {
             if (owner) Box {
                 IconButton(Lucide.Ellipsis, "More for your message") { open = true }
             }
@@ -119,7 +127,6 @@ internal fun ChatEntry(
         }
         if (!owner && message) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val run = entry.run
                 if (run != null) {
                     val seconds = if (run.startedAt != null && run.finishedAt != null) ((run.finishedAt - run.startedAt) / 1000).coerceAtLeast(0) else null
                     PlainButton("What $bot did" + (seconds?.let { " · $it s" } ?: ""), icon = if (did) Lucide.ChevronDown else Lucide.ChevronRight) { did = !did }
@@ -127,9 +134,7 @@ internal fun ChatEntry(
                 IconButton(Lucide.Ellipsis, "More for this reply") { open = true }
             }
             if (did) {
-                val run = entry.run
-                run?.model?.let { Note(it) }
-                run?.error?.let { Note(errorFirst(it)) }
+                run?.let(::runModel)?.takeIf(String::isNotEmpty)?.let { Note(it) }
                 if (run != null) {
                     val log = rememberLive(here.computer, here.key("chat-run/${run.id}"), { false }) { here.api.chats.runLog(run.id) }
                     Loaded(log, "Loading the work…") { lines ->
@@ -141,12 +146,19 @@ internal fun ChatEntry(
                 for (item in entry.work) ChatWorkCard(here, item, bot, refresh, bringWork)
                 run?.let { PlainButton("Open run") { here.go(RunRoute(it.id)) } }
             }
+            if (ended != null) {
+                Note(ended, color = Zh.colors.textSecondary)
+                if (run?.status != "cancelled" && saysSignedOut(run?.adapter, run?.error)) {
+                    PlainButton("Sign in to ${adapterLabel(run?.adapter.orEmpty())}") { here.go(AgentToolsRoute) }
+                }
+            }
         }
     } else when (entry.kind) {
-        "failure" -> Column {
-            Note(if (entry.run?.status == "cancelled") "You stopped it · $at" else "It failed · $at")
-            entry.run?.error?.takeIf { entry.run.status != "cancelled" }?.let { Note(errorFirst(it)) }
-        }
+        "failure" -> Note(
+            if (run == null) text?.ifBlank { null } ?: "$bot could not answer."
+            // The reply after it tells the rest.
+            else "${runModel(run).ifEmpty { "The first model" }} failed, so another one was tried.",
+        )
         "request" -> entry.approvalId?.let { ChatApproval(here, it, "A request for you", refresh) }
         "card" -> entry.card?.let { UiBlocks(here, listOf(it)) }
         "work", "handoff" -> if (entry.work.isEmpty() && entry.handoff == null) {

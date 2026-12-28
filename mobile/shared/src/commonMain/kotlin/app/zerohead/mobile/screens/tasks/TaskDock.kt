@@ -63,11 +63,11 @@ class Assignee private constructor(val key: String) {
 
 /**
  * The box that gives a task away in one line, under Tasks and an agent's page (`TaskDockComposer`).
- * With [fixed] everything goes to that agent and nobody is chosen.
+ * With [fixed] everything goes to that agent and nobody is chosen. [skills]: a slash offers them.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null) {
+fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills: Boolean = false) {
     val all = here.all
     val files = rememberFiles(here, "new-task-dock/${fixed?.id.orEmpty()}")
     var draft by rememberSaveable { mutableStateOf("") }
@@ -83,6 +83,14 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null) {
         ?: all.agentList.filter { it.status == "active" }.singleOrNull()?.id.orEmpty()
     val agent = all.agentList.firstOrNull { it.id == target }
     val projects = agent?.projectIds.orEmpty().mapNotNull { id -> all.projects.value?.firstOrNull { it.id == id } }
+
+    val slash = rememberTaskSkills(here, draft, agent?.id, skills && target != Assignee.PERSONAL)
+    fun give(title: String) = work.run {
+        made = here.api.tasks.create(Assignee.of(target).give(NewTask(title.trim(), files = files.ids), project?.ifEmpty { null }, chosen = project != null))
+        files.clear()
+        draft = ""
+        all.tasks.refresh()
+    }
 
     Dock {
         val chooses = fixed == null || projects.isNotEmpty()
@@ -111,6 +119,7 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null) {
             }
         }
         PickedFiles(files)
+        TaskSkillMenu(slash, enabled = !work.busy, write = { draft = it }) { if (files.empty) give(it) else draft = "$it " }
         WriteBox(
             draft, {
                 draft = it
@@ -120,19 +129,12 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null) {
             if (fixed != null) "New task for ${fixed.name}" else "New task",
             if (target == Assignee.PERSONAL) "Add a personal todo" else if (fixed != null) "Write a task for ${fixed.name}" else "Write a task for your company",
             if (fixed != null) "Send task to ${fixed.name}" else "Send task",
-            busy = work.busy || files.busy, enterSends = true,
+            busy = work.busy || files.busy, enterSends = true, canSend = !slash.blocked, onCaret = { slash.pick.caret = it },
             actions = {
                 DictateButton(here, enabled = !work.busy) { draft = listOf(draft, it).filter(String::isNotBlank).joinToString(" ") }
-                IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy, color = Zh.colors.textSecondary) { details = true }
+                IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy && !slash.blocked, color = Zh.colors.textSecondary) { details = true }
             },
-        ) {
-            work.run {
-                made = here.api.tasks.create(Assignee.of(target).give(NewTask(draft.trim(), files = files.ids), project?.ifEmpty { null }, chosen = project != null))
-                files.clear()
-                draft = ""
-                all.tasks.refresh()
-            }
-        }
+        ) { give(draft) }
     }
     if (details) TaskCreateForm(here, draft.trim(), target, null, project, files, { details = false }) {
         made = it

@@ -38,12 +38,6 @@ import app.zerohead.mobile.theme.Zh
 import kotlin.math.abs
 
 private val graphKinds = linkedMapOf("team" to "Teams", "agent" to "Agents", "project" to "Projects", "task" to "Tasks", "memory" to "Memory")
-private val linkNames = linkedMapOf(
-    "top" to "At the top, under you", "reports" to "Reports to", "member" to "Member of team", "team_under" to "Team under agent",
-    "team_inside" to "Team inside team", "assigned" to "Assigned to", "in_project" to "Task in project", "attached" to "Project attached to agent",
-    "mentions" to "Note mentions person", "references" to "Memory links to page", "team_memory" to "Team memory", "authored" to "Last edited memory",
-)
-
 @Composable
 internal fun GraphScreen(here: Here) {
     val memory = rememberLive(here.computer, here.key("memory/graph"), { MemoryChanges.pages(it, null) }) { here.api.memory().graph() }
@@ -189,7 +183,7 @@ internal fun GraphScreen(here: Here) {
             if (folded != graph.foldable) PlainButton("Fold all") { folds = graph.foldable }
         }
         Label("Links")
-        linkNames.forEach { (kind, label) -> Check(label, kind !in linksOff, { linksOff = if (it) linksOff - kind else linksOff + kind }) }
+        LINK_WORDS.forEach { (kind, words) -> Check(words.key, kind !in linksOff, { linksOff = if (it) linksOff - kind else linksOff + kind }) }
     }
 }
 
@@ -211,8 +205,8 @@ private fun GraphDetails(
             PlainButton("Close details") { pick(null) }
         }
         Select("Neighborhood", listOf(Option(0, "Whole graph"), Option(1, "One step"), Option(2, "Two steps")), depth, changeDepth)
-        graph.neighbours(node.key, linksOff).distinct().forEach { (other, link) ->
-            ListRow(other.label, linkNames[link] ?: link, { pick(other.key) })
+        graph.neighbours(node.key, linksOff).distinct().forEach { (other, words) ->
+            ListRow(other.label, words, { pick(other.key) })
         }
     }
 }
