@@ -413,7 +413,9 @@ svg.i {
   max-width: 460px;
 }
 .hero .download ~ .more-link {
-  height: 50px;
+  display: inline-flex;
+  align-items: center;
+  height: 52px;
 }
 
 .agents-line {

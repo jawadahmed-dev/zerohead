@@ -57,7 +57,7 @@ export default function Home() {
             </SiteLink>}
             <a className="more-link" href={home.explore.to}>{home.explore.label}</a>
           </div>
-          {installer.ready
+          {app ? null : installer.ready
             ? <p className="hero-note">{repoUrl ? 'Free and open source. ' : ''}{systems}</p>
             : <p className="hero-note"><b>{source.status.lead}</b> {source.status.text} {install.status}</p>}
         </div>

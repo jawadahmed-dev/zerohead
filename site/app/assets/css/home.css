@@ -104,8 +104,9 @@
 
 /* ---------- First screen ---------- */
 .hero {
+  /* The hills have a height of their own, so that more words above them never land on them. */
   --ground: 88px;
-  --ridge-height: 88%;
+  --ridge-height: 634px;
   --actor: 148px;
   display: flex;
   flex-direction: column;
@@ -114,6 +115,9 @@
 }
 .hero > .inner {
   width: 100%;
+}
+.hero > .inner:has(h1) {
+  padding-bottom: var(--clear, 64px);
 }
 .hero h1 {
   max-width: 8.4em;
@@ -795,12 +799,13 @@
 /* The hills stay clear of the words on the first screen. */
 @media (max-width: 1240px) {
   .hero {
-    --ridge-height: 60%;
+    --ridge-height: 430px;
   }
 }
 @media (max-width: 1000px) {
   .hero {
-    --ridge-height: 44%;
+    --ridge-height: 316px;
+    --clear: 150px;
   }
 }
 @media (max-width: 1000px) {
@@ -853,7 +858,6 @@
 @media (max-width: 700px) {
   .hero {
     --ground: 66px;
-    --ridge-height: 46%;
     --actor: 84px;
     min-height: 690px;
   }

@@ -141,7 +141,7 @@ async function fonts(page, where) {
     await document.fonts.ready
     const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('"', ''))
     // The code font loads only on a page that shows code.
-    const used = ['Figtree', 'Gabarito', ...(document.querySelector('pre, code') ? ['IBM Plex Mono'] : [])]
+    const used = ['Figtree', 'Gabarito', ...([...document.querySelectorAll('pre, code')].some(code => code.checkVisibility()) ? ['IBM Plex Mono'] : [])]
     return used.filter(f => !loaded.includes(f))
   })
   if (ok.length) fail(`${where}: fonts not loaded: ${ok.join(', ')}`)
