@@ -9,7 +9,9 @@
 
 pub mod private;
 pub mod program;
+pub mod search_path;
 pub mod service;
+pub mod user_path;
 
 use std::collections::{HashMap, HashSet};
 use std::io;

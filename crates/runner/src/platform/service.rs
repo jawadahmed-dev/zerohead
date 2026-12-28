@@ -45,6 +45,17 @@ pub struct ServiceCommand {
     pub log: Option<PathBuf>,
 }
 
+/// What an installed service runs, read back from what this code wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledCommand {
+    pub program: PathBuf,
+    /// The arguments after the program itself.
+    pub args: Vec<String>,
+    /// The `PATH` written into the service. Always `None` on Windows, where a task has none of
+    /// its own and gets the user's.
+    pub path: Option<OsString>,
+}
+
 /// The update helper (`plan/10` §4): a one-off job the system runs outside the service, since
 /// stopping the service stops everything in it, so the process that stops the server and starts
 /// the new one cannot belong to it. A transient unit `<name>-update` on Linux, a one-off launchd
@@ -150,10 +161,14 @@ impl Service {
         imp::state(self)
     }
 
-    /// The arguments the installed service passes to the program (after the program itself),
-    /// read back from the file this code wrote. `None` when none is installed.
-    pub fn installed_args(&self) -> io::Result<Option<Vec<String>>> {
-        imp::installed_args(self)
+    /// What the installed service runs. `None` when none is installed.
+    pub fn installed(&self) -> io::Result<Option<InstalledCommand>> {
+        imp::installed(self)
+    }
+
+    /// Whether this system has a user service manager that answers; `Err` says why not.
+    pub fn manager() -> Result<(), String> {
+        imp::manager()
     }
 
     /// Whether the service's own main process holds a listening TCP socket on `port`. It tells
@@ -239,7 +254,9 @@ mod unsupported {
     use std::io;
     use std::path::PathBuf;
 
-    use super::{HelperCommand, Installed, Service, ServiceCommand, ServiceState};
+    use super::{
+        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+    };
 
     fn no() -> io::Error {
         io::Error::new(
@@ -256,8 +273,11 @@ mod unsupported {
     pub(super) fn state(_: &Service) -> io::Result<ServiceState> {
         Err(no())
     }
-    pub(super) fn installed_args(_: &Service) -> io::Result<Option<Vec<String>>> {
+    pub(super) fn installed(_: &Service) -> io::Result<Option<InstalledCommand>> {
         Ok(None)
+    }
+    pub(super) fn manager() -> Result<(), String> {
+        Err(no().to_string())
     }
     pub(super) fn listens_on(_: &Service, _: u16) -> io::Result<bool> {
         Ok(false)
@@ -287,12 +307,14 @@ mod unsupported {
 
 #[cfg(target_os = "linux")]
 mod systemd {
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
     use std::io;
     use std::path::PathBuf;
     use std::process::Command;
 
-    use super::{HelperCommand, Installed, Service, ServiceCommand, ServiceState};
+    use super::{
+        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+    };
 
     pub(super) fn install(service: &Service, command: &ServiceCommand) -> io::Result<Installed> {
         if let Err(reason) = manager() {
@@ -367,31 +389,45 @@ mod systemd {
         })
     }
 
-    pub(super) fn installed_args(service: &Service) -> io::Result<Option<Vec<String>>> {
+    pub(super) fn installed(service: &Service) -> io::Result<Option<InstalledCommand>> {
         let unit = unit_path(service)?;
         let text = match std::fs::read_to_string(&unit) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
+        parse_unit(&text)
+            .map(Some)
+            .map_err(|error| io::Error::other(format!("{}: {error}", unit.display())))
+    }
+
+    /// What a unit file this code wrote runs.
+    pub(super) fn parse_unit(text: &str) -> io::Result<InstalledCommand> {
         let line = text
             .lines()
             .find_map(|line| line.strip_prefix("ExecStart="))
-            .ok_or_else(|| io::Error::other(format!("{} has no ExecStart line", unit.display())))?;
-        let mut words = unquote_words(line)?;
+            .ok_or_else(|| io::Error::other("it has no ExecStart line"))?;
+        let mut words = unquote_words(line, true)?;
         if words.is_empty() {
-            return Err(io::Error::other(format!(
-                "{} has an empty ExecStart line",
-                unit.display()
-            )));
+            return Err(io::Error::other("it has an empty ExecStart line"));
         }
-        words.remove(0);
-        Ok(Some(words))
+        let program = PathBuf::from(words.remove(0));
+        let path = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("Environment="))
+            .filter_map(|line| unquote_words(line, false).ok())
+            .flatten()
+            .find_map(|word| word.strip_prefix("PATH=").map(OsString::from));
+        Ok(InstalledCommand {
+            program,
+            args: words,
+            path,
+        })
     }
 
     /// The words of an `ExecStart=` line as [`quote`] wrote them: each in double quotes, with
-    /// `\\`, `\"`, `%%` and `$$` undone.
-    pub(super) fn unquote_words(line: &str) -> io::Result<Vec<String>> {
+    /// `\\`, `\"`, `%%` and, in an `ExecStart=` line (`exec`), `$$` undone.
+    pub(super) fn unquote_words(line: &str, exec: bool) -> io::Result<Vec<String>> {
         let bad = || io::Error::other(format!("an ExecStart line zerohead did not write: {line}"));
         let mut words = Vec::new();
         let mut chars = line.trim().chars().peekable();
@@ -410,7 +446,7 @@ mod systemd {
                         chars.next();
                         word.push('%');
                     }
-                    '$' if chars.peek() == Some(&'$') => {
+                    '$' if exec && chars.peek() == Some(&'$') => {
                         chars.next();
                         word.push('$');
                     }
@@ -619,7 +655,7 @@ mod systemd {
     }
 
     /// `Err` with a sentence when no user service manager answers.
-    fn manager() -> Result<(), String> {
+    pub(super) fn manager() -> Result<(), String> {
         match Command::new("systemctl")
             .args(["--user", "show-environment"])
             .output()
@@ -867,24 +903,21 @@ mod tests {
             &ServiceCommand {
                 program: PathBuf::from("/home/a b/.local/bin/zerohead"),
                 args: args.map(OsString::from).to_vec(),
-                path: Some(OsString::from("/usr/bin")),
+                path: Some(OsString::from("/a $$b/100%:/usr/bin")),
                 log: None,
             },
         )
         .unwrap();
-        let line = text
-            .lines()
-            .find_map(|line| line.strip_prefix("ExecStart="))
-            .unwrap();
-        let words = systemd::unquote_words(line).unwrap();
-        assert_eq!(words[0], "/home/a b/.local/bin/zerohead");
-        assert_eq!(&words[1..], &args.map(String::from));
+        let read = systemd::parse_unit(&text).unwrap();
+        assert_eq!(read.program, PathBuf::from("/home/a b/.local/bin/zerohead"));
+        assert_eq!(read.args, args.map(String::from));
+        assert_eq!(read.path, Some(OsString::from("/a $$b/100%:/usr/bin")));
         assert!(
-            systemd::unquote_words("/bin/zerohead serve").is_err(),
+            systemd::unquote_words("/bin/zerohead serve", true).is_err(),
             "not ours"
         );
         assert!(
-            systemd::unquote_words("\"/bin/zerohead").is_err(),
+            systemd::unquote_words("\"/bin/zerohead", true).is_err(),
             "cut short"
         );
     }

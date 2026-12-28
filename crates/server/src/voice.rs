@@ -1813,7 +1813,7 @@ fn run_whisper(
 pub(crate) struct CommandOutput {
     pub(crate) status: ExitStatus,
     pub(crate) stdout: Vec<u8>,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) stderr: Vec<u8>,
 }
 
@@ -2048,7 +2048,7 @@ pub(crate) fn run_command_with_deadline(
     Ok(CommandOutput {
         status,
         stdout,
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         stderr: _stderr,
     })
 }

@@ -2,6 +2,7 @@
 //! `disconnect`, and `agent` inside an agent's run.
 
 mod agent;
+mod app;
 mod browser;
 mod chat;
 mod company;
@@ -99,7 +100,11 @@ enum Command {
         service_runtime: bool,
     },
     /// Print a one-time pairing code and the pairing URL.
-    Pair,
+    Pair {
+        /// Print the code as one JSON object, for a program.
+        #[arg(long)]
+        json: bool,
+    },
     /// Open the terminal user interface connected to the local server.
     Tui {
         /// Disable moving indicators in the terminal.
@@ -330,11 +335,29 @@ enum ServiceAction {
         /// helper uses it).
         #[arg(long, hide = true)]
         no_pairing_link: bool,
+        /// For the desktop app: put this program in the usual folder first, unless the same or a
+        /// newer one is there, and give the service the login shell's PATH.
+        #[arg(long, hide = true)]
+        from_app: bool,
+        /// Print the result as one JSON object on the last line; everything else goes to stderr.
+        #[arg(long)]
+        json: bool,
     },
     /// Stop the service and remove it. Your data is kept.
-    Uninstall,
+    Uninstall {
+        /// For the desktop app: remove the installed program too, and what updates left beside it.
+        #[arg(long, hide = true)]
+        from_app: bool,
+        /// Print the result as one JSON object on the last line; everything else goes to stderr.
+        #[arg(long)]
+        json: bool,
+    },
     /// Whether the service is installed and running.
-    Status,
+    Status {
+        /// Print one JSON object with everything a program needs to know, and open no database.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -457,7 +480,10 @@ fn run() -> Result<()> {
             };
             tokio::runtime::Runtime::new()?.block_on(serve(config, !no_pairing_code))
         }
-        Command::Pair => pair(&Store::open(&home)?, cli.port),
+        Command::Pair { json: false } => {
+            pair(&mut std::io::stdout(), &Store::open(&home)?, cli.port)
+        }
+        Command::Pair { json: true } => app::answer(app::pair(&home, cli.port)),
         Command::Tui { no_motion } => {
             let options = zerohead_tui::TuiOptions {
                 target: zerohead_tui::Target::Local {
@@ -595,21 +621,41 @@ fn run() -> Result<()> {
             action,
         } => {
             let service = zerohead_runner::platform::service::Service::new(&name, runtime)?;
+            let wanted = service::Wanted {
+                home,
+                home_given,
+                bind: cli.bind,
+                bind_given: given("bind"),
+                port: cli.port,
+                port_given: given("port"),
+            };
             match action {
-                ServiceAction::Install { no_pairing_link } => service::install(
-                    &service,
-                    &service::Wanted {
-                        home,
-                        home_given,
-                        bind: cli.bind,
-                        bind_given: given("bind"),
-                        port: cli.port,
-                        port_given: given("port"),
-                    },
+                ServiceAction::Install {
                     no_pairing_link,
-                ),
-                ServiceAction::Uninstall => service::uninstall(&service, &home),
-                ServiceAction::Status => service::status(&service),
+                    from_app,
+                    json,
+                } => app::said(json, |out| {
+                    if from_app {
+                        app::install(&service, &wanted, out)?;
+                    } else {
+                        service::install(&service, &wanted, no_pairing_link, out)?;
+                    }
+                    if json {
+                        app::status(&service, &wanted)
+                    } else {
+                        Ok(serde_json::Value::Null)
+                    }
+                }),
+                ServiceAction::Uninstall { from_app, json } => app::said(json, |out| {
+                    let home = if from_app {
+                        app::uninstall(&service, &wanted.home, out)?
+                    } else {
+                        service::uninstall(&service, &wanted.home, out)?
+                    };
+                    Ok(serde_json::json!({ "ok": true, "home": home.display().to_string() }))
+                }),
+                ServiceAction::Status { json: false } => service::status(&service),
+                ServiceAction::Status { json: true } => app::answer(app::status(&service, &wanted)),
             }
         }
     }
@@ -706,7 +752,7 @@ async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
     if server.store().list_devices()?.is_empty() {
         println!("No device is paired yet.");
         if print_pairing_code {
-            pair(server.store(), address.port())?;
+            pair(&mut std::io::stdout(), server.store(), address.port())?;
         } else {
             println!("`zerohead pair` prints a pairing link.");
         }
@@ -717,12 +763,19 @@ async fn serve(config: Config, print_pairing_code: bool) -> Result<()> {
     Ok(())
 }
 
-fn pair(store: &Store, port: u16) -> Result<()> {
+fn pair(out: &mut dyn std::io::Write, store: &Store, port: u16) -> Result<()> {
     let code = store.create_pairing_code(PAIRING_CODE_LIFETIME)?;
     let minutes = PAIRING_CODE_LIFETIME.as_secs() / 60;
-    println!("Pairing code: {code} (works once, for {minutes} minutes)");
-    println!("Open http://localhost:{port}/pair#code={code}");
+    writeln!(
+        out,
+        "Pairing code: {code} (works once, for {minutes} minutes)"
+    )?;
+    writeln!(out, "Open {}", pairing_url(port, &code))?;
     Ok(())
+}
+
+fn pairing_url(port: u16, code: &str) -> String {
+    format!("http://localhost:{port}/pair#code={code}")
 }
 
 /// Where the default data folder goes. On Windows that is the local profile folder
