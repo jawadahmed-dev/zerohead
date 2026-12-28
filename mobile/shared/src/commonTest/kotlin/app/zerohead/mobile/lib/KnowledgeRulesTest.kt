@@ -48,6 +48,30 @@ class KnowledgeRulesTest {
     }
 
     @Test
+    fun aGraphLinkIsCalledFromTheEndItIsReadAt() {
+        val graph = companyConstellation("c", "Acme", emptyList(), emptyList(), emptyList(), listOf(
+            Task("t", 3, "Print proof", status = "todo"), Task("s", 4, "Choose paper", status = "todo", parentTaskId = "t", blockedBy = listOf("b")),
+            Task("b", 5, "Ask the mill", status = "todo")), null)
+        fun words(key: String) = graph.neighbours(key).associate { (other, words) -> other.id to words }
+        assertEquals(mapOf("t" to "Subtask of", "b" to "Blocked by"), words("task/s"))
+        assertEquals("Subtasks", words("task/t")["s"])
+        assertEquals("Blocks", words("task/b")["s"])
+    }
+
+    @Test
+    fun aHandoffSaysWhereItCameFrom() {
+        val agents = listOf(Agent("a", "Ada"), Agent("b", "Bo"))
+        val given = handoffs(listOf(
+            Task("t", 3, "Print proof", status = "todo", assigneeAgentId = "a"),
+            Task("s", 4, "Choose paper", status = "todo", assigneeAgentId = "b", createdBy = "agent:a", parentTaskId = "t"),
+            Task("own", 5, "Tidy up", status = "todo", assigneeAgentId = "b", createdBy = "agent:b"),
+            Task("g", 6, "Label", status = "todo", assigneeTeamId = "w", askedAgentId = "a"),
+        ), agents, listOf(Team("w", "Workshop", parentAgentId = "a")))
+        assertEquals(mapOf("t" to "From You · 1 open subtask", "s" to "From Ada · Subtask of #3", "g" to "From You"), given.associate { it.task.id to it.detail })
+        assertEquals("Ada", given.last().routing)
+    }
+
+    @Test
     fun captureMentionsSkipSentenceStartersAndKeepNamesAndHandles() {
         assertEquals(listOf("Lena Hartmann", "@sam", "PAT@example.test"),
             mentionedPeople("Call Lena Hartmann, then @sam and PAT@example.test. Call Lena Hartmann."))

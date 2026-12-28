@@ -161,6 +161,7 @@ private fun BudgetCard(
             val spend = if (total.countedE7 == 0L && total.hasUnpriced) "no priced usage" else money(total.countedE7)
             Text("$spend $words" + (budget?.let { " · of ${money(it.limitE7)}" } ?: ""))
         } else SpendAmounts(rows, budget, words, company)
+        if (company && total.pricedE7 > 0) Note(ROUNDED_UP)
         if (company && budget == null) MainButton("Set a budget", icon = Lucide.Plus, onClick = edit)
         else OutlineButton(if (budget == null) "Set a budget" else "Change budget", icon = if (budget == null) Lucide.Plus else Lucide.Pencil, onClick = edit)
         if (budget == null) Note(without) else BudgetProgress(budget, total.countedE7)

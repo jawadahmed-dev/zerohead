@@ -17,6 +17,26 @@ private val HARNESS_ADAPTERS = setOf("claude_code", "codex", "cursor", "opencode
 fun waitingFor(agent: Agent, tools: List<HarnessInfo>?): HarnessInfo? =
     tools?.takeIf { agent.adapter in HARNESS_ADAPTERS }?.firstOrNull { it.harness == agent.adapter }?.takeIf { it.state != "connected" }
 
+/** The tools whose own words for a missing sign-in are known. The others run on keys. */
+private val SIGNS_IN = setOf("claude_code", "codex", "cursor", "antigravity")
+private val SIGNED_OUT = Regex(
+    "not (logged|signed) in|not authenticated|authentication required|login required|run /login|agy login|(token|session) (has )?expired",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Whether a run failed because its tool is not signed in, by the words of the tool. */
+fun saysSignedOut(adapter: String?, error: String?): Boolean = error != null && adapter in SIGNS_IN && SIGNED_OUT.containsMatchIn(error)
+
+/** What to do about a tool that zerohead cannot sign him in to. */
+fun signInAdvice(tool: HarnessInfo): String? = if (tool.check?.signIn != "not_signed_in") null else
+    "${tool.label} is not signed in, so your bots cannot answer with it yet. On the computer, open a terminal, type ${tool.program} and sign in. Then press Check again under Details."
+
+/** The tool a first bot answers with: a connected one, and one known to be signed out only when there is no other. */
+fun firstTool(tools: List<HarnessInfo>?): HarnessInfo? {
+    val connected = tools.orEmpty().filter { it.state == "connected" && !it.missing }
+    return connected.firstOrNull { it.check?.signIn != "not_signed_in" } ?: connected.firstOrNull()
+}
+
 class UnconnectedTool(val tool: HarnessInfo, val agents: List<Agent>)
 
 /** The tools that active agents wait for, one entry each. */

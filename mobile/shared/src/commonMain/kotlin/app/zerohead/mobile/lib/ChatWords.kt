@@ -1,6 +1,7 @@
 package app.zerohead.mobile.lib
 
 import app.zerohead.mobile.model.BotRow
+import app.zerohead.mobile.model.BotRun
 import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.OldChat
 import kotlinx.datetime.toLocalDateTime
@@ -121,3 +122,32 @@ internal fun chatModelForPicker(tool: String, model: String?, provider: String?)
 
 internal fun chatModelFromPicker(tool: String, model: String?, provider: String?): String? =
     if (tool == "openrouter" && provider != "openrouter") model?.let { "openrouter/$it" } else model
+
+/** "Claude Code · Opus 5.6", from the run that answered. */
+internal fun runModel(run: BotRun): String = listOfNotNull(
+    run.adapter?.let(::adapterLabel),
+    run.model?.let { model -> fallbackModels(run.adapter.orEmpty()).firstOrNull { it.id == model }?.label ?: model },
+).joinToString(" · ")
+
+/** Why a reply failed, as the end of a sentence (`failureWords`). */
+internal fun failureWords(run: BotRun): String {
+    val said = errorFirst(run.error)
+    return when {
+        run.refusal == "prompt_too_long" -> "the message is too long for this bot’s tool. Shorten it or send it in parts."
+        run.refusal == "tool_unsupported" && run.purpose == "summary" -> "this bot’s tool can’t do that."
+        run.refusal == "tool_unsupported" ->
+            (if (said.isEmpty()) "this tool can’t do that while it may only answer." else "${said.trimEnd('.', ' ')}.") +
+                " Turn off Answer only, or choose another tool for this chat."
+        run.endedByTime != null -> (run.endedByTime + 30_000).div(60_000).let { "it reached $it ${if (it == 1L) "minute" else "minutes"}, the most a reply may take." }
+        saysSignedOut(run.adapter, run.error) -> "${adapterLabel(run.adapter.orEmpty())} is not signed in on your computer."
+        said.isEmpty() -> run.adapter?.let { "${adapterLabel(it)} gave no reason." } ?: "no reason was given."
+        else -> if (said.last() in ".!?") said else "$said."
+    }
+}
+
+/** How a reply ended when it was not finished. Null for one that was. */
+internal fun replyEnded(run: BotRun?): String? = when (run?.status) {
+    null, "succeeded", "running", "queued" -> null
+    "cancelled" -> "This reply was stopped."
+    else -> "This reply failed: ${failureWords(run)}"
+}

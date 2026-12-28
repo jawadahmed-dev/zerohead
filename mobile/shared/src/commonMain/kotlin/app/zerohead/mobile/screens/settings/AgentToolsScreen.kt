@@ -19,6 +19,7 @@ import app.zerohead.mobile.data.agentTools
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.signInAdvice
 import app.zerohead.mobile.lib.toolLine
 import app.zerohead.mobile.model.HarnessInfo
 import app.zerohead.mobile.model.SettingsHarnessResult
@@ -34,7 +35,8 @@ internal fun AgentToolsScreen(here: Here) {
         item {
             Say("Agent tools", "Claude Code, Codex and the others run your agents. Only a tool you connect runs them.")
             TextLink("Settings") { here.sections.open(Section.SETTINGS, SettingsRoute("tools")) }
-            if (here.companies.isEmpty()) Button("Back to your first bot") { here.sections.open(Section.HOME) }
+            if (here.companies.isEmpty()) Button("Back to your first bot",
+                kind = if (here.all.tools.value.orEmpty().any { it.state == "connected" }) ButtonKind.PRIMARY else ButtonKind.SECONDARY) { here.sections.open(Section.HOME) }
         }
         live(here.all.tools, "Looking for your agent tools…") { tools ->
             tools.forEach { tool -> item(tool.harness) { AgentToolRow(here, tool) } }
@@ -58,7 +60,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
     var path by remember { mutableStateOf("") }
     val uri = LocalUriHandler.current
     val run = current.install?.run
-    val showDetails = details || installing || run?.state == "failed" || lostAfterInstall || confirm != null
+    val showDetails = details || installing || run?.state == "failed" || lostAfterInstall
     val act: (suspend () -> SettingsHarnessResult) -> Unit = { call ->
         work.run { answer = call(); here.all.tools.refresh() }
     }
@@ -88,7 +90,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                     enabled = !work.busy) { confirm = "install" }
         }
     }
-    if (present && !current.missing) ToolSignIn(here.computer, current) { here.all.tools.refresh() }
+    if (connected) ToolSignIn(here.computer, current) { here.all.tools.refresh() }
     PlainButton(if (showDetails) "Hide details" else "Details", icon = if (showDetails) Lucide.ChevronDown else Lucide.ChevronRight) { details = !showDetails }
     answer?.notice?.let { Note(it) }
     Trouble(work.error)
@@ -103,6 +105,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 else -> "Not checked"
             })
             current.check?.problem?.let { Note(it) }
+            if (!connected) signInAdvice(current)?.let { Note(it) }
             if (current.check?.signIn == "unknown") current.check.note?.let { Note(it) }
         }
         if (current.missing) Note("The program is no longer where zerohead found it. Agents that use ${current.label} cannot start a run. Install it again, or disconnect it and connect it from its new place.")
@@ -112,12 +115,8 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 else "zerohead added one entry, zerohead, to $file. It holds no secret. While ${current.label} is connected, zerohead puts it back before each run. Disconnect removes it and nothing else.")
         }
         if (!present) {
-            current.install?.let { install ->
-                if (install.supported) {
-                    Note("zerohead can install ${current.label} with the vendor's own installer. This is the command it runs, for you only, without sudo:")
-                    Text(install.command)
-                    CopySetting("Copy command", install.command)
-                } else Note("zerohead cannot install ${current.label} on this computer. Follow the vendor's steps, then connect it here.")
+            current.install?.takeIf { !it.supported }?.let { install ->
+                Note("zerohead cannot install ${current.label} on this computer. Follow the vendor's steps, then connect it here.")
                 if (install.vendorUrl.startsWith("https://")) TextLink("The vendor's steps") { uri.openUri(install.vendorUrl) }
             }
             val connect: () -> Unit = { if (path.isNotBlank()) act { api.connect(current.harness, path.trim()) } }
@@ -156,7 +155,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
         Sheet("Install ${current.label}?", { confirm = null }, busy = work.busy, error = work.error,
             out = { PlainButton("Cancel") { confirm = null } },
             main = {
-                MainButton("Run the installer", enabled = !work.busy) {
+                MainButton("Install it", enabled = !work.busy) {
                     work.run {
                         answer = api.install(current.harness, install.command)
                         here.all.tools.refresh()
@@ -165,9 +164,13 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 }
             },
         ) {
-            Text("This runs the vendor's script on this computer. zerohead does not check it.")
-            Text(install.command)
-                    CopySetting("Copy command", install.command)
+            var command by remember { mutableStateOf(false) }
+            Text("zerohead downloads ${current.label} with its maker's own installer and installs it on this computer, for you only. zerohead does not check that installer.")
+            if (install.vendorUrl.startsWith("https://")) TextLink("The maker's page") { uri.openUri(install.vendorUrl) }
+            Fold("What will be run", command, { command = it }) {
+                Text(install.command, style = Zh.type.code)
+                CopySetting("Copy command", install.command)
+            }
         }
     }
 }

@@ -48,6 +48,9 @@ fun WriteBox(
     enabled: Boolean = true,
     busy: Boolean = false,
     enterSends: Boolean = false,
+    /** Off: what is written cannot be sent as it is. */
+    canSend: Boolean = true,
+    onCaret: ((Int?) -> Unit)? = null,
     /** Other buttons, before the one that sends. */
     actions: (@Composable RowScope.() -> Unit)? = null,
     onSend: () -> Unit,
@@ -55,7 +58,7 @@ fun WriteBox(
     val colors = Zh.colors
     val interactions = remember { MutableInteractionSource() }
     val focused by interactions.collectIsFocusedAsState()
-    val ready = value.isNotBlank() && enabled && !busy
+    val ready = value.isNotBlank() && enabled && canSend && !busy
     Row(
         modifier.fillMaxWidth().background(colors.raised, InputShape)
             .border(if (focused) 2.dp else 1.dp, if (focused) colors.text else colors.fieldLine, InputShape)
@@ -67,7 +70,7 @@ fun WriteBox(
             value, onValue, Modifier.weight(1f).align(Alignment.CenterVertically).semantics { contentDescription = label }, style,
             if (enterSends) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(maxHeightInLines = 6), interactions, enabled, readOnly = busy,
             KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = if (enterSends) ImeAction.Send else ImeAction.Default),
-            onGo = { if (ready) onSend() },
+            onGo = { if (ready) onSend() }, onCaret = onCaret,
         ) { inner ->
             Box(Modifier.heightIn(min = Finger).padding(vertical = 10.dp), Alignment.CenterStart) {
                 if (value.isEmpty()) Text(placeholder, Modifier.semantics { hideFromAccessibility() }, style, colors.textMuted, maxLines = 1)

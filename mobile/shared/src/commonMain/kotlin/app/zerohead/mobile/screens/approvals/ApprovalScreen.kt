@@ -45,7 +45,7 @@ fun ApprovalScreen(here: Here, id: String) {
     var deciding by remember { mutableStateOf<Boolean?>(null) }
     var decided by remember { mutableStateOf<String?>(null) }
     Screen(here.onBack, "Back") {
-        live(approval) { request ->
+        live(approval, "Loading…", "request") { request ->
             val bot = approvalActor(request, here.all::nameOf)
             val task = here.all.task(request.taskId)
             item {

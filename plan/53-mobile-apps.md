@@ -1,6 +1,6 @@
 # 53 — Mobile apps for Android and iPhone
 
-> **Status (2026-12-27):** the apps have the web app's screens (`mobile/`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
+> **Status (2026-12-28):** the apps have the web app's screens (`mobile/`), up to 0.34.0, and every change of the web app comes to them in the same pull request (`AGENTS.md`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
 
 ## 1. Decisions
 
@@ -23,6 +23,7 @@
 - **Approvals:** Approve appears only when everything it allows is on the screen (`canApprove`). For an outside action that is every word from `approvals.payload`.
 - **Chats:** replies while they are written, threads, the tool and model of a chat, Answer only, files, dictation, and the cards agents show, which are answered in place.
 - **Settings:** all five sections. The computer's own settings can be changed from any paired device from API level 80. On an older computer they are read-only. Connect account, starting a pairing code, other computers and company bundles by path stay on the computer.
+- **The bots' browser:** a task, a run, the Inbox and a chat lead to it. It has a screen of its own, because the page of a computer needs all of a phone. Two fingers zoom. After taking over, a press is a click, a drag scrolls, and holding first drags something in the page. Leaving the screen ends the picture and not the takeover.
 - **Notifications on Android:** the web app's alerts and live status (`connect/PROTOCOL.md` §8.3). The computer seals them for a key of the app's own, Connect hands them to Firebase Cloud Messaging, and only the app can open them. Settings turns them on. A press opens the thing itself, in whichever company it is in. Nothing is decided from a notification.
 
 ## 3. What was found while building
@@ -39,12 +40,16 @@
 | 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
-Smaller things the web app has and these apps do not: taking over a bot's browser, subtask and blocker lines in Graph, and what a hand-off came from in Team's delegation flow. Files picked for a message are dropped when its screen closes.
+**Not in the phone apps yet.** Nothing. A pull request that changes the web app and leaves something out here says so in this place.
+
+Files picked for a message are dropped when its screen closes.
+
+**Stays on the computer:** the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files.
 
 Until milestone 2 an iPhone gets notifications only from the web app on its Home Screen.
 
 ## 5. Not checked
 
 - The encryption has had no security review by a person, as everywhere in Connect (PROTOCOL.md §7.7).
-- On a real phone (Galaxy S25 Ultra, Android 17) the first version was used for signing in, chats and tasks. The one with all screens was installed over it, kept the sign-in and opened Home. The microphone, the pickers, opening files, answering an approval and changing between Wi-Fi and mobile data were not.
+- On a real phone (Galaxy S25 Ultra, Android 17) the first version was used for signing in, chats and tasks. The one with all screens was installed over it, kept the sign-in and opened Home. Notifications and answering an approval were tried there too, against a private service and computer. The bots' browser was tried through a real service, computer and Chromium with the app's code alone (`interop:mobile`), and not by hand. The microphone, the pickers, opening files and changing between Wi-Fi and mobile data were not tried.
 - The iPhone app was only started in the simulator, in CI. There the device key and the Keychain are checked too. No real iPhone was used.

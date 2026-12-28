@@ -72,7 +72,7 @@ fun AgentScreen(here: Here, id: String) {
     fun refresh() { liveAgent.refresh(); here.all.agents.refresh() }
     fun saved(updated: Agent) { changed = updated; refresh() }
     Screen(here.onBack, "Team", dock = if (agent != null && !retired) { { TaskDock(here, fixed = agent) } } else null) {
-        if (agent == null) live(liveAgent, "Loading this agent.") { } else {
+        if (agent == null) live(liveAgent, "Loading this agent.", "agent") { } else {
             val line = here.all.lines[id]
             val waiting = waitingFor(agent, here.all.tools.value)
             val title = if (agent.deletedAt != null) "${agent.name}, deleted" else agent.name
@@ -80,7 +80,7 @@ fun AgentScreen(here: Here, id: String) {
             val with = openRouterModel(agent)?.let { "${adapterLabel(agent.adapter)} · OpenRouter · $it" } ?:
                 listOf(adapterLabel(agent.adapter), config.setting("model")).filter(String::isNotEmpty).joinToString(", ")
             val meta = listOfNotNull(
-                agent.title.takeIf(String::isNotBlank), line?.text, with,
+                agent.title.takeIf(String::isNotBlank), line?.short, with,
                 if (agent.independent) "Works on its own" else manager?.let { "Reports to $it" } ?: "Reports to you",
                 agentSpendWords(here, agent.id, budget),
             ).joinToString(" · ")

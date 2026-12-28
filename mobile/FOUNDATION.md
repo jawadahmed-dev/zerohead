@@ -29,7 +29,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
 
-Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals chats connectors home inbox memory search settings spending start tasks team work`.
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox memory search settings spending start tasks team work`.
 
 A screen looks like this:
 
@@ -66,7 +66,7 @@ State that has to come back after the screen was left goes into `rememberSaveabl
 
 ## Data
 
-- **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date".
+- **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date". For one thing asked for by its ID say what it is, `live(task, "Loading task…", "task")`, and one that was deleted says that it is gone.
 - **Change** through `work.run { … }` of `rememberWork()`. A second press does nothing while the first is on its way, and `work.error` holds the words. A change is never sent twice, so never repeat one by yourself.
 - **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
 - **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.

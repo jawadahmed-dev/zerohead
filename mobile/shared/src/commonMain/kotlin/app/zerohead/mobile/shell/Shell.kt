@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -44,6 +45,8 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.LocalMainButtons
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.screens.browser.BrowserRoute
+import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.theme.ViewChoice
@@ -106,7 +109,7 @@ fun Shell(phone: Phone) {
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Box(Modifier.weight(1f)) {
-                    FirstCompanyScreen(phone, { startingFirst = true }) { made, chat ->
+                    FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, chat ->
                         companies.value = all.filterNot { it.id == made.id } + made
                         chosen = made.id
                         if (chat != null) sections.open(Section.CHATS, chat)
@@ -145,19 +148,21 @@ private fun CompanyShell(phone: Phone, company: Company, companies: List<Company
             val at by nav.currentBackStackEntryAsState()
             val place = at?.destination?.label?.toString()
             val first = at != null && nav.previousBackStackEntry == null
+            // A page of a computer needs all of the phone.
+            val whole = section == Section.CHATS || at?.destination?.hasRoute<BrowserRoute>() == true
             val mains = remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize().imePadding()) {
-                if (company.id.isNotEmpty() && section != Section.CHATS) TopOfApp(here, agents = section == Section.HOME && first)
+                if (company.id.isNotEmpty() && !whole) TopOfApp(here, agents = section == Section.HOME && first)
                 Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-                    if (section != Section.CHATS) Notices(connection, computer.rpc::retryNow)
+                    if (!whole) Notices(connection, computer.rpc::retryNow)
                     if (place != null) PlaceRow(here, place, isMain = mains.intValue == 0)
                     CompositionLocalProvider(LocalMainButtons provides mains) {
                         NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }
                     }
-                    if (section == Section.CHATS) Notices(connection, computer.rpc::retryNow)
+                    if (whole) Notices(connection, computer.rpc::retryNow)
                 }
                 // While something is typed the keyboard has their place.
-                if (company.id.isNotEmpty() && section != Section.CHATS && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
+                if (company.id.isNotEmpty() && !whole && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
             }
             LaunchedEffect(sections.waiting) {
                 sections.waiting?.let {

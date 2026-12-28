@@ -46,6 +46,8 @@ internal fun Entry(
     readOnly: Boolean,
     options: KeyboardOptions,
     onGo: (() -> Unit)?,
+    /** Where the owner writes, or null while something is selected. */
+    onCaret: ((Int?) -> Unit)? = null,
     around: @Composable (inner: @Composable () -> Unit) -> Unit,
 ) {
     val typed = remember { Typed(value) }
@@ -62,6 +64,10 @@ internal fun Entry(
         }
     }
     LaunchedEffect(typed, value) { typed.take(value) }
+    if (onCaret != null) {
+        val point by rememberUpdatedState(onCaret)
+        LaunchedEffect(typed) { snapshotFlow { typed.state.selection }.collect { point(it.end.takeIf { _ -> it.collapsed }) } }
+    }
     val ink = Zh.colors.text
     BasicTextField(
         typed.state, modifier, enabled, readOnly,
