@@ -26,7 +26,7 @@ export default defineConfig({
     environment: "node",
     environmentMatchGlobs: [
       [
-        "src/{hosted/service,api/storage,lib/{appSignIn,attachmentUpload,captureUpload,companyGraph,modelFavorites,staleApp,tasks,theme,updates,useNow,view,wavEncode},lib/botChats/botChats}.test.ts",
+        "src/{hosted/service,api/storage,lib/{appSignIn,attachmentUpload,captureUpload,companyGraph,desktop,modelFavorites,staleApp,tasks,theme,updates,useNow,view,wavEncode},lib/botChats/botChats}.test.ts",
         "jsdom",
       ],
     ],
