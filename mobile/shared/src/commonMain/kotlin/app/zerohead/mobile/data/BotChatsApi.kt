@@ -200,6 +200,11 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
         company.change("bot_chats.star") { put("task_id", task); put("seq", seq); put("starred", starred) }
     }
 
+    /** The owner's emoji on a reply. Without one it is taken away. */
+    suspend fun react(task: String, seq: Long, emoji: String?) {
+        company.change("bot_chats.react") { put("task_id", task); put("seq", seq); if (emoji != null) put("emoji", emoji) }
+    }
+
     suspend fun takeBack(task: String, seq: Long): String =
         company.change("bot_chats.take_back") { put("task_id", task); put("seq", seq) }.field("body")
 

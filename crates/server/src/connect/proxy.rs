@@ -468,7 +468,7 @@ fn blocked(method: &str) -> Option<(ErrorCode, &'static str)> {
             "Manage remembered computers on the computer itself.",
         )),
         "push.public_key" | "push.subscribe" | "push.unsubscribe" | "push.test"
-        | "push.set_live" => Some((
+        | "push.set_live" | "notices.listen" => Some((
             ErrorCode::Conflict,
             "Notifications for a remote computer are not supported through a local proxy.",
         )),

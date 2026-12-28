@@ -1,11 +1,17 @@
 ---
 title: Changelog
-description: Shipped releases of zerohead through v0.35.0, including updates to the local server, web app, terminal UI, adapters, and safety controls.
+description: Shipped releases of zerohead through v0.36.0, including updates to the local server, web app, terminal UI, adapters, and safety controls.
 seo:
   title: Changelog · zerohead
 ---
 
 Every shipped release of zerohead is signed and published at zerohead.app. By default, zerohead checks once a day for a newer release and installs it between runs without cutting active work short. Read [Updates](/docs/using-zerohead/updates) to switch to notify-only or turn checks off, or follow the [Install guide](/docs/get-started/install) to install the latest release.
+
+## 0.36.0 — 2026-12-28
+
+### Added
+
+- **Emojis in Chats.** Put an emoji on a bot's reply, in the app or in the terminal. The bot sees it with your next message, and it starts no run. Bots can put an emoji on your messages too, and they read the emojis you write as part of what you say.
 
 ## 0.35.0 — 2026-12-28
 

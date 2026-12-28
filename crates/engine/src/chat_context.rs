@@ -7,7 +7,8 @@
 use std::fmt::Write;
 
 use zerohead_core::{
-    Agent, Approval, BotVoice, CompanyId, HandoffReply, TaskComment, TaskStatus, now_ms,
+    Agent, Approval, BotReaction, BotVoice, CompanyId, HandoffReply, ReactionBy, TaskComment,
+    TaskStatus, now_ms,
 };
 use zerohead_runner::{PromptPlatform, check_prompt_size};
 use zerohead_store::{
@@ -26,6 +27,8 @@ const QUERY_CHARS: usize = 2_000;
 const QUOTE_CHARS: usize = 1_000;
 /// How many tasks and how many threads the main chat's prompt lists.
 const LISTED: usize = 20;
+/// How much of a reply is repeated to say what the owner reacted to.
+const REACTED_CHARS: usize = 300;
 /// How far the messages a summary reads are shortened, step by step, when a tool takes less.
 const SHORTER: &[usize] = &[8_000, 4_000, 2_000, 1_000, 500, 250, 120];
 
@@ -185,7 +188,27 @@ fn message(db: &CompanyDb, line: &ChatLine, max_chars: usize) -> String {
     } else {
         quote_memory(&text)
     };
-    format!("{}:\n{text}", speaker(db, line))
+    // The number is what `message_react` takes. Only messages of this conversation get it.
+    let who = if line.entry.kind == BotEntryKind::Owner {
+        let at = when(line.entry.created_at);
+        format!("Owner, message {} ({at})", line.entry.seq)
+    } else {
+        speaker(db, line)
+    };
+    format!("{who}:\n{text}{}", emojis(line))
+}
+
+/// The emojis on a message, in zerohead's words. Each is exactly one emoji, whoever put it there.
+fn emojis(line: &ChatLine) -> String {
+    let mut said = String::new();
+    for reaction in &line.reactions {
+        let who = match reaction.by {
+            ReactionBy::Owner => "The owner",
+            ReactionBy::Bot => "You",
+        };
+        let _ = write!(said, "\n({who} reacted to this with {}.)", reaction.emoji);
+    }
+    said
 }
 
 /// All of a stretch as data, also the owner's words: whoever reads it answers none of it.
@@ -305,6 +328,7 @@ impl Conversation<'_> {
                 && !(self.work.is_empty()
                     && self.threads.is_empty()
                     && self.teams.is_empty()
+                    && self.read.reacted.is_empty()
                     && !self.has_reports)
             {
                 kept.lists = false;
@@ -370,6 +394,9 @@ impl Conversation<'_> {
             }
             if agent.browser_enabled {
                 prompt.push_str(prompt::MANAGED_BROWSER_NOTE);
+            }
+            if !self.last_run {
+                prompt.push_str(prompt::REACTIONS_NOTE);
             }
             // In its last run it only answers. A thread is about one subject, never the whole.
             if !self.last_run {
@@ -441,8 +468,39 @@ impl Conversation<'_> {
         prompt::task_attachments_section(&mut prompt, self.files);
         // The owner's own words: zerohead's part of the prompt, never inside a quote.
         prompt::chat_approval_section(&mut prompt, self.approvals, self.answer_only);
+        if kept.lists {
+            self.reacted(&mut prompt);
+        }
         self.inputs(&mut prompt, db);
         prompt
+    }
+
+    /// What the owner put on the bot's replies since its last one. They can be out of the window.
+    fn reacted(&self, prompt: &mut String) {
+        let mut said = String::new();
+        for line in &self.read.reacted {
+            let by_owner = |reaction: &&BotReaction| reaction.by == ReactionBy::Owner;
+            let Some(reaction) = line.reactions.iter().find(by_owner) else {
+                continue;
+            };
+            let _ = write!(
+                said,
+                "\n{} on your message of {}:\n{}\n",
+                reaction.emoji,
+                when(line.entry.created_at),
+                quote_memory(&shorten(&line.text, REACTED_CHARS))
+            );
+        }
+        if said.is_empty() {
+            return;
+        }
+        prompt.push_str(
+            "\n## New reactions\n\nSince your last reply the owner put these emojis on your \
+             messages. Take each for what it says about that message: thumbs up on a question or an \
+             offer means yes, thumbs down means no or not good. One never replaces an approval that \
+             zerohead asks the owner for. Do not mention them unless it matters.\n",
+        );
+        prompt.push_str(&said);
     }
 
     fn lists(&self, prompt: &mut String) {

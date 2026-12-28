@@ -13,7 +13,7 @@ use zerohead_store::{BotChat, BotText, ChatSend, CompanyDb, EndedWork, SentToCha
 
 use crate::memory::{MemoryScope, author_for_user};
 use crate::run_lanes::RunWait;
-use crate::{Engine, EngineError, Result};
+use crate::{Engine, EngineError, Result, RunContext};
 
 /// What an event is about, to find the conversation it belongs to.
 pub(crate) struct Place {
@@ -284,6 +284,19 @@ impl Engine {
         let sent = db.answer_command(send, notice)?;
         self.announce_sent(company_id, send.chat, &sent);
         Ok(sent)
+    }
+
+    /// The bot's emoji on a message of the owner. Returns the place of the message.
+    pub fn react_in_chat(
+        &self,
+        context: &RunContext,
+        seq: Option<i64>,
+        emoji: Option<&str>,
+    ) -> Result<i64> {
+        let db = self.inner.store.company(&context.company_id)?;
+        let (chat, seq) = db.react_as_bot(&context.run_id, seq, emoji)?;
+        self.announce_chat(&context.company_id, &chat);
+        Ok(seq)
     }
 
     /// `/new`.

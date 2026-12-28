@@ -129,6 +129,7 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "bot_chats.make_task",
   "bot_chats.clear",
   "bot_chats.star",
+  "bot_chats.react",
   "bot_chats.settings",
   "bot_chats.stop",
   "bot_chats.retry",
@@ -253,6 +254,8 @@ export const READING_METHODS: ReadonlySet<string> = new Set([
   "app_sign_in.apps",
   "app_sign_in.get",
   "push.public_key",
+  // Turns notices on for this connection. It is stored nowhere.
+  "notices.listen",
   "connect.status",
   "remotes.list",
   "harness.list",

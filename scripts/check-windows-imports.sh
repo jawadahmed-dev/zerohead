@@ -3,15 +3,21 @@
 # table names: none may be vcruntime*, msvcp*, ucrtbase or api-ms-win-crt-* (a program built with a
 # static CRT names none of them). scripts/release-windows.sh runs it on the release program.
 #
-#   scripts/check-windows-imports.sh <program.exe>
+#   scripts/check-windows-imports.sh [--system-ucrt] <program.exe>
+#
+# With --system-ucrt the api-ms-win-crt-* and ucrtbase ones may be named: Windows 10 and 11 bring that
+# part themselves, and Tauri always links to it (scripts/desktop-windows.sh).
 #
 # The table is read with llvm-objdump (on PATH, or rustup's llvm-tools component, which the release
 # workflow installs) or GNU objdump. With neither, it says so and searches the program's bytes for
 # those names instead, which can be wrong both ways.
 set -euo pipefail
 
-bin="${1:?usage: scripts/check-windows-imports.sh <program.exe>}"
-runtime='^(vcruntime|msvcp)[0-9]|^ucrtbase|^api-ms-win-crt-'
+system_ucrt=0
+if [ "${1:-}" = --system-ucrt ]; then system_ucrt=1 && shift; fi
+bin="${1:?usage: scripts/check-windows-imports.sh [--system-ucrt] <program.exe>}"
+runtime='^(vcruntime|msvcp)[0-9]|^ucrtbase|^api-ms-win-crt-' in_bytes='vcruntime140|msvcp140|ucrtbase|api-ms-win-crt-'
+if [ "$system_ucrt" -eq 1 ]; then runtime='^(vcruntime|msvcp)[0-9]' in_bytes='vcruntime140|msvcp140'; fi
 sysroot="$(rustc --print sysroot 2>/dev/null || true)"
 # In Git Bash, a C:\ path as a glob would not match: give it as /c/.
 if [ -n "$sysroot" ] && command -v cygpath >/dev/null 2>&1; then sysroot="$(cygpath -u "$sysroot")"; fi
@@ -25,7 +31,7 @@ done
 
 if [ -z "$tool" ]; then
   echo "No llvm-objdump or objdump here, so the bytes of $bin are searched instead of its import table." >&2
-  if grep -qaiE 'vcruntime140|msvcp140|ucrtbase|api-ms-win-crt-' "$bin"; then
+  if grep -qaiE "$in_bytes" "$bin"; then
     echo "$bin needs the Visual C++ runtime; it must carry it (crt-static)" >&2
     exit 1
   fi

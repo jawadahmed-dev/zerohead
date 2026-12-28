@@ -61,8 +61,8 @@ export function company(now = Date.now()): FakeBotChats {
     blocked_task: false, status: "pending" as const, decided_by: null, decided_at: null, reason: null, created_at: at(6), updated_at: at(6),
   };
   fake.chat("ada", "chat-ada", [
-    botEntry(1, "owner", { at: at(60 * 25), text: "Can you look at the launch plan? It is on Friday." }),
-    botEntry(2, "reply", { at: at(60 * 25 - 1), text: "I read it. **Two things** are open:\n\n- the email\n- a printer for the posters", run: botRun("r-2"), starred: true }),
+    botEntry(1, "owner", { at: at(60 * 25), text: "Can you look at the launch plan? It is on Friday.", reactions: [{ by: "bot", emoji: "👀", at: 1 }] }),
+    botEntry(2, "reply", { at: at(60 * 25 - 1), text: "I read it. **Two things** are open:\n\n- the email\n- a printer for the posters", run: botRun("r-2"), starred: true, reactions: [{ by: "owner", emoji: "👍", at: 1 }] }),
     botEntry(3, "owner", { at: at(40), text: "Write the launch email and find a printer. Do both at once." }),
     botEntry(4, "reply", { at: at(39), text: "I started a thread for each.", run: botRun("r-4", { cost_e7: undefined, unpriced: true }) }),
     botEntry(5, "work", { at: at(39), source: email }),

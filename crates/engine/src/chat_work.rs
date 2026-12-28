@@ -53,7 +53,7 @@ pub(crate) fn step_of(tool: &str) -> WorkStep {
             WorkStep::Remembering
         } else if own.starts_with("chat_search") {
             WorkStep::Searching
-        } else if own.starts_with("attach") {
+        } else if own.starts_with("attach") || own.starts_with("message_react") {
             WorkStep::Writing
         } else {
             WorkStep::Planning

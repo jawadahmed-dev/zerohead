@@ -7,6 +7,7 @@
 //! has, unless this command gives one (a flag or its variable), so an update never moves it.
 
 use std::ffi::OsString;
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -60,10 +61,10 @@ pub fn server_address(
 }
 
 pub fn unit_settings(service: &Service) -> Result<Option<UnitSettings>> {
-    let Some(args) = service.installed_args()? else {
+    let Some(installed) = service.installed()? else {
         return Ok(None);
     };
-    parse_settings(&args).map(Some)
+    parse_settings(&installed.args).map(Some)
 }
 
 fn parse_settings(args: &[String]) -> Result<UnitSettings> {
@@ -87,7 +88,7 @@ fn parse_settings(args: &[String]) -> Result<UnitSettings> {
 
 /// Picks each setting: given on this command, else the unit's, else the default. Returns the
 /// settings and the lines that say what was kept or changed.
-fn resolve(wanted: &Wanted, unit: &UnitSettings) -> (PathBuf, IpAddr, u16, Vec<String>) {
+pub fn resolve(wanted: &Wanted, unit: &UnitSettings) -> (PathBuf, IpAddr, u16, Vec<String>) {
     let mut kept = Vec::new();
     let mut said = Vec::new();
     let mut pick =
@@ -145,12 +146,57 @@ fn resolve(wanted: &Wanted, unit: &UnitSettings) -> (PathBuf, IpAddr, u16, Vec<S
 }
 
 /// Whether this service's own process is running and listening on `port`.
-fn ours(service: &Service, port: u16) -> Result<bool> {
+pub fn ours(service: &Service, port: u16) -> Result<bool> {
     let active = matches!(service.state()?, ServiceState::Installed { ref active, .. } if active == "active");
     Ok(active && service.listens_on(port)?)
 }
 
-pub fn install(service: &Service, wanted: &Wanted, no_pairing_link: bool) -> Result<()> {
+pub fn install(
+    service: &Service,
+    wanted: &Wanted,
+    no_pairing_link: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let program = std::env::current_exe().context("cannot find this program's own path")?;
+    let path = std::env::var_os("PATH");
+    install_program(service, wanted, program, path, no_pairing_link, out)
+}
+
+/// What the service runs, with the data folder, the bind address and the port it gets.
+pub fn command_for(
+    service: &Service,
+    program: PathBuf,
+    path: Option<OsString>,
+    (home, bind, port): (&Path, IpAddr, u16),
+) -> ServiceCommand {
+    let args = [
+        OsString::from("--home"),
+        home.as_os_str().to_owned(),
+        OsString::from("--bind"),
+        OsString::from(bind.to_string()),
+        OsString::from("--port"),
+        OsString::from(port.to_string()),
+        OsString::from("serve"),
+        // The service writes no pairing code to the journal; this command prints the link.
+        OsString::from("--no-pairing-code"),
+    ];
+    ServiceCommand {
+        program,
+        args: args.to_vec(),
+        path,
+        log: Some(service.log_file(home)),
+    }
+}
+
+/// Installs the service so that it runs `program`, starts it and waits for its answer.
+pub fn install_program(
+    service: &Service,
+    wanted: &Wanted,
+    program: PathBuf,
+    path: Option<OsString>,
+    no_pairing_link: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
     let unit = unit_settings(service)?.unwrap_or_default();
     let (home, bind, port, said) = resolve(wanted, &unit);
     let home = std::path::absolute(home)?;
@@ -163,43 +209,37 @@ pub fn install(service: &Service, wanted: &Wanted, no_pairing_link: bool) -> Res
         );
     }
     for line in &said {
-        println!("{line}");
+        writeln!(out, "{line}")?;
     }
-    let program = std::env::current_exe().context("cannot find this program's own path")?;
-    let args = [
-        OsString::from("--home"),
-        home.clone().into_os_string(),
-        OsString::from("--bind"),
-        OsString::from(bind.to_string()),
-        OsString::from("--port"),
-        OsString::from(port.to_string()),
-        OsString::from("serve"),
-        // The service writes no pairing code to the journal; this command prints the link.
-        OsString::from("--no-pairing-code"),
-    ];
-    let command = ServiceCommand {
-        program: program.clone(),
-        args: args.to_vec(),
-        path: std::env::var_os("PATH"),
-        log: Some(service.log_file(&home)),
-    };
+    let command = command_for(service, program.clone(), path, (&home, bind, port));
     let unit = match service.install(&command)? {
         Installed::NoManager { reason } => {
-            println!("zerohead cannot run as a background service here: {reason}.");
-            println!("Start it yourself whenever you want to use it, and keep that terminal open:");
-            println!();
-            println!(
+            writeln!(
+                out,
+                "zerohead cannot run as a background service here: {reason}."
+            )?;
+            writeln!(
+                out,
+                "Start it yourself whenever you want to use it, and keep that terminal open:"
+            )?;
+            writeln!(out)?;
+            writeln!(
+                out,
                 "  {} serve",
                 zerohead_runner::platform::plain_path(program.clone()).display()
-            );
-            println!();
-            println!("It prints its address and a link to pair your browser.");
+            )?;
+            writeln!(out)?;
+            writeln!(
+                out,
+                "It prints its address and a link to pair your browser."
+            )?;
             if System::THIS != System::Windows {
-                println!(
+                writeln!(
+                    out,
                     "To keep it running after you close the terminal, start it inside `tmux` or `screen`, or with `nohup zerohead serve &`."
-                );
+                )?;
             }
-            println!("Docs: https://zerohead.app/docs/get-started/install");
+            writeln!(out, "Docs: https://zerohead.app/docs/get-started/install")?;
             return Ok(());
         }
         Installed::Started { unit } => unit,
@@ -208,11 +248,9 @@ pub fn install(service: &Service, wanted: &Wanted, no_pairing_link: bool) -> Res
     let started = Instant::now();
     while !(ours(service, port)? && super::health(address).is_some()) {
         if started.elapsed() > PATIENCE {
-            bail!(
-                "the service {name} was started but does not answer at http://{address}. See {log}",
-                name = service.name,
-                log = System::THIS.log_words(service, &home),
-            );
+            // The desktop app shows the error to a person, so the command stays out of it.
+            writeln!(out, "Its log: {}", System::THIS.log_words(service, &home))?;
+            bail!("zerohead was started but does not answer at http://localhost:{port}");
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -221,19 +259,21 @@ pub fn install(service: &Service, wanted: &Wanted, no_pairing_link: bool) -> Res
     } else {
         "and starts again when you log in"
     };
-    println!(
+    writeln!(
+        out,
         "zerohead is running in the background as your user service {} ({until}).",
         service.name
-    );
+    )?;
     let lingers = Service::lingers();
     if lingers == Some(false) {
-        println!(
+        writeln!(
+            out,
             "It stops when you log out of your last session, which cancels runs that are still going. To keep it running, you can turn on `loginctl enable-linger` yourself."
-        );
+        )?;
     }
-    println!("Service file: {}", unit.display());
-    println!("Data folder: {}", home.display());
-    println!("Address: http://localhost:{port}");
+    writeln!(out, "Service file: {}", unit.display())?;
+    writeln!(out, "Data folder: {}", home.display())?;
+    writeln!(out, "Address: http://localhost:{port}")?;
     // The update helper asks for no link: it runs in the journal, which must never hold a code,
     // and it makes none (`zerohead pair` makes one when the owner asks).
     if no_pairing_link {
@@ -241,21 +281,25 @@ pub fn install(service: &Service, wanted: &Wanted, no_pairing_link: bool) -> Res
     }
     let store = Store::open(&home)?;
     if store.list_devices()?.is_empty() {
-        println!();
-        println!("Pair this browser: open the link below. The code works once.");
-        super::pair(&store, port)?;
+        writeln!(out)?;
+        writeln!(
+            out,
+            "Pair this browser: open the link below. The code works once."
+        )?;
+        super::pair(out, &store, port)?;
     } else {
-        println!("To pair another browser: zerohead pair");
+        writeln!(out, "To pair another browser: zerohead pair")?;
     }
-    println!();
+    writeln!(out)?;
     // Only a program that may update itself says how (`plan/10` §6); a source build has no updater.
     let updates =
         cfg!(feature = "updater").then(|| store.update_state().map(|state| state.effective_mode()));
     let updates = updates.transpose()?;
-    print!(
+    write!(
+        out,
         "{}",
         commands(System::THIS, service, &home, lingers, updates)
-    );
+    )?;
     Ok(())
 }
 
@@ -427,7 +471,8 @@ fn commands(
     out
 }
 
-pub fn uninstall(service: &Service, home: &Path) -> Result<()> {
+/// Stops and removes the service. Answers the data folder, which stays.
+pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<PathBuf> {
     // The data folder the service really used, read before its file goes.
     let used = unit_settings(service)
         .ok()
@@ -435,18 +480,20 @@ pub fn uninstall(service: &Service, home: &Path) -> Result<()> {
         .and_then(|unit| unit.home)
         .unwrap_or_else(|| home.to_path_buf());
     match service.uninstall()? {
-        Some(unit) => println!(
+        Some(unit) => writeln!(
+            out,
             "Stopped and removed the user service {} ({}).",
             service.name,
             unit.display()
-        ),
-        None => println!("No user service called {} is installed.", service.name),
+        )?,
+        None => writeln!(out, "No user service called {} is installed.", service.name)?,
     }
-    println!(
+    writeln!(
+        out,
         "Your data is kept in {}. Delete that folder yourself if you want it gone.",
         used.display()
-    );
-    Ok(())
+    )?;
+    Ok(used)
 }
 
 /// `zerohead restart`: restarts the installed service, unless an update's helper has it.

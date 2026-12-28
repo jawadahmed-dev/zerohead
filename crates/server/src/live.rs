@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 use zerohead_core::{
     Agent, AgentHold, AgentStatus, Approval, ApprovalId, ApprovalStatus, BudgetScope, CompanyId,
-    Connector, ConnectorKind, Event, InboxItem, InboxItemKind, InboxItemSource, Purpose,
+    Connector, ConnectorKind, Event, InboxItem, InboxItemKind, InboxItemSource, LiveState, Purpose,
     RoutineNotify, Run, RunEvent, RunId, RunStatus, Task, TaskId, TaskStatus, TriggerRule,
     WorkStep, enum_str, inbox_body_preview, now_ms, text_contains_question,
 };
@@ -85,7 +85,7 @@ struct Picture {
 
 #[derive(Clone)]
 struct LiveNotice {
-    close: bool,
+    phase: Phase,
     title: String,
     body: String,
     navigate: String,
@@ -334,11 +334,14 @@ fn apply(
     let book = books.entry(company.clone()).or_default();
     if announce {
         for notice in book.take(&picture, true) {
-            let state = state.clone();
-            tokio::task::spawn_blocking(move || push::send_notice(&state, &notice));
+            push::send_notice(state, notice);
         }
     } else {
         book.take(&picture, false);
+    }
+    if picture.phase == Phase::Quiet {
+        // Also the first time, when there is nothing for a push to close.
+        post_live(state, company, &close_notice());
     }
     let action = match picture.phase {
         Phase::Quiet => coalescer.consider(company, None, now),
@@ -350,7 +353,25 @@ fn apply(
     Ok(())
 }
 
+/// The live status for the programs that listen on this computer, cut as the push is.
+fn post_live(state: &AppState, company: &CompanyId, notice: &LiveNotice) {
+    let of = match notice.phase {
+        Phase::Quiet => LiveState::Quiet,
+        Phase::Stopped => LiveState::Stopped,
+        Phase::Needs => LiveState::Needs,
+        Phase::Working => LiveState::Working,
+    };
+    state.notices.live(
+        company,
+        of,
+        push::short(&notice.title),
+        push::short_live(&notice.body),
+        notice.navigate.clone(),
+    );
+}
+
 fn queue_live(state: &AppState, company: &CompanyId, notice: &LiveNotice) {
+    post_live(state, company, notice);
     let state = state.clone();
     let company = company.clone();
     let notice = notice.clone();
@@ -358,7 +379,7 @@ fn queue_live(state: &AppState, company: &CompanyId, notice: &LiveNotice) {
         push::deliver_live(
             &state,
             &company,
-            notice.close,
+            notice.phase == Phase::Quiet,
             &notice.title,
             &notice.body,
             &notice.navigate,
@@ -1439,7 +1460,7 @@ fn compose(
     Picture {
         phase,
         notice: LiveNotice {
-            close: false,
+            phase,
             title,
             body,
             navigate,
@@ -1637,7 +1658,7 @@ fn navigate_of(
 
 fn close_notice() -> LiveNotice {
     LiveNotice {
-        close: true,
+        phase: Phase::Quiet,
         title: String::new(),
         body: String::new(),
         navigate: "/".into(),
@@ -1717,7 +1738,7 @@ mod tests {
 
     fn notice(step: &str, keys: &[&str]) -> LiveNotice {
         LiveNotice {
-            close: false,
+            phase: Phase::Working,
             title: "One agent is at work".into(),
             body: format!("Ada · {step}"),
             navigate: "/tasks/t1".into(),
@@ -1890,7 +1911,7 @@ mod tests {
         );
 
         let closing = coalescer.consider(&company, None, 40_000);
-        assert!(matches!(closing, LiveAction::Send(notice) if notice.close));
+        assert!(matches!(closing, LiveAction::Send(notice) if notice.phase == Phase::Quiet));
     }
 
     #[test]

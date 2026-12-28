@@ -362,6 +362,24 @@ export function useStarEntry() {
   });
 }
 
+/** The owner's emoji on a reply. Without one it is taken away. It starts nothing. */
+export function useReactToEntry() {
+  const { client } = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: { company_id: CompanyId; task_id: TaskId; seq: number; emoji?: string }) =>
+      client.rpc("bot_chats.react", params),
+    onSuccess: ({ reactions }, { company_id, task_id, seq }) => {
+      queryClient.setQueryData<BotEntriesPage>(queryKeys.botChat(company_id, task_id), (page) =>
+        page && {
+          ...page,
+          entries: page.entries.map((entry) => (entry.seq === seq ? { ...entry, reactions } : entry)),
+        },
+      );
+    },
+  });
+}
+
 /** Pinned, muted, lead, how threads return, and the limit of messages an hour. */
 export function useBotSettings() {
   const { client } = useApi();

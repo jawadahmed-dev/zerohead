@@ -203,7 +203,12 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 81: signing in to an agent tool from the app (`harness.sign_in_start`, `_code`, `_cancel`, and
 /// `can_sign_in` and `signing_in` of a harness).
 /// 82: usage statistics (`telemetry.status`, `telemetry.update`, `telemetry.preview`; `plan/54`).
-pub const API_LEVEL: u32 = 82;
+/// 83: emojis on messages in chats (`bot_chats.react`, and `reactions` of an entry).
+/// 84: notices for a program on this computer (`notices.listen` and the `notice.posted` event):
+/// the alerts and live statuses that push sends, over `/ws`. Refused for a relay session.
+pub const API_LEVEL: u32 = 84;
+pub const NOTICES_API_LEVEL: u32 = 84;
+pub const REACTIONS_API_LEVEL: u32 = 83;
 pub const TELEMETRY_API_LEVEL: u32 = 82;
 pub const HARNESS_SIGN_IN_API_LEVEL: u32 = 81;
 pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;
@@ -430,6 +435,11 @@ pub enum InstallEvent {
     OperatorCompleted(crate::OperatorCompletedEvent),
     #[serde(rename = "operator.failed")]
     OperatorFailed(crate::OperatorFailedEvent),
+
+    /// An alert or a company's live status. Sent only to a connection on this computer that asked
+    /// with `notices.listen` (`plan/55`, API level 84).
+    #[serde(rename = "notice.posted")]
+    NoticePosted(crate::NoticePosted),
 
     /// The relay state, the account or the Connect devices changed.
     #[serde(rename = "connect.changed")]

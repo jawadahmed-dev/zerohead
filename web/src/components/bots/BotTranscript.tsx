@@ -308,6 +308,10 @@ function Messages(props: BotTranscriptProps & { entries: readonly ChatEntry[] })
           look();
           reading?.onScroll();
         }}
+        onWheel={(event) => {
+          reading?.inputProps.onWheel();
+          place.onWheel(event);
+        }}
         onClickCapture={(event) => place.onPress(event.target)}
       >
         {older ? (
@@ -376,6 +380,7 @@ function useStableTools(props: BotTranscriptProps, onQuote: (seq: number) => voi
   const { bot } = props;
   const has = {
     menu: Boolean(props.messageMenu),
+    react: Boolean(props.onReact),
     files: Boolean(props.files),
     cards: Boolean(props.cards),
     steps: Boolean(props.steps),
@@ -391,13 +396,14 @@ function useStableTools(props: BotTranscriptProps, onQuote: (seq: number) => voi
       link,
       onAct: (act) => latest.current.props.onAct(act),
       onQuote: (seq) => latest.current.onQuote(seq),
+      onReact: has.react ? (seq, emoji) => latest.current.props.onReact?.(seq, emoji) : undefined,
       messageMenu: has.menu ? (entry) => latest.current.props.messageMenu?.(entry) ?? [] : undefined,
       files: has.files ? (entry) => latest.current.props.files?.(entry) : undefined,
       cards: has.cards ? (entry) => latest.current.props.cards?.(entry) : undefined,
       steps: has.steps ? (entry) => latest.current.props.steps?.(entry) : undefined,
       request: has.request ? (entry, main, plain) => latest.current.props.request?.(entry, main, plain) : undefined,
     }),
-    [bot, link, has.menu, has.files, has.cards, has.steps, has.request],
+    [bot, link, has.menu, has.files, has.cards, has.steps, has.request, has.react],
   );
 }
 

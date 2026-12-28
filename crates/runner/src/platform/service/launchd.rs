@@ -192,6 +192,16 @@ pub(super) fn plist_arguments(text: &str) -> io::Result<Vec<String>> {
     Ok(words)
 }
 
+/// The `PATH` a plist this code wrote gives the job.
+pub(super) fn plist_path_variable(text: &str) -> Option<String> {
+    let variables = &text[text.find("<key>EnvironmentVariables</key>")?..];
+    let variables = &variables[..variables.find("</dict>")?];
+    let after = &variables[variables.find("<key>PATH</key>")?..];
+    let start = after.find("<string>")? + "<string>".len();
+    let end = after.find("</string>")?;
+    Some(unescape(after.get(start..end)?))
+}
+
 /// What `launchctl print gui/<uid>/<label>` says of a job: whether it runs and its process id
 /// (0 for none). Only the job's own lines count (one tab in), not those of a nested block.
 pub(super) fn parse_print(text: &str) -> (bool, u32) {
@@ -223,8 +233,13 @@ mod system {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::super::{HelperCommand, Installed, Service, ServiceCommand, ServiceState};
-    use super::{helper_label, helper_plist_text, label, parse_print, plist_arguments, plist_text};
+    use super::super::{
+        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+    };
+    use super::{
+        helper_label, helper_plist_text, label, parse_print, plist_arguments, plist_path_variable,
+        plist_text,
+    };
 
     /// `gui/<uid>`: the logged-in user's own domain.
     fn domain() -> io::Result<String> {
@@ -296,7 +311,7 @@ mod system {
 
     /// `Err` with a sentence when launchd cannot be asked, or when this user has no GUI domain
     /// to load a LaunchAgent into (signed in only over SSH, say).
-    fn manager() -> Result<(), String> {
+    pub(in super::super) fn manager() -> Result<(), String> {
         let domain =
             domain().map_err(|error| format!("could not tell which user this is ({error})"))?;
         match Command::new("launchctl").args(["print", &domain]).output() {
@@ -387,7 +402,7 @@ mod system {
         })
     }
 
-    pub(in super::super) fn installed_args(service: &Service) -> io::Result<Option<Vec<String>>> {
+    pub(in super::super) fn installed(service: &Service) -> io::Result<Option<InstalledCommand>> {
         let plist = plist_path(service)?;
         let text = match std::fs::read_to_string(&plist) {
             Ok(text) => text,
@@ -396,8 +411,12 @@ mod system {
         };
         let mut words = plist_arguments(&text)
             .map_err(|error| io::Error::other(format!("{}: {error}", plist.display())))?;
-        words.remove(0);
-        Ok(Some(words))
+        let program = PathBuf::from(words.remove(0));
+        Ok(Some(InstalledCommand {
+            program,
+            args: words,
+            path: plist_path_variable(&text).map(Into::into),
+        }))
     }
 
     pub(in super::super) fn main_pid(service: &Service) -> io::Result<u32> {
@@ -519,6 +538,14 @@ mod tests {
         assert!(
             text.contains("<key>PATH</key>\n\t\t<string>/Users/a b/.local/bin:/usr/bin</string>"),
             "{text}"
+        );
+        assert_eq!(
+            plist_path_variable(&text).as_deref(),
+            Some("/Users/a b/.local/bin:/usr/bin")
+        );
+        assert_eq!(
+            plist_path_variable(&text.replace("<key>PATH</key>", "<key>NOPE</key>")),
+            None
         );
         assert!(
             text.contains("<key>ZEROHEAD_SERVICE_NAME</key>\n\t\t<string>zerohead</string>"),

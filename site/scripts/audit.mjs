@@ -19,7 +19,7 @@ function *textNodes(node) {
 
 export async function audit(dir, { installer, repoUrl }, contentDir = process.env.ZEROHEAD_CONTENT_DIR ?? join(siteRoot, 'content')) {
   const source = await readFile(join(contentDir, 'source', repoUrl ? 'private.yml' : 'public.yml'), 'utf8')
-  const installVariants = ['coming.yml', 'ready.yml', 'ready-everywhere.yml']
+  const installVariants = ['coming.yml', 'ready.yml', 'ready-everywhere.yml', 'desktop.yml']
   const active = new Set(strings(parseYAML(await readFile(join(contentDir, 'install', installer.words), 'utf8'))))
   const other = await Promise.all(installVariants.filter(file => file !== installer.words)
     .map(async file => strings(parseYAML(await readFile(join(contentDir, 'install', file), 'utf8')))))
@@ -27,10 +27,13 @@ export async function audit(dir, { installer, repoUrl }, contentDir = process.en
     ...strings(parseYAML(source)),
     ...other.flat().filter(value => !active.has(value)),
   ].filter(value => value.length > 20 && !value.startsWith('/') && !value.includes('{repo}'))
-  if (!repoUrl) banned.push('Free and open source', 'git clone', 'https://github.com/Adoms-io/zerohead')
+  if (!repoUrl) banned.push('Free and open source', 'git clone', 'https://github.com/jawadahmedtaj/zerohead')
   else banned.push('not public yet')
   if (!installer.ready) banned.push('/install.sh', 'curl -fsSL')
   if (!installer.macos_windows) banned.push('/install.ps1', 'irm https://zerohead.app')
+
+  if (!installer.desktop) banned.push('/download/desktop', '/system.js', 'Open Anyway', 'desktop app shows', 'desktop app signs')
+  banned.push('::if-desktop', '::unless-desktop', '::end-if')
 
   let count = 0
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
@@ -71,6 +74,11 @@ export async function audit(dir, { installer, repoUrl }, contentDir = process.en
     })
     assert.equal(Boolean(exported), enabled, file)
     if (exported) assert.deepEqual(exported, await readFile(join(siteRoot, 'public', file)))
+  }
+  for (const system of ['windows', 'macos', 'linux-deb', 'linux-rpm', 'linux-appimage']) {
+    const link = `href="/download/desktop/${system}"`
+    assert.equal(home.includes(link), installer.desktop, `Home: ${system} download`)
+    assert.equal(installHtml.includes(link), installer.desktop, `Install: ${system} download`)
   }
   if (repoUrl) {
     const contributing = await readFile(join(dir, 'docs/contributing/build-from-source.html'), 'utf8')

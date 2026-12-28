@@ -6,6 +6,7 @@ import type { Attachment } from "./Attachment";
 import type { BotAsk } from "./BotAsk";
 import type { BotEntryKind } from "./BotEntryKind";
 import type { BotQuote } from "./BotQuote";
+import type { BotReaction } from "./BotReaction";
 import type { BotRun } from "./BotRun";
 import type { BotSourceChat } from "./BotSourceChat";
 import type { BotSummary } from "./BotSummary";
@@ -65,4 +66,8 @@ as_work?: boolean,
 /**
  * The files that came with the message, or that the run attached.
  */
-attachments?: Array<Attachment>, };
+attachments?: Array<Attachment>, 
+/**
+ * The owner's emoji on a reply, or the bot's on a message of the owner (API level 83).
+ */
+reactions?: Array<BotReaction>, };
