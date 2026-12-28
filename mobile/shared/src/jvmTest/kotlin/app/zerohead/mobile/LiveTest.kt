@@ -3,28 +3,37 @@ package app.zerohead.mobile
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.data.BrowserChanges
+import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.NewTask
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.approvals
+import app.zerohead.mobile.data.browser
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.lib.PageInput
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.rpc.start
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
+import java.net.URI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -100,6 +109,8 @@ class LiveTest {
         assertEquals("Good morning, é ✓", page.entries.first { it.kind == "owner" }.text)
         api.chats.read(chat.taskId, page.chat.lastSeq)
 
+        if (System.getenv("ZEROHEAD_LIVE_BROWSER") != null) usesTheBrowser(rpc, api, agents.getValue("Cy").id)
+
         // The socket is replaced and everything goes on.
         disconnect()
         val (again, stop) = connect(service, signIn)
@@ -121,6 +132,44 @@ class LiveTest {
         val (removed, stopRemoved) = connect(service, signIn)
         withTimeout(30.seconds) { removed.state.first { it is ConnectionState.Blocked } }
         stopRemoved()
+    }
+
+    /** A bot opens a page and asks. The owner sees it, takes over, does his part on it and hands it back. */
+    private suspend fun CoroutineScope.usesTheBrowser(rpc: RpcClient, api: CompanyApi, agent: String) {
+        api.tasks.create(NewTask("Order at the shop", "", agent))
+        val asked = eventually("the bot to ask") { api.browser.sessions().singleOrNull { it.asked } }
+        assertTrue("The shop asks for a code" in asked.reason.orEmpty(), asked.reason)
+        assertEquals(agent, asked.agentId)
+        val item = api.inbox.list().items.single { it.id == asked.inboxItemId }
+        assertTrue(item.needsYou)
+
+        val picture = async { rpc.events.mapNotNull { BrowserChanges.frame(it, api.id) }.first() }
+        assertEquals(1, api.browser.watch().session.watchers)
+        val frame = withTimeout(30.seconds) { picture.await() }
+        assertTrue(frame.width > 300 && frame.height > 150, "${frame.width} × ${frame.height}")
+        assertTrue(frame.base64.length > 100)
+
+        val field = Offset(200f, 120f)
+        assertFails { api.browser.input(PageInput.Click(field)) }
+        assertTrue(api.browser.takeOver().mine)
+        suspend fun hears(words: String) = eventually("the page to say $words") {
+            URI(live("BROWSER") + "said").toURL().readText().takeIf { words in it.lines() }
+        }
+        api.browser.input(PageInput.Click(field))
+        api.browser.input(PageInput.Type("é 4711"))
+        hears("typed é 4711")
+        api.browser.input(PageInput.Press("Enter"))
+        hears("signed in")
+        api.browser.input(PageInput.Scroll(field, Offset(0f, 300f)))
+        hears("scrolled")
+        api.browser.input(PageInput.Turn("back"))
+        eventually("the first page again") { api.browser.sessions().single().url.takeIf { it == live("BROWSER") } }
+
+        assertEquals("none", api.browser.handBack("The code is in.").takeover)
+        assertFails { api.browser.input(PageInput.Click(field)) }
+        api.browser.unwatch()
+        api.browser.stop()
+        eventually("the browser to close") { api.browser.sessions().isEmpty().takeIf { it } }
     }
 
     @Test

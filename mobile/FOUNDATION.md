@@ -29,7 +29,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
 
-Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals chats connectors home inbox memory search settings spending start tasks team work`.
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox memory search settings spending start tasks team work`.
 
 A screen looks like this:
 
