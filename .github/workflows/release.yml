@@ -62,7 +62,8 @@
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
 #
 # and the public key as the repository variable ZEROHEAD_DESKTOP_UPDATE_KEY, which is built into the app.
-# Without them the installers are published all the same, and no app is offered an update.
+# Until that variable is set, a release has no desktop app: one built without the key could never update
+# itself. With the variable and no private key, the installers are published and no app is offered an update.
 #
 # Nothing published is ever replaced, and the installer is never moved back to an older version
 # (scripts/release-upload.sh has the rules, scripts/test-release-upload.sh tests them). Running a
@@ -309,6 +310,7 @@ jobs:
   desktop_linux:
     name: Desktop Linux
     needs: [plan, build_linux]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -317,6 +319,7 @@ jobs:
   desktop_macos:
     name: Desktop macOS
     needs: [plan, build_macos]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -325,6 +328,7 @@ jobs:
   desktop_windows:
     name: Desktop Windows
     needs: [plan, build_windows]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}

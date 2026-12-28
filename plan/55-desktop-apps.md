@@ -1,6 +1,6 @@
 # 55 — Desktop apps for Windows, macOS and Linux
 
-> **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestone 0 is done and the rest is being built (§13 has the interfaces between the parts). It replaces "Desktop app: deferred" in `plan/03`.
+> **Status (2026-12-28):** approved by the owner, with his answers in §11. Milestones 0 to 4 are built, and so are the release jobs and the website's words. No release has the app yet: that starts when the updater's key is set (§9), and the website's switch `desktop` goes on after the first release that has it. §13 has the interfaces between the parts. It replaces "Desktop app: deferred" in `plan/03`.
 
 A person downloads one file, opens it, and has zerohead in a window of its own, signed in, with the background service running. No terminal, no pairing code, no address to type.
 
@@ -141,6 +141,7 @@ No certificate removes the first warning at once. Reputation grows over several 
 - They run in jobs of their own. Build jobs still hold no secret.
 - New files in the bucket: `zerohead-desktop-<version>-…` and `latest/desktop-<platform>`. The download Worker has to learn the names, or they are not counted.
 - One platform failing still does not hold back the others.
+- **The updater's key, once, by the owner:** `tauri signer generate` makes a pair. The private key and its password go into the environment `release` as `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, the public key into the repository variable `ZEROHEAD_DESKTOP_UPDATE_KEY`. Until the variable is set, a release has no desktop app, because an app built without it could never update itself. Keep a copy of the private key: without it no installed app can be updated again.
 
 ## 10. Milestones
 
