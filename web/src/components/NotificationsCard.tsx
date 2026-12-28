@@ -3,6 +3,7 @@ import { Bell, BellOff, BellRing } from "lucide-react";
 import { useApi } from "../api/provider";
 import { hasLiveNotifications } from "../api/serverInfo";
 import { useHosted } from "../hosted/context";
+import { desktopApp } from "../lib/desktop";
 import {
   browserPushEnv,
   disablePush,
@@ -63,13 +64,15 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
   const [notice, setNotice] = useState<string | null>(null);
   const [live, setLive] = useState<boolean | null>(null);
   const liveKnown = hasLiveNotifications(connection.server);
+  const desktop = desktopApp() !== null;
+  const noPush = isRemote || desktop;
 
   const refresh = useCallback(async () => {
     setState(await readPushState(browser));
   }, [browser]);
 
   useEffect(() => {
-    if (isRemote) return;
+    if (noPush) return;
     let cancelled = false;
     void (async () => {
       const next = await readPushState(browser);
@@ -79,12 +82,12 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
     return () => {
       cancelled = true;
     };
-  }, [browser, isRemote]);
+  }, [browser, noPush]);
 
   // Wait for the WebSocket connection before re-registering an existing browser subscription
   // (for example after re-pairing), and retry briefly on transient failure.
   useEffect(() => {
-    if (isRemote) return;
+    if (noPush) return;
     if (state.kind !== "on" || connection.state !== "connected") return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -108,7 +111,7 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [state.kind, connection.state, browser, server, isRemote]);
+  }, [state.kind, connection.state, browser, server, noPush]);
 
   if (isRemote) {
     return (
@@ -124,6 +127,25 @@ export function NotificationsCard({ browser: injected }: { browser?: PushBrowser
         >
           Notifications for a remote computer are not available through this computer. Manage them
           directly on that computer or in the hosted app.
+        </p>
+      </Card>
+    );
+  }
+
+  if (desktop) {
+    return (
+      <Card id="notifications" className="space-y-3 p-4">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
+          <Bell className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
+          Notifications on this device
+        </h2>
+        <p
+          data-testid="notifications-state"
+          data-state="desktop"
+          className="text-sm text-[var(--text-secondary)]"
+        >
+          The zerohead app on this computer shows them, also when its window is closed. To turn them
+          off, use this computer's own notification settings.
         </p>
       </Card>
     );
