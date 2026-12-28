@@ -9,6 +9,7 @@ mod connect;
 mod finish;
 mod harness;
 mod service;
+mod telemetry;
 #[cfg(feature = "test-update")]
 mod test_update;
 mod tracker;
@@ -146,6 +147,11 @@ enum Command {
     Tracker {
         #[command(subcommand)]
         action: tracker::Action,
+    },
+    /// Turn usage statistics on or off, or say whether they are on.
+    Telemetry {
+        #[command(subcommand)]
+        action: telemetry::TelemetryAction,
     },
     /// Check voice transcription readiness and install `whisper-cli` or GGML models locally.
     Voice {
@@ -444,6 +450,9 @@ fn run() -> Result<()> {
                 connect_url,
                 update: update::server_options(cfg!(feature = "updater"), service),
                 harness: Default::default(),
+                telemetry: telemetry::server_options(
+                    cfg!(feature = "updater") && !cfg!(feature = "test-update"),
+                ),
                 composio_cli: Default::default(),
             };
             tokio::runtime::Runtime::new()?.block_on(serve(config, !no_pairing_code))
@@ -493,6 +502,7 @@ fn run() -> Result<()> {
         Command::Tracker { action } => {
             tracker::run(&home, local_address(cli.bind, cli.port), action)
         }
+        Command::Telemetry { action } => telemetry::run(&home, action),
         Command::Voice { action } => voice::run(&home, action),
         Command::Browser { action } => browser::run(&home, action),
         Command::Company { action } => match action {

@@ -1,7 +1,7 @@
 # zerohead website
 
 The public website and docs use the Next.js App Router and React. Cloudflare Workers serves the
-static export, and the download Worker handles `/download/*`, `/api/downloads` and `/api/stats`. Styles use the shared
+static export, and the download Worker handles `/download/*`, `/api/downloads`, `/api/stats`, `/api/telemetry` and `/api/count`. Styles use the shared
 tokens and fonts in `../design`. Content lives in Markdown and YAML under `content/`.
 
 Use Node 24 and pnpm 12. Run these commands from the repository root.
@@ -40,7 +40,7 @@ response headers. See `../plan/48-site-nextjs-migration.md` §8 for export parit
 | `content/docs/` | Numbered docs groups and pages. `.navigation.yml` names the group. The install flags select one of three source files for the same Install URL |
 | `public/` | Installer scripts, artwork, the pre-paint appearance script, `_redirects` and `.assetsignore` |
 | `scripts/` | Export and staging, links and CSP verification, unit and browser checks, artwork and live deployment checks |
-| `worker/download.js`, `wrangler.jsonc`, `migrations/` | Static assets deployment, downloads from R2 and download counts in D1 |
+| `worker/download.js`, `worker/telemetry.js`, `wrangler.jsonc`, `migrations/` | Static assets deployment, downloads from R2, and download counts and usage statistics in D1 (`plan/54`) |
 
 ## Settings
 
@@ -100,7 +100,7 @@ a sibling path is blocked, and an unrecognized inline script is blocked. Use
 The Worker answers `GET` and `HEAD` only (405 otherwise), with the content type, `Content-Length`,
 `ETag`, a single range (206), and 404 for anything missing. A range R2 cannot use (past the end, two
 ranges, another unit) comes back from R2 as the whole file, which the Worker answers with a plain
-200; 416 only when R2 refuses a range, and 502 for any other fault of the bucket. Cloudflare routes `/download/*`, `/api/downloads` and `/api/stats` to the Worker through `assets.run_worker_first`.
+200; 416 only when R2 refuses a range, and 502 for any other fault of the bucket. Cloudflare routes `/download/*`, `/api/downloads`, `/api/stats`, `/api/telemetry` and `/api/count` to the Worker through `assets.run_worker_first`.
 
 Archive downloads are counted in D1 by who asked, from the `User-Agent`: `zerohead-install`
 (`install.sh`, `install.ps1`) is an install, `zerohead` an update, a person's browser a direct

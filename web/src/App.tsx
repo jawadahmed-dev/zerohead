@@ -13,6 +13,7 @@ import { computerKey, startsHere, useFirstStart } from "./lib/firstStart";
 import { listRouteForDetailPath } from "./lib/routes";
 import { updatingSentence } from "./lib/updates";
 import { storedView } from "./lib/view";
+import { TelemetryNotice } from "./components/TelemetryNotice";
 import { FirstCompanyPage } from "./pages/FirstCompanyPage";
 import { PairPage } from "./pages/PairPage";
 
@@ -427,7 +428,12 @@ function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
 
   // A first start that made its company and not yet its bot goes on there (`lib/firstStart.ts`).
   if (companies && (companies.length === 0 || starting) && !zeroCompanyShellRoute) {
-    return <FirstCompanyPage />;
+    return (
+      <>
+        <TelemetryNotice />
+        <FirstCompanyPage />
+      </>
+    );
   }
   if (openChats) return <Navigate to={chatPath({})} replace />;
 

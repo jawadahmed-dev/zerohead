@@ -469,6 +469,7 @@ pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUs
             search: Some(Vec::new()),
             ..Default::default()
         },
+        telemetry: Default::default(),
         composio_cli: zerohead_server::ComposioCliOptions {
             search_path: false,
             ..Default::default()

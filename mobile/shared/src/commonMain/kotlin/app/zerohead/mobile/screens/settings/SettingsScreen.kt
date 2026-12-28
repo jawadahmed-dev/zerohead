@@ -86,6 +86,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             add(SettingsItem("concurrency") { ConcurrencyCard(here) })
             add(SettingsItem("runs-per-hour") { RunsPerHourCard(here) })
             add(SettingsItem("updates") { UpdatesCard(here) })
+            if (here.levels.hasTelemetry) add(SettingsItem("usage-statistics") { TelemetryCard(here) })
         }
         SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
             SettingsItem("autonomy") { Label("Autonomy and approvals", top = 5.dp) },

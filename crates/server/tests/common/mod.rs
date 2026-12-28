@@ -96,6 +96,7 @@ impl TestServer {
                 search: Some(Vec::new()),
                 ..Default::default()
             },
+            telemetry: Default::default(),
             composio_cli: zerohead_server::ComposioCliOptions {
                 search_path: false,
                 ..Default::default()

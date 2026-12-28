@@ -72,6 +72,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   },
 ];
 
+/** Settings → General → Usage statistics. */
+export const TELEMETRY_PATH = `${SETTINGS_PATHS.general}#usage-statistics`;
+
 const SECTION_SET = new Set<string>(SETTINGS_SECTIONS.map((s) => s.id));
 
 /** Maps every card anchor hash (without `#`) to the section that owns it. */
@@ -80,6 +83,7 @@ export const SETTINGS_HASH_SECTIONS: Readonly<Record<string, SettingsSection>> =
   concurrency: "general",
   "runs-per-hour": "general",
   updates: "general",
+  "usage-statistics": "general",
   "news-by-email": "general",
   instructions: "company",
   hiring: "company",

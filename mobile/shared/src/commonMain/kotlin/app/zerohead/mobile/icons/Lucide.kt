@@ -188,6 +188,14 @@ object Lucide {
         )
     }
 
+    val ChartNoAxesColumn: ImageVector by lazy {
+        lucide(
+            "M18 20L18 10",
+            "M12 20L12 4",
+            "M6 20L6 14",
+        )
+    }
+
     val Check: ImageVector by lazy {
         lucide(
             "M20 6 9 17l-5-5",

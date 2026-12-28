@@ -736,6 +736,8 @@ fn render_home(
                 ]));
             }
 
+            crate::telemetry::draw_notice(&mut lines, app, usize::from(area.width), palette);
+
             if app.company_data.outside_calls_need_approval_company == Some(false) {
                 lines.push(Line::from(Span::styled(
                     "Outside tool calls run without asking you for approval.",
@@ -5945,6 +5947,52 @@ mod tests {
         crate::settings::sample::load_into(&mut app, NOW_2026);
         app.screen = Screen::Settings;
         app
+    }
+
+    #[test]
+    fn renders_usage_statistics_on_home_and_in_settings() {
+        let mut app = m8_app();
+        app.api_level = zerohead_core::TELEMETRY_API_LEVEL;
+        app.settings.telemetry.load.data = Some(zerohead_core::TelemetryStatus {
+            enabled: true,
+            why_not: None,
+            notice: true,
+            last_sent_at: None,
+        });
+        app.screen = Screen::Home;
+        m7_shot(
+            &app,
+            "telemetry-home",
+            &["zerohead sends usage statistics", "T Turn off  O OK"],
+            &[],
+        );
+        assert!(app.telemetry_shown().is_some());
+        app.screen = Screen::Settings;
+        m7_shot(&app, "telemetry-overview", &["Usage statistics"], &[]);
+        app.settings.section = crate::settings::Section::Telemetry;
+        m7_shot(
+            &app,
+            "telemetry-settings",
+            &[
+                "Usage statistics are on.",
+                "v  See what is sent",
+                "o  Turn off",
+            ],
+            &["n  Turn on"],
+        );
+        let call = crate::telemetry::TelemetryCall::Preview;
+        app.settings.telemetry_apply(
+            &call,
+            Ok(crate::telemetry::TelemetryAnswer::Message(Some(
+                "{\n  \"runs\": 3\n}".into(),
+            ))),
+        );
+        m7_shot(
+            &app,
+            "telemetry-message",
+            &["What is sent", "\"runs\": 3"],
+            &[],
+        );
     }
 
     #[test]

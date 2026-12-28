@@ -2189,10 +2189,19 @@ svg.i {
   font-family: var(--font-title);
   font-size: 36px;
 }
+.stats-part {
+  margin: 48px 0 0;
+  font-family: var(--font-title);
+  font-weight: 400;
+  font-size: 34px;
+  line-height: 1.15;
+  letter-spacing: -0.014em;
+  color: var(--text);
+}
 .stats-section {
   margin-top: 44px;
 }
-.stats-section h2 {
+.stats-section h3 {
   margin: 0;
   font-family: var(--font-title);
   font-weight: 400;
