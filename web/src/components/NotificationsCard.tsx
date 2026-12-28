@@ -331,9 +331,9 @@ function DesktopNotificationsCard() {
           ? "zerohead tells you when something needs you, also while its window is closed."
           : "Off. What needs you is still in your Inbox, and the zerohead icon is marked."}
       </p>
-      <WhenYouGetOne />
+      {on ? <WhenYouGetOne /> : null}
       {status.data ? (
-        <>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <label className="line-switch" htmlFor="desktop-alerts-switch">
             <input
               id="desktop-alerts-switch"
@@ -362,7 +362,7 @@ function DesktopNotificationsCard() {
               Send a test
             </Button>
           ) : null}
-        </>
+        </div>
       ) : null}
       {error ? (
         <InlineAlert>{formatErrorMessage(error, "Could not do that. Try again.")}</InlineAlert>
