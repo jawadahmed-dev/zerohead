@@ -248,11 +248,9 @@ pub fn install_program(
     let started = Instant::now();
     while !(ours(service, port)? && super::health(address).is_some()) {
         if started.elapsed() > PATIENCE {
-            bail!(
-                "the service {name} was started but does not answer at http://{address}. See {log}",
-                name = service.name,
-                log = System::THIS.log_words(service, &home),
-            );
+            // The desktop app shows the error to a person, so the command stays out of it.
+            writeln!(out, "Its log: {}", System::THIS.log_words(service, &home))?;
+            bail!("zerohead was started but does not answer at http://localhost:{port}");
         }
         std::thread::sleep(Duration::from_millis(250));
     }
