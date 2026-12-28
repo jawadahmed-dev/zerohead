@@ -72,7 +72,7 @@ export function articleGraph(page: Page, parent?: Crumb, group?: string) {
 }
 
 function installGraph(description: string) {
-  const { siteUrl, install: { start } } = content()
+  const { siteUrl, install: { start, app } } = content()
   const installCommands = start.commands?.length
     ? start.commands.map(c => `${c.label}: ${c.code}`)
     : start.code
@@ -95,7 +95,12 @@ function installGraph(description: string) {
         name: 'At least one supported agent CLI installed and signed in (Claude Code, Antigravity, Codex, OpenCode, Cursor, or Pi)'
       }
     ],
-    step: [
+    step: app ? [
+      ['Download zerohead', `Download the file for your system. ${app.downloads.map(({ heading, needs }) => `${heading}: ${needs}.`).join(' ')}`, '/docs/get-started/install'],
+      ['Open it and allow it once', 'Open the file. The first time, Windows asks you to select More info and then Run anyway, and macOS asks you to allow zerohead under System Settings, Privacy & Security.', '/docs/get-started/install#open-it-the-first-time'],
+      ['Let it set itself up', 'The first start installs and starts zerohead for your user, checks for Git and signs you in. No terminal is needed.', '/docs/get-started/install#what-it-does'],
+      ['Connect an agent tool and run your first task', 'Connect your agent tool in Settings, create a company and a bot, and give it something to do.', '/docs/get-started/your-first-task'],
+    ].map(([name, text, path], index) => ({ '@type': 'HowToStep', position: index + 1, name, text, url: siteUrl + path })) : [
       {
         '@type': 'HowToStep',
         position: 1,

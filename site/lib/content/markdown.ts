@@ -9,7 +9,7 @@ import rehype from 'remark-rehype'
 import { unified } from 'unified'
 
 interface Block {
-  name: 'note' | 'clone-command'
+  name: 'note' | 'clone-command' | 'download-app'
   start: number
   end: number
 }
@@ -35,14 +35,14 @@ function mdcBlocks(body: string, file: string) {
     const name = match[1].trimEnd()
     if (!name) {
       if (!open) return fail(index, 'Unexpected MDC closing marker')
-      if (open.name === 'clone-command' && lines.slice(open.start + 1, index).some(value => value.trim())) {
-        fail(open.start, 'clone-command must be empty')
+      if (open.name !== 'note' && lines.slice(open.start + 1, index).some(value => value.trim())) {
+        fail(open.start, `${open.name} must be empty`)
       }
       blocks.push({ ...open, end: index })
       open = undefined
     } else {
       if (open) fail(index, 'MDC blocks cannot be nested')
-      if (name !== 'note' && name !== 'clone-command') return fail(index, `Unknown MDC directive ${name}`)
+      if (name !== 'note' && name !== 'clone-command' && name !== 'download-app') return fail(index, `Unknown MDC directive ${name}`)
       open = { name, start: index }
     }
   })
@@ -50,11 +50,12 @@ function mdcBlocks(body: string, file: string) {
   return { lines, blocks }
 }
 
-export function formatFeedMarkdown(body: string, file: string, clone: string) {
+export function formatFeedMarkdown(body: string, file: string, clone: string, downloads: string[] = []) {
   const { lines, blocks } = mdcBlocks(body, file)
   for (const { start, end, name } of blocks.reverse()) {
     const replacement = name === 'clone-command'
       ? (clone ? [`\`\`\`sh\n${clone}\n\`\`\``] : [])
+      : name === 'download-app' ? [...downloads, '']
       : lines.slice(start + 1, end).join('\n').trim().split('\n')
         .map((line, index) => index === 0 ? `> Note: ${line}` : line ? `> ${line}` : '>')
     // The original feed consumes blank lines immediately after an MDC block.

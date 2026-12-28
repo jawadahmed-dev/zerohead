@@ -1,7 +1,9 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
 import { Fragment } from 'react'
 import { HomeChapterDemo } from '../../components/HomeChapterDemo'
 import { HomeWorkspaceStage } from '../../components/HomeWorkspaceStage'
+import { DownloadApp } from '../../components/DownloadApp'
+import { DownloadCount } from '../../components/DownloadCount'
 import { InstallCommands } from '../../components/InstallCommands'
 import { JsonLd, SocialMetadata } from '../../components/PageMetadata'
 import { SiteLink } from '../../components/SiteLink'
@@ -20,7 +22,7 @@ export function generateMetadata() {
 
 export default function Home() {
   const { home, install, installer, source, version, repoUrl } = content()
-  const { start } = install
+  const { start, app } = install
   return <>
     <SocialMetadata path="/" title={home.title} description={source.description} />
     <JsonLd value={homeGraph()} />
@@ -31,10 +33,10 @@ export default function Home() {
           <h1>{home.headline}</h1>
           <p className="lede">{home.lede}</p>
           <div className="acts">
-            <SiteLink className="btn main" href={home.primary.to}>
+            {app ? <DownloadApp home /> : <SiteLink className="btn main" href={home.primary.to}>
               {installer.ready ? home.installGuide.label : home.primary.label}
               <ArrowUpRight className="i" aria-hidden="true" />
-            </SiteLink>{' '}
+            </SiteLink>}{' '}
             <a className="hero-action-link" href={home.explore.to}>
               {home.explore.label} <ArrowDown className="i" aria-hidden="true" />
             </a>
@@ -92,11 +94,21 @@ export default function Home() {
         </section>
         <section className="closing-section">
           <h2>{home.closing.headline}</h2>
-          <p className="closing-sub">{home.closing.subcopy}</p>
+          <p className="closing-sub">{app?.closing ?? home.closing.subcopy}</p>
           {installer.ready ? <>
-            <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} />
+            {app ? <>
+              <DownloadApp home steps />
+              <p className="status trust-strip">
+                {source.trustSource}{repoUrl && <> (<a className="prose-link" href={repoUrl}>source on GitHub</a>)</>}
+                {!source.trustSource.endsWith('.') && '.'}<DownloadCount />
+              </p>
+              <details className="other-systems">
+                <summary><ChevronRight className="i" aria-hidden="true" />{app.terminal}</summary>
+                <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} count={false} />
+              </details>
+            </> : <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} />}
             <div className="acts closing-acts">
-              <SiteLink className="btn main" href={home.closing.primary.to}>
+              <SiteLink className={app ? 'btn' : 'btn main'} href={home.closing.primary.to}>
                 {home.closing.primary.label}<ArrowRight className="i" aria-hidden="true" />
               </SiteLink>
               <SiteLink className="btn" href={home.closing.secondary.to}>{home.closing.secondary.label}</SiteLink>
