@@ -78,14 +78,18 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let open = item("open", "Open zerohead")?;
     let remove = item("remove", "Remove zerohead from this computer…")?;
     let quit = item("quit", "Quit (your agents keep working)")?;
-    let mut entries: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![&state, &line, &open, &login];
+    let mut entries: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = vec![&state, &line, &open];
+    let shown = desk(app).tray.load(Ordering::SeqCst);
+    if shown {
+        entries.push(&login);
+    }
     if updates::KEY.is_some() {
         entries.push(&update);
     }
     entries.extend([&line as &dyn tauri::menu::IsMenuItem<Wry>, &remove, &quit]);
     let menu = Submenu::with_items(app, "zerohead", true, &entries)?;
 
-    let icon = if desk(app).tray.load(Ordering::SeqCst) {
+    let icon = if shown {
         let menu = Menu::with_items(app, &entries)?;
         Some(
             TrayIconBuilder::with_id("zerohead")

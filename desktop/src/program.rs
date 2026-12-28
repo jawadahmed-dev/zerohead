@@ -174,8 +174,14 @@ impl Output {
         serde_json::from_str(line).ok().map(Ok)
     }
 
+    /// The answer itself is left out of the details: its sentence is the problem that is shown.
     pub fn failure(&self, words: &str) -> Failure {
-        let details = [self.stdout.trim(), self.stderr.trim()]
+        let said: Vec<&str> = self
+            .stdout
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("{\"ok\""))
+            .collect();
+        let details = [said.join("\n").trim(), self.stderr.trim()]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -300,7 +306,7 @@ mod tests {
         let answer: Option<Result<Status, String>> = out.answer();
         assert_eq!(answer.unwrap().unwrap_err(), "The port is taken.");
         let failure = out.failure("The port is taken.");
-        assert!(failure.details.ends_with("a warning"));
+        assert_eq!(failure.details, "a warning");
     }
 
     #[test]

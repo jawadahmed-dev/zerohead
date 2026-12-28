@@ -200,8 +200,11 @@ pub async fn start(app: AppHandle, quiet: bool, screen: Option<String>) {
         }
     }
     if first {
-        // On by default. After this only the person changes it.
-        app::set_starts_at_login(&app, true);
+        // On by default. After this only the person changes it. Without a tray there would be
+        // nothing to see and nothing to end.
+        if state.tray.load(Ordering::SeqCst) {
+            app::set_starts_at_login(&app, true);
+        }
         state.store.change(|settings| settings.login_set = true);
     }
     notify::allow();

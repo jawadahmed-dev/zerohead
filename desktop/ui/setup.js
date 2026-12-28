@@ -99,6 +99,10 @@ function focus(view) {
   else (buttons.find((button) => button.className === "main") ?? buttons[0]).focus();
 }
 
+at("details").addEventListener("toggle", () => {
+  if (at("details").open) at("raw").scrollIntoView({ block: "nearest" });
+});
+
 let sent = false;
 
 /** One press is one answer. The next view brings new buttons. */
