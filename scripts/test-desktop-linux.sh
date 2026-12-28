@@ -97,7 +97,8 @@ else
   [ -f /usr/share/applications/zerohead.desktop ] || die "there is no menu entry"
   if ldd "$app" | grep 'not found'; then die "a library is missing"; fi
 fi
-[ "$("$server" --version)" = "zerohead $version" ] || die "it does not carry zerohead $version"
+said="$("$server" --version 2>&1)" || true
+[ "$said" = "zerohead $version" ] || die "it does not carry a zerohead $version that runs: $said"
 pass "installed, with zerohead $version inside"
 
 cat >/tmp/start <<START

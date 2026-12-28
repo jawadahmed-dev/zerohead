@@ -5,7 +5,7 @@
 #   scripts/release-windows.sh <server folder> && scripts/desktop-windows.sh <server folder> <out folder>
 #
 # scripts/desktop-common.sh says how the out folder is laid out, and
-# desktop/bundle/windows/installer.nsi is the setup program. It is not signed (plan/54 §11). Needs
+# desktop/bundle/windows/installer.nsi is the setup program. It is not signed (plan/55 §11). Needs
 # Windows with Git Bash, the MSVC build tools and Rust with `x86_64-pc-windows-msvc` and `llvm-tools`.
 set -euo pipefail
 

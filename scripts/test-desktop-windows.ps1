@@ -10,8 +10,9 @@
 # in an upgrade.
 #
 # For those checks the carried zerohead.exe is swapped, after the install, for a stand-in that notes how
-# it was called. When the real one knows --from-app, a last round uses it: install, start the app,
-# uninstall, and the service the app made is gone.
+# it was called. A second round uses the real one: it installs a real service under a test name, which an
+# upgrade and an upgrade's uninstaller leave running as the same process, and a real uninstall removes
+# with its scheduled task, its program and its PATH entry, and keeps its data.
 #
 # The setup program goes by the real folders of the user, so this refuses to run where zerohead or its app
 # is: it is for GitHub's runners. The app gets a test service name (zerohead-desktoptest-<pid>), a free
@@ -59,8 +60,10 @@ function Run([string]$Program, [string]$Arguments) {
 }
 function Get-State {
   $lines = foreach ($item in Get-ChildItem -LiteralPath $data -Recurse -Force | Sort-Object FullName) {
-    if ($item.PSIsContainer) { "$($item.FullName) folder $($item.LastWriteTimeUtc.Ticks)" }
-    else { "$($item.FullName) $($item.Length) $($item.LastWriteTimeUtc.Ticks) $((Get-FileHash -LiteralPath $item.FullName).Hash)" }
+    # Asked of the item itself: a listing gives the time its parent has noted, which can lag behind.
+    $time = [IO.File]::GetLastWriteTimeUtc($item.FullName).Ticks
+    if ($item.PSIsContainer) { "$($item.FullName) folder $time" }
+    else { "$($item.FullName) $($item.Length) $time $((Get-FileHash -LiteralPath $item.FullName).Hash)" }
   }
   return ($lines -join "`n")
 }
@@ -89,6 +92,24 @@ function Test-Gone {
   Check 'its entry in Settings and its other keys are gone' (-not (Test-Path $uninstallKey) -and -not (Test-Path 'HKCU:\Software\zerohead'))
   Check 'its shortcuts are gone' (-not ($links | Where-Object { Test-Path -LiteralPath $_ }))
   Check "the app's own folder is gone" (-not (Test-Path -LiteralPath $own))
+}
+
+$installed = Join-Path $tmp 'bin\zerohead.exe'
+$script:serverPid = 0
+$userPath = $null
+function Get-TestTask { Get-ScheduledTask -TaskPath '\zerohead\' -TaskName $service -ErrorAction SilentlyContinue }
+function Get-ListenerPid {
+  $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($c) { return [int]$c.OwningProcess } else { return 0 }
+}
+function Get-UserPath {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  try { return [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Close() }
+}
+function Test-Service([string]$After) {
+  $answers = try { (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$port/api/health").version } catch { '' }
+  $now = Get-ListenerPid
+  Check "the service runs on, untouched, after $After (process $now)" ($answers -eq $version -and $now -ne 0 -and $now -eq $script:serverPid -and (Test-Path -LiteralPath $installed))
 }
 
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -190,8 +211,17 @@ public static class StandIn {
   Test-Gone
   Test-Data 'an uninstall'
 
-  # The app as it is, started.
+  # From here on the real program: it sets up its service as the app has it do on a first start.
   Check 'it installs again' ((Run $setup '/S') -eq 0)
+  $userPath = Get-UserPath
+  $said = & (Join-Path $app 'zerohead.exe') service install --from-app --json
+  Check "the carried program installs its service ($(@($said)[-1]))" ($LASTEXITCODE -eq 0)
+  $answer = @($said)[-1] | ConvertFrom-Json
+  Check 'it runs, on the test port, from the test folder' ($answer.ok -and $answer.running -and $answer.ours -and $answer.answers -eq $version -and $answer.port -eq $port -and $answer.program.path -eq $installed)
+  Check 'it is the scheduled task of the test' ($null -ne (Get-TestTask))
+  $script:serverPid = Get-ListenerPid
+  Test-Service 'its install'
+
   $appProcess = Start-Process -FilePath (Join-Path $app 'zerohead-desktop.exe') -PassThru
   $null = $appProcess.Handle
   $page = $false
@@ -211,19 +241,23 @@ public static class StandIn {
     $picture.Save((Join-Path (Resolve-Path $Screens) 'windows.png'))
   }
 
-  $real = (& (Join-Path $app 'zerohead.exe') service uninstall --help 2>&1 | Out-String).Contains('--from-app')
-  if (-not $real) {
-    Write-Host "SKIP the carried program has no 'service uninstall --from-app' yet: the stand-in is used"
-    Use-StandIn
-  }
-  # The app still runs: the uninstaller closes it.
+  # The app closes at an upgrade, and the service goes on: the same process answers.
+  Check 'an upgrade over the running app works' ((Run $setup '/P /UPDATE') -eq 0)
+  Check 'the upgrade closes the app' ($appProcess.WaitForExit(5000))
+  Test-Service 'an upgrade'
+  $null = Run (Join-Path $app 'uninstall.exe') "/S /UPDATE _?=$app"
+  Test-Service 'the uninstaller of an upgrade'
+  Check 'it installs again' ((Run $setup '/S') -eq 0)
+  Test-Service 'another install'
+  Test-Data 'all of that with a real service'
+
   Uninstall
-  Check 'the uninstaller closes the running app' ($appProcess.WaitForExit(5000))
   Test-Gone
-  if ($real) {
-    Check 'the service the app made is gone' ($null -eq (Get-ScheduledTask -TaskPath '\zerohead\' -TaskName $service -ErrorAction SilentlyContinue))
-    Check 'and so is the installed server' (-not (Test-Path -LiteralPath (Join-Path $env:ZEROHEAD_INSTALL_DIR 'zerohead.exe')))
-  }
+  Check 'the scheduled task is gone' ($null -eq (Get-TestTask))
+  Check 'its process has ended and nothing answers' (-not (Get-Process -Id $script:serverPid -ErrorAction SilentlyContinue) -and (Get-ListenerPid) -eq 0)
+  Check 'the installed server is gone' (-not (Test-Path -LiteralPath $installed))
+  Check "the user's PATH is as it was" ((Get-UserPath) -ceq $userPath)
+  Check "the service's own data is kept" ((Test-Path -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')) -and (Get-Item -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')).Length -gt 0)
   Test-Data 'everything'
 } finally {
   if ($appProcess -and -not $appProcess.HasExited) { $appProcess.Kill() }
@@ -231,6 +265,7 @@ public static class StandIn {
     $_ | Stop-ScheduledTask
     $_ | Unregister-ScheduledTask -Confirm:$false
   }
+  if ($null -ne $userPath -and (Get-UserPath) -cne $userPath) { Set-ItemProperty HKCU:\Environment Path $userPath -Type ExpandString }
   Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($tmp, [StringComparison]::OrdinalIgnoreCase) } catch { $false } } | Stop-Process -Force
   Start-Sleep -Seconds 1
   # All of these are this test's: none existed when it began.

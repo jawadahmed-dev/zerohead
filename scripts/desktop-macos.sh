@@ -6,7 +6,7 @@
 #
 # scripts/desktop-common.sh says how the out folder is laid out. The signature is ad-hoc, for the app
 # and for the server program inside it: it is not from an Apple Developer account, so macOS refuses the
-# first opening until the person allows it (plan/54 §11). Needs macOS on Apple Silicon and Rust.
+# first opening until the person allows it (plan/55 §11). Needs macOS on Apple Silicon and Rust.
 set -euo pipefail
 
 server_dir="$(cd "${1:?usage: scripts/desktop-macos.sh <server folder> <out folder>}" && pwd)"

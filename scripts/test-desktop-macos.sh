@@ -10,8 +10,8 @@
 #
 # It makes that data folder at the real place (~/Library/Application Support/zerohead), so it refuses to
 # run where one exists: it is for GitHub's runners. The app is copied to a temporary folder, and gets a
-# test service name, a free port (never 4747) and folders of its own. Whatever the app set up is removed
-# again through the program it carries, once that program can (`service uninstall --from-app`).
+# test service name, a free port (never 4747) and folders of its own. The program it carries sets up a real
+# LaunchAgent under that name (`service install --from-app`), as the app does, and removes it again.
 #
 # With SCREENS=<folder>, a picture of the screen goes there.
 set -euo pipefail
@@ -30,6 +30,8 @@ app="$tmp/zerohead.app"
 pid=""
 # The folder's files are ours: it did not exist.
 cleanup() {
+  launchctl bootout "gui/$(id -u)/app.zerohead.zerohead-desktoptest-$$" >/dev/null 2>&1 || true
+  rm -f "$HOME/Library/LaunchAgents/app.zerohead.zerohead-desktoptest-$$.plist"
   [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
   [ ! -d "$tmp/image" ] || hdiutil detach -quiet "$tmp/image" 2>/dev/null || true
   rm -rf "$tmp" "$data" "$own"
@@ -83,6 +85,16 @@ port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0))
 export ZEROHEAD_SERVICE_NAME="zerohead-desktoptest-$$" ZEROHEAD_SERVICE_RUNTIME=1 ZEROHEAD_PORT="$port"
 export ZEROHEAD_HOME="$tmp/work/home" ZEROHEAD_INSTALL_DIR="$tmp/work/bin"
 mkdir "$tmp/work"
+label="app.zerohead.$ZEROHEAD_SERVICE_NAME"
+"$server" service install --from-app --json >"$tmp/log" || die "the carried program did not install its service"
+python3 - "$(tail -n 1 "$tmp/log")" "$version" "$port" "$ZEROHEAD_INSTALL_DIR/zerohead" <<'PY' || die "what it said about its service"
+import json, os, sys
+said, (version, port, program) = json.loads(sys.argv[1]), sys.argv[2:]
+assert said["ok"] and said["running"] and said["ours"] and said["answers"] == version, said
+assert said["port"] == int(port) and os.path.samefile(said["program"]["path"], program), said
+PY
+launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 || die "launchd does not know the service"
+pass "the carried program installs its service, and it answers"
 "$app/Contents/MacOS/zerohead-desktop" >"$tmp/log" 2>&1 &
 pid=$!
 # Its windows, from the window server: that needs no permission.
@@ -109,13 +121,12 @@ kill "$pid"
 wait "$pid" 2>/dev/null || true
 pid=""
 
-if "$server" service uninstall --help 2>/dev/null | grep -q -- --from-app; then
-  "$server" service uninstall --from-app --json || die "the carried program did not remove the service"
-  if launchctl print "gui/$(id -u)/app.zerohead.$ZEROHEAD_SERVICE_NAME" >/dev/null 2>&1; then die "the service is still there"; fi
-  pass "the carried program removes what the app set up"
-else
-  echo "SKIP the carried program has no 'service uninstall --from-app' yet"
-fi
+curl -fsS -o /dev/null "http://127.0.0.1:$port/api/health" || die "closing the app stopped the service"
+"$server" service uninstall --from-app --json || die "the carried program did not remove the service"
+if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then die "the service is still there"; fi
+[ ! -e "$ZEROHEAD_INSTALL_DIR/zerohead" ] || die "the installed program is still there"
+[ -f "$ZEROHEAD_HOME/instance.sqlite" ] || die "the service's own data is gone"
+pass "the service outlives the app, and the carried program removes it and keeps its data"
 rm -rf "$app"
 state >"$tmp/after"
 diff "$tmp/before" "$tmp/after" || die "the data folder changed"

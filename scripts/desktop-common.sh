@@ -8,7 +8,7 @@
 #   <out>/releases/<version>/zerohead-desktop-<version>-<name>(.sha256)
 #   <out>/latest/desktop-<system>        version=, app_version=, then file= and sha256= for each file
 #
-# <version> is zerohead's, the one of the server program inside. app_version is the app's own (plan/54
+# <version> is zerohead's, the one of the server program inside. app_version is the app's own (plan/55
 # §8), which its updater compares.
 set -euo pipefail
 

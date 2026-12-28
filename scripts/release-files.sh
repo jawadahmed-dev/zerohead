@@ -5,7 +5,7 @@
 #   scripts/release-files.sh <platform> <version>
 #
 # linux-x86_64, macos-aarch64 and windows-x86_64 are the server's archives. With desktop- before them
-# they are the desktop app's files, whose version is that of the server inside (plan/54 §13).
+# they are the desktop app's files, whose version is that of the server inside (plan/55 §13).
 set -eu
 platform="${1:?usage: scripts/release-files.sh <platform> <version>}"
 version="${2:?usage: scripts/release-files.sh <platform> <version>}"

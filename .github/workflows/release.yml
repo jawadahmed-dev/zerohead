@@ -14,7 +14,7 @@
 #   releases/<version>/notes.json(.signed)                                         never replaced
 #   latest/linux-x86_64, latest/macos-aarch64, latest/windows-x86_64   each after its own archive
 #
-# The desktop app (plan/54) follows each platform's server, whose program it carries: desktop-build.yml
+# The desktop app (plan/55) follows each platform's server, whose program it carries: desktop-build.yml
 # builds and tests its installers, and jobs of their own sign and upload them:
 #
 #   releases/<version>/zerohead-desktop-<version>-<name>(.sha256, .signed)   never replaced
