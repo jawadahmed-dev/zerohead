@@ -127,6 +127,9 @@ struct WatcherEntry {
     last_sent_hash: Option<[u8; 32]>,
     pending: Option<PendingFrame>,
     seq: u64,
+    /// The screencast was started since this one came. A page that stands still sends nothing more,
+    /// so a new watcher gets its first picture only from another start.
+    served: bool,
 }
 
 #[derive(Default)]
@@ -145,6 +148,8 @@ struct CompanyBrowserState {
     screencast_max_height: u32,
     screencast_last_stepdown: Option<Instant>,
     screencast_task: Option<JoinHandle<()>>,
+    /// Held while the screencast is started or stopped, so two changes cannot cross.
+    screencast_sync: Arc<Mutex<()>>,
     last_mouse_move_at: Option<Instant>,
     last_activity_at: Option<i64>,
 }
@@ -451,6 +456,7 @@ impl BrowserRuntime {
                     last_sent_hash: None,
                     pending: None,
                     seq: 0,
+                    served: false,
                 },
             );
         }
@@ -570,6 +576,11 @@ impl BrowserRuntime {
     /// Starts, reconfigures, or stops CDP `Page.startScreencast` to match the active tab and the
     /// current watcher set for `company_id`.
     async fn ensure_screencast_synced(&self, company_id: &CompanyId) {
+        let sync = {
+            let mut map = self.companies.lock().await;
+            Arc::clone(&map.entry(company_id.clone()).or_default().screencast_sync)
+        };
+        let _changing = sync.lock().await;
         let view = self.view(company_id).await;
         let session = match self.manager.get_session(company_id.as_str()).await {
             Some(s) if !s.cdp().is_closed() => s,
@@ -590,7 +601,7 @@ impl BrowserRuntime {
             if st.watchers.is_empty() {
                 (
                     false,
-                    (75u8, 1280u32, 720u32, 1u32),
+                    (75u8, 1280u32, 720u32),
                     st.screencast_tab_id.clone(),
                     false,
                     st.screencast_task.is_some(),
@@ -637,19 +648,15 @@ impl BrowserRuntime {
                 if st.screencast_max_height > 0 && st.screencast_max_height < max_height {
                     max_height = st.screencast_max_height;
                 }
-                let every_nth = if any_remote && !st.watchers.values().any(|w| !w.remote) {
-                    2
-                } else {
-                    1
-                };
                 let target_tab = active_tab.as_ref().map(|t| t.tab_id.as_str());
                 let changed = st.screencast_tab_id.as_deref() != target_tab
                     || st.screencast_quality != quality
                     || st.screencast_max_width != max_width
-                    || st.screencast_max_height != max_height;
+                    || st.screencast_max_height != max_height
+                    || st.watchers.values().any(|w| !w.served);
                 (
                     true,
-                    (quality, max_width, max_height, every_nth),
+                    (quality, max_width, max_height),
                     st.screencast_tab_id.clone(),
                     changed,
                     st.screencast_task.is_some(),
@@ -672,47 +679,51 @@ impl BrowserRuntime {
             let _ = session.stop_screencast(&old_tab).await;
         }
 
-        let (quality, max_width, max_height, every_nth) = desired_params;
+        // Ready before the start: a page that stands still sends its one frame at once.
+        let (quality, max_width, max_height) = desired_params;
+        {
+            let mut map = self.companies.lock().await;
+            let Some(st) = map.get_mut(company_id) else {
+                return;
+            };
+            if st.view != view || st.lease.reset_tabs || st.watchers.is_empty() {
+                return;
+            }
+            let another_tab = st.screencast_tab_id.as_deref() != Some(&tab.tab_id);
+            for watcher in st.watchers.values_mut() {
+                watcher.served = true;
+                if another_tab {
+                    watcher.pending = None;
+                    watcher.last_sent_hash = None;
+                }
+            }
+            st.screencast_tab_id = Some(tab.tab_id.clone());
+            st.screencast_quality = quality;
+            st.screencast_max_width = max_width;
+            st.screencast_max_height = max_height;
+            if st.screencast_task.is_none() {
+                let rx = session.subscribe_screencast();
+                let companies = Arc::clone(&self.companies);
+                let session_for_task = Arc::clone(&session);
+                let cid = company_id.clone();
+                st.screencast_task = Some(tokio::spawn(async move {
+                    run_screencast_pump(cid, view, session_for_task, companies, rx).await;
+                }));
+            }
+        }
         if let Err(err) = session
-            .start_screencast(
-                &tab.tab_id,
-                "jpeg",
-                quality,
-                max_width,
-                max_height,
-                every_nth,
-            )
+            .start_screencast(&tab.tab_id, "jpeg", quality, max_width, max_height)
             .await
         {
             tracing::debug!(company_id = %company_id, error = %err, "Page.startScreencast failed");
-            return;
-        }
-
-        let mut map = self.companies.lock().await;
-        let Some(st) = map.get_mut(company_id) else {
-            return;
-        };
-        if st.view != view || st.lease.reset_tabs || st.watchers.is_empty() {
-            return;
-        }
-        if st.screencast_tab_id.as_deref() != Some(&tab.tab_id) {
-            for watcher in st.watchers.values_mut() {
-                watcher.pending = None;
-                watcher.last_sent_hash = None;
+            // The next change tries again.
+            let mut map = self.companies.lock().await;
+            if let Some(st) = map.get_mut(company_id)
+                && st.view == view
+                && st.screencast_tab_id.as_deref() == Some(&tab.tab_id)
+            {
+                st.screencast_tab_id = None;
             }
-        }
-        st.screencast_tab_id = Some(tab.tab_id.clone());
-        st.screencast_quality = quality;
-        st.screencast_max_width = max_width;
-        st.screencast_max_height = max_height;
-        if st.screencast_task.is_none() {
-            let rx = session.subscribe_screencast();
-            let companies = Arc::clone(&self.companies);
-            let session_for_task = Arc::clone(&session);
-            let cid = company_id.clone();
-            st.screencast_task = Some(tokio::spawn(async move {
-                run_screencast_pump(cid, view, session_for_task, companies, rx).await;
-            }));
         }
     }
 
@@ -805,9 +816,24 @@ async fn run_screencast_pump(
                         let maybe_reconfigure =
                             deliver_screencast_frame(&company_id, view, &companies, frame).await;
                         if let Some((tab_id, quality, width, height)) = maybe_reconfigure {
-                            let _ = session
-                                .start_screencast(&tab_id, "jpeg", quality, width, height, 2)
-                                .await;
+                            let Some(sync) = companies
+                                .lock()
+                                .await
+                                .get(&company_id)
+                                .map(|st| Arc::clone(&st.screencast_sync))
+                            else {
+                                break;
+                            };
+                            let _changing = sync.lock().await;
+                            let current = companies.lock().await.get(&company_id).is_some_and(|st| {
+                                st.view == view
+                                    && st.screencast_tab_id.as_deref() == Some(tab_id.as_str())
+                            });
+                            if current {
+                                let _ = session
+                                    .start_screencast(&tab_id, "jpeg", quality, width, height)
+                                    .await;
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,

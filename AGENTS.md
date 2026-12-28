@@ -184,7 +184,9 @@ tabs and the viewers. A page can close its own tab: send a tab's commands throug
 `cdp.send_to_session`, so a dead tab is forgotten, and bring the tab that is left to the front, because a
 background tab sends no frames and ignores input. A popup (a page with an `openerId`) becomes the active
 tab. Only the browser's own `Target.setAutoAttach` reports popups, never a page's, and a paused page may
-not answer until it goes on, so wait for `Fetch.enable` alone before resuming it. Test with
+not answer until it goes on, so wait for `Fetch.enable` alone before resuming it. A page that stands still sends one frame for each
+start of its screencast and Chromium refuses to start one twice, so ask for every frame, listen before
+starting, and start again for a new viewer (`WatcherEntry.served`). Test with
 `cargo test -p zerohead-server --test managed_browser`.
 
 Launch policies (`crates/runner/src/restricted.rs`): `RunSpec.policy` is `Normal`, `AnswerOnly`
