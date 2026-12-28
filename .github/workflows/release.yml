@@ -14,6 +14,16 @@
 #   releases/<version>/notes.json(.signed)                                         never replaced
 #   latest/linux-x86_64, latest/macos-aarch64, latest/windows-x86_64   each after its own archive
 #
+# The desktop app (plan/55) follows each platform's server, whose program it carries: desktop-build.yml
+# builds and tests its installers, and jobs of their own sign and upload them:
+#
+#   releases/<version>/zerohead-desktop-<version>-<name>(.sha256, .signed)   never replaced
+#   latest/desktop-windows-x86_64, desktop-macos-aarch64, desktop-linux-x86_64   after their files
+#   latest/desktop-<system>.json   what the app's own updater reads, only with its key (below)
+#
+# No job of the server needs one of the desktop app, so nothing of it can hold a server release back or
+# fail it. A desktop job that fails leaves that system's app at the version before.
+#
 # Each platform is released on its own: build, sign and upload of one never wait for another, and
 # its latest/<platform> moves as soon as its archive is up. A platform that fails to build or check
 # is not published and keeps its previous version; the others are out. When GitHub has no machine
@@ -44,6 +54,16 @@
 #   RELEASE_SIGNING_KEY   an Ed25519 private key in PEM (`openssl genpkey -algorithm ed25519`)
 #
 # Only the `sign_…` jobs use that environment, so no other job or workflow can read the key.
+#
+# The desktop app's updater has a key of its own, made with `tauri signer generate`: in the same
+# environment the secrets
+#
+#   TAURI_SIGNING_PRIVATE_KEY            the private key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
+#
+# and the public key as the repository variable ZEROHEAD_DESKTOP_UPDATE_KEY, which is built into the app.
+# Until that variable is set, a release has no desktop app: one built without the key could never update
+# itself. With the variable and no private key, the installers are published and no app is offered an update.
 #
 # Nothing published is ever replaced, and the installer is never moved back to an older version
 # (scripts/release-upload.sh has the rules, scripts/test-release-upload.sh tests them). Running a
@@ -285,6 +305,160 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps: *publish
 
+  # The desktop app, one chain for each system, after its server is built. "Desktop" or "desktop" stays in
+  # these names: scripts/release-retry.sh tells them from the server's by it.
+  desktop_linux:
+    name: Desktop Linux
+    needs: [plan, build_linux]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      part: linux-x86_64
+
+  desktop_macos:
+    name: Desktop macOS
+    needs: [plan, build_macos]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      part: macos-aarch64
+
+  desktop_windows:
+    name: Desktop Windows
+    needs: [plan, build_windows]
+    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      part: windows-x86_64
+
+  # Like the `sign_…` jobs above: they hold keys, and run our two signing scripts and nothing else.
+  sign_desktop_linux:
+    name: Sign desktop Linux
+    needs: [plan, desktop_linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    env:
+      SYSTEM: linux-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: &sign_desktop
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-${{ env.SYSTEM }}
+          path: dist
+
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: scripts/release-sign.sh dist "desktop-$SYSTEM"
+
+      # A wrong key here must not keep the installers back: they are published without an update.
+      - name: Sign for the app's updater
+        continue-on-error: true
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ZEROHEAD_DESKTOP_UPDATE_KEY: ${{ vars.ZEROHEAD_DESKTOP_UPDATE_KEY }}
+        run: scripts/desktop-update-sign.py dist "$SYSTEM"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-signed-${{ env.SYSTEM }}
+          path: |
+            dist/releases/${{ env.VERSION }}/*.signed
+            dist/releases/${{ env.VERSION }}/*.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  sign_desktop_macos:
+    name: Sign desktop macOS
+    needs: [plan, desktop_macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    env:
+      SYSTEM: macos-aarch64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *sign_desktop
+
+  sign_desktop_windows:
+    name: Sign desktop Windows
+    needs: [plan, desktop_windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    env:
+      SYSTEM: windows-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *sign_desktop
+
+  # Like the `publish_…` jobs above, with the bucket's keys and our upload script.
+  publish_desktop_linux:
+    name: Upload desktop Linux
+    needs: [plan, desktop_linux, sign_desktop_linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      deb: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_deb }}
+      rpm: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_rpm }}
+      appimage: ${{ steps.upload.outputs.sha256_desktop_linux_x86_64_AppImage }}
+    env:
+      SYSTEM: linux-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: &publish_desktop
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-${{ env.SYSTEM }}
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: desktop-signed-${{ env.SYSTEM }}
+          path: dist/releases/${{ env.VERSION }}
+
+      - name: Upload
+        id: upload
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: scripts/release-upload.sh dist "$VERSION" "desktop-$SYSTEM"
+
+  publish_desktop_macos:
+    name: Upload desktop macOS
+    needs: [plan, desktop_macos, sign_desktop_macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      dmg: ${{ steps.upload.outputs.sha256_desktop_macos_aarch64_dmg }}
+    env:
+      SYSTEM: macos-aarch64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *publish_desktop
+
+  publish_desktop_windows:
+    name: Upload desktop Windows
+    needs: [plan, desktop_windows, sign_desktop_windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      setup: ${{ steps.upload.outputs.sha256_desktop_windows_x86_64_setup_exe }}
+    env:
+      SYSTEM: windows-x86_64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps: *publish_desktop
+
   # The record on GitHub: what changed since the last release, how to install, and the archives
   # with their checksums. The files themselves live in the bucket, not here.
   # It runs once every platform is published or has failed, and lists those that are published. When
@@ -315,5 +489,38 @@ jobs:
           SHA256_LINUX: ${{ needs.publish_linux.outputs.sha256 }}
           SHA256_MACOS: ${{ needs.publish_macos.outputs.sha256 }}
           SHA256_WINDOWS: ${{ needs.publish_windows.outputs.sha256 }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: scripts/release-github.sh "$VERSION" dist/notes-current.md
+
+  # Adds the desktop app's files to that record, after it is written, so the server's never waits.
+  github_release_desktop:
+    name: GitHub release, desktop app
+    needs: [plan, release_notes, github_release, publish_desktop_linux, publish_desktop_macos, publish_desktop_windows]
+    if: >-
+      always() && needs.github_release.result == 'success' &&
+      (needs.publish_desktop_linux.result == 'success' ||
+      needs.publish_desktop_macos.result == 'success' || needs.publish_desktop_windows.result == 'success')
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # edits the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-notes
+          path: dist
+
+      - name: Add the desktop app to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256_DESKTOP_WINDOWS: ${{ needs.publish_desktop_windows.outputs.setup }}
+          SHA256_DESKTOP_MACOS: ${{ needs.publish_desktop_macos.outputs.dmg }}
+          SHA256_DESKTOP_DEB: ${{ needs.publish_desktop_linux.outputs.deb }}
+          SHA256_DESKTOP_RPM: ${{ needs.publish_desktop_linux.outputs.rpm }}
+          SHA256_DESKTOP_APPIMAGE: ${{ needs.publish_desktop_linux.outputs.appimage }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/release-github.sh "$VERSION" dist/notes-current.md

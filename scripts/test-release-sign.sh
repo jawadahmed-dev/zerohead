@@ -175,6 +175,42 @@ d="$(build some linux-x86_64 macos-aarch64)"
 run "$d" "$ed" linux-x86_64 macos-aarch64
 check "with platforms named, only those are needed" [ "$rc" = 0 -a -f "$(signed "$d" macos-aarch64)" -a -f "$(signed "$d" linux-x86_64)" ]
 
+# The desktop app: several files to a platform, a statement for each, and all or none.
+desktop_files="zerohead-desktop-0.2.0-linux-x86_64.deb zerohead-desktop-0.2.0-linux-x86_64.rpm zerohead-desktop-0.2.0-linux-x86_64.AppImage"
+add_desktop() { # add_desktop <folder>: as scripts/desktop-linux.sh lays it out
+  mkdir -p "$1/releases/0.2.0" "$1/latest"
+  printf 'version=0.2.0\napp_version=0.1.0\n' >"$1/latest/desktop-linux-x86_64"
+  for n in $desktop_files; do
+    echo "$n of $1" >"$1/releases/0.2.0/$n"
+    sum="$(sha256sum "$1/releases/0.2.0/$n" | cut -d' ' -f1)"
+    echo "$sum  $n" >"$1/releases/0.2.0/$n.sha256"
+    printf 'file=%s\nsha256=%s\n' "$n" "$sum" >>"$1/latest/desktop-linux-x86_64"
+  done
+}
+d="$tmp/dist-desktop"
+add_desktop "$d"
+run "$d" "$ed" desktop-linux-x86_64
+check "every file of the desktop app gets a statement" [ "$rc" = 0 -a "$(find "$d" -name '*.signed' | wc -l)" = 3 ]
+for n in $desktop_files; do
+  s="$d/releases/0.2.0/$n.signed"
+  head -n 6 "$s" >"$tmp/stmt"
+  sed -n '7s/^signature=//p' "$s" | openssl base64 -d -A >"$tmp/sig"
+  printf 'zerohead release\nkey=%s\nplatform=desktop-linux-x86_64\nversion=0.2.0\nfile=%s\nsha256=%s\n' "$want_key" "$n" \
+    "$(sha256sum "$d/releases/0.2.0/$n" | cut -d' ' -f1)" >"$tmp/want"
+  check "$n: the statement names it and its checksum" cmp -s "$tmp/want" "$tmp/stmt"
+  check "$n: openssl verifies it" openssl pkeyutl -verify -rawin -pubin -inkey "$tmp/keys/ed.pub" -in "$tmp/stmt" -sigfile "$tmp/sig" >/dev/null
+done
+d="$tmp/dist-desktop-changed"
+add_desktop "$d"
+echo more >>"$d/releases/0.2.0/zerohead-desktop-0.2.0-linux-x86_64.AppImage"
+run "$d" "$ed" desktop-linux-x86_64
+check "one changed file of the desktop app writes nothing for any" refused "$d"
+d="$tmp/dist-desktop-missing"
+add_desktop "$d"
+sed -i '/rpm$/,+1d' "$d/latest/desktop-linux-x86_64"
+run "$d" "$ed" desktop-linux-x86_64
+check "a desktop release without one of its files writes nothing" refused "$d"
+
 # The key file is readable by no one else while it exists: an openssl in front of the real one
 # records the mode of the first file it is given with -in (the key).
 mkdir -p "$tmp/wrap"

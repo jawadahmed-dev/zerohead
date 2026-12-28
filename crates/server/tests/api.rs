@@ -662,6 +662,7 @@ async fn every_method_in_the_design_is_implemented() {
                 | "instance.run_usage"
                 | "telemetry.status"
                 | "telemetry.preview"
+                | "notices.listen"
         );
         match client.call(method, json!({})).await {
             Ok(_) => assert!(
@@ -685,7 +686,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 287);
+    assert_eq!(METHODS.len(), 288);
     server.stop().await;
 }
 

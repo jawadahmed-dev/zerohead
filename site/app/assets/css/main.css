@@ -421,6 +421,118 @@ svg.i {
   color: var(--text-secondary);
 }
 
+/* ---------- The desktop app's downloads ----------
+   public/system.js names the visitor's system on <html>. Without it every system is shown. */
+.download {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+.closing-section .download,
+.prose .download {
+  margin-top: 24px;
+}
+.download-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.download p,
+.download .download-needs {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.prose .download p {
+  margin: 0;
+}
+.download-lead {
+  display: grid;
+  gap: 8px;
+}
+.download-lead .btn {
+  justify-self: start;
+}
+.download > [data-for="phone"],
+.download > .download-others,
+[data-system] .download > [data-for],
+[data-system="windows"] .download-others > [data-for="windows"],
+[data-system="macos"] .download-others > [data-for="macos"],
+[data-system="linux"] .download-others > [data-for="linux"] {
+  display: none;
+}
+[data-system="windows"] .download > [data-for="windows"],
+[data-system="macos"] .download > [data-for="macos"],
+[data-system="linux"] .download > [data-for="linux"],
+[data-system="phone"] .download > [data-for="phone"] {
+  display: grid;
+}
+[data-system]:not([data-system="phone"]) .download-others {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.prose .download-others > li {
+  padding: 0;
+}
+.prose .download-others > li::before {
+  content: none;
+}
+.download-others a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  text-decoration-color: var(--text-muted);
+}
+.download-others .download-needs::before {
+  content: " · ";
+}
+.prose .download .btn {
+  color: var(--text);
+  text-decoration: none;
+}
+.prose .download .btn.main {
+  color: var(--action-text);
+}
+.download-steps {
+  display: grid;
+  max-width: 40em;
+  gap: 10px;
+}
+.download-steps h3 {
+  margin: 8px 0 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+}
+.download-steps ol {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
+  list-style: decimal;
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+.download-steps b {
+  font-weight: 600;
+  color: var(--text);
+}
+/* The other link stands beside the button, not beside the whole list. */
+.hero .acts:has(.download) {
+  align-items: flex-start;
+}
+.hero .download {
+  max-width: 460px;
+}
+.hero .download ~ .hero-action-link {
+  height: 50px;
+}
+
 /* ---------- Interactive workspace stage (#stage) ---------- */
 #stage,
 #teams,
@@ -2425,6 +2537,12 @@ svg.i {
     font-size: 16.5px;
   }
   .other-systems summary {
+    min-height: 44px;
+  }
+  .download-lead .prose-link,
+  .download-others a {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
   .stage-section {

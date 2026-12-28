@@ -5,20 +5,22 @@
 #
 #   scripts/release-sign.sh <release folder> [<platform>...]
 #
-# The platforms are linux-x86_64, macos-aarch64 and windows-x86_64; with none named, every one
-# the folder's latest/ has. Needs the environment variable RELEASE_SIGNING_KEY (an Ed25519 private
-# key in PEM) and OpenSSL 3. For each platform it reads <folder>/latest/<platform> and writes
+# The platforms are linux-x86_64, macos-aarch64 and windows-x86_64, and the same with desktop- before
+# them for the desktop app (scripts/desktop-*.sh); with none named, every one the folder's latest/
+# has. Needs the environment variable RELEASE_SIGNING_KEY (an Ed25519 private
+# key in PEM) and OpenSSL 3. For each platform it reads <folder>/latest/<platform> and writes, for each
+# file that names (the server has one, the desktop app up to three: scripts/release-files.sh),
 #
-#   releases/<version>/zerohead-<version>-<platform>.<tar.gz, or zip on Windows>.signed
+#   releases/<version>/<file>.signed
 #
 # in this form (plan/05 §2, "Release and install"):
 #
 #   zerohead release
 #   key=<first 16 lowercase hex characters of the SHA-256 of the raw 32-byte public key>
-#   platform=<platform>
+#   platform=<platform>      (desktop-<system> for the desktop app)
 #   version=<version>
 #   file=zerohead-<version>-<platform>.tar.gz    (.zip for windows-x86_64)
-#   sha256=<the archive's SHA-256>
+#   sha256=<the file's SHA-256>
 #   signature=<standard base64, with padding, of the 64-byte Ed25519 signature>
 #
 # What is signed is the statement from its first byte up to and including the newline that ends the
@@ -35,6 +37,9 @@ fail() {
   exit 1
 }
 
+# The checksum on the line after a file's name.
+sum_in() { sed -n "/^file=$2\$/{n;s/^sha256=//p;}" "$1"; }
+
 [ -n "${1:-}" ] || fail "usage: scripts/release-sign.sh <release folder> [<platform>...]"
 [ -n "${RELEASE_SIGNING_KEY:-}" ] || fail "RELEASE_SIGNING_KEY is not set or is empty; nothing was signed"
 
@@ -45,6 +50,7 @@ cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
+files_of="$(dirname "$0")/release-files.sh"
 dist="$1"
 shift
 if [ $# -eq 0 ]; then
@@ -58,31 +64,30 @@ fi
 # latest/ and the archive, and all platforms must be of one version.
 release=""
 for platform in "$@"; do
-  case "$platform" in
-    linux-x86_64 | macos-aarch64) ext=tar.gz ;;
-    windows-x86_64) ext=zip ;;
-    *) fail "zerohead has no release for '$platform'" ;;
-  esac
+  "$files_of" "$platform" 0 >/dev/null 2>&1 || fail "zerohead has no release for '$platform'"
   latest="$dist/latest/$platform"
   [ -f "$latest" ] || fail "$dist has no latest/$platform"
   version="$(sed -n 's/^version=//p' "$latest")"
-  file="$(sed -n 's/^file=//p' "$latest")"
-  sum="$(sed -n 's/^sha256=//p' "$latest")"
   case "$version" in
     "" | *[!0-9.]* | .* | *. | *..*) fail "the version in latest/$platform is not three numbers: '$version'" ;;
   esac
   [ "$(printf '%s' "$version" | tr -cd . | wc -c)" -eq 2 ] || fail "the version in latest/$platform is not three numbers: '$version'"
   [ -z "$release" ] || [ "$version" = "$release" ] || fail "latest/$platform is $version, but another platform is $release"
   release="$version"
-  [ "$file" = "zerohead-$version-$platform.$ext" ] || fail "latest/$platform names '$file', not the archive of $version"
-  case "$sum" in
-    *[!0-9a-f]*) fail "the checksum in latest/$platform is not 64 lowercase hex characters" ;;
-  esac
-  [ "${#sum}" -eq 64 ] || fail "the checksum in latest/$platform is not 64 lowercase hex characters"
-  archive="$dist/releases/$version/$file"
-  [ -f "$archive" ] || fail "$archive is missing"
-  [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$sum" ] || fail "the archive's checksum is not the one latest/$platform names"
-  [ "$(cut -d' ' -f1 "$archive.sha256" 2>/dev/null)" = "$sum" ] || fail "$file.sha256 is missing or is not the checksum latest/$platform names"
+  [ "$(sed -n 's/^file=//p' "$latest")" = "$("$files_of" "$platform" "$version")" ] ||
+    fail "latest/$platform names '$(sed -n 's/^file=//p' "$latest")', not the files of $version"
+  [ "$(grep -c '^sha256=' "$latest")" -eq "$(grep -c '^file=' "$latest")" ] || fail "latest/$platform does not have one checksum for each file"
+  for file in $("$files_of" "$platform" "$version"); do
+    sum="$(sum_in "$latest" "$file")"
+    case "$sum" in
+      *[!0-9a-f]*) fail "the checksum in latest/$platform is not 64 lowercase hex characters" ;;
+    esac
+    [ "${#sum}" -eq 64 ] || fail "the checksum in latest/$platform is not 64 lowercase hex characters"
+    archive="$dist/releases/$version/$file"
+    [ -f "$archive" ] || fail "$archive is missing"
+    [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$sum" ] || fail "the checksum of $file is not the one latest/$platform names"
+    [ "$(cut -d' ' -f1 "$archive.sha256" 2>/dev/null)" = "$sum" ] || fail "$file.sha256 is missing or is not the checksum latest/$platform names"
+  done
 done
 
 notes="$dist/releases/$release/notes.json"
@@ -109,18 +114,18 @@ openssl pkey -in "$work/key.pem" -pubout -out "$work/pub.pem" 2>/dev/null
 # Each statement is made and checked in the private folder; only when all of them are does any
 # reach the release folder.
 for platform in "$@"; do
-  latest="$dist/latest/$platform"
-  file="$(sed -n 's/^file=//p' "$latest")"
-  sum="$(sed -n 's/^sha256=//p' "$latest")"
-  printf 'zerohead release\nkey=%s\nplatform=%s\nversion=%s\nfile=%s\nsha256=%s\n' "$key" "$platform" "$release" "$file" "$sum" >"$work/statement"
-  openssl pkeyutl -sign -rawin -inkey "$work/key.pem" -in "$work/statement" -out "$work/signature" 2>/dev/null || fail "signing failed; nothing was signed"
-  # What was just made must verify against the public key, or it is not published.
-  openssl pkeyutl -verify -rawin -pubin -inkey "$work/pub.pem" -in "$work/statement" -sigfile "$work/signature" >/dev/null 2>&1 ||
-    fail "the signature does not verify; nothing was signed"
-  {
-    cat "$work/statement"
-    printf 'signature=%s\n' "$(openssl base64 -A -in "$work/signature")"
-  } >"$work/$platform.signed"
+  for file in $("$files_of" "$platform" "$release"); do
+    sum="$(sum_in "$dist/latest/$platform" "$file")"
+    printf 'zerohead release\nkey=%s\nplatform=%s\nversion=%s\nfile=%s\nsha256=%s\n' "$key" "$platform" "$release" "$file" "$sum" >"$work/statement"
+    openssl pkeyutl -sign -rawin -inkey "$work/key.pem" -in "$work/statement" -out "$work/signature" 2>/dev/null || fail "signing failed; nothing was signed"
+    # What was just made must verify against the public key, or it is not published.
+    openssl pkeyutl -verify -rawin -pubin -inkey "$work/pub.pem" -in "$work/statement" -sigfile "$work/signature" >/dev/null 2>&1 ||
+      fail "the signature does not verify; nothing was signed"
+    {
+      cat "$work/statement"
+      printf 'signature=%s\n' "$(openssl base64 -A -in "$work/signature")"
+    } >"$work/$file.signed"
+  done
 done
 if [ "$has_notes" -eq 1 ]; then
   printf 'zerohead release notes\nkey=%s\nversion=%s\nfile=notes.json\nsha256=%s\n' "$key" "$release" "$notes_sum" >"$work/notes.statement"
@@ -133,9 +138,10 @@ if [ "$has_notes" -eq 1 ]; then
   } >"$work/notes.json.signed"
 fi
 for platform in "$@"; do
-  file="$(sed -n 's/^file=//p' "$dist/latest/$platform")"
-  mv "$work/$platform.signed" "$dist/releases/$release/$file.signed"
-  echo "Signed $file with key $key: $dist/releases/$release/$file.signed"
+  for file in $("$files_of" "$platform" "$release"); do
+    mv "$work/$file.signed" "$dist/releases/$release/$file.signed"
+    echo "Signed $file with key $key: $dist/releases/$release/$file.signed"
+  done
 done
 if [ "$has_notes" -eq 1 ]; then
   mv "$work/notes.json.signed" "$dist/releases/$release/notes.json.signed"

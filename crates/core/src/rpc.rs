@@ -142,7 +142,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 287] = [
+pub const METHODS: [&str; 288] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -232,6 +232,7 @@ pub const METHODS: [&str; 287] = [
     "push.unsubscribe",
     "push.test",
     "push.set_live",
+    "notices.listen",
     "connect.status",
     "connect.refuse",
     "connect.allow",
@@ -1788,6 +1789,8 @@ pub struct Methods {
     pub push_test: MethodDef<Empty, Empty>,
     #[ts(rename = "push.set_live")]
     pub push_set_live: MethodDef<PushSetLiveParams, PushLiveResult>,
+    #[ts(rename = "notices.listen")]
+    pub notices_listen: MethodDef<Empty, Empty>,
     #[ts(rename = "connect.status")]
     pub connect_status: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.refuse")]

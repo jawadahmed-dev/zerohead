@@ -7,7 +7,8 @@
 # GitHub gives up on a job that waited 15 minutes for a machine ("The job was not acquired by Runner
 # of type hosted"). Such a job ends cancelled or failed with no runner and no steps. A job that ran
 # and failed has both; with even one of those nothing is run again, since the same fault would only
-# happen again. Needs `gh`, GH_TOKEN (actions: write) and GITHUB_REPOSITORY.
+# happen again. The jobs of the desktop app (their names say "desktop") do not count there, so that one of
+# them never keeps a server platform from its machine. Needs `gh`, GH_TOKEN (actions: write) and GITHUB_REPOSITORY.
 set -euo pipefail
 
 run="${1:?usage: scripts/release-retry.sh <run id> <attempt>}"
@@ -20,7 +21,7 @@ bad="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$a
 
 if [ -z "$bad" ]; then
   echo "No job of attempt $attempt failed. Nothing to run again."
-elif grep -q '^ran' <<<"$bad"; then
+elif ! grep -q '^waited' <<<"$bad" || grep '^ran' <<<"$bad" | grep -qvi desktop; then
   echo "These jobs ran and failed, so nothing is run again:"
   sed -n 's/^ran\t/  /p' <<<"$bad"
 else

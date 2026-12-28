@@ -184,7 +184,7 @@ node site/scripts/csp.mjs --verify site/out
 pnpm --dir site check /tmp/zh-next-final-private
 node site/scripts/parity.mjs /tmp/zh-nuxt-private/public site/out
 
-NUXT_PUBLIC_REPO_URL=https://github.com/Adoms-io/zerohead pnpm --dir site generate
+NUXT_PUBLIC_REPO_URL=https://github.com/jawadahmedtaj/zerohead pnpm --dir site generate
 pnpm --dir site links
 node site/scripts/csp.mjs --verify site/out
 pnpm --dir site check /tmp/zh-next-final-public

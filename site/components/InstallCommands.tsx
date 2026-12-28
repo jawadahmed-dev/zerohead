@@ -37,8 +37,8 @@ function Command({ command, copied, copy }: {
   </>
 }
 
-export function InstallCommands({ start, trustSource, repoUrl }: {
-  start: Install['start']; trustSource: string; repoUrl: string
+export function InstallCommands({ start, trustSource, repoUrl, count = true }: {
+  start: Install['start']; trustSource: string; repoUrl: string; count?: boolean
 }) {
   const [system, setSystem] = useState<InstallSystem | null>(null)
   useEffect(() => setSystem(systemFromBrowser()), [])
@@ -65,7 +65,7 @@ export function InstallCommands({ start, trustSource, repoUrl }: {
         </Fragment>)}
         {' '}before running.
       </>}
-      <DownloadCount />
+      {count && <DownloadCount />}
     </p>
     {start.requires && <p className="status trust-requires">{start.requires}</p>}
     <span className="sr-only" aria-live="polite">{copied !== null ? 'Install command copied to clipboard.' : ''}</span>

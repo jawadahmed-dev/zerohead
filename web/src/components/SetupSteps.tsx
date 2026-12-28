@@ -6,6 +6,7 @@ import { useApi } from "../api/provider";
 import { readStorage, writeStorage } from "../api/storage";
 import type { CompanyId } from "../api/types";
 import { setupSteps, type SetupStep } from "../lib/agentsState";
+import { desktopApp } from "../lib/desktop";
 import { browserPushEnv, readPushState, type PushBrowser } from "../lib/push";
 import { Sheet, SheetStub } from "./Sheet";
 import { Button } from "./ui";
@@ -16,10 +17,12 @@ export const NOTIFICATIONS_DISMISSED_KEY = "zerohead.setup.notifications_dismiss
 /**
  * The setup steps of the selected company, or null until what they depend on is known.
  * Notifications are checked in this browser, again whenever the window gets focus,
- * and omitted when viewing a remote computer where notifications are off.
+ * and omitted when viewing a remote computer where notifications are off and in the desktop app,
+ * which shows them itself.
  */
 export function useSetupSteps(companyId: CompanyId | null, browser?: PushBrowser) {
   const { isRemote } = useApi();
+  const noPush = isRemote || desktopApp() !== null;
   const agents = useAgents(companyId);
   const tasks = useTasks(companyId);
   const pages = useMemoryPages(companyId);
@@ -27,22 +30,22 @@ export function useSetupSteps(companyId: CompanyId | null, browser?: PushBrowser
   const [dismissed, setDismissed] = useState(() => readStorage(NOTIFICATIONS_DISMISSED_KEY) === "1");
 
   const check = useCallback(async () => {
-    if (isRemote) return;
+    if (noPush) return;
     try {
       const state = await readPushState(browser ?? browserPushEnv());
       setPushOn(state.kind === "on");
     } catch {
       setPushOn(false);
     }
-  }, [browser, isRemote]);
+  }, [browser, noPush]);
 
   useEffect(() => {
-    if (isRemote) return;
+    if (noPush) return;
     void check();
     const onFocus = () => void check();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [check, isRemote]);
+  }, [check, noPush]);
 
   const dismissNotifications = useCallback(() => {
     writeStorage(NOTIFICATIONS_DISMISSED_KEY, "1");
@@ -53,14 +56,14 @@ export function useSetupSteps(companyId: CompanyId | null, browser?: PushBrowser
     agents.data !== undefined &&
     tasks.data !== undefined &&
     pages.data !== undefined &&
-    (isRemote || pushOn !== null);
+    (noPush || pushOn !== null);
   const steps: SetupStep[] | null = known
     ? setupSteps({
         agents: agents.data!.length,
         tasks: tasks.data!.length,
         memoryPages: pages.data!.length,
         notificationsDone: pushOn === true || dismissed,
-        includeNotifications: !isRemote,
+        includeNotifications: !noPush,
       })
     : null;
   return { steps, left: steps ? steps.filter((s) => !s.done).length : 0, dismissNotifications, recheck: check };

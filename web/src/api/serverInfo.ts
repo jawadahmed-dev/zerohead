@@ -814,3 +814,9 @@ export const REACTIONS_API_LEVEL = 83;
 export function hasReactions(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= REACTIONS_API_LEVEL;
 }
+
+/**
+ * From this level the computer sends its alerts and live statuses over `/ws` to a program on it
+ * that asks (`notices.listen`, `plan/55`). The desktop app uses it, not this web app.
+ */
+export const NOTICES_API_LEVEL = 84;

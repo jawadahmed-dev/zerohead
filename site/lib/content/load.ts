@@ -11,6 +11,7 @@ const variants = [
   { page: '1.install-coming.md', words: 'coming.yml', scripts: [] },
   { page: '1.install.md', words: 'ready.yml', scripts: ['/install.sh'] },
   { page: '1.install-everywhere.md', words: 'ready-everywhere.yml', scripts: ['/install.sh', '/install.ps1'] },
+  { page: '1.install-desktop.md', words: 'desktop.yml', scripts: ['/install.sh', '/install.ps1'] },
 ]
 const stripNumber = (name: string) => name.replace(/^\d+\./, '')
 const numericPrefix = (name: string) => Number(name.match(/^(\d+)\./)?.[1] ?? Number.MAX_SAFE_INTEGER)
@@ -18,7 +19,7 @@ export const numericOrder = (a: string, b: string) => numericPrefix(a) - numeric
 
 export function installerSelection(raw: string) {
   const flags = validate(switchesSchema, parseYaml(raw, 'installer.yml'), 'installer.yml')
-  return { ...flags, ...variants[Number(flags.ready) + Number(flags.macos_windows)] }
+  return { ...flags, ...variants[Number(flags.ready) + Number(flags.macos_windows) + Number(flags.desktop)] }
 }
 
 function parseYaml(raw: string, file: string): unknown {
@@ -27,6 +28,21 @@ function parseYaml(raw: string, file: string): unknown {
   } catch (error) {
     throw new Error(`${file}: ${String(error)}`)
   }
+}
+
+// The parts of a page that depend on the `desktop` switch stand between `::if-desktop` or
+// `::unless-desktop` and `::end-if`, each on a line of its own. The other part never reaches the build.
+export function selectDesktop(raw: string, file: string, desktop: boolean) {
+  let open: { line: number; keep: boolean } | undefined
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n').filter((line, index) => {
+    const marker = /^::(if-desktop|unless-desktop|end-if)$/.exec(line)?.[1]
+    if (!marker) return open?.keep ?? true
+    if ((marker === 'end-if') !== Boolean(open)) throw new Error(`${file}:${index + 1}: Unexpected ::${marker}`)
+    open = marker === 'end-if' ? undefined : { line: index + 1, keep: (marker === 'if-desktop') === desktop }
+    return false
+  })
+  if (open) throw new Error(`${file}:${open.line}: Missing ::end-if`)
+  return lines.join('\n')
 }
 
 export function expandClone(repo: string, template?: string) {
@@ -80,12 +96,14 @@ export function loadManifest(contentDir = process.env.ZEROHEAD_CONTENT_DIR ?? jo
     throw new Error(`${installFile}: commands and scripts must match installer.yml`)
   }
 
+  if (Boolean(install.app) !== installer.desktop) throw new Error(`${installFile}: app must match installer.yml`)
+
   const sourceFile = `source/${config.repoUrl ? 'public' : 'private'}.yml`
   const source = validate(sourceSchema, yaml(sourceFile), sourceFile)
   const clone = expandClone(config.repoUrl, source.clone)
   const pages = new Map<string, Page>()
   const add = (file: string) => {
-    const page = readMarkdown(read(file), file, clone)
+    const page = readMarkdown(selectDesktop(read(file), file, installer.desktop), file, clone)
     registerPage(pages, page)
     return page
   }

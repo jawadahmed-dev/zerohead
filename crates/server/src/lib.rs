@@ -22,6 +22,7 @@ mod lenses;
 mod live;
 mod mcp;
 pub mod mcp_bridge;
+mod notices;
 mod openrouter;
 mod operator;
 mod personal_skills;
@@ -166,6 +167,8 @@ pub(crate) struct AppState {
     pub usage_notices: Arc<StdMutex<HashMap<String, String>>>,
     /// When each agent's last run-failure push went out, and how many failures it swallowed.
     pub run_failures: Arc<StdMutex<push::FailureLimiter>>,
+    /// The same alerts and live statuses for programs on this computer (`notices.listen`).
+    pub notices: Arc<notices::Notices>,
     /// Which chat each device shows now. The owner sees there what a push would tell him.
     pub looking: Arc<StdMutex<bot_chats::Looking>>,
     /// zerohead Connect: the link, its sessions and its devices.
@@ -531,6 +534,7 @@ impl Server {
             personal_skills: Arc::new(StdMutex::new(None)),
             usage_notices: Arc::new(StdMutex::new(HashMap::new())),
             run_failures: Arc::new(StdMutex::new(push::FailureLimiter::default())),
+            notices: Arc::default(),
             looking: Default::default(),
             allowed_hosts: Arc::new(
                 config
