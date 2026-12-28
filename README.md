@@ -54,6 +54,8 @@ Every release is signed and published at `zerohead.app`.
 
 **Updating itself.** A zerohead built with the updater (every release after 0.1.4) asks `zerohead.app` once a day for a newer release, checks that it is signed by zerohead, and installs it between runs: no run is cut short, new runs wait, and the old version comes back if the new one does not start. The check is a plain GET of the release file (and of its signed statement when a newer version is listed) and sends nothing about you. `zerohead update --mode notify` makes it tell you instead and `--mode off` stops the daily check (also Settings → Updates); `zerohead update` updates now. 0.1.4 and older have no updater, so run the install command once more to get it; from then on it updates itself.
 
+**Usage statistics.** Once a day zerohead sends counts, its version, its system and a random install ID to `zerohead.app`, after the app has told you so. It never sends names, prompts, memory, paths or keys. Turn it off in Settings → General or with `zerohead telemetry off`. A build from source sends nothing. [Every field](https://zerohead.app/docs/reference/usage-statistics).
+
 You also need git (Git for Windows on Windows), which company memory uses, and at least one supported agent's command-line tool, installed and signed in. The docs: [Install](https://zerohead.app/docs/get-started/install).
 
 ## How it guards your money

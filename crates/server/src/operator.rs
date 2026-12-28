@@ -389,6 +389,7 @@ mod tests {
                 ..Default::default()
             },
             update: Default::default(),
+            telemetry: Default::default(),
             composio_cli: crate::ComposioCliOptions {
                 search_path: false,
                 ..Default::default()

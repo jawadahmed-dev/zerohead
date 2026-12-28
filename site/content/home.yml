@@ -51,7 +51,7 @@ faq:
   title: Common questions.
   items:
     - question: Where do my code, company memory, and credentials live?
-      answer: Everything stays on your own computer. Each company lives in its own local SQLite database and git repository in your data folder, and connector keys are sealed locally on disk. Nothing leaves your machine unless you explicitly enable an outside connector, remote access, or the Chat bridge.
+      answer: Everything stays on your own computer. Each company lives in its own local SQLite database and git repository in your data folder, and connector keys are sealed locally on disk. Your work leaves your machine only through what you turn on or connect, such as your agents' own AI services, an outside connector, or the Chat bridge. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
     - question: Which AI agents work with zerohead, and do I pay for models separately?
       answer: zerohead includes built-in adapters for Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, local Process scripts, and HTTP services. You use your own agent CLIs, subscriptions, or API keys (including OpenRouter) — zerohead orchestrates the tools you already have with zero vendor lock-in.
     - question: How does zerohead stop runaway loops and surprise bills?

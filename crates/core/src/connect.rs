@@ -202,7 +202,9 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// (`connect.account`, `connect.pair_start`), `remotes.*` and files named by a path stay there.
 /// 81: signing in to an agent tool from the app (`harness.sign_in_start`, `_code`, `_cancel`, and
 /// `can_sign_in` and `signing_in` of a harness).
-pub const API_LEVEL: u32 = 81;
+/// 82: usage statistics (`telemetry.status`, `telemetry.update`, `telemetry.preview`; `plan/54`).
+pub const API_LEVEL: u32 = 82;
+pub const TELEMETRY_API_LEVEL: u32 = 82;
 pub const HARNESS_SIGN_IN_API_LEVEL: u32 = 81;
 pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;
 pub const BOT_CHARACTER_API_LEVEL: u32 = 79;

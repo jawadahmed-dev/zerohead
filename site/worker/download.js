@@ -9,11 +9,15 @@
 //   - https://zerohead.app/api/stats: the daily counts by version, platform and country, for the
 //     owner. Cloudflare Access asks for a sign-in on /stats and /api/stats, and this Worker checks
 //     Access's signed token again, so nothing is answered without it.
-// Both read the D1 database zerohead-site-stats (STATS_DB), which has no IPs, user IDs or cookies.
+//   - https://zerohead.app/api/telemetry and /api/count: usage statistics (telemetry.js).
+// All of them use the D1 database zerohead-site-stats (STATS_DB), which has no IP addresses or
+// cookies. Its only ID is the random one of an install that sends usage statistics.
 //
 // Only these addresses are routed to this Worker (assets.run_worker_first in wrangler.jsonc);
 // anything else that reaches it is passed to the static files.
 // Only GET and HEAD; a single range is honoured on /download/*.
+
+import { appStats, handleCount, handleTelemetry } from './telemetry.js'
 
 const YEAR = 'public, max-age=31536000, immutable'
 const SHORT = 'public, max-age=300'
@@ -24,6 +28,8 @@ export default {
     const url = new URL(request.url)
     if (url.pathname === '/api/downloads') return handleTotal(request, env)
     if (url.pathname === '/api/stats') return handleStats(request, env)
+    if (url.pathname === '/api/telemetry') return handleTelemetry(request, env, normalizeCountry(request.cf?.country))
+    if (url.pathname === '/api/count') return handleCount(request, env, normalizeCountry(request.cf?.country))
     if (!url.pathname.startsWith('/download/')) return env.ASSETS.fetch(request)
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return text(405, 'Only GET and HEAD.\n', { allow: 'GET, HEAD' })
@@ -151,7 +157,7 @@ async function handleStats(request, env) {
     const { results } = await env.STATS_DB.prepare(
       'SELECT day, kind, version, platform, country, count FROM download_daily ORDER BY day'
     ).all()
-    return jsonResponse({ rows: results }, headOnly, 'private, no-store')
+    return jsonResponse({ rows: results, app: await appStats(env.STATS_DB) }, headOnly, 'private, no-store')
   } catch {
     return text(502, 'The counts cannot be read right now. Try again later.\n')
   }

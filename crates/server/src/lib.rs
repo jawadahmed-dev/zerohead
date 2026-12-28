@@ -30,6 +30,7 @@ mod rpc;
 mod skills;
 mod slash;
 mod standalone_chat;
+pub mod telemetry;
 mod templates;
 mod trackers;
 mod triggers;
@@ -107,6 +108,8 @@ pub struct Config {
     pub harness: harness::HarnessOptions,
     /// Checking for and fetching updates (`plan/10`). The default updates nothing.
     pub update: update::UpdateOptions,
+    /// Usage statistics (`plan/54`). The default sends nothing.
+    pub telemetry: telemetry::TelemetryOptions,
     /// Composio's CLI: a test stand-in, or the defaults (search `PATH`, Composio's installer).
     pub composio_cli: ComposioCliOptions,
 }
@@ -171,6 +174,7 @@ pub(crate) struct AppState {
     pub harnesses: Arc<harness::Harnesses>,
     /// Updating this program: the daily check, the hold, the `update.*` methods.
     pub updates: Arc<update::Updates>,
+    pub telemetry: Arc<telemetry::Telemetry>,
     /// Install-wide settings (`max_runs`, `runs_per_hour`) and live `instance.settings_changed` broadcasts.
     pub instance_settings: Arc<instance_settings::InstanceSettingsRuntime>,
     /// Ephemeral HMAC key for local `/api/attachments/*` session cookies (`plan/44`).
@@ -550,6 +554,7 @@ impl Server {
             )),
             harnesses,
             updates: updates.clone(),
+            telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
             instance_settings,
             media_cookie_key: attachments::new_media_cookie_key(),
             uploads: Arc::new(attachments::AttachmentUploadManager::new()),
@@ -600,6 +605,7 @@ impl Server {
         };
         let _ = app_state_slot.set(state.clone());
         let updating = tokio::spawn(update::supervise(updates, on_trial));
+        tokio::spawn(telemetry::send_daily(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
         let syncing_composio = tokio::spawn(composio::sync_accounts(state.clone()));
         let refreshing_models = tokio::spawn(refresh_models_daily(state.clone()));
