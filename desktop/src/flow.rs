@@ -26,6 +26,9 @@ const QUICK: Duration = Duration::from_millis(900);
 const SLOW: Duration = Duration::from_secs(12);
 const GIT_CHECK: Duration = Duration::from_secs(6);
 
+/// The answer the app gives itself when removing takes the place of another question.
+const ASIDE: &str = "aside";
+
 /// What the setup page shows, and the question it waits for.
 pub struct Ui {
     view: watch::Sender<(u64, View)>,
@@ -57,7 +60,7 @@ impl Ui {
     /// Takes an answer only while it is asked for, and only one the page offers.
     fn answered(&self, id: &str, value: String) {
         let offered = self.view.borrow().1.actions.iter().any(|a| a.id == id);
-        if (offered || id == "closed")
+        if (offered || id == "closed" || id == ASIDE)
             && let Some(answer) = self.answer.lock().unwrap().take()
         {
             let _ = answer.send(Answer {
@@ -90,7 +93,7 @@ pub fn setup_act(
     window: WebviewWindow,
     desk: State<'_, Desk>,
 ) -> Result<(), ()> {
-    if window.label() != window::SETUP || id == "closed" {
+    if window.label() != window::SETUP || id == "closed" || id == ASIDE {
         return Err(());
     }
     desk.ui.answered(id, value);
@@ -116,6 +119,8 @@ enum Stop {
     Later,
     /// From the start once more, because the person asked for it.
     Again,
+    /// The person wants to remove zerohead instead.
+    Aside,
 }
 
 struct Flow {
@@ -174,16 +179,19 @@ pub async fn start(app: AppHandle, quiet: bool, screen: Option<String>) {
         match flow.run().await {
             Ok(()) => break,
             Err(Stop::Again) => {}
+            Err(Stop::Aside) => return,
             Err(Stop::Quit) => {
                 app::quit(&app);
                 return;
             }
             Err(Stop::Later) => {
                 window::close_setup(&app);
-                if !state.signed_out.load(Ordering::SeqCst) {
-                    let words = "zerohead has not started. Open it to see why.";
-                    tray::say(&app, &Summary::plain(words));
-                }
+                let words = if state.signed_out.load(Ordering::SeqCst) {
+                    "Signed out"
+                } else {
+                    "zerohead has not started. Open it to see why"
+                };
+                tray::say(&app, &Summary::plain(words));
                 if !state.tray.load(Ordering::SeqCst) {
                     app::quit(&app);
                 }
@@ -256,6 +264,7 @@ impl Flow {
             "quit" | "closed" => Err(Stop::Quit),
             "later" => Err(Stop::Later),
             "again" => Err(Stop::Again),
+            ASIDE => Err(Stop::Aside),
             _ => Ok(answer),
         }
     }
@@ -597,7 +606,10 @@ async fn git_appears(program: &Program) -> Status {
 /// Takes the service and its program away. The data stays, and the last page says where.
 pub async fn remove(app: AppHandle) {
     let state = desk(&app);
-    let Ok(_one) = state.busy.try_lock() else {
+    state.ui.answered(ASIDE, String::new());
+    // Only an installation is not stopped for it.
+    let one = tokio::time::timeout(Duration::from_secs(2), state.busy.lock()).await;
+    let Ok(_one) = one else {
         window::show_setup(&app);
         return;
     };
@@ -646,8 +658,11 @@ pub async fn remove(app: AppHandle) {
     };
     app::stop_listening(&app);
     app::set_starts_at_login(&app, false);
+    // The page's copy of the credential goes too. All windows share one storage.
+    if let Some(page) = app.get_webview_window(window::SETUP) {
+        let _ = page.clear_all_browsing_data();
+    }
     if let Some(main) = app.get_webview_window(window::MAIN) {
-        let _ = main.clear_all_browsing_data();
         let _ = main.destroy();
     }
     state.store.forget();
