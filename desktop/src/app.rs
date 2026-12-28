@@ -30,6 +30,8 @@ pub struct Desk {
     pub tray: AtomicBool,
     /// The person has to sign in again.
     pub signed_out: AtomicBool,
+    /// The person was told that zerohead is too old to send notices.
+    old_told: AtomicBool,
     /// Where the window goes once it is signed in.
     pub next: Mutex<String>,
     /// The window should be on screen as soon as its page is there.
@@ -92,6 +94,7 @@ pub fn run() {
                 home: Mutex::default(),
                 tray: AtomicBool::new(tray),
                 signed_out: AtomicBool::default(),
+                old_told: AtomicBool::default(),
                 next: Mutex::new("/".into()),
                 wanted: AtomicBool::default(),
                 downloads: Mutex::default(),
@@ -214,6 +217,17 @@ async fn hear(app: &AppHandle, mut connection: server::Connection) {
     }
     if connection.api_level >= notices::NOTICES_API_LEVEL {
         let _ = connection.call("notices.listen", json!({})).await;
+    } else {
+        // Its page is as old, and speaks of a browser. Said once, and the tray keeps saying it.
+        tray::say(app, &notices::too_old());
+        if !desk(app).old_told.swap(true, Ordering::SeqCst) {
+            notify::show(
+                app,
+                "Update zerohead to get notifications",
+                "The zerohead this app uses is too old to send them. Update it in Settings, under Updates.",
+                Click::Screen(notices::UPDATES.into()),
+            );
+        }
     }
     while let Some(frame) = connection.event().await {
         if frame["event"] == "update.changed" {
