@@ -1,7 +1,7 @@
 import type { BotChatsListResult, WorkStep } from "../../api/types";
 import type { Cast } from "../../components/AgentFace";
 import type { ThreadState } from "../../components/bots/types";
-import type { Mood } from "../../components/character/moods";
+import type { Mood } from "@zerohead/design/character";
 import { botState, type WireBot } from "./rows";
 
 const STEP: Record<WorkStep, Mood> = {

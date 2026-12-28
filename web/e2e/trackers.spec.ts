@@ -239,9 +239,9 @@ async function installTrackerWsBridge(page: Page, state: MockState): Promise<voi
 }
 
 for (const isPhone of [false, true]) {
-  const { design, theme: colorScheme } = lookFor(isPhone);
+  const { theme: colorScheme } = lookFor(isPhone);
   const size = isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-  const tag = `${design}-${colorScheme}-${size.width}`;
+  const tag = `${colorScheme}-${size.width}`;
 
   test(`Project trackers UI matrix: ${tag}`, async ({ page }, info) => {
     const server = await startZeroheadServer({ connectHarnesses: false });
@@ -259,7 +259,6 @@ for (const isPhone of [false, true]) {
       await installTrackerWsBridge(page, state);
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.addInitScript((value) => localStorage.setItem("zerohead.design", value), design);
 
       await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
       await onlyCompany(page);
@@ -371,7 +370,7 @@ for (const isPhone of [false, true]) {
         });
       };
 
-      // 1. Settings → Tools & integrations → Project trackers (local connect, test, discover, mapping, sync-now)
+      // 1. Settings → Apps and tools → Project trackers (local connect, test, discover, mapping, sync-now)
       await page.goto(`${server.baseUrl}/settings/tools#trackers`);
       const card = page.getByTestId("trackers-settings-card");
       await expect(card).toBeVisible();
@@ -400,7 +399,7 @@ for (const isPhone of [false, true]) {
       const settingsNav = page.getByRole("navigation", { name: "Settings sections" });
       await settingsNav.getByRole("link", { name: /^General/ }).click();
       await expect(page.getByTestId("trackers-settings-card")).toHaveCount(0);
-      await settingsNav.getByRole("link", { name: /^Tools & integrations/ }).click();
+      await settingsNav.getByRole("link", { name: /^Apps and tools/ }).click();
       const remountedCard = page.getByTestId("trackers-settings-card");
       await expect(remountedCard).toBeVisible();
       await remountedCard.getByRole("button", { name: /Configure/i }).click();
@@ -656,9 +655,9 @@ test("All four company states stay token-clean with tracker badges and long unbr
 });
 
 for (const isPhone of [false, true]) {
-  const { design, theme: colorScheme } = lookFor(isPhone);
+  const { theme: colorScheme } = lookFor(isPhone);
   const size = isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-  const tag = `remote-${design}-${colorScheme}-${size.width}`;
+  const tag = `remote-${colorScheme}-${size.width}`;
 
   test(`Remote Connect tracker guard matrix: ${tag}`, async ({ page }, info) => {
     const server = await startZeroheadServer({ connectHarnesses: false });
@@ -779,7 +778,6 @@ for (const isPhone of [false, true]) {
       watch.setAllowedHost(new URL(server.baseUrl).host);
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.addInitScript((value) => localStorage.setItem("zerohead.design", value), design);
 
       // Pair and create a local company first on the real server (same pattern as remotes.spec.ts).
       await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
@@ -1133,11 +1131,11 @@ for (const isPhone of [false, true]) {
         "Home Co",
       );
 
-      // Settings → Tools & integrations → Project trackers on remote computer.
+      // Settings → Apps and tools → Project trackers on remote computer.
       await openSection(page, isPhone, "Settings");
       await page
         .getByRole("navigation", { name: "Settings sections" })
-        .getByRole("link", { name: /^Tools & integrations/ })
+        .getByRole("link", { name: /^Apps and tools/ })
         .click();
       const card = page.getByTestId("trackers-settings-card");
       await expect(card.getByTestId("trackers-remote-notice")).toBeVisible();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Mood } from "../../components/character/moods";
+import type { Mood } from "@zerohead/design/character";
 
 /** How long it is glad about an answer it just gave. */
 const GLAD_MS = 4_000;

@@ -117,6 +117,63 @@ colors:
   alpine-light-action-text: "#fffef9"
   alpine-light-action-hover: "#10362f"
   alpine-light-field-line: "#728179"
+  # Base camp, the app
+  camp-stone-page: "#0f211d"
+  camp-stone-side: "#0b1a17"
+  camp-stone-raised: "#18302a"
+  camp-quiet-page: "#0f211d"
+  camp-quiet-side: "#0b1a17"
+  camp-quiet-raised: "#18302a"
+  camp-needs-page: "#0f211d"
+  camp-needs-side: "#0b1a17"
+  camp-needs-raised: "#18302a"
+  camp-stopped-page: "#0f211d"
+  camp-stopped-side: "#0b1a17"
+  camp-stopped-raised: "#18302a"
+  camp-stone-hover: "rgb(234 242 236 / 0.06)"
+  camp-stone-current: "rgb(234 242 236 / 0.1)"
+  camp-stone-line: "rgb(234 242 236 / 0.13)"
+  camp-text: "#eaf2ec"
+  camp-text-secondary: "#a9c2b7"
+  camp-text-muted: "#a9c2b7"
+  camp-water: "#7fcdb9"
+  camp-light: "#ff9f7c"
+  camp-done: "#8fce5c"
+  camp-action: "#bfe6cd"
+  camp-action-text: "#0f211d"
+  camp-action-hover: "#d9f3e2"
+  camp-field-line: "#7c968b"
+  camp-sky: "#16343c"
+  camp-scene-ground: "#0c2a23"
+  camp-needs-disc: "#f2683a"
+  camp-needs-disc-text: "#0c211b"
+  camp-light-working-page: "#f6f9f5"
+  camp-light-working-side: "#e6eee7"
+  camp-light-working-raised: "#ffffff"
+  camp-light-quiet-page: "#f6f9f5"
+  camp-light-quiet-side: "#e6eee7"
+  camp-light-quiet-raised: "#ffffff"
+  camp-light-needs-page: "#f6f9f5"
+  camp-light-needs-side: "#e6eee7"
+  camp-light-needs-raised: "#ffffff"
+  camp-light-stopped-page: "#f6f9f5"
+  camp-light-stopped-side: "#e6eee7"
+  camp-light-stopped-raised: "#ffffff"
+  camp-light-hover: "rgb(20 50 42 / 0.05)"
+  camp-light-current: "rgb(20 50 42 / 0.1)"
+  camp-light-line: "rgb(20 50 42 / 0.13)"
+  camp-light-text: "#14322a"
+  camp-light-text-secondary: "#456059"
+  camp-light-text-muted: "#456059"
+  camp-light-water: "#1c7365"
+  camp-light-light: "#a33710"
+  camp-light-done: "#2f6115"
+  camp-light-action: "#14513f"
+  camp-light-action-text: "#ffffff"
+  camp-light-action-hover: "#0d3e30"
+  camp-light-field-line: "#6b8278"
+  camp-light-sky: "#cfe5e4"
+  camp-light-scene-ground: "#10352e"
 typography:
   title:
     fontFamily: "Newsreader, Georgia, serif"
@@ -213,19 +270,22 @@ components:
 
 ## Overview
 
-Classic is the default. It pairs stone surfaces, compact app typography and neutral navigation with a mountain landscape in warm greys. Alpine shows the ridge in full colour with a pine navigation rail and warm paper or dark stone surfaces. The component and type examples above describe Alpine. Home opens with a sentence telling the owner what needs attention. Running work and spending follow the actions the owner can take.
+The app and the website have one look, **base camp** (`data-design="camp"`, plan 56): pale green or deep pine pages, white or pine cards with 14 to 20 px corners, Gabarito for titles, and the ridge as the place where the team stands. Light and dark are the same design. Settings → General → Appearance in the app and a button in the website's top bar choose between them, or they follow the system.
 
-The agents set a subtle page tint. Stopped takes priority over needs you, then working, then quiet. The Alpine sidebar stays pine in light and dark. Design and colour are independent. In Settings → General → Appearance the app offers Classic or Alpine, a light/dark switch and a way to resume following the system. The website has two buttons in the top bar. Its logo, navigation, buttons and hero keep the same positions in both designs. It follows the system colour scheme until the first manual colour change. Each origin stores its own preferences in the browser.
+**Classic** and **Alpine**, the looks before it, are still in the frontmatter and the tokens because the phone apps use them until they get this design (`plan/53`). The component and type examples in the frontmatter describe Alpine. Each origin stores its own choice in the browser.
+
+The app opens on **Today**: a sentence that says the state, the team in the landscape, then what needs the owner. The page has the same colour whatever the agents do. The sun says it.
 
 When a choice changes, a circle of squares expands from the button across the viewport. Switch instantly for reduced motion or when the browser lacks View Transitions.
 
 ## Colors
 
-- **Light** uses amber for work that needs the owner, such as a pending approval, a hold or an unseen failure. State the need in words too.
+- **The sun** (`needs-disc`, and the disc in the landscape) is the app's one signal: something needs the owner. It is never decoration, and a number or words always stand with it.
+- **Light** is the text colour for the same work that needs the owner, such as a pending approval, a hold or an unseen failure. State the need in words too.
 - **Water** marks running work through dots and the running line. Use a text token for its label.
 - **Done** is the green of a finished thread in Chats: its line, its dot and its word. Nothing else is green.
-- **Pine** uses the same foregrounds and selected fill on the desktop sidebar and the website's platform band in both themes.
-- **Sun** is the vermilion dot in the mark and the landscape. Short site labels use the theme's editorial colour for contrast.
+- **Pine** is the ground under the team on Today, with `pine-text` and `pine-muted` on it. Names never lie on the hills, where their contrast is too low. The website uses the ground (`scene-ground`) under its first screen and for its footer.
+- **On the website** the same rule holds: the sun is up in a landscape only while one of the sample team waits for an answer.
 - **Surfaces** use the state tokens above. Reserve the raised surface for grouped work and forms. Main actions use the action, action-text and action-hover tokens.
 - **Contrast** is checked by `pnpm --dir design check` for each theme, state and surface, including current rows. Text needs at least 4.5 to 1, field outlines and status marks at least 3 to 1.
 
@@ -233,25 +293,25 @@ Keep successes and read failures in plain text, with one exception: a finished t
 
 ## Typography
 
-Use Newsreader 500 for screen titles (36–48 px, up to 56 px on Home) and the website headline (38–102 px). Figtree 400 at 15 px carries body text, with 650 for row titles and 13 px for supporting details. Use tabular figures for times and costs. IBM Plex Mono sets code, commands, logs and short labels. The three fonts are self-hosted WOFF2 files under the SIL Open Font License.
+Gabarito 600 sets titles: 34 to 38 px for a screen of the app (28 px on a phone), 16 to 21 px for groups and cards. On the website the headline is 38 to 76 px and section titles 34 to 48 px. Figtree 400 at 15 px carries body text, with 650 for row titles and 13 px for supporting details. Use tabular figures for times and costs. IBM Plex Mono sets code, commands, logs and short labels. The fonts are self-hosted WOFF2 files under the SIL Open Font License.
 
 ## Layout
 
-- The app uses a 232 px sidebar and a centred working column up to 760 px wide. Home expands to 1000 px. The workspace bar provides search and task creation.
-- The sidebar groups navigation, agents and setup. Graph, Projects, Runs and Spending have direct links. More contains additional screens and settings.
-- Below 900 px the sidebar narrows to 206 px. Below 600 px one row with the mark, the switch and the company, and the bottom navigation take its place. The strip of agents is under that row on Home only, and a settings page has no row for search and **New task**. Workspace has Home, Inbox, Tasks, Team and More. On older computers with a separate Chat, it takes the third tab and Team moves under More.
+- The app has a 256 px sidebar: the company with search, note and new task, then Today, Tasks and Library, then the team, and at the foot what is left of a subscription, the month's spend, More and Settings. Everything else is under More. Screens with lists go up to 1240 px wide.
+- Below 600 px one row at the top has the company, search, note, new task and More, and the bar at the bottom has Today, Team, Tasks and Library. One chat has the whole screen.
+- What needs the owner comes first on a screen: the first in full on a card, the others as one line each with their answers.
+- Where a list has several rows, a row has at most one button in sight. The others are under ⋯.
 - On a phone, Chat keeps one row of controls above and below the messages. Reading back hides them and leaves one full-width button that brings them back.
-- Separate rows with hairlines. Give work that needs a decision its own actions. Keep live work and spending side by side where space permits.
-- The website uses a 1320 px container, a sticky header and responsive landscape artwork. Docs use a left tree, a central reading column and an outline on the right.
+- Separate rows with space, and groups with a title. Hairlines are for tables and older screens.
+- The website uses a 1180 px container and a sticky header. Its first screen is the landscape with a sample team, and its words stay clear of the hills at every width (`site/scripts/check.mjs` measures it). Docs use a left tree, a central reading column and an outline on the right.
 
 ## Elevation & Depth
 
-Keep controls and panels flat. Separate them with thin lines or one step of surface colour. Confine landscape texture to the illustrations.
+Keep controls and panels flat, one step of surface colour apart. Only what needs the owner, and today in the week, have a soft shadow. Confine landscape texture to the illustrations.
 
 ## Shapes
 
-- Controls (buttons, nav items, filters): 7 px corners.
-- Cards: 8 px. The write box and dialogs: 10 px.
+- The corners are the `camp` tokens: controls, fields, cards, and the largest for the landscape and the first need.
 - **Agents are the only soft things**: their characters have fur and no edge. Status dots are small circles.
 - The mark is two peaks holding a dot.
 
@@ -266,7 +326,7 @@ Keep controls and panels flat. Separate them with thin lines or one step of surf
 
 ### Cards / Containers
 
-A card is a thing that needs the owner: a sentence with the agent's name in bold, one meta line, and actions on the right. Raised surface, 8 px corners, no border, no shadow. Home shows at most three, then "Show all N".
+A card is a thing that needs the owner: a sentence with the agent's name in bold, one meta line, and actions on the right. Raised surface, no border. Today shows at most three, the first in full, then "Show all N".
 
 ### Inputs / Fields
 
@@ -291,17 +351,21 @@ The Ctrl/Cmd+K bar, the model picker and menus are not dialogs and keep their ow
 
 ### Navigation
 
-Sidebar items: icon, word, count on the right. The current desktop item gets the `pine-current` fill and bold text. The count on Home is amber when something waits on the owner.
+Sidebar items: icon, word, and the sun with a number when something needs the owner. The current item has the `current` fill and bold text. A teammate's row has its character, its name with a role tag, and one line that says what it does. It opens the chat.
 
-### The running line (signature)
+### The landscape (signature)
 
-The sidebar's right edge is a 1 px line. It is still when the company is quiet. While any agent runs, a short 2 px segment of water travels down it every 6.5 seconds. It turns amber when something needs the owner (and the segment keeps travelling if an agent is still running). On a phone it is the 1 px line under the agent strip, in the state's colour (the plain line colour, or amber when something needs the owner or the company is stopped), and nothing moves along it: there is no water segment on a phone. A working agent's character still moves in the strip.
+On Today up to six of the team stand on the ground in front of the ridge, those who need the owner first, each acting out what it does now, with its name and that in words under it. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
+
+### Settings
+
+One setting is one line (`SettingLine`): its name, what it does in a sentence, and its switch or its value with **Change** at the end. Lines of one kind share a card. The larger ones keep a card of their own.
 
 ### Agent faces (signature)
 
 Every agent is a small fuzzy character with a shape and a colour of its own (`web/src/components/character/`), drawn on a canvas and the same on every screen. It acts out what the agent does, with something in its paws where that helps: it reads a book, looks through a magnifying glass, writes, types, talks to another bot, waves with a question mark when it needs the owner, jumps when it is done, cries when it failed, pants beside an empty battery when its usage is used up, holds an empty purse when its budget is, and sleeps when it is paused. There are no rings. The words beside it always say the same, so the character is hidden from screen readers. Its fur colours belong to the characters and never mean a state.
 
-A character stands in a place of 22, 26 or 34 px and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
+A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 
 ### Thread lines (signature)
 

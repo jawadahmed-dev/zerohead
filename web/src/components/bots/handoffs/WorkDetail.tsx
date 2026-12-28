@@ -33,7 +33,7 @@ export interface WorkDetailProps {
   sentFiles?: ReactNode;
   /** `AttachmentGallery` with what came back. */
   resultFiles?: ReactNode;
-  /** The task in Workspace. */
+  /** The page of the task. */
   task?: Go;
   /** Where the memory pages of the story are. */
   base?: PageBase;
@@ -118,7 +118,7 @@ function Detail({ view, now, onAct, link, needs, sentFiles, resultFiles, task, b
               Stop the work
             </button>
           ) : null}
-          {task ? <GoTo go={task} className="btn btn-plain">Open in Workspace</GoTo> : null}
+          {task ? <GoTo go={task} className="btn btn-plain">Open the task</GoTo> : null}
         </div>
       ) : null}
       {error ? <p className="handoff-error" role="alert">{error}</p> : null}

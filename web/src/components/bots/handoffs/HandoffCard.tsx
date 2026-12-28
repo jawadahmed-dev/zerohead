@@ -1,10 +1,12 @@
 import { SafeMarkdown } from "../../memory/SafeMarkdown";
 import { clockWords } from "../botList";
 import { GoTo } from "../GoTo";
-import { StateDot } from "../ThreadCards";
+import { AgentFace } from "../../AgentFace";
+import { ChatMenu } from "../ChatMenu";
+import { PartMark, PartsHead, StateDot } from "../ThreadCards";
 import type { Go } from "../types";
 import type { AskedAct, AskedPlace, AskedRow, ReturnedRow } from "./handoffTypes";
-import { askedLine, groupNote, groupWords, idOf, returnedWords, type AskedButton } from "./handoffWords";
+import { askedLine, groupNote, idOf, returnedWords, type AskedButton } from "./handoffWords";
 import { usePress } from "./usePress";
 import "../bots.css";
 import "../botChat.css";
@@ -31,15 +33,16 @@ export function HandoffCard({ bot, rows, now, onAct, link }: HandoffCardProps) {
   if (rows.length === 0) return null;
   const note = groupNote(rows, bot, now);
   return (
-    <section className="handoff-group" aria-label={`What ${bot} asked ${rows.length} bots`}>
-      <p className="handoff-group-head">
-        <b><bdi>{bot}</bdi> asked {rows.length} bots</b>
-        <span className="chat-small">{groupWords(rows, bot, now)}</span>
-      </p>
+    <section className="parts" aria-label={`What ${bot} asked ${rows.length} bots`}>
+      <PartsHead
+        title={<><bdi>{bot}</bdi> asked {rows.length} bots</>}
+        done={rows.filter((row) => row.state === "done").length}
+        of={rows.length}
+      />
       <ul>
         {rows.map((row, i) => (
           <li key={idOf(row) || i}>
-            <Line row={row} bot={bot} now={now} onAct={onAct} link={link} grouped />
+            <Part row={row} bot={bot} now={now} onAct={onAct} link={link} />
           </li>
         ))}
       </ul>
@@ -48,25 +51,59 @@ export function HandoffCard({ bot, rows, now, onAct, link }: HandoffCardProps) {
   );
 }
 
-function Line({
-  row,
-  bot,
-  now,
-  onAct,
-  link,
-  grouped = false,
-}: Omit<HandoffCardProps, "rows"> & { row: AskedRow; grouped?: boolean }) {
+type RowProps = Omit<HandoffCardProps, "rows"> & { row: AskedRow };
+
+/** One of several: who, what, how it is. One button, and Stop under ⋯. */
+function Part({ row, bot, now, onAct, link }: RowProps) {
+  const line = askedLine(row, bot, now);
+  const { busy, error, press } = usePress<"go" | "stop">();
+  const id = idOf(row);
+  const mood = row.state === "done" ? "done" : line.tone === "needs" ? "needs" : undefined;
+  return (
+    <div className="part" data-state={row.state}>
+      <AgentFace id={row.bot_id} name={row.bot} mood={mood} ring={line.tone === "working" ? "working" : null} />
+      <div className="chat-line-text">
+        {id ? (
+          <GoTo go={link({ to: "work", id })} className="part-title" aria-label={`Open ${row.what}, for ${row.bot}`}>
+            <span dir="auto">{row.what}</span>
+          </GoTo>
+        ) : (
+          <b dir="auto">{row.what}</b>
+        )}
+        <p className="chat-small" dir="auto"><bdi>{row.bot}</bdi>. <span>{line.words}</span></p>
+        {line.more ? <p className="chat-small">{line.more}</p> : null}
+        {error ? <p className="handoff-error" role="alert">{error}</p> : null}
+      </div>
+      <div className="part-end">
+        {line.button ? (
+          <LineButton
+            button={line.button}
+            name={`${line.button.word}, for the work of ${row.bot}`}
+            link={link}
+            busy={busy !== null}
+            onAct={(act) => void press("go", () => onAct(act))}
+          />
+        ) : null}
+        <PartMark done={row.state === "done"} tone={line.tone} />
+        {line.stop ? (
+          <ChatMenu
+            label={`More for the work of ${row.bot}`}
+            items={() => [{ id: "stop", label: `Stop the work of ${row.bot}`, onPress: () => void press("stop", () => onAct({ do: "stop", id })) }]}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Line({ row, bot, now, onAct, link }: RowProps) {
   const line = askedLine(row, bot, now);
   const { busy, error, press } = usePress<"go" | "stop">();
   const id = idOf(row);
   return (
-    <div className={grouped ? "handoff-row" : "chat-line"} data-state={row.state}>
+    <div className="chat-line" data-state={row.state}>
       <div className="chat-line-text">
-        {grouped ? (
-          <b><bdi>{row.bot}</bdi>:</b>
-        ) : (
-          <b><bdi>{bot}</bdi> {line.verb} <bdi>{row.bot}</bdi>:</b>
-        )}{" "}
+        <b><bdi>{bot}</bdi> {line.verb} <bdi>{row.bot}</bdi>:</b>{" "}
         <span dir="auto">{row.what}</span>
         <p className="chat-small" dir="auto">
           <StateDot tone={line.tone} />

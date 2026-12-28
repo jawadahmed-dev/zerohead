@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { AudioLines, ExternalLink, Image, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { queryKeys } from "../api/events";
 import { useAgents } from "../api/hooks";
 import { useApi } from "../api/provider";
@@ -20,7 +20,7 @@ import "../styles/media.css";
 
 const TYPES = { all: "All media", image: "Images", video: "Videos", audio: "Audio", links: "Links & media" } as const;
 
-function scopeFor(item: MediaLibraryItem, companyId: string): AttachmentScope {
+export function scopeFor(item: MediaLibraryItem, companyId: string): AttachmentScope {
   return item.source_kind === "standalone_chat"
     ? { chatId: item.attachment.chat_id! }
     : { companyId };
@@ -32,7 +32,9 @@ function sourceLabel(item: MediaLibraryItem) {
   return [item.task_number != null && `#${item.task_number}`, item.task_title].filter(Boolean).join(" ") || "Task";
 }
 
-function MediaTile({ item, companyId, onOpen }: {
+export function MediaTile({ item, companyId, onOpen, brief = false }: {
+  /** Only the file and its title (the Library). The rest is on the file itself. */
+  brief?: boolean;
   item: MediaLibraryItem;
   companyId: string;
   onOpen: () => void;
@@ -97,6 +99,7 @@ function MediaTile({ item, companyId, onOpen }: {
         )}
       </div>
       <h2>{title}</h2>
+      {!brief && <>
       {caption && <p className="media-caption">{caption}</p>}
       <Link className="media-source" to={mediaSourceRoute(item, connection.server)}>{sourceLabel(item)}</Link>
       <p>
@@ -117,6 +120,7 @@ function MediaTile({ item, companyId, onOpen }: {
         )}
         <DeleteAttachment attachment={attachment} scope={scope} />
       </div>
+      </>}
       {(media.error || failed) && <p role="alert">Could not load preview.</p>}
     </article>
   );
@@ -126,7 +130,11 @@ function Library({ companyId }: { companyId: string }) {
   const { connection, client } = useApi();
   const agents = useAgents(companyId);
   const audio = hasAudioAttachments(connection.server);
-  const [selection, setType] = useState<keyof typeof TYPES>("all");
+  // The Library's tabs name the kind in the address.
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("type");
+  const selection = asked && Object.hasOwn(TYPES, asked) ? (asked as keyof typeof TYPES) : "all";
+  const setType = (next: keyof typeof TYPES) => setParams(next === "all" ? {} : { type: next }, { replace: true });
   const type = selection === "audio" && !audio ? "all" : selection;
   const [source, setSource] = useState<MediaSourceKind | "">("");
   const [uploader, setUploader] = useState("");

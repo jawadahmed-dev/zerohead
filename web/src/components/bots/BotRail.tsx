@@ -20,7 +20,6 @@ import { botLine, botName, moodOfRow, countWords, findNames, orderBots, whenWord
 import { GoTo } from "./GoTo";
 import { ThreadLines } from "./ThreadLines";
 import type { BotRow, CompanyChoice, Go, RailPlace, ThreadRow } from "./types";
-import { ViewSwitch, type View } from "./ViewSwitch";
 import "./bots.css";
 
 const MENU = [
@@ -32,6 +31,8 @@ const MENU = [
 ] as const;
 
 export interface BotRailProps {
+  /** It is only the search, beside a chat on a computer, and this closes it. */
+  onClose?: () => void;
   bots: readonly BotRow[];
   /** Unset: the bots are there. */
   state?: "loading" | "failed";
@@ -43,7 +44,6 @@ export interface BotRailProps {
   /** What is open beside the list. */
   current?: RailPlace;
   link: (place: RailPlace) => Go;
-  onView: (view: View) => void;
   search: string;
   onSearch: (search: string) => void;
   /** The messages found, drawn under the names found here. It says itself when it found none. */
@@ -53,8 +53,6 @@ export interface BotRailProps {
   onNewThread?: (agentId: string) => void;
   /** Everything in the Inbox that waits for the owner, not only what bots ask. */
   needsYou: number;
-  /** The running line as Workspace draws it, which also knows work and holds outside the chats. */
-  line?: { needsYou: boolean; running: boolean };
   companies: readonly CompanyChoice[];
   companyId: string;
   onCompany: (id: string) => void;
@@ -64,27 +62,34 @@ export interface BotRailProps {
 }
 
 /**
- * The left side of Chats, and the whole list on a phone (plan 51 §3): the switch, search, New bot,
- * the menu, Needs you, then the bots with their threads. It owns no state.
+ * The whole team on a phone (plan 51 §3): search, New bot, the menu, Needs you, then the bots with
+ * their threads. On a computer the shell has the team, and with `onClose` this is only the search. It
+ * owns no state.
  */
 export function BotRail(props: BotRailProps) {
   const { bots, now, current, link, search, needsYou } = props;
   const searching = search.trim() !== "";
-  const running = bots.some(
-    (bot) => bot.state === "working" || bot.threads.some((thread) => thread.state === "working"),
-  );
   return (
-    <nav className="bot-rail" aria-label="Chats">
+    <nav
+      className="bot-rail"
+      aria-label={props.onClose ? "Search all chats" : "Chats"}
+      onKeyDown={props.onClose && ((event) => event.key === "Escape" && props.onClose!())}
+    >
       <div className="bot-rail-top">
-        <ViewSwitch view="chats" onView={props.onView} />
         <div className="bot-find">
-          <SearchBox search={search} onSearch={props.onSearch} />
+          <SearchBox search={search} onSearch={props.onSearch} focus={Boolean(props.onClose)} />
+          {props.onClose ? (
+            <button type="button" className="bot-square" aria-label="Close the search" onClick={props.onClose}>
+              <X className="icon" aria-hidden="true" />
+            </button>
+          ) : <>
           <button type="button" className="bot-square" aria-label="New bot" onClick={props.onNewBot}>
             <Plus className="icon" aria-hidden="true" />
           </button>
           <RailMenu {...props} />
+          </>}
         </div>
-        <GoTo
+        {props.onClose ? null : <GoTo
           go={link({ to: "needs" })}
           className="bot-needs"
           aria-current={current?.to === "needs" ? "page" : undefined}
@@ -93,14 +98,8 @@ export function BotRail(props: BotRailProps) {
           <Inbox className="icon" aria-hidden="true" />
           Needs you
           {needsYou > 0 ? <span className="bot-needs-count">{countWords(needsYou)}</span> : null}
-        </GoTo>
+        </GoTo>}
       </div>
-      <div
-        className="runline"
-        aria-hidden="true"
-        data-tone={(props.line?.needsYou ?? needsYou > 0) ? "amber" : "still"}
-        data-running={(props.line?.running ?? running) || undefined}
-      />
       <div className="bot-list">
         {props.state === "loading" ? (
           <p className="bot-say" role="status">Loading your bots…</p>
@@ -115,6 +114,8 @@ export function BotRail(props: BotRailProps) {
           <div className="bot-say">{props.notice}</div>
         ) : searching ? (
           <Found {...props} />
+        ) : props.onClose ? (
+          <p className="bot-say">Write a word that was said, or the name of a thread.</p>
         ) : bots.length === 0 ? (
           <div className="bot-say">
             <p>No bots yet. A bot has its own chat, files and memory.</p>
@@ -152,7 +153,7 @@ export function BotRail(props: BotRailProps) {
   );
 }
 
-function SearchBox({ search, onSearch }: Pick<BotRailProps, "search" | "onSearch">) {
+function SearchBox({ search, onSearch, focus }: Pick<BotRailProps, "search" | "onSearch"> & { focus: boolean }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -165,7 +166,8 @@ function SearchBox({ search, onSearch }: Pick<BotRailProps, "search" | "onSearch
         id={id}
         ref={input}
         type="search"
-        placeholder="Search"
+        autoFocus={focus}
+        placeholder={focus ? "Search all chats" : "Search"}
         autoComplete="off"
         value={search}
         onChange={(event) => onSearch(event.target.value)}

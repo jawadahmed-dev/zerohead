@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, type RouteObject } from "react-router";
 import { useCompanies } from "./api/hooks";
 import { useApi } from "./api/provider";
@@ -12,7 +12,6 @@ import { formatErrorMessage } from "./lib/errors";
 import { computerKey, startsHere, useFirstStart } from "./lib/firstStart";
 import { listRouteForDetailPath } from "./lib/routes";
 import { updatingSentence } from "./lib/updates";
-import { storedView } from "./lib/view";
 import { TelemetryNotice } from "./components/TelemetryNotice";
 import { FirstCompanyPage } from "./pages/FirstCompanyPage";
 import { PairPage } from "./pages/PairPage";
@@ -61,6 +60,9 @@ const CompanyGraphPage = lazy(() =>
   import("./pages/CompanyGraphPage").then((m) => ({ default: m.CompanyGraphPage })),
 );
 const ViewsPage = lazy(() => import("./pages/ViewsPage"));
+const LibraryPage = lazy(() =>
+  import("./pages/LibraryPage").then((m) => ({ default: m.LibraryPage })),
+);
 const MediaPage = lazy(() =>
   import("./pages/MediaPage").then((m) => ({ default: m.MediaPage })),
 );
@@ -258,7 +260,7 @@ function ChatRoute() {
   return <OldChatsPage />;
 }
 
-function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
+function AuthenticatedShell() {
   const {
     connection,
     activeCompanyId,
@@ -275,19 +277,6 @@ function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
   const companiesQuery = useCompanies();
   const companies = companiesQuery.data;
   const starting = startsHere(useFirstStart(), computerKey(activeRemoteId), companies ?? []);
-
-  // The choice between Chats and Workspace says where the app starts: at an address of its own a
-  // link was opened, and later "/" is Home.
-  const openChats =
-    !opened.current &&
-    location.pathname === "/" &&
-    location.key === "default" &&
-    Boolean(companies?.length) &&
-    hasBotChats(connection.server) &&
-    storedView() === "chats";
-  useEffect(() => {
-    if (companies) opened.current = true;
-  }, [companies, opened]);
 
   // Ensure an active company is selected whenever companies are available
   useEffect(() => {
@@ -435,18 +424,15 @@ function AuthenticatedShell({ opened }: { opened: RefObject<boolean> }) {
       </>
     );
   }
-  if (openChats) return <Navigate to={chatPath({})} replace />;
-
   return <AppShell companies={companies ?? []} />;
 }
 
 function AuthGate() {
   const { paired, connection, localConnection, activeRemoteId } = useApi();
-  const opened = useRef(false);
   if (!paired || localConnection.state === "revoked" || connection.state === "revoked") {
     return <PairPage />;
   }
-  return <AuthenticatedShell key={activeRemoteId ?? "local"} opened={opened} />;
+  return <AuthenticatedShell key={activeRemoteId ?? "local"} />;
 }
 
 /** Each screen fails on its own, so the shell around it stays. */
@@ -606,6 +592,14 @@ export const appRoutes: RouteObject[] = [
       {
         path: "views/:id?",
         element: <Suspense fallback={<RouteFallback />}><ViewsPage /></Suspense>,
+      },
+      {
+        path: "library",
+        element: (
+          <Suspense fallback={<RouteFallback />}>
+            <LibraryPage />
+          </Suspense>
+        ),
       },
       {
         path: "media",

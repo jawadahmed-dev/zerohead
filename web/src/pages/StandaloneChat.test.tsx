@@ -93,12 +93,12 @@ describe("StandaloneChatPage", () => {
     });
     expect(await screen.findByText(/API level 42/i)).toBeInTheDocument();
     expect(
-      screen.queryByRole("navigation", { name: "Computer navigation" }),
+      screen.queryByRole("link", { name: "Chat" }),
     ).not.toBeInTheDocument();
     expect(calls).toEqual([]);
   });
 
-  it("shows top-level Chat in computer nav and phone tabs at API level 42", async () => {
+  it("shows top-level Chat in the sidebar and phone tabs at API level 42", async () => {
     await renderInShell({
       entry: "/chat",
       routes: [
@@ -112,8 +112,8 @@ describe("StandaloneChatPage", () => {
       },
     });
 
-    const computerNav = await screen.findByRole("navigation", { name: "Computer navigation" });
-    expect(within(computerNav).getByRole("link", { name: /Chat/i })).toBeInTheDocument();
+    const mainNav = await screen.findByRole("navigation", { name: "Main navigation" });
+    expect(within(mainNav).getByRole("link", { name: /Chat/i })).toBeInTheDocument();
 
     const phoneTabs = screen.getByRole("navigation", { name: "Primary navigation" });
     expect(within(phoneTabs).getByRole("link", { name: /Chat/i })).toBeInTheDocument();
@@ -323,8 +323,8 @@ describe("StandaloneChatPage", () => {
       },
     });
 
-    const computerNav = await screen.findByRole("navigation", { name: "Computer navigation" });
-    await user.click(within(computerNav).getByRole("link", { name: /Chat/i }));
+    const mainNav = await screen.findByRole("navigation", { name: "Main navigation" });
+    await user.click(within(mainNav).getByRole("link", { name: /Chat/i }));
     expect(await screen.findByText(/Start an independent chat/i)).toBeInTheDocument();
   });
 

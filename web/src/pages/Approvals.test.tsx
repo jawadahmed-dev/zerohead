@@ -152,7 +152,7 @@ describe("Approvals screens", () => {
     expect(screen.queryByTestId("needs-count-desktop")).toBeNull();
   });
 
-  it("counts what waits on Home on every screen and keeps it live for a loaded list", async () => {
+  it("counts what waits beside Today on every screen and keeps it live for a loaded list", async () => {
     const store = { approvals: [approval()] };
     const { emit } = await renderInShell({
       entry: "/approvals",
@@ -162,8 +162,8 @@ describe("Approvals screens", () => {
     expect(await screen.findByText("Ship the migration")).toBeInTheDocument();
     expect(screen.getByTestId("needs-count-desktop")).toHaveTextContent("1");
     expect(screen.getByTestId("needs-count-mobile")).toHaveTextContent("1");
-    // Home's count is the number of things that need the owner, and says so in words.
-    expect(screen.getAllByRole("link", { name: "Home 1 thing needs you" })).toHaveLength(2);
+    // The count beside Today is the number of things that need the owner, and says so in words.
+    expect(screen.getAllByRole("link", { name: "Today 1 thing needs you" })).toHaveLength(2);
 
     const second = approval({ id: "ap-2", title: "A second request", created_at: Date.now() });
     store.approvals.push(second);
@@ -180,7 +180,7 @@ describe("Approvals screens", () => {
     expect(within(decided).getByText("A second request")).toBeInTheDocument();
   });
 
-  it("updates Home's count from a live event when the approvals screen was never opened", async () => {
+  it("updates the count beside Today from a live event when the approvals screen was never opened", async () => {
     const store = { approvals: [] as Approval[] };
     const { emit, calls } = await renderInShell({
       entry: "/tasks",

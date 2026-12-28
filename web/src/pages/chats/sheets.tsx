@@ -315,7 +315,7 @@ export function ModelSheet({
         {chat
           ? `This counts from the next answer, and only here. Its tasks and other chats stay as they are. `
           : `This counts from the next answer, in every task of ${agent.name} and every chat without a choice of its own. `}
-        <Go go={linkTo(go, `/agents/${agent.id}`)} className="tk-link">Change its tool in Workspace</Go>
+        <Go go={linkTo(go, `/agents/${agent.id}`)} className="tk-link">Change its tool</Go>
       </p>
       <SheetStub error={error} out={<Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>}>
         <Button variant="primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</Button>

@@ -243,10 +243,11 @@ describe("PWA update lifecycle and theme-color consistency (M11)", () => {
       /<meta\s+name="theme-color"\s+content="(#[0-9a-f]{6})"\s+media="\(prefers-color-scheme:\s*dark\)"\s*\/>/i,
     )?.[1];
 
-    // The page with no agents' state set (the working set), in each theme.
-    const lightStart = css.indexOf("@media (prefers-color-scheme: light)");
-    const darkBg = css.slice(0, lightStart).match(/--working-page:\s*(#[0-9a-f]{6});/i)?.[1];
-    const lightBg = css.slice(lightStart).match(/--working-page:\s*(#[0-9a-f]{6});/i)?.[1];
+    // The page of the app's own look, in each theme.
+    const camp = css.slice(css.indexOf('\n:root[data-design="camp"] {'));
+    const lightStart = camp.indexOf("@media (prefers-color-scheme: light)");
+    const darkBg = camp.slice(0, lightStart).match(/--working-page:\s*(#[0-9a-f]{6});/i)?.[1];
+    const lightBg = camp.slice(lightStart).match(/--working-page:\s*(#[0-9a-f]{6});/i)?.[1];
 
     const manifestTheme = viteConfig.match(/theme_color:\s*"(#[0-9a-f]{6})"/i)?.[1];
     const manifestBg = viteConfig.match(/background_color:\s*"(#[0-9a-f]{6})"/i)?.[1];

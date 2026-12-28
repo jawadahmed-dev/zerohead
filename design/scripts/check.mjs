@@ -86,7 +86,15 @@ const COLOUR_TOKENS = {
 for (const [key, [mode, token]] of Object.entries(COLOUR_TOKENS)) {
   if (key.startsWith("pine") || key === "sun" || token === "--editorial") continue;
   COLOUR_TOKENS["alpine-" + key] = [mode === "light" ? "alpineLight" : "alpineDark", token];
+  COLOUR_TOKENS["camp-" + key] = [mode === "light" ? "campLight" : "campDark", token];
 }
+// What only Base camp has.
+for (const token of ["sky", "scene-ground"]) {
+  COLOUR_TOKENS["camp-" + token] = ["campDark", "--" + token];
+  COLOUR_TOKENS["camp-light-" + token] = ["campLight", "--" + token];
+}
+COLOUR_TOKENS["camp-needs-disc"] = ["campDark", "--needs-disc"];
+COLOUR_TOKENS["camp-needs-disc-text"] = ["campDark", "--needs-disc-text"];
 
 // Corners, spacing and motion: DESIGN.md section and key -> token (both themes share them).
 const OTHER_TOKENS = {
@@ -197,6 +205,8 @@ const theme = {
   light: blocks[SELECTORS.light],
   alpineDark: blocks[':root[data-design="alpine"]'],
   alpineLight: blocks[':root[data-design="alpine"][data-theme="light"]'],
+  campDark: blocks[':root[data-design="camp"]'],
+  campLight: blocks[':root[data-design="camp"][data-theme="light"]'],
 };
 
 // --- 1. DESIGN.md and tokens.css agree -----------------------------------------------------------
@@ -245,6 +255,7 @@ test("the light theme is the same whether the system or the owner picks it", () 
   assert.deepEqual(blocks[SELECTORS.lightSystem], theme.light);
   assert.deepEqual(blocks[':root[data-design="alpine"]:not([data-theme="dark"])'], theme.alpineLight);
   assert.deepEqual(Object.keys(theme.alpineDark).sort(), Object.keys(theme.alpineLight).sort());
+  assert.deepEqual(blocks[':root[data-design="camp"]:not([data-theme="dark"])'], theme.campLight);
 });
 
 test("both themes set the same tokens", () => {
@@ -327,6 +338,19 @@ test("contrast on the persistent navigation and platform band", () => {
     for (const token of ["--pine-text", "--pine-muted", "--pine-light", "--pine-done", "--pine-water"]) {
       const ratio = contrast(colour(token), colour(surface));
       assert.ok(ratio >= (token === "--pine-water" ? 3 : 4.5), `${token} on ${surface}: ${ratio.toFixed(2)}`);
+    }
+  }
+});
+
+test("Base camp: the number on the sun, and the headline on the sky", () => {
+  const dark = (name) => parseColour(theme.campDark[name]);
+  assert.ok(contrast(dark("--needs-disc-text"), dark("--needs-disc")) >= 4.5, "the number on the sun");
+  for (const which of ["campDark", "campLight"]) {
+    const t = (name) => parseColour(theme[which][name]);
+    assert.ok(contrast(t("--text"), t("--sky")) >= 4.5, `${which}: --text on --sky`);
+    // The names under the characters, on the ground of the scene, in both themes.
+    for (const name of ["--pine-text", "--pine-muted"]) {
+      assert.ok(contrast(parseColour(theme.dark[name]), t("--scene-ground")) >= 4.5, `${which}: ${name} on the ground`);
     }
   }
 });

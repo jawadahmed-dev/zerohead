@@ -75,17 +75,14 @@ async function checkLayout(page: Page) {
 }
 
 for (const viewport of VIEWPORTS) {
-  const { design, theme } = lookFor(viewport.isPhone);
-  test(`Clipboard media under Connect CSP · ${design} ${theme} ${viewport.name}`, async ({ page }) => {
+  const { theme } = lookFor(viewport.isPhone);
+  test(`Clipboard media under Connect CSP · ${theme} ${viewport.name}`, async ({ page }) => {
     const server = await startZeroheadServer({ fakeScenario: "text_only" });
     try {
       const csp = await installLoopbackConnectCspSimulation(page, server.webDir, server.baseUrl);
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await page.addInitScript(({ design, theme }) => {
-        localStorage.setItem("zerohead.design", design);
-        localStorage.setItem("zerohead.theme", theme);
-      }, { design, theme });
+      await page.addInitScript((choice) => localStorage.setItem("zerohead.theme", choice), theme);
       await page.goto(server.baseUrl + "/pair");
       await page.getByLabel("Pairing code").fill(server.pairingCode);
       await page.getByLabel("Pairing code").press("Enter");

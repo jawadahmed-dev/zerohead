@@ -35,7 +35,7 @@ async function shoot(page: Page, vp: Viewport, name: string) {
 }
 
 for (const vp of VIEWPORTS) {
-  test(`an agent asks to hire, the owner approves on Home, and the hire waits paused, at ${vp.name}`, async ({
+  test(`an agent asks to hire, the owner approves on Today, and the hire waits paused, at ${vp.name}`, async ({
     browser,
   }) => {
     ensureScreenshotDirs();
@@ -66,8 +66,8 @@ for (const vp of VIEWPORTS) {
         assignee_agent_id: ada,
       });
 
-      // Home: the hire waits for the owner, in plain words.
-      await openSection(page, vp.isPhone, "Home");
+      // Today: the hire waits for the owner, in plain words.
+      await openSection(page, vp.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.", {
         timeout: 30_000,
       });
@@ -101,7 +101,7 @@ for (const vp of VIEWPORTS) {
 
       // Settings: turn it on for every agent.
       await openSection(page, vp.isPhone, "Settings");
-      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Company/ }).click();
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Your team’s rules/ }).click();
       const toggle = page.getByRole("switch", { name: "Agents can change their own instructions" });
       await expect(toggle).toBeEnabled();
       await expect(toggle).not.toBeChecked();

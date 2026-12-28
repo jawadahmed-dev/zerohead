@@ -109,9 +109,6 @@
   background-position: 0 74%;
   background-size: 820px auto;
 }
-:root[data-design="alpine"] .tk[data-tone="calm"] .tk-sky {
-  filter: saturate(0.55) brightness(0.8);
-}
 /* On a short screen the words and the buttons matter more. */
 @media (max-height: 560px) {
   .tk[data-tone] .tk-sky {

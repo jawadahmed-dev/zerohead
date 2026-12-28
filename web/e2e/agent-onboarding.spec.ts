@@ -199,19 +199,20 @@ for (const vp of VIEWPORTS) {
 
       // An agent on its own gets its introduction too, about the owner.
       const own = page.getByRole("dialog");
-      if (vp.isPhone) {
-        await openSection(page, true, "Team");
-        await page.getByRole("main").getByRole("button", { name: "New agent" }).click();
-      } else {
-        // The plus beside Agents opens the steps from any screen, and again while already on Team.
-        const plus = page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "New agent" });
-        await plus.click();
-        await expect(own.getByRole("heading", { name: "What should it do?" })).toBeVisible();
-        await own.getByRole("button", { name: "Cancel" }).click();
-        await expect(own).toBeHidden();
-        await expect(page).toHaveURL(/\/agents$/);
-        await plus.click();
+      if (!vp.isPhone) {
+        // The plus beside Team opens the short form from any screen, and again while its chats are open.
+        const plus = page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Add a teammate" });
+        const short = page.getByRole("dialog", { name: "New bot" });
+        for (let i = 0; i < 2; i += 1) {
+          await plus.click();
+          await expect(short.getByLabel("What should it do?")).toBeVisible();
+          await expect(page).toHaveURL(/\/chats/);
+          await page.keyboard.press("Escape");
+          await expect(short).toBeHidden();
+        }
       }
+      await openSection(page, vp.isPhone, "Team");
+      await page.getByRole("main").getByRole("button", { name: "New agent" }).click();
       await own.getByLabel("Name").fill("Cy");
       await own.getByLabel("What it does").fill("Keeps my week in order");
       await own.getByRole("button", { name: "Next" }).click();

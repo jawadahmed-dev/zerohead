@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { content, installPath, type Page } from './content/load'
 
-export const imageAlt = 'zerohead: run a company of AI agents on your own computer.'
+export const imageAlt = 'zerohead: run a company of AI agents. Four of them stand in front of a ridge, each at its work.'
 
 export function metadataFor(path: string, title: string, description: string): Metadata {
   return {
@@ -173,10 +173,7 @@ export function homeGraph() {
       priceCurrency: 'USD'
     },
     softwareRequirements: 'git (Git for Windows on Windows) and at least one supported agent CLI installed and signed in (Claude Code, Antigravity, Codex, OpenCode, Cursor, or Pi).',
-    screenshot: [
-      `${siteUrl}/home-needs.png`,
-      `${siteUrl}/home-needs-light.png`
-    ],
+    screenshot: `${siteUrl}/today.png`,
     image: `${siteUrl}/og.png`,
     featureList: [
       'Single local Rust server with embedded web app and keyboard-driven terminal UI (zerohead tui)',

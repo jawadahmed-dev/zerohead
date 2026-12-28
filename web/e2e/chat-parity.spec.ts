@@ -126,7 +126,7 @@ const SCREENS: { name: string; path?: string; set?: (fake: FakeBotChats) => void
 ];
 
 for (const vp of [DESKTOP, PHONE]) {
-  test(`what is new, in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`what is new, in both themes, at ${vp.name}`, async ({ browser }) => {
     test.setTimeout(600_000);
     ensureScreenshotDirs();
     const phone = vp === PHONE;
@@ -142,7 +142,7 @@ for (const vp of [DESKTOP, PHONE]) {
         await settle(page);
         await then?.(page, phone);
         await settle(page);
-        const full = `chat-parity-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `chat-parity-${name}-${look.theme}-${vp.name}`;
         await assertNothingCut(page, full);
         if (phone) await assertTouch(page, full);
         await csp.assertNoCspViolations(full);
@@ -284,9 +284,11 @@ test.describe("on a phone", () => {
     await sheet.getByRole("tab", { name: "Codex" }).tap();
     await sheet.getByRole("option", { name: /GPT-5\.6 Luna/ }).tap();
     await expect(sheet).toHaveCount(0);
-    await expect(page.locator(".chat-who")).toContainText("Codex");
-    expect(computer.fake.of("chat-ada").conversation.adapter_override).toBe("codex");
+    await expect.poll(() => computer.fake.of("chat-ada").conversation.adapter_override).toBe("codex");
     await expect(more(page)).toBeFocused();
+    // The menu says what it is now.
+    await more(page).tap();
+    await expect(page.getByRole("menuitem", { name: /^Model: / })).toContainText(/Luna/);
     await context.close();
   });
 

@@ -307,7 +307,8 @@ for (const vp of VIEWPORTS) {
         .locator(".ems-option-label, .ems-utility-btn[role='option']")
         .allTextContents();
       expect(modelLabels[0]).toBe("Default");
-      expect(modelLabels).toContain("Claude Sonnet");
+      // In the list zerohead has at first, and in the one it reads from the tool a little later.
+      expect(modelLabels).toContain("Claude Opus");
       expect(modelLabels.at(-1)).toBe("Other model…");
       await shoot(page, vp, "picker-model-field");
       await modelList.getByRole("option", { name: /^Claude Opus/ }).click();

@@ -1,0 +1,366 @@
+/*
+ * Today (plan/56): the landscape with the team, what needs the owner, and what goes on. Tokens only.
+ */
+.today .home-body {
+  padding: 16px 20px 18px;
+}
+.today .col {
+  max-width: 1240px;
+}
+
+/* ---------- the landscape ---------- */
+.scene {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 330px;
+  overflow: hidden;
+  border-radius: var(--rounded-scene);
+  background: var(--sky);
+  isolation: isolate;
+}
+/* The ground under the team, and the paper for its names: they are never on the hills. */
+.scene::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: -1;
+  height: 60px;
+  background: var(--scene-ground);
+}
+.scene-ridge {
+  position: absolute;
+  right: 0;
+  bottom: 30px;
+  z-index: -1;
+  height: 100%;
+  aspect-ratio: 1800 / 876;
+}
+.scene-art {
+  position: absolute;
+  inset: 0;
+  background: url("@zerohead/design/ridge-quiet.webp") center / 100% 100% no-repeat;
+}
+/* The same ridge the other way round, so that the valley is as wide as the window. */
+.scene-art-left {
+  translate: calc(-100% + 1px);
+  scale: -1 1;
+}
+.scene-sun {
+  position: absolute;
+  left: 72.2%;
+  top: 13.4%;
+  width: 14.4%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--sun);
+  translate: 0 130%;
+  transition: translate 900ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.scene[data-sun] .scene-sun {
+  translate: 0 0;
+}
+.scene-words {
+  max-width: 640px;
+  padding: 26px 30px 0;
+}
+.scene .say {
+  font-size: 38px;
+}
+.scene .sub {
+  margin-top: 6px;
+  font-size: 16.5px;
+  color: var(--text);
+}
+.scene-cast {
+  display: flex;
+  justify-content: space-around;
+  gap: 8px;
+  padding: 18px 14px 9px;
+}
+.scene-cast li {
+  flex: 0 1 190px;
+  min-width: 0;
+}
+.scene-cast a {
+  display: grid;
+  justify-items: center;
+  border-radius: var(--rounded-card);
+  text-align: center;
+  color: var(--pine-text);
+}
+.scene-cast a:hover .scene-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.scene-cast a:focus-visible {
+  outline-color: var(--pine-text);
+}
+.scene-name {
+  margin-top: 13px;
+  font: 600 17px/1.25 var(--font-title);
+}
+.scene-doing {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--pine-muted);
+}
+.scene-more {
+  align-self: end;
+  padding-bottom: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .scene-art {
+    filter: brightness(0.72) saturate(0.85);
+  }
+}
+:root[data-theme="dark"] .scene-art {
+  filter: brightness(0.72) saturate(0.85);
+}
+
+/* ---------- what needs the owner ---------- */
+.today .slips {
+  margin-top: 18px;
+  gap: 16px;
+}
+.today .slip {
+  align-content: start;
+  height: 100%;
+  padding: 18px 20px;
+  border-radius: var(--rounded-scene);
+  box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--pine) 22%, transparent);
+}
+.today .slip-body {
+  flex: 1 1 260px;
+}
+.today .slip-say {
+  font: 600 19px/1.3 var(--font-title);
+  text-wrap: pretty;
+}
+.today .slip-say b {
+  font-weight: 600;
+}
+.today .slip-meta {
+  margin-top: 4px;
+  font-size: 14px;
+}
+.today .slip-preview {
+  flex: 1 0 100%;
+  max-height: 11.5em;
+  overflow-y: auto;
+  padding: 12px 16px;
+  border-radius: var(--rounded-input);
+  background: var(--page);
+  font-size: 14.5px;
+}
+.today .slip-asked > .chat-card,
+.today .slip-asked > .chat-note {
+  flex: 1;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.today .slip-asked .chat-card-title b {
+  font: 600 19px/1.3 var(--font-title);
+}
+.today .slip-asked .panel-dot {
+  display: none;
+}
+/* The others are one line each: who, what, and the answers. */
+.today .need-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 4px 20px;
+}
+.need-row > .face {
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.need-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 18px;
+  border-radius: 50%;
+  background: var(--needs-disc);
+}
+.today .need-row > :not(.face, .need-mark) {
+  flex: 1;
+  min-width: 0;
+}
+.today .need-row .slip {
+  height: auto;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.today .need-row .slip-say,
+.today .need-row .chat-card-title b {
+  font: 600 16.5px/1.35 var(--font-title);
+}
+.today .need-row .slip-meta {
+  margin-top: 1px;
+}
+.today .need-row .slip-asked > .chat-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 16px;
+  width: auto;
+}
+.today .need-row .chat-card > .chat-small {
+  margin-top: 1px;
+  font-size: 14px;
+}
+.today .need-row .chat-card-acts {
+  grid-area: 1 / 2 / span 2;
+  justify-content: flex-end;
+  max-width: 340px;
+  margin: 0;
+}
+.today .need-row .chat-card > :is(form, .handoff-error) {
+  grid-column: 1 / -1;
+}
+
+/* ---------- what goes on ---------- */
+.today-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 44px;
+  padding: 0 8px;
+}
+@media (min-width: 1000px) {
+  .today-rows:has(section + section) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.today .label {
+  margin: 26px 0 6px;
+  font: 600 19px/1.3 var(--font-title);
+  color: var(--text);
+}
+.today .rows-end,
+.today .run-row,
+.today .home-note {
+  border: 0;
+}
+.today .run-row {
+  gap: 18px;
+  margin: 0 -8px;
+  padding: 9px 8px;
+  border-radius: var(--rounded-input);
+}
+.today .run-link .face {
+  width: 38px;
+  height: 38px;
+  margin-top: 1px;
+}
+.today .run-title {
+  font-size: 15px;
+}
+.today .run-link .run-last {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.today-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 10px 8px 0;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 599.98px) {
+  .today .home-body {
+    padding: 0 12px 14px;
+  }
+  .scene {
+    min-height: 236px;
+    margin: 0 -12px;
+    border-radius: 0;
+  }
+  /* The headline is as wide as the window, so the sun stands further out. */
+  .scene-ridge {
+    right: -64px;
+    bottom: 34px;
+  }
+  .scene-words {
+    padding: 16px 20px 0;
+  }
+  .scene .say {
+    font-size: 28px;
+  }
+  .scene .sub {
+    font-size: 15px;
+  }
+  /* More than four are reached with a finger. */
+  .scene-cast {
+    justify-content: flex-start;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 24px 10px 8px;
+    scrollbar-width: none;
+  }
+  .scene-cast li {
+    flex: 1 0 88px;
+    max-width: 110px;
+  }
+  .face-stage {
+    width: 58px;
+    height: 58px;
+  }
+  .scene-name {
+    margin-top: 10px;
+    font-size: 16px;
+  }
+  .today .slips {
+    margin-top: 14px;
+  }
+  .today .slip {
+    padding: 16px;
+  }
+  .today .slip-acts {
+    flex: 1 0 100%;
+  }
+  .today .need-row {
+    align-items: flex-start;
+    gap: 12px;
+    padding: 4px;
+  }
+  .need-row > .face {
+    width: 42px;
+    height: 42px;
+  }
+  .today .need-row .slip {
+    padding: 0;
+  }
+  .today .need-row .slip-asked > .chat-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .today .need-row .chat-card-acts {
+    grid-area: auto;
+    justify-content: flex-start;
+    max-width: none;
+    margin-top: 8px;
+  }
+  .today .slip-acts > .btn-main {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-sun {
+    transition: none;
+  }
+}

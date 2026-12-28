@@ -40,7 +40,16 @@
 | 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
-**Not in the phone apps yet.** Nothing. A pull request that changes the web app and leaves something out here says so in this place.
+**Not in the phone apps yet.** The web app's new shape (`plan/56`):
+
+- one app in place of Chats and Workspace, with Today, Team, Tasks and Library at the bottom, and its colours and title font
+- Today with the team in the landscape, the first request in full, and questions from the Inbox answered there
+- one card for work with several parts, and who is still working over the message box
+- Tasks by what they need, and Every week
+- the Library with everything in one list
+- settings as lines, with a search, plainer section names and what is left of a subscription
+
+A pull request that changes the web app and leaves something out here says so in this place.
 
 Files picked for a message are dropped when its screen closes.
 

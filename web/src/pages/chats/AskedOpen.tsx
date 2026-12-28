@@ -18,7 +18,7 @@ import { linkOver, linkTo, outsidePath, type GoTo } from "./places";
 import { ApproveIn } from "./sheets";
 import { useAsked } from "./useAsked";
 
-/** More runs than these are in Workspace. A hand-off has at most twelve before the owner is asked. */
+/** More runs than these are on the page of the task. A hand-off has at most twelve before the owner is asked. */
 const RUNS_READ = 20;
 
 export interface AskedOpenProps {

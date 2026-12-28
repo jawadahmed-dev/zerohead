@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, Columns3, List } from "lucide-react";
+import { Columns3, List, SlidersHorizontal } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { useCreateTask, useTaskTeams, useTeams } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasSlashDispatch, hasAgentProjects, hasPersonalTodos } from "../api/serverInfo";
+import { hasSlashDispatch, hasAgentProjects, hasPersonalTodos, hasRoutines } from "../api/serverInfo";
 import type { Task, TaskPriority, TaskStatus, Team } from "../api/types";
 import { AgentFace } from "../components/AgentFace";
 import { TasksBoard, useTaskMoves } from "../components/task/TasksBoard";
-import { TaskRow, useTaskRowFacts } from "../components/TaskRow";
+import { WeekView } from "../components/task/WeekView";
+import { taskPresentation, TaskRow, useTaskRowFacts } from "../components/TaskRow";
 import { TaskCreateSheet } from "../components/TaskCreateForm";
 import { TaskDockComposer } from "../components/TaskDockComposer";
 import { ErrorState, OfflineState } from "../components/ui";
@@ -26,14 +27,12 @@ import {
   UNASSIGNED,
   applyExtraFilters,
   filterTasks,
-  finishedTodayCount,
+  groupByState,
   groupTasks,
-  isOpenTask,
   keepTaskGrouping,
   readTaskGrouping,
   parseTaskFilter,
   sortTasks,
-  tasksSentence,
   type ExtraFilters,
   type TaskFilter,
   type TaskGroup,
@@ -51,11 +50,13 @@ const EMPTY_WORDS: Record<TaskFilter, string> = {
 type TaskHierarchyFilter = "all" | "top" | "subtasks";
 const NUMBER_LOOKUP = /^#(\d+)$/;
 
-/** The list and board share the same filters, live facts and new task draft. */
+/** Tasks (plan/56): what is open by what it needs, what is regular, and what is finished.
+ * The list and board share the same filters, live facts and new task draft. */
 export function TasksPage() {
   const { activeCompanyId: companyId, connection, reconnectNow } = useApi();
   const canAttachProjects = hasAgentProjects(connection.server);
   const [params, setParams] = useSearchParams();
+  const week = params.get("view") === "week" && hasRoutines(connection.server);
   const board = params.get("view") === "board";
   const canPersonal = hasPersonalTodos(connection.server);
   const requested = parseTaskFilter(params.get("show"));
@@ -71,7 +72,7 @@ export function TasksPage() {
   const hasExtra = Boolean(extra.status || extra.agent || extra.project);
 
   const facts = useTaskRowFacts(companyId);
-  const { tasksQuery, projects, state, now, agentsById, waiting, runningIds } = facts;
+  const { tasksQuery, projects, state, agentsById, waiting, runningIds } = facts;
   const createTask = useCreateTask();
   const [createSheet, setCreateSheet] = useState<{
     title: string;
@@ -81,7 +82,8 @@ export function TasksPage() {
   const [createdTask, setCreatedTask] = useState<Task | null>(null);
   const [draft, setDraft] = useState("");
   const [grouping, setGrouping] = useState<TaskGrouping>(readTaskGrouping);
-  const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
+  // Open at once when the address needs it, so a list that is come back to keeps its place.
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(hasExtra || filter === "waiting" || filter === "all");
   const [titleFilter, setTitleFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "">("");
   const [hierarchyFilter, setHierarchyFilter] = useState<TaskHierarchyFilter>("all");
@@ -124,18 +126,13 @@ export function TasksPage() {
     titleNeedle,
     searchedNumber,
   ]);
-  const counts = {
-    total: narrowed.length,
-    open: narrowed.filter(isOpenTask).length,
-    waiting: narrowed.filter((t) => waiting.has(t.id)).length,
-    running: narrowed.filter((t) => runningIds.has(t.id) && isOpenTask(t)).length,
-    finishedToday: finishedTodayCount(narrowed, now),
-  };
+  const waitingCount = narrowed.filter((t) => waiting.has(t.id)).length;
   const shown = useMemo(
     () => sortTasks(filterTasks(narrowed, filter, waiting), waiting, runningIds),
     [narrowed, filter, waiting, runningIds],
   );
   const moves = useTaskMoves(companyId, facts, shown, filter, extra);
+  // By what it needs: what waits on the owner, what goes on, what failed, and the rest.
   // By agent: what waits on the owner, then each agent's in the Team order, then nobody's.
   // All together: one list with no heading, what waits still first, each row naming its agent.
   // With teams (plan/22): agents in no team first, then each team's agents under its name.
@@ -143,6 +140,11 @@ export function TasksPage() {
   const taskTeams = useTaskTeams(companyId);
   const groups = useMemo<TaskGroup[] | null>(() => {
     if (board || grouping === "flat") return null;
+    if (grouping === "state") {
+      return filter === "finished"
+        ? null
+        : groupByState(shown, (task) => taskPresentation(task, facts).stateOf);
+    }
     const sections = agentsByTeam(state.agents, teams ?? []);
     const order = sections.flatMap((section) => section.agents.map((a) => a.id));
     const teamOf =
@@ -154,7 +156,7 @@ export function TasksPage() {
           )
         : undefined;
     return groupTasks(shown, waiting, order, Boolean(extra.agent), teamOf);
-  }, [board, grouping, shown, waiting, state.agents, teams, extra.agent]);
+  }, [board, grouping, shown, waiting, state.agents, teams, extra.agent, filter, facts]);
 
   const offline = allTasks === undefined && !tasksQuery.isError && connection.state !== "connected";
   const loading = allTasks === undefined && !tasksQuery.isError && !offline;
@@ -164,13 +166,20 @@ export function TasksPage() {
     if (hasFilters) setMoreFiltersOpen(true);
   }, [hasFilters]);
 
-  const filteredEmpty = Boolean(allTasks && allTasks.length > 0 && narrowed.length === 0 && hasFilters);
-  const sentence = allTasks && !filteredEmpty ? tasksSentence(counts) : null;
-  let sub: string | undefined = sentence?.sub;
-  if (canPersonal && allTasks?.length === 0) sub = "Add a personal todo or give a task to an agent.";
-  if (filteredEmpty) sub = undefined;
-  if (loading) sub = "Loading your tasks.";
-  if (offline) sub = "Not connected to zerohead yet, so there is nothing to show.";
+  const elsewhere = filter === "waiting" || filter === "all";
+  useEffect(() => {
+    if (elsewhere) setMoreFiltersOpen(true);
+  }, [elsewhere]);
+
+  const sub = offline
+    ? "Not connected to zerohead yet, so there is nothing to show."
+    : loading
+      ? "Loading your tasks."
+      : allTasks?.length === 0
+        ? canPersonal
+          ? "No tasks yet. Add a personal todo or give a task to an agent."
+          : "No tasks yet. Write one below and give it to an agent."
+        : null;
 
   function search(change: (next: URLSearchParams) => void, replace = false) {
     const next = new URLSearchParams(params);
@@ -179,6 +188,7 @@ export function TasksPage() {
   }
   const filterSearch = (show: TaskFilter) => {
     const next = new URLSearchParams(params);
+    if (week) next.delete("view");
     if (show === "open") next.delete("show");
     else next.set("show", show);
     return next.toString();
@@ -186,22 +196,21 @@ export function TasksPage() {
   const setExtra = (key: "status" | "agent" | "project", value: string) =>
     search((next) => (value ? next.set(key, value) : next.delete(key)), true);
 
-  const sentenceNode = sentence ? (
-    <>
-      {sentence.before}
-      {sentence.underlined ? <u>{sentence.underlined}</u> : null}
-      {sentence.after}
-    </>
-  ) : loading ? (
-    "One moment."
-  ) : (
-    "Tasks"
-  );
-
   function groupHeading(group: TaskGroup) {
     if (group.kind === "personal") return "My todos";
-    if (group.kind === "waiting") return "Waiting on you";
+    if (group.kind === "waiting") {
+      return (
+        <>
+          Needs you <span className="needs-disc" aria-hidden="true">{group.tasks.length}</span>
+        </>
+      );
+    }
+    if (group.kind === "working") return "Working now";
+    if (group.kind === "failed") return "Couldn’t finish";
+    if (group.kind === "next") return "Next";
+    if (group.kind === "over") return "Finished";
     if (group.kind === "unassigned") return "Unassigned";
+    if (group.kind !== "agent") return null;
     const agent = agentsById.get(group.agentId);
     // Known agents already say "Bo, deleted".
     const name = agent?.name ?? "An agent";
@@ -215,6 +224,20 @@ export function TasksPage() {
 
   if (!companyId) return null;
 
+  const tab = (key: TaskFilter) => (
+    <Link
+      key={key}
+      to={{ search: filterSearch(key) }}
+      className="filter"
+      aria-current={!week && filter === key ? "true" : undefined}
+    >
+      {TASK_FILTERS.find((one) => one.key === key)!.label}
+      {key === "waiting" && allTasks ? (
+        <span className="filter-count" data-you={waitingCount > 0 ? "true" : undefined}>{waitingCount}</span>
+      ) : null}
+    </Link>
+  );
+
   const emptyNotice = allTasks && allTasks.length > 0 && shown.length === 0 ? (
     <p className="home-note" role="status">
       {hasFilters && narrowed.length === 0 ? "No task matches these filters." : EMPTY_WORDS[filter]}
@@ -225,86 +248,88 @@ export function TasksPage() {
     <div className="home tasks-page" data-board={board || undefined}>
       <div className="home-body">
         <div className="col">
-          <header>
-            <h1 className="say">{sentenceNode}</h1>
-            {sub ? <p className="sub">{sub}</p> : null}
-          </header>
-
-          <div className="tasks-toolbar">
+          <div className="tasks-top">
+            <h1 className="say">Tasks</h1>
             <nav className="filters" aria-label="Show tasks">
-              {TASK_FILTERS.filter(({ key }) => canPersonal || key !== "personal").map(({ key, label }) => {
-                const count = key === "open" ? counts.open : key === "waiting" ? counts.waiting : null;
-                return (
-                  <Link
-                    key={key}
-                    to={{ search: filterSearch(key) }}
-                    className="filter"
-                    aria-current={filter === key ? "true" : undefined}
-                  >
-                    {label}
-                    {count !== null && allTasks ? (
-                      <span className="filter-count" data-you={key === "waiting" && count > 0 ? "true" : undefined}>
-                        {count}
-                      </span>
-                    ) : null}
-                  </Link>
-                );
-              })}
+              {tab("open")}
+              {hasRoutines(connection.server) ? (
+                <Link to={{ search: "view=week" }} className="filter" aria-current={week ? "true" : undefined}>Every week</Link>
+              ) : null}
+              {canPersonal ? tab("personal") : null}
+              {tab("finished")}
             </nav>
-            <div role="group" aria-label="Task view" className="task-views">
+            {week ? null : (
+              <>
               <button
                 type="button"
                 className="filter"
-                aria-pressed={!board}
-                onClick={() => {
-                  if (board) search((next) => next.delete("view"));
-                }}
+                aria-expanded={moreFiltersOpen}
+                aria-controls="more-task-filters"
+                onClick={() => setMoreFiltersOpen((open) => !open)}
               >
-                <List aria-hidden="true" /> List
+                <SlidersHorizontal className="icon" aria-hidden="true" />
+                <span className="more-filters-word">More filters{hasFilters ? " (on)" : ""}</span>
               </button>
-              <button
-                type="button"
-                className="filter"
-                aria-pressed={board}
-                onClick={() => {
-                  if (!board) search((next) => next.set("view", "board"));
-                }}
-              >
-                <Columns3 aria-hidden="true" /> Board
-              </button>
-            </div>
-          </div>
-
-          {!board ? (
-            <div className="grouping" role="group" aria-label="Show the list">
-              {(
-                [
-                  ["agent", "By agent"],
-                  ["flat", "All together"],
-                ] as const
-              ).map(([value, label]) => (
+              <div role="group" aria-label="Task view" className="task-views">
                 <button
-                  key={value}
                   type="button"
                   className="filter"
-                  aria-pressed={grouping === value}
-                  onClick={() => chooseGrouping(value)}
+                  aria-pressed={!board}
+                  aria-label="List"
+                  title="List"
+                  onClick={() => {
+                    if (board) search((next) => next.delete("view"));
+                  }}
                 >
-                  {label}
+                  <List aria-hidden="true" />
                 </button>
-              ))}
-            </div>
-          ) : null}
+                <button
+                  type="button"
+                  className="filter"
+                  aria-pressed={board}
+                  aria-label="Board"
+                  title="Board"
+                  onClick={() => {
+                    if (!board) search((next) => next.set("view", "board"));
+                  }}
+                >
+                  <Columns3 aria-hidden="true" />
+                </button>
+              </div>
+              </>
+            )}
+          </div>
+          {!week && sub ? <p className="sub">{sub}</p> : null}
 
-          <details
-            className="more-filters"
-            open={moreFiltersOpen || undefined}
-            onToggle={(e) => setMoreFiltersOpen(e.currentTarget.open)}
-          >
-            <summary>
-              <ChevronRight className="fold-icon" aria-hidden="true" />
-              More filters{hasFilters ? " (on)" : ""}
-            </summary>
+          {week ? <WeekView companyId={companyId} /> : <>
+          <div className="more-filters" id="more-task-filters" hidden={!moreFiltersOpen}>
+            <div className="grouping">
+              <nav aria-label="Show other tasks" className="grouping-part">
+                {tab("waiting")}
+                {tab("all")}
+              </nav>
+              {!board ? (
+                <div className="grouping-part" role="group" aria-label="Show the list">
+                  {(
+                    [
+                      ["state", "By what it needs"],
+                      ["agent", "By agent"],
+                      ["flat", "All together"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className="filter"
+                      aria-pressed={grouping === value}
+                      onClick={() => chooseGrouping(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <div className="more-filters-body">
               <label>
                 <span>Title or #number</span>
@@ -411,7 +436,7 @@ export function TasksPage() {
                 </button>
               ) : null}
             </div>
-          </details>
+          </div>
 
           {moves.feedback}
           {offline ? (
@@ -445,13 +470,13 @@ export function TasksPage() {
                 const key = group.kind === "agent" ? group.agentId : group.kind;
                 const Heading = team ? "h3" : "h2";
                 return (
-                  <section key={key} className="task-group" aria-labelledby={`tasks-${key}`}>
+                  <section key={key} className="task-group" data-kind={group.kind} aria-labelledby={`tasks-${key}`}>
                     <Heading className="label" id={`tasks-${key}`}>
                       {groupHeading(group)}
                     </Heading>
                     <ul className="task-list">
                       {group.tasks.map((task) => (
-                        <TaskRow moves={moves} key={task.id} task={task} facts={facts} showAgent={group.kind === "waiting"} />
+                        <TaskRow moves={moves} key={task.id} task={task} facts={facts} showAgent={group.kind !== "agent" && group.kind !== "unassigned"} />
                       ))}
                     </ul>
                   </section>
@@ -472,15 +497,17 @@ export function TasksPage() {
               );
             })
           )}
+          </>}
         </div>
       </div>
 
-      <TaskDockComposer
+      {week ? null : <TaskDockComposer
         companyId={companyId}
         slashEnabled={hasSlashDispatch(connection.server)}
+        inlineTarget
         inputId="tasks-new-task"
         label="New task"
-        placeholder={canPersonal ? "Write a task or todo" : "Write a task for your company"}
+        placeholder="Add a task"
         draft={draft}
         onDraftChange={setDraft}
         agents={state.agents}
@@ -493,7 +520,7 @@ export function TasksPage() {
         isPending={createTask.isPending}
         onCreateTask={(params) => createTask.mutateAsync(params)}
         onOpenDetails={({ title, assigneeId, projectId }) => setCreateSheet({ title, assigneeId, projectId })}
-      />
+      />}
 
       {createSheet !== null ? (
         <TaskCreateSheet

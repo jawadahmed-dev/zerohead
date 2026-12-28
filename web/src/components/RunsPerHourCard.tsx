@@ -1,4 +1,3 @@
-import { Timer } from "lucide-react";
 import { useApi } from "../api/provider";
 import { hasRunsPerHour, hasRunUsage } from "../api/serverInfo";
 import { RunLimitCard } from "./RunLimitCard";
@@ -14,7 +13,6 @@ export function RunsPerHourCard() {
   return (
     <RunLimitCard
       id="runs-per-hour"
-      icon={Timer}
       title="Runs per agent per hour"
       label="Maximum runs each agent starts in an hour"
       note="At the limit an agent's work waits. Each run spends your subscription or budget."

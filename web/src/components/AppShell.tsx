@@ -1,31 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
-  BookMarked,
   Download,
-  FolderGit2,
-  Play,
-  Wallet,
-  House,
-  Inbox,
   ListChecks,
   Loader2,
   MessagesSquare,
   Plus,
   RefreshCw,
+  Settings,
+  Sparkles,
+  Sun,
   Users,
-  Waypoints,
   WifiOff,
   X,
 } from "lucide-react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useBotChats } from "../api/botChats";
 import { queryKeys } from "../api/events";
 import {
-  useCostsSummary,
   useInbox,
-  useMemoryPages,
   useProjects,
   useStandaloneChats,
   useTasks,
@@ -34,10 +28,10 @@ import {
 } from "../api/hooks";
 import { rememberUpdating, updatingSentence } from "../lib/updates";
 import { useApi } from "../api/provider";
-import { hasBotChats, hasInbox, hasRemotes, hasChatWriter, hasPersonalSkills } from "../api/serverInfo";
-import type { Company } from "../api/types";
-import { pendingByAgent, totalCosts } from "../lib/governance";
-import { formatMoneyE7 } from "../lib/money";
+import { hasBotChats, hasInbox, hasPersonalSkills, hasRemotes, hasChatWriter } from "../api/serverInfo";
+import type { Agent, Company } from "../api/types";
+import { needsByAgent } from "../lib/agentsState";
+import { pendingByAgent } from "../lib/governance";
 import {
   dismissPwaUpdate,
   getPwaUpdateState,
@@ -48,9 +42,10 @@ import { listRouteForDetailPath } from "../lib/routes";
 import { agentsByTeam, teamPath } from "../lib/teams";
 import { useAgentRows } from "../lib/useAgentRows";
 import { useAgentsState, useAgentsStateAttribute, useAgentsStateTab } from "../lib/useAgentsState";
-import { useNow, useThisMonth } from "../lib/useNow";
+import { useNow } from "../lib/useNow";
 import { AddComputerSheet } from "./AddComputerSheet";
 import { AgentFace, CastContext } from "./AgentFace";
+import { canChat, newWith } from "../lib/botChats/links";
 import { castOf } from "../lib/botChats/mood";
 import { CompanySwitcher } from "./CompanySwitcher";
 import { ComputerSwitcher } from "./ComputerSwitcher";
@@ -61,11 +56,11 @@ import { UnsavedGuardProvider } from "./UnsavedGuard";
 import { TelemetryNotice } from "./TelemetryNotice";
 import { UpdateNotice } from "./UpdateNotice";
 import { Button } from "./ui";
+import { LibraryTabs } from "./LibraryTabs";
+import { SubscriptionLeft } from "./SubscriptionLeft";
+import { MonthlySpend } from "./MonthlySpend";
 import { memoryScreenPath } from "../lib/memoryScope";
-import { isChatsPath } from "../lib/botChats/address";
-import { unreadChats } from "../lib/botChats/links";
-import { useRememberPlace, useSwitchView } from "../lib/useSwitchView";
-import { ViewSwitch } from "./bots/ViewSwitch";
+import { chatPath, isChatsPath } from "../lib/botChats/address";
 import { useKeptScroll } from "./useKeptScroll";
 
 /** The mark: two peaks holding a dot. The dot is water while any agent runs. */
@@ -78,50 +73,28 @@ export function Mark({ running }: { running: boolean }) {
   );
 }
 
+/** What is in the Library: the company's pages, its files and its skills. */
+const isLibraryPath = (path: string) => /^\/(?:library|memory|media|skills)(?:\/|$)/.test(path);
+/** A teammate, in its chat or on its own page. */
+const isTeamPath = (path: string) => /^\/(?:chats|agents)(?:\/|$)/.test(path);
+
 /** Memory's list and one page are drawn; its change feed, search, proposals and new-page form are not yet. */
 function isDrawnMemory(path: string): boolean {
   return path === "/memory" || path === "/memory/" || path.startsWith("/memory/page/");
 }
 
-const OPEN_TASK = (status: string) => status !== "done" && status !== "cancelled";
-
 const needsWords = (n: number) => `${n} ${n === 1 ? "thing needs" : "things need"} you`;
 
-/** "5 open tasks", "3 agents", "12 pages": what a section's count means, in words. */
-function countWords(label: string, n: number): string {
-  if (label === "Inbox") return `${n} unread`;
-  const unit = label === "Tasks" ? "open task" : label === "Team" ? "agent" : "page";
-  return `${n} ${unit}${n === 1 ? "" : "s"}`;
-}
-
-/**
- * A section's count: the digit is what the eye reads, the words (visually hidden) are what a
- * screen reader reads as part of the link's name.
- */
-function NavCount({
-  count,
-  words,
-  you = false,
-  testId,
-}: {
-  count: number;
-  words: string;
-  you?: boolean;
-  testId?: string;
-}) {
+/** The sun, for what needs the owner: a number for the eye, and words for a screen reader. */
+function NeedsDisc({ count, testId }: { count: number; testId?: string }) {
   return (
     <>
-      <span className="nav-count" data-you={you ? "true" : undefined} data-testid={testId} aria-hidden="true">
-        {count}
+      <span className="needs-disc" data-testid={testId} aria-hidden="true">
+        {count > 99 ? "99+" : count}
       </span>
-      <span className="sr-only">{` ${words}`}</span>
+      <span className="sr-only">{` ${needsWords(count)}`}</span>
     </>
   );
-}
-
-/** The switch in Workspace, with how many chats have something new. */
-function ShellSwitch({ unread }: { unread: number }) {
-  return <ViewSwitch view="workspace" onView={useSwitchView()} unread={unread} />;
 }
 
 export function AppShell({ companies }: { companies: Company[] }) {
@@ -154,42 +127,33 @@ export function AppShell({ companies }: { companies: Company[] }) {
   const tasksInvalidated = Boolean(
     activeCompanyId && queryClient.getQueryState(queryKeys.tasks(activeCompanyId))?.isInvalidated,
   );
-  const pagesQuery = useMemoryPages(activeCompanyId);
   // Projects are loaded here so the new-task form opens with them ready.
   useProjects(activeCompanyId);
-  const monthRange = useThisMonth();
-  const costsQuery = useCostsSummary(activeCompanyId, monthRange, "agent");
   const setup = useSetupSteps(activeCompanyId);
   const now = useNow(true, 30_000);
 
   const tasks = tasksQuery.data;
   const pending = useMemo(() => pendingByAgent(state.approvals), [state.approvals]);
   const rows = useAgentRows(state.agents, result, pending, tasks, now, state.harnesses);
+  const chatsOn = hasBotChats(connection.server) && companies.length > 0;
+  const bots = useBotChats(activeCompanyId, chatsOn).data;
   // Agents grouped by team (plan/22): those in no team first, then each team with people.
   const teams = useTeams(activeCompanyId).data;
   const sections = useMemo(() => {
     const lineOf = new Map(rows.map((r) => [r.agent.id, r]));
+    // The lead first, then the pinned ones. The rest keep their place, so no row moves by itself.
+    const rank = (id: string) => {
+      const bot = bots?.bots.find((one) => one.agent_id === id);
+      return bot?.lead ? 0 : bot?.pinned ? 1 : 2;
+    };
     return agentsByTeam(
-      rows.map((r) => r.agent),
+      rows.map((r) => r.agent).sort((a, b) => rank(a.id) - rank(b.id)),
       teams ?? [],
     ).map(({ team, agents }) => ({ team, rows: agents.map((a) => lineOf.get(a.id)!) }));
-  }, [rows, teams]);
-  const orderedRows = useMemo(() => sections.flatMap((s) => s.rows), [sections]);
-
+  }, [bots, rows, teams]);
   const needsCount = result?.needs.length ?? 0;
   const anyRunning = (result?.running.length ?? 0) > 0;
-  const amber = result?.state === "needs" || result?.state === "stopped";
-
-  const spend = useMemo(() => {
-    if (!costsQuery.data) return null;
-    const totals = totalCosts(costsQuery.data);
-    const budget = state.budgets.budgets.find((b) => b.scope === "company");
-    if (totals.hasUnpriced && !totals.countedE7) return "Unpriced usage this month";
-    const amount = formatMoneyE7(totals.countedE7);
-    return `${budget ? `${amount} of ${formatMoneyE7(budget.limit_e7)}` : amount} this month${
-      totals.hasUnpriced ? ", some unpriced" : ""
-    }`;
-  }, [costsQuery.data, state.budgets]);
+  const needsOf = useMemo(() => needsByAgent(result?.needs ?? []), [result]);
 
   useEffect(() => subscribePwaUpdate(setPwaUpdate), []);
 
@@ -266,9 +230,8 @@ export function AppShell({ companies }: { companies: Company[] }) {
     location.pathname === "/chat" || location.pathname.startsWith("/chat/");
   // Chats has its own list, menu and way back (`plan/51` §3): no sidebar and no bar at the bottom.
   const isChats = isChatsPath(location.pathname);
-  const chatsOn = hasBotChats(connection.server) && companies.length > 0;
-  const bots = useBotChats(activeCompanyId, chatsOn).data;
-  const unread = unreadChats(bots);
+  // On a phone one conversation has the whole screen; its way back is its own.
+  const inChat = /^\/chats\/./.test(location.pathname);
   const cast = useMemo(() => castOf(bots?.bots), [bots]);
   const isSettingsGridRoute =
     /^\/settings(?:\/(?:general|company|tools|notifications|devices))?\/?$/.test(location.pathname);
@@ -303,6 +266,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
     isHome ||
     isStandaloneChat ||
     isChats ||
+    location.pathname === "/library" ||
     location.pathname === "/media" ||
     location.pathname === "/graph" ||
     location.pathname === "/views" ||
@@ -322,59 +286,29 @@ export function AppShell({ companies }: { companies: Company[] }) {
     location.pathname.startsWith("/routines/") ||
     (location.pathname.startsWith("/agents/") && memoryScreen === null) ||
     (memoryScreen !== null && isDrawnMemory(memoryScreen));
-  const openTasks = tasks ? tasks.filter((t) => OPEN_TASK(t.status)).length : null;
-
-  const navItems = [
-    { to: "/", label: "Home", icon: House, end: true, count: null as number | null },
-    ...(inboxOn
+  const tabItems = [
+    ...(hasCompanies
       ? [
-          {
-            to: "/inbox",
-            label: "Inbox",
-            icon: Inbox,
-            end: false,
-            count: inboxUnread > 0 ? inboxUnread : null,
-          },
+          { to: "/", label: "Today", icon: Sun, here: isHome, count: needsCount },
+          { to: chatsOn ? "/chats" : "/agents", label: "Team", icon: Users, here: isTeamPath(location.pathname), count: 0 },
+          { to: "/tasks", label: "Tasks", icon: ListChecks, here: location.pathname.startsWith("/tasks"), count: 0 },
+          { to: "/library", label: "Library", icon: BookOpen, here: isLibraryPath(location.pathname), count: 0 },
         ]
       : []),
-    { to: "/tasks", label: "Tasks", icon: ListChecks, end: false, count: openTasks },
-    { to: "/agents", label: "Team", icon: Users, end: false, count: result ? state.agents.length : null },
-    { to: "/memory", label: "Memory", icon: BookOpen, end: false, count: pagesQuery.data?.length ?? null },
+    // The chat of computers at API levels 42 to 76.
+    ...(standaloneChatOn
+      ? [{ to: "/chat", label: "Chat", icon: MessagesSquare, here: isStandaloneChat, count: 0 }]
+      : []),
+  ];
+  const openIn = (agent: Agent) => (chatsOn && canChat(agent) ? chatPath({ agentId: agent.id }) : `/agents/${agent.id}`);
+  const search = [
+    { to: "/", label: "Today" },
+    { to: "/tasks", label: "Tasks" },
+    { to: "/agents", label: "Team" },
+    { to: "/library", label: "Library" },
+    { to: "/memory", label: "Memory" },
   ];
 
-  // On phones at API levels 42–76, Chat takes the 3rd slot (Home, Inbox, Chat, Tasks, More) moving Team under More (`plan/42` §6).
-  const tabItems = !hasCompanies
-    ? standaloneChatOn
-      ? [{ to: "/chat", label: "Chat", icon: MessagesSquare, end: false, count: standaloneRunningCount > 0 ? standaloneRunningCount : null }]
-      : []
-    : standaloneChatOn
-      ? [
-          { to: "/", label: "Home", icon: House, end: true, count: null as number | null },
-          ...(inboxOn
-            ? [
-                {
-                  to: "/inbox",
-                  label: "Inbox",
-                  icon: Inbox,
-                  end: false,
-                  count: inboxUnread > 0 ? inboxUnread : null,
-                },
-              ]
-            : []),
-          {
-            to: "/chat",
-            label: "Chat",
-            icon: MessagesSquare,
-            end: false,
-            count: standaloneRunningCount > 0 ? standaloneRunningCount : null,
-          },
-          { to: "/tasks", label: "Tasks", icon: ListChecks, end: false, count: openTasks },
-        ]
-      : inboxOn
-        ? navItems.filter((item) => item.to !== "/memory")
-        : navItems;
-
-  useRememberPlace();
   useKeptScroll(workspacePaneRef);
 
   useEffect(() => {
@@ -396,190 +330,177 @@ export function AppShell({ companies }: { companies: Company[] }) {
   return (
     <UnsavedGuardProvider>
       <CastContext.Provider value={cast}>
-      <div className={isChats ? "shell shell-bots" : isStandaloneChat ? "shell shell-chat" : "shell"}>
+      <div data-chat={inChat || undefined} className={isChats ? "shell shell-bots" : isStandaloneChat ? "shell shell-chat" : "shell"}>
         <a href="#content" className="skip-link">
           Skip to content
         </a>
 
-        {isChats ? null : <aside className="side" aria-label="Sidebar">
-          <div
-            className="runline"
-            aria-hidden="true"
-            data-tone={amber ? "amber" : "still"}
-            data-running={anyRunning ? "true" : undefined}
-          />
-          <Link to="/" className="brand" aria-label="zerohead, Home">
-            <Mark running={anyRunning} />
-            <span className="brand-name">zerohead</span>
-          </Link>
-          {chatsOn ? <ShellSwitch unread={unread} /> : null}
-          <ComputerSwitcher onAddComputer={() => setAddComputerOpen(true)} />
-          {standaloneChatOn || hasPersonalSkills(connection.server) ? (
-            <nav
-              className="nav nav-personal"
-              aria-label="Computer navigation"
-            >
-              {standaloneChatOn && <NavLink to="/chat" className="nav-item">
-                <MessagesSquare className="icon" aria-hidden="true" />
-                Chat
-                {standaloneRunningCount > 0 ? (
-                  <span
-                    className="ml-auto inline-flex items-center gap-1.5 text-xs text-[var(--water)]"
-                    data-testid="standalone-chat-running"
-                  >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-[var(--water)] animate-pulse"
-                      aria-hidden="true"
-                    />
-                    <span>{standaloneRunningCount}</span>
-                    <span className="sr-only"> replying</span>
-                  </span>
-                ) : null}
-              </NavLink>}
-              {hasPersonalSkills(connection.server) && (
-                <NavLink to="/skills" className="nav-item">
-                  <BookMarked className="icon" aria-hidden="true" />
-                  Skills
-                </NavLink>
-              )}
-            </nav>
-          ) : null}
-          {hasCompanies ? (
-            <>
+        <aside className="side" aria-label="Sidebar" data-chat={inChat || undefined}>
+          <div className="side-top">
+            {hasCompanies ? (
               <CompanySwitcher companies={companies} />
-
-              <nav className="nav" aria-label="Main navigation">
-                {/* From level 73 "Workspace" is the name of this whole view. */}
-                <p className="side-label">{chatsOn ? "Work" : "Workspace"}</p>
-                {navItems.map(({ to, label, icon: Icon, end, count }) => (
-                  <Fragment key={to}>
-                    {to === "/agents" ? <p className="side-label">Company</p> : null}
-                    <NavLink to={to} end={end} className="nav-item">
-                      <Icon className="icon" aria-hidden="true" />
-                      {label}
-                      {to === "/" ? (
-                        needsCount > 0 ? (
-                          <NavCount count={needsCount} words={needsWords(needsCount)} you testId="needs-count-desktop" />
-                        ) : null
-                      ) : count !== null ? (
-                        <NavCount count={count} words={countWords(label, count)} />
-                      ) : null}
-                    </NavLink>
-                    {to === "/agents" ? (
-                      <NavLink className="nav-item" to="/graph">
-                        <Waypoints className="icon" aria-hidden="true" />Graph
-                      </NavLink>
-                    ) : null}
-                  </Fragment>
-                ))}
-                <NavLink className="nav-item" to="/projects">
-                  <FolderGit2 className="icon" aria-hidden="true" />Projects
-                </NavLink>
-                <NavLink className="nav-item" to="/runs">
-                  <Play className="icon" aria-hidden="true" />Runs
-                </NavLink>
-                <NavLink className="nav-item" to="/budgets">
-                  <Wallet className="icon" aria-hidden="true" />Spending
-                </NavLink>
-              </nav>
-
-              <div className="side-agents">
-            <div className="side-head">
-              <p className="side-label" id="side-agents-label">
-                Agents
-              </p>
-              <Link
-                to="/agents"
-                state={{ openNewAgent: true }}
-                className="side-add"
-                aria-label="New agent"
-                title="New agent"
-              >
-                <Plus className="icon" aria-hidden="true" />
+            ) : (
+              <Link to="/" className="brand" aria-label="zerohead, Home">
+                <Mark running={anyRunning} />
+                <span className="brand-name">zerohead</span>
               </Link>
-            </div>
-            {rows.length === 0 ? (
-              <p className="side-empty">{result ? "No agents yet." : "Loading…"}</p>
-            ) : null}
-            <div className="agents">
-              {sections.map(({ team, rows: teamRows }) => (
-                <div key={team?.id ?? "no-team"} className="side-team">
-                  {team ? (
-                    <p className="side-team-label" id={`side-team-${team.id}`}>
-                      {teamPath(team, teams ?? [])}
-                    </p>
+            )}
+          <WorkspaceBar
+            key={activeCompanyId ?? "none"}
+            companyId={activeCompanyId}
+            companyName={companies.find((company) => company.id === activeCompanyId)?.name}
+            navigation={search}
+            agents={state.agents}
+            tasks={tasks ?? []}
+            agentsLoading={
+              Boolean(activeCompanyId) &&
+              (state.agentsPending ||
+                state.agentsFetching ||
+                (!state.agentsError && agentsInvalidated))
+            }
+            agentsError={Boolean(activeCompanyId) && state.agentsError}
+            tasksLoading={
+              Boolean(activeCompanyId) &&
+              (tasksQuery.isPending ||
+                tasksQuery.fetchStatus !== "idle" ||
+                (!tasksQuery.isError && tasksInvalidated))
+            }
+            tasksError={Boolean(activeCompanyId) && tasksQuery.isError}
+          />
+            <MoreMenu
+              variant="top"
+              hasCompanies={hasCompanies}
+              setupLeft={setup.steps ? setup.left : 0}
+              onOpenSetup={() => setSetupOpen(true)}
+              onAddComputer={() => setAddComputerOpen(true)}
+            />
+          </div>
+          <ComputerSwitcher onAddComputer={() => setAddComputerOpen(true)} />
+          <nav className="nav" aria-label="Main navigation">
+            {tabItems
+              .filter((item) => item.label !== "Team")
+              .map(({ to, label, icon: Icon, here, count }) => (
+                <Link key={to} to={to} className="nav-item" aria-current={here ? "page" : undefined}>
+                  <Icon className="icon" aria-hidden="true" />
+                  {label}
+                  {count > 0 ? <NeedsDisc count={count} testId="needs-count-desktop" /> : null}
+                  {to === "/chat" && standaloneRunningCount > 0 ? (
+                    <span className="nav-note" data-testid="standalone-chat-running">
+                      {standaloneRunningCount} replying
+                    </span>
                   ) : null}
-                  <ul
-                    className="side-team-list"
-                    aria-labelledby={team ? `side-agents-label side-team-${team.id}` : "side-agents-label"}
-                  >
-                    {teamRows.map(({ agent, line }) => (
-                      <li key={agent.id}>
-                        <Link
-                          to={`/agents/${agent.id}`}
-                          className="agent-row"
-                        >
-                          <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
-                          <span className="agent-text">
-                            <span className="agent-name">{agent.name}</span>
-                            {line.more ? (
-                              // The task's title is cut to fit, never what the agent does beside it.
-                              <span className="doing doing-both" title={line.text}>
-                                <span>{line.text.slice(0, -line.more.length)}</span>
-                                <span>{line.more}</span>
-                              </span>
-                            ) : (
-                              <span className="doing" data-you={line.needsYou ? "true" : undefined} title={line.text}>
-                                {line.text}
-                              </span>
-                            )}
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                </Link>
               ))}
-            </div>
+          </nav>
+
+          {hasCompanies ? (
+            <section className="side-agents" aria-labelledby="side-agents-label">
+              <div className="side-head">
+                <h2 className="side-label" id="side-agents-label">
+                  <Link to="/agents" aria-current={location.pathname === "/agents" ? "page" : undefined}>Team</Link>
+                </h2>
+                <Link
+                  to={chatsOn ? "/chats" : "/agents"}
+                  state={chatsOn ? { newBot: true } : { openNewAgent: true }}
+                  className="side-add"
+                  aria-label="Add a teammate"
+                  title="Add a teammate"
+                >
+                  <Plus className="icon" aria-hidden="true" />
+                </Link>
               </div>
-            </>
+              {rows.length === 0 ? (
+                <p className="side-empty">{result ? "Nobody here yet." : "Loading…"}</p>
+              ) : null}
+              <div className="agents">
+                {sections.map(({ team, rows: teamRows }) => (
+                  <div key={team?.id ?? "no-team"} className="side-team">
+                    {team ? (
+                      <p className="side-team-label" id={`side-team-${team.id}`}>
+                        {teamPath(team, teams ?? [])}
+                      </p>
+                    ) : null}
+                    <ul
+                      className="side-team-list"
+                      aria-labelledby={team ? `side-agents-label side-team-${team.id}` : "side-agents-label"}
+                    >
+                      {teamRows.map(({ agent, line }) => {
+                        const waits = needsOf.get(agent.id) ?? 0;
+                        const bot = bots?.bots.find((one) => one.agent_id === agent.id);
+                        const fresh = newWith(bot);
+                        const tag = bot?.lead ? "Lead" : agent.title.trim();
+                        const here = [`/chats/${agent.id}`, `/agents/${agent.id}`].some(
+                          (path) => location.pathname === path || location.pathname.startsWith(`${path}/`),
+                        );
+                        return (
+                          <li key={agent.id}>
+                            <Link to={openIn(agent)} className="agent-row" aria-current={here ? "page" : undefined}>
+                              <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
+                              <span className="agent-text">
+                                <span className="agent-name">
+                                  <span>{agent.name}</span>
+                                  {tag ? <span className="role-tag">{tag}</span> : null}
+                                </span>
+                                {line.more ? (
+                                  // The task's title is cut to fit, never what the agent does beside it.
+                                  <span className="doing doing-both" title={line.text}>
+                                    <span>{line.text.slice(0, -line.more.length)}</span>
+                                    <span>{line.more}</span>
+                                  </span>
+                                ) : (
+                                  <span className="doing" data-you={line.needsYou ? "true" : undefined} title={line.text}>
+                                    {line.short ?? line.text}
+                                  </span>
+                                )}
+                              </span>
+                              {waits > 0 ? (
+                                <NeedsDisc count={waits} />
+                              ) : fresh > 0 ? (
+                                <span className="nav-note">{fresh > 99 ? "99+" : fresh} new</span>
+                              ) : null}
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </section>
           ) : (
             <div className="side-no-company">
               <Link to="/" className="nav-item">
                 <Plus className="icon" aria-hidden="true" />
                 Create a company
               </Link>
+              {hasPersonalSkills(connection.server) ? (
+                <Link to="/skills" className="nav-item" aria-current={location.pathname.startsWith("/skills") ? "page" : undefined}>
+                  <Sparkles className="icon" aria-hidden="true" />
+                  Skills
+                </Link>
+              ) : null}
             </div>
           )}
 
-          {/* On a phone, and only where he looks how everybody is doing. Team has them all. */}
-          {isHome && orderedRows.length > 0 ? (
-            <ul className="strip-agents" aria-label="Agents">
-              {orderedRows.map(({ agent, line }) => (
-                <li key={agent.id}>
-                  <Link to={`/agents/${agent.id}`} className="agent-row" aria-label={`${agent.name}: ${line.text}`}>
-                    <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
-                    <span className="agent-name">{agent.name}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
           <div className="side-foot">
-            {spend ? (
-              <Link to="/budgets" className="foot-link">
-                {spend}
-              </Link>
-            ) : null}
+            {activeCompanyId ? <SubscriptionLeft agents={state.agents} now={now} /> : null}
+            {activeCompanyId ? <MonthlySpend companyId={activeCompanyId} budgets={state.budgets.budgets} /> : null}
             {setup.steps && setup.left > 0 ? (
               <button type="button" className="foot-link" onClick={() => setSetupOpen(true)}>
                 {setup.left} setup {setup.left === 1 ? "step" : "steps"} left
               </button>
             ) : null}
             <MoreMenu variant="side" hasCompanies={hasCompanies} />
+            <Link
+              to="/settings"
+              className="nav-item"
+              aria-current={location.pathname.startsWith("/settings") ? "page" : undefined}
+            >
+              <Settings className="icon" aria-hidden="true" />
+              Settings
+            </Link>
           </div>
-        </aside>}
+        </aside>
 
         <div className="main" data-settings={/^\/settings(\/|$)/.test(location.pathname) || undefined}>
           {showConnectionBanner ? (
@@ -662,29 +583,6 @@ export function AppShell({ companies }: { companies: Company[] }) {
           <UpdateNotice />
           <TelemetryNotice />
 
-          <WorkspaceBar
-            key={activeCompanyId ?? "none"}
-            companyId={activeCompanyId}
-            companyName={companies.find((company) => company.id === activeCompanyId)?.name}
-            navigation={navItems}
-            agents={state.agents}
-            tasks={tasks ?? []}
-            agentsLoading={
-              Boolean(activeCompanyId) &&
-              (state.agentsPending ||
-                state.agentsFetching ||
-                (!state.agentsError && agentsInvalidated))
-            }
-            agentsError={Boolean(activeCompanyId) && state.agentsError}
-            tasksLoading={
-              Boolean(activeCompanyId) &&
-              (tasksQuery.isPending ||
-                tasksQuery.fetchStatus !== "idle" ||
-                (!tasksQuery.isError && tasksInvalidated))
-            }
-            tasksError={Boolean(activeCompanyId) && tasksQuery.isError}
-          />
-
           <main
             id="content"
             ref={workspacePaneRef}
@@ -698,6 +596,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
             }
             data-testid="workspace-pane"
           >
+            {isLibraryPath(location.pathname) ? <LibraryTabs /> : null}
             {drawn ? (
               <Outlet key={isStandaloneChat ? "standalone-chat" : (activeCompanyId ?? "none")} />
             ) : (
@@ -708,28 +607,17 @@ export function AppShell({ companies }: { companies: Company[] }) {
           </main>
         </div>
 
-        {isChats ? null : <nav className="tabs" aria-label="Primary navigation">
-          {tabItems.map(({ to, label, icon: Icon, end, count }) => (
-            <NavLink key={to} to={to} end={end} className="tab">
-              <Icon className="icon" aria-hidden="true" />
-              {label}
-              {to === "/" && needsCount > 0 ? (
-                <NavCount count={needsCount} words={needsWords(needsCount)} you testId="needs-count-mobile" />
-              ) : to === "/inbox" && count !== null ? (
-                <NavCount count={count} words={countWords("Inbox", count)} testId="inbox-count-mobile" />
-              ) : to === "/chat" && count !== null ? (
-                <NavCount count={count} words={countWords("Chat", count)} testId="chat-running-mobile" />
-              ) : null}
-            </NavLink>
-          ))}
-          <MoreMenu
-            variant="tab"
-            hasCompanies={hasCompanies}
-            setupLeft={setup.steps ? setup.left : 0}
-            onOpenSetup={() => setSetupOpen(true)}
-            onAddComputer={() => setAddComputerOpen(true)}
-          />
-        </nav>}
+        {inChat || tabItems.length === 0 ? null : (
+          <nav className="tabs" aria-label="Primary navigation">
+            {tabItems.map(({ to, label, icon: Icon, here, count }) => (
+              <Link key={to} to={to} className="tab" aria-current={here ? "page" : undefined}>
+                <Icon className="icon" aria-hidden="true" />
+                {label}
+                {count > 0 ? <NeedsDisc count={count} testId="needs-count-mobile" /> : null}
+              </Link>
+            ))}
+          </nav>
+        )}
 
         {setup.steps ? (
           <SetupSheet

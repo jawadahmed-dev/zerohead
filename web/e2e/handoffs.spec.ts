@@ -110,14 +110,21 @@ async function start(browser: Browser, { width, height }: { width: number; heigh
 }
 
 const work = (page: Page, asked = /asked/) => page.getByRole("complementary", { name: asked });
-const line = (page: Page, bot: string) => pane(page).getByRole("link", { name: `Open what Ada asked ${bot}` });
+/** The way to the work of a bot: of a line of its own, or of its row in the card of several. */
+const line = (page: Page, bot: string) =>
+  pane(page).getByRole("link", { name: new RegExp(`^Open (what Ada asked ${bot}|.*, for ${bot})$`) });
+/** In the card of several, Stop is behind the three dots of the row. */
+const stopWork = async (page: Page, bot: string) => {
+  await pane(page).getByRole("button", { name: `More for the work of ${bot}` }).click();
+  await page.getByRole("menuitem", { name: `Stop the work of ${bot}` }).click();
+};
 const calls = (fake: FakeHandoffs, method: string) => fake.calls.filter((call) => call.method === method).map((call) => call.params);
 
 /** What the checks of a chat do not look at: the open work, the cards elsewhere and the setting. */
 async function assertParts(page: Page, name: string, phone: boolean) {
   const wrong = await page.evaluate((touch) => {
     const found: string[] = [];
-    for (const part of document.querySelectorAll<HTMLElement>(".handoff-open, .handoff-group, .chat-card, #handoffs, .tk-body, .handoff-words")) {
+    for (const part of document.querySelectorAll<HTMLElement>(".handoff-open, .parts, .part, .chat-card, #handoffs, .tk-body, .handoff-words")) {
       if (part.getClientRects().length === 0) continue;
       if (part.scrollWidth > part.clientWidth + 1) found.push(`${part.className} scrolls sideways`);
       const edge = part.getBoundingClientRect();
@@ -142,7 +149,7 @@ const SCREENS: { name: string; path: string; from?: () => FakeHandoffs; then?: (
   { name: "open-asking", path: "/chats/ada?work=h4%3A1" },
   { name: "open-done", path: "/chats/ada?work=h1%3A1", from: finished },
   { name: "open-gone", path: "/chats/ada?work=none%3A1" },
-  { name: "stop", path: "/chats/ada", then: (page) => page.getByRole("button", { name: "Stop the work of Bo" }).click() },
+  { name: "stop", path: "/chats/ada", then: (page) => stopWork(page, "Bo") },
   { name: "approve", path: "/chats/ada", then: (page) => page.getByRole("region", { name: "Send an email to Blue Press" }).getByRole("button", { name: "Approve" }).click() },
   { name: "home", path: "/" },
   { name: "inbox", path: "/inbox" },
@@ -153,7 +160,7 @@ const SCREENS: { name: string; path: string; from?: () => FakeHandoffs; then?: (
 ];
 
 for (const vp of [DESKTOP, PHONE]) {
-  test(`every screen in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`every screen in both themes, at ${vp.name}`, async ({ browser }) => {
     test.setTimeout(600_000);
     ensureScreenshotDirs();
     const phone = vp === PHONE;
@@ -169,7 +176,7 @@ for (const vp of [DESKTOP, PHONE]) {
         await open(path);
         await then?.(page);
         await settle(page);
-        const full = `handoffs-app-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `handoffs-app-${name}-${look.theme}-${vp.name}`;
         if (path.startsWith("/chats")) {
           await assertNothingCut(page, full);
           if (phone) await assertTouch(page, full);
@@ -293,7 +300,7 @@ test("Stop asks first and stops once, and a message found in a group is found", 
   await open(`/chats/ada?at=${first}`);
   await expect(pane(page).locator("[data-marked]")).toHaveCount(1);
   await expect(entry(page, first + 2).or(pane(page).locator("[data-marked]")).first()).toBeInViewport();
-  await pane(page).getByRole("button", { name: "Stop the work of Bo" }).click();
+  await stopWork(page, "Bo");
   const sheet = page.getByRole("dialog", { name: "Stop Bo’s work?" });
   await expect(sheet.getByRole("button", { name: "Go back" })).toBeFocused();
   expect(calls(fake, "handoffs.stop")).toEqual([]);

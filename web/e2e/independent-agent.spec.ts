@@ -115,14 +115,14 @@ for (const size of SIZES) {
       expect((await rpc<{ proposals: unknown[] }>(page, "memory.proposals", { company_id })).proposals).toHaveLength(0);
 
       // ---- Home counts it, and Read it opens Sol's memory ----
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       const readIt = main(page).locator(`a[href="/agents/${sol}/memory/proposals"]`);
       await expect(readIt).toBeVisible({ timeout: 30_000 });
       await shoot(page, size, "own-home");
 
       // ---- Team: Sol is on its own, after the tree ----
       await openSection(page, size.isPhone, "Agents");
-      const tree = main(page).getByRole("list", { name: "Your team" });
+      const tree = main(page).getByRole("list", { name: "Your team", exact: true });
       await expect(tree.getByRole("link", { name: /^Ada/ })).toBeVisible();
       await expect(tree.getByRole("link", { name: /^Sol/ })).toHaveCount(0);
       const own = main(page).getByTestId("on-their-own");

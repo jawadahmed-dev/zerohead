@@ -6,13 +6,18 @@ import {
   ChevronRight,
   Cpu,
   Laptop,
+  Search,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCompanies, useStandaloneChats } from "../api/hooks";
+import { useCompanies, useStandaloneChats, useUsageWindows } from "../api/hooks";
 import { useApi } from "../api/provider";
 import {
-  hasBotChats,
+  hasChatBridge,
   hasChatParity,
+  hasHandoffs,
+  hasRemotes,
+  hasTelemetry,
+  hasUpdates,
   hasAllConnectors,
   hasComposio,
   hasComposioDirect,
@@ -48,6 +53,7 @@ import { OutsideToolsCard } from "../components/OutsideToolsCard";
 import { OwnInstructionsCard } from "../components/OwnInstructionsCard";
 import { PairDeviceCard } from "../components/PairDeviceCard";
 import { RemoteAccessCard } from "../components/RemoteAccessCard";
+import { SubscriptionsCard } from "../components/SubscriptionsCard";
 import { SubAgentControlCard } from "../components/SubAgentControlCard";
 import { TelemetryCard } from "../components/TelemetryCard";
 import { ThemeCard } from "../components/ThemeCard";
@@ -55,6 +61,7 @@ import { UpdatesCard } from "../components/UpdatesCard";
 import { WorkspaceSettingsCard } from "../components/WorkspaceSettingsCard";
 import { useHosted } from "../hosted/context";
 import {
+  findSettings,
   OPERATOR_SETTINGS_PATH,
   parseSettingsSection,
   sectionForSettingsHash,
@@ -63,6 +70,7 @@ import {
   settingsSectionMeta,
   type SettingsSection,
 } from "../lib/settings";
+import { windowsLeft } from "../lib/governance";
 import { VoiceCard } from "./settings/VoiceCard";
 import { BrowserCard } from "./settings/BrowserCard";
 import { OperatorCard } from "./settings/OperatorCard";
@@ -114,7 +122,8 @@ export interface SettingsPageProps {
 }
 
 export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
-  const { connection, activeCompanyId, isRemote } = useApi();
+  const { connection, localConnection, activeCompanyId, isRemote } = useApi();
+  const usage = useUsageWindows().data;
   const hosted = useHosted();
   const companiesQuery = useCompanies();
   const params = useParams<{ section?: string }>();
@@ -125,6 +134,7 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
   const parsedParam = params.section ? parseSettingsSection(params.section) : null;
   const activeSection: SettingsSection = propSection ?? parsedParam ?? "general";
 
+  const [search, setSearch] = useState("");
   const contentRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
 
@@ -197,26 +207,43 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
   const activeCompany =
     (companies ?? []).find((company) => company.id === activeCompanyId) ?? null;
 
+  const server = connection.server;
   const visibleSections = hasCompanies
     ? SETTINGS_SECTIONS
     : SETTINGS_SECTIONS.filter((item) => item.id !== "company");
 
-  const server = connection.server;
+  const without = new Set(
+    Object.entries({
+      concurrency: hasInstanceSettings(server),
+      "runs-per-hour": hasRunsPerHour(server),
+      updates: hasUpdates(server),
+      "usage-statistics": hasTelemetry(server),
+      instructions: hasOwnInstructions(server),
+      hiring: hasHireWithoutApproval(server),
+      "company-skills": hasSkills(server),
+      "subagent-control": hasSubagentControl(server),
+      connectors: hasAllConnectors(server),
+      "outside-tools": hasComposioDirect(server),
+      handoffs: hasHandoffs(server),
+      worktrees: hasWorktrees(server),
+      "fallback-models": hasFallbackModels(server),
+      "company-bundle": hasTemplates(server),
+      subscriptions: windowsLeft(usage ?? [], Date.now()).length > 0,
+      "agent-tools": hasHarnesses(server),
+      openrouter: hasOpenRouter(server),
+      browser: hasManagedBrowser(server),
+      trackers: hasTrackers(server),
+      composio: hasComposio(server),
+      voice: hasQuickCapture(server),
+      operator: hasOperator(server),
+      "chat-bridge": hasChatBridge(server),
+      "pair-device": !hosted && !isRemote,
+      "other-computers": !hosted && hasRemotes(localConnection.server),
+    }).flatMap(([hash, there]) => (there ? [] : [hash])),
+  );
+  const found = search.trim() ? findSettings(search, visibleSections, without) : null;
+
   const meta = settingsSectionMeta(activeSection);
-  const toolsSubtitle = [
-    ...(hasHarnesses(server) ? ["Agent tools"] : []),
-    ...(hasOpenRouter(server) ? ["OpenRouter"] : []),
-    ...(hasManagedBrowser(server) ? ["browser"] : []),
-    ...(hasTrackers(server) ? ["project trackers"] : []),
-    ...(hasComposio(server) ? ["Composio"] : []),
-    ...(hasQuickCapture(server) ? ["voice"] : []),
-  ];
-  const subtitle =
-    activeSection === "company" && activeCompany
-      ? `Policies, defaults and bundles for ${activeCompany.name}.`
-      : activeSection === "tools" && toolsSubtitle.length > 0
-        ? `${toolsSubtitle.slice(0, -1).join(", ")}${toolsSubtitle.length > 1 ? " and " : ""}${toolsSubtitle[toolsSubtitle.length - 1]}.`
-        : meta.description;
   const hasAutonomyCards =
     hasOwnInstructions(server) ||
     hasHireWithoutApproval(server) ||
@@ -240,7 +267,17 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
       <div className="settings-shell">
         <header className="settings-header">
           <h1 className="say">Settings</h1>
-          <p className="sub">{subtitle}</p>
+          <label className="settings-search">
+            <Search className="icon" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search settings"
+              placeholder="Search settings"
+              autoComplete="off"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
         </header>
 
         <div className="settings-grid">
@@ -268,12 +305,24 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
           </nav>
 
           <div ref={contentRef} className="settings-content">
+            {found ? (
+              <Found found={found} query={search.trim()} onOpen={() => setSearch("")} />
+            ) : (
+              <>
+                <div className="settings-about">
+                  <h2>{meta.label}</h2>
+                  <p>{meta.description}</p>
+                </div>
             {activeSection === "general" ? (
               <div className="settings-cards">
-                <ThemeCard views={hasBotChats(connection.server) && Boolean(activeCompanyId)} />
+                <ThemeCard />
                 {hasChatParity(server) && <OldChatsLink />}
-                {hasInstanceSettings(server) ? <ConcurrencyCard /> : null}
-                {hasRunsPerHour(server) ? <RunsPerHourCard /> : null}
+                {hasInstanceSettings(server) || hasRunsPerHour(server) ? (
+                  <div className="settings-lines">
+                    {hasInstanceSettings(server) ? <ConcurrencyCard /> : null}
+                    {hasRunsPerHour(server) ? <RunsPerHourCard /> : null}
+                  </div>
+                ) : null}
                 <UpdatesCard />
                 <TelemetryCard />
                 {/* The account's own choice, at the service: a device paired with a code has no account. */}
@@ -313,15 +362,17 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
                   {hasAutonomyCards ? (
                     <section className="settings-group" aria-labelledby="settings-group-autonomy">
                       <p id="settings-group-autonomy" className="settings-group-label">
-                        Autonomy and approvals
+                        What they may do alone
                       </p>
                       <div className="settings-cards">
-                        <OwnInstructionsCard />
-                        <HiringCard />
-                        <CompanySkillsApprovalCard />
-                        <SubAgentControlCard />
-                        <ConnectorsForAgentsCard />
-                        <OutsideToolsCard />
+                        <div className="settings-lines">
+                          <OutsideToolsCard />
+                          <HiringCard />
+                          <OwnInstructionsCard />
+                          <CompanySkillsApprovalCard />
+                          <SubAgentControlCard />
+                          <ConnectorsForAgentsCard />
+                        </div>
                         <CompanyHandoffsCard />
                       </div>
                     </section>
@@ -330,7 +381,7 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
                   {hasExecutionCards ? (
                     <section className="settings-group" aria-labelledby="settings-group-execution">
                       <p id="settings-group-execution" className="settings-group-label">
-                        Workspaces, models and export
+                        How they work
                       </p>
                       <div className="settings-cards">
                         <WorkspaceSettingsCard />
@@ -346,6 +397,7 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
             {activeSection === "tools" ? (
               hasToolsCards ? (
                 <div className="settings-cards">
+                  <SubscriptionsCard />
                   <AgentToolsSummaryCard />
                   <OpenRouterCard />
                   <BrowserCard />
@@ -385,10 +437,35 @@ export function SettingsPage({ section: propSection }: SettingsPageProps = {}) {
                 <PairedDevicesCard />
               </div>
             ) : null}
+              </>
+            )}
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+/** What the search found, in place of a section. */
+function Found({ found, query, onOpen }: { found: ReturnType<typeof findSettings>; query: string; onOpen: () => void }) {
+  return (
+    <>
+      <p className="settings-found" role="status">
+        {found.length === 0 ? `No setting matches “${query}”.` : `${found.length} ${found.length === 1 ? "setting" : "settings"}`}
+      </p>
+      {found.length > 0 ? (
+        <ul className="settings-lines settings-results">
+          {found.map(({ to, label, section }) => (
+            <li key={to}>
+              <Link to={to} onClick={onOpen}>
+                <b>{label}</b>
+                <span>{section}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
   );
 }
 

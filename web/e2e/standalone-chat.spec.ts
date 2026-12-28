@@ -37,7 +37,7 @@ test("an upgrade leaves the old window's draft for its owner to copy", async ({ 
     await expect(page.getByText("Still deciding what to share.")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByLabel("Chat message")).toHaveCount(0);
     await page.getByRole("link", { name: "Open Chats" }).click();
-    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page).toHaveURL(/\/chats\/ada$/);
     expect(computer.asked).not.toContain("standalone_chat.send");
     expect(computer.asked).not.toContain("bot_chats.create_thread");
     expect(computer.asked).not.toContain("bot_chats.send");
@@ -142,7 +142,6 @@ test("Chat scrolls messages and chat cards independently", async ({ page }) => {
         await page.setViewportSize({ width, height });
         await page.goto(`${server.baseUrl}/chat/${chat.id}`);
         await expect(page.locator("html")).toHaveAttribute("data-theme", look.theme);
-        expect(await page.locator("html").getAttribute("data-design") ?? "classic").toBe(look.design);
         await checkChatPanes(page, isPhone);
       });
     }

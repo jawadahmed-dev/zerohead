@@ -1,8 +1,8 @@
 import { useId } from "react";
 import type { BotAnswerLength, BotLook, BotTone, BotVoice } from "../../api/types";
 import { Character } from "../character/Character";
-import { COLORS, FUR, SHAPES } from "../character/look";
-import type { Mood } from "../character/moods";
+import { COLORS, FUR, SHAPES } from "@zerohead/design/character";
+import type { Mood } from "@zerohead/design/character";
 import { PickRow } from "../ticket";
 import "./character.css";
 

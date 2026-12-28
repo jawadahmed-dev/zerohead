@@ -1,7 +1,6 @@
 import type { Agent, Approval, Run, Task, TaskCostRow, TaskStatus, Team } from "../api/types";
 import {
   agoWords,
-  countWord,
   heldByCompanyBudget,
   heldByOwnBudget,
   heldByTeamBudget,
@@ -23,7 +22,7 @@ import { formatMoneyE7 } from "./money";
 export type TaskFilter = "open" | "personal" | "waiting" | "finished" | "all";
 
 export const TASK_FILTERS: readonly { key: TaskFilter; label: string }[] = [
-  { key: "open", label: "Open" },
+  { key: "open", label: "Now" },
   { key: "waiting", label: "Waiting on you" },
   { key: "personal", label: "My todos" },
   { key: "finished", label: "Finished" },
@@ -133,6 +132,8 @@ export interface TaskState {
   tone: StateTone;
   /** A failed run the owner has opened: plain words with an alert icon. */
   alert?: boolean;
+  /** Its last try failed, whether the owner has seen that or not. */
+  failed?: boolean;
   /** The ring on the agent's face. */
   ring: FaceRing;
 }
@@ -174,7 +175,7 @@ export function taskState(task: Task, facts: TaskStateFacts): TaskState {
     return plain(TASK_STATUS_LABELS[task.status]);
   }
   if (facts.approval) return you("Waiting on you");
-  if (facts.failedUnseen) return you("Failed");
+  if (facts.failedUnseen) return { ...you("Failed"), failed: true };
   if (facts.pickAgent && isOpenTask(task)) return you("Pick an agent");
   if (!isOpenTask(task)) {
     return plain(
@@ -199,7 +200,7 @@ export function taskState(task: Task, facts: TaskStateFacts): TaskState {
     if (heldByOwnBudget(agent)) return you("Held, budget used up");
   }
   if (facts.runs[0]?.status === "failed") {
-    return { text: "Last run failed", tone: "plain", alert: true, ring: null };
+    return { text: "Last run failed", tone: "plain", alert: true, failed: true, ring: null };
   }
   switch (task.status) {
     case "blocked":
@@ -257,84 +258,14 @@ export function taskCostWords(row: TaskCostRow | undefined): TaskCostWords | nul
     : { short: money, long: `${money} so far`, total: money };
 }
 
-// ---- The sentence that titles the list --------------------------------------------
-
-export interface TaskCounts {
-  total: number;
-  open: number;
-  waiting: number;
-  running: number;
-  finishedToday: number;
-}
-
-function cap(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-export interface TasksSentence {
-  /** The title in three parts: `underlined` is the count that needs the owner (amber). */
-  before: string;
-  underlined: string;
-  after: string;
-  sub: string;
-}
-
-/** The title says the state of the list; counts are words up to twelve, then digits. */
-export function tasksSentence(c: TaskCounts): TasksSentence {
-  const tasks = (n: number) => `${countWord(n)} ${n === 1 ? "task" : "tasks"}`;
-  if (c.total === 0) {
-    return {
-      before: "No tasks yet.",
-      underlined: "",
-      after: "",
-      sub: "Write one below and give it to an agent.",
-    };
-  }
-  const bits: string[] = [];
-  if (c.waiting > 0) bits.push(`${countWord(c.open)} open`);
-  if (c.running > 0) bits.push(`${countWord(c.running)} running`);
-  if (c.finishedToday > 0) bits.push(`${countWord(c.finishedToday)} finished today`);
-  const rest = bits.length > 0 ? `${cap(bits.join(", "))}.` : c.waiting > 0 ? "" : "Nothing waits on you.";
-  if (c.waiting > 0) {
-    return {
-      before: "",
-      underlined: cap(tasks(c.waiting)),
-      after: c.waiting === 1 ? " waits on you." : " wait on you.",
-      sub: rest,
-    };
-  }
-  if (c.open > 0) {
-    return {
-      before: `${cap(tasks(c.open))} ${c.open === 1 ? "is" : "are"} open.`,
-      underlined: "",
-      after: "",
-      sub: rest,
-    };
-  }
-  return {
-    before: "Nothing is open.",
-    underlined: "",
-    after: "",
-    sub:
-      c.total === 1
-        ? "The one task is finished."
-        : `All ${countWord(c.total)} tasks are finished.`,
-  };
-}
-
-/** Tasks that were finished (status done) today, by this device's day. */
-export function finishedTodayCount(tasks: readonly Task[], now: number): number {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  return tasks.filter((t) => t.status === "done" && t.updated_at >= start.getTime()).length;
-}
-
 // ---- Grouped by agent ----------------------------------------------------------
 
 /** One section of the Tasks list: the tasks that wait on the owner, one agent's, or nobody's. */
 export type TaskGroup =
   | { kind: "waiting"; tasks: Task[] }
   | { kind: "agent"; agentId: string; tasks: Task[]; team?: Team | null }
+  /** By what it needs: what goes on, what an agent could not do, the rest, and what is over. */
+  | { kind: "working" | "failed" | "next" | "over"; tasks: Task[] }
   | { kind: "personal"; tasks: Task[] }
   | { kind: "unassigned"; tasks: Task[] };
 
@@ -380,6 +311,28 @@ export function groupTasks(
   return groups;
 }
 
+const STATE_ORDER = ["waiting", "working", "failed", "personal", "next", "over"] as const;
+
+/**
+ * The same tasks by what they need (plan/56): the owner, nobody because it goes on, a second try, or
+ * a start. It says what `taskState` says of the row, so a heading and its rows never disagree.
+ */
+export function groupByState(tasks: readonly Task[], stateOf: (task: Task) => TaskState): TaskGroup[] {
+  const kindOf = (task: Task): (typeof STATE_ORDER)[number] => {
+    if (task.kind === "personal") return isOpenTask(task) ? "personal" : "over";
+    const state = stateOf(task);
+    // One that is done can still ask something.
+    if (!isOpenTask(task) && state.tone !== "you") return "over";
+    if (state.failed) return "failed";
+    return state.tone === "you" ? "waiting" : state.tone === "alive" ? "working" : "next";
+  };
+  const kinds = tasks.map(kindOf);
+  return STATE_ORDER.flatMap((kind) => {
+    const mine = tasks.filter((_, i) => kinds[i] === kind);
+    return mine.length > 0 ? [{ kind, tasks: mine }] : [];
+  });
+}
+
 /** How many of an agent's tasks its page shows, and how many of those may be done. */
 export const AGENT_TASKS_SHOWN = 8;
 export const AGENT_DONE_SHOWN = 3;
@@ -399,16 +352,17 @@ export function agentTaskList(
   return { shown, more: shown.length < tasks.length };
 }
 
-/** How the Tasks list is drawn: in sections by agent, or all together as one list. */
-export type TaskGrouping = "agent" | "flat";
+/** How the Tasks list is drawn: by what each needs, by agent, or all together as one list. */
+export type TaskGrouping = "state" | "agent" | "flat";
 export const TASK_GROUPING_KEY = "zerohead.tasks_grouping";
 
-/** The choice kept on this device; By agent when nothing (or nothing readable) is kept. */
+/** The choice kept on this device. By what it needs when nothing (or nothing readable) is kept. */
 export function readTaskGrouping(): TaskGrouping {
   try {
-    return localStorage.getItem(TASK_GROUPING_KEY) === "flat" ? "flat" : "agent";
+    const kept = localStorage.getItem(TASK_GROUPING_KEY);
+    return kept === "flat" || kept === "agent" ? kept : "state";
   } catch {
-    return "agent";
+    return "state";
   }
 }
 
@@ -416,7 +370,7 @@ export function keepTaskGrouping(value: TaskGrouping): void {
   try {
     localStorage.setItem(TASK_GROUPING_KEY, value);
   } catch {
-    // A browser that keeps nothing starts By agent next time.
+    // A browser that keeps nothing starts by what they need next time.
   }
 }
 

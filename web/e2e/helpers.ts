@@ -47,7 +47,7 @@ export async function onlyCompany(page: Page): Promise<void> {
 export async function chatToAgentPage(page: Page, isPhone: boolean, name: string): Promise<void> {
   await expect(page.getByRole("main").getByRole("heading", { level: 1, name })).toBeVisible({ timeout: 30_000 });
   if (isPhone) await page.getByRole("button", { name: `${name}’s work and files` }).click();
-  await page.getByRole("link", { name: "Open in Workspace" }).click();
+  await page.getByRole("link", { name: `How ${name} works` }).click();
   await expect(page).toHaveURL(/\/agents\//);
 }
 
@@ -116,39 +116,20 @@ export const TOUCH_PHONES = [
   { width: 412, height: 915 },
 ] as const;
 
-export const APPEARANCES = [
-  { design: "classic", theme: "light" },
-  { design: "classic", theme: "dark" },
-  { design: "alpine", theme: "light" },
-  { design: "alpine", theme: "dark" },
-] as const;
+export const APPEARANCES = [{ theme: "light" }, { theme: "dark" }] as const;
 
-/**
- * The one look of a test that checks no colour: Classic light on a computer and Alpine dark on a
- * phone, so between them both designs and both themes are used.
- */
-export const lookFor = (isPhone: boolean): (typeof APPEARANCES)[number] =>
-  isPhone ? { design: "alpine", theme: "dark" } : { design: "classic", theme: "light" };
+/** The one look of a test that checks no colour: light on a computer and dark on a phone, so both are used. */
+export const lookFor = (isPhone: boolean): (typeof APPEARANCES)[number] => ({ theme: isPhone ? "dark" : "light" });
 
-export async function setAppearance(
-  page: Page,
-  { design, theme }: (typeof APPEARANCES)[number],
-): Promise<void> {
-  await page.evaluate((choice) => {
-    localStorage.setItem("zerohead.design", choice.design);
-    localStorage.setItem("zerohead.theme", choice.theme);
-  }, { design, theme });
+export async function setAppearance(page: Page, { theme }: (typeof APPEARANCES)[number]): Promise<void> {
+  await page.evaluate((choice) => localStorage.setItem("zerohead.theme", choice), theme);
 }
 
-/**
- * The page and raised colours of each theme (@zerohead/design/tokens.css). The agents' state
- * picks one of four sets a few shades apart (quiet, working, needs, stopped), so a theme check
- * accepts any of them.
- */
-export const DARK_PAGES = /^rgb\((22, 23, 26|25, 25, 23|27, 26, 23|17, 18, 20)\)$/;
-export const LIGHT_PAGES = /^rgb\((241, 242, 243|243, 241, 236|244, 241, 234|236, 238, 239)\)$/;
-export const DARK_RAISED = /^rgb\((36, 37, 41|39, 38, 35|41, 39, 35|31, 32, 35)\)$/;
-export const LIGHT_RAISED = /^rgb\((251, 251, 252|252, 251, 248|253, 251, 247|247, 248, 249)\)$/;
+/** The page and raised colours of each theme (@zerohead/design/tokens.css, `[data-design="camp"]`). */
+export const DARK_PAGES = /^rgb\(15, 33, 29\)$/;
+export const LIGHT_PAGES = /^rgb\(246, 249, 245\)$/;
+export const DARK_RAISED = /^rgb\(24, 48, 42\)$/;
+export const LIGHT_RAISED = /^rgb\(255, 255, 255\)$/;
 
 /** Takes a dark-theme screenshot and puts the page back to the light theme. */
 export async function saveDarkScreenshot(page: Page, filename: string): Promise<void> {
@@ -159,8 +140,10 @@ export async function saveDarkScreenshot(page: Page, filename: string): Promise<
   await expect(page.locator("body")).toHaveCSS("background-color", LIGHT_PAGES);
 }
 
-/** Sections with a direct sidebar link. */
-const MAIN_SECTIONS = ["Home", "Tasks", "Team", "Graph", "Memory", "Projects", "Spending", "Runs"];
+/** What stands in the sidebar and in the bar of a phone. */
+const MAIN_SECTIONS = ["Today", "Tasks", "Library", "Chat"];
+/** What is one tab of the Library. */
+const LIBRARY_TABS: Record<string, string> = { Memory: "Pages", Media: "All files", Skills: "Skills" };
 
 /**
  * Makes an agent through the protocol, for a test that needs one that runs a command of its own
@@ -203,24 +186,32 @@ export async function fillProjectFolder(page: Page, path: string): Promise<void>
 
 /** Use the visible navigation, including the compact phone layout. */
 export async function openSection(page: Page, isPhone: boolean, name: string): Promise<void> {
-  const label = name === "Agents" ? "Team" : name;
-  if (isPhone && label === "Runs") {
-    // A settings page has no search.
-    if (/\/settings(\/|$|#)/.test(page.url())) {
-      await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /^Home/ }).click();
-    }
-    await page.getByRole("button", { name: "Search workspace" }).click();
-    const search = page.getByRole("dialog", { name: "Search workspace" });
-    await search.getByRole("searchbox").fill("Runs");
-    await search.getByRole("link", { name: "Runs", exact: true }).click();
+  const label = name === "Agents" ? "Team" : name === "Home" ? "Today" : name;
+  const nav = page.locator(`nav[aria-label="${isPhone ? "Primary navigation" : "Main navigation"}"]`);
+  const tab = LIBRARY_TABS[label];
+  if (tab) {
+    await nav.getByRole("link", { name: "Library" }).click();
+    await page.getByRole("navigation", { name: "Library" }).getByRole("link", { name: tab, exact: true }).click();
     return;
   }
-  const nav = page.locator(`nav[aria-label="${isPhone ? "Primary navigation" : "Main navigation"}"]`);
-  const link = nav.getByRole("link", { name: new RegExp(`^${label}`) });
-  // Which ones the bar of a phone has depends on what the computer can do.
-  if (isPhone) await expect(nav.getByRole("link", { name: /^Home/ })).toBeVisible();
-  if (isPhone ? (await link.count()) > 0 : MAIN_SECTIONS.includes(label)) {
-    await link.click();
+  if (MAIN_SECTIONS.includes(label)) {
+    await nav.getByRole("link", { name: new RegExp(`^${label}`) }).click();
+    return;
+  }
+  // The list of every agent. The bar of a phone leads to their chats where there are any.
+  if (label === "Team") {
+    if (isPhone) {
+      await page.getByRole("button", { name: "Search workspace" }).click();
+      const search = page.getByRole("dialog", { name: "Search workspace" });
+      await search.getByRole("searchbox").fill("Team");
+      await search.getByRole("link", { name: "Team", exact: true }).click();
+    } else {
+      await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Team", exact: true }).click();
+    }
+    return;
+  }
+  if (!isPhone && label === "Settings") {
+    await page.getByRole("complementary", { name: "Sidebar" }).getByRole("link", { name: "Settings", exact: true }).click();
     return;
   }
   await page.getByRole("button", { name: "More", exact: true }).filter({ visible: true }).click();
@@ -373,15 +364,21 @@ export async function assertScreenLayout(
         // A checkbox or radio inside a label uses its label as its tap target, checked below.
         const isChoiceLabel =
           tag === "label" && htmlEl.querySelector('input[type="checkbox"], input[type="radio"]');
+        // A search field without a box of its own is drawn and tapped as the label around it.
+        const around = htmlEl.closest("label");
+        const boxless =
+          tag === "input" && !isLabelledChoiceInput && around !== null &&
+          style.borderTopWidth === "0px" && style.backgroundColor === "rgba(0, 0, 0, 0)";
+        const target = boxless ? around.getBoundingClientRect() : rect;
         if (
           (isTarget || isChoiceLabel) &&
-          (rect.height < 43.5 || (targetWidth && rect.width < 43.5))
+          (target.height < 43.5 || (targetWidth && target.width < 43.5))
         ) {
           smallTargets.push({
             tag,
             text: (htmlEl.innerText || htmlEl.getAttribute("aria-label") || "").slice(0, 40),
-            height: Math.round(rect.height),
-            width: Math.round(rect.width),
+            height: Math.round(target.height),
+            width: Math.round(target.width),
           });
         }
       }
@@ -528,6 +525,13 @@ export async function schedulerPass(page: Page): Promise<void> {
     .poll(async () => (await rpc<{ runs: { status: string }[] }>(page, "runs.list", of)).runs.map((run) => run.status), { intervals: [100] })
     .toEqual(["succeeded"]);
   await rpc(page, "agents.archive", of);
+}
+
+/** On Tasks: the filters behind More filters, which open by themselves when one of them is on. */
+export async function openTaskFilters(page: Page): Promise<void> {
+  const more = page.getByRole("main").getByRole("button", { name: /^More filters/ });
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
 }
 
 /**

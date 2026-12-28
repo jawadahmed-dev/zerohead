@@ -24,7 +24,7 @@ const SCENES = [
 ];
 
 for (const vp of VIEWPORTS) {
-  test(`every part in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`every part in both themes, at ${vp.name}`, async ({ browser }) => {
     test.setTimeout(300_000);
     ensureScreenshotDirs();
     const context = await browser.newContext({
@@ -41,7 +41,7 @@ for (const vp of VIEWPORTS) {
     for (const look of APPEARANCES) {
       await setAppearance(page, look);
       const shot = async (name: string) => {
-        const full = `chat-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `chat-${name}-${look.theme}-${vp.name}`;
         // A colour that is still changing would be in the picture.
         await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
         await assertNothingCut(page, full);

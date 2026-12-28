@@ -6,7 +6,7 @@ import { SUBAGENT_CONTROL_API_LEVEL } from "../api/serverInfo";
 import { HiringCard } from "../components/HiringCard";
 import { OwnInstructionsCard } from "../components/OwnInstructionsCard";
 import { SubAgentControlCard } from "../components/SubAgentControlCard";
-import { ADA, renderInShell } from "../test/harness";
+import { ADA, renderInShell, RpcFailure } from "../test/harness";
 import { AgentDetailPage } from "./AgentDetailPage";
 import { ApprovalDetailPage } from "./ApprovalDetailPage";
 import { ApprovalsPage } from "./ApprovalsPage";
@@ -175,10 +175,29 @@ describe("hiring without approval", () => {
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    expect(screen.getByText(/its introduction starts/)).toBeInTheDocument();
+    expect(screen.getByText(/starts to introduce itself/)).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "companies.update_settings").map((c) => c.params)).toEqual([
       { company_id: "comp-1", agents_hire_without_approval: true },
     ]);
+  });
+
+  it("says a delete setting that was not saved under its own switch", async () => {
+    await renderInShell({
+      entry: "/hiring",
+      routes: ROUTES,
+      serverApiLevel: 28,
+      handlers: {
+        "companies.settings": () => ({ settings: { agents_hire_without_approval: false, agents_delete_without_approval: false } }),
+        "companies.update_settings": () => {
+          throw new RpcFailure("internal", "the disk is full");
+        },
+      },
+    });
+    const toggle = await screen.findByRole("switch", { name: /^Managers delete agents/ });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    await userEvent.click(toggle);
+    const problem = await screen.findByText(/the disk is full/);
+    expect(toggle.closest(".setting-line")).toContainElement(problem);
   });
 
   it("the delete switch sends its setting once, and is drawn only at level 28", async () => {
@@ -307,7 +326,7 @@ describe("sub-agent control", () => {
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
-    expect(screen.getByText(/never get them/)).toBeInTheDocument();
+    expect(screen.getByText(/managers you trust/)).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "companies.update_settings").map((c) => c.params)).toEqual([
       { company_id: "comp-1", agents_full_subagent_control: true },
     ]);

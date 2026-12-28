@@ -1,11 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { assertScreenLayout, lookFor, rpc, watchPage, onlyCompany } from "./helpers";
+import { assertScreenLayout, lookFor, openTaskFilters, rpc, watchPage, onlyCompany } from "./helpers";
 import { FAKE_AGENT_BIN, startZeroheadServer } from "./server";
 
 for (const isPhone of [false, true]) {
-  const { design, theme: colorScheme } = lookFor(isPhone);
+  const { theme: colorScheme } = lookFor(isPhone);
   const size = isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-  const name = `${design} ${colorScheme} ${size.width}`;
+  const name = `${colorScheme} ${size.width}`;
   test(`Personal todos in ${name}`, async ({ page }, info) => {
     const server = await startZeroheadServer({ connectHarnesses: false });
     const watch = watchPage(page);
@@ -13,7 +13,6 @@ for (const isPhone of [false, true]) {
       watch.setAllowedHost(new URL(server.baseUrl).host);
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.addInitScript((value) => localStorage.setItem("zerohead.design", value), design);
       await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
       await onlyCompany(page);
       await page.getByLabel("Company name").fill("Studio");
@@ -71,8 +70,10 @@ for (const isPhone of [false, true]) {
       await audit("list");
       await reopen.click();
       await expect(reopen).toHaveCount(0);
+      await openTaskFilters(page);
       await main.getByRole("link", { name: "All", exact: true }).click();
-      await main.getByText("More filters", { exact: true }).click();
+      await expect(page).toHaveURL(/show=all/);
+      await expect(main.getByRole("link", { name: "All", exact: true })).toHaveAttribute("aria-current", "true");
       const owner = main.getByLabel("Filter by assignee");
       await owner.selectOption({ label: "Personal (Me)" });
       await expect(main.locator(".task-row")).toHaveText([/Book train tickets/]);

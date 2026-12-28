@@ -1,4 +1,3 @@
-import { Layers } from "lucide-react";
 import { useApi } from "../api/provider";
 import { hasInstanceSettings } from "../api/serverInfo";
 import { RunLimitCard } from "./RunLimitCard";
@@ -13,7 +12,6 @@ export function ConcurrencyCard() {
   return (
     <RunLimitCard
       id="concurrency"
-      icon={Layers}
       title="Runs at once"
       label="Maximum concurrent runs"
       note="Lowering this does not stop running agents."

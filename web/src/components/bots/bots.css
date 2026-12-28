@@ -43,39 +43,6 @@
   gap: 10px;
   padding: 12px 12px 8px;
 }
-.view-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--rounded-card);
-}
-.view-switch button {
-  min-height: 34px;
-  padding: 6px 4px;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.view-switch button + button {
-  border-left: 1px solid var(--line);
-}
-.view-switch button:hover {
-  color: var(--text);
-}
-.view-switch button[aria-pressed="true"] {
-  background: var(--current);
-  color: var(--text);
-  font-weight: 600;
-}
-/* Plain, because nothing in it has to wait for the owner. */
-.view-unread {
-  margin-left: 6px;
-  font-weight: 650;
-  color: var(--text);
-}
-.view-switch button:focus-visible {
-  outline-offset: -3px;
-}
 .bot-find {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -594,43 +561,6 @@ li[data-threads]:not(:last-child) {
   color: var(--text-muted);
 }
 
-/* ---------- Alpine: the list is the pine rail ---------- */
-
-[data-design="alpine"] .bot-rail-top {
-  --side: var(--pine);
-  --raised: var(--pine-current);
-  --text: var(--pine-text);
-  --text-secondary: var(--pine-text);
-  --text-muted: var(--pine-muted);
-  --hover: var(--pine-current);
-  --current: var(--pine-current);
-  --line: var(--pine-current);
-  --field-line: var(--pine-muted);
-  --accent: var(--pine-text);
-  --light: var(--pine-light);
-  --water: var(--pine-water);
-  --done: var(--pine-done);
-  color: var(--text);
-}
-@media (min-width: 600px) {
-  [data-design="alpine"] .bot-rail {
-    --side: var(--pine);
-    --raised: var(--pine-current);
-    --text: var(--pine-text);
-    --text-secondary: var(--pine-text);
-    --text-muted: var(--pine-muted);
-    --hover: var(--pine-current);
-    --current: var(--pine-current);
-    --line: var(--pine-current);
-    --field-line: var(--pine-muted);
-    --accent: var(--pine-text);
-    --light: var(--pine-light);
-    --water: var(--pine-water);
-    --done: var(--pine-done);
-    color: var(--text);
-  }
-}
-
 /* ---------- A phone: one thing at a time, over the whole width ---------- */
 
 @media (max-width: 599.98px) {
@@ -645,17 +575,6 @@ li[data-threads]:not(:last-child) {
     padding: 12px 16px;
     background: var(--side);
   }
-  /* The running line lies under the top and does not move, as in the rest of the app. */
-  .bot-rail > .runline {
-    position: static;
-    flex: none;
-    width: auto;
-    height: 1px;
-  }
-  .bot-rail > .runline::after {
-    display: none;
-  }
-  .view-switch button,
   .bot-search,
   .bot-search > :is(label, button),
   .bot-needs,

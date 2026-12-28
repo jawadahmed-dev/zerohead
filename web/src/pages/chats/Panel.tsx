@@ -7,7 +7,7 @@ import { useApi } from "../../api/provider";
 import { hasBotCharacter } from "../../api/serverInfo";
 import { CharacterSheet } from "../../components/bots/CharacterSheet";
 import { toneLabel } from "../../components/bots/CharacterFields";
-import { lookOf } from "../../components/character/look";
+import { lookOf } from "@zerohead/design/character";
 import { BotFileSheet } from "../../components/agent/BotFileSheet";
 import { BotPanel, type PanelFold } from "../../components/bots/BotPanel";
 import { whenWords } from "../../components/bots/botList";
@@ -64,6 +64,7 @@ export function Panel({
   agent,
   model,
   threadId,
+  held,
   now,
   search,
   go,
@@ -78,6 +79,8 @@ export function Panel({
   model: BotModel;
   /** The thread that is open. */
   threadId?: TaskId;
+  /** The chats with words that were not sent. A new thread with only those is listed too. */
+  held: ReadonlySet<string>;
   now: number;
   search?: string;
   go: GoTo;
@@ -159,7 +162,7 @@ export function Panel({
         botName={name}
         onClose={onClose}
         work={work}
-        threads={bot.threads.filter((thread) => isListed(thread, new Set(), threadId)).map(threadRow)}
+        threads={bot.threads.filter((thread) => isListed(thread, held, threadId)).map(threadRow)}
         threadLink={(thread) => linkTo(go, chatPath({ agentId, taskId: thread.task_id, search }))}
         currentThreadId={threadId}
         onNewThread={onNewThread}

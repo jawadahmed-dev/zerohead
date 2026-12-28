@@ -99,6 +99,8 @@ async function home(handlers: RpcHandlers, serverApiLevel?: number) {
 }
 
 const title = () => screen.getByRole("heading", { level: 1 });
+/** The sun is up while something needs the owner. */
+const sun = () => document.querySelector(".scene")!.hasAttribute("data-sun");
 
 afterEach(() => {
   window.localStorage.clear();
@@ -106,6 +108,9 @@ afterEach(() => {
 });
 
 describe("Home", () => {
+  // The month's spend stands in the sidebar, beside every screen.
+  const spend = () => screen.findByRole("link", { name: /^Spent this month/ });
+
   it("shows counted spend, estimates and unpriced usage against the company limit", async () => {
     await home({
       "budgets.list": () => ({ budgets: [COMPANY_BUDGET] }),
@@ -114,16 +119,15 @@ describe("Home", () => {
           unpriced_input_tokens: 100, unpriced_output_tokens: 5 }],
       }),
     });
-    const region = await screen.findByRole("region", { name: "Monthly spend" });
-    expect(within(region).getByRole("link")).toHaveAttribute("href", "/budgets");
-    expect(region).toHaveTextContent("$50.00");
-    expect(region).toHaveTextContent("$150.00 remaining");
-    expect(region).toHaveTextContent("Includes estimates");
-    expect(region).toHaveTextContent("Unpriced usage excluded");
-    expect(within(region).getByRole("progressbar")).toHaveAttribute("value", "25");
+    const link = await spend();
+    expect(link).toHaveAttribute("href", "/budgets");
+    await waitFor(() => expect(link).toHaveTextContent("$50.00 of $200.00"));
+    expect(link).toHaveTextContent("Includes estimates");
+    expect(link).toHaveTextContent("Some usage has no price");
+    expect(within(link).getByRole("progressbar", { name: "Company budget used" })).toHaveAttribute("value", "25");
   });
 
-  it("shows only whole cents remaining when the cost includes a fraction of a cent", async () => {
+  it("shows whole cents when the cost includes a fraction of a cent", async () => {
     await home({
       "budgets.list": () => ({ budgets: [COMPANY_BUDGET] }),
       "costs.summary": () => ({
@@ -131,9 +135,9 @@ describe("Home", () => {
           unpriced_input_tokens: 0, unpriced_output_tokens: 0 }],
       }),
     });
-    const region = await screen.findByRole("region", { name: "Monthly spend" });
-    expect(region).toHaveTextContent("$3.52");
-    expect(region).toHaveTextContent("$196.48 remaining");
+    const link = await spend();
+    await waitFor(() => expect(link.querySelector("strong")!.textContent).toBe("$3.52 of $200.00"));
+    expect(link).not.toHaveTextContent(/estimates|no price/);
   });
 
   it("does not show a zero price for exclusively unpriced usage", async () => {
@@ -143,9 +147,9 @@ describe("Home", () => {
           unpriced_input_tokens: 100, unpriced_output_tokens: 5 }],
       }),
     });
-    const region = await screen.findByRole("region", { name: "Monthly spend" });
-    expect(region).toHaveTextContent("Unpriced");
-    expect(region).not.toHaveTextContent("$0.00");
+    const link = await spend();
+    expect(link).toHaveTextContent("Unpriced");
+    expect(link).not.toHaveTextContent("$");
   });
 
   it("is quiet: one sentence, and what finished today with its cost", async () => {
@@ -179,7 +183,7 @@ describe("Home", () => {
     expect(within(rows[2]!).getByRole("link")).toHaveAttribute("href", "/runs/done-3");
     // No log is read for a finished row.
     expect(calls.some((c) => c.method === "runs.log")).toBe(false);
-    expect(title().querySelector("u")).toBeNull();
+    expect(sun()).toBe(false);
     // The failed runs not yet seen are asked for with the new filter.
     expect(calls.some((c) => c.method === "runs.list" && c.params.unseen_failed === true)).toBe(true);
   });
@@ -204,7 +208,7 @@ describe("Home", () => {
     });
     await waitFor(() => expect(title()).toHaveTextContent("One agent is at work."));
     expect(screen.getByText("Nothing needs you right now.")).toBeInTheDocument();
-    const running = screen.getByRole("region", { name: "Running now" });
+    const running = screen.getByRole("region", { name: "Working now" });
     expect(running).toHaveTextContent("Ada is working on Fix the login redirect");
     // The latest step the agent took, in one line; pid and usage lines are never shown.
     expect(await within(running).findByText("Reading the memory page Login flow")).toBeInTheDocument();
@@ -229,7 +233,7 @@ describe("Home", () => {
         entries: [{ seq: 1, at: 1, event: { type: "tool_call", name: "Edit", summary: "/work/site/src/auth/session.rs" } }],
       }),
     });
-    const running = await screen.findByRole("region", { name: "Running now" });
+    const running = await screen.findByRole("region", { name: "Working now" });
     expect(await within(running).findByText("Changing src/auth/session.rs.")).toBeInTheDocument();
   });
 
@@ -322,11 +326,13 @@ describe("Home", () => {
       }),
     });
     await waitFor(() => expect(title()).toHaveTextContent("Five things need you."));
-    expect(title().querySelector("u")).toHaveTextContent("Five things");
+    expect(sun()).toBe(true);
     expect(screen.getByText("Bo keeps working in the meantime.")).toBeInTheDocument();
     const region = screen.getByRole("region", { name: "What needs you" });
     let cards = region.querySelectorAll(".slip");
     expect(cards).toHaveLength(3);
+    // The first in full, the others as rows with the face of who asks.
+    expect(region.querySelectorAll(".need-row")).toHaveLength(2);
     // Oldest approval first; an outside call names the connector and the tool.
     expect(cards[0]).toHaveTextContent("Ada asks: Run echo on Stand-in.");
     expect(cards[0]).toHaveTextContent("Calls echo on Stand-in.");
@@ -351,7 +357,7 @@ describe("Home", () => {
     // Look first opens the task, where the request is the lead.
     expect(within(cards[1] as HTMLElement).getByRole("link", { name: "Look first" })).toHaveAttribute("href", "/tasks/task-14");
     // A run with no task opens the run itself.
-    expect(within(screen.getByRole("region", { name: "Running now" })).getByRole("link")).toHaveAttribute("href", "/runs/run-9");
+    expect(within(screen.getByRole("region", { name: "Working now" })).getByRole("link")).toHaveAttribute("href", "/runs/run-9");
   });
 
   it("approves only through the app's confirmation, with the details and an optional reason", async () => {
@@ -482,7 +488,7 @@ describe("Home", () => {
       "budgets.list": () => ({ budgets: [COMPANY_BUDGET] }),
     });
     await waitFor(() => expect(title()).toHaveTextContent("Everything is stopped."));
-    expect(title().querySelector("u")).toHaveTextContent("stopped");
+    expect(sun()).toBe(true);
     expect(screen.getByText(/\$200\.00 budget is spent, so no agent will start a run\./)).toBeInTheDocument();
     const region = screen.getByRole("region", { name: "What needs you" });
     expect(region).toHaveTextContent("Raise the monthly budget to start again.");
@@ -508,11 +514,35 @@ describe("Home", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "budgets.acknowledge_fault")).toBe(true));
   });
 
-  it("has no second box for a new task: New task is in the bar above", async () => {
-    await home({ "agents.list": () => ({ agents: [ADA] }) });
+  it("has no box for new work: a chat and New task give it", async () => {
+    await home({ "agents.list": () => ({ agents: [ADA, BO] }) });
     await waitFor(() => expect(title()).toHaveTextContent("All quiet."));
-    expect(screen.queryByLabelText("New task")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Add details" })).toBeNull();
+    expect(within(screen.getByRole("main")).queryByLabelText("New task")).toBeNull();
+    expect(within(screen.getByRole("main")).queryByLabelText("Assign task to")).toBeNull();
+  });
+
+  it("counts a question from the Inbox, and answers it once from here", async () => {
+    const user = userEvent.setup();
+    const question = {
+      id: "inbox-1", kind: "question", source: "agent", title: "Which colour for the logo?", body: "",
+      options: [], agent_id: BO.id, created_at: 1, updated_at: 1,
+    };
+    const { calls } = await home(
+      {
+        "agents.list": () => ({ agents: [ADA, BO] }),
+        "inbox.list": () => ({ items: [question], unread_count: 1, needs_count: 1 }),
+        "inbox.answer": () => ({ item: { ...question, done_at: NOW } }),
+      },
+      31,
+    );
+    await waitFor(() => expect(title()).toHaveTextContent("One thing needs you."));
+    const card = screen.getByRole("region", { name: "Bo needs you: Which colour for the logo?" });
+    await user.type(within(card).getByLabelText("Answer Bo"), "Green");
+    await user.dblClick(within(card).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("You answered Bo: Green")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "inbox.answer").map((c) => c.params)).toEqual([
+      { company_id: "comp-1", item_id: "inbox-1", body: "Green" },
+    ]);
   });
 
   it("leaves failed runs out on a computer older than the seen mark", async () => {

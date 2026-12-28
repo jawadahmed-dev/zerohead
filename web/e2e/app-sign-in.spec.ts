@@ -244,7 +244,7 @@ const SCREENS: { name: string; path: string; fake?: () => FakeAppSignIn; then?: 
 ];
 
 for (const vp of [desktop, phone]) {
-  test(`every screen in both designs and themes, on a ${vp.name}`, async ({ browser }) => {
+  test(`every screen in both themes, on a ${vp.name}`, async ({ browser }) => {
     test.setTimeout(600_000);
     const { page, context, watch, computer, open } = await start(browser, vp);
     const csp = await installLoopbackConnectCspSimulation(page, site.dir, site.baseUrl);
@@ -258,7 +258,7 @@ for (const vp of [desktop, phone]) {
         await expect(page.getByText(/^Loading/)).toHaveCount(0);
         await then?.(page, computer.fake);
         await settle(page);
-        const full = `${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `${name}-${look.theme}-${vp.name}`;
         if ((await sheet(page).count()) > 0) {
           await assertSheet(page, full, vp.isPhone);
           if (plain) expect(await sheet(page).evaluate(withoutDetails), full).not.toMatch(TECHNICAL);

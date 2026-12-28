@@ -62,7 +62,7 @@ import { UiBlockStream } from "../../components/ui-blocks";
 import { fileOf, fileQuestions, textDiff, type FileQuestion } from "../../lib/botFiles";
 import { chatPath } from "../../lib/botChats/address";
 import { aroundMapper, closedHold, entryMapper, stillOut, type FileAsk, type NeedAsk } from "../../lib/botChats/entries";
-import { askGrouper, drawnSeq, nameIn, withoutQuestions } from "../../lib/botChats/handoffs";
+import { askGrouper, askIsOver, drawnSeq, nameIn, withoutQuestions } from "../../lib/botChats/handoffs";
 import { keptPlace } from "../../lib/botChats/kept";
 import { replySteps } from "../../lib/botChats/live";
 import type { Outbox } from "../../lib/botChats/outbox";
@@ -107,6 +107,9 @@ export interface ConversationProps {
   back: boolean;
   /** What was done on the way here, as archiving a thread. */
   said?: string;
+  /** Opens and closes the search of every chat, where it is not on the screen already. */
+  onSearch?: () => void;
+  searching?: boolean;
   /** The search stays in the address while other chats are opened. */
   search?: string;
   panelOpen: boolean;
@@ -695,6 +698,8 @@ export function Conversation(props: ConversationProps) {
       return { is: "held", hold: waitHold(chat.wait, name, now) };
     }
     if (bot.state === "paused") return { is: "held", hold: { why: "paused" } };
+    const atWork = [...new Set(asks.filter((one) => !askIsOver(one) && one.state === "working").map((one) => one.bot))];
+    if (atWork.length > 0) return { is: "team", bots: atWork.map((id) => ({ id, name: nameIn(props.names, id) })) };
     if (isMain && summing) return { is: "held", hold: { why: "other", words: `${name} sums up older messages. You can keep writing.` } };
     if (isMain || !wire?.some(isAnswer)) return null;
     // One that failed or is too long waits for him all the same.
@@ -793,6 +798,8 @@ export function Conversation(props: ConversationProps) {
         picker={parity.picker}
         only={parity.only}
         answerOnly={parity.line !== null}
+        onSearch={props.onSearch}
+        searching={props.searching}
         onNewThread={canStart ? () => void newThread() : undefined}
         menu={() => [...menu(), ...parity.menu()]}
         panelOpen={props.panelOpen}

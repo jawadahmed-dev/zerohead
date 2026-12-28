@@ -14,11 +14,25 @@ import "../bots/handoffs/handoffs.css";
  * one that stands in Needs you. The message box of this chat writes to another bot, so the answer
  * is given here.
  */
-export function NeedCard({ companyId, item, bot, look }: { companyId: CompanyId; item: InboxItem; bot: string; look?: Go & { label?: string } }) {
+export function NeedCard({
+  companyId,
+  item,
+  bot,
+  look,
+  slim = false,
+}: {
+  companyId: CompanyId;
+  item: InboxItem;
+  bot: string;
+  look?: Go & { label?: string };
+  /** One line with its answers. The field for words opens with a press. */
+  slim?: boolean;
+}) {
   const id = useId();
   const answer = useAnswerInbox();
   const { busy, error, press } = usePress<"answer">();
   const [text, setText] = useState("");
+  const [writing, setWriting] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const title = item.title.trim() || `${bot} needs you`;
   if (said !== null || (item.done_at !== undefined && item.done_at !== null)) {
@@ -35,6 +49,8 @@ export function NeedCard({ companyId, item, bot, look }: { companyId: CompanyId;
     void press("answer", () =>
       answer.mutateAsync({ company_id: companyId, item_id: item.id, ...(decision ? { choice: words } : { body: words }) }),
     ).then((worked) => worked && setSaid(words));
+  // The computer leaves them out when there are none.
+  const options = item.options ?? [];
   const body = item.body.trim();
   return (
     <section className="chat-card" aria-label={`${bot} needs you: ${title}`}>
@@ -42,21 +58,26 @@ export function NeedCard({ companyId, item, bot, look }: { companyId: CompanyId;
         <StateDot tone="needs" />
         <b dir="auto">{title}</b>
       </p>
-      <p className="chat-small">
-        <bdi>{bot}</bdi> asks this.
+      <p className="chat-small" dir={slim ? "auto" : undefined}>
+        <bdi>{bot}</bdi> asks this.{slim && body && body !== title ? ` ${body}` : ""}
       </p>
-      {body && body !== title ? <p className="chat-small chat-as-typed" dir="auto">{body}</p> : null}
-      {item.options.length > 0 || look ? (
+      {!slim && body && body !== title ? <p className="chat-small chat-as-typed" dir="auto">{body}</p> : null}
+      {options.length > 0 || look || (slim && answers) ? (
         <div className="chat-card-acts">
-          {item.options.map((option) => (
+          {options.map((option) => (
             <button key={option} type="button" className="btn" dir="auto" aria-disabled={busy !== null || undefined} onClick={() => send(option)}>
               {option}
             </button>
           ))}
+          {slim && answers ? (
+            <button type="button" className="btn" aria-expanded={writing} onClick={() => setWriting((open) => !open)}>
+              Answer
+            </button>
+          ) : null}
           {look ? <GoTo go={look} className="btn btn-plain">{look.label ?? "Look"}</GoTo> : null}
         </div>
       ) : null}
-      {answers ? (
+      {answers && (!slim || writing) ? (
         <form
           className="handoff-answer"
           onSubmit={(event: FormEvent) => {
@@ -68,8 +89,9 @@ export function NeedCard({ companyId, item, bot, look }: { companyId: CompanyId;
           <textarea
             id={id}
             rows={1}
+            autoFocus={slim}
             dir="auto"
-            placeholder={item.options.length > 0 ? "Or write something else" : `Answer ${bot}`}
+            placeholder={options.length > 0 ? "Or write something else" : `Answer ${bot}`}
             value={text}
             readOnly={busy !== null}
             onChange={(event) => setText(event.target.value)}

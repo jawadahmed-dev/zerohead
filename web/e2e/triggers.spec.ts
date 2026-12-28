@@ -108,7 +108,7 @@ async function setUp(page: Page, server: RunningServer, isPhone: boolean) {
   await expect(page.getByRole("main").getByRole("link", { name: /Ada/ })).toBeVisible();
 }
 
-test("Composio triggers: turn on, add, events become one task, the cap holds, Home says so, release", async ({
+test("Composio triggers: turn on, add, events become one task, the cap holds, Today says so, release", async ({
   browser,
 }) => {
   ensureScreenshotDirs();
@@ -136,7 +136,7 @@ test("Composio triggers: turn on, add, events become one task, the cap holds, Ho
 
     // Settings → Composio: the key, then triggers on (once).
     await openSection(page, vp.isPhone, "Settings");
-    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Tools/ }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Apps and tools/ }).click();
     const card = page.getByTestId("composio-card");
     await card.getByRole("button", { name: "Use a project key instead" }).click();
     await card.getByLabel("Composio API key").fill(COMPOSIO_KEY);
@@ -193,8 +193,8 @@ test("Composio triggers: turn on, add, events become one task, the cap holds, Ho
     ).toBeVisible({ timeout: 30_000 });
     await deliver(standin.url, "msg_two", { from: "alan@example.com", subject: "Again" });
 
-    // Home says the trigger is held, and offers its page.
-    await openSection(page, vp.isPhone, "Home");
+    // Today says the trigger is held, and offers its page.
+    await openSection(page, vp.isPhone, "Today");
     await expect(
       page.getByText("Gmail: new Gmail message reached its limit of 1 task today"),
     ).toBeVisible({ timeout: 15_000 });

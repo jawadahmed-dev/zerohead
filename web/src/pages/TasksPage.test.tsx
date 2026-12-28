@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Agent, AgentHold, Approval, Run, Task, TaskCostRow } from "../api/types";
@@ -119,10 +119,11 @@ const title = () => screen.getByRole("heading", { level: 1 });
 const rows = () => Array.from(screen.getByRole("main").querySelectorAll<HTMLElement>("a.task-row"));
 const rowOf = (name: RegExp) => within(screen.getByRole("main")).getByRole("link", { name });
 
+const moreFilters = () => screen.getByRole("button", { name: /^More filters/ });
+
 async function openMoreFilters(user: ReturnType<typeof userEvent.setup>) {
-  const summary = screen.getByText(/More filters/);
-  const panel = summary.closest("details");
-  if (!panel?.hasAttribute("open")) await user.click(summary);
+  if (moreFilters().getAttribute("aria-expanded") !== "true") await user.click(moreFilters());
+  expect(moreFilters()).toHaveAttribute("aria-expanded", "true");
 }
 
 function noMatchStatuses() {
@@ -134,15 +135,15 @@ function noMatchStatuses() {
 describe("Tasks", () => {
   it("says there are no tasks yet, in a sentence, and the box to write one is there", async () => {
     await tasks({});
-    await waitFor(() => expect(title()).toHaveTextContent("No tasks yet."));
-    expect(screen.getByText("Write one below and give it to an agent.")).toBeInTheDocument();
+    await waitFor(() => expect(title()).toHaveTextContent(/^Tasks$/));
+    expect(await screen.findByText("No tasks yet. Write one below and give it to an agent.")).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("New task")).toBeInTheDocument();
   });
 
   it("says what is happening while it loads", async () => {
     await tasks({ "tasks.list": () => NEVER_ANSWERED });
-    expect(title()).toHaveTextContent("One moment.");
+    expect(title()).toHaveTextContent(/^Tasks$/);
     expect(screen.getByText("Loading your tasks.")).toBeInTheDocument();
     expect(rows()).toHaveLength(0);
   });
@@ -156,23 +157,49 @@ describe("Tasks", () => {
     expect(await screen.findByText("the database is locked")).toBeInTheDocument();
   });
 
-  it("titles the list with what waits on the owner, and lists what waits first", async () => {
+  it("groups the list by what each task needs, what waits on the owner first", async () => {
+    const user = userEvent.setup();
     await tasks();
-    await waitFor(() => expect(title()).toHaveTextContent("Two tasks wait on you."));
-    expect(title().querySelector("u")).toHaveTextContent("Two tasks");
-    // Four open and one running; "finished today" counts a done task of this device's day.
-    expect(screen.getByText(/Four open, one running/)).toBeInTheDocument();
-    // Open (the default): the two that wait, then the one that runs, then the rest.
     await waitFor(() => expect(rows()).toHaveLength(4));
-    expect(rows().map((r) => r.textContent)).toEqual([
-      expect.stringContaining("Fix the login redirect"),
-      expect.stringContaining("Answer the refund question"),
-      expect.stringContaining("Compare competitor pricing"),
-      expect.stringContaining("Write the December changelog"),
+    expect(title()).toHaveTextContent(/^Tasks$/);
+    const main = within(screen.getByRole("main"));
+    const sections = main.getAllByRole("heading", { level: 2 }).map((h) => [
+      h.textContent,
+      ...within(h.closest("section")!).getAllByRole("link").map((l) => l.querySelector(".task-title")!.textContent),
     ]);
+    expect(sections).toEqual([
+      ["Needs you 1", "Fix the login redirect"],
+      ["Working now", "Compare competitor pricing"],
+      ["Couldn’t finish", "Answer the refund question"],
+      ["Next", "Write the December changelog"],
+    ]);
+    // The number of what waits stands with the other filters.
+    await openMoreFilters(user);
+    expect(screen.getByRole("link", { name: /^Waiting on you/ })).toHaveTextContent("Waiting on you2");
+    expect(screen.getByRole("button", { name: "By what it needs" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("groups the list: what waits on you, then each agent in the Team's order, then Unassigned", async () => {
+  it("shows Every week only on a computer with routines, and it stays in the address", async () => {
+    const user = userEvent.setup();
+    const { router } = await tasks(FULL, "/tasks", 17);
+    await user.click(await screen.findByRole("link", { name: "Every week" }));
+    expect(router.state.location.search).toBe("?view=week");
+    expect(await screen.findByText(/^Nothing is regular yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Every week" })).toHaveAttribute("aria-current", "true");
+    expect(rows()).toHaveLength(0);
+    await user.click(screen.getByRole("link", { name: "Now" }));
+    expect(router.state.location.search).toBe("");
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    cleanup();
+
+    const older = await tasks(FULL, "/tasks?view=week", 16);
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    expect(screen.queryByRole("link", { name: "Every week" })).toBeNull();
+    expect(older.calls.some((c) => c.method === "routines.list")).toBe(false);
+  });
+
+  it("groups By agent: what waits on you, then each agent in the Team's order, then Unassigned", async () => {
+    window.localStorage.setItem("zerohead.tasks_grouping", "agent");
     await tasks({
       ...FULL,
       "tasks.list": () => ({
@@ -184,13 +211,13 @@ describe("Tasks", () => {
     const headings = main.getAllByRole("heading", { level: 2 });
     // The face's letter is hidden: the heading's name is the agent's.
     expect(headings.map((h) => h.textContent?.replace(/^[A-Z](?=[A-Z])/, ""))).toEqual([
-      "Waiting on you",
+      "Needs you 2",
       "Ada",
       "Bo",
       "Unassigned",
     ]);
-    const section = (name: string) => main.getByRole("heading", { level: 2, name }).closest("section")!;
-    expect(within(section("Waiting on you")).getAllByRole("link").map((l) => l.textContent)).toEqual([
+    const section = (name: string) => main.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) }).closest("section")!;
+    expect(within(section("Needs you")).getAllByRole("link").map((l) => l.textContent)).toEqual([
       expect.stringContaining("Fix the login redirect"),
       expect.stringContaining("Answer the refund question"),
     ]);
@@ -205,9 +232,10 @@ describe("Tasks", () => {
     const user = userEvent.setup();
     await tasks();
     await waitFor(() => expect(rows()).toHaveLength(4));
+    await openMoreFilters(user);
     const switcher = within(screen.getByRole("group", { name: "Show the list" }));
-    // By agent is the default.
-    expect(switcher.getByRole("button", { name: "By agent" })).toHaveAttribute("aria-pressed", "true");
+    // By what it needs is the default.
+    expect(switcher.getByRole("button", { name: "By what it needs" })).toHaveAttribute("aria-pressed", "true");
     await user.click(switcher.getByRole("button", { name: "All together" }));
     expect(switcher.getByRole("button", { name: "All together" })).toHaveAttribute("aria-pressed", "true");
     expect(within(screen.getByRole("main")).queryAllByRole("heading", { level: 2 })).toHaveLength(0);
@@ -223,13 +251,17 @@ describe("Tasks", () => {
   });
 
   it("opens on the choice kept on this device", async () => {
+    const user = userEvent.setup();
     window.localStorage.setItem("zerohead.tasks_grouping", "flat");
     await tasks();
     await waitFor(() => expect(rows()).toHaveLength(4));
+    expect(within(screen.getByRole("main")).queryAllByRole("heading", { level: 2 })).toHaveLength(0);
+    await openMoreFilters(user);
     expect(screen.getByRole("button", { name: "All together" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("draws one section when the agent filter is on", async () => {
+  it("draws one section By agent when the agent filter is on", async () => {
+    window.localStorage.setItem("zerohead.tasks_grouping", "agent");
     await tasks(FULL, `/tasks?agent=${ADA.id}`);
     await waitFor(() => expect(rows()).toHaveLength(3));
     const headings = within(screen.getByRole("main")).getAllByRole("heading", { level: 2 });
@@ -240,6 +272,7 @@ describe("Tasks", () => {
   });
 
   it("says each state in words, with the agent, the project and the cost", async () => {
+    window.localStorage.setItem("zerohead.tasks_grouping", "agent");
     await tasks();
     await waitFor(() => expect(rows()).toHaveLength(4));
     // A row that waits says the question, in place of who has it: the face says who.
@@ -290,19 +323,21 @@ describe("Tasks", () => {
     const { router } = await tasks();
     await waitFor(() => expect(rows()).toHaveLength(4));
     const filters = screen.getByRole("navigation", { name: "Show tasks" });
-    expect(within(filters).getByRole("link", { name: /^Open/ })).toHaveAttribute("aria-current", "true");
+    expect(within(filters).getByRole("link", { name: "Now" })).toHaveAttribute("aria-current", "true");
+    await openMoreFilters(user);
+    const others = screen.getByRole("navigation", { name: "Show other tasks" });
 
-    await user.click(within(filters).getByRole("link", { name: /^Waiting on you/ }));
+    await user.click(within(others).getByRole("link", { name: /^Waiting on you/ }));
     expect(router.state.location.search).toBe("?show=waiting");
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(within(filters).getByRole("link", { name: /^Waiting on you/ })).toHaveAttribute("aria-current", "true");
+    expect(within(others).getByRole("link", { name: /^Waiting on you/ })).toHaveAttribute("aria-current", "true");
 
     await user.click(within(filters).getByRole("link", { name: "Finished" }));
     await waitFor(() => expect(rows()).toHaveLength(1));
     expect(rowOf(/Update the pricing page/)).toHaveTextContent("Finished 10 minutes ago");
     expect(rowOf(/Update the pricing page/)).toHaveTextContent("$0.42");
 
-    await user.click(within(filters).getByRole("link", { name: "All" }));
+    await user.click(within(others).getByRole("link", { name: "All" }));
     await waitFor(() => expect(rows()).toHaveLength(5));
 
     // Back keeps the choice before it.
@@ -374,14 +409,16 @@ describe("Tasks", () => {
     await tasks({
       ...FULL,
       "tasks.list": () => ({ tasks: [parent, child, other] }),
-      "approvals.list": () => ({ approvals: [] }),
+      "approvals.list": () => ({ approvals: [approval("ap-1", parent.id), approval("ap-2", other.id)] }),
       "runs.list": () => ({ runs: [] }),
     });
     await waitFor(() => expect(rows()).toHaveLength(3));
     await openMoreFilters(user);
+    const waitingCount = () => screen.getByRole("link", { name: /^Waiting on you/ }).textContent;
+    expect(waitingCount()).toBe("Waiting on you2");
     await user.type(screen.getByLabelText("Filter by title or number"), " launch ");
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(screen.getByRole("link", { name: /^Open/ })).toHaveTextContent("2");
+    expect(waitingCount()).toBe("Waiting on you1");
     await user.clear(screen.getByLabelText("Filter by title or number"));
     await user.type(screen.getByLabelText("Filter by title or number"), "#27");
     await waitFor(() => expect(rows()).toHaveLength(1));
@@ -472,7 +509,7 @@ describe("Tasks", () => {
     await user.type(input, "a");
     await user.clear(input);
     expect(input).toHaveValue("");
-    expect(screen.getByText(/More filters/).closest("details")).toHaveAttribute("open");
+    expect(moreFilters()).toHaveAttribute("aria-expanded", "true");
     await user.type(input, "b");
     expect(input).toHaveValue("b");
   });
@@ -632,7 +669,9 @@ describe("Tasks board", () => {
     expect(column("In progress 2")).toHaveTextContent("Running, 3 min");
     expect(column("To do 1")).toHaveTextContent("Waiting on you");
     const filters = within(screen.getByRole("navigation", { name: "Show tasks" }));
-    await user.click(filters.getByRole("link", { name: /^Waiting/ }));
+    await openMoreFilters(user);
+    const others = within(screen.getByRole("navigation", { name: "Show other tasks" }));
+    await user.click(others.getByRole("link", { name: /^Waiting/ }));
     expect(router.state.location.search).toBe("?view=board&show=waiting");
     expect(within(column("Task board")).getAllByRole("link")).toHaveLength(2);
     expect(column("In progress 1")).toHaveTextContent(FAILED.title);
@@ -640,9 +679,9 @@ describe("Tasks board", () => {
     expect(headings()).toEqual(["Done 1", "Cancelled 1"]);
     expect(column("Done 1")).toHaveTextContent(DONE.title);
     expect(column("Cancelled 1")).toHaveTextContent(cancelled.title);
-    await user.click(filters.getByRole("link", { name: "All" }));
+    await user.click(others.getByRole("link", { name: "All" }));
     expect(headings()).toHaveLength(7);
-    await user.click(screen.getByText("More filters"));
+    await openMoreFilters(user);
     await user.selectOptions(screen.getByLabelText("Filter by status"), "cancelled");
     expect(headings()).toEqual(["Cancelled 1"]);
     await user.click(within(column("Cancelled 1")).getByRole("link"));
@@ -767,7 +806,7 @@ describe("Tasks board", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     drop(parent, "Done 0");
     expect(screen.getByRole("alert")).toBeInTheDocument();
-    await user.click(screen.getByText("More filters"));
+    await openMoreFilters(user);
     await user.selectOptions(screen.getByLabelText("Filter by project"), "proj-1");
     expect(screen.queryByRole("alert")).toBeNull();
   });

@@ -23,7 +23,7 @@ import type { EntryOf } from "../chatTypes";
 import { HandoffCard, HandoffResult, type HandoffCardProps } from "./HandoffCard";
 import { HandoffPermission, type HandoffPermissionProps } from "./HandoffPermission";
 import type { AskedPlace, AskedRow, ReturnedRow } from "./handoffTypes";
-import { askedLine, detailCost, groupNote, groupWords, namesWords, outsideAsker, returnedWords, stopWords } from "./handoffWords";
+import { askedLine, detailCost, groupNote, namesWords, outsideAsker, returnedWords, stopWords } from "./handoffWords";
 import { LimitCard } from "./LimitCard";
 import { OutsideActionCard, OutsideDetails } from "./OutsideActionCard";
 import { StopWorkSheet } from "./StopWorkSheet";
@@ -146,17 +146,31 @@ describe("the line of one bot that asked another", () => {
   });
 
   it("puts several from one reply together, each with its own state and Stop", async () => {
-    const { onAct } = card(GROUP);
+    const call = later();
+    const onAct = vi.fn(() => call.promise);
+    card(GROUP, { onAct });
     const group = screen.getByRole("region", { name: "What Ada asked 3 bots" });
     expect(within(group).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(group).getByText("1 waits on you · 1 working · 1 finished")).toBeInTheDocument();
+    expect(within(group).getByText("1 of 3 done")).toBeInTheDocument();
+    for (const words of ["Working, 4 min", "Finished in 1 min · $0.12", "Waiting on you: Send an email to Druckhaus Mitte"]) {
+      expect(within(group).getByText(words)).toBeInTheDocument();
+    }
+    expect(within(group).getByRole("link", { name: "Open Ask the printer for a date, for Dee" })).toHaveAttribute("href", "#work/g3");
     expect(within(group).getByText("Ada gets the results together and answers once.")).toBeInTheDocument();
-    await userEvent.click(within(group).getByRole("button", { name: "Stop the work of Dee" }));
-    expect(onAct).toHaveBeenCalledWith({ do: "stop", id: "g3" });
+    // What is over has nothing to stop.
+    expect(within(group).queryByRole("button", { name: "More for the work of Cy" })).toBeNull();
+    const stop = async () => {
+      await userEvent.click(within(group).getByRole("button", { name: "More for the work of Dee" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Stop the work of Dee" }));
+    };
+    await stop();
+    await stop();
+    expect(onAct.mock.calls).toEqual([[{ do: "stop", id: "g3" }]]);
+    call.reject(new Error("The computer is not reachable."));
+    expect(await within(group).findByRole("alert")).toHaveTextContent("The computer is not reachable.");
   });
 
-  it("counts a group, and says nothing about an answer that is there or was not wanted", () => {
-    expect(groupWords(EVERY_STATE, "Ada", NOW)).toBe("8 wait on you · 2 working · 5 waiting · 4 finished · 6 without a result");
+  it("says nothing about an answer that is there or was not wanted", () => {
     const over = GROUP.map((each) => ({ ...each, state: "done" as const, wait: null }));
     expect(groupNote(over, "Ada", NOW)).toBeNull();
     expect(groupNote(GROUP.map((each) => ({ ...each, reply: "none" as const })), "Ada", NOW)).toBeNull();

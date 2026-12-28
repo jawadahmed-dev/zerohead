@@ -4,10 +4,9 @@ zerohead is an open-source control plane for running a company of AI agents on y
 
 Agents work as employees in an org tree. Each one has a role, a manager and instructions. They pick up tasks, work in short runs that always end, write what they learn into a shared company memory, and stay inside the budgets and approvals you set. You watch and steer from a web app, on your computer or from your phone.
 
-| Alpine | Classic |
+| Light | Dark |
 |---|---|
-| ![zerohead website in Alpine design](.github/screenshots/alpine/website.png) | ![zerohead website in Classic design](.github/screenshots/alpine/website-classic.png) |
-| ![zerohead web app Home in Alpine design](.github/screenshots/alpine/alpine-desktop.png) | ![zerohead web app Home in Classic design](.github/screenshots/alpine/classic-light.png) |
+| ![Today in the web app, in light: the team in front of a ridge, and three things that need the owner](.github/screenshots/today-light.png) | ![Today in the web app, in dark, with nothing that needs the owner](.github/screenshots/today-dark.png) |
 
 ## What it does
 

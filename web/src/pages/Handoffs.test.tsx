@@ -52,7 +52,7 @@ async function open(entry: string, options: { level?: number; handlers?: RpcHand
     "tasks.comments": () => ({ comments: [] }),
     "ui_blocks.list": () => [],
     "lenses.list": () => [],
-    ...Object.fromEntries(["list", "open", "entries", "content", "read", "looking", "live", "settings", "send"].map((name) => answer(`bot_chats.${name}`, chats))),
+    ...Object.fromEntries(["list", "open", "entries", "content", "read", "looking", "live", "settings", "send", "stop"].map((name) => answer(`bot_chats.${name}`, chats))),
     ...Object.fromEntries(
       [
         "handoffs.settings", "handoffs.configure", "handoffs.revoke", "handoffs.decide", "handoffs.get", "handoffs.stop",
@@ -135,7 +135,35 @@ describe("in the chat", () => {
     fake.ask(wireAsk("h2", { what: "Ask the printer", state: "done", ended_at: Date.now() }));
     await open("/chats/ada");
     const group = await waitFor(() => transcript().getByRole("region", { name: "What Ada asked 2 bots" }));
-    expect(within(group).getByText("1 working · 1 finished")).toBeInTheDocument();
+    expect(within(group).getByText("1 of 2 done")).toBeInTheDocument();
+    await userEvent.click(within(group).getByRole("button", { name: "More for the work of Bo" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Stop the work of Bo" }));
+    const sheet = await screen.findByRole("dialog", { name: "Stop Bo’s work?" });
+    expect(asked("handoffs.stop")).toEqual([]);
+    await userEvent.dblClick(within(sheet).getByRole("button", { name: "Stop the work" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(asked("handoffs.stop")).toEqual([{ company_id: "comp-1", handoff_id: "h1:1" }]);
+  });
+
+  it("says who still works for the chat, and stops everything after a question, once", async () => {
+    fake.ask(wireAsk("h1"));
+    fake.ask(wireAsk("h2", { bot: "cy", what: "Ask the printer" }));
+    const { news } = await open("/chats/ada", {
+      handlers: { "agents.list": (params) => ({ agents: params.archived || params.deleted ? [] : [ADA, BO, { ...BO, id: "cy", name: "Cy" }] }) },
+    });
+    expect(await screen.findByText("Bo and Cy are still working on this")).toBeInTheDocument();
+    fake.returns("h2:1", "On Friday.");
+    await news();
+    expect(await screen.findByText("Bo is still working on this")).toBeInTheDocument();
+    const stops = () => chats.calls.filter(({ method }) => method === "bot_chats.stop").map(({ params }) => params);
+    await userEvent.click(main().getByRole("button", { name: "Stop" }));
+    const sheet = await screen.findByRole("dialog", { name: "Stop what Ada does for this chat?" });
+    // Nobody answers now, so there is no reply to stop.
+    expect(within(sheet).queryByRole("button", { name: "Stop the reply" })).toBeNull();
+    expect(stops()).toEqual([]);
+    await userEvent.dblClick(within(sheet).getByRole("button", { name: "Stop everything" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(stops()).toEqual([{ company_id: "comp-1", task_id: "chat-ada" }]);
   });
 
   it("opens the work beside the chat, tells it, and Back closes it", async () => {

@@ -78,7 +78,7 @@ for (const size of SIZES) {
       const sideAgents = page.locator(".side .agents");
       const openBo = async () => {
         await openSection(page, size.isPhone, "Agents");
-        await main(page).getByRole("list", { name: "Your team" }).getByRole("link", { name: /^Bo/ }).click();
+        await main(page).getByRole("list", { name: "Your team", exact: true }).getByRole("link", { name: /^Bo/ }).click();
         await expect(main(page).getByRole("heading", { level: 1, name: "Bo" })).toBeVisible();
       };
 
@@ -102,9 +102,7 @@ for (const size of SIZES) {
       const banner = main(page).getByRole("status", { name: "Archived" });
       await expect(banner).toContainText("Deleted for good on");
       await expect(main(page).getByRole("button", { name: "Run now" })).toHaveCount(0);
-      // On a phone the agents are at the top of Home and nowhere else.
-      if (size.isPhone) await expect(page.locator(".strip-agents")).toHaveCount(0);
-      else await expect(sideAgents).not.toContainText("Bo");
+      if (!size.isPhone) await expect(sideAgents).not.toContainText("Bo");
       await shoot(page, size, "agent-archived");
 
       const { tasks } = await rpc<{ tasks: { title: string; assignee_agent_id: string | null }[] }>(
@@ -114,9 +112,15 @@ for (const size of SIZES) {
       );
       expect(tasks.find((t) => t.title === "Write the pricing page")?.assignee_agent_id).toBeNull();
 
+      // Nor does it stand in the landscape on Today.
+      await openSection(page, size.isPhone, "Today");
+      const onStage = page.getByRole("list", { name: "Your team now" });
+      await expect(onStage).toContainText("Cy");
+      await expect(onStage).not.toContainText("Bo");
+
       // ---- Team: the archive is a collapsed row at the end ----
       await openSection(page, size.isPhone, "Agents");
-      const team = main(page).getByRole("list", { name: "Your team" });
+      const team = main(page).getByRole("list", { name: "Your team", exact: true });
       await expect(team.getByRole("link", { name: /^Cy/ })).toContainText("Reports to Ada");
       await expect(team).not.toContainText("Bo");
       await main(page).getByText("Archived (1)").click();
@@ -143,7 +147,7 @@ for (const size of SIZES) {
       await dialog.getByRole("button", { name: "Delete for good" }).click();
       await expect(page).toHaveURL(/\/agents$/);
       await expect(main(page).getByText(/^Archived \(/)).toHaveCount(0);
-      await expect(main(page).getByRole("list", { name: "Your team" })).not.toContainText("Bo");
+      await expect(main(page).getByRole("list", { name: "Your team", exact: true })).not.toContainText("Bo");
       const { agent: gone } = await rpc<{ agent: { deleted_at?: number } }>(page, "agents.get", {
         company_id,
         agent_id: bo,

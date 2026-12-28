@@ -85,7 +85,7 @@ for (const size of SIZES) {
       );
 
       // Home says so, once, plainly.
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");
       expect(await page.locator("html").getAttribute("data-agents-state")).toBe("needs");
       const main = page.getByRole("main");
@@ -100,10 +100,10 @@ for (const size of SIZES) {
       await form.getByLabel("Assignee", { exact: true }).selectOption({ label: "Ada — Engineer" });
       await form.getByRole("button", { name: "Create task" }).click();
       await expect(page).toHaveURL(/\/tasks\//);
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await schedulerPass(page);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");
-      await expect(page.getByRole("region", { name: "Running now" })).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Working now" })).toHaveCount(0);
 
       // The list: one quiet row per tool. Nothing is installed (the server's PATH has no agent
       // tool), and nothing but the row shows until Details or Install is pressed.
@@ -141,7 +141,7 @@ for (const size of SIZES) {
       await shoot(page, size, "agent-tools-connected");
 
       // The waiting task runs now, and finishes.
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("All quiet.", { timeout: 60_000 });
       await expect(page.getByRole("region", { name: "Finished today" })).toContainText(
         "Ada finished Ship the thing",
@@ -156,7 +156,7 @@ for (const size of SIZES) {
       await again.getByRole("button", { name: "Disconnect Claude Code" }).click();
       await expect(again.getByTestId("tool-state")).toHaveText("Installed, not connected");
       await expect(again.getByRole("button", { name: "Connect Claude Code" })).toBeVisible();
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");
 
       watch.assertClean();

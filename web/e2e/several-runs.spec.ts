@@ -14,7 +14,7 @@ import { FAKE_AGENT_BIN, startZeroheadServer } from "./server";
 
 // One agent with several runs at once (`plan/51` §4). The agents and tasks are the server's; every
 // agent there is paused, so nothing runs. The page's socket answers for the runs, and says that the
-// agents are active. Pictures of both designs in light and dark, on a computer and on a phone.
+// agents are active. Pictures in light and dark, on a computer and on a phone.
 
 const DESKTOP = { name: "desktop", width: 1280, height: 800, isPhone: false };
 const PHONE = { name: "phone", width: 390, height: 844, isPhone: true };
@@ -129,7 +129,7 @@ test("an agent that works and answers at once, on every screen and look", async 
     for (const viewport of [DESKTOP, PHONE]) {
       await page.setViewportSize(viewport);
       for (const look of APPEARANCES) {
-        const name = (screen: string) => `several-runs-${viewport.name}-${look.design}-${look.theme}-${screen}`;
+        const name = (screen: string) => `several-runs-${viewport.name}-${look.theme}-${screen}`;
         const shoot = async (screen: string) => {
           await page.evaluate(() => document.fonts.ready);
           await assertScreenLayout(page, name(screen), viewport, { targetWidth: viewport.isPhone });
@@ -138,9 +138,9 @@ test("an agent that works and answers at once, on every screen and look", async 
         await setAppearance(page, look);
         await page.goto(server.baseUrl);
 
-        // ---- Home: three agents at work, a row for each run ----
+        // ---- Today: three agents at work, a row for each run ----
         await expect(page.getByRole("heading", { level: 1, name: "Three agents are at work." })).toBeVisible();
-        const running = main.getByRole("region", { name: "Running now" });
+        const running = main.getByRole("region", { name: "Working now" });
         await expect(running.locator(".run-title")).toHaveText([
           "Ada is answering",
           "Cy is answering",
@@ -150,9 +150,7 @@ test("an agent that works and answers at once, on every screen and look", async 
           "Ada is working on Fix the login redirect",
         ]);
         await expect(running.getByText("Changing src/auth/session.rs.")).toBeVisible();
-        if (viewport.isPhone) {
-          await expect(sidebar.getByRole("link", { name: `Ada: ${ada}` })).toBeVisible();
-        } else {
+        if (!viewport.isPhone) {
           // A title too long for the sidebar is cut, and what follows it stays in view.
           const line = sidebar.getByTitle("Draw the launch page and every picture it needs · also answering");
           const more = line.getByText(" · also answering");
@@ -167,7 +165,7 @@ test("an agent that works and answers at once, on every screen and look", async 
 
         // ---- Team ----
         await page.goto(`${server.baseUrl}/agents`);
-        await expect(main.getByRole("list", { name: "Your team" }).getByRole("link").filter({ hasText: "Engineer" })).toContainText(ada);
+        await expect(main.getByRole("list", { name: "Your team", exact: true }).getByRole("link").filter({ hasText: "Engineer" })).toContainText(ada);
         await shoot("team");
 
         // ---- The agent: each running run has its own Stop, in the column of the costs ----

@@ -507,5 +507,6 @@ it("says the tool, the model and the cost of a reply, and never $0 for a price t
   await said("Done.");
   expect(messages().getByText(/^Claude Code · .*\$0\.02/)).toBeInTheDocument();
   expect(messages().getByText(/^Codex · .*Price not known/)).toBeInTheDocument();
-  expect(screen.queryByText(/\$0\.00/)).toBeNull();
+  // The sidebar says what the company spent, which can be nothing.
+  expect(within(screen.getByRole("main")).queryByText(/\$0\.00/)).toBeNull();
 });
