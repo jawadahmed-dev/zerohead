@@ -16,15 +16,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -79,19 +76,9 @@ fun rememberWork(say: (Throwable) -> String = { it.words() }): Work {
     return remember(scope) { Work(scope, say) }
 }
 
-/** How many main buttons the screen has. With none, **New task** at the top is the main one. */
-internal val LocalMainButtons = staticCompositionLocalOf<MutableIntState?> { null }
-
 /** The action the owner most likely wants. At most one on a screen (`.btn-main`). */
 @Composable
 fun MainButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, icon: ImageVector? = null, onClick: () -> Unit) {
-    val count = LocalMainButtons.current
-    if (count != null) {
-        DisposableEffect(count) {
-            count.intValue++
-            onDispose { count.intValue-- }
-        }
-    }
     val colors = Zh.colors
     ButtonBox(text, modifier, enabled, icon, colors.action, colors.action, colors.actionText, if (LocalInTicket.current) 20.dp else 14.dp, onClick = onClick)
 }

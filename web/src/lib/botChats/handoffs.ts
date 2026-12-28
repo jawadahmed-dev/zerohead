@@ -96,6 +96,7 @@ export function askedRow(ask: BotAsk, names: Names, now: number, why: (run: BotR
     id: ask.id,
     ...(task ? { task_id: task.id } : {}),
     bot,
+    bot_id: ask.bot,
     what: ask.what,
     state,
     reply: ask.reply,

@@ -306,18 +306,35 @@ describe("what waits for the owner", () => {
     expect(rowWords(row(over), "Ada", NOW)).toEqual({ words, actions });
   });
 
-  it("names each button of the live card after its thread", async () => {
+  /** Opens the menu of one row and presses an item. */
+  const choose = async (menu: string, item: RegExp) => {
+    await userEvent.click(screen.getByRole("button", { name: menu }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+  };
+
+  it("names each button and menu of the live card after its thread, and sends each act once", async () => {
     const { props } = transcript();
+    expect(within(screen.getByRole("region", { name: "What Ada started" })).getByText("1 of 2 done")).toBeInTheDocument();
     const card = screen.getAllByRole("list", { name: "Threads of Ada" })[0]!;
     await userEvent.click(within(card).getByRole("button", { name: "Bring over the result of Launch email" }));
-    await userEvent.click(within(card).getByRole("button", { name: "Dismiss the result of Launch email" }));
-    await userEvent.click(within(card).getByRole("button", { name: "Stop Find a printer" }));
+    await choose("More for Launch email", /^Dismiss/);
+    await choose("More for Find a printer", /^Stop$/);
     expect(vi.mocked(props.onAct).mock.calls.map(([act]) => act)).toEqual([
       { do: "bring", task_id: "email" },
       { do: "dismiss", task_id: "email" },
       { do: "stop", task_id: "printer" },
     ]);
+    expect(within(card).getByRole("link", { name: "Open Launch email" })).toHaveAttribute("href", "#thread/email");
     expect(within(card).getByRole("link", { name: "Open Find a printer" })).toHaveAttribute("href", "#thread/printer");
+  });
+
+  it("keeps every button of work that stands alone in sight", async () => {
+    const onAct = vi.fn();
+    const rows: WorkRow[] = [{ task_id: "t1", title: "Launch email", state: "done", by_bot: true, answer: "ready" }];
+    transcript({ entries: [{ seq: 1, kind: "work", created_at: NOW, rows }], onAct });
+    expect(screen.queryByRole("button", { name: "More for Launch email" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss the result of Launch email" }));
+    expect(onAct.mock.calls).toEqual([[{ do: "dismiss", task_id: "t1" }]]);
   });
 
   it("goes on with the thread whose card was pressed", async () => {
@@ -536,6 +553,17 @@ describe("the message box", () => {
     expect(send).toBeEnabled();
   });
 
+  it.each([
+    [["Bo"], "Bo is still working on this"],
+    [["Bo", "Cy"], "Bo and Cy are still working on this"],
+  ])("says who still works when nobody answers, with Stop: %o", async (names, words) => {
+    const { props, send } = composer({ status: { is: "team", bots: names.map((name) => ({ id: name, name })) } });
+    expect(screen.getByText(words)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(vi.mocked(props.onAct).mock.calls).toEqual([[{ do: "stop_reply" }]]);
+    expect(send).toBeEnabled();
+  });
+
   it("makes Send a plain button while something waits for the owner", () => {
     expect(composer({ plainSend: true }).send).not.toHaveClass("btn-main");
   });
@@ -699,7 +727,8 @@ describe("the top row", () => {
   it("says who it is, what it does and what applies in this chat", async () => {
     const props = head({ answerOnly: true });
     expect(screen.getByRole("heading", { name: "Ada" })).toBeInTheDocument();
-    expect(screen.getByText("Lead · Waiting for Bo")).toBeInTheDocument();
+    expect(screen.getByText("Lead")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for Bo")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Model: Answer only · Opus 5.6 · High. Change" }));
     await userEvent.click(screen.getByRole("button", { name: "New thread" }));
     await userEvent.click(screen.getByRole("button", { name: "Ada’s work and files" }));

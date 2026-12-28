@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -123,6 +124,8 @@ fun <T> Select(
     enabled: Boolean = true,
     /** As small as its words (`.dock-target`), and not as wide as the page. */
     compact: Boolean = false,
+    /** Drawn in place of the choice's own words, without a line around it (`.dock-who`). */
+    shown: (@Composable RowScope.() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     val colors = Zh.colors
@@ -131,13 +134,14 @@ fun <T> Select(
     Box(modifier.alpha(if (enabled) 1f else 0.6f)) {
         Row(
             (if (compact) Modifier else Modifier.fillMaxWidth())
-                .clip(shape).background(colors.raised).press(Role.DropdownList, enabled, shape) { open = true }.border(1.dp, colors.fieldLine, shape)
+                .clip(shape).background(if (shown != null) colors.hover else colors.raised).press(Role.DropdownList, enabled, shape) { open = true }
+                .then(if (shown != null) Modifier else Modifier.border(1.dp, colors.fieldLine, shape))
                 .semantics(mergeDescendants = true) { contentDescription = "$label, $word" }
                 .heightIn(min = Finger).padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp),
             Arrangement.spacedBy(8.dp),
             Alignment.CenterVertically,
         ) {
-            Text(word, Modifier.weight(1f, fill = !compact), Zh.type.field, if (compact) colors.textSecondary else colors.text, maxLines = if (compact) 1 else Int.MAX_VALUE)
+            if (shown != null) shown() else Text(word, Modifier.weight(1f, fill = !compact), Zh.type.field, if (compact) colors.textSecondary else colors.text, maxLines = if (compact) 1 else Int.MAX_VALUE)
             Icon(Lucide.ChevronDown, size = 15.dp, color = colors.textMuted)
         }
         if (open) Options(label, options, value, onValue, end = false) { open = false }
@@ -175,15 +179,15 @@ fun Check(
 
 /** On or off, said beside it (`.line-switch`). It is saved as soon as it is pressed. */
 @Composable
-fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null, enabled: Boolean = true, indicatorFirst: Boolean = false) {
+fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, note: String? = null, enabled: Boolean = true, strong: Boolean = false) {
     val colors = Zh.colors
-    val at by animateDpAsState(if (on) 16.dp else 2.dp, if (Zh.still) snap() else tween(150, easing = Ease), "switch")
+    val at by animateDpAsState(if (on) 21.dp else 3.dp, if (Zh.still) snap() else tween(150, easing = Ease), "switch")
     val indicator: @Composable () -> Unit = {
         Box(
-            Modifier.width(34.dp).height(20.dp).background(if (on) colors.current else Color.Transparent, CircleShape)
-                .border(if (indicatorFirst) 1.5.dp else 1.dp, if (on) colors.text else colors.fieldLine, CircleShape),
+            Modifier.width(44.dp).height(26.dp).background(if (on) colors.action else Color.Transparent, CircleShape)
+                .border(1.dp, if (on) colors.action else colors.fieldLine, CircleShape),
         ) {
-            Box(Modifier.offset(at, 3.dp).size(14.dp).background(if (on) colors.text else colors.textMuted, CircleShape))
+            Box(Modifier.offset(at, 3.dp).size(20.dp).background(if (on) colors.actionText else colors.textMuted, CircleShape))
         }
     }
     Row(
@@ -193,12 +197,11 @@ fun Switch(label: String, on: Boolean, onChange: (Boolean) -> Unit, modifier: Mo
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        if (indicatorFirst) indicator()
         Column(Modifier.weight(1f)) {
-            Text(label)
+            Text(label, style = if (strong) Zh.type.strong else Zh.type.body)
             if (note != null) Note(note, color = colors.textSecondary)
         }
-        if (!indicatorFirst) indicator()
+        indicator()
     }
 }
 
@@ -277,7 +280,7 @@ fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, icon: ImageVe
     }
 }
 
-/** Two or three choices in one frame with room around the one that is on (`.segmented`). [raised] fills the frame. */
+/** Two or three choices, one with only an icon named by its note, in one frame with room around the one that is on (`.segmented`). [raised] fills the frame. */
 @Composable
 fun <T> Inset(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, raised: Boolean = false) {
     val colors = Zh.colors
@@ -289,13 +292,13 @@ fun <T> Inset(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modifier
                 (if (raised) Modifier.weight(1f) else Modifier).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
                     .selectable(on, role = Role.RadioButton) { if (!on) onValue(option.value) }
                     .semantics { option.note?.let { contentDescription = it } }
-                    .heightIn(min = Finger).padding(horizontal = 11.dp),
+                    .widthIn(min = Finger).heightIn(min = Finger).padding(horizontal = 11.dp),
                 Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 Alignment.CenterVertically,
             ) {
                 val ink = if (on) colors.text else colors.textSecondary
                 if (option.icon != null) Icon(option.icon, size = 15.dp, color = ink)
-                Text(option.label, style = Zh.type.button.copy(fontWeight = FontWeight(if (on) 600 else 400)), color = ink)
+                if (option.label.isNotEmpty()) Text(option.label, style = Zh.type.button.copy(fontWeight = FontWeight(if (on) 600 else 400)), color = ink)
             }
         }
     }
@@ -333,15 +336,14 @@ fun <T> Segmented(options: List<Option<T>>, value: T, onValue: (T) -> Unit, modi
 @Composable
 fun <T> Tabs(tabs: List<Pair<Option<T>, ImageVector?>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
     val colors = Zh.colors
-    val alpine = Zh.look.alpine
     val sideways = rememberSideways()
     Column(modifier) {
         Row(Modifier.horizontalScroll(sideways.scroll).selectableGroup().padding(bottom = 10.dp), Arrangement.spacedBy(6.dp)) {
             for ((tab, icon) in tabs) {
                 val on = tab.value == value
-                val ink = if (!on) colors.textSecondary else if (alpine) colors.actionText else colors.text
+                val ink = if (on) colors.text else colors.textSecondary
                 Row(
-                    Modifier.keepInSight(sideways, on).clip(ControlShape).background(if (!on) Color.Transparent else if (alpine) colors.action else colors.current)
+                    Modifier.keepInSight(sideways, on).clip(ControlShape).background(if (on) colors.current else Color.Transparent)
                         .selectable(on, role = Role.Tab) { onValue(tab.value) }.heightIn(min = Finger).padding(horizontal = 12.dp),
                     Arrangement.spacedBy(9.dp),
                     Alignment.CenterVertically,

@@ -15,7 +15,7 @@ import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
-internal const val OPERATOR_UNAVAILABLE = "Connect an operator model in Settings → Tools & integrations to ask questions or plan changes"
+internal const val OPERATOR_UNAVAILABLE = "Connect an operator model in Settings → Apps and tools to ask questions or plan changes"
 
 private data class Turn(
     val prompt: String,

@@ -15,13 +15,20 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  max-width: 1020px;
+  max-width: 1080px;
   margin: 0 auto;
   padding: 26px 44px 48px;
 }
 
 .settings-header {
-  max-width: var(--column-width);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 32px;
+}
+.settings-header .say {
+  width: 208px;
+  font-size: 34px;
 }
 
 .settings-grid {
@@ -81,13 +88,6 @@
 
 .settings-nav-item[aria-current="page"] .settings-nav-icon {
   color: var(--text);
-}
-[data-design="alpine"] .settings-nav-item[aria-current="page"] {
-  background: var(--action);
-  color: var(--action-text);
-}
-[data-design="alpine"] .settings-nav-item[aria-current="page"] :is(.settings-nav-sub, .settings-nav-icon) {
-  color: var(--action-text);
 }
 
 .settings-nav-text {
@@ -293,11 +293,6 @@
     overflow: visible;
     padding-right: 0;
   }
-}
-
-/* Reserve space for the longer design label, even when the button says Alpine. */
-#appearance [role="group"] button {
-  min-width: 10rem;
 }
 
 @media (max-width: 599.98px) {
@@ -990,4 +985,238 @@
   .tracker-mapping-head button {
     min-height: 44px;
   }
+}
+
+/* ---------- settings as lines (plan/56) ---------- */
+.settings-search {
+  display: flex;
+  flex: 0 1 360px;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--rounded-input);
+  background: var(--raised);
+}
+.settings-search:focus-within {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.settings-search .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+}
+.settings-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.settings-search input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.settings-about h2,
+.settings-group > .settings-group-label {
+  margin: 0;
+  font: 600 21px/1.3 var(--font-title);
+  color: var(--text);
+}
+.settings-group > .settings-group-label {
+  font-size: 18px;
+}
+.settings-about p,
+.settings-found {
+  margin: 2px 0 0;
+  font-size: 14.5px;
+  color: var(--text-secondary);
+}
+.settings-group + .settings-group {
+  border: 0;
+}
+.settings-lines {
+  margin: 0;
+  padding: 6px 20px;
+  border-radius: var(--rounded-card);
+  background: var(--raised);
+  list-style: none;
+}
+.setting-line {
+  padding: 13px 0;
+}
+.setting-row,
+.line-switch.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 8px 24px;
+}
+.setting-text {
+  flex: 1;
+  min-width: 0;
+}
+.setting-text > :is(b, h3),
+.subscription h3 {
+  display: block;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--text);
+}
+.setting-text > :is(p, span) {
+  display: block;
+  margin: 1px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  text-wrap: pretty;
+}
+.setting-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+}
+.setting-value {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.setting-more {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.setting-row .line-track {
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+}
+.setting-row .line-track::after {
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+}
+.setting-row input:checked + .line-track {
+  border-color: var(--action);
+  background: var(--action);
+}
+.setting-row input:checked + .line-track::after {
+  transform: translateX(18px);
+  background: var(--raised);
+}
+.setting-row input:disabled ~ .line-track {
+  opacity: 0.5;
+}
+.settings-lines-note {
+  margin: 0;
+  padding: 2px 0 12px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+.settings-lines-note a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.subscription {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 6px 16px;
+}
+.subscription ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.subscription li {
+  display: grid;
+  gap: 7px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.subscription progress {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--current);
+}
+.subscription progress::-webkit-progress-bar {
+  background: transparent;
+}
+.subscription progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--action);
+}
+.subscription progress::-moz-progress-bar {
+  background: var(--action);
+}
+.settings-results a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+  min-height: 48px;
+  font-size: 15px;
+}
+.settings-results a:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.settings-results b {
+  font-weight: 650;
+}
+.settings-results span {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+@media (max-width: 959.98px) {
+  .settings-header .say {
+    width: auto;
+    font-size: 28px;
+  }
+  .settings-search {
+    flex: 1 1 200px;
+  }
+}
+@media (max-width: 599.98px) {
+  /* Smaller, and iOS zooms in on it. */
+  .settings-search input {
+    font-size: 16px;
+  }
+  .settings-lines {
+    padding: 4px 16px;
+  }
+  .setting-row:not(.line-switch) {
+    flex-wrap: wrap;
+  }
+  .setting-row:not(.line-switch) .setting-text {
+    flex: 1 0 100%;
+  }
+  .setting-end {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .subscription {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* The larger settings keep their own card, in the same shape as the lines. */
+.settings-cards > div[id]:not(.setting-line),
+.settings-cards > div[data-testid$="-card"] {
+  border-color: transparent;
+  border-radius: var(--rounded-card);
+  background: var(--raised);
 }

@@ -1,19 +1,27 @@
 package app.zerohead.mobile.screens.home
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.AnnotatedString
+import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.lib.Need
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.asSentence
 import app.zerohead.mobile.lib.authorName
+import app.zerohead.mobile.lib.cleanInboxWords
 import app.zerohead.mobile.lib.errorFirst
 import app.zerohead.mobile.lib.heldTriggerSentence
+import app.zerohead.mobile.lib.inboxPreview
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.proposalTitle
 import app.zerohead.mobile.lib.questionWords
 import app.zerohead.mobile.lib.requestLine
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.teamPeople
+import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.lib.untilDecided
 import app.zerohead.mobile.lib.utcDay
 import app.zerohead.mobile.lib.utcMonthStart
@@ -21,13 +29,17 @@ import app.zerohead.mobile.lib.waitingWords
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.SpendFault
+import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.MarkdownText
+import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.bold
 import app.zerohead.mobile.parts.colored
 import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
-import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.screens.connectors.ConnectorRoute
+import app.zerohead.mobile.screens.inbox.InboxAnswer
+import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.settings.SettingsRoute
@@ -52,10 +64,11 @@ internal fun NeedCard(here: Here, need: Need, first: Boolean, open: (HomeSheet) 
     val all = here.all
     val now = all.now
     val budgets = all.budgets.value?.budgets.orEmpty()
+    val blocks = rememberUiBlocks(here, ask = need is Need.Asked)
 
     @Composable
     fun card(say: AnnotatedString, meta: String, action: String, more: (@Composable () -> Unit)? = null, onClick: () -> Unit) =
-        Slip(say, AnnotatedString(meta), first, action, more, onClick)
+        Slip(say, AnnotatedString(meta), first, action, more, onClick = onClick)
 
     when (need) {
         is Need.Fault -> card(
@@ -77,6 +90,32 @@ internal fun NeedCard(here: Here, need: Need, first: Boolean, open: (HomeSheet) 
         }
 
         is Need.ToApprove -> ApprovalCard(here, need.approval, first, open)
+
+        is Need.Asked -> {
+            val item = need.item
+            val bot = item.agentId?.let(all::nameOf) ?: "zerohead"
+            val names = all.agentList.associate { it.id to it.name }
+            val title = cleanInboxWords(item.title, names, fallback = true)
+            val body = cleanInboxWords(item.body, names).takeIf { it != title }.orEmpty()
+            var answering by rememberSaveable(item.id) { mutableStateOf(first) }
+            val look = {
+                val chat = all.chatOf(item.taskId)
+                if (chat != null) here.openChat(item.taskId!!, chat.name) else here.go(item.taskId?.takeIf { all.task(it) != null }?.let(::TaskRoute) ?: ItemRoute(item.id))
+            }
+            SlipWords(AnnotatedString(title), AnnotatedString("$bot asks this." + if (first || body.isEmpty()) "" else " ${inboxPreview(body, title, true).text}")) {
+                if (first && body.isNotEmpty()) MarkdownText(body)
+                // A decision with several fields has its own controls in the Inbox.
+                if (blocks.value.orEmpty().any { it.inboxItemId == item.id && it.kind == "decision_card" && it.status == "active" }) {
+                    OutlineButton("Decide") { here.go(ItemRoute(item.id)) }
+                } else {
+                    if (answering || item.kind == "decision" || item.kind == "run_limit") InboxAnswer(here, item)
+                    Actions {
+                        if (!answering && (item.kind == "question" || item.kind == "action_needed")) OutlineButton("Answer") { answering = true }
+                        PlainButton("Look first", onClick = look)
+                    }
+                }
+            }
+        }
 
         is Need.PickAgent -> card(
             rich { append("Pick an agent in "); bold(need.team.name); append(".") },
@@ -166,9 +205,12 @@ private fun ApprovalCard(here: Here, approval: Approval, first: Boolean, open: (
         if (chat != null) here.openChat(approval.taskId!!, chat.name) else here.go(if (task != null) TaskRoute(task.id) else ApprovalRoute(approval.id))
     }
     val say = rich { bold(bot); append(" asks: ${asSentence(approval.title)}") }
+    // What goes outside, a hire or a tracker has its exact words in the dialog, the only place that approves.
+    val plain = approval.kind != "automation_change" && trackerWrite(approval) == null && approval.external == null && approval.hire == null && approval.delete == null && approval.handoff == null
+    val preview = if (plain) approval.details.trim() else ""
     val meta = AnnotatedString("${if (where.isEmpty()) "" else "$where "}Asked ${agoWords(approval.createdAt, all.now)}.")
     if (approval.kind == "tracker_write" && trackerWrite(approval) == null) Slip(say, meta, first, "Look first", null) { here.go(ApprovalRoute(approval.id)) }
-    else Slip(say, meta, first, "Approve", { PlainButton("Look first", onClick = look) }) { open(HomeSheet.Approve(approval)) }
+    else Slip(say, meta, first, "Approve", { PlainButton("Look first", onClick = look) }, preview) { open(HomeSheet.Approve(approval)) }
 }
 
 /** The chat a run answers in, or its task, or the run itself. */

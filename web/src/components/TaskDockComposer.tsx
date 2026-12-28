@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PERSONAL } from "../lib/tasks";
 import { SlashComposer } from "./slash/SlashComposer";
 import { Link } from "react-router";
-import { CornerDownLeft, Loader2, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, CornerDownLeft, Loader2, SlidersHorizontal } from "lucide-react";
 import type { Agent, AgentId, CompanyId, Project, Task, TasksCreateParams, Team } from "../api/types";
 import { formatErrorMessage } from "../lib/errors";
 import { TEAM_ASSIGNEE, teamPath } from "../lib/teams";
+import { AgentFace } from "./AgentFace";
 import { AssigneeOptions } from "./task/TaskMetadataCard";
 import { VoiceDictateButton } from "./voice/VoiceDictateButton";
 
@@ -16,6 +17,8 @@ export interface TaskDockComposerProps {
   inputId: string;
   label: string;
   placeholder: string;
+  /** Who gets it stands in the box with its face, and not on a line above it (Tasks). */
+  inlineTarget?: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   /** Fixed assignee (on AgentDetailPage): hides the selector and always dispatches to this agent. */
@@ -77,6 +80,7 @@ export function TaskDockComposer({
   inputId,
   label,
   placeholder,
+  inlineTarget = false,
   draft,
   onDraftChange,
   fixedAssignee,
@@ -233,28 +237,34 @@ export function TaskDockComposer({
     }
   }
 
+  const target = showSelector ? (
+    <select
+      className="dock-target"
+      aria-label="Assign task to"
+      value={selectedTarget}
+      disabled={isPending}
+      onChange={(e) => {
+        if (notice) setNotice(null);
+        setManualTarget(e.target.value);
+        setProjectChoice(undefined);
+      }}
+    >
+      <option value="">Unassigned</option>
+      {canPersonal && <option value={PERSONAL}>Me (Personal todo)</option>}
+      <AssigneeOptions agents={agents} teams={teams} />
+    </select>
+  ) : null;
+  const who = agents.find((agent) => agent.id === selectedTarget);
+  const whoName = personal
+    ? "Me"
+    : (who?.name ?? teams.find((team) => `${TEAM_ASSIGNEE}${team.id}` === selectedTarget)?.name ?? "Nobody");
+
   return (
     <div className="home-dock">
       <div className="col">
-        {showSelector || showProjectSelector || notice ? (
+        {(showSelector && !inlineTarget) || showProjectSelector || notice ? (
           <div className="dock-bar">
-            {showSelector ? (
-              <select
-                className="dock-target"
-                aria-label="Assign task to"
-                value={selectedTarget}
-                disabled={isPending}
-                onChange={(e) => {
-                  if (notice) setNotice(null);
-                  setManualTarget(e.target.value);
-                  setProjectChoice(undefined);
-                }}
-              >
-                <option value="">Unassigned</option>
-                {canPersonal && <option value={PERSONAL}>Me (Personal todo)</option>}
-                <AssigneeOptions agents={agents} teams={teams} />
-              </select>
-            ) : null}
+            {inlineTarget ? null : target}
             {showProjectSelector ? (
               <select
                 className="dock-target"
@@ -292,6 +302,14 @@ export function TaskDockComposer({
         ) : null}
 
         <form className="write" data-new-task={fixedAssignee ? undefined : "true"} onSubmit={e => { e.preventDefault(); void handleSubmit(); }}>
+          {inlineTarget && target ? (
+            <span className="dock-who">
+              {who ? <AgentFace id={who.id} name={who.name} small /> : null}
+              <span className="dock-who-name" aria-hidden="true">{whoName}</span>
+              <ChevronDown className="icon" aria-hidden="true" />
+              {target}
+            </span>
+          ) : null}
           <label className="sr-only" htmlFor={inputId}>
             {label}
           </label>

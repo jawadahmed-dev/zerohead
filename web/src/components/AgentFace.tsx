@@ -2,8 +2,8 @@ import { createContext, useContext } from "react";
 import type { BotLook } from "../api/types";
 import type { FaceRing } from "../lib/agentsState";
 import { Character } from "./character/Character";
-import { lookOf } from "./character/look";
-import type { Mood } from "./character/moods";
+import { lookOf } from "@zerohead/design/character";
+import type { Mood } from "@zerohead/design/character";
 
 export function agentInitial(name: string): string {
   const first = Array.from(name.trim())[0];
@@ -36,6 +36,7 @@ export function AgentFace({
   mood,
   look,
   small = false,
+  stage = false,
 }: {
   id?: string | null;
   name: string;
@@ -45,15 +46,17 @@ export function AgentFace({
   look?: BotLook;
   /** 22 px, for a line of text (the task's header). */
   small?: boolean;
+  /** As large as on Today, where the character stands in the landscape. */
+  stage?: boolean;
 }) {
   const known = useContext(CastContext).get(id ?? "");
-  const size = small ? "face face-sm" : "face";
+  const size = stage ? "face face-stage" : small ? "face face-sm" : "face";
   if (!id) {
     return <span className={size} aria-hidden="true">{agentInitial(name)}</span>;
   }
   return (
     <span className={`${size} face-character`} aria-hidden="true">
-      <Character look={look ?? known?.look ?? lookOf(id)} mood={mood ?? moodIn(ring, known?.mood)} small />
+      <Character look={look ?? known?.look ?? lookOf(id)} mood={mood ?? moodIn(ring, known?.mood)} small={!stage} />
     </span>
   );
 }

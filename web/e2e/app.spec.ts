@@ -15,6 +15,7 @@ import {
   openNewTaskForm,
   fillProjectFolder,
   openSection,
+  openTaskFilters,
   createAgent,
   onlyCompany,
 } from "./helpers";
@@ -240,9 +241,9 @@ for (const vp of VIEWPORTS) {
       expect(manifestCheck.ok).toBe(true);
       expect(manifestCheck.name).toBe("zerohead");
       expect(manifestCheck.display).toBe("standalone");
-      expect(manifestCheck.themeColor).toBe("#191917");
-      expect(manifestCheck.lightThemeMeta).toBe("#f3f1ec");
-      expect(manifestCheck.darkThemeMeta).toBe("#191917");
+      expect(manifestCheck.themeColor).toBe("#0f211d");
+      expect(manifestCheck.lightThemeMeta).toBe("#f6f9f5");
+      expect(manifestCheck.darkThemeMeta).toBe("#0f211d");
       expect(manifestCheck.iconStatuses?.length).toBeGreaterThanOrEqual(3);
       for (const icon of manifestCheck.iconStatuses ?? []) {
         expect(icon.status, `manifest icon ${icon.src}`).toBe(200);
@@ -313,7 +314,7 @@ for (const vp of VIEWPORTS) {
       await taskDialog.getByLabel("Project", { exact: true }).selectOption({ label: "Core Platform" });
       await taskDialog.getByRole("button", { name: "Create task" }).click();
 
-      // Wait for the task to be finished, through live events: it leaves Open and joins Finished.
+      // Wait for the task to be finished, through live events: it leaves Now and joins Finished.
       await page.getByRole("main").getByRole("link", { name: "Finished" }).click();
       await expect(
         page.getByRole("main").getByRole("link", { name: /Ship the walking skeleton/ }),
@@ -326,7 +327,7 @@ for (const vp of VIEWPORTS) {
       await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
       await expect(page.locator(".write")).toHaveCSS("background-color", DARK_RAISED);
       // The status filter, under "More filters", is a field of the old kind: its surface follows the theme.
-      await page.getByRole("main").getByText("More filters").click();
+      await openTaskFilters(page);
       await expect(page.getByLabel("Filter by status")).toHaveCSS("background-color", DARK_RAISED);
       await assertScreenLayout(page, `${vp.name}-tasks-dark`, vp);
       await saveScreenshot(page, `${vp.name}-tasks-dark.png`);
@@ -433,7 +434,7 @@ for (const vp of VIEWPORTS) {
 
       // 11. Visit Settings
       await openSection(page, vp.isPhone, "Settings");
-      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Devices/ }).click();
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Phone and other devices/ }).click();
       await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
       await expect(page.locator("main").getByText("Connected", { exact: true })).toBeVisible();
       await expect(page.locator("main").getByText("This device").first()).toBeVisible();
@@ -883,6 +884,7 @@ for (const vp of VIEWPORTS) {
       // Task #1 has finished and zerohead wrote no handoff page, so its page has no Handoff link
       await openSection(page, vp.isPhone, "Tasks");
       // The task is finished by now, so it is under All.
+      await openTaskFilters(page);
       await page.getByRole("main").getByRole("link", { name: "All", exact: true }).click();
       await page.getByRole("main").getByRole("link", { name: /Document runtime notes/ }).click();
       await expect(page.getByRole("main").getByText("Document runtime notes").first()).toBeVisible();

@@ -250,17 +250,34 @@ describe("Media", () => {
     await screen.findByText("0 items");
   });
 
-  it.each([51, 52])("gates More and the direct route at level %i", async (level) => {
-    const user = userEvent.setup();
+  it.each([51, 52])("gates the Library's tabs and the direct route at level %i", async (level) => {
     const list = vi.fn((_params: Record<string, unknown>) => ({ items: [], total_count: 0 }));
     await setup({ "attachments.list_company": list }, level);
     await screen.findByText(level === 51 ? /Update zerohead on this computer/ : "0 items");
-    screen.getAllByRole("button", { name: "More" })[0]!.focus();
-    await user.keyboard("{Enter}");
-    const menu = await screen.findByRole("menu");
-    expect(!!within(menu).queryByRole("menuitem", { name: "Media" })).toBe(level === 52);
+    const tabs = within(screen.getByRole("navigation", { name: "Library" }));
+    for (const name of ["Pictures", "Video", "All files"]) expect(!!tabs.queryByRole("link", { name })).toBe(level === 52);
+    expect(tabs.queryByRole("link", { name: "Sound" })).toBeNull();
     expect(list).toHaveBeenCalledTimes(level === 52 ? 1 : 0);
   });
+});
+
+it("keeps the kind in the address, with the Library's tabs", async () => {
+  const user = userEvent.setup();
+  const list = vi.fn((_params: Record<string, unknown>) => ({ items: [], total_count: 0 }));
+  const { router } = await setup({ "attachments.list_company": list }, 68);
+  await screen.findByText("0 items");
+  const tab = (name: string) => within(screen.getByRole("navigation", { name: "Library" })).getByRole("link", { name });
+  expect(tab("All files")).toHaveAttribute("aria-current", "page");
+  await user.click(tab("Sound"));
+  expect(tab("Sound")).toHaveAttribute("aria-current", "page");
+  expect(tab("All files")).not.toHaveAttribute("aria-current");
+  expect(screen.getByRole("button", { name: "Audio" })).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(list).toHaveBeenLastCalledWith({ company_id: COMPANY.id, kind: "audio" }));
+  await user.click(screen.getByRole("button", { name: "Images" }));
+  expect(router.state.location.search).toBe("?type=image");
+  expect(tab("Pictures")).toHaveAttribute("aria-current", "page");
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(router.state.location.search).toBe("");
 });
 
 it("filters audio and plays a recording in the library and preview", async () => {

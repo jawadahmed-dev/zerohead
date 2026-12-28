@@ -36,7 +36,7 @@ internal fun AgentToolsScreen(here: Here) {
             Say("Agent tools", "Claude Code, Codex and the others run your agents. Only a tool you connect runs them.")
             TextLink("Settings") { here.sections.open(Section.SETTINGS, SettingsRoute("tools")) }
             if (here.companies.isEmpty()) Button("Back to your first bot",
-                kind = if (here.all.tools.value.orEmpty().any { it.state == "connected" }) ButtonKind.PRIMARY else ButtonKind.SECONDARY) { here.sections.open(Section.HOME) }
+                kind = if (here.all.tools.value.orEmpty().any { it.state == "connected" }) ButtonKind.PRIMARY else ButtonKind.SECONDARY) { here.sections.open(Section.TODAY) }
         }
         live(here.all.tools, "Looking for your agent tools…") { tools ->
             tools.forEach { tool -> item(tool.harness) { AgentToolRow(here, tool) } }

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page } from "@playwright/test";
 import { box } from "./chatChecks";
 import { FAKE_AGENT_BIN, WEB_DIST_DIR } from "./server";
@@ -62,6 +63,13 @@ test.describe("Editorial Instrument Sheet model and effort selector", () => {
 
   test.beforeAll(async ({ browser }) => {
     server = await shareServer(browser);
+    // The stand-in tells one model with no levels. Without its list each tool has zerohead's own.
+    const db = new DatabaseSync(path.join(server.homeDir, "instance.sqlite"));
+    try {
+      db.exec("PRAGMA busy_timeout=10000; DELETE FROM model_catalogs;");
+    } finally {
+      db.close();
+    }
   });
 
   test.afterEach(() => {
@@ -440,7 +448,7 @@ test.describe("Editorial Instrument Sheet model and effort selector", () => {
     watcher.assertClean();
   });
 
-  test("passes enforced hosted Connect CSP with production nonce path, audits runtime [style] mutations, and verifies Classic/Alpine × light/dark × 4 company states", async ({
+  test("passes enforced hosted Connect CSP with production nonce path, audits runtime [style] mutations, and verifies light/dark × 4 company states", async ({
     page,
     context,
   }) => {
@@ -769,11 +777,10 @@ test.describe("Editorial Instrument Sheet model and effort selector", () => {
       }),
     );
 
-    // 2. Classic & Alpine × light & dark × desktop (1280×800) & mobile (390×844) × 4 company states
+    // 2. Light & dark × desktop (1280×800) & mobile (390×844) × 4 company states
     //    (quiet, working, needs, stopped) visual & token matrix verification.
     const matrixResults: Array<{
       viewport: string;
-      design: string;
       theme: string;
       state: string;
       ok: boolean;
@@ -792,68 +799,63 @@ test.describe("Editorial Instrument Sheet model and effort selector", () => {
           : page.getByRole("dialog", { name: "Select model" });
       await expect(surface).toBeVisible();
 
-      for (const design of ["classic", "alpine"] as const) {
-        for (const theme of ["light", "dark"] as const) {
-          for (const state of ["quiet", "working", "needs", "stopped"] as const) {
-            const metrics = await surface.evaluate(
-              (el, [d, t, s]) => {
-                document.documentElement.dataset.design = d;
-                document.documentElement.dataset.theme = t;
-                document.documentElement.setAttribute("data-agents-state", s);
-                const r = el.getBoundingClientRect();
-                const cs = getComputedStyle(el);
-                const rootCs = getComputedStyle(document.documentElement);
-                const lightToken = rootCs.getPropertyValue("--light").trim();
-                const consoleEl = el.querySelector<HTMLElement>(".ems-console");
-                const consoleBg = consoleEl ? getComputedStyle(consoleEl).backgroundColor : "";
-                const surfaceStyleAttr = el.getAttribute("style");
-                const childInlineStyles = Array.from(el.querySelectorAll("[style]")).map((n) => ({
-                  cls: typeof n.className === "string" ? n.className : "",
-                  style: n.getAttribute("style"),
-                }));
-                return {
-                  left: r.left,
-                  top: r.top,
-                  right: r.right,
-                  bottom: r.bottom,
-                  vw: window.innerWidth,
-                  vh: window.innerHeight,
-                  overflowX: document.documentElement.scrollWidth > window.innerWidth,
-                  boxShadow: cs.boxShadow,
-                  bg: cs.backgroundColor,
-                  consoleBg,
-                  lightToken,
-                  surfaceStyleAttr,
-                  childInlineStyles,
-                };
-              },
-              [design, theme, state] as const,
-            );
-
-            expect(metrics.overflowX, `${vp.name}/${design}/${theme}/${state}: zero horizontal overflow`).toBe(false);
-            expect(metrics.boxShadow, `${vp.name}/${design}/${theme}/${state}: zero drop shadow`).toBe("none");
-            expect(metrics.surfaceStyleAttr, `${vp.name}/${design}/${theme}/${state}: zero inline style`).toBeNull();
-            expect(
-              metrics.childInlineStyles,
-              `${vp.name}/${design}/${theme}/${state}: zero inline styles on sheet descendants`,
-            ).toEqual([]);
-            expect(metrics.left, `${vp.name}/${design}/${theme}/${state}: left >= 0`).toBeGreaterThanOrEqual(-0.5);
-            expect(metrics.top, `${vp.name}/${design}/${theme}/${state}: top >= 0`).toBeGreaterThanOrEqual(-0.5);
-            expect(metrics.right, `${vp.name}/${design}/${theme}/${state}: right <= vw`).toBeLessThanOrEqual(
-              metrics.vw + 1,
-            );
-            expect(metrics.bottom, `${vp.name}/${design}/${theme}/${state}: bottom <= vh`).toBeLessThanOrEqual(
-              metrics.vh + 1,
-            );
-            expect(metrics.bg, `${vp.name}/${design}/${theme}/${state}: opaque surface`).not.toBe(
-              "rgba(0, 0, 0, 0)",
-            );
-            expect(metrics.consoleBg, `${vp.name}/${design}/${theme}/${state}: stepped console surface`).not.toBe(
-              metrics.bg,
-            );
-
-            matrixResults.push({ viewport: vp.name, design, theme, state, ok: true });
-          }
+      for (const theme of ["light", "dark"] as const) {
+        for (const state of ["quiet", "working", "needs", "stopped"] as const) {
+          const metrics = await surface.evaluate(
+            (el, [t, s]) => {
+              document.documentElement.dataset.theme = t;
+              document.documentElement.setAttribute("data-agents-state", s);
+              const r = el.getBoundingClientRect();
+              const cs = getComputedStyle(el);
+              const rootCs = getComputedStyle(document.documentElement);
+              const lightToken = rootCs.getPropertyValue("--light").trim();
+              const consoleEl = el.querySelector<HTMLElement>(".ems-console");
+              const consoleBg = consoleEl ? getComputedStyle(consoleEl).backgroundColor : "";
+              const surfaceStyleAttr = el.getAttribute("style");
+              const childInlineStyles = Array.from(el.querySelectorAll("[style]")).map((n) => ({
+                cls: typeof n.className === "string" ? n.className : "",
+                style: n.getAttribute("style"),
+              }));
+              return {
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+                vw: window.innerWidth,
+                vh: window.innerHeight,
+                overflowX: document.documentElement.scrollWidth > window.innerWidth,
+                boxShadow: cs.boxShadow,
+                bg: cs.backgroundColor,
+                consoleBg,
+                lightToken,
+                surfaceStyleAttr,
+                childInlineStyles,
+              };
+            },
+            [theme, state] as const,
+          );
+          expect(metrics.overflowX, `${vp.name}/${theme}/${state}: zero horizontal overflow`).toBe(false);
+          expect(metrics.boxShadow, `${vp.name}/${theme}/${state}: zero drop shadow`).toBe("none");
+          expect(metrics.surfaceStyleAttr, `${vp.name}/${theme}/${state}: zero inline style`).toBeNull();
+          expect(
+            metrics.childInlineStyles,
+            `${vp.name}/${theme}/${state}: zero inline styles on sheet descendants`,
+          ).toEqual([]);
+          expect(metrics.left, `${vp.name}/${theme}/${state}: left >= 0`).toBeGreaterThanOrEqual(-0.5);
+          expect(metrics.top, `${vp.name}/${theme}/${state}: top >= 0`).toBeGreaterThanOrEqual(-0.5);
+          expect(metrics.right, `${vp.name}/${theme}/${state}: right <= vw`).toBeLessThanOrEqual(
+            metrics.vw + 1,
+          );
+          expect(metrics.bottom, `${vp.name}/${theme}/${state}: bottom <= vh`).toBeLessThanOrEqual(
+            metrics.vh + 1,
+          );
+          expect(metrics.bg, `${vp.name}/${theme}/${state}: opaque surface`).not.toBe(
+            "rgba(0, 0, 0, 0)",
+          );
+          expect(metrics.consoleBg, `${vp.name}/${theme}/${state}: stepped console surface`).not.toBe(
+            metrics.bg,
+          );
+          matrixResults.push({ viewport: vp.name, theme, state, ok: true });
         }
       }
 
@@ -861,8 +863,8 @@ test.describe("Editorial Instrument Sheet model and effort selector", () => {
       await expect(surface).toBeHidden();
     }
 
-    expect(matrixResults).toHaveLength(32); // 2 viewports × 2 designs × 2 themes × 4 company states
-    expect(cspViolations, `Connect CSP violations after 32-cell matrix: ${JSON.stringify(cspViolations)}`).toEqual([]);
+    expect(matrixResults).toHaveLength(16); // 2 viewports × 2 themes × 4 company states
+    expect(cspViolations, `Connect CSP violations after 16-cell matrix: ${JSON.stringify(cspViolations)}`).toEqual([]);
 
     watcher.assertClean();
   });

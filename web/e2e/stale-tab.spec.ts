@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { onlyCompany } from "./helpers";
+import { onlyCompany, openSection } from "./helpers";
 import { startZeroheadServer } from "./server";
 
 /** A tab that was open during an update asks for a file the new version no longer has. */
@@ -12,8 +12,7 @@ test("a tab left open during an update loads the new version by itself", async (
     await onlyCompany(page);
     await page.getByLabel("Company name").fill("Fieldnotes");
     await page.getByRole("button", { name: "Create company" }).click();
-    const nav = page.locator('nav[aria-label="Main navigation"]');
-    await expect(nav.getByRole("link", { name: /^Inbox/ })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "All quiet." })).toBeVisible();
 
     // The real server answers for a file it does not have.
     const gone = await context.request.get(`${server.baseUrl}/assets/InboxPage-old.js`);
@@ -28,7 +27,7 @@ test("a tab left open during an update loads the new version by itself", async (
       loads.push(page.url());
       missing = false;
     });
-    await nav.getByRole("link", { name: /^Inbox/ }).click();
+    await openSection(page, false, "Inbox");
     await expect.poll(() => loads).toEqual([`${server.baseUrl}/inbox`]);
     await expect(page.getByRole("main").getByRole("heading", { level: 1, name: /inbox/i })).toBeVisible();
   } finally {

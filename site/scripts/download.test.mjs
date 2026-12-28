@@ -29,7 +29,9 @@ const files = {
     .map(end => `file=zerohead-desktop-0.1.0-linux-x86_64.${end}\nsha256=00\n`).join(''),
   'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.deb': 'deb',
   'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.rpm': 'rpm',
-  'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.AppImage': 'app'
+  'releases/0.1.0/zerohead-desktop-0.1.0-linux-x86_64.AppImage': 'app',
+  'latest/android': 'version=0.1.0\nfile=zerohead-android-0.1.0.apk\nsha256=00\n',
+  'releases/0.1.0/zerohead-android-0.1.0.apk': 'PK'
 }
 
 // The parts of R2's API the Worker uses: head(), and get() with a Range header. Like the local R2
@@ -270,6 +272,16 @@ test('desktop: a short way to the newest file of each kind, and 404 before the f
   } finally {
     bucket.broken = false
   }
+})
+
+test('android: the newest app, its type and its count', async () => {
+  const res = await get('/download/android', { redirect: 'manual' })
+  assert.equal(res.status, 302)
+  assert.equal(res.headers.get('location'), '/download/releases/0.1.0/zerohead-android-0.1.0.apk')
+  assert.equal((await get(res.headers.get('location'))).headers.get('content-type'), 'application/vnd.android.package-archive')
+  assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-android-0.1.0.apk'), { version: '0.1.0', platform: 'android' })
+  assert.equal(parseArchiveKey('releases/0.1.0/zerohead-android-0.2.0.apk'), null)
+  assert.equal((await get('/download/android/other')).status, 404)
 })
 
 test('desktop: the files as what they are', async () => {

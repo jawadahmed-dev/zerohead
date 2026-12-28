@@ -420,9 +420,9 @@ async function assertAssistantsNavAbsent(page: Page, isPhone: boolean) {
 }
 
 for (const isPhone of [false, true]) {
-  const { design, theme: colorScheme } = lookFor(isPhone);
+  const { theme: colorScheme } = lookFor(isPhone);
   const size = isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
-  const label = `${design} ${colorScheme} ${size.width}x${size.height}`;
+  const label = `${colorScheme} ${size.width}x${size.height}`;
 
   test(`UI blocks across Tasks, Inbox, Assistants, and all 4 states (${label})`, async ({
     page,
@@ -436,10 +436,6 @@ for (const isPhone of [false, true]) {
 
       await page.setViewportSize(size);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.addInitScript(
-        (value) => localStorage.setItem("zerohead.design", value),
-        design,
-      );
 
       await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
       await onlyCompany(page);

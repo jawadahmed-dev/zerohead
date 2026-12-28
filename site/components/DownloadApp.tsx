@@ -10,7 +10,7 @@ export function DownloadApp({ home = false, steps = false }: { home?: boolean; s
   const { app } = content().install
   if (!app) throw new Error('The download buttons need desktop: true in content/installer.yml')
   return <div className="download">
-    {app.downloads.map(({ system, needs, guide, files }) => <div key={system} className="download-lead" data-for={system}>
+    {app.downloads.map(({ system, needs, guide, files, verify }) => <div key={system} className="download-lead" data-for={system}>
       <div className="download-files">
         {files.map(({ label, short, href }, index) => <a key={href} className={index ? 'btn' : 'btn main'} href={href}
           aria-label={index ? label : undefined}>
@@ -18,11 +18,14 @@ export function DownloadApp({ home = false, steps = false }: { home?: boolean; s
         </a>)}
       </div>
       <p className="download-needs">{needs}</p>
+      {verify && <p>{verify}</p>}
       {home && !steps && <p><SiteLink className="prose-link" href={guide}>{app.help}</SiteLink></p>}
     </div>)}
     <div className="download-lead" data-for="phone">
       {home && !steps && <SiteLink className="btn main" href={installPath}>{app.phoneLink}</SiteLink>}
       <p className="download-needs">{app.phone}</p>
+      {home && !steps && <p><a className="prose-link" href="/download/android">{app.phones.android.label}</a>
+        {' · '}{app.phones.iphone.name}: {app.phones.iphone.soon}</p>}
     </div>
     <ul className="download-others" aria-label={app.others}>
       {app.downloads.map(({ system, heading, needs, files }) => <li key={system} data-for={system}>
@@ -39,5 +42,15 @@ export function DownloadApp({ home = false, steps = false }: { home?: boolean; s
       <ol>{steps.map(step => <li key={step}>{words(step)}</li>)}</ol>
       {note && <p>{words(note)}</p>}
     </div>)}
+    {(steps || !home) && <div className="download-phones">
+      <h3>{app.phones.heading}</h3>
+      <ul>
+        <li><b>{app.phones.android.name}</b>{' '}
+          <a href="/download/android">{app.phones.android.label}</a> <span className="download-needs">{app.phones.android.needs}</span></li>
+        <li><b>{app.phones.iphone.name}</b> <span className="download-needs">{app.phones.iphone.soon}</span></li>
+      </ul>
+      <p>{app.phones.android.steps}</p>
+      <p>{app.phones.text} <SiteLink className="prose-link" href={app.phones.link.to}>{app.phones.link.label}</SiteLink></p>
+    </div>}
   </div>
 }

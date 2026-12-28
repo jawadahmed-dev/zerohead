@@ -7,40 +7,8 @@
 
 /* ---------- Several asked in one reply ---------- */
 
-.handoff-group {
-  width: min(100%, 560px);
-  border: 1px solid var(--line);
-  border-radius: var(--rounded-card);
-}
-.handoff-group-head {
-  margin: 0;
-  padding: 10px 13px 8px;
-  overflow-wrap: anywhere;
-}
-.handoff-group-head b {
-  font-weight: 650;
-}
-.handoff-group-head > span {
-  display: block;
-}
-.handoff-group ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.handoff-group li,
-.handoff-group-note {
-  border-top: 1px solid var(--line);
-}
-.handoff-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 14px;
-  padding: 8px 13px;
-}
 .chat-small.handoff-group-note {
-  padding: 8px 13px;
+  padding: 4px 0 6px;
 }
 .handoff-error {
   margin: 4px 0 0;
@@ -51,7 +19,7 @@
 .chat-card > .handoff-error {
   margin-top: 8px;
 }
-:is(.chat-line, .handoff-row, .chat-card, .handoff-open) .btn[aria-disabled="true"] {
+:is(.chat-line, .part, .chat-card, .handoff-open) .btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
 }

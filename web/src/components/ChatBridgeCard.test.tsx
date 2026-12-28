@@ -231,7 +231,7 @@ describe("ChatBridgeCard", () => {
       ).toBe(true);
     });
 
-    const link = screen.getByRole("link", { name: /Settings → Tools & integrations → Voice/i });
+    const link = screen.getByRole("link", { name: /Settings → Apps and tools → Voice/i });
     expect(link.getAttribute("href")).toBe("/settings/tools#voice");
 
     fireEvent.change(select, { target: { value: "note_and_task" } });

@@ -90,9 +90,9 @@ afterEach(() => {
 });
 
 describe("an agent that answers while it works", () => {
-  it("Home: one agent is at work, with a row for each run, the last to start first", async () => {
+  it("Today: one agent is at work, with a row for each run, the last to start first", async () => {
     await open("/", [LOGIN, REPLY, PRICES]);
-    const running = within(await main().findByRole("region", { name: "Running now" }));
+    const running = within(await main().findByRole("region", { name: "Working now" }));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("One agent is at work.");
     await waitFor(() =>
       expect(running.getAllByRole("link").map((row) => row.querySelector(".run-title")?.textContent)).toEqual([
@@ -103,14 +103,16 @@ describe("an agent that answers while it works", () => {
     );
   });
 
-  it("the sidebar and the phone's strip say all of it, and mark the agent once", async () => {
+  it("the sidebar and the landscape say all of it, and mark the agent once", async () => {
     await open("/", [LOGIN, REPLY]);
     const words = "Fix the login redirect · also answering";
     const line = await sidebar().findByTitle(words);
     expect(line).toHaveTextContent(words);
     // The end of the line has its own box, so it stays when the title is cut to fit.
     expect(line.lastElementChild?.textContent).toBe(" · also answering");
-    expect(sidebar().getByRole("link", { name: `Ada: ${words}` })).toBeInTheDocument();
+    expect(sidebar().getAllByRole("link", { name: /^Ada/ })).toHaveLength(1);
+    const scene = within(main().getByRole("list", { name: "Your team now" }));
+    expect(scene.getByRole("link", { name: /^Ada/ })).toHaveTextContent(words);
     // Nothing about a line that changes often is announced.
     expect(line.closest("[aria-live], [role=status]")).toBeNull();
   });
@@ -133,7 +135,7 @@ describe("an agent that answers while it works", () => {
 
   it("a computer that does not say what a run is for keeps today's words", async () => {
     await open("/", [run("run-3", "t-chat", MIN)]);
-    const running = await main().findByRole("region", { name: "Running now" });
+    const running = await main().findByRole("region", { name: "Working now" });
     expect(running.querySelector(".run-title")).toHaveTextContent(/^Ada is working$/);
     expect(await sidebar().findByTitle("Working")).toBeInTheDocument();
   });

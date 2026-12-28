@@ -21,7 +21,7 @@ class MobileWorkScreensTest {
     )
 
     private fun TestPhone.openMore(name: String) {
-        see("needs you")
+        see("need you")
         press("More")
         press(name)
     }

@@ -15,9 +15,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class OldChatRoute(val id: String)
 
 fun NavGraphBuilder.chatScreens(here: Here) {
-    screen<ChatsRoute>(null) { ChatsScreen(here) }
-    screen<ChatRoute>(null) { entry -> entry.toRoute<ChatRoute>().let { ChatScreen(here, it.task, it.bot, it.at, it.focus) } }
-    screen<OldChatsRoute>(null) { OldChatsScreen(here) }
-    screen<OldChatRoute>(null) { OldChatScreen(here, it.toRoute<OldChatRoute>().id) }
-    screen<BotPanelRoute>(null) { it.toRoute<BotPanelRoute>().let { route -> BotPanel(here, route.agent, route.name) } }
+    screen<ChatsRoute> { ChatsScreen(here) }
+    screen<ChatRoute>(whole = true) { entry -> entry.toRoute<ChatRoute>().let { ChatScreen(here, it.task, it.bot, it.at, it.focus) } }
+    screen<OldChatsRoute> { OldChatsScreen(here) }
+    screen<OldChatRoute>(whole = true) { OldChatScreen(here, it.toRoute<OldChatRoute>().id) }
+    screen<BotPanelRoute>(whole = true) { it.toRoute<BotPanelRoute>().let { route -> BotPanel(here, route.agent, route.name) } }
 }

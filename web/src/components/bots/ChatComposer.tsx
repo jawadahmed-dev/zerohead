@@ -6,7 +6,9 @@ import type { useMediaUploads } from "../attachments/MediaUploads";
 import { Composer, sendOnEnter } from "../conversation/Composer";
 import type { ChatAct, ChatPlace, ChatStatus, Quote } from "./chatTypes";
 import { MESSAGE_LIMIT, charCount, grouped, holdWords } from "./chatWords";
+import { AgentFace } from "../AgentFace";
 import { GoTo } from "./GoTo";
+import { namesWords } from "./handoffs/handoffWords";
 import { StateDot } from "./ThreadCards";
 import type { LineTone } from "./botList";
 import type { Go } from "./types";
@@ -226,6 +228,12 @@ function StatusLine({
           button: "Stop",
           act: { do: "stop_reply" },
         };
+      case "team":
+        return {
+          words: `${namesWords(status.bots.map(({ name }) => name))} ${status.bots.length === 1 ? "is" : "are"} still working on this`,
+          button: "Stop",
+          act: { do: "stop_reply" },
+        };
       case "failed":
         return {
           tone: "needs",
@@ -246,7 +254,12 @@ function StatusLine({
     }
   })();
   return (
-    <div className="chat-status">
+    <div className="chat-status" data-is={status.is}>
+      {status.is === "team" ? (
+        <span className="chat-status-faces" aria-hidden="true">
+          {status.bots.slice(0, 3).map(({ id, name }) => <AgentFace key={id} id={id} name={name} ring="working" small />)}
+        </span>
+      ) : null}
       {line.tone ? <StateDot tone={line.tone} /> : null}
       {/* A step changes every few seconds, so only a reason is said aloud. */}
       <span role={status.is === "held" || status.is === "failed" ? "status" : undefined} dir="auto">{line.words}</span>

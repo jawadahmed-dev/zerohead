@@ -119,7 +119,7 @@ internal fun ChatDialogs(
         }
         "task" -> actionSeq?.let { seq ->
             val key = rememberSaveable(task, seq) { newKey() }
-            ConfirmSheet("Turn into a task?", "Create an unassigned task in Workspace from this message.", "Make task", close) {
+            ConfirmSheet("Turn into a task?", "Create a task from this message that nobody has yet.", "Make task", close) {
                 val made = api.makeTask(task, seq, key)
                 close()
                 here.sections.open(app.zerohead.mobile.shell.Section.TASKS, TaskRoute(made))

@@ -32,6 +32,7 @@ import {
   hasNoteRecall,
   hasOperator,
   hasLenses,
+  hasMediaLibrary,
   hasPersonalSkills,
   hasQuickCapture,
   hasRoutines,
@@ -39,7 +40,7 @@ import {
   hasChatWriter,
 } from "../api/serverInfo";
 import type { Agent, CompanyId, MemorySearchHit, Task } from "../api/types";
-import { chatPath } from "../lib/botChats/address";
+import { chatPath, isChatsPath } from "../lib/botChats/address";
 import { formatErrorMessage } from "../lib/errors";
 import { memoryPageHref } from "../lib/memory";
 import {
@@ -51,8 +52,6 @@ import {
 import { OPERATOR_SETTINGS_PATH, SETTINGS_SECTIONS } from "../lib/settings";
 import { setTheme } from "../lib/theme";
 import { useSwitchCompany } from "../lib/useSwitchCompany";
-import { useSwitchView } from "../lib/useSwitchView";
-import { viewOf } from "../lib/view";
 import { visibleMoreItems } from "./MoreMenu";
 import { OperatorPanel } from "./operator/OperatorPanel";
 import { useOperatorSession } from "./operator/useOperatorSession";
@@ -61,8 +60,9 @@ import { CommandSheet } from "./CommandSheet";
 import { TaskCreateSheet } from "./TaskCreateForm";
 
 const RECALL_DEBOUNCE_MS = 180;
-const MAX_RECALL_HITS = 6;
-const MAX_MESSAGE_HITS = 6;
+const MAX_RECALL_HITS = 30;
+/** How many results of one kind are shown at first, and how many each press of Show more adds. */
+const SECTION_PAGE = 6;
 
 interface RecallState {
   gen: number;
@@ -96,7 +96,7 @@ interface Destination {
 }
 
 interface QuickAction {
-  id: "new_task" | "open_chat" | "switch_view" | "switch_theme" | "pause_all_routines";
+  id: "new_task" | "open_chat" | "switch_theme" | "pause_all_routines";
   label: string;
   meta?: string;
   run: () => void;
@@ -153,6 +153,12 @@ export function WorkspaceBar({
     confirmPauseCompanyId === companyId &&
     connection.state === "connected";
 
+  // How many of each section are shown, for the words typed now.
+  const [shown, setShown] = useState<Record<string, number>>({});
+  const shownOf = (title: string) => shown[title] ?? SECTION_PAGE;
+  // After Show more the focus goes to the first result it added.
+  const focusAdded = useRef<{ title: string; index: number } | null>(null);
+
   const recallSeq = useRef(0);
   const lastTrimmedQueryRef = useRef("");
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -176,8 +182,7 @@ export function WorkspaceBar({
   const memoryPagesQuery = useMemoryPages(searchOpen ? companyId : null);
   // Bots and threads by name, and the messages in them, each asked for only while this is open.
   const chatsOn = Boolean(companyId) && hasBotChats(server);
-  const inChats = viewOf(pathname) === "chats";
-  const switchView = useSwitchView();
+  const inChats = isChatsPath(pathname);
   const botsQuery = useBotChats(companyId, searchOpen && chatsOn);
   const operatorConfigQuery = useOperatorConfig(searchOpen && operatorSupported);
   const pauseRoutine = usePauseRoutine();
@@ -195,6 +200,8 @@ export function WorkspaceBar({
       recallSeq.current += 1;
       setRecallInputEpoch((epoch) => epoch + 1);
       setRecallState(EMPTY_RECALL);
+      setShown({});
+      focusAdded.current = null;
     }
   }, []);
 
@@ -231,10 +238,24 @@ export function WorkspaceBar({
   const messageHits = useMemo(
     () =>
       messagesActive && messageWords === trimmedQuery
-        ? (messagesQuery.data?.pages[0]?.hits ?? []).slice(0, MAX_MESSAGE_HITS)
+        ? (messagesQuery.data?.pages ?? []).flatMap((page) => page.hits)
         : [],
     [messageWords, messagesActive, messagesQuery.data, trimmedQuery],
   );
+
+  useEffect(() => {
+    const added = focusAdded.current;
+    if (!added) return;
+    const section = Array.from(resultsRef.current?.querySelectorAll<HTMLElement>("section") ?? []).find(
+      (el) => el.dataset.section === added.title,
+    );
+    const item = section?.querySelectorAll<HTMLElement>('[data-command-item="true"]')[added.index];
+    // Still the button itself: the next messages are on their way.
+    if (!item || item.dataset.more) return;
+    focusAdded.current = null;
+    const active = document.activeElement;
+    if (!active || !resultsRef.current?.contains(active) || (active as HTMLElement).dataset.more) item.focus();
+  });
 
   const recallSettledForActive =
     recallActive &&
@@ -249,17 +270,10 @@ export function WorkspaceBar({
     ...(companyId ? navigation : []),
     ...(chatsOn ? [{ to: "/chats", label: "Chats" }] : []),
     ...(hasChatWriter(server) ? [{ to: "/chat", label: "Chat" }] : []),
-    ...(hasPersonalSkills(server) ? [{ to: "/skills", label: "Skills" }] : []),
+    ...(companyId && hasPersonalSkills(server) ? [{ to: "/skills", label: "Skills" }] : []),
     ...visibleMoreItems(server, !!companyId),
-    ...(companyId ? [{ to: "/runs", label: "Runs" }] : []),
+    ...(companyId && hasMediaLibrary(server) ? [{ to: "/media", label: "Files" }] : []),
   ];
-  const current = destinations.find(
-    ({ to }) =>
-      pathname === to ||
-      pathname.startsWith(to + "/") ||
-      (to === "/budgets" && pathname === "/usage"),
-  );
-
   // These sheets can open from a keyboard shortcut as well as a button.
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback(
@@ -482,17 +496,6 @@ export function WorkspaceBar({
         },
       });
     }
-    if (chatsOn) {
-      actions.push({
-        id: "switch_view",
-        label: inChats ? "Switch to Workspace" : "Switch to Chats",
-        meta: "Action",
-        run: () => {
-          close(true);
-          switchView(inChats ? "workspace" : "chats");
-        },
-      });
-    }
     actions.push({
       id: "switch_theme",
       label: "Switch theme",
@@ -562,8 +565,6 @@ export function WorkspaceBar({
     close,
     navigate,
     chatsOn,
-    inChats,
-    switchView,
   ]);
 
   async function executePauseAllRoutines() {
@@ -624,7 +625,8 @@ export function WorkspaceBar({
   const matchedLocal = useMemo(() => {
     const term = trimmedQuery;
     const rank = <T,>(items: T[], getLabel: (item: T) => string): T[] => {
-      if (!term) return items;
+      // Nothing is listed until something is typed.
+      if (!term) return [];
       return items
         .map((item, idx) => ({ item, score: fuzzyScore(getLabel(item), term), idx }))
         .filter((entry) => entry.score > 0)
@@ -662,16 +664,13 @@ export function WorkspaceBar({
       : [];
     const chats: Destination[] = (botsQuery.data?.bots ?? []).flatMap((bot) => [
       { to: chatPath({ agentId: bot.agent_id }), label: bot.name, meta: "Chat" },
-      // Threads only once something is typed: a company can have very many.
-      ...(term
-        ? bot.threads
-            .filter((thread) => thread.state !== "not_sent" || thread.title_source === "owner")
-            .map((thread) => ({
-              to: chatPath({ agentId: bot.agent_id, taskId: thread.task_id }),
-              label: thread.title,
-              meta: `Thread with ${bot.name}`,
-            }))
-        : []),
+      ...bot.threads
+        .filter((thread) => thread.state !== "not_sent" || thread.title_source === "owner")
+        .map((thread) => ({
+          to: chatPath({ agentId: bot.agent_id, taskId: thread.task_id }),
+          label: thread.title,
+          meta: `Thread with ${bot.name}`,
+        })),
     ]);
     const matchedChats = rank(chats, (c) => c.label);
     const matchedTasks = companyId
@@ -932,6 +931,37 @@ export function WorkspaceBar({
     }
   }
 
+  function renderMore(title: string, total: number, more?: { load: () => void; loading: boolean; failed: boolean }) {
+    const count = shownOf(title);
+    if (total <= count && !more) return null;
+    return (
+      <button
+        type="button"
+        data-command-item="true"
+        data-more="true"
+        onClick={() => {
+          if (more?.loading) return;
+          focusAdded.current = { title, index: Math.min(count, total) };
+          setShown((now) => ({ ...now, [title]: count + SECTION_PAGE }));
+          if (more && total < count + SECTION_PAGE) more.load();
+        }}
+      >
+        <span className="workspace-hit-label">
+          <span>Show more {title.toLowerCase()}</span>
+          <span className="workspace-item-meta">
+            {more?.loading
+              ? "Loading"
+              : more?.failed
+                ? "Could not load. Try again."
+                : more
+                  ? null
+                  : `${total - count} left`}
+          </span>
+        </span>
+      </button>
+    );
+  }
+
   function renderLocalResults() {
     const linkSections: Array<[string, Destination[]]> = [
       ["Screens", matchedLocal.screens],
@@ -945,8 +975,7 @@ export function WorkspaceBar({
       ["Memory", matchedLocal.memory],
     ];
 
-    const showCompanies =
-      matchedLocal.companies.length > 1 || (trimmedQuery.length > 0 && matchedLocal.companies.length > 0);
+    const showCompanies = matchedLocal.companies.length > 0;
 
     const hasAnyLocal =
       matchedLocal.actions.length > 0 ||
@@ -1005,7 +1034,15 @@ export function WorkspaceBar({
           </div>
         ) : null}
 
-        {!hasAnyLocal ? (
+        {!trimmedQuery ? (
+          commandStatus || confirmPauseRoutines ? null : (
+            <p className="workspace-command-status" data-testid="workspace-search-hint">
+              {companyId
+                ? "Type to find a screen, task, chat or note, or a command such as New task."
+                : "Type to find a screen or a setting."}
+            </p>
+          )
+        ) : !hasAnyLocal ? (
           <p role="status" data-testid="workspace-local-empty">
             {localSourcesLoading
               ? "Searching workspace…"
@@ -1028,9 +1065,9 @@ export function WorkspaceBar({
             {linkSections.map(([title, items]) => {
               if (items.length === 0) return null;
               return (
-                <section key={title}>
+                <section key={title} data-section={title}>
                   <h3>{title}</h3>
-                  {items.map(({ label, to, meta }) => (
+                  {items.slice(0, shownOf(title)).map(({ label, to, meta }) => (
                     <Link
                       key={to}
                       to={to}
@@ -1044,14 +1081,15 @@ export function WorkspaceBar({
                       <ChevronRight className="icon" aria-hidden="true" />
                     </Link>
                   ))}
+                  {renderMore(title, items.length)}
                 </section>
               );
             })}
 
             {showCompanies ? (
-              <section key="Companies" aria-label="Companies">
+              <section key="Companies" aria-label="Companies" data-section="Companies">
                 <h3>Companies</h3>
-                {matchedLocal.companies.map((company) => (
+                {matchedLocal.companies.slice(0, shownOf("Companies")).map((company) => (
                   <button
                     key={company.id}
                     type="button"
@@ -1069,13 +1107,14 @@ export function WorkspaceBar({
                     <ChevronRight className="icon" aria-hidden="true" />
                   </button>
                 ))}
+                {renderMore("Companies", matchedLocal.companies.length)}
               </section>
             ) : null}
 
             {messageHits.length > 0 ? (
-              <section key="Messages" aria-label="Messages">
+              <section key="Messages" aria-label="Messages" data-section="Messages">
                 <h3>Messages</h3>
-                {messageHits.map((hit) => (
+                {messageHits.slice(0, shownOf("Messages")).map((hit) => (
                   <Link
                     key={`${hit.task_id}-${hit.seq}`}
                     to={chatPath({
@@ -1096,13 +1135,24 @@ export function WorkspaceBar({
                     <ChevronRight className="icon" aria-hidden="true" />
                   </Link>
                 ))}
+                {renderMore(
+                  "Messages",
+                  messageHits.length,
+                  messagesQuery.hasNextPage
+                    ? {
+                        load: () => void messagesQuery.fetchNextPage(),
+                        loading: messagesQuery.isFetchingNextPage,
+                        failed: messagesQuery.isFetchNextPageError,
+                      }
+                    : undefined,
+                )}
               </section>
             ) : null}
 
             {visibleRecallHits.length > 0 ? (
-              <section key="Notes & People" aria-label="Notes & People">
+              <section key="Notes & People" aria-label="Notes & People" data-section="Notes & People">
                 <h3>Notes &amp; People</h3>
-                {visibleRecallHits.map((hit) => (
+                {visibleRecallHits.slice(0, shownOf("Notes & People")).map((hit) => (
                   <Link
                     key={hit.path}
                     to={memoryPageHref(hit.path)}
@@ -1118,6 +1168,7 @@ export function WorkspaceBar({
                     <ChevronRight className="icon" aria-hidden="true" />
                   </Link>
                 ))}
+                {renderMore("Notes & People", visibleRecallHits.length)}
               </section>
             ) : null}
 
@@ -1134,7 +1185,7 @@ export function WorkspaceBar({
                     <span className="workspace-hit-label">
                       {action.id === "new_task" ? (
                         <Plus className="icon" aria-hidden="true" />
-                      ) : action.id === "open_chat" || action.id === "switch_view" ? (
+                      ) : action.id === "open_chat" ? (
                         <MessagesSquare className="icon" aria-hidden="true" />
                       ) : action.id === "switch_theme" ? (
                         <Contrast className="icon" aria-hidden="true" />
@@ -1198,18 +1249,9 @@ export function WorkspaceBar({
 
   return (
     <header className="workspace-bar">
-      <div className="workspace-where">
-        <strong>{companyName ?? "zerohead"}</strong>
-        {current ? (
-          <span>
-            <span className="divider"> / </span>
-            {current.label}
-          </span>
-        ) : null}
-      </div>
       <button
         type="button"
-        className="btn btn-plain"
+        className="btn btn-plain workspace-search"
         aria-label="Search workspace"
         aria-keyshortcuts="Control+k Meta+k"
         onClick={() => open("search")}
@@ -1222,6 +1264,7 @@ export function WorkspaceBar({
           type="button"
           className="btn btn-plain"
           aria-label="Capture"
+          title="Capture"
           aria-keyshortcuts="Control+. Meta+. c"
           onClick={() => open("capture")}
         >
@@ -1230,9 +1273,9 @@ export function WorkspaceBar({
         </button>
       )}
       {companyId ? (
-        <button type="button" className="btn workspace-create" onClick={() => open("task")}>
+        <button type="button" className="btn btn-plain workspace-create" title="New task" onClick={() => open("task")}>
           <Plus className="icon" aria-hidden="true" />
-          New task
+          <span>New task</span>
         </button>
       ) : null}
       {dialog === "capture" && canCapture && companyId && (

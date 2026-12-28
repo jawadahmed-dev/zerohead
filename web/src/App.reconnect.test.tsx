@@ -39,7 +39,7 @@ const TASK_B: Task = {
 
 /** Opens a screen from the shell: the four main ones are links, the rest sit under More. */
 async function go(user: ReturnType<typeof userEvent.setup>, name: string) {
-  if (["Home", "Tasks", "Team", "Memory"].includes(name)) {
+  if (["Today", "Tasks", "Team", "Library"].includes(name)) {
     await user.click(screen.getAllByRole("link", { name: new RegExp(`^${name}`) })[0]!);
     return;
   }
@@ -490,6 +490,16 @@ describe("App resilience: reconnects, company switch, resume, and revocation", (
             ws.replyOk(frame.id, { runs: cid === COMP_A.id ? [RUN_A] : [] });
             return true;
           }
+          // Team waits for these before it shows anybody.
+          case "approvals.list":
+            ws.replyOk(frame.id, { approvals: [] });
+            return true;
+          case "budgets.list":
+            ws.replyOk(frame.id, { budgets: [] });
+            return true;
+          case "memory.proposals":
+            ws.replyOk(frame.id, { proposals: [] });
+            return true;
           case "activity.list": {
             const cid = frame.params?.company_id;
             ws.replyOk(frame.id, {
@@ -519,7 +529,6 @@ describe("App resilience: reconnects, company switch, resume, and revocation", (
     await go(user, "Team");
     expect(await within(screen.getByRole("main")).findByText("Alpha Agent")).toBeInTheDocument();
 
-    // Runs is not in the menus; its list is still reached by its address.
     await act(() => router.navigate("/runs"));
     expect(await screen.findByText("Alpha run output")).toBeInTheDocument();
 

@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import { useInstanceSettings, useUpdateInstanceSettings } from "../api/hooks";
 import { useApi } from "../api/provider";
 import { canChangeSettings } from "../api/serverInfo";
 import type { InstanceSettings, InstanceSettingsUpdateParams, MaxRunsSource } from "../api/types";
 import { refusalWords } from "./UpdatesCard";
-import { Button, Card, Input } from "./ui";
+import { SettingLine } from "./SettingLine";
+import { Button, Input } from "./ui";
 
 /** One run limit of the install as the card needs it. */
 export interface RunLimit {
@@ -19,7 +19,6 @@ export interface RunLimit {
 interface RunLimitCardProps {
   /** The card's anchor; its test ids start with it. */
   id: string;
-  icon: LucideIcon;
   title: string;
   label: string;
   /** What lowering or raising it does. */
@@ -39,7 +38,6 @@ interface RunLimitCardProps {
  */
 export function RunLimitCard({
   id,
-  icon: Icon,
   title,
   label,
   note,
@@ -58,6 +56,8 @@ export function RunLimitCard({
   const errorId = useId();
   const lock = useRef(false);
   const [draft, setDraft] = useState<string | null>(null);
+  // A link to it opens it.
+  const [open, setOpen] = useState(() => window.location.hash === `#${id}`);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -116,40 +116,35 @@ export function RunLimitCard({
     }
   }
 
+  const shownValue = current ? describe(current.value) : settings.isError ? "Could not read this setting." : "Loading…";
   return (
-    <Card id={id} className="space-y-3 p-4" data-testid={`${id}-card`}>
-      <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-        <Icon className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-        {title}
-      </h2>
-      {current ? (
-        readOnly ? (
-          <>
-            <p className="text-sm text-[var(--text)]" data-testid={`${id}-value`}>
-              {describe(current.value)}
-              {current.source === "default" ? " (default)" : ""}
-              {current.source === "setting" ? " (saved)" : ""}
-            </p>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Default is {current.defaultValue} (allowed range: {current.min}–
-              {current.max}). {note}
-            </p>
-            {overriddenBy ? (
-              <p
-                className="text-xs text-[var(--text-secondary)]"
-                data-testid={`${id}-override`}
-              >
-                Overridden by the {overriddenBy} for this server process. The saved setting cannot
-                be changed while this override is active.
-              </p>
-            ) : null}
-            {!mayChange ? (
-              <p className="text-xs text-[var(--text-secondary)]" data-testid={`${id}-remote`}>
-                Change this on the computer itself.
-              </p>
-            ) : null}
-          </>
-        ) : (
+    <SettingLine
+      id={id}
+      testId={`${id}-card`}
+      title={title}
+      hint={current ? note : undefined}
+      end={
+        <>
+          <span className="setting-value" data-testid={`${id}-value`}>{shownValue}</span>
+          {current && !readOnly ? (
+            <Button size="sm" aria-expanded={open} aria-label={open ? `Close ${title}` : `Change ${title}`} onClick={() => setOpen(!open)}>
+              {open ? "Close" : "Change"}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      {overriddenBy ? (
+        <p className="setting-more" data-testid={`${id}-override`}>
+          Overridden by the {overriddenBy} for this server process. The saved setting cannot be changed while this
+          override is active.
+        </p>
+      ) : null}
+      {current && !mayChange ? (
+        <p className="setting-more" data-testid={`${id}-remote`}>Change this on the computer itself.</p>
+      ) : null}
+      {current && !readOnly && open ? (
+        <div className="setting-more">
           <form onSubmit={(event) => void handleSubmit(event)} className="space-y-2.5" noValidate>
             <div className="space-y-1.5">
               <label htmlFor={inputId} className="block text-sm text-[var(--text)]">
@@ -179,7 +174,7 @@ export function RunLimitCard({
               </div>
             </div>
             <p id={hintId} className="text-xs text-[var(--text-secondary)]">
-              Default is {current.defaultValue} ({current.min}–{current.max}). {note}
+              Default is {current.defaultValue} ({current.min}–{current.max}).
             </p>
             {problem ? (
               <p
@@ -192,13 +187,10 @@ export function RunLimitCard({
               </p>
             ) : null}
           </form>
-        )
-      ) : (
-        <p className="text-xs text-[var(--text-secondary)]">
-          {settings.isError ? "Could not read this setting." : "Loading this setting."}
-        </p>
-      )}
-      {current && usage ? usage(current.value) : null}
-    </Card>
+          {usage ? usage(current.value) : null}
+        </div>
+      ) : null}
+      {current && readOnly && usage ? <div className="setting-more">{usage(current.value)}</div> : null}
+    </SettingLine>
   );
 }

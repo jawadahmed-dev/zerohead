@@ -91,7 +91,8 @@ async function colours(page, where) {
       if (v && /^(#|rgb)/.test(v)) tokens.add(norm(v))
     }
     const allowed = new Set([...tokens, 'rgba(0, 0, 0, 0)'])
-    const radii = new Set(['0px', '50%'])
+    // 44 px is the corner of the drawn phone.
+    const radii = new Set(['0px', '50%', '44px'])
     for (const name of tokenNames.filter(n => n.startsWith('--rounded-'))) radii.add(root.getPropertyValue(name).trim())
     const out = new Set()
     for (const el of document.querySelectorAll('body *')) {
@@ -140,7 +141,7 @@ async function fonts(page, where) {
     await document.fonts.ready
     const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('"', ''))
     // The code font loads only on a page that shows code.
-    const used = ['Figtree', 'Newsreader', ...(document.querySelector('pre, code') ? ['IBM Plex Mono'] : [])]
+    const used = ['Figtree', 'Gabarito', ...([...document.querySelectorAll('pre, code')].some(code => code.checkVisibility()) ? ['IBM Plex Mono'] : [])]
     return used.filter(f => !loaded.includes(f))
   })
   if (ok.length) fail(`${where}: fonts not loaded: ${ok.join(', ')}`)
@@ -186,7 +187,7 @@ async function noSideScroll(page, where) {
   if (over > 0) fail(`${where}: the page scrolls sideways by ${over}px`)
 }
 
-// Compare the hit boxes and visible icons, including those next to the changing label.
+// Compare the hit boxes and visible icons, before and after a change of theme.
 async function headerLayout(page) {
   return page.locator('header.bar :is(a, button, .i, .mark)').evaluateAll(elements =>
     elements.filter(el => el.getClientRects().length).map(el => {
@@ -195,37 +196,87 @@ async function headerLayout(page) {
     }))
 }
 
-async function chooseAlpine(page, where) {
+// Light and dark keep the header in place, and the choice is kept.
+async function switchTheme(page, where) {
   await page.evaluate(() => document.fonts.ready)
   const layout = await headerLayout(page)
-  if (!await page.locator('.hero').evaluate(el => getComputedStyle(el, '::before').backgroundImage.includes('ridge'))) {
-    fail(where + ': Classic is missing its mountain')
-  }
-  const bar = page.locator('header.bar')
   const initial = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
   const opposite = initial === 'light' ? 'dark' : 'light'
-  async function toggle(name) {
-    const button = bar.getByRole('button', { name })
-    await button.click({ timeout: 5000 })
+  async function toggle(theme) {
+    await page.locator('header.bar').getByRole('button', { name: `Use ${theme} theme` }).click({ timeout: 5000 })
     if (where === 'reduced motion' && await page.evaluate(() => document.documentElement.hasAttribute('data-appearance-reveal'))) {
       fail('reduced motion: appearance change should be instant')
     }
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-appearance-reveal'))
     const next = await headerLayout(page)
     if (JSON.stringify(next) !== JSON.stringify(layout)) {
-      fail(where + ': header shifted after ' + name + ' ' + JSON.stringify({ layout, next }))
+      fail(`${where}: header shifted to ${theme} ${JSON.stringify({ layout, next })}`)
     }
   }
-  await toggle('Use ' + opposite + ' theme')
-  await colours(page, where + ' classic ' + opposite)
-  await toggle('Switch to Alpine')
+  await toggle(opposite)
+  await colours(page, `${where} switched to ${opposite}`)
   await page.reload({ waitUntil: 'networkidle' })
-  if (!await page.evaluate(mode => document.documentElement.dataset.design === 'alpine' &&
+  if (!await page.evaluate(mode => document.documentElement.dataset.design === 'camp' &&
     document.documentElement.dataset.theme === mode && getComputedStyle(document.documentElement).colorScheme === mode, opposite)) {
-    fail(where + ': preferences did not persist')
+    fail(where + ': the choice of theme did not persist')
   }
-  await toggle('Use ' + initial + ' theme')
+  await toggle(initial)
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+}
+
+/** The hills reach both edges of a wide window, and the words over them stay clear of them. */
+async function hillsReachBothEdges(page, where) {
+  const gaps = await page.evaluate(() => ['.hero', '.closing'].filter((name) => {
+    const section = document.querySelector(name).getBoundingClientRect()
+    const pieces = [...document.querySelectorAll(`${name} > .ridge > .ridge-art`)].flatMap((art) => {
+      const { left, right, width } = art.getBoundingClientRect()
+      const more = ['::before', '::after'].filter((side) => getComputedStyle(art, side).backgroundImage !== 'none')
+      return [[left, right], ...more.map((side) => side === '::before' ? [left - 2 * width + 2, right - 2 * width + 2] : [left + 2 * width - 2, right + 2 * width - 2])]
+    }).sort((a, b) => a[0] - b[0])
+    let covered = section.left
+    for (const [left, right] of pieces) if (left <= covered + 0.5) covered = Math.max(covered, right)
+    return covered < section.right - 0.5
+  }))
+  if (gaps.length) fail(`${where}: the hills end before the edge in ${gaps.join(', ')}`)
+}
+
+// The words of the first and the last screen stay clear of the hills, where their contrast is too low.
+async function clearOfHills(page, where) {
+  const over = await page.evaluate(async () => {
+    const image = new Image()
+    image.src = getComputedStyle(document.querySelector('.hero .ridge-art')).backgroundImage.slice(5, -2)
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = 450
+    canvas.height = 219
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
+    const arts = [...document.querySelectorAll(':is(.hero, .closing) > .ridge > .ridge-art')].flatMap((art) => {
+      const box = art.getBoundingClientRect()
+      return [-1, 0, 1].map((n) => [{ left: box.left + n * (2 * box.width - 2), top: box.top, width: box.width, height: box.height }, art.classList.contains('ridge-left')])
+    })
+    const out = []
+    for (const element of document.querySelectorAll(':is(.hero, .closing) :is(h1, h2, .lede, .under-title, .more-link, .hero-note, .status, summary, .download :is(p, a, li))')) {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      for (const line of range.getClientRects()) {
+        for (const [box, turned] of arts) {
+          for (let x = line.left; x <= line.right; x += 6) {
+            let across = (x - box.left) / box.width
+            const down = (line.bottom - box.top) / box.height
+            if (!line.width) continue
+            if (across < 0 || across >= 1 || down < 0 || down >= 1) continue
+            if (turned) across = 1 - across
+            const at = Math.floor(down * canvas.height) * canvas.width + Math.min(canvas.width - 1, Math.floor(across * canvas.width))
+            if (data[at * 4 + 3] > 128) out.push(element.className || element.tagName)
+          }
+        }
+      }
+    }
+    return [...new Set(out)]
+  })
+  if (over.length) fail(`${where}: on the hills: ${over.join(', ')}`)
 }
 
 try {
@@ -235,9 +286,7 @@ for (const scheme of ['dark', 'light']) {
   {
     const { context, page } = await open(scheme, { width: 1440, height: 900 }, { permissions: ['clipboard-read', 'clipboard-write'] })
     await page.goto(url + '/', { waitUntil: 'networkidle' })
-    await colours(page, `${scheme} classic home`)
-    if (shots) await page.screenshot({ path: `${shots}/classic-1440-${scheme}.png` })
-    await chooseAlpine(page, scheme)
+    await switchTheme(page, scheme)
     await fonts(page, `${scheme} home`)
     await colours(page, `${scheme} home`)
     if (shots) await page.screenshot({ path: `${shots}/home-1440-${scheme}.png`, fullPage: true })
@@ -357,9 +406,7 @@ for (const scheme of ['dark', 'light']) {
   {
     const { context, page } = await open(scheme, { width: 360, height: 780 }, { hasTouch: true, isMobile: true })
     await page.goto(url + '/', { waitUntil: 'networkidle' })
-    await noSideScroll(page, `${scheme} 360 classic home`)
-    if (shots) await page.screenshot({ path: `${shots}/classic-360-${scheme}.png` })
-    await chooseAlpine(page, scheme + ' phone')
+    await switchTheme(page, scheme + ' phone')
     await noSideScroll(page, `${scheme} 360 home`)
     if (shots) await page.screenshot({ path: `${shots}/home-360-${scheme}.png`, fullPage: true })
     if (shots && scheme === 'dark') await page.screenshot({ path: `${shots}/home-top-360-${caseName}-${installer}.png` })
@@ -392,7 +439,7 @@ for (const scheme of ['dark', 'light']) {
   }
 }
 
-// The ridge stays local, and demo activity indicators respect reduced motion.
+// The ridge stays local, and nothing on the home page moves with reduced motion.
 {
   const { context, page } = await open('dark', { width: 1440, height: 900 }, { reducedMotion: 'reduce' })
   await page.goto(url + '/', { waitUntil: 'networkidle' })
@@ -404,36 +451,32 @@ for (const scheme of ['dark', 'light']) {
         return [x, y, width, height]
       })),
   })
+  for (const width of [360, 701, 1440, 1727, 2000, 2330, 2560, 3440, 3840, 5120]) {
+    await page.setViewportSize({ width, height: 900 })
+    await clearOfHills(page, `${width}px`)
+    await hillsReachBothEdges(page, `${width}px`)
+  }
   for (const width of [320, 360, 375, 380, 381, 640, 641, 700, 701, 768, 1140, 1141, 1240, 1241, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.evaluate(() => document.fonts.ready)
-    const classic = await uiLayout()
-    if (classic.header.some(([x, , w]) => x < 0 || x + w > width)) fail('header overflows at ' + width)
-    for (const name of ['Switch to Alpine', 'Use light theme', 'Switch to Classic', 'Use dark theme']) {
-      await page.getByRole('button', { name }).click()
+    const layout = await uiLayout()
+    if (layout.header.some(([x, , w]) => x < 0 || x + w > width)) fail('header overflows at ' + width)
+    await clearOfHills(page, `${width}px`)
+    for (const theme of ['light', 'dark']) {
+      await page.getByRole('button', { name: `Use ${theme} theme` }).click()
       const after = await uiLayout()
-      if (JSON.stringify(after) !== JSON.stringify(classic)) {
-        fail(`geometry changed at ${width}px after ${name}: ${JSON.stringify({ classic, after })}`)
+      if (JSON.stringify(after) !== JSON.stringify(layout)) {
+        fail(`geometry changed at ${width}px in ${theme}: ${JSON.stringify({ layout, after })}`)
       }
-      await noSideScroll(page, `${width}px after ${name}`)
+      await noSideScroll(page, `${width}px ${theme}`)
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 })
-  await chooseAlpine(page, 'reduced motion')
-  const hero = page.locator('.hero')
-  const landscape = () => hero.evaluate(el => {
-    const style = getComputedStyle(el, '::before')
-    return { image: style.backgroundImage, filter: style.filter }
-  })
-  const alpine = await landscape()
-  if (!alpine.image.includes('ridge') || alpine.filter !== 'none') fail('missing full-colour Alpine artwork')
-  if (await hero.getByRole('link', { name: 'Try the sample inbox' }).getAttribute('href') !== '#stage') fail('missing workspace link')
+  await switchTheme(page, 'reduced motion')
+  if (await page.locator('.hero').getByRole('link', { name: 'Try it below' }).getAttribute('href') !== '#stage') fail('missing link to the sample')
   if (await page.locator('.platforms a').count() !== 6) fail('expected six agent guides')
   const moving = await page.evaluate(() => document.getAnimations().some(a => a.playState === 'running'))
   if (moving) fail('reduced motion: the home page still animates')
-  await page.getByRole('button', { name: 'Switch to Classic' }).click()
-  const classic = await landscape()
-  if (classic.image !== alpine.image || !classic.filter.includes('grayscale')) fail('missing Classic stone artwork')
   await context.close()
 }
 
@@ -455,7 +498,7 @@ if (failures.length) {
   console.error(`\n${new Set(failures).size} failure(s).`)
   process.exitCode = 1
 } else {
-  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}, desktop app ${desktop ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in four design/theme pairs, 16 header widths, ${scanned} files audited.`)
+  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}, desktop app ${desktop ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in light and dark, 16 header widths, ${scanned} files audited.`)
 }
 
 async function checkHttp() {
@@ -533,21 +576,15 @@ async function checkHttp() {
 
 async function checkCanonicalPages() {
   for (const scheme of ['dark', 'light']) {
-    for (const design of ['classic', 'alpine']) {
-      const { context, page } = await open(scheme, { width: 1440, height: 900 }, { reducedMotion: 'reduce' })
-      await context.addInitScript(({ design, scheme }) => {
-        localStorage.setItem('zerohead.theme', scheme)
-        if (design === 'alpine') localStorage.setItem('zerohead.design', design)
-      }, { design, scheme })
-      for (const path of [...pagesOfBuild, '/404']) {
-        const response = await page.goto(url + path, { waitUntil: 'load' })
-        assert.equal(response.status(), 200, path)
-        assert.equal(response.headers()['content-security-policy'], policy, path)
-        assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, path)
-        await page.waitForFunction(() => Boolean(window.next))
-      }
-      await context.close()
+    const { context, page } = await open(scheme, { width: 1440, height: 900 }, { reducedMotion: 'reduce' })
+    for (const path of [...pagesOfBuild, '/404']) {
+      const response = await page.goto(url + path, { waitUntil: 'load' })
+      assert.equal(response.status(), 200, path)
+      assert.equal(response.headers()['content-security-policy'], policy, path)
+      assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1, path)
+      await page.waitForFunction(() => Boolean(window.next))
     }
+    await context.close()
   }
 
   const context = await browser.newContext({ javaScriptEnabled: false })
@@ -564,7 +601,7 @@ async function checkFirstPaint() {
     const saved = scheme === 'dark' ? 'light' : 'dark'
     const { context, page } = await open(scheme, { width: 360, height: 780 }, { reducedMotion: 'reduce' })
     await context.addInitScript(saved => {
-      localStorage.setItem('zerohead.design', 'alpine')
+      localStorage.setItem('zerohead.design', 'alpine') // from before the site had one look
       localStorage.setItem('zerohead.theme', saved)
     }, saved)
     let resume
@@ -577,7 +614,7 @@ async function checkFirstPaint() {
       for (const path of ['/', INSTALL, '/changelog', missing]) {
         await page.goto(url + path, { waitUntil: 'commit' })
         await page.getByRole('heading', { level: 1 }).waitFor()
-        await page.waitForFunction(saved => document.documentElement.dataset.design === 'alpine' &&
+        await page.waitForFunction(saved => document.documentElement.dataset.design === 'camp' &&
           getComputedStyle(document.documentElement).colorScheme === saved &&
           performance.getEntriesByName('first-contentful-paint').length === 1, saved)
       }
@@ -594,14 +631,13 @@ async function checkFirstPaint() {
   })
   await page.goto(url + '/', { waitUntil: 'networkidle' })
   const appearance = () => page.evaluate(() => [
-    document.documentElement.dataset.design ?? 'classic', getComputedStyle(document.documentElement).colorScheme,
+    document.documentElement.dataset.design, getComputedStyle(document.documentElement).colorScheme,
   ])
-  assert.deepEqual(await appearance(), ['classic', 'light'])
-  await page.getByRole('button', { name: 'Switch to Alpine' }).click()
+  assert.deepEqual(await appearance(), ['camp', 'light'])
   await page.getByRole('button', { name: 'Use dark theme' }).click()
-  assert.deepEqual(await appearance(), ['alpine', 'dark'])
+  assert.deepEqual(await appearance(), ['camp', 'dark'])
   await page.reload({ waitUntil: 'networkidle' })
-  assert.deepEqual(await appearance(), ['classic', 'light'])
+  assert.deepEqual(await appearance(), ['camp', 'light'])
   await context.close()
 }
 
@@ -611,65 +647,40 @@ async function checkDemos() {
   const click = (selector, name) => page.locator(selector).getByRole('button', { name, exact: true }).click()
   const visible = async (selector, text) => assert.ok(await page.locator(selector).getByText(text).first().isVisible(), text)
   const stage = '#stage'
-  await click(stage, 'Approve & send')
-  await visible(stage, 'Approved — sent via Gmail connector.')
-  await click(stage, '7 days (ship in v2.4)')
-  await visible(stage, '0 items waiting on you')
-  await click(stage, 'Reset demo')
+  const headline = async text => assert.equal(await page.locator(`${stage} .scene h3`).innerText(), text)
+  const show = name => page.locator(`${stage} .sample-side`).getByRole('button', { name }).click()
+  await headline('Two things need you.')
+  await click(stage, 'Approve')
+  await visible(stage, 'You approved it. Dee sent the reply to Marta.')
+  await headline('One thing needs you.')
+  await click(stage, 'Slate')
+  await visible(stage, 'You answered Cy: Slate. It goes to print.')
+  await headline('Two agents are at work.')
+  await show('Tasks')
+  await visible(stage, 'You picked Slate')
+  await show('Library')
+  await visible(stage, 'How we talk to customers')
+  await show(/^Ada/)
+  await visible(stage, 'On it. I gave Cy the cover')
+  await show('Today')
+  await click(stage, 'Start over')
+  await headline('Two things need you.')
+  await show(/^Dee/)
   await click(stage, 'Reject')
-  await visible(stage, 'Rejected — Nadia stopped without sending.')
-  await click(stage, '30 days (add migration)')
-  await visible(stage, 'Mira resumed Task #48.')
-  await page.locator(stage).getByRole('button', { name: /Running now/ }).click()
-  await visible(stage, 'Running webhook retry integration tests')
-  await click(stage, 'Team & Delegation')
-  await visible(stage, 'Shared git memory')
-  await page.locator(stage).getByRole('button', { name: /Needs you/ }).click()
-  await click(stage, 'Reset demo')
-  await visible(stage, '2 items waiting on you')
-
-  for (const [selector, steps] of [
-    ['#teams', [
-      ['Mark #48 and 2 subtasks as done', 'Marked #48, #49, and #50 done'],
-      ['Reset', '1 decision reported up'],
-      ['Git memory', 'memory.git'],
-      ['Undo', 'Ready to restore'],
-      ['Restore', '7-day payload retention policy'],
-      ['Not helpful', 'Flagged for next weekly reflection'],
-      ['Helpful', 'Kept in Engineering prompt context'],
-      ['Delegation', 'Ship v2.4 webhook retry queue'],
-    ]],
-    ['#guardrails', [
-      ['Fallback chain', 'Fallback #1: Antigravity'],
-      ['No auto-retry', 'Stopped — 0 automatic retries'],
-      ['Fail-closed budget', 'Cap check simulation'],
-    ]],
-    ['#local', [
-      ['zerohead tui', '[a] Approve [r] Reject'],
-      ['Chats', 'Chat with Nadia'],
-      ['Phone Connect', 'End-to-end encrypted'],
-      ['Approve & send', 'Approved from phone — sent via Gmail.'],
-      ['Reset', 'Send reply to acme-ops@customer.example'],
-      ['Reject', 'Rejected from phone'],
-      ['Web app', '127.0.0.1'],
-    ]],
-    ['#integrations', [
-      ['Scheduled Routine', 'Weekdays 08:30'],
-      ['Chat Bridge', '@Mira add 7-day payload retention'],
-      ['Event Trigger', 'Issue #312 opened'],
-    ]],
-  ]) {
-    for (const [label, text] of steps) {
-      await click(selector, label)
-      await visible(selector, text)
-    }
+  await visible(stage, 'You rejected it. Nothing was sent to Marta.')
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [tab, text] of [['Team', 'Fixing the order page'], ['Tasks', 'Working now'], ['Library', 'What to do with returns'], [/^Today/, 'One thing needs you.']]) {
+    await page.locator(`${stage} .sample-tabs`).getByRole('button', { name: tab }).click()
+    await visible(`${stage} .sample-main`, text)
+    await noSideScroll(page, `sample ${tab}`)
   }
+  await page.setViewportSize({ width: 1440, height: 900 })
   const faq = page.locator('#faq details').first()
   await faq.locator('summary').click()
   assert.equal(await faq.evaluate(element => element.open), true)
   await faq.locator('summary').click()
   assert.equal(await faq.evaluate(element => element.open), false)
-  if (flags.ready) await visible('.closing-section .trust-strip', '46 downloads')
+  if (flags.ready) await visible('.closing .trust-strip', '46 downloads')
   const row = (kind, version, platform, country, count) => ({ day: '2026-12-24', kind, version, platform, country, count })
   await context.route('**/api/stats', route => route.fulfill({ json: { rows: [
     row('install', '0.9.0', 'linux-x86_64', 'MY', 5), row('update', '0.10.0', 'linux-x86_64', 'MY', 7),
@@ -719,7 +730,7 @@ async function checkInstallControls() {
     }, clientPlatform)
     try {
       await page.goto(url + '/', { waitUntil: 'networkidle' })
-      if (desktop) await page.locator('.closing-section > .other-systems > summary').click()
+      if (desktop) await page.locator('.closing .inner > .other-systems > summary').click()
       const leading = page.locator('.hero-install > .hero-code-block')
       assert.equal(await leading.locator('pre').textContent(), expected, platform)
       if (everywhere) {
@@ -761,23 +772,21 @@ async function checkDownloads() {
     ['chromeos', 'X11; CrOS x86_64 16000.0.0', 0, all], ['linux-arm', 'X11; Linux aarch64', 0, all], ['no-javascript', 'Windows NT 10.0', 0, all],
   ]) {
     const phone = !lead.length
-    for (const [width, scheme, design] of [[1440, 'light', 'classic'], [1440, 'dark', 'classic'], [1440, 'light', 'alpine'], [1440, 'dark', 'alpine'],
-      [360, 'light', 'classic'], [360, 'dark', 'classic'], [360, 'light', 'alpine'], [360, 'dark', 'alpine']]) {
-      // Every look for the two systems people see most, one for the rest.
-      if (!['windows', 'macos'].includes(name) && !(scheme === 'dark' && design === 'classic')) continue
+    for (const [width, scheme] of [[1440, 'light'], [1440, 'dark'], [360, 'light'], [360, 'dark']]) {
+      // Both themes for the two systems people see most, one for the rest.
+      if (!['windows', 'macos'].includes(name) && scheme !== 'dark') continue
       const { context, page } = await open(scheme, { width, height: width === 360 ? 780 : 900 }, {
         userAgent: `Mozilla/5.0 (${agent})`, reducedMotion: 'reduce', javaScriptEnabled: name !== 'no-javascript',
       })
-      await context.addInitScript(({ touch, design }) => {
+      await context.addInitScript(touch => {
         Object.defineProperty(navigator, 'userAgentData', { value: undefined })
         Object.defineProperty(navigator, 'maxTouchPoints', { value: touch })
-        if (design === 'alpine') localStorage.setItem('zerohead.design', design)
-      }, { touch, design })
+      }, touch)
       try {
-        for (const [path, where] of [['/', '.hero'], ['/', '.closing-section'], [INSTALL, '.article']]) {
-          const label = `${name} ${width} ${scheme} ${design} ${path} ${where}`
+        for (const [path, where] of [['/', '.hero'], ['/', '.closing'], [INSTALL, '.article']]) {
+          const label = `${name} ${width} ${scheme} ${path} ${where}`
           await page.goto(url + path, { waitUntil: 'networkidle' })
-          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), lead, label)
+          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), phone && where === '.hero' ? ['/download/android'] : lead, label)
           assert.deepEqual(await shown(page, `${where} .download-others a`), phone || lead === all ? [] : all.filter(href => !lead.includes(href)), label)
           if (where !== '.article') {
             assert.equal(await page.locator(`${where} .download-steps:visible`).count(), where === '.hero' || phone ? 0 : lead === all ? 3 : 1, label)
@@ -785,13 +794,14 @@ async function checkDownloads() {
           if (name !== 'no-javascript') {
             await noSideScroll(page, label)
             await colours(page, label)
+            if (where === '.hero') await clearOfHills(page, label)
           }
           const small = await page.locator(`${where} .download a`).evaluateAll(links => links.map(link => link.getBoundingClientRect())
             .filter(box => box.height && box.height < 44).length)
           if (width === 360) assert.equal(small, 0, `${label}: targets under 44 px`)
           if (shots) {
-            const file = `${shots}/download-${name}-${where.slice(1)}-${width}-${design}-${scheme}.png`
-            if (where === '.closing-section') await page.locator(where).screenshot({ path: file })
+            const file = `${shots}/download-${name}-${where.slice(1)}-${width}-${scheme}.png`
+            if (where === '.closing') await page.locator(where).screenshot({ path: file })
             else await page.screenshot({ path: file })
           }
         }

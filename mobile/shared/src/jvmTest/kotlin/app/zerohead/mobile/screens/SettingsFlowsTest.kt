@@ -13,7 +13,9 @@ class SettingsFlowsTest {
         ("instance.update_settings" to runLimits.replace("\"max_runs\":2", "\"max_runs\":4")),
     ) {
         openSettings()
-        scrollTo("Maximum concurrent runs")
+        scrollTo("Runs at once")
+        assertFalse(has("Maximum concurrent runs"))
+        press("Change Runs at once")
         type("Maximum concurrent runs", "0")
         press("Save")
         see("Enter a whole number from 1 to 64.")
@@ -40,7 +42,7 @@ class SettingsFlowsTest {
     fun joinsTheCompanyIdOnPolicyChanges() = openApp(SETTINGS_ANSWERS +
         ("companies.update_settings" to """{"settings":{"agents_edit_own_instructions":true}}"""),
     ) {
-        openSettings("Company")
+        openSettings("Your team’s rules")
         see("Agents can change their own instructions")
         press("Agents can change their own instructions")
         val payload = sent("companies.update_settings")
@@ -52,7 +54,7 @@ class SettingsFlowsTest {
     fun handoffRemovalShowsBothAgentsAndSendsTheRevision() = openApp(SETTINGS_ANSWERS +
         ("handoffs.revoke" to """{"mode":"team","paused":false,"pairs":[],"revision":35,"held":0}"""),
     ) {
-        openSettings("Company")
+        openSettings("Your team’s rules")
         scrollTo("Ada may ask Bo")
         press("Remove")
         see("Ask you again before Ada asks Bo?")
@@ -66,7 +68,7 @@ class SettingsFlowsTest {
 
     @Test
     fun exportPreviewOmitsHostPathAndStrictModeBlocksWarnings() = openApp(SETTINGS_ANSWERS) {
-        openSettings("Company")
+        openSettings("Your team’s rules")
         scrollTo("Export company…")
         press("Export company…")
         see("1 potential secret pattern(s) detected")
@@ -83,9 +85,9 @@ class SettingsFlowsTest {
         "voice.install" to """{"status":${settingsVoice.dropLast(1)},"install":{"phase":"running","step":"Downloading","percent":12}}}""",
         "voice.install_cancel" to """{"status":$settingsVoice,"cancelled":true}""",
     )) {
-        openSettings("Notifications & bridge")
-        scrollTo("Settings → Tools & integrations → Voice")
-        press("Settings → Tools & integrations → Voice")
+        openSettings("Notifications")
+        scrollTo("Settings → Apps and tools → Voice")
+        press("Settings → Apps and tools → Voice")
         picture("settings-voice-link")
         see("Transcription for voice dictation")
         scrollTo("Download model")
@@ -106,7 +108,7 @@ class SettingsFlowsTest {
             "harness.sign_in_start" to """{"harness":$waiting}""",
             "harness.sign_in_code" to """{"harness":$waiting}""",
         )) {
-            openSettings("Tools & integrations")
+            openSettings("Apps and tools")
             press("Open the list")
             computer.answers["harness.list"] = """{"harnesses":[$waiting]}"""
             press("Sign in to Claude Code")
@@ -124,7 +126,7 @@ class SettingsFlowsTest {
     fun agentToolInstallationDisplaysTheExactCommandFirst() = openApp(SETTINGS_ANSWERS +
         ("harness.install" to """{"harness":$codexInstaller}"""),
     ) {
-        openSettings("Tools & integrations")
+        openSettings("Apps and tools")
         press("Open the list")
         scrollTo("Codex")
         press("Install Codex")
@@ -140,7 +142,7 @@ class SettingsFlowsTest {
 
     @Test
     fun revokingUsesTheInstallDeviceId() = openApp(SETTINGS_ANSWERS + ("devices.revoke" to "{}")) {
-        openSettings("Devices & remote")
+        openSettings("Phone and other devices")
         scrollTo("Studio tablet")
         scrollTo("Revoke")
         press("Revoke")
@@ -153,7 +155,7 @@ class SettingsFlowsTest {
 
     @Test
     fun trackedContainerMappingIsSentOnlyWhenChanged() = openApp(SETTINGS_ANSWERS + ("trackers.update" to settingsTracker)) {
-        openSettings("Tools & integrations")
+        openSettings("Apps and tools")
         scrollTo("Configure")
         press("Configure")
         press("Discover")

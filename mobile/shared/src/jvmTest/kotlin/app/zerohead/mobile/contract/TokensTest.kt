@@ -2,24 +2,20 @@ package app.zerohead.mobile.contract
 
 import androidx.compose.ui.graphics.Color
 import app.zerohead.mobile.repo
-import app.zerohead.mobile.theme.AlpineDark
-import app.zerohead.mobile.theme.AlpineLight
-import app.zerohead.mobile.theme.ClassicDark
-import app.zerohead.mobile.theme.ClassicLight
+import app.zerohead.mobile.theme.CampDark
+import app.zerohead.mobile.theme.CampLight
+import app.zerohead.mobile.theme.Colors
 import app.zerohead.mobile.theme.Pine
-import app.zerohead.mobile.theme.ThemeColors
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Every colour of all four themes and all four states is the one of `design/tokens.css`. */
+/** Every colour of both themes is the one of `design/tokens.css`. */
 class TokensTest {
     private val css = repo.resolve("design/tokens.css").readText().replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
 
-    private fun block(selector: String) = values(css.substringAfter("\n$selector {").substringBefore("\n}"))
-
-    private fun values(block: String) = Regex("--([a-z-]+):\\s*([^;]+);").findAll(block).associate { it.groupValues[1] to it.groupValues[2].trim() }
+    private fun block(selector: String) = Regex("--([a-z-]+):\\s*(#[0-9a-fA-F]{6}|rgba?\\([^)]*\\));").findAll(css.substringAfter("\n$selector {").substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
 
     private fun color(value: String): Color = if (value.startsWith("#")) {
         Color(0xFF000000 or value.drop(1).toLong(16))
@@ -33,21 +29,16 @@ class TokensTest {
         assertTrue(far < 0.004f, "$name is $found and not $wanted")
     }
 
-    private val dark = block(":root")
-    private val alpine = block(":root[data-design=\"alpine\"]")
+    private val dark = block(":root[data-design=\"camp\"]")
+    private val light = dark + block(":root[data-design=\"camp\"][data-theme=\"light\"]")
 
-    private val themes = mapOf(
-        "classic dark" to (ClassicDark to dark),
-        "classic light" to (ClassicLight to dark + block(":root[data-theme=\"light\"]")),
-        "alpine dark" to (AlpineDark to dark + alpine),
-        "alpine light" to (AlpineLight to dark + alpine + block(":root[data-design=\"alpine\"][data-theme=\"light\"]")),
-    )
+    private val states = listOf("working", "quiet", "needs", "stopped")
 
-    private fun named(theme: ThemeColors): Map<String, Color> = buildMap {
-        for ((state, surfaces) in listOf("working" to theme.working, "quiet" to theme.quiet, "needs" to theme.needs, "stopped" to theme.stopped)) {
-            put("$state-page", surfaces.page)
-            put("$state-side", surfaces.side)
-            put("$state-raised", surfaces.raised)
+    private fun named(theme: Colors): Map<String, Color> = buildMap {
+        for (state in states) {
+            put("$state-page", theme.page)
+            put("$state-side", theme.side)
+            put("$state-raised", theme.raised)
         }
         put("hover", theme.hover)
         put("current", theme.current)
@@ -62,30 +53,25 @@ class TokensTest {
         put("action-text", theme.actionText)
         put("action-hover", theme.actionHover)
         put("field-line", theme.fieldLine)
+        put("sky", theme.sky)
+        put("scene-ground", theme.sceneGround)
         put("overlay", theme.overlay)
-        put("editorial", theme.editorial)
+        put("needs-disc", theme.needsDisc)
+        put("needs-disc-text", theme.needsDiscText)
     }
 
     @Test
-    fun everyThemeHasTheTokens() {
-        for ((name, pair) in themes) {
-            val (theme, tokens) = pair
-            for ((token, colour) in named(theme)) {
-                // Classic has no colour of its own for editorial words and uses the amber.
-                val value = tokens[token] ?: tokens["light"].takeIf { token == "editorial" }
-                same(color(checkNotNull(value) { "$token is not a token" }), colour, "$name: $token")
-            }
+    fun bothThemesHaveTheTokens() {
+        for ((name, theme, tokens) in listOf(Triple("dark", CampDark, dark), Triple("light", CampLight, light))) {
+            assertEquals(tokens.keys, named(theme).keys, name)
+            for ((token, colour) in named(theme)) same(color(tokens.getValue(token)), colour, "$name: $token")
         }
     }
 
     @Test
-    fun noColourOfTheTokensIsMissingHere() {
-        val pine = mapOf(
-            "pine" to Pine.pine, "pine-text" to Pine.pineText, "pine-muted" to Pine.pineMuted, "pine-current" to Pine.pineCurrent, "pine-water" to Pine.pineWater,
-            "pine-light" to Pine.pineLight, "pine-done" to Pine.pineDone, "pine-sky" to Pine.pineSky, "pine-sky-calm" to Pine.pineSkyCalm, "sun" to Pine.sun,
-        )
-        val everywhere = Regex("--([a-z-]+):\\s*(#[0-9a-fA-F]{6}|rgba?\\([^)]*\\))").findAll(css).map { it.groupValues[1] to it.groupValues[2] }.toList()
-        for ((name, colour) in pine) same(color(everywhere.first { it.first == name }.second), colour, name)
-        assertEquals(emptySet(), everywhere.map { it.first }.toSet() - named(ClassicDark).keys - pine.keys)
+    fun theLandscapeHasThem() {
+        val all = block(":root").toMutableMap()
+        for (part in css.split("\n:root {").drop(1)) all += Regex("--([a-z-]+):\\s*(#[0-9a-fA-F]{6});").findAll(part.substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
+        for ((name, colour) in mapOf("pine-text" to Pine.pineText, "pine-muted" to Pine.pineMuted, "sun" to Pine.sun)) same(color(all.getValue(name)), colour, name)
     }
 }

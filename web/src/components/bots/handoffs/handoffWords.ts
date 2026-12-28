@@ -172,26 +172,6 @@ export function askedLine(row: AskedRow, asker: string, now: number): AskedLine 
   }
 }
 
-/** "1 waits on you · 2 working · 1 finished", over a group. */
-export function groupWords(rows: readonly AskedRow[], asker: string, now: number): string {
-  const lines = rows.map((row) => askedLine(row, asker, now));
-  const count = (is: (line: AskedLine, i: number) => boolean) => lines.filter(is).length;
-  const needs = count((line) => line.live && line.tone === "needs");
-  const working = count((line) => line.tone === "working");
-  const waiting = count((line) => line.live && line.tone === "still");
-  const finished = count((_, i) => rows[i]!.state === "done");
-  const without = rows.length - needs - working - waiting - finished;
-  return [
-    needs && `${needs} ${needs === 1 ? "waits" : "wait"} on you`,
-    working && `${working} working`,
-    waiting && `${waiting} waiting`,
-    finished && `${finished} finished`,
-    without && `${without} without a result`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 /** What the asking bot does with the results of a group. Null: nothing is left to say. */
 export function groupNote(rows: readonly AskedRow[], asker: string, now: number): string | null {
   const wanted = rows.filter((row) => row.reply !== "none" && row.state !== "refused");

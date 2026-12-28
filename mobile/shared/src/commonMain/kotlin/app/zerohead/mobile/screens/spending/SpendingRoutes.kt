@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable data object UsageRoute
 
 fun NavGraphBuilder.spendingScreens(here: Here) {
-    screen<SpendingRoute>("Spending") { BudgetsScreen(here) }
-    screen<CostsRoute>("Spending") { CostsScreen(here) }
-    screen<UsageRoute>("Spending") { UsageScreen(here) }
+    screen<SpendingRoute> { BudgetsScreen(here) }
+    screen<CostsRoute> { CostsScreen(here) }
+    screen<UsageRoute> { UsageScreen(here) }
 }

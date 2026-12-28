@@ -81,7 +81,7 @@ class PartsTest {
 
     private fun everyWidth(name: String, height: Int, content: @Composable () -> Unit) {
         for (look in TestLook.entries) onPhone(look, height = height, content = { Themed(look, content) }) { picture("$name-${look.file}") }
-        for (scale in listOf(1f, 1.6f)) onPhone(width = 360, height = height, fontScale = scale, content = { Themed(TestLook.CLASSIC_DARK, content) }) {
+        for (scale in listOf(1f, 1.6f)) onPhone(width = 360, height = height, fontScale = scale, content = { Themed(TestLook.DARK, content) }) {
             picture("$name-360-x$scale")
             check("$name × $scale")
         }

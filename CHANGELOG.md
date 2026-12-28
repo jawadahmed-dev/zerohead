@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-28
+
+### Added
+
+- **The Android app** can be downloaded from zerohead.app, and has the same look as the app on your computer.
+- **Every week** in Tasks shows your routines on the next seven days, with **Pause** and **Do it now**.
+- **Library** holds the pages, pictures, videos, recordings and skills of your team, with everything in one list and one search.
+- **Search in Settings**, and what is left of your subscriptions, for the tools that report it.
+- **Notifications in the desktop app** have a switch and a test in **Settings → Notifications**. When the zerohead it uses is too old to send any, the app says so and leads to its updates.
+
+### Changed
+
+- **One app.** Chats and Workspace are one app now, with one look in light and dark. The sidebar has Today, Tasks, the Library and your team, and somebody's name opens the chat. Classic and Alpine are gone from the app.
+- **Today** takes the place of Home. Your team stands in the landscape, each doing what it does now. What needs you comes first, with its answers beside it, also questions from the Inbox.
+- **In a chat**, work with several parts is one card that says how much is done, and a line over the message box says who is still working.
+- **Tasks** are grouped by what they need: you, nobody, a second try, or a start.
+- **Settings** has plainer names for its sections, and most policies are one line each.
+- **zerohead.app** has the same look as the app, with a sample company to try on the home page and plainer words.
+
+### Fixed
+
+- **Notifications in the Windows app** arrive when zerohead runs inside WSL. The app never got through to it there, while its window worked.
+- **Search in Chats:** picking a result right after typing no longer brings you back to the chat you came from.
+
+## [0.37.0] - 2026-12-28
+
+### Changed
+
+- **Search (Ctrl/Cmd+K) stays empty until you type.** Each kind of result then starts with six, and **Show more** adds the next ones, also for older messages and more notes.
+
+### Fixed
+
+- **Reasons on approvals** keep every character of names and paths, such as `user_sessions` and `logs/*.gz`.
+- **Search** also finds words that come late in a very long title.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added

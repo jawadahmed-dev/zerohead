@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,13 +39,17 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.botLine
 import app.zerohead.mobile.lib.chatDay
+import app.zerohead.mobile.lib.drawnEntries
+import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.orderedThreads
+import app.zerohead.mobile.lib.stillAtWork
 import app.zerohead.mobile.lib.threadState
 import app.zerohead.mobile.lib.waitWords
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
 import app.zerohead.mobile.model.BotWork
+import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Hairline
 import app.zerohead.mobile.parts.IconButton
@@ -53,6 +58,7 @@ import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
@@ -130,11 +136,13 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             .filter { it.kind != "taken_back" }.sortedByDescending { it.seq }
     }
 
+    val drawn = remember(entries) { drawnEntries(entries) }
+
     LaunchedEffect(jump, live?.chat?.taskId) {
         val seq = jump ?: return@LaunchedEffect
         if (live == null) return@LaunchedEffect
         paging.run {
-            val visible = entries.indexOfFirst { it.seq == seq }
+            val visible = drawn.indexOfFirst { it.holds(seq) }
             if (visible >= 0) {
                 list.scrollToItem(visible + 1)
             } else {
@@ -142,7 +150,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 kept = emptyList()
                 center = target
                 older = null
-                val index = target.entries.asReversed().filter { it.kind != "taken_back" }.indexOfFirst { it.seq == seq }
+                val index = drawnEntries(target.entries.asReversed().filter { it.kind != "taken_back" }).indexOfFirst { it.holds(seq) }
                 if (index >= 0) list.requestScrollToItem(index + 1)
             }
             jump = null
@@ -253,10 +261,13 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
                 chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 32.dp) }
                 Column(Modifier.weight(1f)) {
-                    Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
+                        if (chat?.isMain == true && !row?.title.isNullOrBlank()) RoleTag(row.title)
+                    }
                     val state = if (chat?.isMain == false) threadState(chat.state) else row?.let(::botLine)
                     val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
-                        "With $name".takeIf { chat?.isMain == false }, chat?.model?.model, state).joinToString(" · ")
+                        "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
                     if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
                 }
                 if (writable) IconButton(Lucide.PencilOff, "Answer only", enabled = !work.busy && chat.reply == null,
@@ -265,7 +276,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
                 if (chat != null) Box {
                     IconButton(Lucide.Ellipsis, "More for $name") { menu = true }
-                    if (menu) Menu("More for $name", { menu = false }, fromTop = true) {
+                    if (menu) Menu("More for $name", { menu = false }) {
                         fun choose(action: String) { menu = false; dialog = action }
                         MenuItem("Find in this chat", { choose("search") }, Lucide.Search)
                         MenuItem("Results", { choose("results") })
@@ -347,6 +358,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                             Note("$name is working on an answer.")
                         }
                         chat.wait != null -> Note(waitWords(chat.wait.why, name))
+                        row?.state != "paused" -> stillAtWork(entries).takeIf { it.isNotEmpty() }?.let { StillWorking(here, it) { dialog = "stop" } }
                     }
                     val requests = entries.mapNotNull { it.approvalId }.toSet()
                     for (ask in chat.asks.filter { it.doneAt == null && it.approvalId !in requests }) {
@@ -357,20 +369,20 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     }
                     if (chat.isMain) {
                         val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
-                        for (thread in orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }) {
-                            val threadWork = thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
+                        ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->
+                            thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
                                 state = thread.state, answer = if (thread.brought) "brought" else null)
-                            ChatWorkCard(here, threadWork, name, ::refresh, ::bring)
-                        }
+                        }, name, ::refresh, ::bring)
                     }
                     Trouble(livePage.error)
                 }
             }
-            entries.forEachIndexed { index, entry ->
+            drawn.forEachIndexed { index, one ->
+                val entry = one.entry
                 item("entry/${entry.seq}") {
                     val now = here.all.now
                     val day = chatDay(entry.at, now)
-                    val prior = entries.getOrNull(index + 1)
+                    val prior = drawn.getOrNull(index + 1)?.entry
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     if (prior == null || chatDay(prior.at, now) != day) {
                         Note(day, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp))
@@ -383,7 +395,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                             Hairline(Modifier.weight(1f))
                         }
                     }
-                    ChatEntry(here, chat, entry, name, writable, work, ::refresh, onJump = { jump = it },
+                    ChatEntry(here, chat, entry, one.group, name, writable, work, ::refresh, onJump = { jump = it },
                         onReply = {
                             quote = entry.seq
                             quoteText = entry.text?.take(200)?.ifBlank { "Your files" } ?: "Your files"
@@ -482,4 +494,14 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             refresh()
         }
     }
+}
+
+/** Nobody answers now, and those it asked are still at work. */
+@Composable
+private fun StillWorking(here: Here, bots: List<String>, onStop: () -> Unit) = Row(
+    Modifier.fillMaxWidth().background(Zh.colors.hover, CardShape).padding(start = 10.dp, end = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    for (id in bots.take(3)) AgentFace(id, here.all.nameOf(id), ring = Ring.WORKING, size = 30.dp)
+    Note("${nameList(bots.map(here.all::nameOf))} ${if (bots.size == 1) "is" else "are"} still working on this", Modifier.weight(1f), Zh.colors.textSecondary)
+    PlainButton("Stop", onClick = onStop)
 }

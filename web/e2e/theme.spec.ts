@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { startZeroheadServer, type RunningServer } from "./server";
 import { DARK_PAGES, LIGHT_PAGES, ensureScreenshotDirs, onlyCompany } from "./helpers";
 
-// The page colours of @zerohead/design/tokens.css, in any of the agents' states.
+// The page colours of @zerohead/design/tokens.css.
 const DARK_PAGE = DARK_PAGES;
 const LIGHT_PAGE = LIGHT_PAGES;
 
@@ -18,8 +18,8 @@ test.afterAll(async () => {
 });
 
 for (const [stored, system, expected, barColour] of [
-  ["dark", "light", DARK_PAGE, "#191917"],
-  ["light", "dark", LIGHT_PAGE, "#f3f1ec"],
+  ["dark", "light", DARK_PAGE, "#0f211d"],
+  ["light", "dark", LIGHT_PAGE, "#f6f9f5"],
 ] as const) {
   test(`${stored} picked on a ${system} system is painted before the app's bundle runs`, async ({
     browser,
@@ -98,7 +98,7 @@ test("a theme picked in Settings wins over the system's, both ways", async ({ br
     }, undefined, { timeout: 3000 });
     ensureScreenshotDirs();
     await page.screenshot({ path: "e2e/screenshots/theme-reveal.png" });
-    await reveal.evaluate((animation) => animation.play());
+    await reveal.evaluate((animation) => animation!.play());
     await page.waitForFunction(() => !document.documentElement.hasAttribute("data-appearance-reveal"));
     await expect(page.locator("body")).toHaveCSS("background-color", LIGHT_PAGE);
     await page.reload();
@@ -111,16 +111,14 @@ test("a theme picked in Settings wins over the system's, both ways", async ({ br
     await page.reload();
     await expect(page.locator("body")).toHaveCSS("background-color", DARK_PAGE);
 
-    // Both preferences survive reload. Classic returns to the same mode.
-    await toggle("Switch to Alpine");
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(19, 36, 34)");
-    await page.reload();
-    await expect(page.getByRole("button", { name: "Switch to Classic" })).toBeVisible();
+    // The choice survives the reload, and Follow system gives it back to the system, which may change.
     await expect(page.getByRole("button", { name: "Use light theme" })).toBeVisible();
-    await page.getByRole("checkbox", { name: "Follow system" }).click();
+    const follow = page.getByRole("checkbox", { name: "Follow system" });
+    await expect(follow).not.toBeChecked();
+    await follow.click();
     await page.waitForFunction(() => !document.documentElement.hasAttribute("data-appearance-reveal"));
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 248, 243)");
-    await toggle("Switch to Classic");
+    await expect(follow).toBeChecked();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
     await expect(page.locator("body")).toHaveCSS("background-color", LIGHT_PAGE);
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("body")).toHaveCSS("background-color", DARK_PAGE);

@@ -71,7 +71,7 @@ async function build() {
   }
   if (!manifest.installer.desktop) await rm(join(out, 'system.js'))
   const copiedAssets = [
-    '_redirects', '.assetsignore', 'appearance.js', 'favicon.svg', 'og.png', 'home-needs.png', 'home-needs-light.png',
+    '_redirects', '.assetsignore', 'appearance.js', 'favicon.svg', 'og.png', 'today.png',
     ...manifest.installer.scripts.map(script => script.slice(1)),
     ...manifest.installer.desktop ? ['system.js'] : [],
   ]

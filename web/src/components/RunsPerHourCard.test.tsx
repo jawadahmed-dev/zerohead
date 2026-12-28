@@ -1,4 +1,4 @@
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { RUN_USAGE_API_LEVEL, RUNS_PER_HOUR_API_LEVEL } from "../api/serverInfo";
@@ -30,6 +30,10 @@ const card = (handlers: RpcHandlers = {}, serverApiLevel = RUNS_PER_HOUR_API_LEV
     serverApiLevel,
   });
 
+/** The field and the bars open with a press. */
+const open = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: "Change Runs per agent per hour" }));
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
@@ -37,8 +41,9 @@ afterEach(() => {
 
 describe("Settings → General → Runs per agent per hour", () => {
   it("stays hidden on a computer below its API level", async () => {
-    await card({ "instance.settings": () => ({ settings: SETTINGS }) }, RUNS_PER_HOUR_API_LEVEL - 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const { calls } = await card({ "instance.settings": () => ({ settings: SETTINGS }) }, RUNS_PER_HOUR_API_LEVEL - 1);
+    // The shell asked its own questions, so this card had its turn.
+    await waitFor(() => expect(calls.some((call) => call.method === "agents.list")).toBe(true));
     expect(screen.queryByTestId("runs-per-hour-card")).toBeNull();
   });
 
@@ -55,9 +60,11 @@ describe("Settings → General → Runs per agent per hour", () => {
       }),
     });
     const updates = () => calls.filter((call) => call.method === "instance.update_settings");
-    const input = await screen.findByLabelText(LABEL);
+    await open();
+    const input = screen.getByLabelText(LABEL);
     expect(input).toHaveValue(12);
-    expect(screen.getByText(/Default is 12 \(1–240\)\. At the limit/)).toBeInTheDocument();
+    expect(screen.getByText(/Default is 12 \(1–240\)\./)).toBeInTheDocument();
+    expect(screen.getByText(/^At the limit an agent's work waits\./)).toBeInTheDocument();
 
     await user.clear(input);
     await user.type(input, "0");
@@ -108,11 +115,12 @@ describe("Settings → General → Runs per agent per hour", () => {
     });
     await view.open();
     expect(await screen.findByTestId("runs-per-hour-value")).toHaveTextContent(
-      "12 runs per agent per hour (default)",
+      "12 runs per agent per hour",
     );
     expect(screen.getByTestId("runs-per-hour-remote")).toHaveTextContent(
       "Change this on the computer itself.",
     );
+    expect(screen.queryByRole("button", { name: /Change|Save/ })).toBeNull();
   });
 
   it("draws a bar per agent under the editor, and says when a full one can start again", async () => {
@@ -134,6 +142,7 @@ describe("Settings → General → Runs per agent per hour", () => {
       },
       RUN_USAGE_API_LEVEL,
     );
+    await open();
     const full = await screen.findByRole("progressbar", { name: /^Agent 1 \(South\)/ });
     expect(full).toHaveAttribute("aria-valuenow", "100");
     expect(full).toHaveAttribute("aria-valuetext", "14 of 12 used");
@@ -153,10 +162,12 @@ describe("Settings → General → Runs per agent per hour", () => {
       "instance.run_usage": () => ({ agents: [] }),
     };
     await card(handlers, RUN_USAGE_API_LEVEL);
+    await open();
     expect(await screen.findByText("No agent has started a run in the last hour.")).toBeInTheDocument();
     cleanup();
     const { calls } = await card(handlers);
-    await screen.findByLabelText(LABEL);
+    await open();
+    expect(screen.getByLabelText(LABEL)).toBeInTheDocument();
     expect(screen.queryByTestId("run-usage")).toBeNull();
     expect(calls.some((call) => call.method === "instance.run_usage")).toBe(false);
   });

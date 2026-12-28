@@ -50,7 +50,8 @@ class BrowserScreenTest {
         """{"company_id":"c1","tab_id":"x","mime_type":"image/jpeg","data_base64":"$page","width":1280,"height":720,"seq":1,"timestamp_ms":1}""")
 
     private fun TestPhone.open() {
-        press("Inbox, 1 unread")
+        press("More")
+        press("Inbox")
         press("Open browser takeover")
         waitFor("the picture is asked for") { computer.params("browser.watch").isNotEmpty() }
         frame()
@@ -77,7 +78,8 @@ class BrowserScreenTest {
 
     @Test
     fun onItsSideThePageHasTheRoom() = openApp(answers("active"), width = 860, height = 400) {
-        press("Inbox, 1 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Open browser takeover")
         press("Open browser takeover")
         waitFor("the picture is asked for") { computer.params("browser.watch").isNotEmpty() }

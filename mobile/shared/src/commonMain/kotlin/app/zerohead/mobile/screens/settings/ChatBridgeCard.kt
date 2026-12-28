@@ -205,7 +205,7 @@ private fun ChatChannel(
         Select("Voice notes target", listOf(Option("task", "Task"), Option("note", "Note"), Option("note_and_task", "Note + task")),
             config.word("voice_target") ?: "task", { next -> onOptions { put("voice_target", next) } }, enabled = canEdit)
     }
-    TextLink("Settings → Tools & integrations → Voice") { here.go(SettingsRoute("tools", "voice")) }
+    TextLink("Settings → Apps and tools → Voice") { here.go(SettingsRoute("tools", "voice")) }
     val running = config.flag("enabled", true)
     Actions {
         if (channel.paired) Button("Send test message", enabled = !busy, onClick = onTest)

@@ -19,6 +19,7 @@ use crate::ids::*;
 use crate::instance::*;
 use crate::lenses::*;
 use crate::model::*;
+use crate::notices::{NoticesStatus, NoticesUpdateParams};
 use crate::openrouter::*;
 use crate::operator::*;
 use crate::roots::*;
@@ -142,7 +143,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 288] = [
+pub const METHODS: [&str; 291] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -233,6 +234,9 @@ pub const METHODS: [&str; 288] = [
     "push.test",
     "push.set_live",
     "notices.listen",
+    "notices.status",
+    "notices.update",
+    "notices.test",
     "connect.status",
     "connect.refuse",
     "connect.allow",
@@ -1791,6 +1795,12 @@ pub struct Methods {
     pub push_set_live: MethodDef<PushSetLiveParams, PushLiveResult>,
     #[ts(rename = "notices.listen")]
     pub notices_listen: MethodDef<Empty, Empty>,
+    #[ts(rename = "notices.status")]
+    pub notices_status: MethodDef<Empty, NoticesStatus>,
+    #[ts(rename = "notices.update")]
+    pub notices_update: MethodDef<NoticesUpdateParams, NoticesStatus>,
+    #[ts(rename = "notices.test")]
+    pub notices_test: MethodDef<Empty, Empty>,
     #[ts(rename = "connect.status")]
     pub connect_status: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.refuse")]

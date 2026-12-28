@@ -358,9 +358,9 @@ describe("Memory screens", () => {
     const expectedDraft = "# Stack\n\nOriginal content. unsaved!";
     expect(textarea).toHaveValue(expectedDraft);
 
-    // 1. Shell navigation link (Agents in sidebar/bottom bar) asks first; staying keeps text
-    const mainNav = screen.getByRole("navigation", { name: "Main navigation" });
-    await user.click(within(mainNav).getByRole("link", { name: /^Team/ }));
+    // 1. Shell navigation link (Team in the sidebar) asks first; staying keeps text
+    const side = screen.getByRole("complementary", { name: "Sidebar" });
+    await user.click(within(side).getByRole("link", { name: "Team" }));
     const navDialog = await screen.findByRole("dialog");
     expect(
       within(navDialog).getByRole("heading", { name: "Discard unsaved changes?" }),
@@ -488,8 +488,8 @@ describe("Memory screens", () => {
     await user.type(screen.getByLabelText("Markdown content"), "# New Doc\n\nBody.");
 
     // Leaving via shell nav asks first
-    const mainNav = screen.getByRole("navigation", { name: "Main navigation" });
-    await user.click(within(mainNav).getByRole("link", { name: /^Team/ }));
+    const side = screen.getByRole("complementary", { name: "Sidebar" });
+    await user.click(within(side).getByRole("link", { name: "Team" }));
     const leaveDialog = await screen.findByRole("dialog");
     await user.click(within(leaveDialog).getByRole("button", { name: "Keep editing" }));
     expect(screen.getByLabelText("Markdown content")).toHaveValue("# New Doc\n\nBody.");
@@ -1448,7 +1448,7 @@ describe("Browsing memory pages", () => {
     await user.selectOptions(folder(), "Knowledge");
     expect(titles()).toEqual(["apple", ...Array.from({ length: 7 }, (_, i) => `Fact ${i + 1}`)]);
     expect(main().getByRole("status")).toHaveTextContent("10 of 20 pages");
-    expect(main().getByRole("link", { name: /^Pages/ })).toHaveTextContent("20");
+    expect(main().getByRole("link", { name: /^Pages \d/ })).toHaveTextContent("20");
     await user.click(main().getByRole("button", { name: "Show all 10" }));
     expect(titles()).toHaveLength(10);
 

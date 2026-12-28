@@ -27,9 +27,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 /** Controls: buttons, nav items, filters. */
-val ControlShape = RoundedCornerShape(7.dp)
-val CardShape = RoundedCornerShape(8.dp)
-val InputShape = RoundedCornerShape(10.dp)
+val ControlShape = RoundedCornerShape(10.dp)
+val CardShape = RoundedCornerShape(16.dp)
+val InputShape = RoundedCornerShape(14.dp)
+
+/** The landscape and what stands under it (`--rounded-scene`). */
+val SceneShape = RoundedCornerShape(20.dp)
 
 /** The smallest thing a finger is asked to hit. */
 val Finger = 44.dp

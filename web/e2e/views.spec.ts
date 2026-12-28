@@ -4,18 +4,15 @@ import { lookFor, openSection, rpc, watchPage } from "./helpers";
 import { startZeroheadServer } from "./server";
 
 for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-  const { design, theme } = lookFor(size.width === 390);
-  test(`Views · ${design} ${theme} ${size.width}×${size.height}`, async ({ page }, info) => {
+  const { theme } = lookFor(size.width === 390);
+  test(`Views · ${theme} ${size.width}×${size.height}`, async ({ page }, info) => {
     const server = await startZeroheadServer({ connectHarnesses: false });
     try {
       const watch = watchPage(page);
       watch.setAllowedHost(new URL(server.baseUrl).host);
       await page.setViewportSize(size);
       const csp = await installLoopbackConnectCspSimulation(page, server.webDir, server.baseUrl);
-      await page.addInitScript(({ design, theme }) => {
-        localStorage.setItem("zerohead.design", design);
-        localStorage.setItem("zerohead.theme", theme);
-      }, { design, theme });
+      await page.addInitScript((choice) => localStorage.setItem("zerohead.theme", choice), theme);
       await page.goto(server.baseUrl + "/pair#code=" + server.pairingCode);
       await expect(page.getByLabel("Company name")).toBeVisible();
       const { company } = await rpc<{ company: { id: string } }>(page, "companies.create", { name: "Studio" });
@@ -47,9 +44,8 @@ for (const size of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) 
       });
       expect(layout).toBe(true);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-      expect(await page.locator("html").getAttribute("data-design") || "classic").toBe(design);
       await page.screenshot({ path: info.outputPath("view.png") });
-      const home = page.getByRole("link", { name: "Home", exact: true });
+      const home = page.getByRole("link", { name: /^Today/ });
       await home.click();
       const pinned = page.getByRole("region", { name: "Pinned views" });
       const link = pinned.getByRole("link", { name: "Morning review" });

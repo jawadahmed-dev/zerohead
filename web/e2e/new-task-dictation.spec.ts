@@ -117,7 +117,7 @@ for (const size of TOUCH_PHONES) {
     await page.goto(`${server.baseUrl}/tasks`);
     const look = lookFor(true);
     await setAppearance(page, look);
-    const shot = `${size.width}x${size.height}-${look.design}-${look.theme}`;
+    const shot = `${size.width}x${size.height}-${look.theme}`;
     // The appearance is read when the page opens.
     await page.goto(`${server.baseUrl}/tasks`);
     await expect(page.locator("html")).toHaveAttribute("data-theme", look.theme);

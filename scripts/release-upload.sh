@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Uploads a release folder (made by scripts/release-linux.sh, release-macos.sh and
 # release-windows.sh, and signed by release-sign.sh) to the download bucket `zerohead-downloads`.
-# Only `.github/workflows/release.yml` runs it, with the bucket's keys, once for each platform as soon
+# Only `.github/workflows/release.yml` and `release-android.yml` (for `android`) run it, with the bucket's keys, once for each platform as soon
 # as that one is built and signed.
 #
 #   scripts/release-upload.sh <release folder> <version> [<platform>...]
@@ -88,6 +88,7 @@ content_type() {
   case "$1" in
     *.tar.gz) echo application/gzip ;;
     *.zip) echo application/zip ;;
+    *.apk) echo application/vnd.android.package-archive ;;
     *) echo application/octet-stream ;;
   esac
 }

@@ -1,5 +1,6 @@
 package app.zerohead.mobile.parts
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -70,4 +72,24 @@ fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Compo
     Column(modifier.fillMaxWidth().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
         if (title != null) Text(title, Modifier.semantics { heading() }, Zh.type.small.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight(500)), Zh.colors.textMuted)
         Column(verticalArrangement = Arrangement.spacedBy(16.dp), content = content)
+    }
+
+/** Settings as lines in one panel (`.settings-lines`). */
+@Composable
+fun SettingLines(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxWidth().clip(CardShape).background(Zh.colors.raised).padding(16.dp), Arrangement.spacedBy(16.dp), content = content)
+
+/** One setting: what it is, what it does in a sentence, and under them its value with the button that changes it. */
+@Composable
+fun SettingLine(title: String, hint: String?, value: String, action: (@Composable () -> Unit)? = null, more: (@Composable ColumnScope.() -> Unit)? = null) =
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            Text(title, Modifier.semantics { heading() }, Zh.type.strong)
+            if (hint != null) Note(hint, color = Zh.colors.textSecondary)
+        }
+        Beside {
+            Text(value, style = Zh.type.button, color = Zh.colors.textSecondary)
+            action?.invoke()
+        }
+        more?.invoke(this)
     }

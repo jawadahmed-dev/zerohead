@@ -8,21 +8,24 @@ import kotlin.test.assertTrue
 /** The Inbox and one approval. */
 class InboxTest {
     private fun TestPhone.inbox() {
-        see("needs you")
-        press("Inbox, 2 unread")
+        see("need you")
+        press("More")
+        press("Inbox")
         scrollTo("From a newer computer")
     }
 
     @Test
     fun theInbox() = everyLook("inbox") {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         see("Search and filter")
         assertFalse(has("Search inbox items"))
     }
 
     @Test
     fun searchAndMarkAll() = openApp(ANSWERS + ("inbox.mark_all_read" to "{}")) {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         press("Search and filter")
         type("Search inbox items", "supplier")
         see("Showing 1 of 5 items.")
@@ -116,7 +119,8 @@ class InboxTest {
     fun aFailedRunHasTheNameOfItsTask() = openApp(ANSWERS + ("inbox.list" to
         """{"unread_count":1,"needs_count":0,"items":[{"id":"f1","kind":"failed_run","title":"Run failed","body":"exited","task_id":"t1","agent_id":"a2","created_at":$NOW}]}""")) {
         press("Tasks")
-        press("Inbox, 1 unread")
+        press("More")
+        press("Inbox")
         see("Order the parts")
         press("Search and filter")
         type("Search inbox items", "parts")

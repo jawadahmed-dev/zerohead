@@ -8,9 +8,20 @@ import kotlin.test.assertTrue
 class HomeTest {
     @Test
     fun whatNeedsTheOwner() = everyLook("home-needs") {
-        see("One thing needs you.")
+        see("Three things need you.")
         see("Ada keeps working in the meantime.")
         see("Bo asks: Send the order to the supplier.")
+    }
+
+    @Test
+    fun aQuestionIsAnsweredHere() = openApp {
+        scrollTo("Which colour should the housing be?")
+        press("Answer")
+        type("Your answer", "Blue")
+        press("Send")
+        val sent = sent("inbox.answer")
+        assertEquals("i2", sent.word("item_id"))
+        assertEquals("Blue", sent.word("body"))
     }
 
     @Test
@@ -61,7 +72,7 @@ class HomeTest {
 
     @Test
     fun aTaskIsGivenAwayFromTheTasksDock() = openApp {
-        see("needs you")
+        see("need you")
         assertFalse(has("Send task"))
         press("Tasks")
         press("Assign task to, Unassigned")

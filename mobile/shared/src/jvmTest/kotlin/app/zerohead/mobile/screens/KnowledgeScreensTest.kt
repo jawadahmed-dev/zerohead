@@ -35,6 +35,11 @@ class KnowledgeScreensTest {
         press(name)
     }
 
+    private fun TestPhone.library(part: String) {
+        press("Library")
+        press(part)
+    }
+
     @Test
     fun connectors() = everyLook("knowledge-connectors", answers) {
         section("Connectors")
@@ -63,14 +68,14 @@ class KnowledgeScreensTest {
 
     @Test
     fun memory() = everyLook("knowledge-memory", answers) {
-        section("Memory")
+        library("Pages")
         see("One page in memory.")
         see("Search memory")
     }
 
     @Test
     fun memoryEditKeepsItsRevision() = openApp(answers + ("memory.write" to "{}")) {
-        section("Memory")
+        library("Pages")
         scrollTo("Paper for the notebook")
         press("Paper for the notebook")
         see("Use cream stock.")
@@ -87,7 +92,7 @@ class KnowledgeScreensTest {
 
     @Test
     fun skills() = everyLook("knowledge-skills", answers) {
-        section("Skills")
+        library("Skills")
         see("New skill")
         see("Weekly letter")
     }
@@ -109,8 +114,22 @@ class KnowledgeScreensTest {
 
     @Test
     fun media() = everyLook("knowledge-media", answers) {
-        section("Media")
+        library("All files")
         see("No media in this company yet")
+    }
+
+    @Test
+    fun everythingIsInOneListAndCanBeNarrowed() = everyLook("library", answers + mapOf(
+        "memory.list" to """{"pages":[{"path":"decisions/paper.md","title":"Paper for the notebook","changed_at":${NOW - 60_000},"changed_by":{"id":"agent:a1","name":"Ada"}}]}""",
+        "attachments.list_company" to """{"total_count":1,"items":[{"source_kind":"task","task_title":"Launch","attachment":{"id":"f1","title":"The launch page","kind":"link","url":"https://nordic.example","agent_id":"a2","created_at":${NOW - 120_000}}}]}""",
+    )) {
+        press("Library")
+        see("Paper for the notebook")
+        see("The launch page")
+        press("Made by, Made by anyone")
+        press("Ada")
+        see("Paper for the notebook")
+        see("Made by, Ada")
     }
 
     @Test
@@ -118,6 +137,21 @@ class KnowledgeScreensTest {
         press("Search workspace")
         type("Search workspace", "Compare the prices")
         see("#2 Compare the prices of three suppliers")
+    }
+
+    @Test
+    fun searchListsNothingUntilWordsAndThenAFewAtATime() = openApp(answers + mapOf(
+        "routines.list" to (1..8).joinToString(",", """{"routines":[""", "]}") { """{"id":"r$it","title":"Paper check $it","paused":false}""" },
+    )) {
+        press("Search workspace")
+        see("Type to find a screen")
+        assertTrue(!has("Switch theme"))
+        type("Search workspace", "Paper check")
+        see("Paper check 6")
+        assertTrue(!has("Paper check 7"))
+        press("Show more routines")
+        see("Paper check 8")
+        assertTrue(!has("Show more routines"))
     }
 
     @Test

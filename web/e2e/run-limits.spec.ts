@@ -7,7 +7,7 @@ import { installLoopbackConnectCspSimulation } from "./connectCsp";
 
 for (const vp of VIEWPORTS) {
   const look = lookFor(vp.isPhone);
-  const name = `${look.design}-${look.theme}-${vp.width}`;
+  const name = `${look.theme}-${vp.width}`;
   test(`approve a routine and continue the waiting work · ${name}`, async ({ browser }) => {
     test.setTimeout(90_000);
     const server = await startZeroheadServer({ fakeScenario: "ask_routine" });

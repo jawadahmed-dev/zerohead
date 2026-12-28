@@ -8,6 +8,8 @@ use serde_json::Value;
 
 /// The first level with `notices.listen`. An older server gives no notices.
 pub const NOTICES_API_LEVEL: u64 = 84;
+/// Where zerohead is updated.
+pub const UPDATES: &str = "/settings/general";
 
 const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 600;
@@ -152,6 +154,14 @@ impl Board {
     }
 }
 
+/// What the tray says when zerohead is older than [`NOTICES_API_LEVEL`].
+pub fn too_old() -> Summary {
+    Summary {
+        navigate: Some(UPDATES.to_owned()),
+        ..Summary::plain("Update zerohead to get notifications")
+    }
+}
+
 /// How long to wait before the next try, after `failures` in a row.
 pub fn wait(failures: u32) -> Duration {
     Duration::from_secs((1u64 << failures.min(6)).min(60))
@@ -161,6 +171,15 @@ pub fn wait(failures: u32) -> Duration {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_old_zerohead_is_said_in_the_tray_and_leads_to_its_updates() {
+        let old = too_old();
+        assert!(old.sentence.starts_with("Update zerohead"));
+        assert_eq!(old.navigate.as_deref(), Some("/settings/general"));
+        // Nothing waits for an answer, so the icon has no mark.
+        assert!(!old.needs);
+    }
 
     #[test]
     fn frames_are_read_as_the_contract_says() {

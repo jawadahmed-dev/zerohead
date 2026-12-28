@@ -11,7 +11,7 @@
   height: 100dvh;
   background: var(--page);
   color: var(--text);
-  font-size: 14.5px;
+  font-size: 15px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   transition: background-color 0.5s var(--ease);
@@ -28,18 +28,9 @@
   min-height: 0;
 }
 
-/*
- * Chats fills the window. The bar stays only for Ctrl/Cmd+K, which opens over the page. Two classes,
- * because the widths further down give .shell the column of a sidebar.
- */
-.shell.shell-bots {
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-}
+/* Chats scrolls inside its own parts, beside the same sidebar as every screen. */
 .shell-bots :is(.main, .main-area) {
   min-height: 0;
-}
-.shell-bots .workspace-bar {
-  display: none;
 }
 
 .shell ::selection {
@@ -70,70 +61,16 @@
 }
 
 /* ---------- sidebar ---------- */
-[data-design="alpine"] .side {
-  /* The portalled menus keep the page palette. */
-  --side: var(--pine);
-  --raised: var(--pine-current);
-  --text: var(--pine-text);
-  --text-secondary: var(--pine-text);
-  --text-muted: var(--pine-muted);
-  --hover: var(--pine-current);
-  --current: var(--pine-current);
-  --line: var(--pine-current);
-  --light: var(--pine-light);
-  --water: var(--pine-water);
-  --accent: var(--pine-text);
-  color: var(--text);
-}
 .side {
   position: sticky;
   top: 0;
   height: 100dvh;
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  padding: 8px;
+  padding: 14px 12px 12px;
   background: var(--side);
-  transition: background-color 0.5s var(--ease);
-}
-
-/* The running line: the sidebar's edge. Still when quiet; a water segment travels down it while
-   any agent runs; amber when something needs the owner or the company is stopped. */
-.runline {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  width: 1px;
-  overflow: hidden;
-  background: var(--line);
-  transition: background-color 0.5s var(--ease);
-}
-.runline[data-tone="amber"] {
-  background: var(--light);
-}
-.runline::after {
-  content: "";
-  position: absolute;
-  left: -0.5px;
-  width: 2px;
-  height: 84px;
-  top: -84px;
-  border-radius: 1px;
-  background: var(--water);
-  opacity: 0;
-}
-.runline[data-running="true"]::after {
-  opacity: 1;
-  animation: zh-run 6.5s linear infinite;
-}
-@keyframes zh-run {
-  from {
-    top: -84px;
-  }
-  to {
-    top: 100%;
-  }
 }
 
 .brand {
@@ -166,17 +103,6 @@
 }
 .mark[data-running="true"] .life {
   fill: var(--water);
-}
-
-/* Chats or Workspace, above everything that belongs to Workspace. */
-.side > .view-switch {
-  margin: 6px 0 4px;
-  font-size: 13.5px;
-}
-.side > .view-switch button {
-  min-height: 30px;
-  padding-block: 4px;
-  background: transparent;
 }
 
 .computer-btn {
@@ -214,15 +140,15 @@
 .company-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 30px;
-  margin-top: 2px;
-  padding: 0 8px;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 10px;
   border-radius: var(--rounded-control);
   background: transparent;
-  font-size: 13.5px;
-  color: var(--text-secondary);
+  font: 600 18px/1.2 var(--font-title);
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
@@ -231,23 +157,18 @@
   color: var(--text);
 }
 .company-sq {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  background: var(--raised);
-  font-size: 9.5px;
-  font-weight: 700;
-  color: var(--text-secondary);
+  display: none;
 }
+/* A long name has a second line, beside the buttons. */
 .company-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   min-width: 0;
-  flex: 1;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  line-height: 1.12;
 }
 .company-btn .icon {
   width: 14px;
@@ -260,13 +181,7 @@
   display: grid;
   gap: 1px;
 }
-.nav-personal {
-  padding-bottom: 4px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--line);
-}
-.nav-personal + .company-btn,
-.nav-personal + .side-no-company {
+.side-no-company {
   margin-top: 0;
 }
 .side-no-company {
@@ -275,24 +190,25 @@
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 12px;
   border-radius: var(--rounded-control);
   background: transparent;
-  font-size: 13.5px;
+  font-size: 15px;
+  font-weight: 550;
   line-height: 1.25;
-  color: var(--text-secondary);
+  color: var(--text);
   text-align: left;
   cursor: pointer;
 }
 .nav-item .icon {
-  color: var(--text-muted);
+  color: inherit;
 }
 .side .nav-item .icon {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
 }
 .nav-item:hover {
   background: var(--hover);
@@ -308,15 +224,35 @@
 .nav-item[data-current="true"] .icon {
   color: var(--text);
 }
-.nav-count {
+.nav-note {
+  flex: none;
   margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-secondary);
 }
-.nav-count[data-you="true"] {
-  color: var(--light);
-  font-weight: 700;
+/* The sun: what needs the owner, with its number. Nothing else has this colour. */
+.needs-disc {
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--needs-disc);
+  color: var(--needs-disc-text);
+  font: 700 13px/22px var(--font-body);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.side-top {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.side-top > .side-more {
+  display: none;
 }
 
 .side-agents {
@@ -329,38 +265,39 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 8px 0 2px;
+  margin: 18px 0 4px;
 }
 .side-head .side-label {
-  margin: 0 8px;
+  margin: 0 12px;
 }
 /* New agent: quiet until pointed at, like the nav's icons. */
 .side-add {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  margin-right: 4px;
+  width: 32px;
+  height: 32px;
+  margin-right: 6px;
+  color: var(--text-secondary);
   border-radius: var(--rounded-control);
   color: var(--text-muted);
 }
 .side-add .icon {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 .side-add:hover {
   background: var(--hover);
   color: var(--text);
 }
 .side-label {
-  margin: 10px 8px 2px;
-  font-size: 11.5px;
-  line-height: 1.3;
-  font-weight: 500;
-  color: var(--text-muted);
+  margin: 10px 12px 4px;
+  font: 600 15px/1.3 var(--font-title);
+  color: var(--text-secondary);
 }
-.nav > .side-label:first-child {
-  margin-top: 4px;
+.side-label a:is(:hover, [aria-current="page"]) {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .agents {
   min-height: 0;
@@ -386,35 +323,59 @@
 .agent-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 8px;
-  border-radius: var(--rounded-control);
+  gap: 14px;
+  min-height: 54px;
+  padding: 4px 12px 4px 10px;
+  border-radius: var(--rounded-input);
 }
 .agent-row:hover {
   background: var(--hover);
 }
+.agent-row[aria-current="page"] {
+  background: var(--current);
+}
 .agent-text {
+  flex: 1;
   min-width: 0;
   display: grid;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 .agent-name {
-  font-size: 13px;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
   color: var(--text);
+}
+.agent-name > span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.agent-name > :first-child {
+  flex: none;
+  max-width: 100%;
+}
+/* What somebody is in the team, beside the name. The name gives way last. */
+.role-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 7px;
+  border-radius: var(--rounded-control);
+  background: var(--current);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--text-secondary);
 }
 .doing {
-  font-size: 11.5px;
-  color: var(--text-muted);
+  font-size: 13px;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.doing[data-you="true"] {
-  color: var(--light);
 }
 /* "Fix the login and 1 more · also answering": the title gives way first, down to a few letters. */
 .doing-both {
@@ -453,9 +414,13 @@
   color: var(--text-secondary);
 }
 .side .agents .face {
-  width: 22px;
-  height: 22px;
-  font-size: 11px;
+  width: 38px;
+  height: 38px;
+  font-size: 15px;
+}
+.face-stage {
+  width: 88px;
+  height: 88px;
 }
 .face.face-character {
   background: none;
@@ -476,12 +441,13 @@
 }
 .foot-link {
   display: block;
-  padding: 2px 8px;
+  min-height: 32px;
+  padding: 6px 12px;
   border-radius: 6px;
   background: transparent;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.3;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
 }
@@ -503,40 +469,21 @@
   }
 }
 
-/* ---------- workspace actions and directory ---------- */
+/* ---------- search and what can be started from anywhere ---------- */
 .workspace-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 4%;
-  border-bottom: 1px solid var(--line);
-  font-size: 14px;
+  display: contents;
 }
-.workspace-bar .btn {
-  gap: 7px;
-  min-height: 38px;
-  flex-shrink: 0;
-  min-width: 44px;
+.side .workspace-bar .btn {
+  height: 38px;
+  padding: 0;
+  width: 34px;
 }
-.main:not(:has(.main-area .btn-main)) .workspace-create {
-  background: var(--action);
-  color: var(--action-text);
-}
-.main:not(:has(.main-area .btn-main)) .workspace-create .icon {
-  stroke: var(--action-text);
-}
-.main:not(:has(.main-area .btn-main)) .workspace-create:hover {
-  background: var(--action-hover);
-}
-.workspace-where {
-  margin-right: auto;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.side .workspace-bar .btn span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-}
-.workspace-where > span {
-  color: var(--text-muted);
-  margin-left: 6px;
+  clip-path: inset(50%);
 }
 .workspace-results input {
   min-height: 44px;
@@ -585,6 +532,84 @@
   font: 12px var(--font-code);
   color: var(--text-muted);
   flex-shrink: 0;
+}
+
+.monthly-spend {
+  display: grid;
+  gap: 7px;
+  padding: 8px 12px 10px;
+  border-radius: var(--rounded-control);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.monthly-spend:hover {
+  background: var(--hover);
+}
+.monthly-spend-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+}
+.monthly-spend strong {
+  font-weight: 700;
+  color: var(--text);
+}
+.monthly-spend progress {
+  width: 100%;
+  height: 6px;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--current);
+}
+.monthly-spend progress::-webkit-progress-bar {
+  background: transparent;
+}
+.monthly-spend progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--action);
+}
+.monthly-spend progress::-moz-progress-bar {
+  background: var(--action);
+}
+
+/* The parts of the Library, over whichever one is open. */
+.library-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  width: 100%;
+  max-width: 1328px;
+  margin: 0 auto;
+  padding: 18px 32px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.library-tabs a {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--rounded-control);
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.library-tabs a:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.library-tabs a[aria-current="page"] {
+  background: var(--current);
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* The open part is as wide as the tabs over it. */
+.library-tabs ~ .home .col {
+  max-width: 1240px;
 }
 
 /* ---------- working area ---------- */
@@ -702,111 +727,6 @@
   flex-direction: column;
   min-width: 0;
 }
-:where([data-design="alpine"]) .overview .col {
-  max-width: 1000px;
-}
-.overview-heading {
-  padding-block: 14px 28px;
-  position: relative;
-  border-bottom: 1px solid var(--line);
-}
-@media (min-width: 940px) {
-  .overview-heading {
-    padding-right: 35%;
-    min-height: 140px;
-  }
-  .overview-heading::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 0 auto;
-    width: 34%;
-    aspect-ratio: 380 / 143;
-    background: url("@zerohead/design/ridge-small.webp") right bottom / contain no-repeat;
-    filter: var(--ridge-filter, none);
-    pointer-events: none;
-    mask-image: linear-gradient(to right, transparent, black 26% 94%, transparent);
-  }
-}
-:where([data-design="alpine"]) .overview .slips,
-:where([data-design="alpine"]) .overview .rows-end,
-.monthly-spend {
-  margin: 0;
-  gap: 0;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  border-radius: var(--rounded-card);
-}
-:where([data-design="alpine"]) .overview .slips > li + li,
-:where([data-design="alpine"]) .overview .rows-end > li + li {
-  border-top: 1px solid var(--line);
-}
-:where([data-design="alpine"]) .overview .slip,
-:where([data-design="alpine"]) .overview .run-row {
-  padding: 17px 18px;
-  border: 0;
-  border-radius: var(--rounded-card);
-}
-.overview .slip-icon {
-  display: none;
-}
-:where([data-design="alpine"]) .overview .slip-icon {
-  display: block;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  color: var(--light);
-}
-:where([data-design="alpine"]) .overview .run-time {
-  font: 13px var(--font-code);
-}
-:where([data-design="alpine"]) .overview .more-toggle {
-  padding: 6px;
-}
-.overview-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-@media (min-width: 1090px) {
-  .overview-summary:has(section + section) {
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 26px;
-  }
-}
-.monthly-spend {
-  display: grid;
-  gap: 5px;
-  padding: 18px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.monthly-spend:hover {
-  border-color: var(--field-line);
-}
-.monthly-spend strong {
-  font: 500 34px/1.15 var(--font-title);
-  letter-spacing: -0.03em;
-  color: var(--text);
-}
-.monthly-spend progress {
-  width: 100%;
-  height: 9px;
-  margin: 8px 0;
-  appearance: none;
-  overflow: hidden;
-  border: 0;
-  border-radius: var(--rounded-control);
-  background: var(--current);
-}
-.monthly-spend progress::-webkit-progress-bar {
-  background: transparent;
-}
-.monthly-spend progress::-webkit-progress-value {
-  background: var(--action);
-}
-.monthly-spend progress::-moz-progress-bar {
-  background: var(--action);
-}
 .home-body {
   flex: 1;
   padding: 26px 44px 18px;
@@ -824,19 +744,13 @@
 }
 .say {
   font-family: var(--font-title);
-  font-weight: 400;
-  font-size: 30px;
+  font-weight: 600;
+  font-size: 34px;
   line-height: 1.12;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   padding-top: 3px;
   text-wrap: balance;
   overflow-wrap: anywhere;
-}
-.say u {
-  text-decoration-line: underline;
-  text-decoration-color: var(--light);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 0.17em;
 }
 .sub {
   margin-top: 8px;
@@ -1217,59 +1131,10 @@
   }
 }
 
-/* Alpine typography and navigation. Keep workspace actions in both designs. */
-[data-design="alpine"] .shell {
-  font-size: 15px;
-}
-[data-design="alpine"] .brand {
-  font: 750 21px/1.2 var(--font-body);
-  letter-spacing: -0.04em;
-}
-[data-design="alpine"] .mark {
-  width: 24px;
-  height: 24px;
-}
-[data-design="alpine"] .mark:not([data-running="true"]) .life {
-  fill: var(--sun);
-}
-[data-design="alpine"] .nav-item {
-  height: 30px;
-  padding: 0 8px;
-  font-size: 14px;
-}
-[data-design="alpine"] .side-label {
-  margin: 8px 8px 2px;
-  font: 11px/1.35 var(--font-code);
-  text-transform: uppercase;
-  letter-spacing: 0.075em;
-}
-[data-design="alpine"] .nav > .side-label:first-child {
-  margin-top: 4px;
-}
-[data-design="alpine"] .side-head .side-label {
-  margin: 0 8px;
-}
-[data-design="alpine"] .label {
-  margin: 26px 0 10px;
-  font-size: 19px;
-  letter-spacing: -0.025em;
-  font-weight: 650;
-  color: var(--text);
-}
-[data-design="alpine"] :is(.say, .screen-title) {
-  font: 500 clamp(36px, 3.4vw, 48px)/1.09 var(--font-title);
-  letter-spacing: -0.04em;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-[data-design="alpine"] .overview-heading .say {
-  font-size: clamp(36px, 3.7vw, 56px);
-}
-
 /* ---------- narrower windows ---------- */
 @media (max-width: 900px) {
   .shell {
-    grid-template-columns: 206px minmax(0, 1fr);
+    grid-template-columns: 220px minmax(0, 1fr);
   }
   .home-body {
     padding: 22px 24px 16px;
@@ -1282,138 +1147,51 @@
   }
 }
 
-/* ---------- phone: the sidebar becomes a strip of agents, the sections a bar at the bottom ---------- */
+/* ---------- phone: the sidebar becomes one row, the places a bar at the bottom ---------- */
 @media (max-width: 599.98px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    /* The strip keeps its own height; the working area takes the rest. */
     grid-template-rows: auto minmax(0, 1fr);
-    padding-bottom: calc(54px + env(safe-area-inset-bottom));
+    padding-bottom: calc(64px + env(safe-area-inset-bottom));
   }
-  .shell.shell-bots {
+  /* One conversation: its own top row, and nothing of the shell. */
+  .shell[data-chat] {
     grid-template-rows: minmax(0, 1fr);
     padding-bottom: env(safe-area-inset-bottom);
+  }
+  .side[data-chat] {
+    display: none;
   }
   .side {
     position: relative;
     height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: 6px 12px 6px;
+    padding: 4px 6px 4px 8px;
   }
-  [data-design="alpine"] .brand {
-    font-size: 20px;
-  }
-  .workspace-bar {
-    justify-content: flex-end;
-    padding: 6px 14px;
-    gap: 5px;
-  }
-  /* A settings page says its own name, and a new task has nothing to do with it. */
-  .main[data-settings] > .workspace-bar {
-    display: none;
-  }
-  .workspace-where span {
+  .side-top {
     margin: 0;
-    color: var(--text);
-    font-weight: 650;
   }
-  .workspace-where strong,
-  .workspace-where .divider {
-    display: none;
-  }
-  .overview-heading {
-    padding-block: 0 16px;
-  }
-  :where([data-design="alpine"]) .overview .slip,
-  :where([data-design="alpine"]) .overview .run-row {
-    padding: 14px 12px;
-  }
-  .overview .slip-icon {
-    display: none;
+  .side-top > .side-more {
+    display: grid;
   }
   .brand {
+    flex: 1;
     min-height: 44px;
   }
   .company-btn {
-    width: auto;
-    max-width: 60%;
     height: 44px;
-    margin: 0 0 0 auto;
   }
-  /* One row with the mark and the company, so the switch costs no height. */
-  .side > .view-switch {
-    margin: 0;
-    font-size: 13.5px;
-  }
-  .side > .view-switch button {
-    min-height: 44px;
-    padding-inline: 9px;
-  }
-  .side:has(> .view-switch) .brand {
-    padding-inline: 4px;
-  }
-  .side:has(> .view-switch) .brand-name {
-    display: none;
-  }
-  .side:has(> .view-switch) .brand,
-  .side > .view-switch {
-    flex: none;
-  }
-  .side:has(> .view-switch) .company-btn {
-    /* It takes what is left of the row, and a long name is cut there. */
-    flex: 1 1 0;
-    width: auto;
-    min-width: 0;
-    max-width: none;
-    justify-content: flex-end;
-    padding-inline: 6px;
-  }
-  .company-name {
-    flex: 0 1 auto;
-  }
-  .side:has(> .view-switch) {
-    column-gap: 6px;
-  }
-  .side-no-company {
-    margin: 0 0 0 auto;
-  }
-  .side-no-company .nav-item {
-    width: auto;
+  .side .workspace-bar .btn {
+    width: 44px;
     height: 44px;
-    padding: 0 10px;
   }
-  .computer-btn,
-  .nav,
-  .side-agents,
-  .side-foot {
+  .side > :not(.side-top) {
     display: none;
   }
-  .strip-agents {
-    display: flex;
-    flex: 0 0 100%;
-    gap: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
+  .library-tabs {
+    padding: 12px 10px 0;
   }
-  .strip-agents .agent-row {
+  .library-tabs a {
     min-height: 44px;
-    gap: 10px;
-    padding: 6px 10px 6px 6px;
-    flex: none;
-  }
-  .strip-agents .agent-name {
-    font-size: 13.5px;
-  }
-  .runline {
-    top: auto;
-    left: 0;
-    width: auto;
-    height: 1px;
-  }
-  .runline::after {
-    display: none;
   }
   .page-wrap {
     padding: 16px 12px 24px;
@@ -1453,32 +1231,31 @@
     right: 0;
     bottom: 0;
     z-index: 30;
-    height: calc(54px + env(safe-area-inset-bottom));
+    height: calc(64px + env(safe-area-inset-bottom));
     padding: 0 4px env(safe-area-inset-bottom);
-    border-top: 1px solid var(--line);
     background: var(--side);
   }
   .tab {
-    display: inline-flex;
+    display: flex;
     flex-direction: column;
     position: relative;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    height: 54px;
-    background: transparent;
-    font-size: 13.5px;
-    color: var(--text-muted);
-    cursor: pointer;
+    gap: 4px;
+    height: 64px;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--text-secondary);
   }
-  .tab .nav-count {
+  .tab > .icon {
+    width: 22px;
+    height: 22px;
+  }
+  .tab .needs-disc {
     position: absolute;
-    top: 1px;
-    left: 60%;
-    padding: 0 3px;
-    font-size: 11px;
-    border-radius: var(--rounded-control);
-    background: var(--raised);
+    top: 4px;
+    left: 54%;
+    margin: 0;
   }
   .menu-item {
     min-height: 44px;
@@ -1504,10 +1281,9 @@
   .run-link .run-body {
     flex: 1;
   }
-  .tab[aria-current="page"],
-  .tab[data-current="true"] {
+  .tab[aria-current="page"] {
     color: var(--text);
-    font-weight: 600;
+    font-weight: 750;
   }
 }
 
@@ -1519,20 +1295,74 @@
 
 @media (prefers-reduced-motion: reduce) {
   .shell,
-  .side,
-  .runline,
   .slip,
   .write,
   .home-dock {
     transition: none;
   }
-  .runline::after {
-    animation: none !important;
-    opacity: 0 !important;
-  }
 }
 
-@media (max-width: 520px) {
-  .workspace-bar .btn-plain span { display: none; }
-  .workspace-bar .btn-plain { padding-inline: 8px; min-height: 44px; }
+/* ---------- who gets it, in the box ---------- */
+.dock-who {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  max-width: 40%;
+  min-height: 44px;
+  margin-left: -8px;
+  padding: 0 10px 0 6px;
+  border-radius: var(--rounded-control);
+  background: var(--surface-subtle);
+  font-weight: 650;
+}
+.dock-who:hover {
+  background: var(--hover);
+}
+.dock-who:focus-within {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.dock-who .face {
+  width: 34px;
+  height: 34px;
+}
+.dock-who-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dock-who:not(:has(.face)) .dock-who-name {
+  display: block;
+  padding-left: 6px;
+}
+.dock-who .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+/* The choice itself lies over what is drawn, so it is a normal menu for a finger and a screen reader. */
+.dock-who .dock-target {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+/* On a phone the words have the whole line, and what belongs to them is under it. */
+@media (max-width: 599.98px) {
+  .write:has(.dock-who) {
+    flex-wrap: wrap;
+    gap: 0 4px;
+    padding: 2px 6px 5px 12px;
+  }
+  .write:has(.dock-who) > :is(.task-dictate-field, .slash-field) {
+    order: -1;
+    flex: 1 0 100%;
+  }
+  .dock-who {
+    max-width: 60%;
+    margin: 0 auto 0 -6px;
+  }
 }

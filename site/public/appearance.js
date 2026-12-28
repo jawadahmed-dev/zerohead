@@ -1,11 +1,10 @@
-// Apply browser preferences before the first paint, without inline code or external requests.
+// Apply the saved choice of light or dark before the first paint, without inline code or external requests.
 (function () {
   try {
-    var root = document.documentElement;
     var theme = localStorage.getItem("zerohead.theme");
-    if (theme === "light" || theme === "dark") root.dataset.theme = theme;
-    if (localStorage.getItem("zerohead.design") === "alpine") root.dataset.design = "alpine";
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    localStorage.removeItem("zerohead.design");
   } catch {
-    // Classic and the system colour scheme work without storage.
+    // The system's choice works without storage.
   }
 })();

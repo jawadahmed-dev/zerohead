@@ -21,7 +21,6 @@ import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.icons.Lucide
-import app.zerohead.mobile.lib.AgentsState
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.ChatsRoute
@@ -29,15 +28,13 @@ import app.zerohead.mobile.screens.connectors.ConnectorsRoute
 import app.zerohead.mobile.screens.approvals.ApprovalsRoute
 import app.zerohead.mobile.screens.home.HomeRoute
 import app.zerohead.mobile.screens.inbox.InboxRoute
-import app.zerohead.mobile.screens.memory.MemoryRoute
-import app.zerohead.mobile.screens.memory.SkillsRoute
+import app.zerohead.mobile.screens.library.LibraryRoute
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.screens.spending.SpendingRoute
+import app.zerohead.mobile.screens.tasks.RunsRoute
 import app.zerohead.mobile.screens.tasks.TasksRoute
-import app.zerohead.mobile.screens.team.TeamRoute
 import app.zerohead.mobile.screens.work.ActivityRoute
 import app.zerohead.mobile.screens.work.GraphRoute
-import app.zerohead.mobile.screens.work.MediaRoute
 import app.zerohead.mobile.screens.work.ProjectsRoute
 import app.zerohead.mobile.screens.work.RoutinesRoute
 import app.zerohead.mobile.screens.work.ViewsRoute
@@ -48,52 +45,45 @@ import app.zerohead.mobile.theme.Appearance
 class Phone(val account: Account, val stage: Stage.Open, val appVersion: String, val appearance: Appearance) {
     val computer: Computer get() = stage.api
 
-    /** Tints the whole app. Null while no company is open. */
-    var agentsState by mutableStateOf<AgentsState?>(null)
-
     /** The version whose "What's new" was put away. */
     var newsPutAway by mutableStateOf<String?>(null)
 }
 
 /**
- * The places of the app that keep their own way back: the four at the bottom, everything under More,
- * and Chats. Each starts with [root] and keeps what was opened over it.
+ * The places of the app that keep their own way back: the four at the bottom, and everything under
+ * More. Each starts with [root] and keeps what was opened over it.
  */
 enum class Section(val label: String, val icon: ImageVector, val root: Any) {
-    HOME("Home", Lucide.House, HomeRoute),
-    INBOX("Inbox", Lucide.Inbox, InboxRoute),
+    TODAY("Today", Lucide.Sun, HomeRoute),
+
+    /** The team is a list of chats. Its settings are one press away from each. */
+    TEAM("Team", Lucide.Users, ChatsRoute),
     TASKS("Tasks", Lucide.ListChecks, TasksRoute),
-    TEAM("Team", Lucide.Users, TeamRoute),
+
+    /** The company's pages, its files and its skills. */
+    LIBRARY("Library", Lucide.BookOpen, LibraryRoute),
 
     // More, in the order of the menu.
-    SKILLS("Skills", Lucide.BookMarked, SkillsRoute),
-    MEMORY("Memory", Lucide.BookOpen, MemoryRoute()),
+    INBOX("Inbox", Lucide.Inbox, InboxRoute),
     GRAPH("Graph", Lucide.Waypoints, GraphRoute),
     ROUTINES("Routines", Lucide.Repeat, RoutinesRoute),
     VIEWS("Views", Lucide.PanelsTopLeft, ViewsRoute),
-    MEDIA("Media", Lucide.Images, MediaRoute),
     PROJECTS("Projects", Lucide.FolderGit2, ProjectsRoute),
+    RUNS("Runs", Lucide.Play, RunsRoute),
     SPENDING("Spending", Lucide.Wallet, SpendingRoute),
     CONNECTORS("Connectors", Lucide.Plug, ConnectorsRoute),
     ACTIVITY("Activity", Lucide.Activity, ActivityRoute),
     APPROVALS("Approvals", Lucide.ClipboardCheck, ApprovalsRoute),
     SETTINGS("Settings", Lucide.Settings, SettingsRoute()),
-
-    /** The other view of the company. It has no bar at the bottom. */
-    CHATS("Chats", Lucide.MessagesSquare, ChatsRoute),
     ;
 
-    val inBar: Boolean get() = ordinal <= TEAM.ordinal
-    val inMore: Boolean get() = this != CHATS && !inBar
+    val inBar: Boolean get() = ordinal <= LIBRARY.ordinal
 }
 
 /** Which section is on the screen, for the whole computer. */
 @Stable
-class Sections internal constructor(private val current: androidx.compose.runtime.MutableState<Section>, private val work: androidx.compose.runtime.MutableState<Section>) {
+class Sections internal constructor(private val current: androidx.compose.runtime.MutableState<Section>) {
     val now: Section get() = current.value
-
-    /** Where Workspace was left. */
-    val lastWork: Section get() = work.value
 
     /** Opened over the section as soon as it is there. */
     internal var waiting by mutableStateOf<Any?>(null)
@@ -101,7 +91,6 @@ class Sections internal constructor(private val current: androidx.compose.runtim
     fun open(section: Section, over: Any? = null) {
         waiting = over
         current.value = section
-        if (section != Section.CHATS) work.value = section
     }
 }
 
@@ -146,24 +135,23 @@ class Here(
 
     private val settled: Boolean get() = nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
 
-    /** A conversation, in Chats, where its way back is the list of bots. */
+    /** A conversation, in Team, where its way back is the list of everybody. */
     fun openChat(task: String, bot: String) {
         val route = ChatRoute(task, bot)
-        if (sections.now == Section.CHATS) go(route) else sections.open(Section.CHATS, route)
+        if (sections.now == Section.TEAM) go(route) else sections.open(Section.TEAM, route)
     }
 }
 
-/**
- * One screen. [place] is what the row at the top calls it. Null leaves that row out, for a screen
- * that says its own name and has nothing to do with a new task.
- */
-inline fun <reified T : Any> NavGraphBuilder.screen(place: String?, noinline content: @Composable (NavBackStackEntry) -> Unit) =
+/** One screen. A [whole] one has all of the phone: neither the row at the top nor the bar at the bottom. */
+inline fun <reified T : Any> NavGraphBuilder.screen(whole: Boolean = false, noinline content: @Composable (NavBackStackEntry) -> Unit) =
     destination(
         ComposeNavigatorDestinationBuilder(provider[ComposeNavigator::class], T::class, emptyMap()) { content(it) }.apply {
-            label = place
+            label = if (whole) WHOLE else null
             enterTransition = { EnterTransition.None }
             exitTransition = { ExitTransition.None }
             popEnterTransition = { EnterTransition.None }
             popExitTransition = { ExitTransition.None }
         },
     )
+
+@PublishedApi internal const val WHOLE = "whole"

@@ -35,7 +35,7 @@ Stick with plain terminal tabs and shell scripts when:
 zerohead earns its place as soon as you hit two or more of these friction points:
 
 1. **You juggle three or more concurrent agent tasks.** Managing branches, worktrees, diffs, and merges by hand across terminal tabs becomes error-prone fast. zerohead creates one isolated worktree per task and keeps its state across follow-up rounds until you merge or discard it.
-2. **You forget which tab is waiting on your answer.** Instead of checking five windows, Home and Inbox show only what needs your decision or review — and push alerts or Chat bridge messages reach your phone when you step away.
+2. **You forget which tab is waiting on your answer.** Instead of checking five windows, Today and Inbox show only what needs your decision or review — and push alerts or Chat bridge messages reach your phone when you step away.
 3. **Recurring work needs guardrails.** Scheduled [Routines](/docs/using-zerohead/routines) never overlap an open task and never run a backlog burst after your laptop wakes from sleep, while fail-closed [Budgets and approvals](/docs/using-zerohead/budgets-and-approvals) stop spend surprises before a run starts.
 4. **Agents keep repeating the same mistakes.** Turning a successful run into a git-backed [Company Skill](/docs/using-zerohead/skills) or recording a decision under `decisions/` lets every future run inherit the fix automatically.
 5. **You want to switch tools smoothly during rate limits.** When a primary subscription hits its 5-hour or 7-day window, [Fallback models](/docs/using-zerohead/fallback-models) keep tasks moving on your backup harness and return to the primary once the window resets.

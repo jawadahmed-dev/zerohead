@@ -24,7 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,76 +34,74 @@ import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.ControlShape
-import app.zerohead.mobile.parts.Hairline
+import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.MenuLabel
 import app.zerohead.mobile.parts.MenuLine
+import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.home.SetupSheet
 import app.zerohead.mobile.theme.Zh
 
-/** The four sections and More (`.tabs`). Pressing the one that is open goes back to its first screen. */
+/** The four places (`.tabs`). Pressing the one that is open goes back to its first screen. */
 @Composable
 internal fun BottomBar(here: Here) {
     val sections = here.sections
     val needs = here.all.result?.needs?.size ?: 0
-    val unread = here.all.inbox.value?.unreadCount ?: 0
-    var more by remember { mutableStateOf(false) }
-    var setup by rememberSaveable { mutableStateOf(false) }
+    val unread = here.all.unreadChats
     Column(Modifier.fillMaxWidth().background(Zh.colors.side).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
-        Hairline()
         BarScale {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).selectableGroup()) {
                 for (section in Section.entries.filter { it.inBar }) {
                     val on = sections.now == section
-                    val (count, words) = when (section) {
-                        Section.HOME -> needs to "$needs ${if (needs == 1) "thing needs" else "things need"} you"
-                        Section.INBOX -> unread to "$unread unread"
-                        else -> 0 to ""
+                    val words = when {
+                        section == Section.TODAY && needs > 0 -> "$needs ${if (needs == 1) "thing needs" else "things need"} you"
+                        section == Section.TEAM && unread > 0 -> "$unread with something new"
+                        else -> null
                     }
-                    Tab(section.label, section.icon, on, count, words, needsYou = section == Section.HOME, Modifier.weight(1f)) {
+                    Tab(section, on, words, if (section == Section.TODAY) needs else 0, Modifier.weight(1f)) {
                         if (on) here.nav.popBackStack(section.root, inclusive = false) else sections.open(section)
                     }
-                }
-                Box(Modifier.weight(1f)) {
-                    Tab("More", Lucide.Ellipsis, sections.now.inMore, 0, "", false, Modifier.fillMaxWidth(), Role.DropdownList) { more = true }
-                    if (more) Menu("More", { more = false }) { MoreItems(here, { setup = true }) { more = false } }
                 }
             }
         }
     }
-    if (setup) SetupSheet(here) { setup = false }
 }
 
 @Composable
-private fun Tab(label: String, icon: ImageVector, on: Boolean, count: Int, words: String, needsYou: Boolean, modifier: Modifier, role: Role = Role.Tab, onClick: () -> Unit) {
-    val colors = Zh.colors
-    val ink = if (on) colors.text else colors.textMuted
+private fun Tab(section: Section, on: Boolean, words: String?, sun: Int, modifier: Modifier, onClick: () -> Unit) {
+    val ink = if (on) Zh.colors.text else Zh.colors.textSecondary
     Box(
-        modifier.selectable(on, role = role, onClick = onClick).semantics(mergeDescendants = true) { if (count > 0) contentDescription = "$label, $words" }.heightIn(min = 54.dp),
+        modifier.selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { if (words != null) contentDescription = "${section.label}, $words" }.heightIn(min = 64.dp),
         Alignment.Center,
     ) {
-        Column(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) {
-            Icon(icon, color = ink)
-            Text(label, style = Zh.type.body.copy(fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight(if (on) 600 else 400)), color = ink, maxLines = 1)
+        Column(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            Icon(section.icon, size = 22.dp, color = ink)
+            Text(section.label, style = Zh.type.small.copy(lineHeight = 17.sp, fontWeight = FontWeight(if (on) 700 else 500)), color = ink, maxLines = 1)
         }
-        if (count > 0) {
-            Text(
-                if (count > 99) "99+" else "$count",
-                Modifier.align(Alignment.TopCenter).offset(x = 17.dp, y = 1.dp).background(colors.raised, ControlShape).padding(horizontal = 3.dp),
-                Zh.type.small.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight(if (needsYou) 700 else 500)),
-                if (needsYou) colors.light else colors.textMuted,
-            )
-        }
+        if (sun > 0) NeedsDisc(sun, Modifier.align(Alignment.TopCenter).offset(x = 19.dp, y = 4.dp))
     }
+}
+
+/** Everything else, at the end of the row at the top. */
+@Composable
+internal fun MoreButton(here: Here) {
+    var open by remember { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
+    val inMore = !here.sections.now.inBar
+    Box {
+        IconButton(Lucide.Ellipsis, "More", Modifier.background(if (inMore) Zh.colors.current else Color.Transparent, ControlShape), color = Zh.colors.textSecondary, size = 20.dp) { open = true }
+        if (open) Menu("More", { open = false }) { MoreItems(here, { setup = true }) { open = false } }
+    }
+    if (setup) SetupSheet(here) { setup = false }
 }
 
 /** What is not at the bottom, in the web's order, then the first steps and the computer. */
 @Composable
 private fun MoreItems(here: Here, onSetup: () -> Unit, onClose: () -> Unit) {
-    for (section in Section.entries.filter { it.inMore }) {
+    for (section in Section.entries.filterNot { it.inBar }) {
         val on = here.sections.now == section
         MenuItem(section.label, {
             onClose()

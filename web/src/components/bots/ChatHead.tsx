@@ -1,11 +1,11 @@
-import { ArrowLeft, ChevronDown, MessageSquarePlus, PanelRight } from "lucide-react";
+import { ArrowLeft, ChevronDown, MessageSquarePlus, PanelRight, Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { usePhone } from "../../lib/usePhone";
 import { AgentFace } from "../AgentFace";
 import { AnswerOnlySwitch, type AnswerOnlyProps } from "./AnswerOnly";
 import { moodOfRow } from "./botList";
 import type { BotLook } from "../../api/types";
-import type { Mood } from "../character/moods";
+import type { Mood } from "@zerohead/design/character";
 import { ChatMenu } from "./ChatMenu";
 import type { BotState, Go, MenuChoice } from "./types";
 import "./bots.css";
@@ -33,6 +33,9 @@ export interface ChatHeadProps {
   only?: AnswerOnlyProps;
   /** The bot replies but changes nothing. Always said, because it changes what the bot can do. */
   answerOnly?: boolean;
+  /** Opens the search of every chat. Left out where it is on the screen. */
+  onSearch?: () => void;
+  searching?: boolean;
   /** Left out where none can be started: in a thread, or with an archived bot. */
   onNewThread?: () => void;
   menu: () => readonly MenuChoice[];
@@ -48,8 +51,8 @@ export function ChatHead(props: ChatHeadProps) {
   const phone = usePhone();
   const only = answerOnly ? "Answer only · " : "";
   const modelWords = [model.name, model.effort].filter(Boolean).join(" · ");
-  // The model has no room on a phone, so it is said in the line and chosen in the menu.
-  const about = thread ? `${phone ? "With" : "Thread with"} ${bot}` : phone ? (answerOnly ? "" : model.name) : role;
+  // The model has no room on a phone, so it is said and chosen in the menu.
+  const about = thread ? `${phone ? "With" : "Thread with"} ${bot}` : "";
   // Five buttons leave no room for the name on a phone.
   const threadInMenu = phone && Boolean(props.only);
   const items = (): readonly MenuChoice[] => [
@@ -65,7 +68,10 @@ export function ChatHead(props: ChatHeadProps) {
       </button>
       <AgentFace id={props.botId ?? bot} name={bot} look={props.look} mood={moodOfRow({ state, mood: props.mood })} />
       <div className="chat-who">
-        <h1 className="bots-cut" dir="auto">{thread?.title ?? bot}</h1>
+        <div className="chat-name">
+          <h1 className="bots-cut" dir="auto">{thread?.title ?? bot}</h1>
+          {!thread && role ? <span className="role-tag">{role}</span> : null}
+        </div>
         <p className="bots-cut" dir="auto">
           {phone ? only : ""}
           {[about, doing].filter(Boolean).join(" · ")}
@@ -84,6 +90,19 @@ export function ChatHead(props: ChatHeadProps) {
           </button>
         )}
         {props.only ? <AnswerOnlySwitch {...props.only} /> : null}
+        {props.onSearch ? (
+          <button
+            type="button"
+            className="bot-square"
+            data-search-all=""
+            aria-label="Search all chats"
+            title="Search all chats"
+            aria-pressed={props.searching ?? false}
+            onClick={props.onSearch}
+          >
+            <Search className="icon" aria-hidden="true" />
+          </button>
+        ) : null}
         {onNewThread && !threadInMenu ? (
           <button type="button" className="bot-square" aria-label="New thread" title="New thread" onClick={onNewThread}>
             <MessageSquarePlus className="icon" aria-hidden="true" />

@@ -1,0 +1,119 @@
+name: Release Android
+
+# Publishes the Android app in the download bucket, where the website links to it
+# (https://zerohead.app/download/android). It has a version of its own, zerohead.version in
+# mobile/gradle.properties. A change of that file on main, or this workflow run by hand on main, publishes
+# that version if it is not there yet. A published file is never replaced, so for a new app raise
+# zerohead.version, and zerohead.build with it: Android installs only a higher one over another.
+#
+# As in release.yml, no job has both a key and the build: `build` runs Gradle without keys, `sign` has the
+# signing keys and `publish` the bucket's. The app's key is ANDROID_KEYSTORE (base64) and
+# ANDROID_KEYSTORE_PASSWORD in the environment `release`. Every later version needs the same one, or phones
+# refuse the update.
+on:
+  push:
+    branches: [main]
+    paths: ["mobile/gradle.properties", ".github/workflows/release-android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-android
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - id: version
+        run: sed -n 's/^zerohead.version=/version=/p' mobile/gradle.properties >> "$GITHUB_OUTPUT"
+
+      # Without it the app would have no notifications, so nothing is published then.
+      - name: The Firebase project of the notifications
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          test -n "$GOOGLE_SERVICES_JSON"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/androidApp/google-services.json
+
+      - name: Build
+        working-directory: mobile
+        run: ./gradlew :androidApp:assembleRelease
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-unsigned
+          path: mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      # The certificate of the app's key. Another one would lock everybody out of updates.
+      CERTIFICATE: ff23e3620e58de3dda9811e919bd30b11c9bc8d530ccb85ef5fe2efdba17a48c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-unsigned
+
+      - name: Sign
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: scripts/release-android.sh androidApp-release-unsigned.apk dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-release
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Upload
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-release
+          path: dist
+
+      - name: Upload
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: scripts/release-upload.sh dist "$VERSION" android

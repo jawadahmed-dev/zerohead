@@ -86,7 +86,7 @@ function baseHandlers(extra: RpcHandlers = {}): RpcHandlers {
   };
 }
 
-describe("OperatorCard (Settings → Tools & integrations #operator)", () => {
+describe("OperatorCard (Settings → Apps and tools #operator)", () => {
   it("renders nothing and makes zero operator RPCs below API level 65", async () => {
     const { calls } = await renderInShell({
       entry: "/settings/tools",

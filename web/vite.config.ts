@@ -73,10 +73,10 @@ export default defineConfig(({ mode }) => {
         display: "standalone",
         // W3C Web App Manifest allows only one scalar theme_color/background_color;
         // matches the dark theme (the default) here, while index.html supplies
-        // prefers-color-scheme <meta name="theme-color"> overrides for both light (#f3f1ec)
-        // and dark (#191917). Values from @zerohead/design/tokens.css.
-        background_color: "#191917",
-        theme_color: "#191917",
+        // prefers-color-scheme <meta name="theme-color"> overrides for both light (#f6f9f5)
+        // and dark (#0f211d). Values from @zerohead/design/tokens.css.
+        background_color: "#0f211d",
+        theme_color: "#0f211d",
         icons: [
           {
             src: "icons/icon-192.png",

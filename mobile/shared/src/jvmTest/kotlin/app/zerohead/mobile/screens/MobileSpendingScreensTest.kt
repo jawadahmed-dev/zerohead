@@ -17,7 +17,7 @@ class MobileSpendingScreensTest {
     )
 
     private fun TestPhone.spending() {
-        see("needs you")
+        see("need you")
         press("More")
         press("Spending")
         see("Company, this month")

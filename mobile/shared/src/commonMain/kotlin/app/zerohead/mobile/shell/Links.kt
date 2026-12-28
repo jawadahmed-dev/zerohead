@@ -49,17 +49,17 @@ internal suspend fun findLink(computer: Computer, companies: List<String>, press
     return when (parts.firstOrNull()) {
         "approvals" -> find(Section.APPROVALS) { api, it -> ApprovalRoute(api.approvals.get(it).id) }
         "tasks" -> find(Section.TASKS) { api, it -> TaskRoute(api.tasks.get(it).id) }
-        "runs" -> find(Section.TASKS) { api, it -> RunRoute(api.runs.get(it).id) }
+        "runs" -> find(Section.RUNS) { api, it -> RunRoute(api.runs.get(it).id) }
         "agents" -> find(Section.TEAM) { api, it -> AgentRoute(api.agents.get(it).id) }
         "routines" -> find(Section.ROUTINES) { api, it -> api.projects.routines().find { routine -> routine.id == it }?.let { RoutineRoute(it.id) } }
         "connectors" -> find(Section.CONNECTORS) { api, it -> api.connectors.list().find { connector -> connector.id == it }?.let { ConnectorRoute(it.id) } }
-        "chats" -> find(Section.CHATS) { api, it ->
+        "chats" -> find(Section.TEAM) { api, it ->
             val bot = api.agents.get(it)
             ChatRoute(parts.getOrNull(2) ?: api.chats.open(it).taskId, bot.name)
         }
         "budgets" -> Link(Section.SPENDING, company = pressed.company)
         "usage" -> Link(Section.SPENDING, UsageRoute, pressed.company)
         "inbox" -> Link(Section.INBOX, company = pressed.company)
-        else -> Link(Section.HOME, company = pressed.company)
+        else -> Link(Section.TODAY, company = pressed.company)
     }
 }

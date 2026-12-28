@@ -1,14 +1,12 @@
 package app.zerohead.mobile.screens.settings
 
 import androidx.compose.runtime.Composable
-import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.shell.Here
 
 @Composable
 internal fun ConcurrencyCard(here: Here) = RunLimitCard(
     here,
     title = "Runs at once",
-    icon = Lucide.Layers,
     label = "Maximum concurrent runs",
     note = "Lowering this does not stop running agents.",
     interval = "at once",

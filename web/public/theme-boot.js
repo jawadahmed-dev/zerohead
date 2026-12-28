@@ -4,14 +4,10 @@
 // key and the colours of both files in step.
 (function () {
   var KEY = "zerohead.theme";
-  var PAGE = { dark: "#191917", light: "#f3f1ec" };
+  var PAGE = { dark: "#0f211d", light: "#f6f9f5" };
   var choice = null;
   try {
     choice = window.localStorage.getItem(KEY);
-    if (window.localStorage.getItem("zerohead.design") === "alpine") {
-      document.documentElement.setAttribute("data-design", "alpine");
-      PAGE = { dark: "#152724", light: "#faf9f3" };
-    }
   } catch (e) {
     // Storage cannot be read: the system's theme applies.
   }

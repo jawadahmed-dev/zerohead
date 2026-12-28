@@ -199,6 +199,54 @@ export function windowLabel(label: string): string {
   return WINDOW_LABELS[label] ?? label.replace(/_/g, " ");
 }
 
+/** The subscription's name, and not the program's. */
+const SUBSCRIPTIONS: Partial<Record<AdapterKind, string>> = { claude_code: "Claude", codex: "ChatGPT" };
+
+export interface SubscriptionLeft {
+  adapter: AdapterKind;
+  name: string;
+  /** Whole percent, never more than what is there. */
+  left: number;
+  until: string;
+}
+
+const leftOf = (w: UsageWindow) => Math.max(0, Math.min(100, Math.floor(100 - w.used_pct)));
+
+/** "14:00", or the day when it is further away. */
+function untilWords(ms: number, nowMs: number): string {
+  const at = new Date(ms);
+  return ms - nowMs < 20 * 3_600_000
+    ? at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleDateString("en-GB", { weekday: "long" });
+}
+
+/** The tightest window of each tool. One whose time has passed says nothing about now. */
+export function subscriptionsLeft(windows: readonly UsageWindow[], nowMs: number): SubscriptionLeft[] {
+  return groupWindowsByAdapter(windows.filter((w) => w.resets_at !== null && w.resets_at > nowMs)).map(
+    ({ adapter, windows: list }) => {
+      const tight = list.reduce((a, b) => (b.used_pct > a.used_pct ? b : a));
+      return {
+        adapter,
+        name: SUBSCRIPTIONS[adapter] ?? ADAPTER_LABELS[adapter],
+        left: leftOf(tight),
+        until: untilWords(tight.resets_at!, nowMs),
+      };
+    },
+  );
+}
+
+/** Every window of each subscription that is still running, the one that ends first in front. */
+export function windowsLeft(windows: readonly UsageWindow[], nowMs: number) {
+  const running = windows.filter((w) => w.resets_at !== null && w.resets_at > nowMs);
+  return groupWindowsByAdapter(running).map(({ adapter, windows: list }) => ({
+    adapter,
+    name: SUBSCRIPTIONS[adapter] ?? ADAPTER_LABELS[adapter],
+    windows: list
+      .sort((a, b) => a.resets_at! - b.resets_at!)
+      .map((w) => ({ label: w.label, left: leftOf(w), until: untilWords(w.resets_at!, nowMs) })),
+  }));
+}
+
 export function isWindowExhausted(w: UsageWindow, nowMs: number): boolean {
   const end = windowHoldEnd(w);
   return end !== null && end > nowMs;

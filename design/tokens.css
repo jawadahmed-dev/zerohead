@@ -230,6 +230,125 @@
   --overlay: rgb(21 53 46 / 0.4);
 }
 
+/*
+ * Base camp, the one look of the app and the website (plan/56). Nothing uses the two above any more.
+ * Its surfaces are the same in every state of the agents: the sun says when the owner is needed.
+ */
+:root[data-design="camp"] {
+  color-scheme: dark;
+
+  --working-page: #0f211d;
+  --working-side: #0b1a17;
+  --working-raised: #18302a;
+  --quiet-page: #0f211d;
+  --quiet-side: #0b1a17;
+  --quiet-raised: #18302a;
+  --needs-page: #0f211d;
+  --needs-side: #0b1a17;
+  --needs-raised: #18302a;
+  --stopped-page: #0f211d;
+  --stopped-side: #0b1a17;
+  --stopped-raised: #18302a;
+
+  --hover: rgb(234 242 236 / 0.06);
+  --current: rgb(234 242 236 / 0.1);
+  --line: rgb(234 242 236 / 0.13);
+  --text: #eaf2ec;
+  --text-secondary: #a9c2b7;
+  --text-muted: #a9c2b7;
+  --water: #7fcdb9;
+  --light: #ff9f7c;
+  --done: #8fce5c;
+  --action: #bfe6cd;
+  --action-text: #0f211d;
+  --action-hover: #d9f3e2;
+  --field-line: #7c968b;
+  --sky: #16343c;
+  --scene-ground: #0c2a23;
+  --overlay: rgb(4 12 10 / 0.7);
+
+  /* The sun: only for what needs the owner, always with a number or a word. */
+  --needs-disc: #f2683a;
+  --needs-disc-text: #0c211b;
+
+  --font-title: "Gabarito", "Figtree", system-ui, sans-serif;
+  --rounded-control: 10px;
+  --rounded-card: 16px;
+  --rounded-input: 14px;
+  --rounded-scene: 20px;
+  --sidebar-width: 256px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-design="camp"]:not([data-theme="dark"]) {
+    color-scheme: light;
+
+    --working-page: #f6f9f5;
+    --working-side: #e6eee7;
+    --working-raised: #ffffff;
+    --quiet-page: #f6f9f5;
+    --quiet-side: #e6eee7;
+    --quiet-raised: #ffffff;
+    --needs-page: #f6f9f5;
+    --needs-side: #e6eee7;
+    --needs-raised: #ffffff;
+    --stopped-page: #f6f9f5;
+    --stopped-side: #e6eee7;
+    --stopped-raised: #ffffff;
+
+    --hover: rgb(20 50 42 / 0.05);
+    --current: rgb(20 50 42 / 0.1);
+    --line: rgb(20 50 42 / 0.13);
+    --text: #14322a;
+    --text-secondary: #456059;
+    --text-muted: #456059;
+    --water: #1c7365;
+    --light: #a33710;
+    --done: #2f6115;
+    --action: #14513f;
+    --action-text: #ffffff;
+    --action-hover: #0d3e30;
+    --field-line: #6b8278;
+    --sky: #cfe5e4;
+    --scene-ground: #10352e;
+    --overlay: rgb(20 50 42 / 0.42);
+  }
+}
+
+:root[data-design="camp"][data-theme="light"] {
+  color-scheme: light;
+
+  --working-page: #f6f9f5;
+  --working-side: #e6eee7;
+  --working-raised: #ffffff;
+  --quiet-page: #f6f9f5;
+  --quiet-side: #e6eee7;
+  --quiet-raised: #ffffff;
+  --needs-page: #f6f9f5;
+  --needs-side: #e6eee7;
+  --needs-raised: #ffffff;
+  --stopped-page: #f6f9f5;
+  --stopped-side: #e6eee7;
+  --stopped-raised: #ffffff;
+
+  --hover: rgb(20 50 42 / 0.05);
+  --current: rgb(20 50 42 / 0.1);
+  --line: rgb(20 50 42 / 0.13);
+  --text: #14322a;
+  --text-secondary: #456059;
+  --text-muted: #456059;
+  --water: #1c7365;
+  --light: #a33710;
+  --done: #2f6115;
+  --action: #14513f;
+  --action-text: #ffffff;
+  --action-hover: #0d3e30;
+  --field-line: #6b8278;
+  --sky: #cfe5e4;
+  --scene-ground: #10352e;
+  --overlay: rgb(20 50 42 / 0.42);
+}
+
 /* The agents' state: which surfaces of the theme apply. */
 :root {
   --page: var(--working-page);
@@ -386,8 +505,13 @@
   --success-soft: var(--current);
 }
 
+:root[data-design="camp"] [data-paper="ticket"] {
+  --ticket-sky: var(--sky);
+  --ticket-sky-calm: color-mix(in srgb, var(--sky) 60%, var(--raised));
+}
+
 /* One locally served illustration, toned to match Classic stone or Alpine pine. */
-:root:not([data-design="alpine"]) {
+:root:not([data-design]) {
   --ridge-filter: grayscale(85%) sepia(32%) contrast(1.08);
 }
 

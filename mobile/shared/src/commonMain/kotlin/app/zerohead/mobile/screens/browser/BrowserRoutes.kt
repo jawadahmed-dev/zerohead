@@ -10,5 +10,5 @@ import kotlinx.serialization.Serializable
 @Serializable data class BrowserRoute(val bot: String? = null)
 
 fun NavGraphBuilder.browserScreens(here: Here) {
-    screen<BrowserRoute>(null) { BrowserScreen(here, it.toRoute<BrowserRoute>().bot) }
+    screen<BrowserRoute>(whole = true) { BrowserScreen(here, it.toRoute<BrowserRoute>().bot) }
 }

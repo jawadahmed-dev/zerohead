@@ -187,7 +187,7 @@ test("Composio key, Connect Link, tool picker, approval-gated execution, version
 
     // 1. Settings → Composio: save key once, never shown again.
     await openSection(page, vp.isPhone, "Settings");
-    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Tools/ }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Apps and tools/ }).click();
     const card = page.getByTestId("composio-card");
     await expect(card).toBeVisible();
     await expect(card.getByTestId("composio-key-state")).toHaveText("Not set");
@@ -301,13 +301,13 @@ test("Composio key, Connect Link, tool picker, approval-gated execution, version
     await expect(sendSwitch).not.toBeChecked();
 
     await createTaskForAda(page, vp, "Try sending after expiry");
-    await openSection(page, vp.isPhone, "Home");
+    await openSection(page, vp.isPhone, "Today");
     await expect(page.getByText(/Gmail\s+needs you to sign in again\./)).toBeVisible({
       timeout: 30_000,
     });
     await assertScreenLayout(page, "composio-home-expired", vp);
 
-    // 7. Click Reconnect from Home -> go to Gmail page -> Disconnect.
+    // 7. Click Reconnect from Today -> go to Gmail page -> Disconnect.
     await page.getByRole("link", { name: "Reconnect" }).click();
     await expect(page.getByTestId("composio-account-status")).toHaveText("Sign-in expired");
     await page.getByRole("button", { name: "Disconnect" }).click();
@@ -335,7 +335,7 @@ test("Composio key, Connect Link, tool picker, approval-gated execution, version
     await expect(page.getByText("From your Composio project")).toBeVisible();
 
     await openSection(page, vp.isPhone, "Settings");
-    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Company/ }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Your team’s rules/ }).click();
     const outsideSwitch = page.getByRole("switch", { name: "Ask me before outside tool calls" });
     await expect(outsideSwitch).toBeChecked();
     await outsideSwitch.click();

@@ -1,13 +1,15 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react'
-import { Fragment } from 'react'
-import { HomeChapterDemo } from '../../components/HomeChapterDemo'
-import { HomeWorkspaceStage } from '../../components/HomeWorkspaceStage'
+import { ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { HomeSample } from '../../components/HomeSample'
+import { LibraryPicture, limitPictures, PhonePicture, TeamPicture, WeekPicture } from '../../components/HomePictures'
 import { DownloadApp } from '../../components/DownloadApp'
 import { DownloadCount } from '../../components/DownloadCount'
 import { InstallCommands } from '../../components/InstallCommands'
 import { JsonLd, SocialMetadata } from '../../components/PageMetadata'
+import { Cast, Ridge } from '../../components/Scene'
 import { SiteLink } from '../../components/SiteLink'
 import { content } from '../../lib/content/load'
+import type { ChapterId } from '../../lib/content/schema'
 import { faqItems, homeGraph, metadataFor } from '../../lib/seo'
 
 const adapters = [
@@ -23,25 +25,47 @@ export function generateMetadata() {
 export default function Home() {
   const { home, install, installer, source, version, repoUrl } = content()
   const { start, app } = install
+  const systems = installer.macos_windows ? 'Linux, Mac and Windows.' : 'Linux.'
+
+  function chapter(id: ChapterId, picture: ReactNode, look: 'left' | 'right' | 'full') {
+    const { headline, copy, more, link } = home.chapters.find(chapter => chapter.id === id)!
+    return <section id={id} className={`chapter chapter-${look}`}>
+      <div className="inner">
+        <div className="chapter-copy">
+          <h2>{headline}</h2>
+          {copy && <p>{copy}</p>}
+          {more && <p>{more}</p>}
+          <p><SiteLink className="more-link" href={link.to}>{link.label}</SiteLink></p>
+        </div>
+        {picture}
+      </div>
+    </section>
+  }
+
   return <>
     <SocialMetadata path="/" title={home.title} description={source.description} />
     <JsonLd value={homeGraph()} />
     <main id="main">
       <section className="hero">
+        <Ridge sun />
         <div className="inner">
-          <SiteLink className="edition" href="/changelog">{repoUrl ? 'Open source' : 'zerohead'} · v{version}</SiteLink>
           <h1>{home.headline}</h1>
           <p className="lede">{home.lede}</p>
           <div className="acts">
             {app ? <DownloadApp home /> : <SiteLink className="btn main" href={home.primary.to}>
               {installer.ready ? home.installGuide.label : home.primary.label}
-              <ArrowUpRight className="i" aria-hidden="true" />
-            </SiteLink>}{' '}
-            <a className="hero-action-link" href={home.explore.to}>
-              {home.explore.label} <ArrowDown className="i" aria-hidden="true" />
-            </a>
+            </SiteLink>}
+            <a className="more-link" href={home.explore.to}>{home.explore.label}</a>
           </div>
-          {!installer.ready && <p className="status"><b>{source.status.lead}</b> {source.status.text} {install.status}</p>}
+          {app ? null : installer.ready
+            ? <p className="hero-note">{repoUrl ? 'Free and open source. ' : ''}{systems}</p>
+            : <p className="hero-note"><b>{source.status.lead}</b> {source.status.text} {install.status}</p>}
+        </div>
+        <div className="inner">
+          <Cast label="A sample team" actors={[
+            ['Ada', 'write', 'Writing the newsletter'], ['Cy', 'needs', 'Waiting on you'],
+            ['Bo', 'build', 'Fixing the order page'], ['Dee', 'read', 'Reading new reviews'],
+          ]} />
         </div>
       </section>
       <nav className="platforms" aria-label="Supported agents">
@@ -50,51 +74,34 @@ export default function Home() {
           {adapters.map(([name, slug]) => <SiteLink key={slug} href={`/docs/agents/${slug}`}>{name}</SiteLink>)}
         </div>
       </nav>
-      <div className="inner">
-        <section id="stage" className="stage-section" aria-label="Interactive Fieldnotes workspace">
-          <h2>Where you come in</h2>
-          <HomeWorkspaceStage />
-          <p className="stage-caption">{home.stageCaption}</p>
-        </section>
-        {home.chapters.map((chapter, index) => <section key={chapter.id} id={chapter.id}
-          className={index % 2 === 1 ? 'chapter chapter-flip' : 'chapter'}>
-          <div className="chapter-copy">
-            <h2>{chapter.headline}</h2>
-            <p className="chapter-text">{chapter.copy}</p>
-            <p className="chapter-links">
-              {chapter.links.map(link => <SiteLink key={link.to} className="prose-link" href={link.to}>{link.label}</SiteLink>)}
-            </p>
-          </div>
-          <div className="chapter-visual"><HomeChapterDemo chapterId={chapter.id} /></div>
-        </section>)}
-        <section id="faq" className="faq-section">
-          <h2>{home.faq.title}</h2>
-          <div className="faq-list">
-            {faqItems().map(item => <details key={item.question} className="faq-item">
-              <summary><span>{item.question}</span><ChevronDown className="i faq-chevron" aria-hidden="true" /></summary>
-              <p className="faq-answer">{item.answer}</p>
-            </details>)}
-          </div>
-        </section>
-        <section className="momentum-section" aria-label="Recent releases and guides">
-          <p className="momentum-lead">Actively shipped — <b>v{version}</b> {home.momentum.summary}</p>
-          <div className="momentum-rails">
-            <p className="momentum-rail">
-              <SiteLink className="prose-link" href="/changelog">Changelog (v{version})</SiteLink>
-              {home.momentum.useCases.map(item => <Fragment key={item.to}>
-                {' · '}<SiteLink className="prose-link" href={item.to}>{item.label}</SiteLink>
-              </Fragment>)}
-            </p>
-            <p className="momentum-rail">
-              {home.momentum.comparisons.map((item, index) => <Fragment key={item.to}>
-                {index > 0 && ' · '}<SiteLink className="prose-link" href={item.to}>{item.label}</SiteLink>
-              </Fragment>)}
-            </p>
-          </div>
-        </section>
-        <section className="closing-section">
+      <section id="stage" className="stage inner" aria-labelledby="stage-title">
+        <h2 id="stage-title">{home.stage.headline}</h2>
+        <p className="under-title">{home.stage.copy}</p>
+        <HomeSample />
+      </section>
+      {chapter('teams', <TeamPicture />, 'left')}
+      {chapter('week', <WeekPicture />, 'full')}
+      {chapter('limits', <ul className="limits">
+        {home.limits.map((limit, index) => <li key={limit.title} className="card">
+          <h3>{limit.title}</h3><p>{limit.copy}</p>{limitPictures[index]}
+        </li>)}
+      </ul>, 'full')}
+      {chapter('library', <LibraryPicture />, 'right')}
+      {chapter('away', <PhonePicture />, 'left')}
+      <section id="faq" className="faq inner">
+        <h2>{home.faq.title}</h2>
+        <div>
+          {faqItems().map(item => <details key={item.question}>
+            <summary>{item.question}<ChevronDown className="i" aria-hidden="true" /></summary>
+            <p>{item.answer}</p>
+          </details>)}
+        </div>
+      </section>
+      <section className="closing">
+        <Ridge />
+        <div className="inner">
           <h2>{home.closing.headline}</h2>
-          <p className="closing-sub">{app?.closing ?? home.closing.subcopy}</p>
+          <p className="under-title">{app?.closing ?? home.closing.subcopy}</p>
           {installer.ready ? <>
             {app ? <>
               <DownloadApp home steps />
@@ -103,22 +110,42 @@ export default function Home() {
                 {!source.trustSource.endsWith('.') && '.'}<DownloadCount />
               </p>
               <details className="other-systems">
-                <summary><ChevronRight className="i" aria-hidden="true" />{app.terminal}</summary>
+                <summary><ChevronRight className="i" aria-hidden="true" />{app.more}</summary>
+                <h3>{app.terminal}</h3>
+                <p className="more">{app.terminalText}</p>
                 <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} count={false} />
               </details>
+              <div className="get-started">
+                <h3>{app.started.heading}</h3>
+                <ol>{app.started.steps.map(step => <li key={step}>{step}</li>)}</ol>
+              </div>
             </> : <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} />}
-            <div className="acts closing-acts">
-              <SiteLink className={app ? 'btn' : 'btn main'} href={home.closing.primary.to}>
-                {home.closing.primary.label}<ArrowRight className="i" aria-hidden="true" />
+            <div className="acts">
+              <SiteLink className={app ? 'btn' : 'btn main'} href={app?.started.link.to ?? home.closing.primary.to}>
+                {app?.started.link.label ?? home.closing.primary.label}<ArrowRight className="i" aria-hidden="true" />
               </SiteLink>
-              <SiteLink className="btn" href={home.closing.secondary.to}>{home.closing.secondary.label}</SiteLink>
+              <SiteLink className="more-link" href={home.closing.secondary.to}>{home.closing.secondary.label}</SiteLink>
             </div>
           </> : <>
             <p className="more">{start.text} <SiteLink href={start.link.to}>{start.link.label}</SiteLink></p>
             {start.note && <p className="more">{start.note}</p>}
           </>}
-        </section>
-      </div>
+        </div>
+      </section>
+      <nav className="guides" aria-label="Guides and news">
+        <div className="inner">
+          {[['Use cases', home.guides.useCases], ['Compare', home.guides.comparisons]].map(([title, links]) =>
+            <div key={title as string}>
+              <h2>{title as string}</h2>
+              <ul>{(links as typeof home.guides.useCases).map(link =>
+                <li key={link.to}><SiteLink href={link.to}>{link.label}</SiteLink></li>)}</ul>
+            </div>)}
+          <div>
+            <h2>News</h2>
+            <ul><li><SiteLink href="/changelog">What changed in {version}</SiteLink></li></ul>
+          </div>
+        </div>
+      </nav>
     </main>
   </>
 }

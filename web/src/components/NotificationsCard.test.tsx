@@ -283,19 +283,52 @@ describe("Notifications on this device", () => {
     expect(await screen.findByText(/spend cannot be recorded/i)).toBeInTheDocument();
   });
 
-  it("in the desktop app it says that the app shows them, and offers and registers no push", async () => {
-    window.__ZEROHEAD_DESKTOP__ = { version: "0.1.0", platform: "windows" };
+  it("in the desktop app it has a switch and a test, and offers and registers no push", async () => {
+    window.__ZEROHEAD_DESKTOP__ = { version: "0.1.0", platform: "macos" };
     onTestFinished(() => {
       delete window.__ZEROHEAD_DESKTOP__;
     });
+    const user = userEvent.setup();
     // As WebView2 is: push is there, and a subscription from before would notify twice.
     const { browser } = standInBrowser({ permission: "granted", existing: true });
-    const view = mount(browser);
+    let alerts = true;
+    let listening = false;
+    const view = mount(browser, (method, params, ws, id) => {
+      if (method === "auth.login") {
+        ws.replyOk(id, {
+          device: SAMPLE_DEVICE,
+          server: { version: "0.37.0", api_level: 85, min_app_level: 1 },
+        });
+        return true;
+      }
+      if (method === "notices.update") alerts = params.alerts === true;
+      if (method === "notices.status" || method === "notices.update") {
+        ws.replyOk(id, { alerts, listening });
+        return true;
+      }
+      if (method === "notices.test" && !listening) {
+        ws.replyError(id, "invalid", "The zerohead app on this computer is not connected.");
+        return true;
+      }
+    });
     await view.open();
     const state = await screen.findByTestId("notifications-state");
     expect(state).toHaveAttribute("data-state", "desktop");
-    expect(state).toHaveTextContent(/The zerohead app on this computer shows them/);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/browser|iPhone/)).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: "Send a test" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("is not connected");
+    listening = true;
+    await user.click(screen.getByRole("button", { name: "Send a test" }));
+    expect(await screen.findByText(/Test sent.*System Settings/)).toBeInTheDocument();
+
+    const shown = screen.getByRole("switch", { name: "Show notifications" });
+    expect(shown).toBeChecked();
+    await user.click(shown);
+    await waitFor(() => expect(shown).not.toBeChecked());
+    expect(state).toHaveTextContent(/^Off\./);
+    expect(screen.queryByRole("button", { name: "Send a test" })).toBeNull();
+    expect(view.calls.find((call) => call.method === "notices.update")!.params).toEqual({ alerts: false });
     expect(view.calls.some((call) => call.method.startsWith("push."))).toBe(false);
   });
 

@@ -3,7 +3,7 @@
 
 [package]
 name = "zerohead-desktop"
-version = "0.1.0"
+version = "0.1.2"
 description = "zerohead in a window of its own"
 edition = "2024"
 rust-version = "1.94"
@@ -14,7 +14,7 @@ publish = false
 tauri-build = "2"
 
 [dependencies]
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 gethostname = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 # The updater's HTTP client wants a crypto provider before any client is made.

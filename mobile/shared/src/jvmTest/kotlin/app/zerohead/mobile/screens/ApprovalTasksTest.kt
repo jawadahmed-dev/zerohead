@@ -13,7 +13,8 @@ class ApprovalTasksTest {
 
     @Test
     fun trackerApprovalQuotesTheWholeCommentAndDoesNotWakeAnAgent() = openApp(answers) {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         scrollTo("Updated instructions are ready for review.")

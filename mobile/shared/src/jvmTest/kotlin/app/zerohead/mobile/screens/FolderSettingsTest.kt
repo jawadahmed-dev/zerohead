@@ -37,7 +37,7 @@ private const val listing = """{"current":"/home/studio","parent":"/home","home"
 
 class FolderSettingsTest {
     private fun picker(
-        look: TestLook = TestLook.CLASSIC_DARK,
+        look: TestLook = TestLook.DARK,
         width: Int = 390,
         scale: Float = 1f,
         level: Int = 80,
@@ -64,7 +64,7 @@ class FolderSettingsTest {
                 Themed(look) {
                     val nav = rememberNavController()
                     val all = rememberOverview(companyApi)
-                    val sections = remember { Sections(mutableStateOf(Section.HOME), mutableStateOf(Section.HOME)) }
+                    val sections = remember { Sections(mutableStateOf(Section.TODAY)) }
                     val here = remember(all, nav) { Here(phone, company, listOf(company), companyApi, Levels(level), all, sections, nav) {} }
                     var open by remember { mutableStateOf(true) }
                     var selected by remember { mutableStateOf<String?>(null) }

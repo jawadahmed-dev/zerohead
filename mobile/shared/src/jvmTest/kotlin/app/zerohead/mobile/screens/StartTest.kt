@@ -29,7 +29,7 @@ class StartTest {
             test()
             picture("$name-${look.file}")
         }
-        for (scale in listOf(1f, 1.6f)) onPhone(width = 360, fontScale = scale, content = { Themed(TestLook.CLASSIC_DARK, content) }) {
+        for (scale in listOf(1f, 1.6f)) onPhone(width = 360, fontScale = scale, content = { Themed(TestLook.DARK, content) }) {
             test()
             check("$name × $scale")
         }
@@ -54,7 +54,7 @@ class StartTest {
     }
 
     @Test
-    fun aComputerThatIsOff() = onPhone(content = { Themed(TestLook.CLASSIC_DARK) { ReachScreen(phone(true), ConnectionState.Waiting(Problem.COMPUTER_OFFLINE)) } }) {
+    fun aComputerThatIsOff() = onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(true), ConnectionState.Waiting(Problem.COMPUTER_OFFLINE)) } }) {
         see("Your computer is offline")
         picture("offline")
         assertFalse(has("Choose another computer"))

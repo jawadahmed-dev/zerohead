@@ -5,7 +5,7 @@ import { queryKeys } from "../../api/events";
 import { useAssistantThreads } from "../../api/hooks";
 import { useApi } from "../../api/provider";
 import { hasBotChats, type ServerInfo } from "../../api/serverInfo";
-import type { AgentId, BotChatsListResult, BotEntriesPage, CompanyId, Task, TaskId } from "../../api/types";
+import type { Agent, AgentId, BotChatsListResult, BotEntriesPage, CompanyId, Task, TaskId } from "../../api/types";
 import { assistantsPath, chatPath } from "./address";
 
 /* Links into Chats from the rest of the app. */
@@ -24,6 +24,13 @@ function knownPlace(queryClient: QueryClient, companyId: CompanyId, taskId: Task
     (about.run_id && entries?.findLast((entry) => entry.run?.id === about.run_id));
   return found ? found.seq : undefined;
 }
+
+/**
+ * Whether this teammate has a chat. Said from the agent and not from the list of chats, which hears of
+ * a new one a moment later.
+ */
+export const canChat = (agent: Pick<Agent, "adapter" | "archived_at" | "deleted_at">): boolean =>
+  agent.adapter !== "http" && agent.adapter !== "process" && agent.archived_at == null && agent.deleted_at == null;
 
 /** Where a conversation is on this computer. The main chat finds its shorter address itself. */
 export function conversationPath(server: ServerInfo | null, agentId: AgentId, taskId?: TaskId, at?: number): string {
@@ -72,9 +79,7 @@ export function useChatOfTask(companyId: CompanyId | null, task: Task | undefine
   };
 }
 
-/** Chats and threads with something new, without those of a muted bot. */
-export function unreadChats(list: BotChatsListResult | undefined): number {
-  return (list?.bots ?? [])
-    .filter((bot) => !bot.muted)
-    .reduce((sum, bot) => sum + Number(bot.unread > 0) + bot.threads.filter((thread) => thread.unread > 0).length, 0);
+/** What is new with a bot, in its chat and its threads. A muted one says nothing. */
+export function newWith(bot: BotChatsListResult["bots"][number] | undefined): number {
+  return !bot || bot.muted ? 0 : bot.threads.reduce((sum, thread) => sum + thread.unread, bot.unread);
 }

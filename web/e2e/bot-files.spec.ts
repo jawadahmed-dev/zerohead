@@ -20,7 +20,7 @@ import { FAKE_AGENT_BIN, startZeroheadServer, type RunningServer } from "./serve
  * An agent's own files (`plan/51` §6) against the real server, its folder on disk and the fake
  * agent, under the hosted app's policy: the owner edits both, a file is changed on the computer
  * and used, changed and put back, a low-trust agent suggests a note, and an agent on its own gets
- * to read company memory. Pictures in both designs and themes.
+ * to read company memory. Pictures in both themes.
  */
 
 const main = (page: Page) => page.getByRole("main");
@@ -104,15 +104,14 @@ for (const vp of VIEWPORTS) {
         });
       }
 
-      /** The same screen in every design and theme, with its layout and the policy checked. */
+      /** The same screen in both themes, with its layout and the policy checked. */
       const shoot = async (name: string, dialog?: Locator) => {
         for (const look of APPEARANCES) {
           await setAppearance(page, look);
-          await page.evaluate(({ design, theme }) => {
-            document.documentElement.dataset.design = design;
+          await page.evaluate(({ theme }) => {
             document.documentElement.dataset.theme = theme;
           }, look);
-          const full = `bot-files-${name}-${look.design}-${look.theme}-${vp.name}`;
+          const full = `bot-files-${name}-${look.theme}-${vp.name}`;
           await assertScreenLayout(page, full, vp);
           if (dialog) await assertStubInView(page, dialog, full);
           await csp.assertNoCspViolations(full);
@@ -164,9 +163,9 @@ for (const vp of VIEWPORTS) {
       );
       await shoot("question");
 
-      // Home, the sidebar and Team know it too, once it was read here.
+      // Today, the sidebar and Team know it too, once it was read here.
       const nav = vp.isPhone ? "Primary navigation" : "Main navigation";
-      await page.locator(`nav[aria-label="${nav}"]`).getByRole("link", { name: /^Home/ }).click();
+      await page.locator(`nav[aria-label="${nav}"]`).getByRole("link", { name: /^Today/ }).click();
       const needs = main(page).getByRole("region", { name: "What needs you" });
       await expect(needs).toContainText("Ada's soul.md was changed outside zerohead.");
       await expect(main(page).getByRole("heading", { level: 1 })).toHaveText("One thing needs you.");

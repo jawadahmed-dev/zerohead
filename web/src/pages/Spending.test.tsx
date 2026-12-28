@@ -168,7 +168,20 @@ describe("Budgets screen", () => {
     });
     expect(await screen.findByText(/Over the limit · 120%/)).toBeInTheDocument();
     // The bar itself is capped at full.
-    expect(screen.getByRole("progressbar", { name: /Company budget/ })).toHaveAttribute("aria-valuenow", "100");
+    expect(within(screen.getByRole("main")).getByRole("progressbar", { name: /Company budget/ })).toHaveAttribute("aria-valuenow", "100");
+  });
+
+  it("says at the sidebar's foot that a month without prices is unpriced, never $0.00", async () => {
+    await renderInShell({
+      entry: "/budgets",
+      routes: ROUTES,
+      handlers: handlers({
+        "costs.summary": () => ({ rows: [row({ cost_e7: 0, unpriced_input_tokens: 1200, unpriced_output_tokens: 340 })] }),
+      }),
+    });
+    const foot = await screen.findByRole("link", { name: /^Spent this month/ });
+    expect(foot).toHaveTextContent("Unpriced");
+    expect(foot).not.toHaveTextContent("$0.00");
   });
 
   it("shows unpriced usage as tokens beside the dollars, never as $0.00, and says once that it is left out", async () => {
@@ -961,7 +974,7 @@ describe("A run's cost", () => {
     });
     expect(await screen.findByText("No price reported")).toBeInTheDocument();
     expect(screen.getByText("120 tokens in, 30 out")).toBeInTheDocument();
-    expect(screen.queryByText("$0.00")).toBeNull();
+    expect(within(screen.getByRole("main")).queryByText("$0.00")).toBeNull();
   });
 
   it("a priced run shows its exact cost", async () => {

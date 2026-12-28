@@ -10,6 +10,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class ConnectorRoute(val id: String)
 
 fun NavGraphBuilder.connectorScreens(here: Here) {
-    screen<ConnectorsRoute>("Connectors") { ConnectorsScreen(here) }
-    screen<ConnectorRoute>("Connectors") { ConnectorDetailScreen(here, it.toRoute<ConnectorRoute>().id) }
+    screen<ConnectorsRoute> { ConnectorsScreen(here) }
+    screen<ConnectorRoute> { ConnectorDetailScreen(here, it.toRoute<ConnectorRoute>().id) }
 }

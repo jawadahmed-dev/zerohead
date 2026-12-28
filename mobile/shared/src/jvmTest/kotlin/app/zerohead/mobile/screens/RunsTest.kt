@@ -14,8 +14,7 @@ class RunsTest {
     )
 
     private fun TestPhone.runs() {
-        press("Tasks")
-        scrollTo("Runs")
+        press("More")
         press("Runs")
         see("Running the tests.")
     }

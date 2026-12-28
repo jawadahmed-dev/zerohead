@@ -119,7 +119,7 @@ internal fun BrowserScreen(here: Here, bot: String?) {
                     }
                     Box {
                         IconButton(Lucide.Ellipsis, "More for the browser") { menu = true }
-                        if (menu) Menu("More for the browser", { menu = false }, fromTop = true) {
+                        if (menu) Menu("More for the browser", { menu = false }) {
                             MenuItem("Stop browser", { menu = false; stopping = true }, Lucide.Square)
                         }
                     }

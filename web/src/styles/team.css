@@ -325,12 +325,6 @@ button.tree-row {
   min-width: 52px;
   margin: 0 2px 0 12px;
 }
-[data-design="alpine"] .agent-runs > .run-stop:last-child {
-  border-bottom: 0;
-}
-[data-design="alpine"] .agent-runs > .run-stop > .btn {
-  margin-right: 16px;
-}
 .agent-more {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -48,52 +48,49 @@ try {
   browser = await chromium.launch()
   for (const target of ['nuxt', 'next']) await mkdir(join(output, target), { recursive: true })
   for (const width of [1440, 360]) {
-    for (const design of ['classic', 'alpine']) {
-      for (const scheme of ['dark', 'light']) {
-        const mobile = width === 360
-        const contexts = await Promise.all([baseline, candidate].map(async ({ url }) => {
-          const context = await browser.newContext({
-            viewport: { width, height: mobile ? 780 : 900 },
-            hasTouch: mobile, isMobile: mobile, colorScheme: scheme, reducedMotion: 'reduce', locale: 'en-US',
-          })
-          await context.addInitScript(({ design, scheme }) => {
-            localStorage.setItem('zerohead.theme', scheme)
-            if (design === 'alpine') localStorage.setItem('zerohead.design', design)
-          }, { design, scheme })
-          await context.route(/\/api\/(stats|downloads)$/, route => route.fulfill({ json: { total: 45 } }))
-          return { context, url, page: await context.newPage() }
-        }))
-        try {
-          for (const [name, path] of scenarios) {
-            if (name === 'menu' && !mobile) continue
-            const file = `${name}-${width}-${design}-${scheme}.png`
-            const screenshots = await Promise.all(contexts.map(async ({ page, url }, index) => {
-              await page.goto(url + path, { waitUntil: 'networkidle' })
-              if (name === 'menu') {
-                await page.getByRole('button', { name: 'Menu', exact: true }).click()
-                await page.locator('#site-menu').waitFor()
-                await page.locator('.menu-btn svg').waitFor()
-              }
-              if (name === 'search') {
-                await page.keyboard.press('Control+k')
-                await page.getByPlaceholder('Search the docs').fill('budget')
-                await page.locator('[role="option"]').filter({ hasText: 'Budgets and approvals' }).first().waitFor()
-                await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"]')).some(
-                  option => option.textContent.includes('Monthly budgets'),
-                ))
-              }
-              if (name === 'stats') await page.getByRole('heading', { name: 'Recent activity' }).waitFor()
-              await page.evaluate(() => document.fonts.ready)
-              return page.screenshot({
-                path: join(output, index === 0 ? 'nuxt' : 'next', file),
-                animations: 'disabled',
-              })
-            }))
-            differences.push({ file, ...compareImages(...screenshots) })
-          }
-        } finally {
-          await Promise.all(contexts.map(({ context }) => context.close()))
+    for (const scheme of ['dark', 'light']) {
+      const mobile = width === 360
+      const contexts = await Promise.all([baseline, candidate].map(async ({ url }) => {
+        const context = await browser.newContext({
+          viewport: { width, height: mobile ? 780 : 900 },
+          hasTouch: mobile, isMobile: mobile, colorScheme: scheme, reducedMotion: 'reduce', locale: 'en-US',
+        })
+        await context.addInitScript(scheme => {
+          localStorage.setItem('zerohead.theme', scheme)
+        }, scheme)
+        await context.route(/\/api\/(stats|downloads)$/, route => route.fulfill({ json: { total: 45 } }))
+        return { context, url, page: await context.newPage() }
+      }))
+      try {
+        for (const [name, path] of scenarios) {
+          if (name === 'menu' && !mobile) continue
+          const file = `${name}-${width}-${scheme}.png`
+          const screenshots = await Promise.all(contexts.map(async ({ page, url }, index) => {
+            await page.goto(url + path, { waitUntil: 'networkidle' })
+            if (name === 'menu') {
+              await page.getByRole('button', { name: 'Menu', exact: true }).click()
+              await page.locator('#site-menu').waitFor()
+              await page.locator('.menu-btn svg').waitFor()
+            }
+            if (name === 'search') {
+              await page.keyboard.press('Control+k')
+              await page.getByPlaceholder('Search the docs').fill('budget')
+              await page.locator('[role="option"]').filter({ hasText: 'Budgets and approvals' }).first().waitFor()
+              await page.waitForFunction(() => Array.from(document.querySelectorAll('[role="option"]')).some(
+                option => option.textContent.includes('Monthly budgets'),
+              ))
+            }
+            if (name === 'stats') await page.getByRole('heading', { name: 'Recent activity' }).waitFor()
+            await page.evaluate(() => document.fonts.ready)
+            return page.screenshot({
+              path: join(output, index === 0 ? 'nuxt' : 'next', file),
+              animations: 'disabled',
+            })
+          }))
+          differences.push({ file, ...compareImages(...screenshots) })
         }
+      } finally {
+        await Promise.all(contexts.map(({ context }) => context.close()))
       }
     }
   }
