@@ -688,6 +688,9 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
   of that list when it is built. Leave out only what `plan/53` §4 says stays on the computer or belongs to a browser.
 - **Cross-platform from day one:** CI runs on Windows, macOS and Linux. Keep
   OS-specific code in the runner's platform module (see `plan/03`).
+- **No emulators without permission** (the owner, 2026-12-28). Never install, create, start or set up an Android
+  emulator or iOS simulator unless the owner explicitly said yes to it for that task. This holds for subagents too.
+  Check phone changes with `:shared:jvmTest`, which needs none.
 - **Git workflow:** every change, docs included, goes on its own branch with a
   pull request for the owner to review and merge. Never push to `main`.
   Rulesets enforce it (2026-12-07): `main` takes changes only through a pull request (0 approvals; merge or squash), every commit signed, no force push or deletion, and no bypass; `v*` tags cannot be moved or deleted. No check is required: CI skips pull requests that only touch Markdown or `site/`. GitGuardian reports on pull requests.

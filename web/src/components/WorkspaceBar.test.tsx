@@ -546,14 +546,75 @@ describe("WorkspaceBar Notes & People recall", () => {
 
   it("routes independent agents to /agents/:id and exposes no Assistants screen entry", async () => {
     const independent = { ...ADA, id: "agent-bo", name: "Bo", independent: true };
-    const { dialog } = await openSearch(
+    const { dialog, input } = await openSearch(
       {
         "agents.list": () => ({ agents: [ADA, independent] }),
       },
       56,
     );
-    expect(within(dialog).getByRole("link", { name: "Bo" })).toHaveAttribute("href", "/agents/agent-bo");
-    expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/agents/agent-1");
+    fireEvent.change(input, { target: { value: "assistants" } });
     expect(within(dialog).queryByRole("link", { name: /Assistants/i })).toBeNull();
+    fireEvent.change(input, { target: { value: "bo" } });
+    expect(within(dialog).getByRole("link", { name: "Bo" })).toHaveAttribute("href", "/agents/agent-bo");
+    fireEvent.change(input, { target: { value: "ada" } });
+    expect(within(dialog).getByRole("link", { name: "Ada" })).toHaveAttribute("href", "/agents/agent-1");
+  });
+});
+
+describe("WorkspaceBar results", () => {
+  const many = Array.from({ length: 14 }, (_, n) => ({ ...ADA, id: `agent-${n}`, name: `Helper ${n + 1}` }));
+
+  it("lists nothing until something is typed", async () => {
+    const { dialog, input } = await openSearch();
+    expect(within(dialog).queryAllByRole("link")).toHaveLength(0);
+    expect(within(dialog).queryByRole("button", { name: /New task/ })).toBeNull();
+    expect(within(dialog).getByTestId("workspace-search-hint")).toBeVisible();
+    fireEvent.change(input, { target: { value: "ada" } });
+    expect(within(dialog).getByRole("link", { name: "Ada" })).toBeVisible();
+    expect(within(dialog).queryByTestId("workspace-search-hint")).toBeNull();
+    fireEvent.change(input, { target: { value: " " } });
+    expect(within(dialog).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("shows six of a kind, adds six with each press, and starts over with other words", async () => {
+    const { dialog, input } = await openSearch({ "agents.list": () => ({ agents: many }) });
+    const links = () => within(dialog).getAllByRole("link", { name: /^Helper/ });
+    const more = () => within(dialog).getByRole("button", { name: /Show more agents/ });
+    fireEvent.change(input, { target: { value: "helper" } });
+    expect(links()).toHaveLength(6);
+    expect(more()).toHaveTextContent("8 left");
+    more().focus();
+    fireEvent.click(more());
+    expect(links()).toHaveLength(12);
+    expect(links()[6]).toHaveFocus();
+    fireEvent.click(more());
+    expect(links()).toHaveLength(14);
+    expect(within(dialog).queryByRole("button", { name: /Show more/ })).toBeNull();
+    fireEvent.change(input, { target: { value: "help" } });
+    expect(links()).toHaveLength(6);
+  });
+
+  it("asks the computer for the next messages", async () => {
+    const message = (seq: number) => ({
+      agent_id: ADA.id, bot: "Ada", task_id: "chat-1", seq, kind: "bot", text: `Paper order ${seq}`, archived: false, at: seq,
+    });
+    const { calls, dialog, input } = await openSearch(
+      {
+        "bot_chats.list": () => ({ bots: [] }),
+        "bot_chats.search": ({ cursor }) =>
+          cursor ? { hits: [7, 8].map(message) } : { hits: [1, 2, 3, 4, 5, 6].map(message), next: "page-2" },
+      },
+      73,
+    );
+    fireEvent.change(input, { target: { value: "paper" } });
+    const section = await within(dialog).findByRole("region", { name: "Messages" });
+    expect(within(section).getAllByRole("link")).toHaveLength(6);
+    const more = within(section).getByRole("button", { name: /Show more messages/ });
+    more.focus();
+    fireEvent.click(more);
+    expect(await within(section).findByText("Paper order 8")).toBeVisible();
+    expect(within(section).getAllByRole("link")[6]).toHaveFocus();
+    expect(within(section).queryByRole("button")).toBeNull();
+    expect(calls.filter((c) => c.method === "bot_chats.search").map((c) => c.params.cursor)).toEqual([undefined, "page-2"]);
   });
 });
