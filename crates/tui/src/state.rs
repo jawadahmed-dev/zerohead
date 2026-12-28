@@ -1831,74 +1831,6 @@ fn strip_shell_prefix(command: &str) -> Option<&str> {
     Some(&command[name.len()..])
 }
 
-fn assignment_name(word: &str) -> Option<&str> {
-    let (name, _) = word.split_once('=')?;
-    let mut bytes = name.bytes();
-    let first = bytes.next()?;
-    if !(first.is_ascii_alphabetic() || first == b'_') {
-        return None;
-    }
-    if bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        Some(name)
-    } else {
-        None
-    }
-}
-
-fn is_secret_option(flag: &str) -> bool {
-    let name = flag.trim_start_matches('-');
-    let dashes = flag.len() - name.len();
-    if (dashes != 1 && dashes != 2) || name.is_empty() {
-        return false;
-    }
-    let body = name.to_ascii_lowercase().replace('_', "-");
-    matches!(
-        body.as_str(),
-        "token"
-            | "password"
-            | "passwd"
-            | "secret"
-            | "api-key"
-            | "apikey"
-            | "auth"
-            | "access-token"
-            | "accesstoken"
-            | "p"
-    )
-}
-
-fn is_bearer(word: &str) -> bool {
-    word.eq_ignore_ascii_case("bearer")
-}
-
-/// Words of a command with secret-looking values removed. Matches `hideSecrets`.
-fn hide_secrets(words: &[&str]) -> Vec<String> {
-    let mut out = Vec::with_capacity(words.len());
-    let mut index = 0;
-    while index < words.len() {
-        let word = words[index];
-        if let Some(name) = assignment_name(word) {
-            out.push(format!("{name}=…"));
-        } else if let Some((flag, _)) = word.split_once('=')
-            && is_secret_option(flag)
-        {
-            out.push(format!("{flag}=…"));
-        } else if is_bearer(word) || is_secret_option(word) {
-            out.push(word.to_owned());
-            if let Some(next) = words.get(index + 1)
-                && (is_bearer(word) || !next.starts_with('-'))
-            {
-                out.push("…".into());
-                index += 1;
-            }
-        } else {
-            out.push(redact_url_word(word));
-        }
-        index += 1;
-    }
-    out
-}
-
 fn redact_url_word(word: &str) -> String {
     if word.contains("://") {
         host_of(word)
@@ -1958,7 +1890,10 @@ fn host_of(url: &str) -> String {
 
 /// First four words, secrets removed, cut at 48 characters. Matches `firstWords`.
 fn first_words(command: &str) -> String {
-    let parts = hide_secrets(&unwrap_shell(command).split_whitespace().collect::<Vec<_>>());
+    let parts: Vec<String> = crate::what_happened::hide_secrets(unwrap_shell(command))
+        .iter()
+        .map(|word| redact_url_word(word))
+        .collect();
     let head = parts.iter().take(4).cloned().collect::<Vec<_>>().join(" ");
     let shown = if parts.len() > 4 {
         format!("{head} …")

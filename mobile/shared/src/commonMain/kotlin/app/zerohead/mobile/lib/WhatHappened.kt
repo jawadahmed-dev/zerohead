@@ -177,26 +177,133 @@ private fun commandClass(command: String): String {
     }
 }
 
-private fun shortCommand(command: String): String {
-    val words = commandText(command).split(Regex("\\s+")).filter(String::isNotBlank)
-    val shown = mutableListOf<String>()
-    var hideNext = false
-    for (word in words) {
-        if (hideNext) {
-            shown.add("…")
-            hideNext = false
-            continue
+private val secretHeader = Regex("""(^|["'=])([\w-]*(?:authorization|api[-_]?key|token|secret|password|cookie)[\w-]*):(?!//)(.*)$""", RegexOption.IGNORE_CASE)
+private val authScheme = Regex("^(bearer|basic|digest|token)$", RegexOption.IGNORE_CASE)
+private val scriptOption = Regex("^-([a-z]*c|command)$", RegexOption.IGNORE_CASE)
+private val addressUser = Regex("""://[^\s/?#@]*@""")
+private val addressSecret = Regex("""([?&][\w.-]*(?:token|key|secret|password|signature)[\w.-]*=)[^&\s"'#]+""", RegexOption.IGNORE_CASE)
+private val userOptions = setOf("-u", "--user")
+
+/** Programs whose `-p` is a password. Elsewhere it is a package, a port or a folder. */
+private val passwordProgram = Regex("""^(?:.*/)?(mysql\w*|mariadb[\w-]*|sshpass|login)$""", RegexOption.IGNORE_CASE)
+private val secretName = Regex("token|key|secret|passw|passphrase|auth|credential|cookie", RegexOption.IGNORE_CASE)
+
+/** `"api_key": "abc"`, as a program prints it. */
+private val secretField = Regex("""(["'][\w-]*(?:authorization|api[-_]?key|token|secret|password|cookie)[\w-]*["']\s*:\s*)(["'])(?:\\.|(?!\2).)*\2""", RegexOption.IGNORE_CASE)
+
+private fun bareWord(word: String) = word.trim('"', '\'')
+private fun assignsSecret(bare: String) =
+    assignment.containsMatchIn(bare) || ('=' in bare && secretOption.matches(bare.substringBefore('=')))
+
+/** The words of a command as a shell reads them: a quoted part keeps its spaces, and its quotes. */
+private fun shellWords(command: String): List<String> = buildList {
+    val word = StringBuilder()
+    var quote: Char? = null
+    var i = 0
+    while (i < command.length) {
+        val ch = command[i]
+        if (ch == '\\' && quote != '\'' && i + 1 < command.length) {
+            word.append(ch).append(command[i + 1])
+            i += 1
+        } else if (quote == null && ch.isWhitespace()) {
+            if (word.isNotEmpty()) add(word.toString())
+            word.clear()
+        } else {
+            if (ch == quote) quote = null else if (quote == null && (ch == '"' || ch == '\'')) quote = ch
+            word.append(ch)
         }
-        val key = word.substringBefore('=')
+        i += 1
+    }
+    if (word.isNotEmpty()) add(word.toString())
+}
+
+/** The words split at every space, except that the value of a secret stays in one piece. */
+private fun secretWords(command: String): List<String> {
+    val words = shellWords(command)
+    return words.flatMapIndexed { i, word ->
+        val before = bareWord(words.getOrElse(i - 1) { "" })
+        val quote = word.first()
         when {
-            assignment.containsMatchIn(word) -> shown.add("$key=…")
-            secretOption.matches(key) || key.equals("Bearer", ignoreCase = true) -> {
-                shown.add(if ('=' in word) "$key=…" else key)
-                hideNext = '=' !in word
-            }
-            else -> shown.add(word)
+            word.none(Char::isWhitespace) || secretOption.matches(before) || before in userOptions -> listOf(word)
+            // `sh -c 'TOKEN=abc run'`: a command inside this one.
+            scriptOption.matches(before) && word.length > 1 && (quote == '"' || quote == '\'') && word.last() == quote ->
+                secretWords(word.substring(1, word.length - 1)).toMutableList().apply {
+                    if (isNotEmpty()) {
+                        this[0] = "$quote${this[0]}"
+                        this[lastIndex] = "${this[lastIndex]}$quote"
+                    }
+                }
+            assignsSecret(bareWord(word)) -> listOf(word)
+            else -> word.split(Regex("\\s+")).filter(String::isNotEmpty)
         }
     }
+}
+
+/** An address without its user, its password and the values of its secret parameters. */
+private fun maskAddress(word: String): String =
+    addressSecret.replace(addressUser.replace(word, "://…@")) { "${it.groupValues[1]}…" }
+
+/**
+ * The words of a command with what looks like a secret cut out, as `hideSecrets` in the web app:
+ * every assigned value, and what follows a secret option, `Bearer`, a secret header or `-u name:`.
+ */
+private fun hideSecrets(command: String, raw: Boolean = false, hides: (String) -> Boolean = { true }): List<String> = buildList {
+    val words = secretWords(command)
+    fun takesPassword(at: Int) = words.take(at).any { passwordProgram.matches(bareWord(it)) }
+    var i = 0
+    while (i < words.size) {
+        val word = words[i]
+        val bare = bareWord(word)
+        val next = words.getOrNull(i + 1)
+        val header = secretHeader.find(bare)?.groupValues
+        val option = secretOption.matches(bare) &&
+            (!raw || !bare.equals("-p", ignoreCase = true) || (bare == "-p" && takesPassword(i)))
+        i += 1
+        if (assignsSecret(bare) && (!assignment.containsMatchIn(bare) || hides(bare.substringBefore('=')))) {
+            add("${bare.substringBefore('=')}=…")
+        } else if (header != null && header[3].isNotEmpty()) {
+            add("${word.substringBefore("${header[2]}:")}${header[2]}:…")
+        } else if (header != null || option || bare.equals("Bearer", ignoreCase = true)) {
+            add(word)
+            if (next == null) continue
+            if (header != null && authScheme.matches(bareWord(next)) && i + 1 < words.size) {
+                add(next)
+                add("…")
+                i += 2
+            } else if (!option || !next.startsWith('-')) {
+                add("…")
+                i += 1
+            }
+        } else if (bare.length > 2 && bare.startsWith("-p") && takesPassword(i - 1)) {
+            add("-p…")
+        } else if (bare in userOptions && next != null && ':' in bareWord(next)) {
+            add(word)
+            add("${bareWord(next).substringBefore(':')}:…")
+            i += 1
+        } else {
+            add(maskAddress(word))
+        }
+    }
+}
+
+/** A whole command for the raw log, as it was written unless something in it is hidden. */
+private fun redactCommand(command: String): String {
+    val shown = hideSecrets(command, raw = true)
+    return if (shown == secretWords(command)) command else shown.joinToString(" ")
+}
+
+/**
+ * What a program or the agent wrote, for the raw log. Unlike in a command, an assigned value is
+ * hidden only when its name says it is a secret, because `exit_status=1` is what a reader looks for.
+ */
+private fun redactOutput(text: String): String = text.split('\n').joinToString("\n") { whole ->
+    val line = secretField.replace(whole) { "${it.groupValues[1]}${it.groupValues[2]}…${it.groupValues[2]}" }
+    val shown = hideSecrets(line, raw = true) { secretName.containsMatchIn(it) }
+    if (shown == secretWords(line)) line else line.takeWhile(Char::isWhitespace) + shown.joinToString(" ")
+}
+
+private fun shortCommand(command: String): String {
+    val shown = hideSecrets(commandText(command))
     return clipped(shown.take(4).joinToString(" ") + if (shown.size > 4) " …" else "", 48)
 }
 
@@ -458,6 +565,12 @@ fun rawLines(entries: List<RunLogEntry>, context: StoryContext = StoryContext(),
             "finished" -> lines.add(RawRunLine(entry.seq, entry.at, "finished", listOfNotNull(
                 event.text("outcome")?.words(), event.text("exit_code")?.let { "exit $it" }).joinToString(", ")))
         }
+    }
+    // Last, because Pi's words come in pieces and a secret can be cut between two.
+    for (line in lines) {
+        val command = line.outcome != null && tool(line.name, context)?.kind == ToolKind.COMMAND
+        line.text = if (command) redactCommand(line.text) else redactOutput(line.text)
+        line.result = line.result?.let(::redactOutput)
     }
     return RawRun(lines, pid, session, windows.values.toList())
 }
