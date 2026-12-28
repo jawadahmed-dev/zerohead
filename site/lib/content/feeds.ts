@@ -16,8 +16,11 @@ export function robots({ siteUrl }: Manifest) {
 
 // The desktop app's files as list lines, or none while its switch is off.
 export function downloadLines({ siteUrl, install }: Pick<Manifest, 'siteUrl' | 'install'>) {
-  return install.app?.downloads.map(({ heading, needs, files }) =>
-    `- **${heading}** (${needs}): ${files.map(file => files.length > 1 ? `${file.short} ${siteUrl}${file.href}` : siteUrl + file.href).join(', ')}`) ?? []
+  if (!install.app) return []
+  const { downloads, phones: { android } } = install.app
+  return [...downloads.map(({ heading, needs, files }) =>
+    `- **${heading}** (${needs}): ${files.map(file => files.length > 1 ? `${file.short} ${siteUrl}${file.href}` : siteUrl + file.href).join(', ')}`),
+  `- **${android.name}** (${android.needs}), for a phone beside the computer: ${siteUrl}/download/android`]
 }
 
 export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion, installer, install }: Manifest) {

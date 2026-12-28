@@ -48,7 +48,7 @@ The desktop app has a version of its own and asks our download server which one 
 
 The app keeps what signs it in to zerohead in a file on your computer that only your user can read. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
 
-Downloads of the app are counted like the other downloads, as described under "This website".
+Downloads of the desktop app and of the Android app are counted like the other downloads, as described under "This website".
 
 ::end-if
 ## zerohead Connect

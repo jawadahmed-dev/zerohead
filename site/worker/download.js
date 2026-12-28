@@ -9,6 +9,7 @@
 //                                   latest/desktop-<system>.json is for its updater
 //   - https://zerohead.app/download/desktop/<windows|macos|linux-deb|linux-rpm|linux-appimage>: a
 //     redirect to the newest file of the desktop app, cached for 5 minutes, or 404 before there is one.
+//   - https://zerohead.app/download/android: the same for the Android app (latest/android).
 //   - https://zerohead.app/api/downloads: the total number of downloads, public.
 //   - https://zerohead.app/api/stats: the daily counts by version, platform and country, for the
 //     owner. Cloudflare Access asks for a sign-in on /stats and /api/stats, and this Worker checks
@@ -27,6 +28,7 @@ const YEAR = 'public, max-age=31536000, immutable'
 const SHORT = 'public, max-age=300'
 const ARCHIVE_KEY = /^releases\/([^/]+)\/zerohead-\1-([a-z0-9_-]+)\.(?:tar\.gz|zip)$/
 const DESKTOP_KEY = /^releases\/([^/]+)\/zerohead-desktop-\1-([a-z0-9_-]+?)(?:-setup\.exe|\.dmg|\.app\.tar\.gz|\.(deb|rpm|AppImage))$/
+const ANDROID_KEY = /^releases\/([^/]+)\/zerohead-android-\1\.apk$/
 // What a person asks for, the latest/ file that names it, and how its name ends.
 const DESKTOP = {
   windows: ['latest/desktop-windows-x86_64', '-setup.exe'],
@@ -35,6 +37,7 @@ const DESKTOP = {
   'linux-rpm': ['latest/desktop-linux-x86_64', '.rpm'],
   'linux-appimage': ['latest/desktop-linux-x86_64', '.AppImage']
 }
+const ANDROID = ['latest/android', '.apk']
 
 export default {
   async fetch(request, env, ctx) {
@@ -55,7 +58,11 @@ export default {
     }
     if (!key || key.split('/').some(part => part === '' || part === '.' || part === '..')) return notFound()
 
-    if (key.startsWith('desktop/')) return handleDesktop(key.slice('desktop/'.length), env)
+    if (key === 'android') return newest('zerohead-android', ANDROID, env)
+    if (key.startsWith('desktop/')) {
+      const name = key.slice('desktop/'.length)
+      return Object.hasOwn(DESKTOP, name) ? newest('zerohead-desktop', DESKTOP[name], env) : notFound()
+    }
 
     const ranged = request.method === 'GET' && request.headers.has('range')
     let object
@@ -123,14 +130,14 @@ export default {
 export function parseArchiveKey(key) {
   const m = ARCHIVE_KEY.exec(key)
   if (m) return { version: m[1], platform: m[2] }
+  const a = ANDROID_KEY.exec(key)
+  if (a) return { version: a[1], platform: 'android' }
   const d = DESKTOP_KEY.exec(key)
   if (!d) return null
   return { version: d[1], platform: `desktop-${d[2]}${d[3] ? `-${d[3].toLowerCase()}` : ''}` }
 }
 
-async function handleDesktop(name, env) {
-  if (!Object.hasOwn(DESKTOP, name)) return notFound()
-  const [latest, end] = DESKTOP[name]
+async function newest(app, [latest, end], env) {
   let names
   try {
     const object = await env.DOWNLOADS.get(latest)
@@ -141,7 +148,7 @@ async function handleDesktop(name, env) {
   }
   const version = /^version=(\d+\.\d+\.\d+)$/m.exec(names)?.[1]
   const file = [...names.matchAll(/^file=(.+)$/gm)].map(m => m[1])
-    .find(file => file.startsWith(`zerohead-desktop-${version}-`) && file.endsWith(end))
+    .find(file => file.startsWith(`${app}-${version}`) && file.endsWith(end))
   if (!version || !file) return text(502, 'The downloads cannot be read right now. Try again later.\n')
   return text(302, '', { location: `/download/releases/${version}/${file}`, 'cache-control': SHORT })
 }
@@ -263,6 +270,7 @@ function contentType(key) {
   if (key.endsWith('.zip')) return 'application/zip'
   if (key.endsWith('.exe')) return 'application/vnd.microsoft.portable-executable'
   if (key.endsWith('.dmg')) return 'application/x-apple-diskimage'
+  if (key.endsWith('.apk')) return 'application/vnd.android.package-archive'
   if (key.endsWith('.deb')) return 'application/vnd.debian.binary-package'
   if (key.endsWith('.rpm')) return 'application/x-rpm'
   if (key.endsWith('.json')) return 'application/json; charset=utf-8'

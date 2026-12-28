@@ -35,6 +35,7 @@ for (const [ready, everywhere, desktop, file, word, scripts] of [
         for (const name of ['windows', 'macos', 'linux-deb', 'linux-rpm', 'linux-appimage']) {
           assert.equal(feed.includes('https://zerohead.app/download/desktop/' + name), desktop, name)
         }
+        assert.equal(feed.includes('https://zerohead.app/download/android'), desktop)
         assert.doesNotMatch(feed, /^::/m)
       }
       assert.equal(search.includes('Open Anyway'), desktop)

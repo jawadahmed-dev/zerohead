@@ -110,13 +110,19 @@ export default function Home() {
                 {!source.trustSource.endsWith('.') && '.'}<DownloadCount />
               </p>
               <details className="other-systems">
-                <summary><ChevronRight className="i" aria-hidden="true" />{app.terminal}</summary>
+                <summary><ChevronRight className="i" aria-hidden="true" />{app.more}</summary>
+                <h3>{app.terminal}</h3>
+                <p className="more">{app.terminalText}</p>
                 <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} count={false} />
               </details>
+              <div className="get-started">
+                <h3>{app.started.heading}</h3>
+                <ol>{app.started.steps.map(step => <li key={step}>{step}</li>)}</ol>
+              </div>
             </> : <InstallCommands start={start} trustSource={source.trustSource} repoUrl={repoUrl} />}
             <div className="acts">
-              <SiteLink className={app ? 'btn' : 'btn main'} href={home.closing.primary.to}>
-                {home.closing.primary.label}<ArrowRight className="i" aria-hidden="true" />
+              <SiteLink className={app ? 'btn' : 'btn main'} href={app?.started.link.to ?? home.closing.primary.to}>
+                {app?.started.link.label ?? home.closing.primary.label}<ArrowRight className="i" aria-hidden="true" />
               </SiteLink>
               <SiteLink className="more-link" href={home.closing.secondary.to}>{home.closing.secondary.label}</SiteLink>
             </div>

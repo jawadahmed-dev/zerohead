@@ -9,6 +9,7 @@ app:
         - label: Download for Windows
           short: Windows
           href: /download/desktop/windows
+      verify: zerohead's verification with Microsoft is in process. Until it is done, Windows warns you first, and you can still install it.
       steps:
         - Open the file you downloaded. Windows says **Windows protected your PC**.
         - Select **More info**, then **Run anyway**.
@@ -22,6 +23,7 @@ app:
         - label: Download for Mac
           short: Mac
           href: /download/desktop/macos
+      verify: zerohead's verification with Apple is in process. Until it is done, your Mac blocks it at first, and you can allow it yourself.
       steps:
         - Open the file you downloaded and drag zerohead to **Applications**.
         - Open zerohead. Your Mac refuses the first time. Select **Done**.
@@ -47,9 +49,34 @@ app:
         - For the AppImage, allow the file to run as a program in its properties, then open it.
   others: Other systems
   help: What to press when you open it
-  phone: zerohead installs on a computer. Open this page on your Windows PC, Mac or Linux computer to download it.
+  phone: zerohead installs on a computer first. Open this page on your Windows PC, Mac or Linux computer to download it.
   phoneLink: See how it installs
-  terminal: Use a terminal instead
+  phones:
+    heading: On your phone
+    android:
+      name: Android
+      needs: Android 12 or newer
+      label: Download for Android
+      steps: Open the file. If your phone asks, allow your browser to install apps. It is not from Google Play, so your phone may warn you first.
+    iphone:
+      name: iPhone
+      soon: Coming soon
+    text: The phone app connects to zerohead on your computer, so install that first. On an iPhone, use the browser for now.
+    link:
+      label: Pair your phone
+      to: /docs/using-zerohead/remote-access#pair-a-device-with-a-code
+  started:
+    heading: How to get started
+    steps:
+      - Download zerohead and open it. It sets itself up and signs you in.
+      - Connect the AI tool you use, such as Claude Code or Codex, with your own account.
+      - Name your first bot and say what it should help with. It writes first.
+    link:
+      label: Your first task, step by step
+      to: /docs/get-started/your-first-task
+  more: More options
+  terminal: Install with a terminal
+  terminalText: For a server, or if you like a terminal better. It is the same zerohead, and you can add the desktop app later.
   closing: Download zerohead and open it. It sets itself up and signs you in, and every run stays inside your budgets and approvals.
 start:
   title: Install it.
