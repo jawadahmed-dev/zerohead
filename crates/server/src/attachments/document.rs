@@ -38,21 +38,10 @@ pub(super) fn identify(bytes: &[u8], name: &str) -> Result<SniffedFormat, String
         )
     } else {
         let text = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
-        // No markup documents, including a tag after a BOM, comments or a long preamble.
         if text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
-            || text.split('<').skip(1).any(|tail| {
-                let tag = tail
-                    .trim_start_matches('/')
-                    .split([' ', '\t', '\n', '\r', '>', '/'])
-                    .next()
-                    .unwrap_or("");
-                tag.starts_with(['!', '?'])
-                    || (tag.starts_with(|c: char| c.is_ascii_alphabetic())
-                        && tag.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                        && tag.len() < tail.len())
-            })
+            || is_markup(text)
         {
             return Err(INVALID.into());
         }
@@ -71,6 +60,30 @@ pub(super) fn identify(bytes: &[u8], name: &str) -> Result<SniffedFormat, String
         ext,
         max_bytes: MAX_DOCUMENT_ATTACHMENT_BYTES,
     })
+}
+
+/// Whether the file is a web page, a drawing or XML under another name. Notes that only speak of
+/// `Vec<u8>` or a `<div>` are fine: text is never served or drawn as a page.
+fn is_markup(text: &str) -> bool {
+    let mut rest = text.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    while let Some(comment) = rest.strip_prefix("<!--") {
+        let Some((_, after)) = comment.split_once("-->") else {
+            return false;
+        };
+        rest = after.trim_start();
+    }
+    let Some(tag) = rest.strip_prefix('<') else {
+        return false;
+    };
+    let name = tag
+        .split(|c: char| c.is_whitespace() || matches!(c, '>' | '/'))
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "!doctype" | "?xml" | "html" | "head" | "body" | "svg" | "script" | "iframe"
+    )
 }
 
 fn workbook(bytes: &[u8]) -> Option<()> {
@@ -187,11 +200,21 @@ mod tests {
             b"<ScRipt>alert()</Script>",
             b"  <svg/>",
             b"\xef\xbb\xbf<html>",
+            b"<!-- a note -->\n<!DOCTYPE html>",
+            b"<?xml version=\"1.0\"?><a/>",
             b"PK\x03\x04junk",
         ] {
             assert!(identify(data, "safe.md").is_err());
         }
         assert!(identify(b"hello", "fake.xlsx").is_err());
+        for notes in [
+            "# Types\n\nUse `Vec<u8>`, or <name> in the letter.",
+            "<details>\n<summary>More</summary>\nText\n</details>",
+            "<!-- draft --> Hello",
+            "a < b",
+        ] {
+            assert_eq!(identify(notes.as_bytes(), "notes.md").unwrap().ext, "md");
+        }
     }
 
     #[test]

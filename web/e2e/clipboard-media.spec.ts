@@ -131,17 +131,24 @@ for (const viewport of VIEWPORTS) {
       await page.keyboard.press("Escape");
       const pdf = `%PDF-1.4
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj
 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >> endobj
 4 0 obj << /Length 17 >> stream
 0 0 50 50 re f
 endstream
 endobj
-trailer << /Root 1 0 R /Size 5 >>
+5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Resources << >> /Contents 4 0 R >> endobj
+trailer << /Root 1 0 R /Size 6 >>
 %%EOF`;
       await transfer(task, "drop", { name: "Page.pdf", type: "application/pdf", bytes: bytes(pdf) });
       await task.getByRole("button", { name: /Page.pdf/ }).first().click();
-      await expect(page.getByRole("dialog").locator("canvas")).toBeVisible();
+      const pdfView = page.getByRole("dialog");
+      await expect(pdfView.getByText("Page 1 of 2")).toBeVisible();
+      const shape = () => pdfView.locator("canvas").evaluate((c: HTMLCanvasElement) => c.width / c.height);
+      expect(await shape()).toBeCloseTo(1, 1);
+      await pdfView.getByRole("button", { name: "Next page" }).click();
+      await expect.poll(shape).toBeCloseTo(2, 1);
+      await expect(pdfView.getByRole("button", { name: "Next page" })).toBeDisabled();
       await page.keyboard.press("Escape");
       await csp.assertNoCspViolations("PDF and spreadsheet");
 
