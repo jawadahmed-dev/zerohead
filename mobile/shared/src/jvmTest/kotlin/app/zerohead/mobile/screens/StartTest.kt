@@ -65,6 +65,21 @@ class StartTest {
     }
 
     @Test
+    fun aFirstBotNeedsAToolThatIsSignedIn() {
+        fun tool(id: String, label: String, more: String) = """{"harness":"$id","label":"$label","state":"connected","program":"$id"$more}"""
+        val none = ANSWERS + mapOf("companies.list" to """{"companies":[]}""", "harness.list" to """{"harnesses":[]}""")
+        openApp(none) {
+            see("You need an account for the tool.")
+            press("Open Agent tools")
+            see("Only a tool you connect runs them.")
+        }
+        openApp(none + ("harness.list" to """{"harnesses":[${tool("claude_code", "Claude Code", ""","check":{"checked_at":1,"sign_in":"not_signed_in"}""")},
+            ${tool("codex", "Codex", ""","check":{"checked_at":1,"sign_in":"signed_in"}""")}]}""")) {
+            see("It answers with Codex. Nothing runs until you write.")
+        }
+    }
+
+    @Test
     fun aComputerWithoutACompany() = openApp(ANSWERS + ("companies.list" to """{"companies":[]}""")) {
         see("Start with one bot")
         picture("knowledge-no-company")

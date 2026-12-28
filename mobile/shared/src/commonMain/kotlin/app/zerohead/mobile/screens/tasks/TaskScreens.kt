@@ -220,7 +220,7 @@ fun TaskScreen(here: Here, id: String) {
             }
         }
     })) {
-        live(task, "Loading task…") { current ->
+        live(task, "Loading task…", "task") { current ->
             val project = here.all.projects.value.orEmpty().firstOrNull { current.projectId == it.id }
             val team = here.all.teams.value.orEmpty().firstOrNull { current.assigneeTeamId == it.id }
             val time = runList.filter { it.status != "queued" }.sumOf { run ->

@@ -1,6 +1,6 @@
 # 53 — Mobile apps for Android and iPhone
 
-> **Status (2026-12-27):** the apps have the web app's screens (`mobile/`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
+> **Status (2026-12-28):** the apps have the web app's screens (`mobile/`), up to 0.34.0, and every change of the web app comes to them in the same pull request (`AGENTS.md`). Android gets notifications. Nothing is in a store. The owner chose Kotlin Multiplatform with shared Compose screens. This replaces "Native mobile apps: deferred" in `plan/03`.
 
 ## 1. Decisions
 
@@ -39,12 +39,18 @@
 | 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
-Smaller things the web app has and these apps do not: taking over a bot's browser, subtask and blocker lines in Graph, and what a hand-off came from in Team's delegation flow. Files picked for a message are dropped when its screen closes.
+**Not in the phone apps yet.** Every pull request that changes the web app keeps this list right:
+
+- Watching a bot's browser and taking it over (`BrowserViewerDrawer.tsx`). The settings are there.
+
+Files picked for a message are dropped when its screen closes.
+
+**Stays on the computer:** the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files.
 
 Until milestone 2 an iPhone gets notifications only from the web app on its Home Screen.
 
 ## 5. Not checked
 
 - The encryption has had no security review by a person, as everywhere in Connect (PROTOCOL.md §7.7).
-- On a real phone (Galaxy S25 Ultra, Android 17) the first version was used for signing in, chats and tasks. The one with all screens was installed over it, kept the sign-in and opened Home. The microphone, the pickers, opening files, answering an approval and changing between Wi-Fi and mobile data were not.
+- On a real phone (Galaxy S25 Ultra, Android 17) the first version was used for signing in, chats and tasks. The one with all screens was installed over it, kept the sign-in and opened Home. Notifications and answering an approval were tried there too, against a private service and computer. The microphone, the pickers, opening files and changing between Wi-Fi and mobile data were not.
 - The iPhone app was only started in the simulator, in CI. There the device key and the Keychain are checked too. No real iPhone was used.

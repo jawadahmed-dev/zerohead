@@ -122,11 +122,23 @@ fun Trouble(text: String?, modifier: Modifier = Modifier) {
     Text(text, modifier.semantics { liveRegion = LiveRegionMode.Assertive }, Zh.type.small, Zh.colors.text)
 }
 
-/** What stands in a list before there is something: that it loads, or why it does not. */
-fun <T : Any> LazyListScope.live(live: Live<T>, label: String = "Loading…", content: LazyListScope.(T) -> Unit) {
+/** Something asked for by its ID that is not there (`LoadProblem`). */
+@Composable
+private fun NotThere(gone: Boolean, what: String) {
+    val modifier = Modifier.padding(vertical = 12.dp)
+    if (gone) Failed("It was deleted, or it is in another company.", "This $what is gone.", modifier)
+    else Failed("The address is not right. Open it from its list instead.", "There is no $what here.", modifier)
+}
+
+/**
+ * What stands in a list before there is something: that it loads, or why it does not. With [what],
+ * such as "task", one thing asked for by its ID: when it is gone it says so, and there is nothing to try again.
+ */
+fun <T : Any> LazyListScope.live(live: Live<T>, label: String = "Loading…", what: String? = null, content: LazyListScope.(T) -> Unit) {
     val value = live.value
     val error = live.error
-    if (error != null) item { Failed(error, if (value == null) "Something went wrong" else "This may be out of date", Modifier.padding(vertical = 12.dp), live::refresh) }
+    if (what != null && value == null && live.code in listOf("not_found", "invalid")) item { NotThere(live.code == "not_found", what) }
+    else if (error != null) item { Failed(error, if (value == null) "Something went wrong" else "This may be out of date", Modifier.padding(vertical = 12.dp), live::refresh) }
     if (value != null) content(value) else if (error == null) item { Loading(label) }
 }
 

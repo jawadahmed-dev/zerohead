@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.activityActor
+import app.zerohead.mobile.lib.activityWords
 import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.model.ActivityEntry
 import app.zerohead.mobile.parts.*
@@ -41,7 +43,7 @@ fun ActivityScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Text("Activity", style = Zh.type.field.copy(fontWeight = FontWeight(650)))
-            Note("Audit feed of user actions, scheduler events and agent tool calls.", Modifier.padding(top = 4.dp, bottom = 16.dp))
+            Note("What you, your agents and zerohead did, newest first.", Modifier.padding(top = 4.dp, bottom = 16.dp))
         }
         activity.error?.let { error -> item { Failed(error, onRetry = activity::refresh) } }
         if (entries == null && activity.error == null) item { Loading("Loading activity…") }
@@ -70,21 +72,23 @@ fun ActivityScreen(here: Here) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
+    val who = activityActor(entry)
     val actor = when {
-        entry.actor == "system" -> "System"
-        entry.actor == "user" -> "You"
-        entry.actor.startsWith("agent:") -> here.all.nameOf(entry.actor.removePrefix("agent:"))
-        else -> entry.actor
+        who == "system" -> "zerohead"
+        who == "user" -> "You"
+        who.startsWith("agent:") -> here.all.nameOf(who.removePrefix("agent:"))
+        else -> who
     }
+    var open by rememberSaveable(entry.id) { mutableStateOf(false) }
     val id = entry.entityId
-    val short = id.take(8)
     val title = when (entry.entityType) {
-        "task" -> here.all.task(id)?.let { "#${it.number} ${it.title}" } ?: "Task $short"
-        "agent" -> here.all.nameOf(id).takeUnless { it == "An agent" } ?: "Agent $short"
-        "run" -> "Run $short"
-        "project" -> here.all.projects.value?.find { it.id == id }?.name ?: "Project $short"
+        "task" -> here.all.task(id)?.let { "#${it.number} ${it.title}" } ?: "a chat or a deleted task"
+        // What an agent did by itself is about nobody else.
+        "agent" -> if (entry.actor == "agent:$id") null else here.all.nameOf(id).takeUnless { it == "An agent" } ?: "an agent"
+        "run" -> "Open the run"
+        "project" -> here.all.projects.value?.find { it.id == id }?.name ?: "a project"
         "memory" -> id
-        else -> "${entry.entityType} $short"
+        else -> null
     }
     val route = when (entry.entityType) {
         "task" -> TaskRoute(id)
@@ -100,13 +104,15 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
     androidx.compose.foundation.layout.Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(when { entry.actor == "system" -> Lucide.Terminal; entry.actor.startsWith("agent:") -> Lucide.Bot; else -> Lucide.User }, size = 14.dp)
+                Icon(when { who == "system" -> Lucide.Terminal; who.startsWith("agent:") -> Lucide.Bot; else -> Lucide.User }, size = 14.dp)
                 Text(actor)
             }
-            Badge(entry.action)
-            if (route == null) Note(title) else TextLink(title) { here.go(route) }
+            Text(activityWords(entry), color = Zh.colors.textSecondary)
+            if (title != null && route != null) TextLink(title) { here.go(route) }
         }
-        if (!details.isNullOrEmpty()) Text(details, style = Zh.type.code, color = Zh.colors.textMuted)
         Note(relativeTime(entry.createdAt, here.all.now))
+        PlainButton("Details", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
+        if (open) Text(listOfNotNull(entry.action, "${entry.entityType} $id", details?.ifEmpty { null }).joinToString(" · "),
+            style = Zh.type.code, color = Zh.colors.textMuted)
     }
 }

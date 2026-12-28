@@ -79,10 +79,18 @@ data class BotWait(val why: String)
 data class BotRun(
     val id: String,
     val status: String,
+    val purpose: String? = null,
+    val adapter: String? = null,
     val error: String? = null,
     val model: String? = null,
     @SerialName("started_at") val startedAt: Long? = null,
     @SerialName("finished_at") val finishedAt: Long? = null,
+    /** The time limit that ended it, in milliseconds. */
+    @SerialName("ended_by_time") val endedByTime: Long? = null,
+    /** No agent was started, and why. */
+    val refusal: String? = null,
+    /** It failed, and zerohead tried again with another model. */
+    val retried: Boolean = false,
 )
 
 @Serializable

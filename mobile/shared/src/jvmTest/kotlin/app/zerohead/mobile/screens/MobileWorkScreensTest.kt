@@ -30,9 +30,9 @@ class MobileWorkScreensTest {
     @Test fun routine() = everyLook("routine", answers) { openMore("Routines"); press("Morning brief"); see("Run now") }
     @Test fun newRoutine() = everyLook("routine-new", answers) { openMore("Routines"); press("New routine"); see("Each task is called this") }
     @Test fun projects() = everyLook("projects", answers) { openMore("Projects"); see("Fieldnotes app") }
-    @Test fun newProject() = everyLook("project-new", answers) { openMore("Projects"); press("New project"); see("Working folder") }
+    @Test fun newProject() = everyLook("project-new", answers) { openMore("Projects"); press("New project"); see("Working folder"); press("Advanced"); see("Environment") }
     @Test fun editProject() = everyLook("project-edit", answers) { openMore("Projects"); press("Edit"); see("Edit Fieldnotes app") }
-    @Test fun activity() = everyLook("activity", answers) { openMore("Activity"); see("task.created") }
+    @Test fun activity() = everyLook("activity", answers) { openMore("Activity"); see("created the task"); see("#2 Compare the prices of three suppliers"); press("Details"); see("task.created") }
 
     @Test
     fun routineTitleIsOnePatchAndRunNowIsConfirmed() = openApp(answers) {
@@ -58,6 +58,8 @@ class MobileWorkScreensTest {
     fun projectUsesCompanyDefaultAndSendsPathOnlyOnce() = openApp(answers) {
         openMore("Projects")
         press("New project")
+        assertFalse(has("In place (shared folder)"))
+        press("Advanced")
         see("In place (shared folder)")
         type("Name", " Fieldnotes ")
         type("Working folder", "/work/fieldnotes")

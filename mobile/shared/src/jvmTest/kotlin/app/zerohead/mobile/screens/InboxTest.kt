@@ -111,4 +111,15 @@ class InboxTest {
         press("Allow once")
         assertEquals("once", sent("handoffs.decide").word("decision"))
     }
+
+    @Test
+    fun aFailedRunHasTheNameOfItsTask() = openApp(ANSWERS + ("inbox.list" to
+        """{"unread_count":1,"needs_count":0,"items":[{"id":"f1","kind":"failed_run","title":"Run failed","body":"exited","task_id":"t1","agent_id":"a2","created_at":$NOW}]}""")) {
+        press("Tasks")
+        press("Inbox, 1 unread")
+        see("Order the parts")
+        press("Search and filter")
+        type("Search inbox items", "parts")
+        see("Showing 1 of 1 items.")
+    }
 }

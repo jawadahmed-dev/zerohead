@@ -66,7 +66,7 @@ State that has to come back after the screen was left goes into `rememberSaveabl
 
 ## Data
 
-- **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date".
+- **Read** with `rememberLive`. It asks again after a reconnect and after an event its `…Changes` object names, and keeps the last answer while it does. Draw it with `live(…)` in a list or `Loaded(…)` elsewhere: both say loading, error and "out of date". For one thing asked for by its ID say what it is, `live(task, "Loading task…", "task")`, and one that was deleted says that it is gone.
 - **Change** through `work.run { … }` of `rememberWork()`. A second press does nothing while the first is on its way, and `work.error` holds the words. A change is never sent twice, so never repeat one by yourself.
 - **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
 - **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.
