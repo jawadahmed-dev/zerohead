@@ -34,6 +34,13 @@ It sends nothing when statistics are off, before the notice, from a build withou
 
 "Used" is a day on which an app connected or the owner wrote something. A tab that stays connected for days counts only when something is written.
 
-## 6. Not built
+## 6. Where the notice and the switch are
 
-The terminal UI and the phone apps show neither the notice nor the switch. `zerohead telemetry` covers the terminal.
+| App | Notice | Switch and the exact message |
+|---|---|---|
+| Web app | A line at the top | Settings → General → Usage statistics |
+| Phone apps | The same line, on every screen | The same card |
+| Terminal UI | Home, `T` Turn off, `O` OK | Settings, `s`: `o` Off, `n` On, `v` the message, `i` a new ID |
+| Command line | None | `zerohead telemetry status`, `on` or `off` |
+
+Each reports `shown` only once a person can see it: not from a browser tab in the background, a phone app in the background, or a terminal that has not drawn Home. The first one to report starts the messages for that computer, and the notice stays everywhere until it is answered in one place. A remembered computer that is older than level 80 cannot be changed from another device, so its notice is not shown there.

@@ -3817,6 +3817,9 @@ impl AppState {
                     self.clamp_selected_need();
                     return KeyAction::None;
                 }
+                KeyCode::Char('T' | 'O') if self.telemetry_notice() => {
+                    return calls_action(self.telemetry_key(key.code).unwrap_or_default());
+                }
                 KeyCode::Char('w') => {
                     if self.home_whats_new_visible()
                         && let Some(status) = self.settings.updates.data.as_ref()

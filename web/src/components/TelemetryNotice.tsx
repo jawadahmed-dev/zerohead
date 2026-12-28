@@ -20,9 +20,16 @@ export function TelemetryNotice() {
   const { mutate } = update;
 
   useEffect(() => {
-    if (!shown || reported.current) return;
-    reported.current = true;
-    mutate({ notice: "shown" });
+    if (!shown) return;
+    // A tab in the background has shown nobody anything.
+    const report = () => {
+      if (reported.current || document.visibilityState !== "visible") return;
+      reported.current = true;
+      mutate({ notice: "shown" });
+    };
+    report();
+    document.addEventListener("visibilitychange", report);
+    return () => document.removeEventListener("visibilitychange", report);
   }, [shown, mutate]);
 
   if (!shown) return null;

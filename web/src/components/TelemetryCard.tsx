@@ -47,7 +47,7 @@ export function TelemetryCard() {
       <p className="text-xs text-[var(--text-secondary)]">
         Once a day, a small message helps us see how zerohead is used: counts of your agents, tasks and runs, which
         parts are set up, the version, your system and country, and a random ID. It never holds names, messages,
-        memory, file paths, email addresses or passwords. Turning this off also deletes the ID from this computer.
+        memory, file paths, email addresses or passwords. Turning this off also deletes the ID from the computer.
       </p>
       {current?.why_not ? <p className="text-xs text-[var(--text-secondary)]">{current.why_not}</p> : null}
       {sends ? (

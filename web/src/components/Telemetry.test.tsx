@@ -1,6 +1,6 @@
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TELEMETRY_API_LEVEL } from "../api/serverInfo";
 import type { TelemetryStatus } from "../api/types";
 import { renderInShell } from "../test/harness";
@@ -40,6 +40,16 @@ describe("usage statistics", () => {
     await userEvent.click(screen.getByRole("button", { name: "OK" }));
     await waitFor(() => expect(screen.queryByTestId("telemetry-notice")).toBeNull());
     expect(updates()).toEqual([{ notice: "shown" }, { notice: "closed" }]);
+  });
+
+  it("is not reported from a tab in the background", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { updates } = await mount();
+    await screen.findByTestId("telemetry-notice");
+    expect(updates()).toEqual([]);
+    visibility.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(updates()).toEqual([{ notice: "shown" }]));
   });
 
   it("Turn off in the notice turns it off", async () => {

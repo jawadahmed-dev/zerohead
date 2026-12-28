@@ -557,6 +557,13 @@ pub fn state_for(prev: &AppState, opened: &Opened, target: Option<RemoteId>) -> 
         app.chat_calls
             .extend(list.into_iter().map(crate::browse::Call::StandaloneChat));
     }
+    if app.api_level >= zerohead_core::TELEMETRY_API_LEVEL {
+        app.chat_calls.extend(
+            app.settings
+                .telemetry_open()
+                .map(crate::browse::Call::Settings),
+        );
+    }
     if let Some((id, data)) = &opened.first {
         app.active_company_id = Some(id.clone());
         app.company_data = (**data).clone();
