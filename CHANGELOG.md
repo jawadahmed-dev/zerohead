@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Notifications in the Windows app** arrive when zerohead runs inside WSL. The app never got through to it there, while its window worked.
 - **Search in Chats:** picking a result right after typing no longer brings you back to the chat you came from.
 
 ## [0.37.0] - 2026-12-28

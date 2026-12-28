@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use futures_util::stream::FuturesUnordered;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use crate::store::Credential;
 
 const PATIENCE: Duration = Duration::from_secs(10);
+const HEAD_START: Duration = Duration::from_millis(250);
 
 /// The version that answers at `address`.
 pub async fn health(address: &str) -> Option<String> {
@@ -106,10 +108,43 @@ pub struct Connection {
     kept: Vec<Value>,
 }
 
+async fn open(address: &str) -> Option<WebSocketStream<MaybeTlsStream<TcpStream>>> {
+    let url = reqwest::Url::parse(address).ok()?;
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    let places = tokio::net::lookup_host((host, url.port_or_known_default()?))
+        .await
+        .ok()?;
+    let stream = first(places.map(TcpStream::connect)).await?;
+    let socket = format!("{}/ws", address.replacen("http://", "ws://", 1));
+    let stream = MaybeTlsStream::Plain(stream);
+    let (socket, _) = tokio_tungstenite::client_async(socket, stream).await.ok()?;
+    Some(socket)
+}
+
+/// The first attempt that works, each begun a moment after the one before, as browsers do. On
+/// Windows `localhost` is `::1` before `127.0.0.1`, and with zerohead inside WSL (mirrored
+/// networking) `::1` never answers, not even with a refusal.
+async fn first<T, E>(
+    attempts: impl Iterator<Item = impl Future<Output = Result<T, E>>>,
+) -> Option<T> {
+    let mut attempts: FuturesUnordered<_> = attempts
+        .zip(0u32..)
+        .map(|(attempt, place)| async move {
+            tokio::time::sleep(HEAD_START * place).await;
+            attempt.await
+        })
+        .collect();
+    while let Some(done) = attempts.next().await {
+        if let Ok(done) = done {
+            return Some(done);
+        }
+    }
+    None
+}
+
 pub async fn sign_in(credential: &Credential) -> SignIn {
-    let address = credential.address.replacen("http://", "ws://", 1);
-    let connecting = tokio_tungstenite::connect_async(format!("{address}/ws"));
-    let Ok(Ok((socket, _))) = tokio::time::timeout(PATIENCE, connecting).await else {
+    let connecting = open(&credential.address);
+    let Ok(Some(socket)) = tokio::time::timeout(PATIENCE, connecting).await else {
         return SignIn::Unknown;
     };
     let mut connection = Connection {
@@ -197,6 +232,20 @@ mod tests {
         assert_eq!(device_name("ada-laptop"), "Desktop app (ada-laptop)");
         assert_eq!(device_name(" \n"), "Desktop app");
         assert!(device_name(&"é".repeat(300)).chars().count() <= 100);
+    }
+
+    #[tokio::test]
+    async fn an_address_that_never_answers_does_not_keep_the_app_from_the_next() {
+        use futures_util::future::{BoxFuture, pending, ready};
+        let all: Vec<BoxFuture<Result<u8, ()>>> = vec![
+            Box::pin(pending()),
+            Box::pin(ready(Err(()))),
+            Box::pin(ready(Ok(3))),
+        ];
+        let found = tokio::time::timeout(PATIENCE, first(all.into_iter())).await;
+        assert_eq!(found, Ok(Some(3)));
+        let none = first([ready(Err::<u8, _>(())), ready(Err(()))].into_iter()).await;
+        assert_eq!(none, None);
     }
 
     /// A stand-in server for one request. Returns its address and what it was sent.
