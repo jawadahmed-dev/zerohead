@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The Android app** can be downloaded from zerohead.app, and has the same look as the app on your computer.
 - **Every week** in Tasks shows your routines on the next seven days, with **Pause** and **Do it now**.
 - **Library** holds the pages, pictures, videos, recordings and skills of your team, with everything in one list and one search.
 - **Search in Settings**, and what is left of your subscriptions, for the tools that report it.

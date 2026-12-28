@@ -17,5 +17,7 @@ case "$platform" in
   # The disk image is for people, the archive for the app's updater.
   desktop-macos-aarch64) printf '%s\n' "$desktop-macos-aarch64.dmg" "$desktop-macos-aarch64.app.tar.gz" ;;
   desktop-linux-x86_64) printf '%s\n' "$desktop-linux-x86_64.deb" "$desktop-linux-x86_64.rpm" "$desktop-linux-x86_64.AppImage" ;;
+  # The phone app has a version of its own (.github/workflows/release-android.yml).
+  android) echo "zerohead-android-$version.apk" ;;
   *) echo "zerohead has no release for '$platform'" >&2; exit 1 ;;
 esac
