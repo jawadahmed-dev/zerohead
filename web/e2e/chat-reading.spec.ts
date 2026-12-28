@@ -226,6 +226,8 @@ test("only the owner's scroll starts reading", async () => {
   await expect(restore(page)).toBeVisible();
   await page.setViewportSize({ width: 1024, height: 700 });
   await expect(composer(page)).toBeVisible();
+  // The styles show it before the page knows its new width.
+  await expect(composer(page)).not.toHaveAttribute("data-reading");
   await page.setViewportSize({ width: 375, height: 667 });
   await expect(composer(page)).toBeVisible();
   await expect(box(page)).toHaveValue("One\nTwo\nThree\nFour");
