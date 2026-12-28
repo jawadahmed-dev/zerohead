@@ -270,6 +270,8 @@ test("the first start, files, questions, two windows and a restart with a real s
     await openBot("Old");
     await send(page, "Hello Old");
     await expect(said(page, HELLO)).toHaveCount(1);
+    // Its words are there a moment before its run is over, and one that works cannot be archived.
+    await expect.poll(() => runs(old)).toEqual(["succeeded"]);
     await rpc(page, "agents.archive", { company_id, agent_id: old });
     // Its chat can be read and not written in.
     await expect(box(page)).toBeDisabled();

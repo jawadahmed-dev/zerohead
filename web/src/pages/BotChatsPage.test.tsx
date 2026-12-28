@@ -849,6 +849,16 @@ describe("search, results and the panel", () => {
     expect(router.state.location.state).toBeNull();
   });
 
+  it("takes what he typed along when he picks a chat before it is in the address", async () => {
+    const { path } = await open("/chats/agent-1");
+    await said("Hello Ada");
+    await userEvent.click(screen.getByRole("button", { name: "Search all chats" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Bo" } });
+    const found = screen.getByRole("navigation", { name: "Search all chats" });
+    fireEvent.click(within(found).getByRole("link", { name: /^Bo/ }));
+    expect(path()).toBe("/chats/agent-2?q=Bo");
+  });
+
   it("opens the search of all chats on a computer, uses it and closes it", async () => {
     const { path, router } = await open("/chats/agent-1");
     await said("Hello Ada");

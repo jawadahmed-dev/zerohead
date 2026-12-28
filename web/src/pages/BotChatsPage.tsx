@@ -100,7 +100,15 @@ function Chats({ companyId }: { companyId: CompanyId }) {
 
   const address = useMemo(() => readChatAddress(params, query), [params, query]);
   const { agentId, taskId: threadId, view } = address;
-  const go = useCallback<GoTo>((path, options) => void navigate(path, options), [navigate]);
+  // What he presses goes first: a search still on its way into the address would bring him back here.
+  const searching = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const go = useCallback<GoTo>(
+    (path, options) => {
+      clearTimeout(searching.current);
+      void navigate(path, options);
+    },
+    [navigate],
+  );
   const from = (location.state ?? {}) as FromState;
 
   // ---- The list ----
@@ -139,10 +147,10 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   latest.current = address;
   useEffect(() => {
     if (search === written.current) return;
-    const timer = setTimeout(() => {
+    const timer = (searching.current = setTimeout(() => {
       written.current = search;
       go(chatPath({ ...latest.current, search }), { replace: true });
-    }, SEARCH_MS);
+    }, SEARCH_MS));
     return () => clearTimeout(timer);
   }, [go, search]);
   const searched = address.search;
@@ -160,9 +168,9 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   function railLink(place: RailPlace): Go {
     switch (place.to) {
       case "bot":
-        return linkTo(go, chatPath({ agentId: place.agent_id, search: searched }));
+        return linkTo(go, chatPath({ agentId: place.agent_id, search }));
       case "thread":
-        return linkTo(go, chatPath({ agentId: place.agent_id, taskId: place.task_id, search: searched }));
+        return linkTo(go, chatPath({ agentId: place.agent_id, taskId: place.task_id, search }));
       case "needs":
         return linkTo(go, "/inbox");
       case "company_memory":

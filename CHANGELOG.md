@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings** has plainer names for its sections, and most policies are one line each.
 - **zerohead.app** has the same look as the app, with a sample company to try on the home page and plainer words.
 
+### Fixed
+
+- **Search in Chats:** picking a result right after typing no longer brings you back to the chat you came from.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added
