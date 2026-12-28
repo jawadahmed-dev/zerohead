@@ -50,6 +50,7 @@ import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -154,19 +155,29 @@ private fun CompanyShell(
             val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, onCompany) }
             val at by nav.currentBackStackEntryAsState()
             val first = at != null && nav.previousBackStackEntry == null
-            val whole = at?.destination?.label == WHOLE
-            // A page of a computer needs all of the phone.
-            val browsing = at?.destination?.hasRoute<BrowserRoute>() == true
-            Column(Modifier.fillMaxSize().imePadding()) {
-                if (company.id.isNotEmpty() && !whole) TopOfApp(here)
-                Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-                    if (!whole) Notices(connection, computer.rpc::retryNow)
-                    if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
-                    NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }
-                    if (whole) Notices(connection, computer.rpc::retryNow)
+            val notice = rememberNotice(connection)
+            val frame: Frame = { whole, entry, content ->
+                // A page of a computer needs all of the phone.
+                val browsing = entry.destination.hasRoute<BrowserRoute>()
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    if (company.id.isNotEmpty() && !whole) TopOfApp(here)
+                    Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                        if (!whole) Notices(notice, computer.rpc::retryNow)
+                        if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
+                        Box(Modifier.weight(1f)) { content() }
+                        if (whole) Notices(notice, computer.rpc::retryNow)
+                    }
+                    // While something is typed the keyboard has their place.
+                    if (company.id.isNotEmpty() && !whole && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
                 }
-                // While something is typed the keyboard has their place.
-                if (company.id.isNotEmpty() && !whole && WindowInsets.ime.getBottom(LocalDensity.current) == 0) BottomBar(here)
+            }
+            val still = Zh.still
+            CompositionLocalProvider(LocalFrame provides frame) {
+                NavHost(
+                    nav, section.root, Modifier.fillMaxSize(),
+                    predictivePopEnterTransition = { edge -> swipeIn(edge, still) },
+                    predictivePopExitTransition = { edge -> swipeOut(edge, still) },
+                ) { allScreens(here) }
             }
             LaunchedEffect(sections.waiting) {
                 sections.waiting?.let {

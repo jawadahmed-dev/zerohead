@@ -6,9 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -131,7 +133,13 @@ class Here(
     }
 
     /** The way back for the top of a screen, or null for the first one of its section. */
-    val onBack: (() -> Unit)? get() = if (nav.previousBackStackEntry != null) ::back else null
+    val onBack: (() -> Unit)?
+        @Composable get() {
+            // Asked of the screen itself: during a swipe back the one under it is drawn too, and is not the current one yet.
+            val entry = LocalLifecycleOwner.current as? NavBackStackEntry ?: return null
+            val first = remember(entry) { runCatching { nav.getBackStackEntry(sections.now.root).id }.getOrNull() == entry.id }
+            return if (first) null else ::back
+        }
 
     private val settled: Boolean get() = nav.currentBackStackEntry?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
 
@@ -145,13 +153,10 @@ class Here(
 /** One screen. A [whole] one has all of the phone: neither the row at the top nor the bar at the bottom. */
 inline fun <reified T : Any> NavGraphBuilder.screen(whole: Boolean = false, noinline content: @Composable (NavBackStackEntry) -> Unit) =
     destination(
-        ComposeNavigatorDestinationBuilder(provider[ComposeNavigator::class], T::class, emptyMap()) { content(it) }.apply {
-            label = if (whole) WHOLE else null
+        ComposeNavigatorDestinationBuilder(provider[ComposeNavigator::class], T::class, emptyMap()) { Page(whole, it) { content(it) } }.apply {
             enterTransition = { EnterTransition.None }
             exitTransition = { ExitTransition.None }
             popEnterTransition = { EnterTransition.None }
             popExitTransition = { ExitTransition.None }
         },
     )
-
-@PublishedApi internal const val WHOLE = "whole"

@@ -28,6 +28,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.character.CharacterStage
@@ -157,6 +159,16 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
         ui.waitForIdle()
     }
 
+    /** Where the phone's swipe back arrives. */
+    var backs: NavigationEventDispatcher? = null
+
+    fun main(does: () -> Unit) = ui.runOnUiThread(does)
+
+    /** How many things have exactly this name, and where the first one starts, in dp. */
+    fun count(name: String): Int = all(named(name)).fetchSemanticsNodes().size
+
+    fun left(name: String): Float = all(named(name)).onFirst().fetchSemanticsNode().positionInRoot.x / density
+
     fun type(field: String, text: String) {
         val node = all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).onFirst()
         node.performSemanticsAction(SemanticsActions.SetText) { val _ = it(androidx.compose.ui.text.AnnotatedString(text)) }
@@ -242,10 +254,12 @@ fun onPhone(
     content: @Composable () -> Unit,
     test: TestPhone.() -> Unit,
 ) = runDesktopComposeUiTest((width * density).toInt(), (height * density).toInt()) {
+    val phone = TestPhone(this, computer, density, width)
     setContent {
+        phone.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
         CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) { content() }
     }
-    TestPhone(this, computer, density, width).test()
+    phone.test()
 }
 
 /** The theme of a [look] with the page behind [content], for a part or a screen by itself. */
@@ -263,6 +277,7 @@ fun openApp(
     height: Int = 844,
     fontScale: Float = 1f,
     paired: Boolean = false,
+    still: Boolean = false,
     chosen: Map<String, String> = emptyMap(),
     notifications: MemoryNotifications? = null,
     service: MockEngine? = null,
@@ -279,7 +294,7 @@ fun openApp(
     val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
     try {
         onPhone(look, width, height, fontScale, computer = computer, content = {
-            ZeroheadTheme(appearance.dark(look.dark)) {
+            ZeroheadTheme(appearance.dark(look.dark), still) {
                 CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
             }
         }, test = test)
