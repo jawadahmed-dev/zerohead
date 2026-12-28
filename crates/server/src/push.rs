@@ -109,11 +109,7 @@ pub(crate) async fn listen(state: AppState, mut events: broadcast::Receiver<Publ
                 match received {
                     Ok(published) => {
                         if let Some(notice) = notice_for(&state, &published.company_id, &published.event) {
-                            // A slow push service must not hold up the next event.
-                            let state = state.clone();
-                            drop(tokio::task::spawn_blocking(move || {
-                                deliver(&state, &notice, None);
-                            }));
+                            send_notice(&state, notice);
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(missed)) => {
@@ -255,8 +251,13 @@ fn short_to(text: &str, max: usize) -> String {
 }
 
 /// At most [`MAX_NOTICE_CHARS`] characters, ending in an ellipsis when cut.
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     short_to(text, MAX_NOTICE_CHARS)
+}
+
+/// The lines of a live status, cut like [`short`] but at 600 characters.
+pub(crate) fn short_live(text: &str) -> String {
+    short_to(text, 600)
 }
 
 /// Formats a run-failure notice body so a long error line never clips the suppressed-failure count.
@@ -319,8 +320,8 @@ pub(crate) fn deliver_live(
             "silent": true,
             "renotify": false,
             "notification": {
-                "title": short_to(title, MAX_NOTICE_CHARS),
-                "body": short_to(body, 600),
+                "title": short(title),
+                "body": short_live(body),
                 "navigate": navigate,
             }
         })
@@ -329,9 +330,19 @@ pub(crate) fn deliver_live(
     deliver_payload(state, &payload, Audience::LiveOnly, None);
 }
 
-/// One alert, to every subscription. A failed send is logged and changes nothing.
-pub(crate) fn send_notice(state: &AppState, notice: &Notice) {
-    deliver(state, notice, None);
+/// One alert, to every program that listens and every subscription. A failed send is logged and
+/// changes nothing. Call it on the runtime: the push goes out on a thread of its own, because a
+/// slow push service must not hold up the next event.
+pub(crate) fn send_notice(state: &AppState, notice: Notice) {
+    state.notices.alert(
+        short(&notice.title),
+        short(&notice.body),
+        notice.navigate.clone(),
+    );
+    let state = state.clone();
+    drop(tokio::task::spawn_blocking(move || {
+        deliver(&state, &notice, None);
+    }));
 }
 
 /// Sends `payload` to the subscriptions in `audience`.

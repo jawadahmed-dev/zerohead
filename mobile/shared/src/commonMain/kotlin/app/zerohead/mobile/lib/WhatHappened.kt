@@ -34,14 +34,15 @@ data class RunStory(
 )
 
 private enum class ToolKind {
-    READ, CHANGE, SEARCH, COMMAND, WEB_FETCH, WEB_SEARCH, HELPER, MEMORY_READ, MEMORY_SEARCH, CHAT_SEARCH, MEMORY_LIST, MEMORY_WRITE,
+    READ, CHANGE, SEARCH, COMMAND, WEB_FETCH, WEB_SEARCH, HELPER, MEMORY_READ, MEMORY_SEARCH, CHAT_SEARCH, REACT, MEMORY_LIST, MEMORY_WRITE,
     TASK_GET, TASK_LIST, TASK_COMMENT, TASK_STATUS, TASK_CREATE, APPROVAL, APPROVED, INSTRUCTIONS, HIRE, DELETE, CONNECTOR, MCP,
 }
 private data class Tool(val kind: ToolKind, val server: String = "", val words: String = "")
 private val ownTools = mapOf(
     "task_get" to ToolKind.TASK_GET, "task_list_mine" to ToolKind.TASK_LIST, "task_comment" to ToolKind.TASK_COMMENT,
     "task_set_status" to ToolKind.TASK_STATUS, "task_create" to ToolKind.TASK_CREATE, "memory_search" to ToolKind.MEMORY_SEARCH,
-    "chat_search" to ToolKind.CHAT_SEARCH, "memory_list" to ToolKind.MEMORY_LIST, "memory_read" to ToolKind.MEMORY_READ,
+    "chat_search" to ToolKind.CHAT_SEARCH, "message_react" to ToolKind.REACT,
+    "memory_list" to ToolKind.MEMORY_LIST, "memory_read" to ToolKind.MEMORY_READ,
     "memory_write" to ToolKind.MEMORY_WRITE, "approval_request" to ToolKind.APPROVAL, "approval_run" to ToolKind.APPROVED,
     "set_my_instructions" to ToolKind.INSTRUCTIONS, "hire_agent" to ToolKind.HIRE, "delete_agent" to ToolKind.DELETE,
 )
@@ -233,6 +234,7 @@ private fun say(call: Call, context: StoryContext, live: Boolean): String {
         ToolKind.MEMORY_WRITE -> page(verb("Wrote", "Writing"))
         ToolKind.MEMORY_SEARCH -> search("the memory")
         ToolKind.CHAT_SEARCH -> search("this conversation")
+        ToolKind.REACT -> if (detail.isEmpty()) verb("Took an emoji away", "Taking an emoji away") else "${verb("Reacted", "Reacting")} with $detail"
         ToolKind.MEMORY_LIST -> verb("Looked through the memory pages", "Looking through the memory pages")
         ToolKind.TASK_GET -> verb("Read the task", "Reading the task")
         ToolKind.TASK_LIST -> verb("Looked at its tasks", "Looking at its tasks")

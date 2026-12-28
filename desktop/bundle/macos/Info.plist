@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Voice dictation. macOS ends an app that asks for the microphone without this text. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>zerohead uses the microphone when you dictate a message or record a note.</string>
+	<!-- The window shows http://localhost, which macOS would refuse as an unencrypted address. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

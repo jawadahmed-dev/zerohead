@@ -9,14 +9,15 @@ use zerohead_core::{
     BotChatsArchiveResult, BotChatsArchivedParams, BotChatsArchivedResult,
     BotChatsAskSummaryParams, BotChatsBringParams, BotChatsBringResult, BotChatsContentParams,
     BotChatsContentResult, BotChatsCreateThreadParams, BotChatsEntriesParams, BotChatsListParams,
-    BotChatsListResult, BotChatsOpenParams, BotChatsOpenResult, BotChatsReadParams,
-    BotChatsReadResult, BotChatsRenameParams, BotChatsRetryParams, BotChatsSearchParams,
-    BotChatsSearchResult, BotChatsSendParams, BotChatsSendResult, BotChatsSetModelParams,
-    BotChatsSetStartParams, BotChatsSettingsParams, BotChatsStarParams, BotChatsStarResult,
-    BotChatsStartFreshParams, BotChatsStartFreshResult, BotChatsStopResult, BotChatsTakeBackParams,
-    BotChatsTakeBackResult, BotConversation, BotEntriesPage, BotResult, BotRow, BotThread,
-    CompanyId, ErrorCode, InboxAnswerParams, InboxAnswerResult, InboxItemId, RootId, RootView,
-    RootsContinueParams, RunId, StartChange, Task, TaskId, ThreadFrom,
+    BotChatsListResult, BotChatsOpenParams, BotChatsOpenResult, BotChatsReactParams,
+    BotChatsReactResult, BotChatsReadParams, BotChatsReadResult, BotChatsRenameParams,
+    BotChatsRetryParams, BotChatsSearchParams, BotChatsSearchResult, BotChatsSendParams,
+    BotChatsSendResult, BotChatsSetModelParams, BotChatsSetStartParams, BotChatsSettingsParams,
+    BotChatsStarParams, BotChatsStarResult, BotChatsStartFreshParams, BotChatsStartFreshResult,
+    BotChatsStopResult, BotChatsTakeBackParams, BotChatsTakeBackResult, BotConversation,
+    BotEntriesPage, BotReaction, BotResult, BotRow, BotThread, CompanyId, ErrorCode,
+    InboxAnswerParams, InboxAnswerResult, InboxItemId, RootId, RootView, RootsContinueParams,
+    RunId, StartChange, Task, TaskId, ThreadFrom,
 };
 
 use crate::TuiError;
@@ -192,6 +193,12 @@ pub enum Ask {
         seq: i64,
         starred: bool,
     },
+    /// The owner's emoji on a reply, or none any more.
+    React {
+        task: TaskId,
+        seq: i64,
+        emoji: Option<String>,
+    },
     Settings(BotChatsSettingsParams),
     MakeTask {
         task: TaskId,
@@ -234,6 +241,7 @@ pub enum Got {
     Archive(Box<BotChatsArchiveResult>),
     Brought(Box<BotChatsBringResult>),
     Starred(bool),
+    Reacted(Vec<BotReaction>),
     Bot(Box<BotRow>),
     Task(Box<Task>),
     Done,
@@ -754,6 +762,20 @@ async fn call(client: &RpcClient, company_id: CompanyId, ask: Ask) -> Result<Got
                 )
                 .await?;
             Ok(Got::Starred(kept.starred))
+        }
+        Ask::React { task, seq, emoji } => {
+            let kept: BotChatsReactResult = client
+                .call(
+                    "bot_chats.react",
+                    &BotChatsReactParams {
+                        company_id,
+                        task_id: task,
+                        seq,
+                        emoji,
+                    },
+                )
+                .await?;
+            Ok(Got::Reacted(kept.reactions))
         }
         Ask::Settings(params) => {
             let saved: BotResult = client.call("bot_chats.settings", &params).await?;

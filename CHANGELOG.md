@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The phone apps and the terminal have the notice and the setting too. Settings shows the exact message.
-
 - **Every week** in Tasks shows your routines on the next seven days, with **Pause** and **Do it now**.
 - **Library** holds the pages, pictures, videos, recordings and skills of your team, with everything in one list and one search.
 - **Search in Settings**, and what is left of your subscriptions, for the tools that report it.
@@ -24,8 +22,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings** has plainer names for its sections, and most policies are one line each.
 - **zerohead.app** has the same look as the app, with a sample company to try on the home page and plainer words.
 
+## [0.36.0] - 2026-12-28
+
+### Added
+
+- **Emojis in Chats.** Put an emoji on a bot's reply, in the app or in the terminal. The bot sees it with your next message, and it starts no run. Bots can put an emoji on your messages too, and they read the emojis you write as part of what you say.
+
+## [0.35.0] - 2026-12-28
+
+### Added
+
+- **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The terminal has the notice and the setting too. Settings shows the exact message.
+
+### Changed
+
+- **Bots act more on their own.** They start on what is clear instead of asking whether to begin, recommend the next step, and point out what is stuck. Approvals, budgets and limits stay as they are.
+- **Your lead bot does this the most.** It keeps your goals and open work in view, breaks goals into steps, hands work to the other bots and suggests routines for you to approve.
+- **Your first bot writes first.** It says how it understands its job, does a first small piece of it and asks what it needs to know. This is one run. Before, it waited for your first message.
+
 ### Fixed
 
+- **Chats in Safari:** you can scroll back while a bot is still writing.
 - **Watching a bot's browser from another device** showed no picture while the page stood still. It comes at once now, also for a second device that watches.
 
 ## [0.34.0] - 2026-12-28

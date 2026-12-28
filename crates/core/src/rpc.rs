@@ -142,7 +142,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 286] = [
+pub const METHODS: [&str; 288] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -232,6 +232,7 @@ pub const METHODS: [&str; 286] = [
     "push.unsubscribe",
     "push.test",
     "push.set_live",
+    "notices.listen",
     "connect.status",
     "connect.refuse",
     "connect.allow",
@@ -331,6 +332,7 @@ pub const METHODS: [&str; 286] = [
     "bot_chats.take_back",
     "bot_chats.read",
     "bot_chats.star",
+    "bot_chats.react",
     "bot_chats.settings",
     "bot_chats.stop",
     "bot_chats.retry",
@@ -1787,6 +1789,8 @@ pub struct Methods {
     pub push_test: MethodDef<Empty, Empty>,
     #[ts(rename = "push.set_live")]
     pub push_set_live: MethodDef<PushSetLiveParams, PushLiveResult>,
+    #[ts(rename = "notices.listen")]
+    pub notices_listen: MethodDef<Empty, Empty>,
     #[ts(rename = "connect.status")]
     pub connect_status: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.refuse")]
@@ -2047,6 +2051,8 @@ pub struct Methods {
     pub bot_chats_read: MethodDef<crate::BotChatsReadParams, crate::BotChatsReadResult>,
     #[ts(rename = "bot_chats.star")]
     pub bot_chats_star: MethodDef<crate::BotChatsStarParams, crate::BotChatsStarResult>,
+    #[ts(rename = "bot_chats.react")]
+    pub bot_chats_react: MethodDef<crate::BotChatsReactParams, crate::BotChatsReactResult>,
     #[ts(rename = "bot_chats.settings")]
     pub bot_chats_settings: MethodDef<crate::BotChatsSettingsParams, crate::BotResult>,
     #[ts(rename = "bot_chats.stop")]

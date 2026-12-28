@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 const NEAR_END = 80;
 /** How long after a press a change of height counts as its answer. */
 const PRESS_MS = 500;
+/** How long after his wheel turned up the end is not followed again, until the page has moved. */
+const WHEEL_MS = 200;
 /** An entry the owner is brought to stands this far under the top. */
 const UNDER_TOP = 44;
 
@@ -27,6 +29,7 @@ export function useKeptPlace(paneRef: RefObject<HTMLElement | null>, canFollow: 
   /** The pane when the place was read. */
   const was = useRef({ top: 0, height: 0 });
   const pressed = useRef<{ el: Element; top: number; at: number } | null>(null);
+  const wheeledUp = useRef(-Infinity);
   const mayFollow = useRef(canFollow);
   mayFollow.current = canFollow;
 
@@ -57,6 +60,7 @@ export function useKeptPlace(paneRef: RefObject<HTMLElement | null>, canFollow: 
 
     // Any scroll up is reading back. Only going down to the end follows again.
     if (!mayFollow.current || scrolled < -1) following.current = false;
+    else if (scrolled <= 0 && performance.now() - wheeledUp.current < WHEEL_MS) following.current = false;
     else if (fromEnd(pane) < (scrolled > 0 ? NEAR_END : 1)) following.current = true;
 
     if (following.current) pane.scrollTop = pane.scrollHeight;
@@ -91,10 +95,25 @@ export function useKeptPlace(paneRef: RefObject<HTMLElement | null>, canFollow: 
       pressed.current = null;
       hold();
     },
+    /**
+     * Call on every turn of the wheel. WebKit tells of the wheel first and moves the page later, and
+     * going to the end in between cancels the move: he could not read back while a reply is written.
+     */
+    onWheel(event: { deltaY: number; ctrlKey: boolean; target: EventTarget }) {
+      const pane = paneRef.current;
+      if (!pane || event.deltaY >= 0 || event.ctrlKey || pane.scrollTop <= 0) return;
+      // A box of its own in a message takes the wheel until it is at its top.
+      for (let el = event.target instanceof Element ? event.target : null; el && el !== pane; el = el.parentElement) {
+        if (el.scrollTop > 0) return;
+      }
+      wheeledUp.current = performance.now();
+      following.current = false;
+    },
     /** True while the newest message is in view and new ones are followed. */
     isFollowing: () => following.current && mayFollow.current,
     toEnd() {
       following.current = true;
+      wheeledUp.current = -Infinity;
       pressed.current = null;
       const pane = paneRef.current;
       if (pane) pane.scrollTop = pane.scrollHeight;

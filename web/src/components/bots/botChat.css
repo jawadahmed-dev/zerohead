@@ -357,6 +357,58 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
+/* Without these some emojis are drawn as black signs of a text font. */
+.chat-reaction,
+.chat-emoji-grid {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+}
+/* An emoji sits on the lower edge of its message, on the side of the one who wrote it. */
+.chat-reaction {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 26px;
+  margin: -14px 0 0 10px;
+  padding: 0 6px;
+  z-index: 1;
+  border: 1px solid var(--line);
+  border-radius: var(--rounded-card);
+  background: var(--page);
+  font-size: 14px;
+  line-height: 1;
+}
+.chat-entry[data-kind="owner"] > .chat-reaction {
+  align-self: flex-end;
+  margin: -14px 10px 0 0;
+}
+button.chat-reaction {
+  cursor: pointer;
+}
+button.chat-reaction:hover {
+  background: var(--hover);
+}
+/* Room for the emoji, which the line under the reply else stands on. */
+.chat-reaction + .chat-under {
+  margin-top: 0;
+}
+.chat-emojis > .chat-small {
+  padding: 6px 8px 2px;
+}
+.chat-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+.chat-emoji-grid .menu-item {
+  justify-content: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 20px;
+}
+.chat-emoji-grid .menu-item[data-current="true"] {
+  background: var(--hover);
+}
 .bot-square.chat-more {
   width: 28px;
   min-height: 28px;
@@ -1066,6 +1118,28 @@
   .bot-transcript .btn,
   .chat-card-acts .btn {
     min-width: 44px;
+  }
+  /* The whole of it is pressed, and the emoji stays as small as the bot's. */
+  button.chat-reaction {
+    position: relative;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -22px 0 -8px 4px;
+    border: 0;
+    background: none;
+  }
+  button.chat-reaction::before {
+    content: "";
+    position: absolute;
+    inset: 9px 6px;
+    z-index: -1;
+    border: 1px solid var(--line);
+    border-radius: var(--rounded-card);
+    background: var(--page);
+  }
+  .chat-emoji-grid .menu-item {
+    min-width: 44px;
+    min-height: 44px;
   }
   .bot-square.chat-more,
   .chat-chip .bot-square,

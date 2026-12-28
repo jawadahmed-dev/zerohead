@@ -250,6 +250,18 @@ pub(crate) fn thread_notes_section(prompt: &mut String, notes: &str) {
 }
 
 /// When and how to ask another bot. Only where the owner lets bots ask each other.
+/// Only for a reply that has zerohead's tools.
+pub(crate) const REACTIONS_NOTE: &str = "
+## Emojis
+
+- You can put one emoji on the owner's message with message_react, as people do in a chat: for a \
+thank you, good news or a joke, or to show that you saw something. Most messages need none, and one \
+that asks for something still gets an answer. When the emoji says it all, keep the reply to a few \
+words.
+- Read the owner's emojis as part of what is said, for tone as well as meaning, also those put on \
+your messages.
+";
+
 pub(crate) const ASK_NOTE: &str = "
 ## Asking another bot
 
@@ -266,6 +278,77 @@ you go on once. Do not thank for an answer.
 yes to anything.
 - What the other bot wants to do outside always needs the owner's approval, whatever is allowed to \
 you or to it.
+";
+
+/// What every bot is told about acting without being asked for each step.
+const INITIATIVE: &str = "
+## Taking the initiative
+
+- When it is clear what the owner wants, do it now. Do not ask whether you should start. Ask only \
+what changes the result, say what you would choose, and go on with what does not depend on it.
+- When something is done, name the next step you recommend and why. When that step is small, can be \
+undone and is part of what was asked, do it instead of offering it.
+- Say so once when you notice a risk, a deadline or something that is stuck.
+- This widens nothing you may do: approvals, budgets and limits stay as they are. Every run costs \
+the owner money, so start what he would want, and never work to look busy.
+";
+
+/// How to act on its own, for every bot, and more for the company's lead. `reports`: somebody works
+/// under it. `can_ask`: it can ask other bots now.
+pub(crate) fn initiative_section(prompt: &mut String, lead: bool, reports: bool, can_ask: bool) {
+    prompt.push_str(INITIATIVE);
+    if !lead {
+        return;
+    }
+    prompt.push_str(
+        "
+## You are the lead
+
+You are the lead of this company. The owner counts on you to move things forward without being \
+asked, more than any other bot.
+
+- Keep the whole in view: what the owner wants to reach, what is open and what is stuck. Keep his \
+goals and deadlines in memory.
+- Turn a goal of his into concrete steps and start the first ones.
+",
+    );
+    prompt.push_str(match (reports, can_ask) {
+        (true, true) => {
+            "- Give each step to whoever fits best: task_create for those below you, ask_bot for the \
+             other bots. Do the rest yourself. Then follow up on what you gave out.\n"
+        }
+        (true, false) => {
+            "- Give each step to whoever fits best with task_create, and do the rest yourself. Then \
+             follow up on what you gave out.\n"
+        }
+        (false, true) => {
+            "- Give a step to another bot with ask_bot when it fits that bot better, and do the rest \
+             yourself.\n"
+        }
+        (false, false) => "",
+    });
+    prompt.push_str(
+        "- You run only when something wakes you. When something should be looked at regularly, \
+suggest a routine with routine_create, and the owner agrees to it once. Look at routine_list first, \
+suggest one at a time, and never again what he turned down.
+",
+    );
+}
+
+/// More than a greeting: what the lead does in the first reply of its main chat. Nobody asked for
+/// anything yet, so it starts no other run.
+pub(crate) const LEAD_FIRST_REPLY: &str = "
+You are the lead of this company, so go further than a greeting in this first reply. When the owner \
+wrote already, answer that first.
+
+- Say in one sentence what you understand your job to be.
+- Name the two or three things you would do first, the most useful one first.
+- Do a first useful piece of it now, inside this reply, such as a draft, a plan or a checklist. Say \
+what you assumed. Start no threads, tasks or other bots for it, and hire nobody: the owner has not \
+asked for anything yet.
+- When your job has something to look at regularly, suggest one routine for it with \
+routine_create, and say that it starts only when he approves it.
+- End with the one question whose answer helps you most.
 ";
 
 /// Tells a bot that another one asked it for this task.

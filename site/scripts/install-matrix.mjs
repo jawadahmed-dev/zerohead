@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { siteRoot } from '../lib/build-config.ts'
+import { loadManifest } from '../lib/content/load.ts'
 import { localSite } from './local-site.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -18,14 +19,19 @@ function build(env) {
   execFileSync(process.execPath, ['scripts/export.mjs'], { cwd: root, env, stdio: 'inherit' })
 }
 
+// The committed flags are built from the real content, which also checks installer.ts.
+const committed = loadManifest().installer
+
 try {
   const fixture = join(sandbox, 'content')
   await cp(join(siteRoot, 'content'), fixture, { recursive: true })
-  for (const [ready, everywhere, label] of [[false, false, 'coming'], [true, false, 'linux'], [true, true, 'everywhere']]) {
-    for (const [mode, repo] of [['private', ''], ['public', 'https://github.com/Adoms-io/zerohead']]) {
+  for (const [ready, everywhere, desktop, label] of [
+    [false, false, false, 'coming'], [true, false, false, 'linux'], [true, true, false, 'everywhere'], [true, true, true, 'desktop'],
+  ]) {
+    for (const [mode, repo] of [['private', ''], ['public', 'https://github.com/jawadahmedtaj/zerohead']]) {
       const env = { ...process.env, NUXT_PUBLIC_REPO_URL: repo, NUXT_PUBLIC_SITE_URL: '' }
-      if (label !== 'everywhere') {
-        await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\n`)
+      if (ready !== committed.ready || everywhere !== committed.macos_windows || desktop !== committed.desktop) {
+        await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
         env.ZEROHEAD_CONTENT_DIR = fixture
         if (label === 'linux' && mode === 'public') env.NUXT_PUBLIC_SITE_URL = canonical + '/'
       } else {
@@ -38,7 +44,7 @@ try {
       await cp(join(root, '.output'), destination, { recursive: true })
       const { url, close } = await localSite(join(destination, 'public'))
       try {
-        for (const [file, enabled] of [['install.sh', ready], ['install.ps1', everywhere]]) {
+        for (const [file, enabled] of [['install.sh', ready], ['install.ps1', everywhere], ['system.js', desktop]]) {
           const response = await fetch(`${url}/${file}`)
           assert.equal(response.status, enabled ? 200 : 404, `${mode} ${label} ${file}`)
           if (enabled) assert.deepEqual(Buffer.from(await response.arrayBuffer()), await readFile(join(siteRoot, 'public', file)))
@@ -59,7 +65,7 @@ try {
       console.log(`Installer matrix passed: ${mode} ${label}.`)
     }
   }
-  await writeFile(join(fixture, 'installer.yml'), 'ready: false\nmacos_windows: true\n')
+  await writeFile(join(fixture, 'installer.yml'), 'ready: false\nmacos_windows: true\ndesktop: false\n')
   const invalid = spawnSync(process.execPath, ['scripts/export.mjs'], {
     cwd: root, env: { ...process.env, ZEROHEAD_CONTENT_DIR: fixture }, encoding: 'utf8',
   })

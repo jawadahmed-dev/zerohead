@@ -23,7 +23,7 @@ Every imported template or bundle starts **paused-first with zero spend**. You m
 
 Founders switch constantly between durable product tasks and quick 1-on-1 thinking. zerohead keeps those lanes separate so your task board stays clean:
 
-- **Company tasks and org tree:** Assign work to a lead agent or specialist from the bottom task dock on Home, Tasks, or an agent's page. Agents work in finite runs that always end, and managers can create subtasks for direct reports.
+- **Company tasks and org tree:** Assign work to a lead agent or specialist in its chat, or from the box on Tasks or an agent's page. Agents work in finite runs that always end, and managers can create subtasks for direct reports.
 - **[Chats](/docs/using-zerohead/chats):** One lasting chat with each of your agents, and threads for separate subjects. Any message can become a tracked task.
 - **[Old chats](/docs/using-zerohead/chat):** Read earlier conversations and continue one with a bot in a thread of its own.
 
@@ -37,7 +37,7 @@ Prompting agents from scratch every morning wastes time and money. In zerohead, 
 
 ## Check in on decisions, not status noise
 
-Instead of scrolling through logs across five terminals, zerohead's **Home** and **[Inbox](/docs/using-zerohead/inbox)** separate what needs your attention from what can wait:
+Instead of scrolling through logs across five terminals, zerohead's **Today** and **[Inbox](/docs/using-zerohead/inbox)** separate what needs your attention from what can wait:
 
 - **Needs you** surfaces only pending approvals, questions, 2-to-4-option decisions, and unassigned team tasks.
 - **Employee escalation (`report_up`)** sends questions from sub-agents to their manager agent first, waking the manager without interrupting your Inbox.

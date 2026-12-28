@@ -35,6 +35,7 @@ const INSTALL = '/docs/get-started/install'
 const missing = '/no-such-page/deep'
 const installer = flags.ready ? 'on' : 'off'
 const everywhere = flags.macos_windows
+const desktop = flags.desktop
 const caseName = repoUrl ? 'public' : 'private'
 
 // Set while the policy probe breaks the policy on purpose (its console error is expected).
@@ -69,7 +70,7 @@ async function open(scheme, viewport = { width: 1440, height: 900 }, extra = {})
     })
   })
   // A prefetch the browser drops when the page changes is not a failure.
-  page.on('requestfailed', r => r.failure()?.errorText !== 'net::ERR_ABORTED' && !expectViolation.on && fail(`[${label}] request failed: ${r.url()} (${r.failure()?.errorText})`))
+  page.on('requestfailed', r => extra.javaScriptEnabled !== false && r.failure()?.errorText !== 'net::ERR_ABORTED' && !expectViolation.on && fail(`[${label}] request failed: ${r.url()} (${r.failure()?.errorText})`))
   return { context, page }
 }
 
@@ -237,7 +238,7 @@ async function clearOfHills(page, where) {
     const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
     const arts = [...document.querySelectorAll('.hero .ridge-art')].map(art => [art.getBoundingClientRect(), art.classList.contains('ridge-left')])
     const out = []
-    for (const element of document.querySelectorAll('.hero :is(h1, .lede, .more-link, .hero-note)')) {
+    for (const element of document.querySelectorAll('.hero :is(h1, .lede, .more-link, .hero-note, .download :is(p, a, li))')) {
       const range = document.createRange()
       range.selectNodeContents(element)
       for (const line of range.getClientRects()) {
@@ -245,6 +246,7 @@ async function clearOfHills(page, where) {
           for (let x = line.left; x <= line.right; x += 6) {
             let across = (x - box.left) / box.width
             const down = (line.bottom - box.top) / box.height
+            if (!line.width) continue
             if (across < 0 || across >= 1 || down < 0 || down >= 1) continue
             if (turned) across = 1 - across
             const at = Math.floor(down * canvas.height) * canvas.width + Math.min(canvas.width - 1, Math.floor(across * canvas.width))
@@ -458,6 +460,7 @@ await checkCanonicalPages()
 await checkFirstPaint()
 await checkDemos()
 await checkInstallControls()
+await checkDownloads()
 await checkSearchStates()
 await measureBundle()
 } catch (e) {
@@ -471,7 +474,7 @@ if (failures.length) {
   console.error(`\n${new Set(failures).size} failure(s).`)
   process.exitCode = 1
 } else {
-  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in light and dark, 16 header widths, ${scanned} files audited.`)
+  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}, desktop app ${desktop ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in light and dark, 16 header widths, ${scanned} files audited.`)
 }
 
 async function checkHttp() {
@@ -653,7 +656,7 @@ async function checkDemos() {
   assert.equal(await faq.evaluate(element => element.open), true)
   await faq.locator('summary').click()
   assert.equal(await faq.evaluate(element => element.open), false)
-  if (flags.ready) await visible('.trust-strip', '46 downloads')
+  if (flags.ready) await visible('.closing .trust-strip', '46 downloads')
   const row = (kind, version, platform, country, count) => ({ day: '2026-12-24', kind, version, platform, country, count })
   await context.route('**/api/stats', route => route.fulfill({ json: { rows: [
     row('install', '0.9.0', 'linux-x86_64', 'MY', 5), row('update', '0.10.0', 'linux-x86_64', 'MY', 7),
@@ -703,10 +706,11 @@ async function checkInstallControls() {
     }, clientPlatform)
     try {
       await page.goto(url + '/', { waitUntil: 'networkidle' })
+      if (desktop) await page.locator('.closing .inner > .other-systems > summary').click()
       const leading = page.locator('.hero-install > .hero-code-block')
       assert.equal(await leading.locator('pre').textContent(), expected, platform)
       if (everywhere) {
-        const fold = page.locator('.other-systems')
+        const fold = page.locator('.hero-install .other-systems')
         assert.equal(await fold.evaluate(details => details.open), false, platform)
         await fold.locator('summary').click()
         assert.equal(await fold.locator('pre').textContent(), expected === windows ? linux : windows)
@@ -722,6 +726,64 @@ async function checkInstallControls() {
       }
     } finally {
       await context.close()
+    }
+  }
+}
+
+// One button for the visitor's system before any of the page's own code runs, the others beside it,
+// none on a phone, and all of them without JavaScript.
+async function checkDownloads() {
+  const all = ['windows', 'macos', 'linux-deb', 'linux-rpm', 'linux-appimage'].map(name => '/download/desktop/' + name)
+  const shown = async (page, selector) => page.locator(selector).evaluateAll(links =>
+    links.filter(link => link.getClientRects().length).map(link => link.getAttribute('href')))
+  if (!desktop) {
+    assert.equal((await fetch(url + '/system.js')).status, 404)
+    return
+  }
+  const mac = 'Macintosh; Intel Mac OS X 10_15_7'
+  for (const [name, agent, touch, lead] of [
+    ['windows', 'Windows NT 10.0; Win64; x64', 0, all.slice(0, 1)], ['windows-touch', 'Windows NT 10.0; Win64; x64', 10, all.slice(0, 1)],
+    ['macos', mac, 0, all.slice(1, 2)], ['linux', 'X11; Linux x86_64', 0, all.slice(2)],
+    ['iphone', 'iPhone; CPU iPhone OS 18_0 like Mac OS X', 5, []], ['ipad', mac, 5, []], ['android', 'Linux; Android 15; Pixel 7', 5, []],
+    ['chromeos', 'X11; CrOS x86_64 16000.0.0', 0, all], ['linux-arm', 'X11; Linux aarch64', 0, all], ['no-javascript', 'Windows NT 10.0', 0, all],
+  ]) {
+    const phone = !lead.length
+    for (const [width, scheme] of [[1440, 'light'], [1440, 'dark'], [360, 'light'], [360, 'dark']]) {
+      // Both themes for the two systems people see most, one for the rest.
+      if (!['windows', 'macos'].includes(name) && scheme !== 'dark') continue
+      const { context, page } = await open(scheme, { width, height: width === 360 ? 780 : 900 }, {
+        userAgent: `Mozilla/5.0 (${agent})`, reducedMotion: 'reduce', javaScriptEnabled: name !== 'no-javascript',
+      })
+      await context.addInitScript(touch => {
+        Object.defineProperty(navigator, 'userAgentData', { value: undefined })
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: touch })
+      }, touch)
+      try {
+        for (const [path, where] of [['/', '.hero'], ['/', '.closing'], [INSTALL, '.article']]) {
+          const label = `${name} ${width} ${scheme} ${path} ${where}`
+          await page.goto(url + path, { waitUntil: 'networkidle' })
+          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), lead, label)
+          assert.deepEqual(await shown(page, `${where} .download-others a`), phone || lead === all ? [] : all.filter(href => !lead.includes(href)), label)
+          if (where !== '.article') {
+            assert.equal(await page.locator(`${where} .download-steps:visible`).count(), where === '.hero' || phone ? 0 : lead === all ? 3 : 1, label)
+          }
+          if (name !== 'no-javascript') {
+            await noSideScroll(page, label)
+            await colours(page, label)
+            if (where === '.hero') await clearOfHills(page, label)
+          }
+          const small = await page.locator(`${where} .download a`).evaluateAll(links => links.map(link => link.getBoundingClientRect())
+            .filter(box => box.height && box.height < 44).length)
+          if (width === 360) assert.equal(small, 0, `${label}: targets under 44 px`)
+          if (shots) {
+            const file = `${shots}/download-${name}-${where.slice(1)}-${width}-${scheme}.png`
+            if (where === '.closing') await page.locator(where).screenshot({ path: file })
+            else await page.screenshot({ path: file })
+          }
+        }
+      } finally {
+        await context.close()
+      }
     }
   }
 }

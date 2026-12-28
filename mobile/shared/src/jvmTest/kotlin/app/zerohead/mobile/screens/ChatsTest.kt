@@ -84,6 +84,30 @@ class ChatsTest {
     }
 
     @Test
+    fun putsAnEmojiOnAReplyAndTakesItAway() {
+        fun page(more: String) = answers.getValue("bot_chats.entries").replace("\"seq\":2,", "\"seq\":2,$more")
+        openApp(answers + mapOf(
+            "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":83"),
+            "bot_chats.entries" to answers.getValue("bot_chats.entries")
+                .replace("\"seq\":1,", "\"seq\":1,\"reactions\":[{\"by\":\"bot\",\"emoji\":\"👀\",\"at\":1}],"),
+            "bot_chats.react" to "{\"reactions\":[]}",
+        )) {
+            press("Chats, 1 with something new")
+            press("Ada")
+            see("Ada reacted with 👀")
+            press("React to this reply")
+            see("Ada sees it with your next message.")
+            computer.answers["bot_chats.entries"] = page("\"reactions\":[{\"by\":\"owner\",\"emoji\":\"👍\",\"at\":1}],")
+            press("Thumbs up")
+            assertEquals("👍", sent("bot_chats.react").word("emoji"))
+            press("You reacted with 👍. Remove it")
+            waitFor("it to be taken away") { computer.params("bot_chats.react").size == 2 }
+            assertFalse("emoji" in computer.params("bot_chats.react").last().toString())
+            assertTrue(computer.params("bot_chats.send").isEmpty())
+        }
+    }
+
+    @Test
     fun sendsAMessageOnce() = openApp(running) {
         press("Chats, 1 with something new")
         press("Ada")

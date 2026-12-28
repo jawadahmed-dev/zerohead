@@ -87,7 +87,7 @@ The list first, then one chat full screen with a back arrow. **There is no botto
 
 ### The first start
 
-With no company yet, the first screen asks three things: the bot's name, what it should help with, and the company's name ("Personal" is filled in). **Start chatting** makes both and opens the chat. Nothing runs until the owner writes. Templates and import stay one click away. Settings and Skills open without a company, as now.
+With no company yet, the first screen asks three things: the bot's name, what it should help with, and the company's name ("Personal" is filled in). **Start chatting** makes both and opens the chat. The bot writes first, which is one run (the owner, 2026-12-28; before, nothing ran until he wrote). Templates and import stay one click away. Settings and Skills open without a company, as now.
 
 ### Alerts
 
@@ -244,6 +244,15 @@ Nothing else crosses. The main chat's searches, summaries and memory pages leave
 | Back to the other chats | Passages from other chats are looked up by themselves, and the bot is told the last thing said in each | Only what the owner brings over |
 | Thread notes to the bot's memory | The bot may save something "everywhere" by itself | Only through a card |
 
+### 4.3 Emojis (the owner, 2026-12-28)
+
+The owner can put one emoji on a reply of the bot, and the bot one on a message of the owner (`message_react`). A new one replaces the last, and either side can take its own away.
+
+- The owner's emoji starts no run. The bot is told of it with its next reply, with the start of the message it is on, also when that message is older than what the prompt shows.
+- A thumbs up can answer a question of the bot. It never approves anything that needs Approve.
+- It is not an entry of the chat, so it counts as nothing unread and sends no notification.
+- With Answer only the bot puts none.
+
 ## 5. Bots handing work to bots
 
 **One tool:** `ask_bot {bot, brief, done_when, reply: "result" | "advice" | "none", files?}`. It makes a normal task for the other bot.
@@ -397,7 +406,7 @@ Going back is switching the view. The messages and files of the old Chat and of 
 1. **Two views**, with today's as the default.
 2. **A bot may ask its own team freely.** For any other bot the owner is asked once.
 3. **One message may start 12 runs** before the bot stops and asks to continue.
-4. **A lead bot:** the owner can pin any bot as the lead. It is first in the list and is not a new kind of bot. The first bot of a company is the lead from the start (the owner, 2026-12-27).
+4. **A lead bot:** the owner can pin any bot as the lead. It is first in the list and is not a new kind of bot. The first bot of a company is the lead from the start (the owner, 2026-12-27). It is the most proactive bot from its first message on (the owner, 2026-12-28): its first reply has a plan, a first piece of work and a routine to approve, and its prompts tell it to move things forward (`initiative_section`). It gets no run of its own for that.
 5. **Every agent is a bot by itself**, with two ways of working (§2.1).
 6. **The Chat without a bot is removed** once a bot's chat can do the same (§4.1).
 7. **The build is shared by several agents**, after he has tried the mockup and said go.

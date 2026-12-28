@@ -3,7 +3,7 @@ import { botEntry, botRun, type FakeBotChats } from "../src/test/botChats";
 import { answer, company, serveApp, working, type Computer } from "./chatsSite";
 import { assertNothingCut, assertTouch, box, drag, entry, fromEnd, jump, pane, reading, settle, top, wheelBack } from "./chatChecks";
 import { installLoopbackConnectCspSimulation } from "./connectCsp";
-import { APPEARANCES, ensureScreenshotDirs, saveScreenshot, setAppearance, watchPage } from "./helpers";
+import { APPEARANCES, ensureScreenshotDirs, lookFor, saveScreenshot, setAppearance, watchPage } from "./helpers";
 
 /**
  * The page of Chats in the built app (`plan/51`, package V3), under the hosted app's policy. The test
@@ -474,4 +474,32 @@ test.describe("on a phone", () => {
     await expect(jump(page)).toHaveCount(0);
     await context.close();
   });
+});
+
+test("an emoji goes on a reply and off again, on every screen", async ({ browser }) => {
+  for (const size of [DESKTOP, PHONE]) {
+    const phone = size === PHONE;
+    const { page, context, watch, computer, open } = await start(browser, size, company(), phone);
+    computer.level = 83;
+    await open("/chats/ada");
+    await setAppearance(page, lookFor(phone));
+    await page.reload();
+    await expect(entry(page, 1).getByText("👀")).toBeVisible();
+    const reply = entry(page, 4);
+    await reply.getByRole("button", { name: "React to this message" }).click();
+    await expect(page.getByText("Ada sees it with your next message.")).toBeVisible();
+    await saveScreenshot(page, `chats-emoji-menu-${size.name}.png`);
+    await page.getByRole("menuitem", { name: "Party" }).click();
+    const mine = reply.getByRole("button", { name: "You reacted with 🎉. Remove it" });
+    await expect(mine).toBeVisible();
+    await settle(page);
+    if (phone) await assertTouch(page, "emoji");
+    await assertNothingCut(page, "emoji");
+    await saveScreenshot(page, `chats-emoji-${size.name}.png`);
+    await mine.click();
+    await expect(mine).toHaveCount(0);
+    expect(computer.fake.calls.filter((call) => call.method === "bot_chats.react").map((call) => call.params.emoji)).toEqual(["🎉", undefined]);
+    watch.assertClean();
+    await context.close();
+  }
 });

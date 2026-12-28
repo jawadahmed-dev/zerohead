@@ -36,8 +36,8 @@ response headers. See `../plan/48-site-nextjs-migration.md` §8 for export parit
 | `components/`, `hooks/` | Navigation, search, light and dark, the sample company and pictures of Home, code blocks and download stats |
 | `lib/content/`, `lib/seo.ts` | Content validation, Markdown rendering, navigation, feeds, search and metadata |
 | `content/home.yml`, `content/source/` | Shared Home words and the public/private source variants |
-| `content/installer.yml`, `content/install/` | Installer flags and Home copy for the three release states |
-| `content/docs/` | Numbered docs groups and pages. `.navigation.yml` names the group. The install flags select one of three source files for the same Install URL |
+| `content/installer.yml`, `content/install/` | Installer flags and Home copy for the four release states |
+| `content/docs/` | Numbered docs groups and pages. `.navigation.yml` names the group. The install flags select one of four source files for the same Install URL |
 | `public/` | Installer scripts, artwork, the pre-paint appearance script, `_redirects` and `.assetsignore` |
 | `scripts/` | Export and staging, links and CSP verification, unit and browser checks, artwork and live deployment checks |
 | `worker/download.js`, `worker/telemetry.js`, `wrangler.jsonc`, `migrations/` | Static assets deployment, downloads from R2, and download counts and usage statistics in D1 (`plan/54`) |
@@ -57,13 +57,20 @@ The flags in `content/installer.yml` select the Home copy and the page served at
 `/docs/get-started/install`. The export removes disabled scripts from `out/` and checks each enabled
 script against the file in `public/`.
 
-| `ready` | `macos_windows` | Exported scripts |
-|---|---|---|
-| false | false | None |
-| true | false | `/install.sh` |
-| true | true | `/install.sh` and `/install.ps1` |
+| `ready` | `macos_windows` | `desktop` | Exported scripts |
+|---|---|---|---|
+| false | false | false | None |
+| true | false | false | `/install.sh` |
+| true | true | false | `/install.sh` and `/install.ps1` |
+| true | true | true | `/install.sh`, `/install.ps1` and `/system.js` |
 
-Both flags are on. After changing them, generate the site and run the link and browser checks.
+With `desktop` on, Home and Install lead with a download button for the visitor's system
+(`components/DownloadApp.tsx`). `public/system.js` names that system before the first paint, and the
+page shows every download without JavaScript. In any page, lines between `::if-desktop` or
+`::unless-desktop` and `::end-if` belong to one state of the switch. Put an empty line inside the part, before
+`::end-if`, and none after it, so that the other state is not changed.
+
+`ready` and `macos_windows` are on. `desktop` is off until a release has the desktop app's installers. After changing them, generate the site and run the link and browser checks.
 
 ## The Content-Security-Policy
 

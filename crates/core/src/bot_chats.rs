@@ -842,6 +842,24 @@ pub struct BotQuote {
     pub text: String,
 }
 
+/// Who put an emoji on a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReactionBy {
+    Owner,
+    Bot,
+}
+
+/// An emoji on a message (API level 83). Each side has at most one on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BotReaction {
+    pub by: ReactionBy,
+    pub emoji: String,
+    pub at: i64,
+}
+
 /// One line of a conversation with everything its screen draws.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
@@ -909,6 +927,10 @@ pub struct BotEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<Attachment>>")]
     pub attachments: Vec<Attachment>,
+    /// The owner's emoji on a reply, or the bot's on a message of the owner (API level 83).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<BotReaction>>")]
+    pub reactions: Vec<BotReaction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1176,6 +1198,25 @@ pub struct BotChatsStarParams {
 #[ts(export)]
 pub struct BotChatsStarResult {
     pub starred: bool,
+}
+
+/// Puts the owner's emoji on a reply of the bot, in place of the one before (API level 83). Without
+/// `emoji` it is taken away. It starts nothing: the bot is told of it with its next reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct BotChatsReactParams {
+    pub company_id: CompanyId,
+    pub task_id: TaskId,
+    pub seq: i64,
+    /// Exactly one emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BotChatsReactResult {
+    pub reactions: Vec<BotReaction>,
 }
 
 /// The owner's settings of a bot. What is left out stays.

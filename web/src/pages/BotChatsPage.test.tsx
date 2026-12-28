@@ -10,7 +10,7 @@ import { BotChatsPage } from "./BotChatsPage";
 
 const BO: Agent = { ...ADA, id: "agent-2", name: "Bo", title: "Designer" };
 const METHODS = [
-  "list", "open", "entries", "content", "send", "retry", "read", "star", "settings", "stop", "take_back", "start_fresh",
+  "list", "open", "entries", "content", "send", "retry", "read", "star", "react", "settings", "stop", "take_back", "start_fresh",
   "create_thread", "set_start", "set_model", "ask_summary", "rename", "archive", "restore", "delete", "archived_threads", "bring", "search", "results",
   "stop_work", "retry_work", "dismiss_result", "continue_as_work", "looking",
 ];
@@ -493,6 +493,27 @@ describe("messages", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Show the whole message" }));
     expect(await screen.findByText(/And much more/)).toBeInTheDocument();
     expect(asked("content")).toEqual([{ company_id: "comp-1", task_id: "chat-ada", seq: 2 }]);
+  });
+
+  it("puts an emoji on a reply and takes it away, and shows the bot's", async () => {
+    fake.of("chat-ada").entries[0]!.reactions = [{ by: "bot", emoji: "👋", at: 1 }];
+    const { news } = await open("/chats/agent-1", { level: 83 });
+    await said("Hello Ada");
+    expect(screen.getByText("Ada reacted with")).toBeInTheDocument();
+    await menuOf("React to this message", "Thumbs up");
+    await news();
+    await userEvent.click(await screen.findByRole("button", { name: "You reacted with 👍. Remove it" }));
+    await news();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /You reacted with/ })).toBeNull());
+    const here = { company_id: "comp-1", task_id: "chat-ada", seq: 2 };
+    expect(asked("react")).toEqual([{ ...here, emoji: "👍" }, here]);
+    expect(asked("send")).toEqual([]);
+  });
+
+  it("offers no emoji on an older computer", async () => {
+    await open("/chats/agent-1", { level: 82 });
+    await said("Hello Ada");
+    expect(screen.queryByRole("button", { name: "React to this message" })).toBeNull();
   });
 
   it("stars, copies and turns one into a task", async () => {

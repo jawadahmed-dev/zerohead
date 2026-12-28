@@ -22,10 +22,14 @@ class Levels(val level: Int) {
 
     val hasTelemetry: Boolean get() = level >= TELEMETRY_API_LEVEL
 
+    /** Emojis on messages in chats. */
+    val hasReactions: Boolean get() = level >= REACTIONS_API_LEVEL
+
     companion object {
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80
         const val TELEMETRY_API_LEVEL = 82
+        const val REACTIONS_API_LEVEL = 83
     }
 }
 

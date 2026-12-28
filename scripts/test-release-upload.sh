@@ -245,6 +245,63 @@ check "the next platform keeps the notes and leaves the first alone" \
 run "$(build 0.1.10 late macos-aarch64)" 0.1.10 macos-aarch64
 check "a platform that was late joins the same version" [ "$rc" = 0 -a "$(latests)" = "0.1.10 0.1.10 0.1.10" -a "$(wrote)" = 4 ]
 
+# The desktop app: its files first, then what its updater reads, then latest/. A release of the server
+# does not wait for it and is not changed by it.
+desktop() { # desktop <version> <system> <mark> <name>...: as scripts/desktop-*.sh and release-sign.sh leave it
+  local v="$1" system="$2" mark="$3" d="$tmp/desktop-$1-$2-$3" n sum
+  shift 3
+  mkdir -p "$d/releases/$v" "$d/latest"
+  printf 'version=%s\napp_version=0.7.0\n' "$v" >"$d/latest/desktop-$system"
+  for n in "$@"; do
+    n="zerohead-desktop-$v-$n"
+    echo "$n $mark" >"$d/releases/$v/$n"
+    sum="$(sha256sum "$d/releases/$v/$n" | cut -d' ' -f1)"
+    echo "$sum  $n" >"$d/releases/$v/$n.sha256"
+    printf 'file=%s\nsha256=%s\n' "$n" "$sum" >>"$d/latest/desktop-$system"
+    printf 'zerohead release\nkey=0123456789abcdef\nplatform=desktop-%s\nversion=%s\nfile=%s\nsha256=%s\nsignature=x\n' \
+      "$system" "$v" "$n" "$sum" >"$d/releases/$v/$n.signed"
+  done
+  echo "$d"
+}
+linux_app() { desktop "$1" linux-x86_64 "$2" linux-x86_64.deb linux-x86_64.rpm linux-x86_64.AppImage; }
+servers="$(latests)"
+app="$(linux_app 0.1.10 first)"
+run "$app" 0.1.10 desktop-linux-x86_64
+check "the desktop app without the updater's key is published" \
+  [ "$rc" = 0 -a "$(wrote)" = 10 -a "$(latest desktop-linux-x86_64)" = 0.1.10 -a "$(tail -n 1 "$tmp/writes")" = "$bucket/latest/desktop-linux-x86_64" ]
+check "its latest/ names all three files" cmp -s "$app/latest/desktop-linux-x86_64" "$bucket/latest/desktop-linux-x86_64"
+check "it has no .json for the updater" [ ! -e "$bucket/latest/desktop-linux-x86_64.json" ]
+check "it says each checksum" [ "$(grep -c '^sha256_desktop_linux_x86_64_\(deb\|rpm\|AppImage\)=[0-9a-f]\{64\}$' "$tmp/out")" = 3 ]
+check "and the server's latest/ are as they were" [ "$(latests)" = "$servers" ]
+
+app="$(linux_app 0.1.11 first)"
+echo -n first-signature >"$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage.sig"
+# The AppImage went up before a stop. What is built again has other bytes and another signature.
+mkdir -p "$bucket/releases/0.1.11"
+cp "$app/releases/0.1.11/"*.AppImage* "$bucket/releases/0.1.11/"
+again="$(linux_app 0.1.11 again)"
+echo -n second-signature >"$again/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage.sig"
+run "$again" 0.1.11 desktop-linux-x86_64
+json="$bucket/latest/desktop-linux-x86_64.json"
+check "an upload finished later offers the published file with the signature of that file" \
+  python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); p = d["platforms"]["linux-x86_64"]; assert d["version"] == "0.7.0" and p == {"url": "https://zerohead.app/download/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage", "signature": "first-signature"}, d' "$json"
+check "and latest/ comes after the .json" [ "$(tail -n 1 "$tmp/writes")" = "$bucket/latest/desktop-linux-x86_64" ]
+check "and names the published checksum" grep -q "$(sha256sum "$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage" | cut -d' ' -f1)" "$bucket/latest/desktop-linux-x86_64"
+
+mac="$(desktop 0.1.11 macos-aarch64 first macos-aarch64.dmg macos-aarch64.app.tar.gz)"
+echo -n mac-signature >"$mac/releases/0.1.11/zerohead-desktop-0.1.11-macos-aarch64.app.tar.gz.sig"
+run "$mac" 0.1.11 desktop-macos-aarch64
+check "a Mac's updater gets the archive, under Tauri's name for it" \
+  [ "$rc" = 0 -a "$(grep -c '"darwin-aarch64":{"url":"[^"]*macos-aarch64.app.tar.gz","signature":"mac-signature"}' "$bucket/latest/desktop-macos-aarch64.json")" = 1 ]
+run "$app" 0.1.12 desktop-linux-x86_64
+check "a desktop folder of another version is refused" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+run "$(linux_app 0.1.9 old)" 0.1.9 desktop-linux-x86_64
+check "the desktop app never goes back to an older version" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+bad="$(linux_app 0.1.12 unsigned)"
+rm "$bad/releases/0.1.12/zerohead-desktop-0.1.12-linux-x86_64.rpm.signed"
+run "$bad" 0.1.12 desktop-linux-x86_64
+check "one desktop file without its statement uploads nothing" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures check(s) failed."
   exit 1

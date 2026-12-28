@@ -92,7 +92,7 @@ jobs:
         run: scripts/test-release-upload.sh
 
       - name: The release signature
-        run: scripts/test-release-sign.sh
+        run: scripts/test-release-sign.sh && scripts/test-desktop-update-sign.py
 
       - name: The release notes extraction
         run: scripts/test-release-notes.sh

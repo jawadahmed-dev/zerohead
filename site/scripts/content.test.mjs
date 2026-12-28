@@ -5,20 +5,21 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { siteRoot } from '../lib/build-config.ts'
 import { conciseFeed, fullFeed, robots, sitemap } from '../lib/content/feeds.ts'
-import { expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage } from '../lib/content/load.ts'
+import { expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage, selectDesktop } from '../lib/content/load.ts'
 import { compileMarkdown, formatFeedMarkdown, textOf } from '../lib/content/markdown.ts'
 import { searchIndex } from '../lib/content/search.ts'
 
-for (const [ready, everywhere, file, word, scripts] of [
-  [false, false, '1.install-coming.md', 'coming.yml', []],
-  [true, false, '1.install.md', 'ready.yml', ['/install.sh']],
-  [true, true, '1.install-everywhere.md', 'ready-everywhere.yml', ['/install.sh', '/install.ps1']],
+for (const [ready, everywhere, desktop, file, word, scripts] of [
+  [false, false, false, '1.install-coming.md', 'coming.yml', []],
+  [true, false, false, '1.install.md', 'ready.yml', ['/install.sh']],
+  [true, true, false, '1.install-everywhere.md', 'ready-everywhere.yml', ['/install.sh', '/install.ps1']],
+  [true, true, true, '1.install-desktop.md', 'desktop.yml', ['/install.sh', '/install.ps1']],
 ]) {
-  test(`selects installer variants and serves one Install route (${ready}/${everywhere})`, async t => {
+  test(`selects installer variants and serves one Install route (${ready}/${everywhere}/${desktop})`, async t => {
     const fixture = await mkdtemp(join(tmpdir(), 'zh-content-'))
     t.after(() => rm(fixture, { recursive: true, force: true }))
     await cp(join(siteRoot, 'content'), fixture, { recursive: true })
-    await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\n`)
+    await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
     for (const repo of ['', 'https://example.com/org/repo']) {
       const manifest = loadManifest(fixture, { NUXT_PUBLIC_REPO_URL: repo })
       assert.equal(manifest.paths.length, 57)
@@ -29,16 +30,29 @@ for (const [ready, everywhere, file, word, scripts] of [
       assert.equal(fullFeed(manifest).includes('Source: https://zerohead.app/docs/contributing/build-from-source'), Boolean(repo))
       assert.equal(conciseFeed(manifest).includes('https://zerohead.app/install.sh'), ready)
       assert.equal(fullFeed(manifest).includes('https://zerohead.app/install.ps1'), everywhere)
+      const search = JSON.stringify(searchIndex(manifest))
+      for (const feed of [conciseFeed(manifest), fullFeed(manifest)]) {
+        for (const name of ['windows', 'macos', 'linux-deb', 'linux-rpm', 'linux-appimage']) {
+          assert.equal(feed.includes('https://zerohead.app/download/desktop/' + name), desktop, name)
+        }
+        assert.doesNotMatch(feed, /^::/m)
+      }
+      assert.equal(search.includes('Open Anyway'), desktop)
+      assert.equal(/desktop app (shows|signs|has)/i.test(search + fullFeed(manifest)), desktop)
+      assert.doesNotMatch(search + fullFeed(manifest), /::(if|unless|end)|download-app/)
+      assert.equal(manifest.pages.get('/privacy').body.includes('## The desktop app'), desktop)
     }
   })
 }
 
 test('rejects invalid, missing, duplicate, quoted and contradictory installer flags', () => {
   for (const [raw, message] of [
+    ['ready: true\nmacos_windows: true', /installer.yml:desktop/],
+    ['ready: true\nmacos_windows: false\ndesktop: true', /needs macos_windows: true/],
     ['ready: no\nmacos_windows: false', /installer.yml:ready/],
     ['ready: true', /installer.yml:macos_windows/],
     ['ready: "true"\nmacos_windows: false', /installer.yml:ready/],
-    ['ready: false\nmacos_windows: true', /needs ready: true/],
+    ['ready: false\nmacos_windows: true\ndesktop: false', /needs ready: true/],
     ['ready: true\nready: false\nmacos_windows: false', /installer.yml:/],
   ]) assert.throws(() => installerSelection(raw), message)
 })
@@ -53,6 +67,17 @@ test('sorts numbered paths and rejects duplicate or reserved canonical routes', 
   assert.throws(() => registerPage(pages, readMarkdown(draft(page.path), 'docs/1.test/2.other.md')), /duplicate path/)
   assert.throws(() => registerPage(pages, readMarkdown(draft('/404'), 'docs/1.test/3.another.md')), /reserved or invalid path/)
   assert.throws(() => readMarkdown('---\ntitle: Test\n---', 'docs/1.test/4.bad.md'), /4.bad.md:description/)
+})
+
+test('keeps one side of a part that depends on the desktop switch', () => {
+  const raw = 'Before\n::if-desktop\nOn\n::end-if\n::unless-desktop\nOff\n::end-if\nAfter'
+  assert.equal(selectDesktop(raw, 'test.md', true), 'Before\nOn\nAfter')
+  assert.equal(selectDesktop(raw, 'test.md', false), 'Before\nOff\nAfter')
+  for (const [bad, message] of [
+    ['::if-desktop\nOn', /test.md:1: Missing ::end-if/],
+    ['On\n::end-if', /test.md:2: Unexpected ::end-if/],
+    ['::if-desktop\n::unless-desktop\n::end-if', /test.md:2: Unexpected ::unless-desktop/],
+  ]) assert.throws(() => selectDesktop(bad, 'test.md', true), message)
 })
 
 test('rejects malformed MDC with the source and line', () => {

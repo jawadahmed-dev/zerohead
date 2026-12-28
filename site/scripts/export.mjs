@@ -69,9 +69,11 @@ async function build() {
     const path = join(out, script)
     if (!manifest.installer.scripts.includes(script)) await rm(path)
   }
+  if (!manifest.installer.desktop) await rm(join(out, 'system.js'))
   const copiedAssets = [
     '_redirects', '.assetsignore', 'appearance.js', 'favicon.svg', 'og.png', 'today.png',
     ...manifest.installer.scripts.map(script => script.slice(1)),
+    ...manifest.installer.desktop ? ['system.js'] : [],
   ]
   for (const file of copiedAssets) {
     if (!(await readFile(join(out, file))).equals(await readFile(join(publicDir, file)))) {

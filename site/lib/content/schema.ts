@@ -34,6 +34,16 @@ export const homeSchema = z.object({
 })
 
 const system = z.enum(['linux', 'macos', 'windows'])
+const download = z.object({
+  system,
+  heading: text,
+  needs: text,
+  guide: text,
+  // The first file is the main button, the rest stand beside it.
+  files: z.array(z.object({ label: text, short: text, href: z.string().regex(/^\/download\/desktop\/[a-z-]+$/) })).min(1),
+  steps: z.array(text).min(1),
+  note: text.optional(),
+})
 const command = z.object({
   label: z.string(),
   code: text,
@@ -54,6 +64,19 @@ export const installSchema = z.object({
     note: text.optional(),
     link,
   }).refine(start => !(start.code && start.commands), 'Use code or commands'),
+  // The desktop app, only in the words of the `desktop` switch.
+  app: z.object({
+    downloads: z.array(download).refine(
+      downloads => downloads.map(download => download.system).join() === 'windows,macos,linux',
+      'Expected windows, macos and linux in order',
+    ),
+    others: text,
+    help: text,
+    phone: text,
+    phoneLink: text,
+    terminal: text,
+    closing: text,
+  }).optional(),
 })
 
 export const sourceSchema = z.object({
@@ -68,7 +91,9 @@ export const sourceSchema = z.object({
 export const switchesSchema = z.strictObject({
   ready: z.boolean(),
   macos_windows: z.boolean(),
+  desktop: z.boolean(),
 }).refine(flags => flags.ready || !flags.macos_windows, 'macos_windows: true needs ready: true')
+  .refine(flags => flags.macos_windows || !flags.desktop, 'desktop: true needs macos_windows: true')
 
 export const markdownSchema = z.object({
   title: text,
@@ -88,6 +113,7 @@ export function validate<T>(schema: z.ZodType<T>, input: unknown, file: string):
 }
 
 export type Install = z.infer<typeof installSchema>
+export type InstallApp = NonNullable<Install['app']>
 export type InstallCommand = z.infer<typeof command>
 export type InstallSystem = z.infer<typeof system>
 export type ChapterId = typeof chapterIds[number]
