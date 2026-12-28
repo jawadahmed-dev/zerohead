@@ -277,12 +277,12 @@ mod tests {
 
     #[tokio::test]
     async fn an_event_that_comes_before_an_answer_is_not_lost() {
-        let login = json!({"ok":true,"result":{"server":{"api_level":82}}});
+        let login = json!({"ok":true,"result":{"server":{"api_level":83}}});
         let credential = credential(socket_server(login).await);
         let SignIn::In(mut connection) = sign_in(&credential).await else {
             panic!("not signed in");
         };
-        assert_eq!(connection.api_level, 82);
+        assert_eq!(connection.api_level, 83);
         let Ok(status) = connection.call("update.status", json!({})).await else {
             panic!("no answer");
         };

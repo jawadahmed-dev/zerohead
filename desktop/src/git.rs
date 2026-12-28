@@ -1,4 +1,4 @@
-//! Installing Git with one button (`plan/54` §3).
+//! Installing Git with one button (`plan/55` §3).
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {

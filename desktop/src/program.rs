@@ -1,4 +1,4 @@
-//! Asking the server program (`plan/54` §13). Each command prints one JSON object as its last
+//! Asking the server program (`plan/55` §13). Each command prints one JSON object as its last
 //! line. The app never opens zerohead's database: opening it would migrate it.
 
 use std::ffi::OsString;
@@ -9,8 +9,10 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-const LOOKING: Duration = Duration::from_secs(30);
-const CHANGING: Duration = Duration::from_secs(180);
+/// Looking asks the login shell for its `PATH`, which can take a while.
+const LOOKING: Duration = Duration::from_secs(60);
+/// Installing waits for an update that is just finishing.
+const CHANGING: Duration = Duration::from_secs(300);
 
 /// What `service status --json` and `service install --json` say.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]

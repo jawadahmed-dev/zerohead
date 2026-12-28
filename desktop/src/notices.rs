@@ -1,4 +1,4 @@
-//! What the server says over `/ws` (`plan/54` §13), read into what the app shows.
+//! What the server says over `/ws` (`plan/55` §13), read into what the app shows.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// The first level with `notices.listen`. An older server gives no notices.
-pub const NOTICES_API_LEVEL: u64 = 82;
+pub const NOTICES_API_LEVEL: u64 = 83;
 
 const MAX_TITLE: usize = 200;
 const MAX_BODY: usize = 600;

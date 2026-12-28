@@ -1,4 +1,4 @@
-//! The app's own updates (`plan/54` §8). The server's update mode rules them: off asks nothing,
+//! The app's own updates (`plan/55` §8). The server's update mode rules them: off asks nothing,
 //! notify offers, automatic installs while the window is closed or at the next start. zerohead
 //! itself updates on its own, and most releases need nothing from this app.
 

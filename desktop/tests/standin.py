@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stands in for the server program: the commands of plan/54 §13, over a real `zerohead serve`.
+"""Stands in for the server program: the commands of plan/55 §13, over a real `zerohead serve`.
 
 Everything is in the folder $STANDIN: `real` names the real program, `port` the port, and the files
 `installed`, `no-git`, `old` (no --json, as before the desktop app), `no-manager`, `broken` and

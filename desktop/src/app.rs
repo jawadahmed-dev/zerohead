@@ -102,6 +102,10 @@ pub fn run() {
             notify::prepare(app);
             tray::build(app)?;
             updates::watch(app);
+            // The app may have been moved, and the entry names its place.
+            if starts_at_login(app) {
+                set_starts_at_login(app, true);
+            }
             tauri::async_runtime::spawn(flow::start(app.clone(), hidden, None));
             Ok(())
         })

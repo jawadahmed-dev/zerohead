@@ -1,4 +1,4 @@
-//! What the app found on this computer, and so what it does (the table in `plan/54` §3).
+//! What the app found on this computer, and so what it does (the table in `plan/55` §3).
 
 use crate::program::{ServiceState, Status};
 

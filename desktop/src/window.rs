@@ -291,7 +291,11 @@ fn download(app: &AppHandle, event: DownloadEvent<'_>) -> bool {
                 || state
                     .home()
                     .is_some_and(|home| rules::place(&url, &home) == Place::Here);
-            let folder = app.path().download_dir().or_else(|_| app.path().home_dir());
+            // A Linux desktop that never named its folders has no answer to the first.
+            let folder = app
+                .path()
+                .download_dir()
+                .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")));
             let (true, Ok(folder)) = (allowed, folder) else {
                 return false;
             };

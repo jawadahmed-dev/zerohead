@@ -1,5 +1,5 @@
 //! Every start, and removing: what the app does step by step, and what it asks the person
-//! (`plan/54` §3, §4 and §7).
+//! (`plan/55` §3, §4 and §7).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -22,6 +22,8 @@ use crate::{git, notify, tray, updates, window};
 const PATIENCE: u32 = 30;
 /// A start that is over sooner shows no page of its own.
 const QUICK: Duration = Duration::from_millis(900);
+/// After this a step says that it is still at work.
+const SLOW: Duration = Duration::from_secs(12);
 const GIT_CHECK: Duration = Duration::from_secs(6);
 
 /// What the setup page shows, and the question it waits for.
@@ -269,11 +271,11 @@ impl Flow {
         }
     }
 
-    /// The table of `plan/54` §3.
+    /// The table of `plan/55` §3.
     async fn find(&mut self) -> Result<Server, Stop> {
         self.step(At::Install, StepState::Doing, "Looking");
         let carried = Program(carried(&self.app));
-        let mut status = match carried.status().await {
+        let mut status = match self.patiently(At::Install, carried.status()).await {
             Ok(status) => status,
             Err(failure) => return self.fail(At::Install, &failure).await,
         };
@@ -295,11 +297,7 @@ impl Flow {
                 return Err(Stop::Again);
             }
             Found::NoManager { reason } => {
-                let failure = Failure {
-                    words: "This computer cannot keep zerohead running in the background.".into(),
-                    details: reason.clone(),
-                };
-                return self.fail(At::Install, &failure).await;
+                return self.fail(At::Install, &no_manager(reason)).await;
             }
             Found::Nothing | Found::Stopped | Found::Starting => {
                 let at = if found == Found::Nothing {
@@ -312,10 +310,13 @@ impl Flow {
                     At::Start
                 };
                 if found != Found::Starting || self.repair {
-                    status = match carried.install().await {
+                    status = match self.patiently(at, carried.install()).await {
                         Ok(status) => status,
                         Err(failure) => return self.fail(at, &failure).await,
                     };
+                }
+                if let Found::NoManager { reason } = look(&status) {
+                    return self.fail(At::Install, &no_manager(&reason)).await;
                 }
             }
         }
@@ -339,6 +340,18 @@ impl Flow {
             own: Some(status),
             fresh,
         })
+    }
+
+    /// Says that it goes on, when it takes longer than a person expects.
+    async fn patiently<T>(&mut self, at: At, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        for words in ["Still at work", "Still at work. It can take a few minutes"] {
+            tokio::select! {
+                done = &mut work => return done,
+                () = tokio::time::sleep(SLOW) => self.step(at, StepState::Doing, words),
+            }
+        }
+        work.await
     }
 
     async fn find_other(&mut self, address: String) -> Result<Server, Stop> {
@@ -530,6 +543,13 @@ impl Flow {
         }
         self.step(At::SignIn, StepState::Done, "Signed in");
         Ok(())
+    }
+}
+
+fn no_manager(reason: &str) -> Failure {
+    Failure {
+        words: "This computer cannot keep zerohead running in the background.".into(),
+        details: reason.to_owned(),
     }
 }
 
