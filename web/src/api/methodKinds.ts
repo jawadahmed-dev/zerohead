@@ -252,6 +252,8 @@ export const READING_METHODS: ReadonlySet<string> = new Set([
   "app_sign_in.apps",
   "app_sign_in.get",
   "push.public_key",
+  // Turns notices on for this connection. It is stored nowhere.
+  "notices.listen",
   "connect.status",
   "remotes.list",
   "harness.list",

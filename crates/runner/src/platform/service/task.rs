@@ -408,7 +408,9 @@ mod system {
     use std::process::{Command, Output};
     use std::time::{Duration, Instant};
 
-    use super::super::{HelperCommand, Installed, Service, ServiceCommand, ServiceState};
+    use super::super::{
+        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+    };
     use super::{
         decode_output, helper_xml, installed_words, is_service_process, listening_pids, parse_task,
         scheduler_runs, task_name, task_xml, utf16_with_bom,
@@ -458,7 +460,7 @@ mod system {
     }
 
     /// `Err` with a sentence when the Task Scheduler service does not run (or cannot be asked).
-    fn manager() -> Result<(), String> {
+    pub(in super::super) fn manager() -> Result<(), String> {
         match run("sc.exe", &["query", "Schedule"]) {
             Ok(output) if scheduler_runs(&decode_output(&output.stdout)) => Ok(()),
             Ok(_) => Err("the Task Scheduler service is not running".to_owned()),
@@ -623,13 +625,17 @@ mod system {
         })
     }
 
-    pub(in super::super) fn installed_args(service: &Service) -> io::Result<Option<Vec<String>>> {
+    pub(in super::super) fn installed(service: &Service) -> io::Result<Option<InstalledCommand>> {
         let Some(xml) = exported(service)? else {
             return Ok(None);
         };
         let def = parse_task(&xml)
             .map_err(|error| io::Error::other(format!("{}: {error}", task_name(service))))?;
-        Ok(Some(installed_words(service, def)))
+        Ok(Some(InstalledCommand {
+            program: PathBuf::from(&def.command),
+            args: installed_words(service, def),
+            path: None,
+        }))
     }
 
     pub(in super::super) fn main_pid(service: &Service) -> io::Result<u32> {

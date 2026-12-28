@@ -202,7 +202,10 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// (`connect.account`, `connect.pair_start`), `remotes.*` and files named by a path stay there.
 /// 81: signing in to an agent tool from the app (`harness.sign_in_start`, `_code`, `_cancel`, and
 /// `can_sign_in` and `signing_in` of a harness).
-pub const API_LEVEL: u32 = 81;
+/// 82: notices for a program on this computer (`notices.listen` and the `notice.posted` event):
+/// the alerts and live statuses that push sends, over `/ws`. Refused for a relay session.
+pub const API_LEVEL: u32 = 82;
+pub const NOTICES_API_LEVEL: u32 = 82;
 pub const HARNESS_SIGN_IN_API_LEVEL: u32 = 81;
 pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;
 pub const BOT_CHARACTER_API_LEVEL: u32 = 79;
@@ -428,6 +431,11 @@ pub enum InstallEvent {
     OperatorCompleted(crate::OperatorCompletedEvent),
     #[serde(rename = "operator.failed")]
     OperatorFailed(crate::OperatorFailedEvent),
+
+    /// An alert or a company's live status. Sent only to a connection on this computer that asked
+    /// with `notices.listen` (`plan/54`, API level 82).
+    #[serde(rename = "notice.posted")]
+    NoticePosted(crate::NoticePosted),
 
     /// The relay state, the account or the Connect devices changed.
     #[serde(rename = "connect.changed")]

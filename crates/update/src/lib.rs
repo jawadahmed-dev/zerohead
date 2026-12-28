@@ -542,39 +542,43 @@ impl Updater {
         }
     }
 
-    /// What `<program> --version` printed, trimmed; `None` when it did not run, failed, or ran
-    /// out of time (then it is killed).
     fn program_says(&self, program: &Path) -> Option<String> {
-        let mut child = spawn_retrying(program)?;
-        let mut stdout = child.stdout.take()?;
-        let (sent, said) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut out = Vec::new();
-            let _ = (&mut stdout).take(4096).read_to_end(&mut out);
-            let _ = sent.send(out);
-        });
-        let deadline = Instant::now() + self.tuning.run_check;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-            }
-        };
-        if !status?.success() {
-            return None;
-        }
-        // A grandchild that keeps stdout open must not hold the check past its time limit.
-        let left = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(200);
-        let said = said.recv_timeout(left).ok()?;
-        Some(String::from_utf8_lossy(&said).trim().to_owned())
+        program_says(program, self.tuning.run_check)
     }
+}
+
+/// What `<program> --version` printed, trimmed; `None` when it did not run, failed, or ran
+/// longer than `limit` (then it is killed).
+pub fn program_says(program: &Path, limit: Duration) -> Option<String> {
+    let mut child = spawn_retrying(program)?;
+    let mut stdout = child.stdout.take()?;
+    let (sent, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = (&mut stdout).take(4096).read_to_end(&mut out);
+        let _ = sent.send(out);
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    if !status?.success() {
+        return None;
+    }
+    // A grandchild that keeps stdout open must not hold the check past its time limit.
+    let left = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(200);
+    let said = said.recv_timeout(left).ok()?;
+    Some(String::from_utf8_lossy(&said).trim().to_owned())
 }
 
 enum Fetch {
@@ -846,7 +850,14 @@ fn make_executable(_: &Path) -> io::Result<()> {
 /// another thread's fork still holds the file open for writing; that passes in milliseconds.
 fn spawn_retrying(program: &Path) -> Option<std::process::Child> {
     for _ in 0..50 {
-        match Command::new(program)
+        let mut command = Command::new(program);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW: a caller without a console would flash one.
+            use std::os::windows::process::CommandExt as _;
+            command.creation_flags(0x0800_0000);
+        }
+        match command
             .arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

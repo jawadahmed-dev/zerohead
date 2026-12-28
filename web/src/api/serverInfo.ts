@@ -800,3 +800,9 @@ export function canChangeSettings(session: {
   if (!session.hosted && !session.isRemote) return true;
   return (session.connection.server?.apiLevel ?? 0) >= REMOTE_SETTINGS_API_LEVEL;
 }
+
+/**
+ * From this level the computer sends its alerts and live statuses over `/ws` to a program on it
+ * that asks (`notices.listen`, `plan/54`). The desktop app uses it, not this web app.
+ */
+export const NOTICES_API_LEVEL = 82;
