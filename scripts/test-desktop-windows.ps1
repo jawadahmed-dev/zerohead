@@ -10,13 +10,15 @@
 # in an upgrade.
 #
 # For those checks the carried zerohead.exe is swapped, after the install, for a stand-in that notes how
-# it was called. A second round uses the real one: it installs a real service under a test name, which an
+# it was called. A second round starts the app itself. It sets up a real service under a test name and signs itself
+# in (scripts/test-desktop-signed-in.mjs asks the server), and that service an
 # upgrade and an upgrade's uninstaller leave running as the same process, and a real uninstall removes
 # with its scheduled task, its program and its PATH entry, and keeps its data.
 #
 # The setup program goes by the real folders of the user, so this refuses to run where zerohead or its app
 # is: it is for GitHub's runners. The app gets a test service name (zerohead-desktoptest-<pid>), a free
-# port (never 4747) and folders of its own. Needs Windows PowerShell 5.1 (it compiles the stand-in).
+# port (never 4747) and folders of its own. Needs Windows PowerShell 5.1 (it compiles the stand-in)
+# and Node 22 or newer.
 param(
   [Parameter(Mandatory = $true)][string]$Release,
   [string]$Screens = ''
@@ -30,6 +32,7 @@ $app = Join-Path $env:LOCALAPPDATA 'Programs\zerohead-desktop'
 $own = Join-Path $env:LOCALAPPDATA 'app.zerohead.desktop'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead'
 $ownKey = 'HKCU:\Software\zerohead\zerohead'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $links = @((Join-Path ([Environment]::GetFolderPath('Programs')) 'zerohead.lnk'), (Join-Path ([Environment]::GetFolderPath('Desktop')) 'zerohead.lnk'))
 foreach ($there in @($data, $app, $own, $uninstallKey, $ownKey) + $links) {
   if (Test-Path -LiteralPath $there) { throw "$there is on this computer: this test would touch it" }
@@ -106,6 +109,35 @@ function Get-UserPath {
   $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
   try { return [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames) } finally { $key.Close() }
 }
+# Starts the installed app and waits for its window with a web view in it.
+function Start-App {
+  $script:appProcess = Start-Process -FilePath (Join-Path $app 'zerohead-desktop.exe') -PassThru
+  $null = $script:appProcess.Handle
+  $page = $false
+  for ($i = 0; $i -lt 60 -and -not $page -and -not $script:appProcess.HasExited; $i++) {
+    Start-Sleep -Seconds 1
+    $script:appProcess.Refresh()
+    $page = $script:appProcess.MainWindowTitle -eq 'zerohead' -and @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($script:appProcess.Id)").Count -gt 0
+  }
+  Check 'the app opens its window and its page' $page
+}
+# The app sets everything up by itself, and the server knows it as one device.
+function Test-SignedIn {
+  node (Join-Path $PSScriptRoot 'test-desktop-signed-in.mjs') $own $port | Out-Host
+  if ($LASTEXITCODE -ne 0) { $script:failures++ }
+  Start-Sleep -Seconds 5
+  $script:appProcess.Refresh()
+  Check 'the app is still open, at its window' (-not $script:appProcess.HasExited -and $script:appProcess.MainWindowTitle -eq 'zerohead')
+}
+function Save-Screen([string]$Name) {
+  if (-not $Screens) { return }
+  New-Item -ItemType Directory -Force -Path $Screens | Out-Null
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+  $size = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
+  [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+  $picture.Save((Join-Path (Resolve-Path $Screens) "$Name.png"))
+}
 function Test-Service([string]$After) {
   $answers = try { (Invoke-RestMethod -TimeoutSec 5 "http://127.0.0.1:$port/api/health").version } catch { '' }
   $now = Get-ListenerPid
@@ -113,7 +145,7 @@ function Test-Service([string]$After) {
 }
 
 New-Item -ItemType Directory -Path $tmp | Out-Null
-$appProcess = $null
+$script:appProcess = $null
 try {
   $env:ZEROHEAD_SERVICE_NAME = $service
   $env:ZEROHEAD_SERVICE_RUNTIME = '1'
@@ -166,6 +198,10 @@ public static class StandIn {
   Check "Settings lists it at $location" ($location -eq "`"$app`"")
   Check 'it has its shortcuts' (@($links | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 2)
 
+  # Without this name on the Start menu entry Windows shows none of the app's notices.
+  $entry = (New-Object -ComObject Shell.Application).Namespace((Split-Path $links[0])).ParseName('zerohead.lnk')
+  Check 'its Start menu entry has the name for notices' ($entry.ExtendedProperty('System.AppUserModel.ID') -ceq 'app.zerohead.desktop')
+
   # Told to go to the data folder, and then with a registry that says it is there.
   Check 'a silent install with /D= works' ((Run $setup "/S /D=$data") -eq 0)
   Test-Installed 'an install told to go to the data folder'
@@ -211,48 +247,37 @@ public static class StandIn {
   Test-Gone
   Test-Data 'an uninstall'
 
-  # From here on the real program: it sets up its service as the app has it do on a first start.
+  # From here on the app as it is, on a first start.
   Check 'it installs again' ((Run $setup '/S') -eq 0)
   $userPath = Get-UserPath
-  $said = & (Join-Path $app 'zerohead.exe') service install --from-app --json
-  Check "the carried program installs its service ($(@($said)[-1]))" ($LASTEXITCODE -eq 0)
-  $answer = @($said)[-1] | ConvertFrom-Json
-  Check 'it runs, on the test port, from the test folder' ($answer.ok -and $answer.running -and $answer.ours -and $answer.answers -eq $version -and $answer.port -eq $port -and $answer.program.path -eq $installed)
+  Start-App
+  Test-SignedIn
+  $answer = @(& (Join-Path $app 'zerohead.exe') service status --json)[-1] | ConvertFrom-Json
+  Check 'its service runs, on the test port, from the test folder' ($answer.ok -and $answer.running -and $answer.ours -and $answer.answers -eq $version -and $answer.port -eq $port -and $answer.program.path -eq $installed)
   Check 'it is the scheduled task of the test' ($null -ne (Get-TestTask))
   $script:serverPid = Get-ListenerPid
-  Test-Service 'its install'
-
-  $appProcess = Start-Process -FilePath (Join-Path $app 'zerohead-desktop.exe') -PassThru
-  $null = $appProcess.Handle
-  $page = $false
-  for ($i = 0; $i -lt 60 -and -not $page -and -not $appProcess.HasExited; $i++) {
-    Start-Sleep -Seconds 1
-    $appProcess.Refresh()
-    $page = $appProcess.MainWindowTitle -eq 'zerohead' -and @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($appProcess.Id)").Count -gt 0
-  }
-  Start-Sleep -Seconds 5
-  Check 'the app starts, with its window and its page' ($page -and -not $appProcess.HasExited)
-  if ($Screens) {
-    New-Item -ItemType Directory -Force -Path $Screens | Out-Null
-    Add-Type -AssemblyName System.Drawing, System.Windows.Forms
-    $size = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $picture = New-Object Drawing.Bitmap $size.Width, $size.Height
-    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
-    $picture.Save((Join-Path (Resolve-Path $Screens) 'windows.png'))
-  }
+  Test-Service 'its first start'
+  Save-Screen 'windows-first-start'
+  Check 'the app starts at login' ($null -ne (Get-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue))
 
   # The app closes at an upgrade, and the service goes on: the same process answers.
   Check 'an upgrade over the running app works' ((Run $setup '/P /UPDATE') -eq 0)
-  Check 'the upgrade closes the app' ($appProcess.WaitForExit(5000))
+  Check 'the upgrade closes the app' ($script:appProcess.WaitForExit(5000))
   Test-Service 'an upgrade'
   $null = Run (Join-Path $app 'uninstall.exe') "/S /UPDATE _?=$app"
   Test-Service 'the uninstaller of an upgrade'
   Check 'it installs again' ((Run $setup '/S') -eq 0)
   Test-Service 'another install'
   Test-Data 'all of that with a real service'
+  # Opened again it is still the same device, and uninstalling closes it.
+  Start-App
+  Test-SignedIn
+  Save-Screen 'windows-after-upgrade'
 
   Uninstall
+  Check 'the uninstaller closes the running app' ($script:appProcess.WaitForExit(5000))
   Test-Gone
+  Check 'it no longer starts at login' ($null -eq (Get-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue))
   Check 'the scheduled task is gone' ($null -eq (Get-TestTask))
   Check 'its process has ended and nothing answers' (-not (Get-Process -Id $script:serverPid -ErrorAction SilentlyContinue) -and (Get-ListenerPid) -eq 0)
   Check 'the installed server is gone' (-not (Test-Path -LiteralPath $installed))
@@ -260,7 +285,7 @@ public static class StandIn {
   Check "the service's own data is kept" ((Test-Path -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')) -and (Get-Item -LiteralPath (Join-Path $env:ZEROHEAD_HOME 'instance.sqlite')).Length -gt 0)
   Test-Data 'everything'
 } finally {
-  if ($appProcess -and -not $appProcess.HasExited) { $appProcess.Kill() }
+  if ($script:appProcess -and -not $script:appProcess.HasExited) { $script:appProcess.Kill() }
   Get-ScheduledTask -TaskPath '\zerohead\' -TaskName $service -ErrorAction SilentlyContinue | ForEach-Object {
     $_ | Stop-ScheduledTask
     $_ | Unregister-ScheduledTask -Confirm:$false
@@ -270,6 +295,7 @@ public static class StandIn {
   Start-Sleep -Seconds 1
   # All of these are this test's: none existed when it began.
   Remove-Item -LiteralPath $data, $app, $own, $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-ItemProperty $runKey -Name zerohead -ErrorAction SilentlyContinue
   Remove-Item -Path $uninstallKey, $ownKey -Recurse -Force -ErrorAction SilentlyContinue
   $links | Where-Object { Test-Path -LiteralPath $_ } | Remove-Item -Force
 }

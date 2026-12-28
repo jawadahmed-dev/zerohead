@@ -102,7 +102,9 @@ RequestExecutionLevel user
 
 !if "${INSTALLERICON}" != ""
   !define MUI_ICON "${INSTALLERICON}"
+  !define MUI_UNICON "${INSTALLERICON}"
 !endif
+!define MUI_WELCOMEFINISHPAGE_BITMAP "{{sidebar_image}}"
 
 !define MUI_WELCOMEPAGE_TITLE "Install ${PRODUCTNAME}"
 !define MUI_WELCOMEPAGE_TEXT "This puts the ${PRODUCTNAME} app on this computer, for you only.$\r$\n$\r$\nThe app sets up the rest when it opens for the first time.$\r$\n$\r$\nClick Install to continue."
@@ -124,7 +126,7 @@ RequestExecutionLevel user
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_FINISH
 
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the ${PRODUCTNAME} app and the background service that runs your agents. Agents that are working now are stopped.$\r$\n$\r$\nYour companies, their files and their history are kept."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the app and its background service. Agents that are working now are stopped. Your companies, their files and their history are kept."
 !define MUI_PAGE_CUSTOMFUNCTION_PRE un.SkipIfPassive
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES

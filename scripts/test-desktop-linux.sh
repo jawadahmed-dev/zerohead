@@ -12,8 +12,57 @@
 # The app is given a test service name, a free port and folders of its own (never 4747). A container has
 # no user service manager, so this shows the window and not a working service.
 #
+#   scripts/test-desktop-linux.sh --runner <out folder>
+#
+# This one is for GitHub's runner, which has a user service manager: it installs the .deb there, and the
+# app has to set up its service and sign itself in (scripts/test-desktop-signed-in.mjs asks the server).
+# It refuses to run where zerohead is. Needs sudo, xvfb, dbus and Node 22 or newer.
+#
 # With SCREENS=<folder>, a picture of each window goes there.
 set -euo pipefail
+
+if [ "${1:-}" = --runner ]; then
+  out="$(cd "${2:?usage: scripts/test-desktop-linux.sh --runner <out folder>}" && pwd)"
+  own="$HOME/.local/share/app.zerohead.desktop"
+  for there in "$HOME/.local/share/zerohead" "$HOME/.local/bin/zerohead" "$own" /usr/bin/zerohead-desktop; do
+    [ ! -e "$there" ] || { echo "$there is on this computer: this test would touch it" >&2; exit 2; }
+  done
+  version="$(sed -n 's/^version=//p' "$out/latest/desktop-linux-x86_64")"
+  tmp="$(mktemp -d)"
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)" DISPLAY=:97
+  export ZEROHEAD_SERVICE_NAME="zerohead-desktoptest-$$" ZEROHEAD_SERVICE_RUNTIME=1 ZEROHEAD_PORT=47821
+  export ZEROHEAD_HOME="$tmp/home" ZEROHEAD_INSTALL_DIR="$tmp/bin"
+  server=/usr/lib/zerohead/zerohead
+  cleanup() {
+    pkill -x zerohead-deskto || true
+    [ ! -x "$server" ] || "$server" service uninstall --from-app --json >/dev/null 2>&1 || true
+    sudo apt-get remove -y -qq zerohead >/dev/null 2>&1 || true
+    kill "$(cat "$tmp/xvfb" 2>/dev/null)" 2>/dev/null || true
+    rm -rf "$tmp" "$own" "$HOME/.config/autostart/zerohead.desktop"
+  }
+  trap cleanup EXIT
+  sudo loginctl enable-linger "$(id -un)"
+  for _ in $(seq 1 20); do systemctl --user show-environment >/dev/null 2>&1 && break; sleep 1; done
+  sudo apt-get install -y -qq "$out/releases/$version/zerohead-desktop-$version-linux-x86_64.deb" >/dev/null
+  Xvfb :97 -screen 0 1400x1000x24 >/dev/null 2>&1 &
+  echo $! >"$tmp/xvfb"
+  sleep 1
+  dbus-run-session -- zerohead-desktop >"$tmp/log" 2>&1 &
+  ok=1
+  node "$(dirname "$0")/test-desktop-signed-in.mjs" "$own" "$ZEROHEAD_PORT" || ok=0
+  sleep 5
+  [ -z "${SCREENS:-}" ] || { mkdir -p "$SCREENS" && import -window root "$SCREENS/runner-deb.png" || true; }
+  [ "$ok" = 1 ] || { sed 's/^/  | /' "$tmp/log"; "$server" service status --json; exit 1; }
+  systemctl --user is-active --quiet "$ZEROHEAD_SERVICE_NAME.service" || { echo "FAIL the service is not systemd's"; exit 1; }
+  pkill -x zerohead-deskto
+  sleep 1
+  curl -fsS -o /dev/null "http://127.0.0.1:$ZEROHEAD_PORT/api/health" || { echo "FAIL closing the app stopped the service"; exit 1; }
+  "$server" service uninstall --from-app --json
+  if systemctl --user is-active --quiet "$ZEROHEAD_SERVICE_NAME.service" || [ -e "$ZEROHEAD_INSTALL_DIR/zerohead" ]; then echo "FAIL the service was not removed"; exit 1; fi
+  [ -f "$ZEROHEAD_HOME/instance.sqlite" ] || { echo "FAIL the service's own data is gone"; exit 1; }
+  echo "PASS the service outlives the app, and the carried program removes it and keeps its data"
+  exit 0
+fi
 
 if [ "${1:-}" != --inside ]; then
   out="$(cd "${1:?usage: scripts/test-desktop-linux.sh <out folder> [<image>=<kind>...]}" && pwd)"
@@ -80,6 +129,16 @@ case "$kind" in
     quiet dnf install -y --nogpgcheck "$package"
     remove=(dnf remove -y zerohead) ;;
   appimage)
+    # What an AppImage leaves to the system, as every desktop has it: the display, its drivers and fonts.
+    if command -v apt-get >/dev/null; then
+      quiet apt-get install -y --no-install-recommends libwayland-client0 libwayland-cursor0 libwayland-egl1 \
+        libwayland-server0 libegl1 libgl1 libgles2 libgbm1 libgl1-mesa-dri libfontconfig1 libfreetype6 libfribidi0 \
+        libharfbuzz0b libxcb1 libx11-xcb1 libasound2 fonts-dejavu-core
+    else
+      quiet dnf install -y --setopt=install_weak_deps=False libwayland-client libwayland-cursor libwayland-egl \
+        libwayland-server libglvnd-egl libglvnd-glx libglvnd-gles mesa-libgbm mesa-dri-drivers mesa-libEGL mesa-libGL \
+        fontconfig freetype fribidi harfbuzz libxcb libX11-xcb alsa-lib dejavu-sans-fonts
+    fi
     if ldconfig -p | grep -q webkit2gtk; then die "WebKitGTK is here already, so this would prove nothing"; fi
     install -D -o tester "$package" "$home/zerohead.AppImage"
     chmod 755 "$home/zerohead.AppImage" ;;
