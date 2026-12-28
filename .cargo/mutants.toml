@@ -1,0 +1,14 @@
+# cargo-mutants (https://mutants.rs): makes small faults in the code and lists the ones no test
+# notices. Run it through scripts/mutants.sh, which keeps the faults away from your own files.
+
+# Without this, every run copies node_modules and the built web app too.
+gitignore = true
+exclude_globs = [
+    "crates/fake-agent/**", # stands in for an agent in tests
+    "**/tests/**",
+    "**/examples/**",
+]
+exclude_re = [
+    "impl (std::fmt::|fmt::)?Debug for", # what only a developer reads
+    "(replace|in) (\\w+::)*(\\w+_)?tests::", # helpers inside `#[cfg(all(test, …))]`
+]

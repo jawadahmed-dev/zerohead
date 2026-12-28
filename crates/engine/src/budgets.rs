@@ -1105,4 +1105,45 @@ mod tests {
         assert_eq!(month, "2024-02");
         assert_eq!((end - start) / DAY_MS, 29);
     }
+
+    /// Every day of more than 400 years, which is a whole turn of the leap years, against `jiff`.
+    #[test]
+    fn dates_and_times_agree_with_the_calendar() {
+        for day in -40_000..160_000 {
+            // Another time each day, so that hours, minutes and seconds all change.
+            let ms = day * DAY_MS + (day * 7_919_077).rem_euclid(DAY_MS);
+            let at = jiff::Timestamp::from_millisecond(ms).unwrap();
+            let expected = at.strftime("%Y-%m-%d %H:%M:%S UTC").to_string();
+            assert_eq!(format_utc(ms), expected);
+            let (year, month, of_month) = civil_from_days(day);
+            assert_eq!(days_from_civil(year, month, of_month), day, "{expected}");
+        }
+    }
+
+    #[test]
+    fn a_month_runs_from_its_first_moment_to_the_next_months() {
+        let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        for (now, name, start, end) in [
+            (
+                "2026-12-31T23:59:59.999Z",
+                "2026-12",
+                "2026-12-01T00:00:00Z",
+                "2027-01-01T00:00:00Z",
+            ),
+            (
+                "2027-01-01T00:00:00Z",
+                "2027-01",
+                "2027-01-01T00:00:00Z",
+                "2027-02-01T00:00:00Z",
+            ),
+            (
+                "2028-02-29T12:00:00Z",
+                "2028-02",
+                "2028-02-01T00:00:00Z",
+                "2028-03-01T00:00:00Z",
+            ),
+        ] {
+            assert_eq!(month_bounds(at(now)), (name.to_owned(), at(start), at(end)));
+        }
+    }
 }

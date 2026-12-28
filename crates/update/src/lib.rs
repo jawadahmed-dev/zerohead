@@ -995,6 +995,29 @@ mod zip_tests {
     }
 
     #[test]
+    fn a_program_exactly_at_the_limit_comes_out_of_a_zip() {
+        let (result, out) = unpacked(&[Entry::File(INSIDE, &[7u8; 1024])], 1024);
+        assert!(matches!(result, Ok(true)));
+        assert_eq!(out.map(|bytes| bytes.len()), Some(1024));
+    }
+
+    #[test]
+    fn a_checksum_is_64_small_hexadecimal_digits() {
+        let good = "0123456789abcdef".repeat(4);
+        assert!(is_sha256(&good));
+        for bad in [
+            String::new(),
+            good[1..].to_owned(),
+            format!("{good}0"),
+            good.to_uppercase(),
+            good.replace('f', "g"),
+            good.replace('0', "/"),
+        ] {
+            assert!(!is_sha256(&bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_program_over_the_limit_is_refused() {
         let (result, _) = unpacked(&[Entry::File(INSIDE, &[7u8; 4096])], 1024);
         assert!(matches!(result, Err(Unpack::Bad)));
@@ -1076,6 +1099,82 @@ mod tests {
             matches!(result, Err(Unpack::Disk(_))),
             "a full disk is Disk"
         );
+    }
+
+    /// A tar's entry has no size check before it is read, so the bytes that come out are counted.
+    #[test]
+    fn a_program_in_a_tar_may_be_as_big_as_the_limit_and_not_a_byte_more() {
+        let inside = "zerohead-0.2.0-linux-x86_64/zerohead";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.tar.gz");
+        let to = dir.path().join("out");
+        archive(&path, inside);
+        let size = 128 * 1024;
+        let over = unpack(&path, Kind::TarGz, inside, &to, size - 1);
+        assert!(matches!(over, Err(Unpack::Bad)));
+        assert!(!to.exists(), "a partial program is removed");
+        let fits = unpack(&path, Kind::TarGz, inside, &to, size);
+        assert!(matches!(fits, Ok(true)));
+        assert_eq!(fs::metadata(&to).unwrap().len(), size);
+    }
+
+    /// The new program was written a moment ago, and a fork can hold it open for a little longer.
+    #[test]
+    fn a_program_still_open_for_writing_is_tried_until_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("zerohead");
+        fs::write(&program, "#!/bin/sh\necho zerohead 0.2.0\n").unwrap();
+        make_executable(&program).unwrap();
+        let writer = File::options().append(true).open(&program).unwrap();
+        match Command::new(&program).stdout(Stdio::null()).spawn() {
+            Err(error) if error.raw_os_error() == Some(26) => {}
+            Ok(mut child) => {
+                child.wait().unwrap();
+                eprintln!("skipped: this kernel starts a program that is open for writing");
+                return;
+            }
+            Err(error) => panic!("{error}"),
+        }
+        let (sent, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sent.send(program_says(&program, Duration::from_secs(30))));
+        assert!(
+            said.recv_timeout(Duration::from_millis(100)).is_err(),
+            "it is still trying"
+        );
+        drop(writer);
+        assert_eq!(said.recv().unwrap().as_deref(), Some("zerohead 0.2.0"));
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_not_tried_again() {
+        let started = Instant::now();
+        assert!(program_says(Path::new("/nowhere/zerohead"), Duration::from_secs(30)).is_none());
+        // Trying again takes 50 waits of 20 ms.
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_note_at_the_limits_is_whole() {
+        let lines = vec!["- a line"; MAX_NOTE_ENTRY_LINES].join("\n");
+        assert_eq!(cap_note_text(&lines), lines);
+        let bytes = "a".repeat(MAX_NOTE_ENTRY_BYTES);
+        assert_eq!(cap_note_text(&bytes), bytes);
+    }
+
+    #[test]
+    fn a_note_of_long_lines_loses_whole_lines_from_its_end() {
+        let line = "b".repeat(MAX_NOTE_ENTRY_BYTES / 4);
+        let capped = cap_note_text(&[line.as_str(); 6].join("\n"));
+        assert_eq!(capped, format!("{line}\n{line}\n{line}\n…"));
+    }
+
+    #[test]
+    fn a_note_is_never_cut_inside_a_letter_or_over_the_limit() {
+        // One byte first, so that the two-byte letters start at odd places and the cut falls inside one.
+        let capped = cap_note_text(&format!("a{}", "é".repeat(MAX_NOTE_ENTRY_BYTES)));
+        assert!(capped.len() <= MAX_NOTE_ENTRY_BYTES, "{}", capped.len());
+        assert!(capped.starts_with("aéé"));
+        assert!(capped.ends_with("é\n…"));
     }
 
     #[test]
