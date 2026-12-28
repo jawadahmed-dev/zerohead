@@ -820,3 +820,10 @@ export function hasReactions(server: ServerInfo | null): boolean {
  * that asks (`notices.listen`, `plan/55`). The desktop app uses it, not this web app.
  */
 export const NOTICES_API_LEVEL = 84;
+
+/** Alerts of the desktop app on or off, and a test (`notices.status`, `_update`, `_test`). */
+export const NOTICE_CONTROLS_API_LEVEL = 85;
+
+export function hasNoticeControls(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= NOTICE_CONTROLS_API_LEVEL;
+}

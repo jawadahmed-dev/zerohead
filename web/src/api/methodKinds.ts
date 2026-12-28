@@ -51,6 +51,8 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "push.unsubscribe",
   "push.test",
   "push.set_live",
+  "notices.update",
+  "notices.test",
   "connect.refuse",
   "connect.allow",
   // Signing in sends a password, and a code is made once: neither is sent again by itself.
@@ -256,6 +258,7 @@ export const READING_METHODS: ReadonlySet<string> = new Set([
   "push.public_key",
   // Turns notices on for this connection. It is stored nowhere.
   "notices.listen",
+  "notices.status",
   "connect.status",
   "remotes.list",
   "harness.list",
