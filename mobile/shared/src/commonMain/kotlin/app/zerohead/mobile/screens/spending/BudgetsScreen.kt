@@ -39,6 +39,7 @@ internal fun SpendingTabs(here: Here, selected: String) {
     }, Modifier.padding(bottom = 16.dp), raised = true)
 }
 
+@Composable
 internal fun spendingBack(here: Here): (() -> Unit)? =
     here.onBack.takeUnless { here.nav.previousBackStackEntry?.destination?.hasRoute<SpendingRoute>() == true }
 

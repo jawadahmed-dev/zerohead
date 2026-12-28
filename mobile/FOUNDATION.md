@@ -24,7 +24,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
    screen<RunRoute> { RunScreen(here, it.toRoute<RunRoute>().id) }
    ```
 
-   `screen<…>(whole = true)` gives it the whole phone, without the bars. The places are `Section` in `shell/Here.kt`: Today, Team, Tasks and Library at the bottom, the rest under More.
+   `screen<…>(whole = true)` gives it the whole phone, without the bars. Bars and notices are drawn with each screen (`shell/Page.kt`), so a swipe back moves all of it as one sheet. The places are `Section` in `shell/Here.kt`: Today, Team, Tasks and Library at the bottom, the rest under More.
 2. Write the screen in its own file in that folder.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.

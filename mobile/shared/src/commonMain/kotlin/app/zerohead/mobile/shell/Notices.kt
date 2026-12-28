@@ -32,13 +32,13 @@ import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
 /** [waiting] says why, and offers to try at once. */
-private class Notice(val text: String, val waiting: Boolean)
+internal class Notice(val text: String, val waiting: Boolean)
 
 private const val OLD_DATA = "Cached data may be out of date."
 
-/** Said over a screen while the computer is not there. A short interruption says nothing. */
+/** What to say while the computer is not there. A short interruption says nothing. */
 @Composable
-internal fun Notices(connection: ConnectionState, onRetry: () -> Unit) {
+internal fun rememberNotice(connection: ConnectionState): Notice? {
     var shown by remember { mutableStateOf<Notice?>(null) }
     LaunchedEffect(connection) {
         when (connection) {
@@ -53,7 +53,13 @@ internal fun Notices(connection: ConnectionState, onRetry: () -> Unit) {
             }
         }
     }
-    val notice = shown ?: return
+    return shown
+}
+
+/** Said over a screen. Each screen draws it, so it is kept outside of them. */
+@Composable
+internal fun Notices(notice: Notice?, onRetry: () -> Unit) {
+    if (notice == null) return
     Column(Modifier.background(Zh.colors.hover).semantics { liveRegion = LiveRegionMode.Polite }) {
         Beside(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

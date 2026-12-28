@@ -1,5 +1,7 @@
 package app.zerohead.mobile.screens
 
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
 import app.zerohead.mobile.shell.Section
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,6 +51,75 @@ class ShellTest {
         press("Supplier prices")
         // A conversation has all of the phone.
         gone("Library")
+    }
+
+    @Test
+    fun aSwipeBackMovesTheWholeChatOverTheList() = openApp {
+        val swipe = DirectNavigationEventInput()
+        main { backs!!.addInput(swipe) }
+        press("Team, 1 with something new")
+        see("Supplier prices")
+        press("Supplier prices")
+        gone("Library")
+        picture("swipe-0")
+        val chat = left("Back")
+        fun to(progress: Float) = NavigationEvent(NavigationEvent.EDGE_LEFT, progress)
+        main { swipe.backStarted(to(0f)); swipe.backProgressed(to(0.5f)) }
+        // The list is under it with its bars, and the first screen of a section has no way back.
+        see("Library")
+        picture("swipe-half")
+        assertEquals(195f, left("Back") - chat, 2f)
+        assertEquals(1, count("Back"))
+        // Changed their mind.
+        main { swipe.backCancelled() }
+        gone("Library")
+        assertEquals(chat, left("Back"), 1f)
+
+        main { swipe.backStarted(to(0f)); swipe.backProgressed(to(0.5f)) }
+        see("Library")
+        main { swipe.backCompleted() }
+        gone("Back")
+        see("Supplier prices")
+        picture("swipe-done")
+        check("after a swipe back")
+    }
+
+    @Test
+    fun aSwipeBackFromATaskMovesItsBarsToo() = openApp {
+        val swipe = DirectNavigationEventInput()
+        main { backs!!.addInput(swipe) }
+        press("Tasks")
+        press("Compare the prices of three suppliers")
+        see("Back")
+        gone("Order the parts")
+        val task = left("Back")
+        main { swipe.backStarted(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0f)); swipe.backProgressed(NavigationEvent(NavigationEvent.EDGE_RIGHT, 0.5f)) }
+        see("Order the parts")
+        picture("swipe-task")
+        // From the right edge it goes to the left. The list has no way back of its own.
+        assertEquals(-195f, left("Back") - task, 2f)
+        assertEquals(1, count("Back"))
+        main { swipe.backCompleted() }
+        gone("Back")
+        see("Order the parts")
+        check("after a swipe back from a task")
+    }
+
+    @Test
+    fun withLessMotionASwipeBackMovesNothing() = openApp(still = true) {
+        val swipe = DirectNavigationEventInput()
+        main { backs!!.addInput(swipe) }
+        press("Team, 1 with something new")
+        press("Supplier prices")
+        gone("Library")
+        val chat = left("Back")
+        main { swipe.backStarted(NavigationEvent(progress = 0f)); swipe.backProgressed(NavigationEvent(progress = 0.5f)) }
+        see("Library")
+        picture("swipe-still")
+        assertEquals(chat, left("Back"))
+        main { swipe.backCompleted() }
+        gone("Back")
+        see("Supplier prices")
     }
 
     @Test
