@@ -210,7 +210,9 @@ export async function openSection(page: Page, isPhone: boolean, name: string): P
       await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /^Home/ }).click();
     }
     await page.getByRole("button", { name: "Search workspace" }).click();
-    await page.getByRole("dialog").getByRole("link", { name: "Runs", exact: true }).click();
+    const search = page.getByRole("dialog", { name: "Search workspace" });
+    await search.getByRole("searchbox").fill("Runs");
+    await search.getByRole("link", { name: "Runs", exact: true }).click();
     return;
   }
   const nav = page.locator(`nav[aria-label="${isPhone ? "Primary navigation" : "Main navigation"}"]`);

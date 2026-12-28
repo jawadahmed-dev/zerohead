@@ -61,8 +61,9 @@ it("pins saved views on Home and opens question-shaped titles locally with Enter
   expect(within(pinned).getByText(view.title)).toHaveAttribute("href", "/views/week");
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
+  await user.type(within(dialog).getByRole("searchbox"), view.title);
   await within(dialog).findByRole("link", { name: view.title });
-  await user.type(within(dialog).getByRole("searchbox"), view.title + "{Enter}");
+  await user.keyboard("{Enter}");
   expect(await screen.findByRole("heading", { name: view.title })).toBeVisible();
   expect(calls.some((c) => c.method === "operator.ask")).toBe(false);
 });
