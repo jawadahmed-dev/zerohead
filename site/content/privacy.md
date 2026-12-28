@@ -3,7 +3,12 @@ title: Privacy policy
 description: What zerohead, this website and zerohead Connect keep about you, and why.
 ---
 
+::if-desktop
+Effective 28 December 2026.
+::end-if
+::unless-desktop
 Effective 27 December 2026.
+::end-if
 
 zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them. This page says what reaches us and what you can do about it.
 
@@ -23,6 +28,16 @@ zerohead.app is a static site hosted by Cloudflare. It sets no cookies. Your bro
 
 Cloudflare Web Analytics counts visits to the site. It sets no cookie and does not follow you to other sites. Cloudflare also keeps request logs, which include your IP address, as part of running the site. Downloads of zerohead come from Cloudflare's storage in the same way. When the installer, zerohead's updater or your browser downloads a release archive, our download server adds one to a daily count in Cloudflare D1. Each count is for one release version, platform, country (the code Cloudflare attaches to the request) and way of downloading. No IP address, cookie or identifier is stored in those counts. The site shows only the total.
 
+::if-desktop
+## The desktop app
+
+The desktop app has a version of its own and asks our download server which one is the newest. That request carries no account and no ID. The setting in Settings → Updates is for both, so **Off** stops this check too.
+
+The app keeps what signs it in to zerohead in a file on your computer that only your user can read. If you let it install Git on Windows, your computer downloads Git for Windows, which is not ours.
+
+Downloads of the app are counted like the other downloads, as described under "This website".
+
+::end-if
 ## zerohead Connect
 
 Connect is the optional service that lets you reach your computer from another device. You only use it if you sign up or pair a device. It keeps:

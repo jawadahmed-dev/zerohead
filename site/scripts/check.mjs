@@ -35,6 +35,7 @@ const INSTALL = '/docs/get-started/install'
 const missing = '/no-such-page/deep'
 const installer = flags.ready ? 'on' : 'off'
 const everywhere = flags.macos_windows
+const desktop = flags.desktop
 const caseName = repoUrl ? 'public' : 'private'
 
 // Set while the policy probe breaks the policy on purpose (its console error is expected).
@@ -69,7 +70,7 @@ async function open(scheme, viewport = { width: 1440, height: 900 }, extra = {})
     })
   })
   // A prefetch the browser drops when the page changes is not a failure.
-  page.on('requestfailed', r => r.failure()?.errorText !== 'net::ERR_ABORTED' && !expectViolation.on && fail(`[${label}] request failed: ${r.url()} (${r.failure()?.errorText})`))
+  page.on('requestfailed', r => extra.javaScriptEnabled !== false && r.failure()?.errorText !== 'net::ERR_ABORTED' && !expectViolation.on && fail(`[${label}] request failed: ${r.url()} (${r.failure()?.errorText})`))
   return { context, page }
 }
 
@@ -440,6 +441,7 @@ await checkCanonicalPages()
 await checkFirstPaint()
 await checkDemos()
 await checkInstallControls()
+await checkDownloads()
 await checkSearchStates()
 await measureBundle()
 } catch (e) {
@@ -453,7 +455,7 @@ if (failures.length) {
   console.error(`\n${new Set(failures).size} failure(s).`)
   process.exitCode = 1
 } else {
-  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in four design/theme pairs, 16 header widths, ${scanned} files audited.`)
+  console.log(`Browser checks passed (${caseName}, installer ${installer}, macOS and Windows ${everywhere ? 'on' : 'off'}, desktop app ${desktop ? 'on' : 'off'}). ${pagesOfBuild.length} canonical pages and 404 in four design/theme pairs, 16 header widths, ${scanned} files audited.`)
 }
 
 async function checkHttp() {
@@ -667,7 +669,7 @@ async function checkDemos() {
   assert.equal(await faq.evaluate(element => element.open), true)
   await faq.locator('summary').click()
   assert.equal(await faq.evaluate(element => element.open), false)
-  if (flags.ready) await visible('.trust-strip', '46 downloads')
+  if (flags.ready) await visible('.closing-section .trust-strip', '46 downloads')
   const row = (kind, version, platform, country, count) => ({ day: '2026-12-24', kind, version, platform, country, count })
   await context.route('**/api/stats', route => route.fulfill({ json: { rows: [
     row('install', '0.9.0', 'linux-x86_64', 'MY', 5), row('update', '0.10.0', 'linux-x86_64', 'MY', 7),
@@ -709,10 +711,11 @@ async function checkInstallControls() {
     }, clientPlatform)
     try {
       await page.goto(url + '/', { waitUntil: 'networkidle' })
+      if (desktop) await page.locator('.closing-section > .other-systems > summary').click()
       const leading = page.locator('.hero-install > .hero-code-block')
       assert.equal(await leading.locator('pre').textContent(), expected, platform)
       if (everywhere) {
-        const fold = page.locator('.other-systems')
+        const fold = page.locator('.hero-install .other-systems')
         assert.equal(await fold.evaluate(details => details.open), false, platform)
         await fold.locator('summary').click()
         assert.equal(await fold.locator('pre').textContent(), expected === windows ? linux : windows)
@@ -728,6 +731,65 @@ async function checkInstallControls() {
       }
     } finally {
       await context.close()
+    }
+  }
+}
+
+// One button for the visitor's system before any of the page's own code runs, the others beside it,
+// none on a phone, and all of them without JavaScript.
+async function checkDownloads() {
+  const all = ['windows', 'macos', 'linux-deb', 'linux-rpm', 'linux-appimage'].map(name => '/download/desktop/' + name)
+  const shown = async (page, selector) => page.locator(selector).evaluateAll(links =>
+    links.filter(link => link.getClientRects().length).map(link => link.getAttribute('href')))
+  if (!desktop) {
+    assert.equal((await fetch(url + '/system.js')).status, 404)
+    return
+  }
+  const mac = 'Macintosh; Intel Mac OS X 10_15_7'
+  for (const [name, agent, touch, lead] of [
+    ['windows', 'Windows NT 10.0; Win64; x64', 0, all.slice(0, 1)], ['windows-touch', 'Windows NT 10.0; Win64; x64', 10, all.slice(0, 1)],
+    ['macos', mac, 0, all.slice(1, 2)], ['linux', 'X11; Linux x86_64', 0, all.slice(2)],
+    ['iphone', 'iPhone; CPU iPhone OS 18_0 like Mac OS X', 5, []], ['ipad', mac, 5, []], ['android', 'Linux; Android 15; Pixel 7', 5, []],
+    ['chromeos', 'X11; CrOS x86_64 16000.0.0', 0, all], ['linux-arm', 'X11; Linux aarch64', 0, all], ['no-javascript', 'Windows NT 10.0', 0, all],
+  ]) {
+    const phone = !lead.length
+    for (const [width, scheme, design] of [[1440, 'light', 'classic'], [1440, 'dark', 'classic'], [1440, 'light', 'alpine'], [1440, 'dark', 'alpine'],
+      [360, 'light', 'classic'], [360, 'dark', 'classic'], [360, 'light', 'alpine'], [360, 'dark', 'alpine']]) {
+      // Every look for the two systems people see most, one for the rest.
+      if (!['windows', 'macos'].includes(name) && !(scheme === 'dark' && design === 'classic')) continue
+      const { context, page } = await open(scheme, { width, height: width === 360 ? 780 : 900 }, {
+        userAgent: `Mozilla/5.0 (${agent})`, reducedMotion: 'reduce', javaScriptEnabled: name !== 'no-javascript',
+      })
+      await context.addInitScript(({ touch, design }) => {
+        Object.defineProperty(navigator, 'userAgentData', { value: undefined })
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: touch })
+        if (design === 'alpine') localStorage.setItem('zerohead.design', design)
+      }, { touch, design })
+      try {
+        for (const [path, where] of [['/', '.hero'], ['/', '.closing-section'], [INSTALL, '.article']]) {
+          const label = `${name} ${width} ${scheme} ${design} ${path} ${where}`
+          await page.goto(url + path, { waitUntil: 'networkidle' })
+          assert.deepEqual(await shown(page, `${where} .download-lead a[href^="/download/"]`), lead, label)
+          assert.deepEqual(await shown(page, `${where} .download-others a`), phone || lead === all ? [] : all.filter(href => !lead.includes(href)), label)
+          if (where !== '.article') {
+            assert.equal(await page.locator(`${where} .download-steps:visible`).count(), where === '.hero' || phone ? 0 : lead === all ? 3 : 1, label)
+          }
+          if (name !== 'no-javascript') {
+            await noSideScroll(page, label)
+            await colours(page, label)
+          }
+          const small = await page.locator(`${where} .download a`).evaluateAll(links => links.map(link => link.getBoundingClientRect())
+            .filter(box => box.height && box.height < 44).length)
+          if (width === 360) assert.equal(small, 0, `${label}: targets under 44 px`)
+          if (shots) {
+            const file = `${shots}/download-${name}-${where.slice(1)}-${width}-${design}-${scheme}.png`
+            if (where === '.closing-section') await page.locator(where).screenshot({ path: file })
+            else await page.screenshot({ path: file })
+          }
+        }
+      } finally {
+        await context.close()
+      }
     }
   }
 }

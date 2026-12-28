@@ -12,3 +12,10 @@ ready: true
 # (content/install/ready-everywhere.yml, docs/1.get-started/1.install-everywhere.md) and serves
 # /install.ps1.
 macos_windows: true
+# The desktop app switch (needs macos_windows: true). While it is false, the site says nothing about
+# the desktop app. Set it to true only when a release with its installers is in the download bucket
+# (https://zerohead.app/download/desktop/windows, macos, linux-deb, linux-rpm and linux-appimage
+# answer), and set the date at the top of privacy.md to that day. The site then leads with a
+# download button (content/install/desktop.yml, docs/1.get-started/1.install-desktop.md) and shows the
+# `::if-desktop` parts of the other pages.
+desktop: false

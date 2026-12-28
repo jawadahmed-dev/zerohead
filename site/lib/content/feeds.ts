@@ -14,12 +14,22 @@ export function robots({ siteUrl }: Manifest) {
   return `User-agent: *\nAllow: /\n\nSitemap: ${siteUrl}/sitemap.xml\n`
 }
 
-export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion, installer }: Manifest) {
+// The desktop app's files as list lines, or none while its switch is off.
+export function downloadLines({ siteUrl, install }: Pick<Manifest, 'siteUrl' | 'install'>) {
+  return install.app?.downloads.map(({ heading, needs, files }) =>
+    `- **${heading}** (${needs}): ${files.map(file => files.length > 1 ? `${file.short} ${siteUrl}${file.href}` : siteUrl + file.href).join(', ')}`) ?? []
+}
+
+export function conciseFeed({ siteUrl: site, repoUrl: repo, version: appVersion, installer, install }: Manifest) {
   const { ready: installerReady, macos_windows: macosWindowsReady } = installer
   const summary = repo
     ? '> MIT-licensed, local-first control plane for running a company of AI agents on your own computer.'
     : '> Local-first control plane for running a company of AI agents on your own computer.'
 
+  const downloads = downloadLines({ siteUrl: site, install })
+  const app = downloads.length
+    ? `- **Desktop app:** zerohead in a window of its own, which sets up everything on its first start. Downloads:\n${downloads.map(line => '  ' + line).join('\n')}\n`
+    : ''
   const optional = [
     `- [Complete LLM documentation bundle](${site}/llms-full.txt): Single-file plain-text export of zerohead docs, use cases, architectural comparisons, changelog, and privacy policy.`,
     `- [Changelog](${site}/changelog): Release history and shipped changes through v${appVersion}.`,
@@ -48,15 +58,15 @@ zerohead is a single Rust server with an embedded web app and terminal UI (\`zer
 
 - **Current release:** \`v${appVersion}\` (MIT license).
 - **Supported systems:** Linux (\`x86_64\`), macOS on Apple Silicon (Intel Macs are not supported), and 64-bit Windows 10/11 (\`x64\`).
-- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.
+${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one supported agent CLI installed and signed in.
 - **Agent adapters:** Built-in adapters for Claude Code, Antigravity (\`agy\`), Codex, OpenCode, Cursor (\`cursor-agent\`), Pi, local Process scripts, and HTTP services.
 - **Sandboxing:** zerohead adds no OS sandbox around agent processes by default (Claude Code has no built-in sandbox on Windows). Optional per-project Docker container and SSH sandboxes are supported, plus adapter-level sandbox flags where available (Codex, Antigravity).
 - **Local storage & remote access:** Each company is stored locally in SQLite and a git repository in your data folder. Optional end-to-end encrypted remote access is available via zerohead Connect (\`https://connect.zerohead.app\`). Optional Chat bridge (Telegram, Slack, WhatsApp) uses those third-party chat servers without end-to-end encryption (with a **Titles only** mode to omit body snippets).
 
 ## Get started
 
-- [Home](${site}/): Product overview, install commands, spend-safety rules, and use cases.
-- [Install](${site}/docs/get-started/install): Install zerohead on Linux (\`x86_64\`), Apple Silicon macOS, or Windows 10/11 (\`x64\`), prerequisites, service setup, updates, and uninstall.
+- [Home](${site}/): Product overview, ${app ? 'downloads' : 'install commands'}, spend-safety rules, and use cases.
+- [Install](${site}/docs/get-started/install): ${app ? 'Download the desktop app for Windows 10/11 (\`x64\`), Apple Silicon macOS or Linux (\`x86_64\`), what to press the first time, where things are, updates, removal, and the install commands.' : 'Install zerohead on Linux (\`x86_64\`), Apple Silicon macOS, or Windows 10/11 (\`x64\`), prerequisites, service setup, updates, and uninstall.'}
 - [Pair a browser](${site}/docs/get-started/pair-a-browser): Pair a local or phone browser with a one-time code, connect over LAN, and revoke devices.
 - [Your first task](${site}/docs/get-started/your-first-task): Connect an agent CLI, create a company and agent, assign a task, and set a monthly spending budget.
 
@@ -132,6 +142,7 @@ ${optional.join('\n')}
 
 export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, installer, install, clone, docs, guides, pages, home }: Manifest) {
   const { ready: installerReady } = installer
+  const downloads = downloadLines({ siteUrl: site, install })
   const headerLines = [
     '# zerohead — Complete Documentation & Reference',
     '',
@@ -166,6 +177,7 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
     installLines.push(`The installer is not yet enabled in this build. See ${site}/docs/get-started/install.`)
   } else {
     const start = install.start
+    if (downloads.length) installLines.push('The desktop app:', '', ...downloads, '', 'With a terminal instead:', '')
     const activeCommands = start?.commands?.length
       ? start.commands
       : start?.code
@@ -193,7 +205,7 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
     `Source: ${site}${page.path}`,
     `Description: ${page.description}`,
     '',
-    formatFeedMarkdown(page.body, page.file, clone),
+    formatFeedMarkdown(page.body, page.file, clone, downloads),
   ].join('\n')
 
   const guidePages = (index: Page, links: { to: string }[]) => [
