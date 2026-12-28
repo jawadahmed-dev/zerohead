@@ -22,20 +22,20 @@ import kotlinx.serialization.Serializable
 @Serializable data class SkillRoute(val path: String)
 
 fun NavGraphBuilder.memoryScreens(here: Here) {
-    screen<MemoryRoute>("Memory") { MemoryScreen(here, it.toRoute<MemoryRoute>().agent) }
-    screen<MemoryPageRoute>("Memory") {
+    screen<MemoryRoute> { MemoryScreen(here, it.toRoute<MemoryRoute>().agent) }
+    screen<MemoryPageRoute> {
         val route = it.toRoute<MemoryPageRoute>()
         MemoryPageScreen(here, route.path, route.agent)
     }
-    screen<NewMemoryPageRoute>("Memory") { NewMemoryPageScreen(here, it.toRoute<NewMemoryPageRoute>().agent) }
-    screen<MemorySearchRoute>("Memory") { MemorySearchScreen(here, it.toRoute<MemorySearchRoute>().agent) }
-    screen<MemoryChangesRoute>("Memory") { MemoryChangesScreen(here, it.toRoute<MemoryChangesRoute>().agent) }
-    screen<MemoryProposalsRoute>("Memory") { MemoryProposalsScreen(here, it.toRoute<MemoryProposalsRoute>().agent) }
-    screen<CompanySkillsRoute>("Memory") { SkillsScreen(here, true, it.toRoute<CompanySkillsRoute>().agent) }
-    screen<CompanySkillRoute>("Memory") {
+    screen<NewMemoryPageRoute> { NewMemoryPageScreen(here, it.toRoute<NewMemoryPageRoute>().agent) }
+    screen<MemorySearchRoute> { MemorySearchScreen(here, it.toRoute<MemorySearchRoute>().agent) }
+    screen<MemoryChangesRoute> { MemoryChangesScreen(here, it.toRoute<MemoryChangesRoute>().agent) }
+    screen<MemoryProposalsRoute> { MemoryProposalsScreen(here, it.toRoute<MemoryProposalsRoute>().agent) }
+    screen<CompanySkillsRoute> { SkillsScreen(here, true, it.toRoute<CompanySkillsRoute>().agent) }
+    screen<CompanySkillRoute> {
         val route = it.toRoute<CompanySkillRoute>()
         SkillDetailScreen(here, route.path, false, route.agent)
     }
-    screen<SkillsRoute>("Skills") { SkillsScreen(here, false, null) }
-    screen<SkillRoute>("Skills") { SkillDetailScreen(here, it.toRoute<SkillRoute>().path, true, null) }
+    screen<SkillsRoute> { SkillsScreen(here, false, null) }
+    screen<SkillRoute> { SkillDetailScreen(here, it.toRoute<SkillRoute>().path, true, null) }
 }

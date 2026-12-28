@@ -125,9 +125,9 @@ fun Sub(text: String, modifier: Modifier = Modifier) =
 @Composable
 fun Label(text: String, modifier: Modifier = Modifier, top: Dp = 26.dp) = Text(
     text,
-    modifier.padding(top = top, bottom = if (Zh.look.alpine) 10.dp else 6.dp).semantics { heading() },
+    modifier.padding(top = top, bottom = 6.dp).semantics { heading() },
     Zh.type.label,
-    if (Zh.look.alpine) Zh.colors.text else Zh.colors.textMuted,
+    Zh.colors.text,
 )
 
 /** Supporting words, small and quiet. */

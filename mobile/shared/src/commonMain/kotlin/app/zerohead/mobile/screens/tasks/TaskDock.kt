@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
+import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.NewTask
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.data.words
@@ -29,6 +31,7 @@ import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.WriteBox
@@ -93,22 +96,12 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills
     }
 
     Dock {
-        val chooses = fixed == null || projects.isNotEmpty()
-        if (chooses) Beside(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
+        if (projects.isNotEmpty()) Beside(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp)) {
             FlowRow(Modifier, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-                if (fixed == null) {
-                    Select("Assign task to", options, target, {
-                        picked = it
-                        project = null
-                        made = null
-                    }, enabled = !work.busy, compact = true)
-                }
-                if (projects.isNotEmpty()) {
-                    Select(
-                        "Project", listOf(Option("", "No project")) + projects.map { Option(it.id, it.name) }, project ?: agent?.defaultProjectId.orEmpty(), { project = it },
-                        enabled = !work.busy, compact = true,
-                    )
-                }
+                Select(
+                    "Project", listOf(Option("", "No project")) + projects.map { Option(it.id, it.name) }, project ?: agent?.defaultProjectId.orEmpty(), { project = it },
+                    enabled = !work.busy, compact = true,
+                )
             }
         }
         Trouble(work.error, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 6.dp))
@@ -127,9 +120,24 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills
                 work.error = null
             },
             if (fixed != null) "New task for ${fixed.name}" else "New task",
-            if (target == Assignee.PERSONAL) "Add a personal todo" else if (fixed != null) "Write a task for ${fixed.name}" else "Write a task for your company",
+            if (target == Assignee.PERSONAL) "Add a personal todo" else if (fixed != null) "Write a task for ${fixed.name}" else "Add a task",
             if (fixed != null) "Send task to ${fixed.name}" else "Send task",
             busy = work.busy || files.busy, enterSends = true, canSend = !slash.blocked, onCaret = { slash.pick.caret = it },
+            who = if (fixed != null) null else ({
+                Select("Assign task to", options, target, {
+                    picked = it
+                    project = null
+                    made = null
+                }, enabled = !work.busy, compact = true) {
+                    if (agent != null) AgentFace(agent.id, agent.name, mood = Mood.IDLE, size = 32.dp)
+                    val name = when (target) {
+                        "" -> "Nobody"
+                        Assignee.PERSONAL -> "Me"
+                        else -> options.firstOrNull { it.value == target }?.label.orEmpty()
+                    }
+                    Text(name, Modifier.weight(1f, fill = false), Zh.type.button, maxLines = 1)
+                }
+            }),
             actions = {
                 DictateButton(here, enabled = !work.busy) { draft = listOf(draft, it).filter(String::isNotBlank).joinToString(" ") }
                 IconButton(Lucide.SlidersHorizontal, "Add details", enabled = !work.busy && !slash.blocked, color = Zh.colors.textSecondary) { details = true }

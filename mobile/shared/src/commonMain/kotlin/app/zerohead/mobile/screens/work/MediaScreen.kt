@@ -14,9 +14,10 @@ import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.delay
 
+/** [only] is the part of the Library it shows. */
 @Composable
-internal fun MediaScreen(here: Here) {
-    var type by rememberSaveable { mutableStateOf("all") }
+internal fun MediaScreen(here: Here, only: String = "all") {
+    var type by rememberSaveable { mutableStateOf(only) }
     var source by rememberSaveable { mutableStateOf("") }
     var uploader by rememberSaveable { mutableStateOf("") }
     var days by rememberSaveable { mutableStateOf(0) }
@@ -27,15 +28,15 @@ internal fun MediaScreen(here: Here) {
     val filters = MediaFilter(type, source, uploader, query, cutoff)
     val api = here.api.media
     val media = rememberLive(here.computer, here.key("media/$filters"), MediaChanges::list) { api.list(filters) }
-    val filtered = filters != MediaFilter("all", "", "", "", null)
+    val filtered = filters != MediaFilter(only, "", "", "", null)
     var deleting by remember { mutableStateOf<MediaItem?>(null) }
     val firstPage = media.value
     val pagination = remember(filters, firstPage) { MediaPagination(firstPage?.items.orEmpty(), firstPage?.next) }
     Screen(here.onBack) {
         item {
-            Say("Media", media.value?.let { "${it.total} ${if (it.total == 1) "item" else "items"}" })
+            Say(titles.getValue(only), media.value?.let { "${it.total} ${if (it.total == 1) "item" else "items"}" })
             Input(search, { search = it }, "Search media", placeholder = "Search titles, captions, tasks and chats")
-            Filters(listOf(Filter("all", "All media"), Filter("image", "Images"), Filter("video", "Videos"), Filter("audio", "Audio"), Filter("links", "Links & media")), type, { type = it })
+            if (only == "all") Filters(listOf(Filter("all", "All media"), Filter("image", "Images"), Filter("video", "Videos"), Filter("audio", "Audio"), Filter("links", "Links & media")), type, { type = it })
             Select("Source", listOf(Option("", "All sources"), Option("task", "Tasks"), Option("assistant", "Chats with bots"), Option("standalone_chat", "Old chats")), source, { source = it })
             Select("Uploader", listOf(Option("", "Anyone"), Option("owner", "You (Owner)")) + here.all.agentList.map { Option(it.id, it.name) }, uploader, { uploader = it })
             Select("Date range", listOf(Option(0, "Any time")) + listOf(7, 30, 90).map { Option(it, "Last $it days") }, days, {
@@ -45,7 +46,7 @@ internal fun MediaScreen(here: Here) {
             if (filtered) PlainButton("Clear filters") {
                 search = ""
                 query = ""
-                type = "all"
+                type = only
                 source = ""
                 uploader = ""
                 days = 0
@@ -79,6 +80,8 @@ internal fun MediaScreen(here: Here) {
     }
 }
 
+private val titles = mapOf("all" to "All files", "image" to "Pictures", "video" to "Video", "audio" to "Sound")
+
 private class MediaPagination(first: List<MediaItem>, cursor: String?) {
     private var rows by mutableStateOf(first)
     private var next by mutableStateOf(cursor)
@@ -92,7 +95,7 @@ private class MediaPagination(first: List<MediaItem>, cursor: String?) {
 }
 
 @Composable
-private fun MediaTile(here: Here, item: MediaItem, delete: () -> Unit) {
+internal fun MediaTile(here: Here, item: MediaItem, delete: () -> Unit) {
     val file = item.attachment
     val uriHandler = LocalUriHandler.current
     val source = when (item.sourceKind) {

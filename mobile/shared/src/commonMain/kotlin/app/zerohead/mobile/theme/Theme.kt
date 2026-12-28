@@ -1,9 +1,6 @@
 package app.zerohead.mobile.theme
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -23,11 +20,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import app.zerohead.mobile.lib.AgentsState
 import app.zerohead.mobile.parts.PressIndication
 import app.zerohead.mobile.resources.Res
 import app.zerohead.mobile.resources.figtree
-import app.zerohead.mobile.resources.newsreader
+import app.zerohead.mobile.resources.gabarito
 import app.zerohead.mobile.resources.plex_mono
 import org.jetbrains.compose.resources.Font
 
@@ -51,21 +47,20 @@ class Type(
     val ticketTitleLong: TextStyle,
     /** The name in a card's head in Settings. */
     val cardTitle: TextStyle,
+    /** What somebody needs, on its card (`.slip-say`). */
+    val slip: TextStyle,
     /** Money and other big numbers. */
     val figure: TextStyle,
 )
 
 @Immutable
-class Look(val design: Design, val dark: Boolean) {
-    val alpine: Boolean get() = design == Design.ALPINE
-}
+class Look(val dark: Boolean)
 
 private val LocalColors = staticCompositionLocalOf<Colors> { error("no theme") }
 private val LocalType = staticCompositionLocalOf<Type> { error("no theme") }
 private val LocalLook = staticCompositionLocalOf<Look> { error("no theme") }
 private val LocalInk = compositionLocalOf { Color.Unspecified }
 private val LocalStill = staticCompositionLocalOf { false }
-private val LocalPageColors = staticCompositionLocalOf<Colors> { error("no theme") }
 
 object Zh {
     val colors: Colors @Composable get() = LocalColors.current
@@ -83,34 +78,12 @@ object Zh {
 val Ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
-fun ZeroheadTheme(
-    design: Design = Design.CLASSIC,
-    dark: Boolean = isSystemInDarkTheme(),
-    state: AgentsState? = null,
-    still: Boolean = false,
-    content: @Composable () -> Unit,
-) {
-    val theme = when (design) {
-        Design.CLASSIC -> if (dark) ClassicDark else ClassicLight
-        Design.ALPINE -> if (dark) AlpineDark else AlpineLight
+fun ZeroheadTheme(dark: Boolean = isSystemInDarkTheme(), still: Boolean = false, content: @Composable () -> Unit) {
+    val look = remember(dark) { Look(dark) }
+    val type = rememberType()
+    CompositionLocalProvider(LocalLook provides look, LocalType provides type, LocalStill provides still) {
+        Painted(if (dark) CampDark else CampLight, content)
     }
-    val wanted = theme.surfaces(state)
-    // Another state fades over. Another theme is there at once.
-    val colors = androidx.compose.runtime.key(theme) {
-        val spec = if (still) snap<Color>() else tween(500, easing = Ease)
-        val page by animateColorAsState(wanted.page, spec, "page")
-        val side by animateColorAsState(wanted.side, spec, "side")
-        val raised by animateColorAsState(wanted.raised, spec, "raised")
-        remember(theme) { Colors(theme) { Surfaces(page, side, raised) } }
-    }
-    val look = remember(design, dark) { Look(design, dark) }
-    val type = rememberType(design)
-    CompositionLocalProvider(
-        LocalLook provides look,
-        LocalType provides type,
-        LocalStill provides still,
-        LocalPageColors provides colors,
-    ) { Painted(colors, content) }
 }
 
 @Composable
@@ -130,59 +103,39 @@ private fun Painted(colors: Colors, content: @Composable () -> Unit) {
 @Composable
 fun Ink(color: Color, content: @Composable () -> Unit) = CompositionLocalProvider(LocalInk provides color, content = content)
 
-/** A dialog's paper: the theme's raised surface in Classic, pine in Alpine (`[data-paper="ticket"]`). */
 @Composable
-fun TicketPaper(content: @Composable () -> Unit) = if (Zh.look.alpine) Painted(PinePaper, content) else content()
-
-/** The top of the app: the theme's side in Classic, pine in Alpine (`.side`). */
-@Composable
-fun SidePaper(content: @Composable () -> Unit) = if (Zh.look.alpine) Painted(PineSide, content) else content()
-
-/** A menu opened from the top has the page's colours again. */
-@Composable
-fun PagePaper(content: @Composable () -> Unit) = Painted(LocalPageColors.current, content)
-
-@Composable
-private fun rememberType(design: Design): Type {
+private fun rememberType(): Type {
     val figtree = FontFamily(
         listOf(400, 500, 600, 650, 700).map {
             Font(Res.font.figtree, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
         },
     )
-    val newsreader = FontFamily(
-        listOf(400, 500).map {
-            Font(Res.font.newsreader, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
+    val gabarito = FontFamily(
+        listOf(600).map {
+            Font(Res.font.gabarito, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
         },
     )
     val mono = FontFamily(Font(Res.font.plex_mono))
-    return remember(design, figtree, newsreader, mono) {
-        val alpine = design == Design.ALPINE
+    return remember(figtree, gabarito, mono) {
         // A line keeps its whole height at the top and the bottom of a text too, as on the web.
         val whole = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
         // Figures all have one width, so times and costs line up and do not jump.
-        val body = TextStyle(fontFamily = figtree, fontSize = if (alpine) 15.sp else 14.5.sp, lineHeight = 1.5.em, fontFeatureSettings = "tnum", lineHeightStyle = whole)
-        val title = TextStyle(fontFamily = newsreader, fontWeight = FontWeight(500), lineHeightStyle = whole)
+        val body = TextStyle(fontFamily = figtree, fontSize = 15.sp, lineHeight = 1.5.em, fontFeatureSettings = "tnum", lineHeightStyle = whole)
+        val title = TextStyle(fontFamily = gabarito, fontWeight = FontWeight(600), lineHeightStyle = whole)
         Type(
-            say = if (alpine) {
-                title.copy(fontSize = 36.sp, lineHeight = 1.09.em, letterSpacing = (-0.04).em)
-            } else {
-                title.copy(fontWeight = FontWeight(400), fontSize = 27.sp, lineHeight = 1.12.em, letterSpacing = (-0.015).em)
-            },
+            say = title.copy(fontSize = 28.sp, lineHeight = 1.12.em, letterSpacing = (-0.02).em),
             sub = body.copy(fontSize = 15.5.sp),
-            label = if (alpine) {
-                body.copy(fontSize = 19.sp, fontWeight = FontWeight(650), letterSpacing = (-0.025).em)
-            } else {
-                body.copy(fontSize = 13.sp, fontWeight = FontWeight(500))
-            },
+            label = title.copy(fontSize = 19.sp, lineHeight = 1.3.em),
             body = body,
             strong = body.copy(fontSize = 15.sp, fontWeight = FontWeight(650), lineHeight = 1.4.em),
             small = body.copy(fontSize = 13.sp, lineHeight = 1.4.em),
             button = body.copy(fontSize = 13.5.sp, fontWeight = FontWeight(600), lineHeight = 1.25.em),
             field = body.copy(fontSize = 16.sp, lineHeight = 1.4.em),
             code = body.copy(fontFamily = mono, fontSize = 13.sp, lineHeight = 1.5.em),
-            ticketTitle = title.copy(fontSize = 27.sp, lineHeight = 1.14.em, letterSpacing = (-0.02).em),
+            ticketTitle = title.copy(fontSize = 25.sp, lineHeight = 1.16.em, letterSpacing = (-0.015).em),
             ticketTitleLong = title.copy(fontSize = 20.sp, lineHeight = 1.2.em, letterSpacing = (-0.01).em),
-            cardTitle = body.copy(fontSize = 14.sp, fontWeight = FontWeight(600), lineHeight = 1.43.em),
+            cardTitle = title.copy(fontSize = 16.sp, lineHeight = 1.35.em),
+            slip = title.copy(fontSize = 19.sp, lineHeight = 1.3.em),
             figure = title.copy(fontSize = 34.sp, lineHeight = 1.15.em, letterSpacing = (-0.03).em, fontFeatureSettings = "tnum"),
         )
     }

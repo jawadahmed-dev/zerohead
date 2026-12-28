@@ -63,9 +63,7 @@ import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.platform.OverTheApp
 import app.zerohead.mobile.platform.overTheApp
 import app.zerohead.mobile.theme.Ease
-import app.zerohead.mobile.theme.TicketPaper
 import app.zerohead.mobile.theme.Zh
-import app.zerohead.mobile.theme.ticketSky
 
 /** The picture follows the stakes: BIG for a first start, CALM for what stops, deletes or removes. */
 enum class SheetTone { BIG, NORMAL, CALM, PICKER, ONBOARDING }
@@ -76,7 +74,7 @@ private const val LONG_TITLE_CHARS = 90
 /** Half a ticket: two corners are round, and at the tear a notch is cut out of each edge. */
 private class HalfTicket(private val top: Boolean) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = with(density) {
-        val r = 10.dp.toPx()
+        val r = 16.dp.toPx()
         val n = 9.dp.toPx()
         val (w, h) = size
         val path = Path().apply {
@@ -177,31 +175,29 @@ private fun PlainPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Zh.colors
-    CompositionLocalProvider(LocalMainButtons provides null) {
-        val shape = if (onboarding) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
-        Column(modifier.fillMaxWidth().clip(shape)
-            .background(if (onboarding) colors.page else colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
-            if (!onboarding) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
-                .width(36.dp).height(3.dp).background(colors.line, RoundedCornerShape(3.dp)))
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
-                else Box(Modifier.weight(1f))
-                IconButton(Lucide.X, if (onboarding) "Close" else "Close model picker", enabled = !busy, onClick = close)
+    val shape = if (onboarding) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    Column(modifier.fillMaxWidth().clip(shape)
+        .background(if (onboarding) colors.page else colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
+        if (!onboarding) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
+            .width(36.dp).height(3.dp).background(colors.line, RoundedCornerShape(3.dp)))
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
+            else Box(Modifier.weight(1f))
+            IconButton(Lucide.X, if (onboarding) "Close" else "Close model picker", enabled = !busy, onClick = close)
+        }
+        Hairline()
+        Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())
+            .fillMaxWidth().padding(horizontal = 14.dp, vertical = if (onboarding) 14.dp else 6.dp)) {
+            if (onboarding) {
+                Text(title, Modifier.semantics { heading() }, Zh.type.ticketTitle)
+                lead?.let { Note(it, Modifier.padding(top = 6.dp, bottom = 10.dp)) }
             }
-            Hairline()
-            Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())
-                .fillMaxWidth().padding(horizontal = 14.dp, vertical = if (onboarding) 14.dp else 6.dp)) {
-                if (onboarding) {
-                    Text(title, Modifier.semantics { heading() }, Zh.type.ticketTitle)
-                    lead?.let { Note(it, Modifier.padding(top = 6.dp, bottom = 10.dp)) }
-                }
-                content()
-            }
-            Hairline()
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                if (error != null) Alert(error, Modifier.padding(bottom = 6.dp))
-                Decision(out, main)
-            }
+            content()
+        }
+        Hairline()
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            if (error != null) Alert(error, Modifier.padding(bottom = 6.dp))
+            Decision(out, main)
         }
     }
 }
@@ -235,8 +231,7 @@ private fun Ticket(
     modifier: Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val look = Zh.look
-    val behind = ticketSky(look.design, look.dark, Zh.colors, tone == SheetTone.CALM)
+    val behind = Zh.colors.ticketSky(tone == SheetTone.CALM)
     val still = Zh.still || !scrolls
     val print = remember { Animatable(if (still) 1f else 0f) }
     val stub = remember { Animatable(if (still) 1f else 0f) }
@@ -244,39 +239,37 @@ private fun Ticket(
         LaunchedEffect(Unit) { print.animateTo(1f, tween(420, easing = Ease)) }
         LaunchedEffect(Unit) { stub.animateTo(1f, tween(300, 160, Ease)) }
     }
-    TicketPaper {
-        CompositionLocalProvider(LocalInTicket provides true, LocalMainButtons provides null) {
-            val colors = Zh.colors
-            Column(modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth()
-                        .drawWithContent { clipRect(bottom = size.height * print.value) { this@drawWithContent.drawContent() } }
-                        .clip(TopHalf).background(colors.raised),
-                ) {
-                    if (sky != Sky.NONE) Picture(behind, tone, large, sky == Sky.LOW, rises = scrolls)
-                    val body = Modifier.fillMaxWidth().then(
-                        // The last lines fade into the tear while there is more to scroll to.
-                        if (scrolls) Modifier.weight(1f, fill = false).fadeOut().verticalScroll(rememberScrollState()) else Modifier,
-                    )
-                    Column(body.padding(start = Pad, end = Pad, top = 16.dp, bottom = 22.dp)) {
-                        Text(title, Modifier.semantics { heading() }, if (title.length > LONG_TITLE_CHARS) Zh.type.ticketTitleLong else Zh.type.ticketTitle)
-                        if (lead != null) Text(lead, Modifier.padding(top = 8.dp), color = colors.textMuted)
-                        content()
-                        if (more != null) Box(Modifier.padding(top = 8.dp).offset(x = (-9).dp)) { more() }
-                    }
+    CompositionLocalProvider(LocalInTicket provides true) {
+        val colors = Zh.colors
+        Column(modifier.fillMaxWidth()) {
+            Column(
+                Modifier.weight(1f, fill = false).fillMaxWidth()
+                    .drawWithContent { clipRect(bottom = size.height * print.value) { this@drawWithContent.drawContent() } }
+                    .clip(TopHalf).background(colors.raised),
+            ) {
+                if (sky != Sky.NONE) Picture(behind, tone, large, sky == Sky.LOW, rises = scrolls)
+                val body = Modifier.fillMaxWidth().then(
+                    // The last lines fade into the tear while there is more to scroll to.
+                    if (scrolls) Modifier.weight(1f, fill = false).fadeOut().verticalScroll(rememberScrollState()) else Modifier,
+                )
+                Column(body.padding(start = Pad, end = Pad, top = 16.dp, bottom = 22.dp)) {
+                    Text(title, Modifier.semantics { heading() }, if (title.length > LONG_TITLE_CHARS) Zh.type.ticketTitleLong else Zh.type.ticketTitle)
+                    if (lead != null) Text(lead, Modifier.padding(top = 8.dp), color = colors.textMuted)
+                    content()
+                    if (more != null) Box(Modifier.padding(top = 8.dp).offset(x = (-9).dp)) { more() }
                 }
-                Column(
-                    Modifier.fillMaxWidth().graphicsLayer {
-                        alpha = stub.value
-                        translationY = -14.dp.toPx() * (1 - stub.value)
-                    }.clip(Stub).background(colors.raised)
-                        .drawBehind { dots(colors.textMuted, 1.5.dp.toPx(), 1.1.dp, 8.dp, 18.dp.toPx(), size.width - 18.dp.toPx()) }
-                        .heightIn(min = 68.dp).padding(start = Pad, end = Pad, top = 15.dp, bottom = 17.dp),
-                    Arrangement.Center,
-                ) {
-                    if (error != null) Alert(error, Modifier.padding(bottom = 12.dp))
-                    Decision(out, main)
-                }
+            }
+            Column(
+                Modifier.fillMaxWidth().graphicsLayer {
+                    alpha = stub.value
+                    translationY = -14.dp.toPx() * (1 - stub.value)
+                }.clip(Stub).background(colors.raised)
+                    .drawBehind { dots(colors.textMuted, 1.5.dp.toPx(), 1.1.dp, 8.dp, 18.dp.toPx(), size.width - 18.dp.toPx()) }
+                    .heightIn(min = 68.dp).padding(start = Pad, end = Pad, top = 15.dp, bottom = 17.dp),
+                Arrangement.Center,
+            ) {
+                if (error != null) Alert(error, Modifier.padding(bottom = 12.dp))
+                Decision(out, main)
             }
         }
     }
@@ -297,7 +290,6 @@ private fun Picture(sky: Color, tone: SheetTone, large: Boolean, low: Boolean, r
         },
         Modifier.fillMaxWidth().then(if (height != null) Modifier.height(height) else Modifier.aspectRatio(shape)),
         wide = if (calm) 820.dp else null,
-        calm = calm,
         rises = rises,
     )
 }

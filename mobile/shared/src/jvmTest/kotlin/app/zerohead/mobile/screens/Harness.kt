@@ -45,7 +45,6 @@ import app.zerohead.mobile.rpc.start
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
-import app.zerohead.mobile.theme.Design
 import app.zerohead.mobile.theme.ZeroheadTheme
 import app.zerohead.mobile.theme.Zh
 import io.ktor.client.engine.mock.MockEngine
@@ -66,11 +65,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.imageio.ImageIO
 import kotlin.test.assertEquals
 
-/** The four looks a screen is drawn in. */
-enum class TestLook(val design: Design, val dark: Boolean) {
-    CLASSIC_DARK(Design.CLASSIC, true), CLASSIC_LIGHT(Design.CLASSIC, false), ALPINE_DARK(Design.ALPINE, true), ALPINE_LIGHT(Design.ALPINE, false);
+/** The two looks a screen is drawn in. */
+enum class TestLook(val dark: Boolean) {
+    DARK(true), LIGHT(false);
 
-    val file: String get() = name.lowercase().replace('_', '-')
+    val file: String get() = name.lowercase()
 }
 
 /** Answers every request from a table and remembers what was asked for. */
@@ -234,7 +233,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
  * for each dp.
  */
 fun onPhone(
-    look: TestLook = TestLook.CLASSIC_DARK,
+    look: TestLook = TestLook.DARK,
     width: Int = 390,
     height: Int = 844,
     fontScale: Float = 1f,
@@ -251,7 +250,7 @@ fun onPhone(
 
 /** The theme of a [look] with the page behind [content], for a part or a screen by itself. */
 @Composable
-fun Themed(look: TestLook, content: @Composable () -> Unit) = ZeroheadTheme(look.design, look.dark) {
+fun Themed(look: TestLook, content: @Composable () -> Unit) = ZeroheadTheme(look.dark) {
     // The furs are painted at once, so that every picture has them.
     CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { content() } }
 }
@@ -259,7 +258,7 @@ fun Themed(look: TestLook, content: @Composable () -> Unit) = ZeroheadTheme(look
 /** The whole app behind an open computer that answers from [answers]. */
 fun openApp(
     answers: Map<String, String> = ANSWERS,
-    look: TestLook = TestLook.CLASSIC_DARK,
+    look: TestLook = TestLook.DARK,
     width: Int = 390,
     height: Int = 844,
     fontScale: Float = 1f,
@@ -274,13 +273,13 @@ fun openApp(
     val rpc = RpcClient { computer }
     rpc.start(scope)
     val signIn = SignIn("token", device = ConnectDevice("d1", "Test phone", "key"), computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
-    val settings = chosen + mapOf("zerohead.design" to look.design.name.lowercase(), "zerohead.theme" to if (look.dark) "dark" else "light")
+    val settings = chosen + mapOf("zerohead.theme" to if (look.dark) "dark" else "light")
     val platform = MemoryPlatform(chosen = settings, notifications = notifications, service = service)
     val appearance = Appearance(platform.settings)
     val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
     try {
         onPhone(look, width, height, fontScale, computer = computer, content = {
-            ZeroheadTheme(appearance.design, appearance.dark(look.dark), phone.agentsState) {
+            ZeroheadTheme(appearance.dark(look.dark)) {
                 CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
             }
         }, test = test)
@@ -290,13 +289,13 @@ fun openApp(
     }
 }
 
-/** Draws a screen in all four looks for its pictures, and checks it at both widths and at large letters. */
+/** Draws a screen in both looks for its pictures, and checks it at both widths and at large letters. */
 fun everyLook(name: String, answers: Map<String, String> = ANSWERS, height: Int = 844, open: TestPhone.() -> Unit) {
     for (look in TestLook.entries) openApp(answers, look, height = height) {
         open()
         picture("$name-${look.file}")
     }
-    for (width in listOf(360, 412)) for (scale in listOf(1f, 1.6f)) openApp(answers, TestLook.entries.let { if (width == 360) it[0] else it[3] }, width, height, scale) {
+    for (width in listOf(360, 412)) for (scale in listOf(1f, 1.6f)) openApp(answers, if (width == 360) TestLook.DARK else TestLook.LIGHT, width, height, scale) {
         open()
         picture("$name-$width-x$scale")
         check("$name at $width dp, letters × $scale")

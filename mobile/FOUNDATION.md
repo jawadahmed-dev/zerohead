@@ -1,12 +1,12 @@
 # Building a screen in `mobile/`
 
-What every screen stands on. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
+What every screen stands on. The apps have the web app's one look, "Base camp" (`plan/56`), in light and dark. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
 
 Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 
 | Folder | Contents |
 |---|---|
-| `theme/` | Colours, type, the owner's choice of look |
+| `theme/` | Colours, type, and the owner's choice of light or dark |
 | `parts/` | Components, one file for each topic |
 | `icons/` | Every Lucide icon that `web/src` uses |
 | `character/` | The bots' characters and `AgentFace` |
@@ -21,15 +21,15 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 1. Add its route to `screens/<group>/<Group>Routes.kt`:
 
    ```kotlin
-   screen<RunRoute>("Tasks") { RunScreen(here, it.toRoute<RunRoute>().id) }
+   screen<RunRoute> { RunScreen(here, it.toRoute<RunRoute>().id) }
    ```
 
-   The word is what the row at the top calls the place. `null` leaves that row out.
+   `screen<…>(whole = true)` gives it the whole phone, without the bars. The places are `Section` in `shell/Here.kt`: Today, Team, Tasks and Library at the bottom, the rest under More.
 2. Write the screen in its own file in that folder.
 3. Add what it reads to `model/<Group>.kt` and `data/<Group>Api.kt`, and each new model to `contract/<Group>Contract.kt`.
 4. Add a test to `screens/<Group>Test.kt`.
 
-Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox memory search settings spending start tasks team work`.
+Nobody else has to change: no shared list of routes, models, methods or answers exists. The groups are `approvals browser chats connectors home inbox library memory search settings spending start tasks team work`.
 
 A screen looks like this:
 
@@ -54,7 +54,7 @@ fun RunScreen(here: Here, id: String) {
 |---|---|
 | `here.go(RunRoute(id))`, `here.replace(…)`, `here.back()` | Moving. Any route opens over any screen |
 | `here.onBack` | For `Screen(here.onBack)`. Null on the first screen of a section |
-| `here.openChat(task, bot)` | A conversation, always in Chats |
+| `here.openChat(task, bot)` | A conversation, always in Team |
 | `here.sections.open(Section.TEAM, AgentRoute(id))` | Another section, with something over it |
 | `here.api`, `here.computer` | The company, and the whole computer |
 | `here.all` | The shared lists. Do not read them again: agents, teams, tasks, the newest 100 runs, Inbox, pending approvals, bots, budgets, costs, projects, memory pages, proposals, connectors, triggers, tools |
@@ -141,12 +141,14 @@ Failed(words, onRetry = live::refresh); Trouble(work.error); Alert("Saved.", ton
 **Settings**
 
 ```kotlin
-SettingsCard("Run limits", Lucide.Gauge, actions = { … }) { SettingRow("At once", "2 runs") { Button("Change") { … } } }
+SettingLines { SettingLine("Runs at once", "What it does.", "2 runs at once", { Button("Change") { … } }) }   // one line each, in one panel
+Switch("Agents hire without asking you", on, { … }, note = "Off: each hire waits.", strong = true)
+SettingsCard("Voice", Lucide.Mic, actions = { … }) { … }                                                      // what needs more room
 ```
 
-Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`.
+Each card is a file of its own in `screens/settings/`, listed in its section in `SettingsScreen.kt`, and in `lib/SettingsIndex.kt` for the search. A test holds that list to the web's.
 
-**Colours and type:** `Zh.colors.textMuted`, `Zh.type.small`, `Zh.ink`, `Zh.look.alpine`, `Zh.still` (less motion). Never write a colour in a screen. `light` (amber) is only for what needs the owner, `water` only for what runs.
+**Colours and type:** `Zh.colors.textMuted`, `Zh.type.small`, `Zh.ink`, `Zh.look.dark`, `Zh.still` (less motion). Never write a colour in a screen. `light` and the sun (`NeedsDisc`) are only for what needs the owner, always with words or a number. `water` is only for what runs.
 
 **Characters:** `AgentFace(id, name, ring)` knows the bot's look and mood. `Character(look, mood = Mood.READ)` is the large one.
 
@@ -168,7 +170,7 @@ class RunsTest {
 
 - `openApp` starts the whole app against a table of answers. A method that is not in it gets an error, so add only your group's answers, in your own test.
 - `see`, `gone`, `has`, `scrollTo` (what is further down in a list is not there before), `press`, `type`, `enabled`, `sent`, `picture`, `check`. `computer.event("run.updated", data)` is something that happens by itself.
-- `everyLook` draws the four looks and checks 360 and 412 dp with letters at 1.0 and 1.6: nothing wider than the phone, nothing to press below 44 dp or without a name, no words cut.
+- `everyLook` draws light and dark and checks 360 and 412 dp with letters at 1.0 and 1.6: nothing wider than the phone, nothing to press below 44 dp or without a name, no words cut.
 - One test: `./gradlew :shared:jvmTest --tests '*RunsTest*'`. For pictures set `ZEROHEAD_SCREENSHOTS=<folder>`, and look at them.
 - `compileKotlinIosSimulatorArm64` finds what the JVM allows and the iPhone does not. It works on Linux.
 

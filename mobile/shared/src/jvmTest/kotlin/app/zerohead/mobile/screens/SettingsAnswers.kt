@@ -38,7 +38,7 @@ internal val SETTINGS_ANSWERS = ANSWERS + mapOf(
 )
 
 internal fun TestPhone.openSettings(section: String = "General") {
-    see("needs you")
+    see("need you")
     press("More")
     press("Settings")
     see("Theme, run limits, updates and account preferences.")

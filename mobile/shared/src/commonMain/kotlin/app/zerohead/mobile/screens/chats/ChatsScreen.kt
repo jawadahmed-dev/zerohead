@@ -1,6 +1,5 @@
 package app.zerohead.mobile.screens.chats
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -27,7 +27,6 @@ import app.zerohead.mobile.character.CharacterLook
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.rememberLive
-import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.botLine
 import app.zerohead.mobile.lib.botMood
@@ -42,26 +41,22 @@ import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Menu
 import app.zerohead.mobile.parts.MenuItem
-import app.zerohead.mobile.parts.MenuLine
+import app.zerohead.mobile.parts.NeedsDisc
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.RoleTag
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
-import app.zerohead.mobile.screens.inbox.InboxRoute
-import app.zerohead.mobile.shell.CompanyItems
+import app.zerohead.mobile.screens.team.TeamRoute
 import app.zerohead.mobile.shell.Here
-import app.zerohead.mobile.shell.RenameCompany
-import app.zerohead.mobile.shell.Section
-import app.zerohead.mobile.shell.TopSurface
-import app.zerohead.mobile.shell.ViewSwitch
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
-/** The list of bots with their threads. */
+/** The team as a list of chats, each with its threads. */
 @Composable
 fun ChatsScreen(here: Here) = Column {
     val work = rememberWork()
@@ -82,14 +77,14 @@ fun ChatsScreen(here: Here) = Column {
     fun open(bot: BotRow) = work.run {
         here.go(ChatRoute(bot.taskId ?: here.api.chats.open(bot.agentId).taskId, bot.name))
     }
-    ChatsTop(here, query, { query = it }, { newBot = true })
+    TeamTop(here, query, { query = it }, { newBot = true })
     Screen {
         if (work.error != null) item { Trouble(work.error) }
-        live(here.all.bots, "Loading your bots…") { list ->
+        live(here.all.bots, "Loading your team…") { list ->
             if (!list.ready) item { Note("Chats are not ready on the computer. Restart zerohead there.") }
             else if (wanted.isNotEmpty()) {
                 for (bot in orderedBots(list.bots)) {
-                    if (bot.name.contains(wanted, ignoreCase = true)) item("bot/${bot.agentId}") { BotLine(bot, now) { open(bot) } }
+                    if (bot.name.contains(wanted, ignoreCase = true)) item("bot/${bot.agentId}") { BotLine(here, bot, now) { open(bot) } }
                     for (thread in orderedThreads(bot.threads).filter { it.title.contains(wanted, ignoreCase = true) }) {
                         item("thread/${thread.taskId}") { ListRow(thread.title, "${bot.name} · ${threadWord(thread)}", { here.go(ChatRoute(thread.taskId, bot.name)) }, line = false) }
                     }
@@ -114,10 +109,10 @@ fun ChatsScreen(here: Here) = Column {
                     }
                 }
             } else if (list.bots.isEmpty()) item {
-                Note("No bots yet. A bot has its own chat, files and memory.")
-                PlainButton("New bot") { newBot = true }
+                Note("Nobody here yet. Everybody has a chat, files and a memory of their own.")
+                PlainButton("Add a teammate") { newBot = true }
             } else for (bot in orderedBots(list.bots)) {
-                item("bot/${bot.agentId}") { BotLine(bot, now) { open(bot) } }
+                item("bot/${bot.agentId}") { BotLine(here, bot, now) { open(bot) } }
                 val threads = orderedThreads(bot.threads.filter { it.state != "not_sent" || it.titleSource == "owner" })
                 val all = expanded.split(',').contains(bot.agentId)
                 val shown = if (all) threads else threads.take(3)
@@ -143,17 +138,21 @@ fun ChatsScreen(here: Here) = Column {
 }
 
 @Composable
-private fun BotLine(bot: BotRow, now: Long, open: () -> Unit) {
+private fun BotLine(here: Here, bot: BotRow, now: Long, open: () -> Unit) {
     ListRow(
-        bot.name + if (bot.lead) "   Lead" else "",
+        bot.name,
         botLine(bot),
         open,
         line = false,
-        leading = { AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = 34.dp) },
+        noteColor = Zh.colors.textSecondary,
+        beside = (if (bot.lead) "Lead" else here.all.agentList.firstOrNull { it.id == bot.agentId }?.title?.trim()?.ifEmpty { null })?.let { tag -> { RoleTag(tag) } },
+        leading = { AgentFace(bot.agentId, bot.name, look = CharacterLook.of(bot.look, bot.agentId), mood = botMood(bot), size = 42.dp) },
         trailing = {
             Column(horizontalAlignment = Alignment.End) {
                 bot.lastAt?.takeIf { it > 0 }?.let { Note(clockTime(it, now)) }
-                if (bot.unread > 0) Text("${if (bot.unread > 99) "99+" else bot.unread.toString()} new", style = Zh.type.small.copy(fontWeight = Zh.type.strong.fontWeight))
+                val waits = here.all.needsOf[bot.agentId] ?: 0
+                if (waits > 0) NeedsDisc(waits, Modifier.semantics { contentDescription = "$waits ${if (waits == 1) "thing needs" else "things need"} you" })
+                else if (bot.unread > 0) Text("${if (bot.unread > 99) "99+" else bot.unread.toString()} new", style = Zh.type.small.copy(fontWeight = Zh.type.strong.fontWeight))
             }
         },
     )
@@ -186,39 +185,20 @@ private fun ThreadLine(thread: BotThread, last: Boolean, hasRunning: Boolean, op
     }
 }
 
+/** Search over everybody and what was said, a new teammate, and the way to who reports to whom. */
 @Composable
-private fun ChatsTop(here: Here, query: String, onQuery: (String) -> Unit, newBot: () -> Unit) = TopSurface {
-    var open by rememberSaveable { mutableStateOf(false) }
-    var renaming by rememberSaveable { mutableStateOf(false) }
-    val waits = here.all.inbox.value?.needsCount ?: 0
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(6.dp)) {
-        ViewSwitch(here, Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Input(query, onQuery, "Search bots and messages", Modifier.weight(1f), placeholder = "Search")
-            if (query.isNotEmpty()) IconButton(Lucide.X, "Clear the search") { onQuery("") }
-            IconButton(Lucide.Plus, "New bot", onClick = newBot)
-            Box {
-                IconButton(Lucide.Ellipsis, "Menu") { open = true }
-                if (open) Menu("Menu", { open = false }, fromTop = true) {
-                    val close = { open = false }
-                    MenuItem("Company memory", { close(); here.sections.open(Section.MEMORY) }, Lucide.BookOpen)
-                    MenuItem("Old chats", { close(); here.go(OldChatsRoute) }, Lucide.History)
-                    for (section in listOf(Section.ROUTINES, Section.SPENDING, Section.SETTINGS)) {
-                        MenuItem(section.label, { close(); here.sections.open(section) }, section.icon)
-                    }
-                    MenuLine()
-                    CompanyItems(here, { renaming = true }, close)
-                }
+private fun TeamTop(here: Here, query: String, onQuery: (String) -> Unit, newBot: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Input(query, onQuery, "Search the team and messages", Modifier.weight(1f), placeholder = "Search")
+        if (query.isNotEmpty()) IconButton(Lucide.X, "Clear the search") { onQuery("") }
+        IconButton(Lucide.Plus, "Add a teammate", onClick = newBot)
+        Box {
+            IconButton(Lucide.Ellipsis, "More about the team") { open = true }
+            if (open) Menu("Team", { open = false }) {
+                MenuItem("Teams and settings", { open = false; here.go(TeamRoute) }, Lucide.Users)
+                MenuItem("Old chats", { open = false; here.go(OldChatsRoute) }, Lucide.History)
             }
         }
-        val needs = if (waits > 0) "Needs you, $waits" else "Needs you, nothing waits"
-        Row(Modifier.fillMaxWidth().press { here.go(InboxRoute) }.heightIn(min = 44.dp).padding(horizontal = 10.dp)
-            .semantics { contentDescription = needs }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(Lucide.Inbox)
-            Text("Needs you", Modifier.weight(1f))
-            if (waits > 0) Text(if (waits > 99) "99+" else waits.toString(), style = Zh.type.strong, color = Zh.colors.light)
-        }
     }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(if (waits > 0) Zh.colors.light else Zh.colors.line))
-    if (renaming) RenameCompany(here) { renaming = false }
 }

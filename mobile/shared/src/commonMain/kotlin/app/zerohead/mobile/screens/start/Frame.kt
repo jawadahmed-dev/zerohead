@@ -89,7 +89,7 @@ fun ForgetSheet(account: Account, paired: Boolean, onClose: () -> Unit) {
         if (paired) "Forget this computer?" else "Sign out?",
         when {
             offline ->
-                "The service could not be told. You can still remove everything from this phone, and then remove the phone on the computer in Settings → Devices & remote."
+                "The service could not be told. You can still remove everything from this phone, and then remove the phone on the computer in Settings → Phone and other devices."
             paired -> "This phone can then no longer reach it. To come back you need a new code from the computer."
             else -> "This phone is removed from your account and forgets your computers."
         },

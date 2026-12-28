@@ -14,7 +14,8 @@ class MobileWorkLooksTest {
 
     @Test
     fun approvalDetail() = everyLook("approval-detail") {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
         scrollTo("Please send 30 housings to our workshop.")
@@ -22,7 +23,8 @@ class MobileWorkLooksTest {
 
     @Test
     fun openApprovalLinkMarksTheInboxItemReadOnce() = openApp {
-        press("Inbox, 2 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Open approval")
         press("Open approval")
         assertEquals("i1", sent("inbox.mark_read").word("item_id"))
@@ -35,7 +37,8 @@ class MobileWorkLooksTest {
         "bot_files.get" to """{"agent_id":"a1","revision":4,"company_read":false,"files":[{"path":"memory.md","approved":"Saved notes.","state":"waiting","proposal":{"review_id":"proposal-1","message":"Keep the latest preference.","text":"New notes.","created_at":$NOW}}]}""",
         "bot_files.resolve" to """{"agent_id":"a1","revision":5,"company_read":false,"files":[]}""",
     )) {
-        press("Inbox, 1 unread")
+        press("More")
+        press("Inbox")
         scrollTo("Ada suggested a change to its notes")
         press("Ada suggested a change to its notes")
         scrollTo("New notes.")
@@ -60,8 +63,7 @@ class MobileWorkLooksTest {
         "runs.log" to """{"entries":[{"seq":1,"at":$NOW,"event":{"type":"text","text":"I will check shipping."}}]}""",
         "attachments.list" to """{"attachments":[]}""",
     )) {
-        press("Tasks")
-        scrollTo("Runs")
+        press("More")
         press("Runs")
         scrollTo("Ada on Compare the prices of three suppliers")
         press("Ada on Compare the prices of three suppliers")

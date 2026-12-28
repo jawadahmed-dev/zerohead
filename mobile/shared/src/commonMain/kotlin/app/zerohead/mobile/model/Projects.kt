@@ -50,6 +50,10 @@ data class Routine(
     @SerialName("next_due_at") val nextDueAt: Long? = null,
     @SerialName("last_note") val lastNote: String? = null,
     @SerialName("last_at") val lastAt: Long? = null,
+    /** `created`, `skipped` or `paused`: what came of the last due time. */
+    @SerialName("last_outcome") val lastOutcome: String? = null,
+    /** The task it made that is still open. */
+    @SerialName("open_task_id") val openTaskId: String? = null,
 )
 
 @Serializable

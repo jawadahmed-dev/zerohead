@@ -6,6 +6,7 @@ import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.Budgets
 import app.zerohead.mobile.model.Connector
 import app.zerohead.mobile.model.HarnessInfo
+import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.model.MemoryProposal
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.SpendFault
@@ -17,8 +18,8 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 /*
- * The agents' state of one company: a port of `web/src/lib/agentsState.ts` with its tests. It tints
- * the page, is the sentence at the top of Home, and says what each agent does.
+ * The agents' state of one company: a port of `web/src/lib/agentsState.ts` with its tests. It is the
+ * sentence at the top of Today, and says what each agent does.
  */
 
 /** When several apply, the first wins. */
@@ -47,6 +48,11 @@ sealed interface Need {
 
     data class ToApprove(val approval: Approval) : Need {
         override val key get() = "approval:${approval.id}"
+    }
+
+    /** Something an agent asked and only the owner can answer. It is in the Inbox too. */
+    data class Asked(val item: InboxItem) : Need {
+        override val key get() = "asked:${item.id}"
     }
 
     data class PickAgent(val task: Task, val team: Team) : Need {
@@ -92,6 +98,8 @@ class AgentsStateInput(
     val approvals: List<Approval> = emptyList(),
     val proposals: List<MemoryProposal> = emptyList(),
     val budgets: Budgets = Budgets(),
+    /** The Inbox. Only what is asked there and nowhere else counts ([onlyAsked]). */
+    val inbox: List<InboxItem> = emptyList(),
     /** Failed runs that the owner has not opened. */
     val unseenFailed: List<Run> = emptyList(),
     /** The newest runs. */
@@ -122,6 +130,29 @@ class AgentsStateResult(
     val runningAgentIds: List<String> = running.map { it.agentId }.distinct()
 }
 
+private val ASKED = setOf("question", "action_needed", "decision", "run_limit")
+
+/**
+ * What waits for the owner in the Inbox and is no other need: a question, something to do, a decision,
+ * or a limit to raise. Approvals, team tasks, proposals and files are asked on their own.
+ */
+fun onlyAsked(items: List<InboxItem>): List<InboxItem> = items.filter { it.doneAt == null && it.kind in ASKED }.sortedBy { it.createdAt }
+
+/** Whose need it is. A run that failed is its agent's too, though it is no question of that agent. */
+val Need.agentId: String?
+    get() = when (this) {
+        is Need.ToApprove -> approval.agentId
+        is Need.Asked -> item.agentId
+        is Need.HeldAgent -> agent.id
+        is Need.AgentFiles -> agent.id
+        is Need.FailedRun -> run.agentId
+        else -> null
+    }
+
+/** How many of the needs are each agent's own, for the number beside its name. */
+fun needsByAgent(needs: List<Need>): Map<String, Int> =
+    needs.filter { it !is Need.FailedRun }.mapNotNull { it.agentId }.groupingBy { it }.eachCount()
+
 private fun Agent.heldBy(scope: String) = holds.any { it.type == "budget_reached" && it.scope == scope }
 
 fun heldByCompanyBudget(agent: Agent) = agent.heldBy("company")
@@ -149,6 +180,7 @@ fun computeAgentsState(input: AgentsStateInput): AgentsStateResult {
         val onOpenRouter = if (input.openRouterKeySet == false) agents.filter { it.status == "active" && needsInstallKey(it) } else emptyList()
         if (onOpenRouter.isNotEmpty()) add(Need.OpenRouterKey(onOpenRouter, input.openRouterWaiting))
         input.approvals.filter { it.status == "pending" }.sortedBy { it.createdAt }.forEach { add(Need.ToApprove(it)) }
+        onlyAsked(input.inbox).forEach { add(Need.Asked(it)) }
         input.teamTasks.forEach { add(Need.PickAgent(it.task, it.team)) }
         input.connectors.filter { it.kind == "composio" && it.enabled && it.composio?.accountStatus == "expired" }.sortedBy { it.name }
             .forEach { add(Need.ComposioExpired(it)) }
@@ -215,7 +247,7 @@ fun homeSentence(result: AgentsStateResult, agentName: (String) -> String, now: 
     }
 }
 
-/** Home shows at most three things, then "Show all N". */
+/** Today shows at most three things, then "Show all N". */
 const val NEEDS_SHOWN = 3
 
 /** Whether a face shows somebody at work, or one that waits for the owner. */

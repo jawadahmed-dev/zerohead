@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 
 /** What the row at the top of a screen opens over it. */
 fun NavGraphBuilder.searchScreens(here: Here) {
-    screen<SearchRoute>(null) { SearchScreen(here) }
-    screen<CaptureRoute>(null) { CaptureScreen(here) }
-    screen<OperatorRoute>(null) { it.toRoute<OperatorRoute>().let { route -> OperatorScreen(here, route.text, route.submit) } }
+    screen<SearchRoute> { SearchScreen(here) }
+    screen<CaptureRoute> { CaptureScreen(here) }
+    screen<OperatorRoute> { it.toRoute<OperatorRoute>().let { route -> OperatorScreen(here, route.text, route.submit) } }
 }

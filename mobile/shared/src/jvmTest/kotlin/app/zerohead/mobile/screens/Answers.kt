@@ -56,6 +56,7 @@ val ANSWERS: Map<String, String> = mapOf(
     "budgets.list" to """{"budgets":[{"id":"b1","scope":"company","limit_e7":2000000000,"warn_percent":80,"hard_stop":true,"reservation_e7":5000000}]}""",
     "costs.summary" to """{"rows":[{"agent_id":"a1","cost_e7":620000000,"estimated_cost_e7":0,"unpriced_input_tokens":0,"unpriced_output_tokens":0},{"agent_id":"a2","cost_e7":118000000,"estimated_cost_e7":0,"unpriced_input_tokens":0,"unpriced_output_tokens":0}]}""",
     "memory.list" to """{"pages":[]}""",
+    "attachments.list_company" to """{"items":[],"total_count":0}""",
     "memory.proposals" to """{"proposals":[]}""",
     "connectors.list" to """{"connectors":[]}""",
     "triggers.list" to """{"triggers":[]}""",
@@ -64,6 +65,7 @@ val ANSWERS: Map<String, String> = mapOf(
     "openrouter.status" to """{"key":{"set":false}}""",
     "openrouter.waiting" to """{"agents":[]}""",
     "update.status" to """{"mode":"notify","running":"0.35.0","phase":{"state":"idle"},"runs_going":0}""",
+    "routines.list" to """{"routines":[]}""",
     "lenses.list" to "[]",
     "companies.update" to """{"company":{"id":"c1","name":"Acme"}}""",
 )

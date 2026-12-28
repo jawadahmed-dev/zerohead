@@ -10,6 +10,6 @@ import kotlinx.serialization.Serializable
 @Serializable data class ApprovalRoute(val id: String)
 
 fun NavGraphBuilder.approvalScreens(here: Here) {
-    screen<ApprovalsRoute>("Approvals") { ApprovalsScreen(here) }
-    screen<ApprovalRoute>("Approvals") { ApprovalScreen(here, it.toRoute<ApprovalRoute>().id) }
+    screen<ApprovalsRoute> { ApprovalsScreen(here) }
+    screen<ApprovalRoute> { ApprovalScreen(here, it.toRoute<ApprovalRoute>().id) }
 }
