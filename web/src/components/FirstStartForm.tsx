@@ -18,8 +18,8 @@ import { Button, Field, Input, Textarea } from "./ui";
 
 /**
  * With no company yet (`plan/51` §3): the bot's name, what it should help with, and the company's
- * name. One press makes both and opens the chat. The bot does not introduce itself, so nothing runs
- * until the owner writes.
+ * name. One press makes both and opens the chat. The bot is the company's lead and
+ * writes first: its introduction is one run.
  */
 export function FirstStartForm() {
   const id = useId();
@@ -89,7 +89,7 @@ export function FirstStartForm() {
       changeFirstStart({ company_id: companyId });
       // The company is this start's own, so a bot in it is the one an earlier press made.
       const { agents } = await client.rpc("agents.list", { company_id: companyId });
-      const bot = agents[0] ?? (await createAgent.mutateAsync(newBotParams(companyId, { name, what, harness: tool.harness, model: null })));
+      const bot = agents[0] ?? (await createAgent.mutateAsync({ ...newBotParams(companyId, { name, what, harness: tool.harness, model: null }), introduce: true }));
       setActiveCompanyId(companyId);
       if (alive.current) void navigate(chatPath({ agentId: bot.id }), { replace: true, state: { focusBox: true } });
       endFirstStart();
@@ -149,7 +149,7 @@ export function FirstStartForm() {
         {tool && signedOut ? (
           <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}, once you are signed in to it.</p>
         ) : tool ? (
-          <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}. Nothing runs until you write.</p>
+          <p className="tk-note">It answers with {ADAPTER_LABELS[tool.harness]}. It writes to you first.</p>
         ) : harnesses.isError ? (
           <p className="tk-note" role="alert">
             Your tools could not be checked.{" "}

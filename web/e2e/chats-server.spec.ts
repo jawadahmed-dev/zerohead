@@ -176,7 +176,7 @@ test("the first start, files, questions, two windows and a restart with a real s
       await expect(box(page)).toBeEnabled();
     };
 
-    // ---- One press makes a company and a bot, and nothing runs until he writes ----
+    // ---- One press makes a company and a bot, which writes first ----
     await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
     await page.getByLabel("Bot’s name").fill("Ada");
     await page.getByLabel("What should it help with?").fill("Plan the week");
@@ -192,22 +192,23 @@ test("the first start, files, questions, two windows and a restart with a real s
     const ada = agents[0]!.id;
     const runs = async (agent_id: string) =>
       (await rpc<{ runs: { status: string }[] }>(page, "runs.list", { company_id, agent_id })).runs.map((run) => run.status);
-    expect(await runs(ada), "a first start runs nothing").toEqual([]);
+    await expect(said(page, HELLO)).toHaveCount(1);
+    await expect.poll(() => runs(ada), "it introduces itself once").toEqual(["succeeded"]);
 
     // ---- A file goes with the message, and is still there after a reload ----
     await page.getByLabel("Files to add").setInputFiles({ name: "desk.png", mimeType: "image/png", buffer: PNG });
     await send(page, "What is on this picture?");
-    await expect(said(page, HELLO)).toHaveCount(1);
+    await expect(said(page, HELLO)).toHaveCount(2);
     const picture = mine(page, "What is on this picture?").locator("img");
     await expect(picture).toHaveCount(1);
     await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
     await page.reload();
     await expect(picture).toHaveCount(1);
-    expect(await runs(ada), "only what he wrote ran").toEqual(["succeeded"]);
+    expect(await runs(ada), "only what he wrote ran").toEqual(["succeeded", "succeeded"]);
 
     // ---- A thread from one message, whose summary cannot be written, is written by the owner ----
     const threadFrom = async () => {
-      const reply = page.locator("[data-seq]", { hasText: HELLO });
+      const reply = page.locator("[data-seq]", { hasText: HELLO }).last();
       await reply.getByRole("button", { name: "More for this message" }).click();
       await page.getByRole("menuitem", { name: /^Start a thread here/ }).click();
       await expect(pane(page).getByText(/starts with a short summary of the main chat/)).toBeVisible();
@@ -223,7 +224,7 @@ test("the first start, files, questions, two windows and a restart with a real s
     const starts = pane(page).getByRole("button", { name: /^Starts from .* · 1 point/ });
     await starts.click();
     await expect(page.locator(".chat-points")).toHaveText("The picture is of a desk.");
-    expect(await runs(ada), "its own words run nothing").toEqual(["succeeded", "failed", "succeeded"]);
+    expect(await runs(ada), "its own words run nothing").toEqual(["succeeded", "failed", "succeeded", "succeeded"]);
 
     // ---- Who is in Chats: the team, one on its own, and no program ----
     const make = async (name: string, more: Record<string, unknown> = {}, env: Record<string, string> = {}) =>

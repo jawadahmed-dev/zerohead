@@ -87,7 +87,7 @@ The list first, then one chat full screen with a back arrow. **There is no botto
 
 ### The first start
 
-With no company yet, the first screen asks three things: the bot's name, what it should help with, and the company's name ("Personal" is filled in). **Start chatting** makes both and opens the chat. Nothing runs until the owner writes. Templates and import stay one click away. Settings and Skills open without a company, as now.
+With no company yet, the first screen asks three things: the bot's name, what it should help with, and the company's name ("Personal" is filled in). **Start chatting** makes both and opens the chat. The bot writes first, which is one run (the owner, 2026-12-28; before, nothing ran until he wrote). Templates and import stay one click away. Settings and Skills open without a company, as now.
 
 ### Alerts
 
@@ -397,7 +397,7 @@ Going back is switching the view. The messages and files of the old Chat and of 
 1. **Two views**, with today's as the default.
 2. **A bot may ask its own team freely.** For any other bot the owner is asked once.
 3. **One message may start 12 runs** before the bot stops and asks to continue.
-4. **A lead bot:** the owner can pin any bot as the lead. It is first in the list and is not a new kind of bot. The first bot of a company is the lead from the start (the owner, 2026-12-27).
+4. **A lead bot:** the owner can pin any bot as the lead. It is first in the list and is not a new kind of bot. The first bot of a company is the lead from the start (the owner, 2026-12-27). It is the most proactive bot from its first message on (the owner, 2026-12-28): its first reply has a plan, a first piece of work and a routine to approve, and its prompts tell it to move things forward (`initiative_section`). It gets no run of its own for that.
 5. **Every agent is a bot by itself**, with two ways of working (§2.1).
 6. **The Chat without a bot is removed** once a bot's chat can do the same (§4.1).
 7. **The build is shared by several agents**, after he has tried the mockup and said go.

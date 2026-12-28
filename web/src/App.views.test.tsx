@@ -338,7 +338,7 @@ describe("the first start", () => {
     fake.bot(ADA, { task_id: undefined });
   });
 
-  it("makes a company and a bot with one press and opens its chat, and starts nothing", async () => {
+  it("makes a company and a bot with one press and opens its chat, where the bot writes first", async () => {
     const { path, asked } = await open("/", { companies: [], handlers: handlers() });
     await fill();
     expect(screen.getByLabelText("Company name")).toHaveValue("Personal");
@@ -347,7 +347,7 @@ describe("the first start", () => {
     expect(path()).toBe("/chats/agent-1");
     expect(asked("companies.create").map((call) => call.params)).toEqual([{ name: "Personal" }]);
     expect(asked("agents.create").map((call) => call.params)).toEqual([
-      { company_id: COMPANY.id, name: "Ada", title: "Help me plan", adapter: "claude_code" },
+      { company_id: COMPANY.id, name: "Ada", title: "Help me plan", adapter: "claude_code", introduce: true },
     ]);
     expect(asked("bot_chats.send")).toHaveLength(0);
     // The start says nothing about the view the app opens with.
