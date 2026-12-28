@@ -325,7 +325,7 @@ function askOf(item: InboxItem, bot: string, limitShown: boolean): Ask["entry"] 
     case "question":
     case "decision":
     case "action_needed":
-      return { kind: "request", id: item.id, request: { type: "question", question: title, options: item.options, ...detail } };
+      return { kind: "request", id: item.id, request: { type: "question", question: title, options: item.options ?? [], ...detail } };
     case "approval":
       return item.approval_id
         ? { kind: "request", id: item.approval_id, request: { type: "approval", title: title || `${bot} asks for your approval`, ...detail } }

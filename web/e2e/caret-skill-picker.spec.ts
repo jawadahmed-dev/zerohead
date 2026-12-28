@@ -93,8 +93,9 @@ test("picks skills at the caret on every message box", async ({ page }) => {
 
           // On a later line, right before a word.
           await input.fill("Look back\nSummarize the week");
-          await input.press("Home");
-          for (let i = 0; i < "Summarize ".length; i++) await input.press("ArrowRight");
+          // From the end of the text: Home and End stop where a narrow box wraps the line.
+          await input.press("ControlOrMeta+End");
+          for (let i = 0; i < "the week".length; i++) await input.press("ArrowLeft");
           await input.pressSequentially("/weekly");
           const before = await draft(input);
           expect(before).toBe("Look back\nSummarize /weekly|the week");
@@ -106,7 +107,7 @@ test("picks skills at the caret on every message box", async ({ page }) => {
           expect(after).toBe("/weekly-digest Look back\nSummarize |the week");
           await expect(input).toBeFocused();
           expect(calls).toEqual([]);
-          await input.press("End");
+          await input.press("ControlOrMeta+End");
           await input.pressSequentially("end");
           const edited = await input.inputValue();
           expect(edited).toBe("/weekly-digest Look back\nSummarize the weekend");

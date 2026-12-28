@@ -63,6 +63,12 @@ async function open(entry = "/chats", options: { level?: number; handlers?: RpcH
   return { ...shell, news, path: () => shell.router.state.location.pathname + shell.router.state.location.search };
 }
 
+/** The phone's layout, for the tests that open a page after this. */
+const onPhone = () =>
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), addEventListener: () => {}, removeEventListener: () => {} }));
+const main = () => within(screen.getByRole("main"));
+const sidebar = () => screen.getByRole("complementary", { name: "Sidebar" });
+
 /** The field: a plain one, or with the menu of `/`. */
 const box = () => screen.getByLabelText(/^(Message Ada|Write in this thread)$/);
 /** What is said in the chat, and not in the list. */
@@ -101,16 +107,34 @@ beforeEach(() => {
   ]);
   fake.bot(BO);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("where it is", () => {
-  it("shows the bots, then a chat, then a thread, without the sidebar of Workspace", async () => {
+  it("opens the chat of the lead on a computer, with the team in the sidebar and the search kept", async () => {
+    // Neither the first in the list nor the newest.
+    fake.bots = new Map([...fake.bots].reverse());
+    Object.assign(fake.bots.get(BO.id)!, { pinned: true, last_at: Date.now() });
+    const { path } = await open("/chats?q=email");
+    expect(await said("Hello. What shall I do?")).toBeInTheDocument();
+    expect(path()).toBe("/chats/agent-1?q=email");
+    expect(screen.getByRole("searchbox")).toHaveValue("email");
+    expect(screen.queryByRole("navigation", { name: "Chats" })).toBeNull();
+    await userEvent.click(within(sidebar()).getByRole("link", { name: /^Bo/ }));
+    expect(path()).toBe("/chats/agent-2");
+  });
+
+  it("shows the bots on a phone, then a chat, then a thread", async () => {
+    onPhone();
     const { path } = await open();
+    expect(path()).toBe("/chats");
     const rail = await screen.findByRole("navigation", { name: "Chats" });
-    expect(screen.queryByRole("complementary", { name: "Sidebar" })).toBeNull();
-    expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
     await userEvent.click(await within(rail).findByRole("link", { name: /^Ada, lead/ }));
     expect(path()).toBe("/chats/agent-1");
+    // One conversation has the whole screen.
+    expect(screen.queryByRole("navigation", { name: "Primary navigation" })).toBeNull();
     expect(await said("Hello. What shall I do?")).toBeInTheDocument();
     await userEvent.click(within(rail).getByRole("link", { name: /Launch email/ }));
     expect(path()).toBe("/chats/agent-1/t-email");
@@ -158,12 +182,13 @@ describe("where it is", () => {
     fake.ready = true;
     fake.bots.clear();
     await open();
-    expect(await screen.findByText(/No bots yet/)).toBeInTheDocument();
+    expect(await main().findByText(/Nobody here yet/)).toBeInTheDocument();
+    expect(main().getByRole("button", { name: "Add a teammate" })).toBeInTheDocument();
     cleanup();
     fake.refuse.set("bot_chats.list", { code: "internal", message: "disk" });
     await open();
-    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/No bots yet/)).toBeInTheDocument();
+    await userEvent.click(await main().findByRole("button", { name: "Try again" }));
+    expect(await main().findByText(/Nobody here yet/)).toBeInTheDocument();
   });
 });
 
@@ -257,11 +282,15 @@ describe("writing", () => {
     expect(box()).toHaveValue("Half a thought");
   });
 
-  it("draws neither the list nor the messages for a press of a key", async () => {
+  it.each([
+    ["a computer", false],
+    ["a phone", true],
+  ])("draws neither the list nor the messages for a press of a key on %s", async (_, phone) => {
+    if (phone) onPhone();
     await open("/chats/agent-1");
     await said("Hello Ada");
     await write("a");
-    const rail = screen.getByRole("navigation", { name: "Chats" });
+    const rail = phone ? screen.getByRole("navigation", { name: "Chats" }) : sidebar();
     const pane = screen.getByRole("region", { name: "Messages with Ada" });
     const changed = vi.fn();
     const watch = new MutationObserver(changed);
@@ -501,12 +530,14 @@ describe("messages", () => {
     fake.end("chat-ada", "Free?", { cost_e7: undefined });
     await open("/chats/agent-1");
     expect(await screen.findByText(/Price not known/)).toBeInTheDocument();
-    expect(screen.queryByText(/\$0\.00/)).toBeNull();
+    // The sidebar says what the company spent, which can be nothing.
+    expect(main().queryByText(/\$0\.00/)).toBeNull();
   });
 });
 
 describe("threads", () => {
-  it("starts one from the bot's row in the list", async () => {
+  it("starts one from the bot's row in the list of a phone", async () => {
+    onPhone();
     const { path, news } = await open("/chats/agent-1");
     await said("Hello Ada");
     const rail = screen.getByRole("navigation", { name: "Chats" });
@@ -516,7 +547,13 @@ describe("threads", () => {
     await waitFor(() => expect(box()).toHaveFocus());
   });
 
-  it("starts one, shows what it starts from, and leaves nothing behind when nothing is written", async () => {
+  it.each([
+    ["a computer", false],
+    ["a phone", true],
+  ])("starts one, shows what it starts from, and leaves nothing behind when nothing is written on %s", async (_, phone) => {
+    if (phone) onPhone();
+    // Where the threads are listed: the panel beside the chat, or the list of bots.
+    const listed = () => within(phone ? screen.getByRole("navigation", { name: "Chats" }) : screen.getByRole("region", { name: "Threads" }));
     const { path, news, router } = await open("/chats/agent-1");
     await said("Hello Ada");
     await userEvent.click(within(document.querySelector<HTMLElement>(".chat-top")!).getByRole("button", { name: "New thread" }));
@@ -524,19 +561,18 @@ describe("threads", () => {
     expect(path()).toBe("/chats/agent-1/thread-1");
     expect(await screen.findByText(/Ada starts with a short summary of the main chat/)).toBeInTheDocument();
     await waitFor(() => expect(box()).toHaveFocus());
-    const rail = screen.getByRole("navigation", { name: "Chats" });
-    expect(within(rail).getByRole("link", { name: /New thread/ })).toBeInTheDocument();
+    expect(listed().getByRole("link", { name: /New thread/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start without it" }));
     await news();
     expect(await screen.findByText(/with its files only/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Use the summary" }));
     await news();
     await act(async () => router.navigate("/chats/agent-1"));
-    await waitFor(() => expect(within(rail).queryByRole("link", { name: /New thread/ })).toBeNull());
+    await waitFor(() => expect(listed().queryByRole("link", { name: /New thread/ })).toBeNull());
     await act(async () => router.navigate("/chats/agent-1/thread-1"));
     await write("A draft");
     await act(async () => router.navigate("/chats/agent-1"));
-    expect(within(rail).getByRole("link", { name: /New thread.*Not sent/ })).toBeInTheDocument();
+    expect(listed().getByRole("link", { name: /New thread.*Not sent/ })).toBeInTheDocument();
   });
 
   it("starts one from a message", async () => {
@@ -782,7 +818,49 @@ describe("work a bot starts", () => {
 });
 
 describe("search, results and the panel", () => {
-  it("finds messages in every chat and opens the place", async () => {
+  it("opens Add a teammate once, and not again with Back", async () => {
+    const { router } = await open("/chats/agent-1");
+    await said("Hello Ada");
+    await act(async () => void router.navigate("/chats", { state: { newBot: true } }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("opens the search of all chats on a computer, uses it and closes it", async () => {
+    const { path, router } = await open("/chats/agent-1");
+    await said("Hello Ada");
+    const button = () => screen.getByRole("button", { name: "Search all chats" });
+    const search = () => screen.queryByRole("navigation", { name: "Search all chats" });
+    expect(search()).toBeNull();
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(button());
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("searchbox")).toHaveFocus();
+    await userEvent.keyboard("email");
+    await userEvent.click(within(await screen.findByRole("region", { name: "Messages found" })).getByRole("link", { name: /is ready/ }));
+    expect(path()).toBe("/chats/agent-1/t-email?at=2&q=email");
+    await waitFor(() => expect(document.querySelector('[data-seq="2"][data-marked]')).not.toBeNull());
+    await act(async () => router.navigate(-1));
+    expect(path()).toBe("/chats/agent-1?q=email");
+    expect(screen.getByRole("searchbox")).toHaveValue("email");
+    // Each way out also takes the words out of the address, so it does not open again.
+    await userEvent.click(screen.getByRole("button", { name: "Close the search" }));
+    expect(search()).toBeNull();
+    await waitFor(() => expect(path()).toBe("/chats/agent-1"));
+    await userEvent.click(button());
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    await userEvent.keyboard("{Escape}");
+    expect(search()).toBeNull();
+    expect(button()).toHaveFocus();
+    await userEvent.click(button());
+    await userEvent.click(button());
+    expect(search()).toBeNull();
+  });
+
+  it("finds messages in every chat on a phone and opens the place", async () => {
+    onPhone();
     const { path, router } = await open();
     await userEvent.type(await screen.findByRole("searchbox"), "email");
     const hits = await screen.findByRole("region", { name: "Messages found" });
@@ -861,19 +939,23 @@ describe("search, results and the panel", () => {
     expect(within(panel).getByRole("button", { name: /^Look and voice/ })).toHaveTextContent("Dry humour");
   });
 
-  it("makes a bot and opens its chat", async () => {
+  it.each([
+    ["a computer", false],
+    ["a phone", true],
+  ])("makes a bot and opens its chat on %s", async (_, phone) => {
+    if (phone) onPhone();
     const cy: Agent = { ...ADA, id: "agent-3", name: "Cy" };
     const create = vi.fn(() => {
       fake.bot(cy);
       return { agent: cy };
     });
     const harness = { harness: "claude_code", state: "connected", install: {}, sign_in: { state: "unknown" } };
-    const { path } = await open("/chats", { handlers: { "agents.create": create, "harness.list": () => ({ harnesses: [harness] }) } });
-    await userEvent.click(await screen.findByRole("button", { name: "New bot" }));
+    const { path } = await open(phone ? "/chats" : "/chats/agent-2", { handlers: { "agents.create": create, "harness.list": () => ({ harnesses: [harness] }) } });
+    await userEvent.click(phone ? await screen.findByRole("button", { name: "New bot" }) : within(sidebar()).getByRole("link", { name: "Add a teammate" }));
     await userEvent.type(await screen.findByRole("textbox", { name: "Name" }), "Cy");
     await userEvent.type(screen.getByRole("textbox", { name: "What should it do?" }), "Answers customers");
     await userEvent.click(screen.getByRole("button", { name: "Create bot" }));
-    expect(create).toHaveBeenCalledWith({ company_id: "comp-1", name: "Cy", title: "Answers customers", adapter: "claude_code", introduce: true });
+    expect(create).toHaveBeenCalledExactlyOnceWith({ company_id: "comp-1", name: "Cy", title: "Answers customers", adapter: "claude_code", introduce: true });
     await waitFor(() => expect(path()).toBe("/chats/agent-3"));
   });
 

@@ -32,6 +32,7 @@ import {
   hasNoteRecall,
   hasOperator,
   hasLenses,
+  hasMediaLibrary,
   hasPersonalSkills,
   hasQuickCapture,
   hasRoutines,
@@ -39,7 +40,7 @@ import {
   hasChatWriter,
 } from "../api/serverInfo";
 import type { Agent, CompanyId, MemorySearchHit, Task } from "../api/types";
-import { chatPath } from "../lib/botChats/address";
+import { chatPath, isChatsPath } from "../lib/botChats/address";
 import { formatErrorMessage } from "../lib/errors";
 import { memoryPageHref } from "../lib/memory";
 import {
@@ -51,8 +52,6 @@ import {
 import { OPERATOR_SETTINGS_PATH, SETTINGS_SECTIONS } from "../lib/settings";
 import { setTheme } from "../lib/theme";
 import { useSwitchCompany } from "../lib/useSwitchCompany";
-import { useSwitchView } from "../lib/useSwitchView";
-import { viewOf } from "../lib/view";
 import { visibleMoreItems } from "./MoreMenu";
 import { OperatorPanel } from "./operator/OperatorPanel";
 import { useOperatorSession } from "./operator/useOperatorSession";
@@ -96,7 +95,7 @@ interface Destination {
 }
 
 interface QuickAction {
-  id: "new_task" | "open_chat" | "switch_view" | "switch_theme" | "pause_all_routines";
+  id: "new_task" | "open_chat" | "switch_theme" | "pause_all_routines";
   label: string;
   meta?: string;
   run: () => void;
@@ -176,8 +175,7 @@ export function WorkspaceBar({
   const memoryPagesQuery = useMemoryPages(searchOpen ? companyId : null);
   // Bots and threads by name, and the messages in them, each asked for only while this is open.
   const chatsOn = Boolean(companyId) && hasBotChats(server);
-  const inChats = viewOf(pathname) === "chats";
-  const switchView = useSwitchView();
+  const inChats = isChatsPath(pathname);
   const botsQuery = useBotChats(companyId, searchOpen && chatsOn);
   const operatorConfigQuery = useOperatorConfig(searchOpen && operatorSupported);
   const pauseRoutine = usePauseRoutine();
@@ -249,17 +247,10 @@ export function WorkspaceBar({
     ...(companyId ? navigation : []),
     ...(chatsOn ? [{ to: "/chats", label: "Chats" }] : []),
     ...(hasChatWriter(server) ? [{ to: "/chat", label: "Chat" }] : []),
-    ...(hasPersonalSkills(server) ? [{ to: "/skills", label: "Skills" }] : []),
+    ...(companyId && hasPersonalSkills(server) ? [{ to: "/skills", label: "Skills" }] : []),
     ...visibleMoreItems(server, !!companyId),
-    ...(companyId ? [{ to: "/runs", label: "Runs" }] : []),
+    ...(companyId && hasMediaLibrary(server) ? [{ to: "/media", label: "Files" }] : []),
   ];
-  const current = destinations.find(
-    ({ to }) =>
-      pathname === to ||
-      pathname.startsWith(to + "/") ||
-      (to === "/budgets" && pathname === "/usage"),
-  );
-
   // These sheets can open from a keyboard shortcut as well as a button.
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback(
@@ -482,17 +473,6 @@ export function WorkspaceBar({
         },
       });
     }
-    if (chatsOn) {
-      actions.push({
-        id: "switch_view",
-        label: inChats ? "Switch to Workspace" : "Switch to Chats",
-        meta: "Action",
-        run: () => {
-          close(true);
-          switchView(inChats ? "workspace" : "chats");
-        },
-      });
-    }
     actions.push({
       id: "switch_theme",
       label: "Switch theme",
@@ -562,8 +542,6 @@ export function WorkspaceBar({
     close,
     navigate,
     chatsOn,
-    inChats,
-    switchView,
   ]);
 
   async function executePauseAllRoutines() {
@@ -1134,7 +1112,7 @@ export function WorkspaceBar({
                     <span className="workspace-hit-label">
                       {action.id === "new_task" ? (
                         <Plus className="icon" aria-hidden="true" />
-                      ) : action.id === "open_chat" || action.id === "switch_view" ? (
+                      ) : action.id === "open_chat" ? (
                         <MessagesSquare className="icon" aria-hidden="true" />
                       ) : action.id === "switch_theme" ? (
                         <Contrast className="icon" aria-hidden="true" />
@@ -1198,18 +1176,9 @@ export function WorkspaceBar({
 
   return (
     <header className="workspace-bar">
-      <div className="workspace-where">
-        <strong>{companyName ?? "zerohead"}</strong>
-        {current ? (
-          <span>
-            <span className="divider"> / </span>
-            {current.label}
-          </span>
-        ) : null}
-      </div>
       <button
         type="button"
-        className="btn btn-plain"
+        className="btn btn-plain workspace-search"
         aria-label="Search workspace"
         aria-keyshortcuts="Control+k Meta+k"
         onClick={() => open("search")}
@@ -1222,6 +1191,7 @@ export function WorkspaceBar({
           type="button"
           className="btn btn-plain"
           aria-label="Capture"
+          title="Capture"
           aria-keyshortcuts="Control+. Meta+. c"
           onClick={() => open("capture")}
         >
@@ -1230,9 +1200,9 @@ export function WorkspaceBar({
         </button>
       )}
       {companyId ? (
-        <button type="button" className="btn workspace-create" onClick={() => open("task")}>
+        <button type="button" className="btn btn-plain workspace-create" title="New task" onClick={() => open("task")}>
           <Plus className="icon" aria-hidden="true" />
-          New task
+          <span>New task</span>
         </button>
       ) : null}
       {dialog === "capture" && canCapture && companyId && (

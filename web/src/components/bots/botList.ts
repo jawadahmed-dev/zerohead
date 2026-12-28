@@ -1,4 +1,4 @@
-import type { Mood } from "../character/moods";
+import type { Mood } from "@zerohead/design/character";
 import type { BotRow, BotState, ThreadRow, ThreadState } from "./types";
 
 /** The word beside a thread (plan 51 §4.2). The colour only repeats it. */

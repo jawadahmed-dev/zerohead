@@ -12,7 +12,7 @@ import {
   onlyCompany,
 } from "./helpers";
 
-// Home and the shell against the real server and the fake agent, in each agents' state, at a
+// Today and the shell against the real server and the fake agent, in each agents' state, at a
 // computer's and a phone's size, in both themes. Screenshots go to e2e/screenshots (and to
 // ZEROHEAD_E2E_SCREENSHOT_COPY_DIR when it is set).
 
@@ -37,16 +37,16 @@ async function createAgent(page: Page, size: Size, name = "Ada") {
   await expect(page.getByRole("main").getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
 }
 
-/** Gives a task to Ada with New task in the bar above, which opens the task, and goes back Home. */
-async function giveTaskFromHome(page: Page, size: Size, title: string) {
-  await openSection(page, size.isPhone, "Home");
+/** Gives a task to Ada with New task beside the search, which opens the task, and goes back to Today. */
+async function giveTaskFromTheTop(page: Page, size: Size, title: string) {
+  await openSection(page, size.isPhone, "Today");
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("dialog", { name: "New task" });
   await form.getByLabel("Title", { exact: true }).fill(title);
   await form.getByLabel("Assignee", { exact: true }).selectOption({ label: "Ada — Engineer" });
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(page).toHaveURL(/\/tasks\//);
-  await openSection(page, size.isPhone, "Home");
+  await openSection(page, size.isPhone, "Today");
 }
 
 /** Light, then dark, screenshots of what is on screen, with the layout checked in each. */
@@ -65,7 +65,7 @@ async function shoot(page: Page, size: Size, name: string) {
 const state = (page: Page) => page.locator("html").getAttribute("data-agents-state");
 
 for (const size of SIZES) {
-  test(`Home walks from quiet to at work to finished, with the sidebar showing it, at ${size.name}`, async ({
+  test(`Today walks from quiet to at work to finished, with the sidebar showing it, at ${size.name}`, async ({
     browser,
   }) => {
     ensureScreenshotDirs();
@@ -86,38 +86,34 @@ for (const size of SIZES) {
       await pairAndCreateCompany(page, server, "Acme Robotics");
       await createAgent(page, size);
 
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("All quiet.");
       expect(await state(page)).toBe("quiet");
       await expect(page.getByText("Nothing has finished today.")).toBeVisible();
 
-      // One way to a new task: the button in the bar.
-      await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
-
       const title = "Fix the login redirect";
-      await giveTaskFromHome(page, size, title);
+      await giveTaskFromTheTop(page, size, title);
 
-      // At work: the sentence, the running row with the latest line, and the sidebar.
+      // At work: the sentence, the running row with the latest line, the landscape and the sidebar.
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One agent is at work.", {
         timeout: 30_000,
       });
       expect(await state(page)).toBe("working");
-      const running = page.getByRole("region", { name: "Running now" });
+      const running = page.getByRole("region", { name: "Working now" });
       await expect(running).toContainText(`Ada is working on ${title}`);
       await expect(running.getByText(/busy line \d+/)).toBeVisible({ timeout: 15_000 });
       // The whole row is a link to the task: no button on it.
       await expect(running.getByRole("link")).toHaveAttribute("href", /\/tasks\//);
       await expect(running.getByText("Watch")).toHaveCount(0);
-      if (size.isPhone) {
-        await expect(page.getByRole("link", { name: `Ada: ${title}` })).toBeVisible();
-      } else {
-        const agents = page.getByRole("list", { name: "Agents" }).first();
-        await expect(agents.getByRole("link", { name: new RegExp(`Ada.*${title}`) })).toBeVisible();
-        await expect(page.locator(".runline")).toHaveAttribute("data-running", "true");
+      const onStage = page.getByRole("list", { name: "Your team now" });
+      await expect(onStage.getByRole("link", { name: new RegExp(`Ada.*${title}`) })).toBeVisible();
+      if (!size.isPhone) {
+        const team = page.getByRole("list", { name: "Team", exact: true });
+        await expect(team.getByRole("link", { name: new RegExp(`Ada.*${title}`) })).toBeVisible();
       }
       await shoot(page, size, "home-working");
 
-      // The run ends: Finished today lists it, and Home is quiet again.
+      // The run ends: Finished today lists it, and Today is quiet again.
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("All quiet.", { timeout: 60_000 });
       const finished = page.getByRole("region", { name: "Finished today" });
       await expect(finished).toContainText(`Ada finished ${title}`);
@@ -129,7 +125,8 @@ for (const size of SIZES) {
       await openSection(page, size.isPhone, "Tasks");
       // The run finished with nothing pending, so zerohead marked the task done (`plan/05` §7):
       // nothing is open, and the task is under Finished.
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing is open.");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tasks");
+      await expect(page.getByRole("main").getByText("Nothing is open.")).toBeVisible();
       await page.getByRole("main").getByRole("link", { name: "Finished", exact: true }).click();
       await expect(page.getByRole("main").getByRole("link", { name: new RegExp(title) })).toBeVisible();
       await shoot(page, size, "tasks");
@@ -159,7 +156,7 @@ for (const size of SIZES) {
     }
   });
 
-  test(`Home says what needs you, and Approve asks for a confirmation, at ${size.name}`, async ({ browser }) => {
+  test(`Today says what needs you, and Approve asks for a confirmation, at ${size.name}`, async ({ browser }) => {
     ensureScreenshotDirs();
     let server: RunningServer | null = null;
     const context = await browser.newContext({
@@ -176,7 +173,7 @@ for (const size of SIZES) {
       watch.setAllowedHost(new URL(server.baseUrl).host);
       await pairAndCreateCompany(page, server, "Acme Robotics");
       await createAgent(page, size);
-      await giveTaskFromHome(page, size, "Migrate the database");
+      await giveTaskFromTheTop(page, size, "Migrate the database");
 
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One thing needs you.", {
         timeout: 30_000,
@@ -232,7 +229,7 @@ for (const size of SIZES) {
       await form.getByRole("button", { name: "Set budget" }).click();
       await expect(form).toBeHidden();
 
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Everything is stopped.", {
         timeout: 30_000,
       });
@@ -240,8 +237,7 @@ for (const size of SIZES) {
       const needs = page.getByRole("region", { name: "What needs you" });
       await expect(needs).toContainText("Raise the monthly budget to start again.");
       if (!size.isPhone) {
-        const agents = page.getByRole("list", { name: "Agents" }).first();
-        await expect(agents).toContainText("Held, company budget used up");
+        await expect(page.getByRole("list", { name: "Team", exact: true })).toContainText("Held, company budget used up");
       }
       await shoot(page, size, "home-stopped");
 

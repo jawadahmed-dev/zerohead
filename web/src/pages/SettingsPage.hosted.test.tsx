@@ -54,7 +54,7 @@ describe("Settings through Connect", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("shows code-paired device notice in Devices & remote without account actions", async () => {
+  it("shows code-paired device notice in Phone and other devices without account actions", async () => {
     const view = mountHosted(<SettingsPage section="devices" />, { session: { account: null } });
     await view.open();
     expect(await screen.findByText(/Paired with a code/)).toBeInTheDocument();

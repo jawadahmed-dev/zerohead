@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ALPINE_PAGE, applyTheme, DESIGN_KEY, setDesign, setTheme, storedTheme, THEME_KEY, THEME_PAGE } from "./theme";
+import { applyTheme, setTheme, storedTheme, THEME_KEY, THEME_PAGE } from "./theme";
 
 const root = document.documentElement;
 
 afterEach(() => {
   window.localStorage.clear();
   root.removeAttribute("data-theme");
-  root.removeAttribute("data-design");
   document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
   vi.restoreAllMocks();
 });
@@ -96,21 +95,13 @@ describe("theme-boot.js (before the first paint)", () => {
     const tokens = await readText("../design/tokens.css");
     expect(boot).toContain(`var KEY = "${THEME_KEY}";`);
     expect(boot).toContain(`var PAGE = { dark: "${THEME_PAGE.dark}", light: "${THEME_PAGE.light}" };`);
-    const lightStart = tokens.indexOf("@media (prefers-color-scheme: light)");
-    expect(tokens.slice(0, lightStart)).toContain(`--working-page: ${THEME_PAGE.dark};`);
-    expect(tokens.slice(lightStart)).toContain(`--working-page: ${THEME_PAGE.light};`);
-  });
-
-  it("paints Alpine in system mode and updates the browser colour when switching back", async () => {
-    const [light, dark] = addThemeColorMetas();
-    localStorage.setItem(DESIGN_KEY, "alpine");
-    await runBootScript();
-    expect(root.dataset.design).toBe("alpine");
-    expect([light.content, dark.content]).toEqual([ALPINE_PAGE.light, ALPINE_PAGE.dark]);
-    setTheme("dark");
-    expect([light.content, dark.content]).toEqual([ALPINE_PAGE.dark, ALPINE_PAGE.dark]);
-    setDesign("classic");
-    expect([light.content, dark.content]).toEqual([THEME_PAGE.dark, THEME_PAGE.dark]);
+    // The app's own look, and not the two that the website and the phone apps use.
+    expect(await readText("index.html")).toContain('<html lang="en" data-design="camp">');
+    const page = (selector: string) =>
+      tokens.slice(tokens.indexOf(`${selector} {`)).match(/--working-page:\s*(#[0-9a-f]{6});/)?.[1];
+    expect(page('\n:root[data-design="camp"]')).toBe(THEME_PAGE.dark);
+    expect(page(':root[data-design="camp"]:not([data-theme="dark"])')).toBe(THEME_PAGE.light);
+    expect(page('\n:root[data-design="camp"][data-theme="light"]')).toBe(THEME_PAGE.light);
   });
 
   it("is a plain script in <head>, before the stylesheet and the app", async () => {

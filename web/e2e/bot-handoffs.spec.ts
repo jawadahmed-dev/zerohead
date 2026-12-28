@@ -30,7 +30,7 @@ async function assertOwnParts(page: Page, name: string, phone: boolean) {
     for (const pane of document.querySelectorAll(".handoff-open, .page-settings, .page-two, .tk-body")) {
       if (pane.scrollWidth > pane.clientWidth) found.push(`${pane.className} scrolls sideways`);
     }
-    for (const part of document.querySelectorAll<HTMLElement>(".handoff-group, .handoff-row, .handoff-open, .handoff-words, .handoffs-part, .handoffs-mode")) {
+    for (const part of document.querySelectorAll<HTMLElement>(".parts, .part, .handoff-open, .handoff-words, .handoffs-part, .handoffs-mode")) {
       const edge = part.getBoundingClientRect();
       for (const inner of part.querySelectorAll<HTMLElement>("button, a, p, b, span, h2, h3, dd, li")) {
         if (inner.closest("table, .sr-only") || inner.getClientRects().length === 0) continue;
@@ -51,7 +51,7 @@ async function assertOwnParts(page: Page, name: string, phone: boolean) {
 }
 
 for (const vp of VIEWPORTS) {
-  test(`every part in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`every part in both themes, at ${vp.name}`, async ({ browser }) => {
     test.setTimeout(300_000);
     ensureScreenshotDirs();
     const context = await browser.newContext({
@@ -68,7 +68,7 @@ for (const vp of VIEWPORTS) {
     for (const look of APPEARANCES) {
       await setAppearance(page, look);
       const shot = async (name: string) => {
-        const full = `handoffs-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `handoffs-${name}-${look.theme}-${vp.name}`;
         await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
         await assertNothingCut(page, full);
         if (vp.isPhone) await assertTouch(page, full);

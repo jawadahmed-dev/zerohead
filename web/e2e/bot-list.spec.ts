@@ -67,7 +67,7 @@ async function assertTouch(scope: Locator, name: string) {
 }
 
 for (const vp of VIEWPORTS) {
-  test(`the list, the panel and the sheet in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`the list, the panel and the sheet in both themes, at ${vp.name}`, async ({ browser }) => {
     ensureScreenshotDirs();
     const context = await browser.newContext({
       viewport: { width: vp.width, height: vp.height },
@@ -82,7 +82,7 @@ for (const vp of VIEWPORTS) {
     for (const look of APPEARANCES) {
       await setAppearance(page, look);
       const shot = async (name: string) => {
-        const full = `bots-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `bots-${name}-${look.theme}-${vp.name}`;
         await assertNothingCut(page, full);
         await csp.assertNoCspViolations(full);
         await saveScreenshot(page, `${full}.png`);

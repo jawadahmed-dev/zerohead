@@ -38,12 +38,18 @@ export function useAgentRows(
         need.kind === "agent_files" ? [[need.agent.id, need.questions] as const] : [],
       ),
     );
+    const asked = new Map<string, number>();
+    for (const need of result?.needs ?? []) {
+      if (need.kind === "asked" && need.item.agent_id) {
+        asked.set(need.item.agent_id, (asked.get(need.item.agent_id) ?? 0) + 1);
+      }
+    }
     return agents.map((agent) => ({
       agent,
       line: agentLine(agent, {
         runs: runsBy.get(agent.id) ?? [],
         taskOf,
-        pendingApprovals: pending.get(agent.id) ?? 0,
+        pendingApprovals: (pending.get(agent.id) ?? 0) + (asked.get(agent.id) ?? 0),
         now,
         waitingFor: agent.status === "active" ? waitingFor(agent, harnesses) : null,
         fileQuestions: filesBy.get(agent.id) ?? [],

@@ -70,7 +70,7 @@ async function build() {
     if (!manifest.installer.scripts.includes(script)) await rm(path)
   }
   const copiedAssets = [
-    '_redirects', '.assetsignore', 'appearance.js', 'favicon.svg', 'og.png', 'home-needs.png', 'home-needs-light.png',
+    '_redirects', '.assetsignore', 'appearance.js', 'favicon.svg', 'og.png', 'today.png',
     ...manifest.installer.scripts.map(script => script.slice(1)),
   ]
   for (const file of copiedAssets) {

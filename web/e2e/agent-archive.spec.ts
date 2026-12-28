@@ -102,9 +102,7 @@ for (const size of SIZES) {
       const banner = main(page).getByRole("status", { name: "Archived" });
       await expect(banner).toContainText("Deleted for good on");
       await expect(main(page).getByRole("button", { name: "Run now" })).toHaveCount(0);
-      // On a phone the agents are at the top of Home and nowhere else.
-      if (size.isPhone) await expect(page.locator(".strip-agents")).toHaveCount(0);
-      else await expect(sideAgents).not.toContainText("Bo");
+      if (!size.isPhone) await expect(sideAgents).not.toContainText("Bo");
       await shoot(page, size, "agent-archived");
 
       const { tasks } = await rpc<{ tasks: { title: string; assignee_agent_id: string | null }[] }>(
@@ -113,6 +111,12 @@ for (const size of SIZES) {
         { company_id },
       );
       expect(tasks.find((t) => t.title === "Write the pricing page")?.assignee_agent_id).toBeNull();
+
+      // Nor does it stand in the landscape on Today.
+      await openSection(page, size.isPhone, "Today");
+      const onStage = page.getByRole("list", { name: "Your team now" });
+      await expect(onStage).toContainText("Cy");
+      await expect(onStage).not.toContainText("Bo");
 
       // ---- Team: the archive is a collapsed row at the end ----
       await openSection(page, size.isPhone, "Agents");

@@ -1,8 +1,20 @@
 import { expect, test } from "@playwright/test";
-import { assertScreenLayout, ensureScreenshotDirs, openSection, rpc, saveScreenshot, watchPage, onlyCompany } from "./helpers";
+import {
+  APPEARANCES,
+  DARK_PAGES,
+  LIGHT_PAGES,
+  assertScreenLayout,
+  ensureScreenshotDirs,
+  openSection,
+  rpc,
+  saveScreenshot,
+  setAppearance,
+  watchPage,
+  onlyCompany,
+} from "./helpers";
 import { FAKE_AGENT_BIN, startZeroheadServer } from "./server";
 
-test("Alpine shows live company work on desktop and phone, then switches back to Classic", async ({ browser }) => {
+test("The one look shows live company work on a computer and a phone, in both themes", async ({ browser }) => {
   ensureScreenshotDirs();
   const server = await startZeroheadServer({
     env: { ZEROHEAD_FAKE_APPROVAL_TITLE: "Publish the release notes", ZEROHEAD_FAKE_COST_USD: "3.50" },
@@ -42,65 +54,61 @@ test("Alpine shows live company work on desktop and phone, then switches back to
       await rpc(page, "tasks.create", { company_id, title: task, assignee_agent_id: agent.id });
     }
 
-    await openSection(page, false, "Settings");
-    const alpine = page.getByRole("button", { name: "Switch to Alpine" });
-    const classic = page.getByRole("button", { name: "Switch to Classic" });
+    // Whoever had Classic or Alpine gets the one look, and there is no choice of a design left.
+    await page.evaluate(() => localStorage.setItem("zerohead.design", "alpine"));
+    await page.goto(`${server.baseUrl}/settings/general`);
+    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-design", "camp");
+    await expect(page.locator("#appearance")).not.toContainText(/alpine|classic|design/i);
+
+    // Changing the theme moves nothing on the page.
     await page.evaluate(() => document.fonts.ready);
-    const headerLayout = () => page.locator(".workspace-bar button, #appearance [role=group] button").evaluateAll(
+    const places = () => page.locator(".side a, .side button, #appearance [role=group] button").evaluateAll(
       (elements) => elements.map((el) => {
-        const { x, width } = el.getBoundingClientRect();
-        return [x, width];
+        const { x, y, height } = el.getBoundingClientRect();
+        return [x, y, height].map(Math.round);
       }),
     );
-    await expect(alpine).toBeVisible();
-    const layout = await headerLayout();
-    await alpine.click();
-    await expect(classic).toBeVisible();
-    expect(await headerLayout()).toEqual(layout);
-    await expect(page.locator("html")).not.toHaveAttribute("data-appearance-reveal");
-    await page.reload();
-    await expect(classic).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: "e2e/screenshots/alpine-settings.png" });
-    await openSection(page, false, "Home");
-    await expect(page.getByRole("region", { name: "What needs you" })).toContainText("Publish the release notes");
-    await expect(page.getByRole("region", { name: "Running now" })).toContainText("Check the new onboarding flow");
-    await expect(page.getByRole("region", { name: "Finished today" })).toContainText("Summarize feedback");
-    await expect(page.getByRole("progressbar", { name: "Company budget used" })).toBeVisible();
+    // The button names the other theme, and its words end at the same edge.
+    const before = await places();
+    await page.getByRole("button", { name: "Use dark theme" }).click();
+    await expect(page.locator("body")).toHaveCSS("background-color", DARK_PAGES);
+    const after = await places();
+    expect(after.slice(0, -1)).toEqual(before.slice(0, -1));
+    expect(after.at(-1)!.slice(1)).toEqual(before.at(-1)!.slice(1));
 
-    await expect(page.getByRole("region", { name: "Monthly spend" })).toContainText("$6.48 remaining");
-
-    for (const viewport of [desktop, phone]) {
-      await page.setViewportSize(viewport);
-      await page.evaluate(() => document.fonts.ready);
-      await expect(page.getByLabel("Assign task to")).toHaveCSS("font-size", viewport.isPhone ? "16px" : "13px");
-      await assertScreenLayout(page, `alpine-${viewport.name}`, viewport);
-      await saveScreenshot(page, `alpine-${viewport.name}.png`);
+    for (const look of APPEARANCES) {
+      await setAppearance(page, look);
+      for (const viewport of [desktop, phone]) {
+        await page.setViewportSize(viewport);
+        await page.goto(server.baseUrl);
+        await expect(page.locator("body")).toHaveCSS("background-color", look.theme === "dark" ? DARK_PAGES : LIGHT_PAGES);
+        await expect(page.getByRole("region", { name: "What needs you" })).toContainText("Publish the release notes");
+        await expect(page.getByRole("region", { name: "Working now" })).toContainText("Check the new onboarding flow");
+        await expect(page.getByRole("region", { name: "Finished today" })).toContainText("Summarize feedback");
+        await expect(page.getByRole("list", { name: "Your team now" }).getByRole("listitem")).toHaveCount(3);
+        // The sun is up while something needs him, and the artwork of the landscape is there.
+        await expect(page.locator(".scene")).toHaveAttribute("data-sun", "true");
+        expect(await page.locator(".scene-art").first().evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("ridge-quiet");
+        if (!viewport.isPhone) {
+          const spent = page.getByRole("link", { name: /^Spent this month/ });
+          await expect(spent).toContainText("$3.52 of $10.00");
+          await expect(spent.getByRole("progressbar", { name: "Company budget used" })).toHaveJSProperty("value", 35);
+        }
+        await page.evaluate(() => document.fonts.ready);
+        if (viewport.isPhone) await expect(page.getByLabel("Assign task to")).toHaveCSS("font-size", "16px");
+        await assertScreenLayout(page, `look-${viewport.name}-${look.theme}`, viewport, { targetWidth: true });
+        await saveScreenshot(page, `look-today-${viewport.name}-${look.theme}.png`);
+      }
     }
+
+    // An icon takes the colour of its button in the dark.
     await page.setViewportSize(desktop);
-    await page.emulateMedia({ colorScheme: "dark" });
     await openSection(page, false, "Tasks");
     await expect(page.getByRole("main")).toContainText("Prepare the December release notes");
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(29, 43, 37)");
     const create = page.getByRole("button", { name: "New task", exact: true });
     await expect(create.locator("svg")).toHaveCSS("stroke", await create.evaluate((el) => getComputedStyle(el).color));
-    await page.screenshot({ path: "e2e/screenshots/alpine-tasks-dark.png", animations: "disabled" });
-
-    await openSection(page, false, "Settings");
-    await classic.click();
-    await page.reload();
-    await expect(alpine).toBeVisible();
-    await expect(page.locator("html")).not.toHaveAttribute("data-design");
-    await page.getByRole("button", { name: "Use light theme" }).click();
-    await openSection(page, false, "Home");
-    await expect(page.getByRole("region", { name: "What needs you" })).toContainText("Publish the release notes");
-    const landscape = await page.locator(".overview-heading").evaluate((header) => {
-      const style = getComputedStyle(header, "::after");
-      return { image: style.backgroundImage, filter: style.filter };
-    });
-    expect(landscape.image).toContain("ridge-small");
-    expect(landscape.filter).toContain("grayscale");
-    await saveScreenshot(page, "classic-light.png");
+    await page.screenshot({ path: "e2e/screenshots/look-tasks-dark.png", animations: "disabled" });
     watch.assertClean();
   } finally {
     await context.close();

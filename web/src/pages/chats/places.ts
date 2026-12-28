@@ -4,7 +4,7 @@ import { AGENT_TOOLS_PATH } from "../../lib/harness";
 import { HANDOFFS_SETTINGS_PATH } from "../../lib/settings";
 import { OPENROUTER_SETTINGS_PATH } from "../../lib/openrouter";
 
-/** Where the places outside Chats are, in Workspace. */
+/** Where the places outside Chats are. */
 export function outsidePath(place: ChatPlace): string | null {
   switch (place.to) {
     case "work":

@@ -6,18 +6,17 @@ import {
   askedFor,
   canChat,
   filterTasks,
+  groupByState,
   groupTasks,
   keepTaskGrouping,
   readTaskGrouping,
   TASK_GROUPING_KEY,
-  finishedTodayCount,
   isOpenTask,
   latestRunsByTask,
   parseTaskFilter,
   sortTasks,
   taskCostWords,
   taskState,
-  tasksSentence,
   waitingTaskIds,
   type TaskStateFacts,
 } from "./tasks";
@@ -120,7 +119,7 @@ describe("the filters", () => {
     task("t5", { status: "blocked" }),
   ];
 
-  it("keeps the choice in the address: Open unless it says otherwise", () => {
+  it("keeps the choice in the address: Now unless it says otherwise", () => {
     expect(parseTaskFilter(null)).toBe("open");
     expect(parseTaskFilter("waiting")).toBe("waiting");
     expect(parseTaskFilter("finished")).toBe("finished");
@@ -128,7 +127,7 @@ describe("the filters", () => {
     expect(parseTaskFilter("nonsense")).toBe("open");
   });
 
-  it("Open is every task not done or cancelled; Finished is done or cancelled; All is every task", () => {
+  it("Now is every task not done or cancelled; Finished is done or cancelled; All is every task", () => {
     const none = new Set<string>();
     expect(filterTasks(tasks, "open", none).map((t) => t.id)).toEqual(["t1", "t4", "t5"]);
     expect(filterTasks(tasks, "finished", none).map((t) => t.id)).toEqual(["t2", "t3"]);
@@ -282,66 +281,6 @@ describe("what a task cost", () => {
   });
 });
 
-describe("the sentence that titles the list", () => {
-  const counts = (extra: Partial<Parameters<typeof tasksSentence>[0]> = {}) => ({
-    total: 7,
-    open: 5,
-    waiting: 0,
-    running: 0,
-    finishedToday: 0,
-    ...extra,
-  });
-
-  it("says no tasks yet", () => {
-    expect(tasksSentence(counts({ total: 0, open: 0 }))).toMatchObject({ before: "No tasks yet." });
-  });
-
-  it("counts what waits on the owner, in words up to twelve", () => {
-    expect(tasksSentence(counts({ waiting: 2, running: 1 }))).toEqual({
-      before: "",
-      underlined: "Two tasks",
-      after: " wait on you.",
-      sub: "Five open, one running.",
-    });
-    expect(tasksSentence(counts({ waiting: 1, open: 1 }))).toMatchObject({
-      underlined: "One task",
-      after: " waits on you.",
-      sub: "One open.",
-    });
-    expect(tasksSentence(counts({ waiting: 14, open: 20 })).underlined).toBe("14 tasks");
-  });
-
-  it("says how many are open when nothing waits", () => {
-    expect(tasksSentence(counts({ running: 2, finishedToday: 3 }))).toEqual({
-      before: "Five tasks are open.",
-      underlined: "",
-      after: "",
-      sub: "Two running, three finished today.",
-    });
-    expect(tasksSentence(counts({ open: 1 })).before).toBe("One task is open.");
-    expect(tasksSentence(counts()).sub).toBe("Nothing waits on you.");
-  });
-
-  it("says when everything is finished", () => {
-    expect(tasksSentence(counts({ open: 0, total: 4 }))).toMatchObject({
-      before: "Nothing is open.",
-      sub: "All four tasks are finished.",
-    });
-    expect(tasksSentence(counts({ open: 0, total: 1 })).sub).toBe("The one task is finished.");
-  });
-
-  it("counts the tasks finished today by this device's day", () => {
-    const start = new Date(NOW);
-    start.setHours(0, 0, 0, 0);
-    const list = [
-      task("t1", { status: "done", updated_at: start.getTime() + 1 }),
-      task("t2", { status: "done", updated_at: start.getTime() - 1 }),
-      task("t3", { status: "todo", updated_at: start.getTime() + 1 }),
-    ];
-    expect(finishedTodayCount(list, NOW)).toBe(1);
-  });
-});
-
 describe("groupTasks", () => {
   const ids = (groups: ReturnType<typeof groupTasks>) =>
     groups.map((g) => [g.kind === "agent" ? g.agentId : g.kind, g.tasks.map((t) => t.id)]);
@@ -370,21 +309,75 @@ describe("groupTasks", () => {
   });
 });
 
+describe("groupByState", () => {
+  it("keeps one that is done and still asks with what needs the owner", () => {
+    const done = task("t1", { status: "done" });
+    const state = taskState(done, { agent: agent(), approval: true, failedUnseen: false, runs: [], now: NOW });
+    expect(groupByState([done], () => state).map((g) => g.kind)).toEqual(["waiting"]);
+  });
+
+  const facts: TaskStateFacts = { agent: agent(), approval: false, failedUnseen: false, runs: [], now: NOW };
+  const group = (tasks: Task[], own: Record<string, Partial<TaskStateFacts>> = {}) =>
+    groupByState(tasks, (t) => taskState(t, { ...facts, ...own[t.id] })).map((g) => [g.kind, g.tasks.map((t) => t.id)]);
+
+  it("puts each task under what it needs, in one order, and keeps the list's order inside", () => {
+    const list = [
+      task("t1", { status: "done" }),
+      task("t2"),
+      task("t3", { kind: "personal", assignee_agent_id: null }),
+      task("t4"),
+      task("t5"),
+      task("t6"),
+      task("t7"),
+      task("t8", { status: "blocked" }),
+      task("t9"),
+    ];
+    expect(
+      group(list, {
+        t4: { failedUnseen: true },
+        // Seen, and still not done.
+        t5: { runs: [run("r5", "t5", "failed", { seen_at: 3 })] },
+        t6: { runs: [run("r6", "t6", "running")] },
+        t7: { approval: true },
+        t9: { agent: agent([{ type: "spend_fault" } as AgentHold]) },
+      }),
+    ).toEqual([
+      ["waiting", ["t7", "t9"]],
+      ["working", ["t6"]],
+      ["failed", ["t4", "t5"]],
+      ["personal", ["t3"]],
+      ["next", ["t2", "t8"]],
+      ["over", ["t1"]],
+    ]);
+  });
+
+  it("puts a task that is tried again under Working now, a todo that is done under Finished, and nothing nowhere", () => {
+    const again = { runs: [run("r2", "t1", "running"), run("r1", "t1", "failed", { seen_at: 3 })] };
+    expect(group([task("t1"), task("t2", { kind: "personal", status: "done" })], { t1: again })).toEqual([
+      ["working", ["t1"]],
+      ["over", ["t2"]],
+    ]);
+    expect(group([])).toEqual([]);
+  });
+});
+
 describe("the Tasks list's grouping on this device", () => {
-  it("is By agent unless All together was kept, and works when storage throws", () => {
+  it("is By what it needs unless another was kept, and works when storage throws", () => {
     localStorage.removeItem(TASK_GROUPING_KEY);
-    expect(readTaskGrouping()).toBe("agent");
+    expect(readTaskGrouping()).toBe("state");
     keepTaskGrouping("flat");
     expect(readTaskGrouping()).toBe("flat");
-    localStorage.setItem(TASK_GROUPING_KEY, "nonsense");
+    keepTaskGrouping("agent");
     expect(readTaskGrouping()).toBe("agent");
+    localStorage.setItem(TASK_GROUPING_KEY, "nonsense");
+    expect(readTaskGrouping()).toBe("state");
     const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
     const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    expect(readTaskGrouping()).toBe("agent");
+    expect(readTaskGrouping()).toBe("state");
     expect(() => keepTaskGrouping("flat")).not.toThrow();
     get.mockRestore();
     set.mockRestore();

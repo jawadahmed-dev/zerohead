@@ -75,8 +75,8 @@ test("an app is signed in to, used, signed out, signed in to again and removed, 
     const picture = async (name: string) => {
       for (const look of APPEARANCES) {
         await setAppearance(page, look);
-        await assertScreenLayout(page, `${name}-${look.design}-${look.theme}`, desktop);
-        await saveScreenshot(page, `app-sign-in-server-${name}-${look.design}-${look.theme}.png`);
+        await assertScreenLayout(page, `${name}-${look.theme}`, desktop);
+        await saveScreenshot(page, `app-sign-in-server-${name}-${look.theme}.png`);
       }
     };
 

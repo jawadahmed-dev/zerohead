@@ -41,14 +41,14 @@ Success means the owner hands real work to agents and trusts the result. They de
 - Secrets never reach a client: an agent's `env` and `headers` values show as "set".
 - Terminology: company, agent, task, run, company memory (pages), approval, budget, usage window, connector, the owner, chat, thread.
 - Every agent that can talk has one main chat that never ends, and threads beside it for one subject each. The owner always sees all of it. The agent is given the newest messages and a summary of the older ones. **Start fresh** makes it forget the talk and keeps the messages and its memory. What is said in a thread stays there until the owner brings it over. A bot can start threads and work of its own from its chat. The chat shows what each does and costs, with **Stop**. The result of a thread waits for the owner, who can also let final answers come over by themselves.
-- The app and website each offer Classic (the default) and Alpine. Both designs support light and dark. The app keeps appearance controls in Settings and the website keeps them in the top bar. Undecided: paid tiers. The owner sets up the website's domain and Cloudflare account.
+- The app and the website have one look in light and dark, chosen in Settings and in the website's top bar. Undecided: paid tiers. The owner sets up the website's domain and Cloudflare account.
 
 ## Brand Commitments
 
 - The name is **zerohead**, always lower case.
 - Voice: plain sentences, short words, the product's own terms. States are said in words ("Waiting on you", "Held, budget used up"), never as codes. Raw data (logs, JSON, event names) is one click away and never on a main screen.
 - No hype, no claims that are not verified. Unfinished things are labelled as unfinished.
-- The look is set in `DESIGN.md`: muted and dark, an app with a sidebar, where only what needs the owner stands out.
+- The look is set in `DESIGN.md`: calm, an app with a sidebar and the team in a landscape, where only what needs the owner stands out.
 - The reference system zerohead was designed after is never named, anywhere in the product or the repository.
 - License: MIT.
 

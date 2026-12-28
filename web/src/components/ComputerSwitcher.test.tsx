@@ -448,8 +448,8 @@ describe("ComputerSwitcher, switching isolation, Settings, and remote guards", (
     expect(screen.queryByTestId("pair-device")).toBeNull();
     expect(screen.queryByRole("button", { name: /Sign out locally/ })).toBeNull();
 
-    // Switch to Notifications & bridge section: Notifications controls stay guarded on remote
-    await user.click(screen.getByRole("link", { name: /Notifications & bridge/i }));
+    // Switch to Notifications section: Notifications controls stay guarded on remote
+    await user.click(screen.getByRole("link", { name: /Notifications/i }));
     const notif = await screen.findByTestId("notifications-state");
     expect(notif).toHaveAttribute("data-state", "remote");
     expect(notif).toHaveTextContent(/not available|directly on that computer/i);
@@ -739,10 +739,10 @@ describe("ComputerSwitcher, switching isolation, Settings, and remote guards", (
     // Still only the initial remotes.list call: remotes.changed does not trigger a refetch.
     expect(view.state.localCalls.filter((c) => c.method === "remotes.list")).toHaveLength(1);
 
-    // Phone More menu (second More button in the shell) includes Computer section
+    // Phone More menu (in the top row) includes Computer section
     const moreButtons = screen.getAllByRole("button", { name: "More" });
     expect(moreButtons.length).toBe(2);
-    await user.click(moreButtons[1]!);
+    await user.click(moreButtons[0]!);
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: "This computer" })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Home PC" })).toBeInTheDocument();

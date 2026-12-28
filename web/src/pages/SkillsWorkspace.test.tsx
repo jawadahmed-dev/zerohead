@@ -213,11 +213,15 @@ it("allows personal creation and folder presets from All with a company", async 
 });
 
 it.each([true, false])(
-  "lists one Skills search result and breadcrumb with company=%s",
+  "lists one Skills search result and marks where he is with company=%s",
   async (company) => {
     await workspace("/skills", company);
     await screen.findByText("Review notes");
-    expect(document.querySelector(".workspace-where")).toHaveTextContent("Skills");
+    // With a company the skills are a part of the Library.
+    const place = company
+      ? within(screen.getByRole("navigation", { name: "Library" }))
+      : within(screen.getByRole("complementary", { name: "Sidebar" }));
+    expect(place.getByRole("link", { name: "Skills" })).toHaveAttribute("aria-current", "page");
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
     const link = within(dialog).getByRole("link", { name: "Skills" });
@@ -228,8 +232,8 @@ it.each([true, false])(
 it("marks the current Skills item in the mobile menu", async () => {
   await workspace();
   await screen.findByText("Review notes");
-  const nav = screen.getByRole("navigation", { name: "Primary navigation" });
-  await userEvent.setup().click(within(nav).getByRole("button", { name: "More" }));
+  // The phone's More is the one in the top row.
+  await userEvent.setup().click(screen.getAllByRole("button", { name: "More" })[0]!);
   const skills = await screen.findByRole("menuitem", { name: "Skills" });
   expect(skills).toHaveAttribute("aria-current", "page");
   expect(skills).toHaveAttribute("data-current", "true");

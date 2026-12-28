@@ -10,16 +10,15 @@
 .chat-top {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 22px;
   flex: none;
-  min-height: 60px;
-  padding: 8px 12px 8px 20px;
-  border-bottom: 1px solid var(--line);
+  min-height: 80px;
+  padding: 12px 14px 10px 26px;
   font-size: 14.5px;
 }
 .chat-top .face {
-  width: 34px;
-  height: 34px;
+  width: 46px;
+  height: 46px;
   font-size: 13px;
   font-weight: 650;
 }
@@ -30,11 +29,15 @@
   flex: 1;
   min-width: 0;
 }
+.chat-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
 .chat-who h1 {
   margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.3;
+  font: 600 23px/1.25 var(--font-title);
 }
 .chat-who p {
   margin: 0;
@@ -236,9 +239,6 @@
 .chat-entry .chat-box.chat-message[data-from="owner"] {
   background: color-mix(in srgb, var(--text) 15%, var(--page));
 }
-[data-design="alpine"] .chat-entry .chat-box.chat-message[data-from="owner"] {
-  background: var(--pine);
-}
 .chat-entry[data-marked] :is(.chat-box, .chat-line, .chat-card, .chat-fleet) {
   outline: 2px solid var(--text);
   outline-offset: 2px;
@@ -262,9 +262,6 @@
   text-align: right;
   color: var(--text-secondary);
 }
-[data-design="alpine"] .chat-message[data-from="owner"] .chat-time {
-  color: var(--pine-muted);
-}
 .chat-quoted {
   display: flex;
   align-items: center;
@@ -286,9 +283,6 @@
 .chat-quoted:hover .bots-cut {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-[data-design="alpine"] .chat-message[data-from="owner"] :focus-visible {
-  outline-color: var(--pine-text);
 }
 
 /* Markdown of an agent in the size of the chat. */
@@ -414,6 +408,93 @@
 }
 
 /* Boxes with a line: work, a hand-off, a result, something brought over. */
+/* Work with several parts (plan 56): how much is done, then a line for each. */
+.parts {
+  width: min(100%, 640px);
+  padding: 16px 18px 10px;
+  border-radius: var(--rounded-scene);
+  background: var(--raised);
+}
+.parts-head p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 16px;
+  margin: 0;
+}
+.parts-head b {
+  font: 600 19px/1.3 var(--font-title);
+  overflow-wrap: anywhere;
+}
+.parts-head p > span {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.parts-head progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 8px;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--current);
+}
+.parts-head progress::-webkit-progress-bar {
+  background: transparent;
+}
+.parts-head progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--action);
+}
+.parts-head progress::-moz-progress-bar {
+  background: var(--action);
+}
+.parts ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.part {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+}
+.part > .face {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.part > .chat-line-text {
+  flex: 1;
+}
+.part-title {
+  display: inline-block;
+  font-weight: 650;
+  text-align: left;
+}
+.part-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.part-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.part-end .panel-dot {
+  margin: 0 4px;
+}
+.part-done {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
 .chat-line,
 .chat-fleet,
 .chat-start {
@@ -479,6 +560,30 @@
 }
 .chat-fleet li + li {
   border-top: 1px solid var(--line);
+}
+.parts .chat-fleet {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.parts .chat-fleet li {
+  gap: 0 12px;
+  min-height: 54px;
+  padding: 4px 0;
+  border: 0;
+}
+.parts .chat-fleet li {
+  flex-wrap: nowrap;
+}
+.parts .chat-fleet .chat-fleet-text {
+  flex: 1;
+}
+.parts .chat-fleet .chat-acts {
+  flex: none;
+  flex-wrap: nowrap;
+}
+.parts .chat-fleet .panel-dot {
+  margin: 0 5px;
 }
 .chat-fleet .panel-dot,
 .chat-fleet .chat-acts {
@@ -715,10 +820,25 @@
   line-height: 1.45;
   color: var(--text-secondary);
 }
+/* It belongs to the box under it, so the two are one shape. */
+.chat-status[data-is="team"] {
+  margin: 0 0 -14px;
+  padding: 5px 10px 19px 14px;
+  border-radius: var(--rounded-card) var(--rounded-card) 0 0;
+  background: var(--surface-subtle);
+}
+.chat-status-faces {
+  display: flex;
+  gap: 4px;
+}
+.chat-status-faces .face {
+  width: 28px;
+  height: 28px;
+}
 .chat-status > .panel-dot {
   margin-right: 0;
 }
-.chat-status > span:not(.panel-dot) {
+.chat-status > span:not(.panel-dot, .chat-status-faces) {
   flex: 1 1 11em;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -860,8 +980,42 @@
 
 @media (max-width: 599.98px) {
   .chat-top {
-    gap: 8px;
-    padding: 8px 8px 8px 6px;
+    gap: 14px;
+    min-height: 60px;
+    padding: 10px 8px 8px 6px;
+  }
+  .chat-top .chat-back {
+    margin-right: -6px;
+  }
+  .chat-top .face {
+    width: 34px;
+    height: 34px;
+  }
+  .chat-who h1 {
+    font-size: 19px;
+  }
+  .parts {
+    padding: 14px 14px 8px;
+  }
+  /* The title is the way in, so it is as high as a finger needs. */
+  .part-title {
+    display: flex;
+    align-items: flex-end;
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .part,
+  .parts .chat-fleet li {
+    flex-wrap: wrap;
+    padding-block: 2px 6px;
+  }
+  .part > .chat-line-text,
+  .parts .chat-fleet .chat-fleet-text {
+    flex: 1 1 9em;
+  }
+  .part-end,
+  .parts .chat-fleet .chat-acts {
+    margin-left: auto;
   }
   .chat-back {
     display: grid;

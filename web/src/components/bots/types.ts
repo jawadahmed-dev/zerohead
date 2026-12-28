@@ -1,6 +1,6 @@
 import type { AdapterCatalogEntry } from "../model/UnifiedModelSelector";
 import type { AdapterKind, BotLook, BotTone } from "../../api/types";
-import type { Mood } from "../character/moods";
+import type { Mood } from "@zerohead/design/character";
 
 /*
  * What the bot list, the panel and the New bot sheet need to know. Close to `BotRow` of plan 51's

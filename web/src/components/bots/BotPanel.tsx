@@ -48,7 +48,7 @@ export interface BotPanelProps {
   settings: readonly PanelSetting[];
   /** Its look and voice. Left out where the computer cannot keep them. */
   character?: Go & { value: string };
-  /** The agent's page in Workspace. */
+  /** The page that says how the agent works. */
   workspace?: Go;
   openFolds: readonly PanelFold[];
   onToggleFold: (fold: PanelFold) => void;
@@ -72,7 +72,7 @@ export function BotPanel(props: BotPanelProps) {
         <button type="button" className="bot-square panel-back" aria-label="Back to the chat" onClick={props.onClose}>
           <ArrowLeft className="icon" aria-hidden="true" />
         </button>
-        <h2 className="bots-cut" dir="auto">{botName}</h2>
+        <h2 className="bots-cut" dir="auto">What {botName} is on</h2>
         <button type="button" className="bot-square panel-close" aria-label="Close" onClick={props.onClose}>
           <X className="icon" aria-hidden="true" />
         </button>
@@ -212,7 +212,7 @@ export function BotPanel(props: BotPanelProps) {
         ) : null}
 
         {props.workspace ? (
-          <GoTo go={props.workspace} className="panel-row panel-plain">Open in Workspace</GoTo>
+          <GoTo go={props.workspace} className="panel-row panel-plain">How {botName} works</GoTo>
         ) : null}
       </div>
     </aside>

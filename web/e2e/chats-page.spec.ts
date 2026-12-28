@@ -51,6 +51,9 @@ function long(count: number, unread = 0): FakeBotChats {
   Object.assign(chat.conversation, { last_read_seq: count - unread, unread: Math.ceil(unread / 2) });
   return fake;
 }
+const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sidebar" });
+/** On a computer the search of every chat stands behind a button of the chat. */
+const openSearch = (page: Page) => page.getByRole("button", { name: "Search all chats" }).click();
 const readTo = ({ fake }: Computer) =>
   fake.calls.filter((call) => call.method === "bot_chats.read").map((call) => call.params.through_seq as number);
 
@@ -62,6 +65,11 @@ const SCREENS: { name: string; path: string; from?: () => FakeBotChats; set?: (f
   { name: "own-thread", path: "/chats/ada/t-prices", from: working, then: (page) => page.getByRole("button", { name: /^Ada started this thread/ }).click() },
   { name: "bring", path: "/chats/ada/t-prices", from: working, then: (page) => page.locator(".chat-status").getByRole("button", { name: "Bring over" }).click() },
   { name: "stop-work", path: "/chats/ada/t-guests", from: working, then: (page) => page.getByRole("button", { name: "Stop Write the guest list" }).click() },
+  // In the card of several, Stop is behind the three dots of the row.
+  { name: "work-menu", path: "/chats/ada", from: working, then: async (page) => {
+    await page.getByRole("button", { name: "More for Write the guest list" }).click();
+    await expect(page.getByRole("menuitem", { name: /^Stop/ })).toBeVisible();
+  } },
   { name: "working", path: "/chats/ada/t-printer" },
   { name: "question", path: "/chats/ada/t-party" },
   { name: "failed", path: "/chats/ada/t-form" },
@@ -80,11 +88,17 @@ const SCREENS: { name: string; path: string; from?: () => FakeBotChats; set?: (f
     await page.getByRole("menuitem", { name: /^Model/ }).click();
   } },
   { name: "menu", path: "/chats/ada", then: (page) => page.getByRole("button", { name: "More for Ada" }).click() },
-  { name: "new-bot", path: "/chats", then: (page) => page.getByRole("button", { name: "New bot" }).click() },
+  { name: "new-bot", path: "/chats", then: (page, phone) =>
+    (phone ? page.getByRole("button", { name: "New bot" }) : sidebar(page).getByRole("link", { name: "Add a teammate" })).click() },
+  { name: "search", path: "/chats", then: async (page, phone) => {
+    if (!phone) await openSearch(page);
+    await page.getByRole("searchbox").fill("launch");
+    await expect(page.getByRole("region", { name: "Messages found" }).getByRole("link").first()).toBeVisible();
+  } },
 ];
 
 for (const vp of [DESKTOP, PHONE]) {
-  test(`every screen in both designs and themes, at ${vp.name}`, async ({ browser }) => {
+  test(`every screen in both themes, at ${vp.name}`, async ({ browser }) => {
     test.setTimeout(600_000);
     ensureScreenshotDirs();
     const phone = vp === PHONE;
@@ -101,13 +115,15 @@ for (const vp of [DESKTOP, PHONE]) {
         await settle(page);
         await then?.(page, phone);
         await settle(page);
-        const full = `chats-${name}-${look.design}-${look.theme}-${vp.name}`;
+        const full = `chats-${name}-${look.theme}-${vp.name}`;
         await assertNothingCut(page, full);
         if (phone) await assertTouch(page, full);
         await csp.assertNoCspViolations(full);
         await saveScreenshot(page, `${full}.png`);
-        // Nothing of Workspace stands around it.
-        await expect(page.locator(".side, .tabs")).toHaveCount(0);
+        // On a computer the team stays beside it. On a phone one chat has the whole screen.
+        const inChat = /^\/chats\/./.test(new URL(page.url()).pathname);
+        await expect(page.locator(".side"), full).toBeVisible({ visible: !phone || !inChat });
+        await expect(page.locator(".tabs").filter({ visible: true }), full).toHaveCount(phone && !inChat ? 1 : 0);
       }
     }
     watch.assertClean();
@@ -121,7 +137,8 @@ test.describe("on a computer", () => {
     // The screens above left the hosted app's policy in the page, which a dialog needs its nonce for.
     const csp = await installLoopbackConnectCspSimulation(page, site.dir, site.baseUrl);
     await open("/chats/ada");
-    const card = page.locator(".chat-fleet", { hasText: "Ask for the hall" });
+    const card = page.getByRole("region", { name: "What Ada started" });
+    await expect(card.getByText("1 of 3 done")).toBeVisible();
     await expect(card.getByText("Using an app · $0.03")).toBeVisible();
     await expect(card.getByText("Failed: Claude Code lost its connection.")).toBeVisible();
     await settle(page);
@@ -226,6 +243,8 @@ test.describe("on a computer", () => {
   test("a message found opens in the middle of its chat, and Back returns to the search", async ({ browser }) => {
     const { page, context, open } = await start(browser, DESKTOP, long(400));
     await open("/chats");
+    await openSearch(page);
+    await expect(page.getByRole("searchbox")).toBeFocused();
     await page.getByRole("searchbox").fill("Question 101");
     await page.getByRole("region", { name: "Messages found" }).getByRole("link").first().click();
     await expect(entry(page, 101)).toBeFocused();
@@ -241,7 +260,11 @@ test.describe("on a computer", () => {
     // Once for each time it was asked for.
     await page.goBack();
     await page.goBack();
-    await expect(page).toHaveURL(/\/chats\?q=Question\+101$/);
+    await expect(page).toHaveURL(/\/chats\/ada\?q=Question\+101$/);
+    // Closed from the keyboard, it gives the focus back to its button.
+    await page.getByRole("searchbox").press("Escape");
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Search all chats" })).toBeFocused();
     await context.close();
   });
 
@@ -284,11 +307,11 @@ test.describe("on a computer", () => {
       new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     });
     computer.delay = 500;
-    await page.getByRole("link", { name: /^Bo/ }).click();
+    await sidebar(page).getByRole("link", { name: /^Bo/ }).click();
     await expect(page.getByRole("heading", { name: "Bo", level: 1 })).toBeVisible();
     await expect(box(page)).toHaveValue("");
     await expect(pane(page).getByText("Three prices are out of date.")).toBeVisible();
-    await page.getByRole("link", { name: /^Ada, lead/ }).click();
+    await sidebar(page).getByRole("link", { name: /^Ada/ }).click();
     await expect(box(page)).toHaveValue("Only for Ada");
     expect(await page.evaluate(() => (window as unknown as { mixed: string[] }).mixed)).toEqual([]);
     await context.close();
@@ -304,7 +327,7 @@ test.describe("on a computer", () => {
     const result = await box(page).evaluate(async (el: HTMLTextAreaElement) => {
       let changes = 0;
       const watch = new MutationObserver((list) => (changes += list.length));
-      for (const part of document.querySelectorAll(".bot-rail, .bot-transcript, .bot-panel, .chat-top")) {
+      for (const part of document.querySelectorAll(".side, .bot-transcript, .bot-panel, .chat-top")) {
         watch.observe(part, { subtree: true, childList: true, characterData: true, attributes: true });
       }
       el.focus();

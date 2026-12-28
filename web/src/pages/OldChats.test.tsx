@@ -1,9 +1,8 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRoutes } from "../App";
 import type { Company, StandaloneChatSummary } from "../api/types";
-import { forgetViews } from "../lib/view";
 import { FakeBotChats } from "../test/botChats";
 import { ADA, COMPANY, renderInShell, RpcFailure, type RpcHandlers } from "../test/harness";
 
@@ -67,9 +66,10 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   sessionStorage.clear();
-  forgetViews();
+  vi.unstubAllGlobals();
 });
 
+const phone = (media: string) => ({ media, matches: media.includes("max-width"), addEventListener() {}, removeEventListener() {} });
 const button = (name: string) => screen.findByRole("button", { name }, { timeout: 5000 });
 const settings = () => screen.findByRole("heading", { name: "Appearance" }, { timeout: 5000 });
 
@@ -84,8 +84,9 @@ describe("the computer decides whether Chat still takes messages", () => {
         for (const nav of [side, tabs]) {
           expect(Boolean(nav.queryByRole("link", { name: "Chat" }))).toBe(level < 77);
         }
-        expect(side.getByRole("link", { name: "Skills" })).toHaveAttribute("href", "/skills");
-        expect(Boolean(tabs.queryByRole("link", { name: "Team" }))).toBe(level === 77);
+        // Skills are in the Library, and the team is always one press away.
+        expect(side.getByRole("link", { name: "Library" })).toHaveAttribute("href", "/library");
+        for (const nav of [side, tabs]) expect(nav.getByRole("link", { name: "Team" })).toBeInTheDocument();
         const link = () => screen.queryByRole("link", { name: "Old chats" });
         if (level === 77 && history) await waitFor(() => expect(link()).toHaveAttribute("href", "/chat"));
         else expect(link()).toBeNull();
@@ -95,10 +96,13 @@ describe("the computer decides whether Chat still takes messages", () => {
           if (history) await go("/chat/old");
           expect(await screen.findByLabelText("Chat message")).toBeInTheDocument();
         } else if (!history) {
-          await waitFor(() => expect(router.state.location.pathname).toBe("/chats"));
+          await waitFor(() => expect(router.state.location.pathname).toBe("/chats/agent-1"));
         } else {
           expect(await screen.findByRole("searchbox", { name: "Search old chats" })).toBeInTheDocument();
         }
+        // The list with its menu is a phone's screen. A computer has the link in Settings.
+        await go("/settings/general");
+        vi.stubGlobal("matchMedia", phone);
         await go("/chats");
         await userEvent.click(await button("Menu of Acme"));
         const menu = within(await screen.findByRole("menu"));
@@ -113,7 +117,7 @@ describe("the computer decides whether Chat still takes messages", () => {
     await userEvent.keyboard("{Control>}k{/Control}");
     await userEvent.type(await screen.findByRole("searchbox"), "Open Chat");
     await userEvent.click(await screen.findByRole("button", { name: /Open Chats/ }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/chats"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/chats/agent-1"));
   });
 
   it("keeps the words and shows the computer's refusal in an older window", async () => {
@@ -172,7 +176,7 @@ describe("Old chats", () => {
     expect(asked("standalone_chat.delete")).toEqual([]);
     await userEvent.click(await button("Delete chat"));
     await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete chat" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/chats"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/chats/agent-1"));
     expect(asked("standalone_chat.delete")).toEqual([{ chat_id: old.id }]);
   });
 

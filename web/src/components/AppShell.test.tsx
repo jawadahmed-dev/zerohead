@@ -8,7 +8,7 @@ import { useAgentsStateAttribute } from "../lib/useAgentsState";
 import { ADA, renderInShell } from "../test/harness";
 
 const ROUTES = [
-  { index: true, element: <div>Home page</div> },
+  { index: true, element: <div>Today page</div> },
   { path: "tasks", element: <div>Tasks page</div> },
   { path: "agents", element: <div>Team page</div> },
   { path: "approvals", element: <div>Approvals page</div> },
@@ -87,37 +87,35 @@ afterEach(() => {
 });
 
 describe("the app shell", () => {
-  it("marks the current item and shows each section's count", async () => {
+  it("marks the current item and counts what needs the owner, in all and for each agent", async () => {
     await renderInShell({
       entry: "/tasks",
       routes: ROUTES,
       handlers: {
         "agents.list": () => ({ agents: [ADA, BO, CY] }),
         "tasks.list": () => ({ tasks: [task("t1", "todo"), task("t2", "in_progress"), task("t3", "done")] }),
-        "memory.list": () => ({
-          pages: [{ path: "a.md", title: "A", size: 1, updated_at: 1 }],
-        }),
         "approvals.list": () => ({ approvals: [APPROVAL] }),
         "runs.list": (p) => ({ runs: p.unseen_failed ? [] : [RUNNING] }),
       },
     });
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    const tasks = await within(nav).findByRole("link", { name: "Tasks 2 open tasks" });
-    expect(tasks).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: /^Home/ })).not.toHaveAttribute("aria-current");
-    // Home counts what needs the owner: Ada's approval and Cy's budget. Amber, and said in words.
-    const home = await within(nav).findByRole("link", { name: "Home 2 things need you" });
-    const digit = within(home).getByTestId("needs-count-desktop");
-    expect(digit).toHaveAttribute("data-you", "true");
+    expect(within(nav).getByRole("link", { name: "Tasks" })).toHaveAttribute("aria-current", "page");
+    // Today counts what needs the owner: Ada's approval and Cy's budget, said in words.
+    const today = await within(nav).findByRole("link", { name: "Today 2 things need you" });
+    expect(today).not.toHaveAttribute("aria-current");
     // The digit is for the eye; the words are visually hidden text that is part of the name.
+    const digit = within(today).getByTestId("needs-count-desktop");
     expect(digit).toHaveAttribute("aria-hidden", "true");
     expect(digit).not.toHaveAttribute("aria-label");
-    expect(within(nav).getByRole("link", { name: "Team 3 agents" })).toBeInTheDocument();
-    expect(within(nav).getByRole("link", { name: "Memory 1 page" })).toBeInTheDocument();
+    expect(within(nav).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/", "/tasks", "/library"]);
+    const team = within(screen.getByRole("list", { name: "Team" }));
+    expect(team.getByRole("link", { name: /^Ada.* 1 thing needs you$/ })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: /^Cy.* 1 thing needs you$/ })).toBeInTheDocument();
+    expect(team.getByRole("link", { name: /^Bo/ })).not.toHaveTextContent("you");
     expect(document.documentElement).toHaveAttribute("data-agents-state", "needs");
   });
 
-  it("says what each agent does now, with its face, and draws the running line", async () => {
+  it("says what each agent is and does now, with its face", async () => {
     await renderInShell({
       entry: "/tasks",
       routes: ROUTES,
@@ -128,20 +126,16 @@ describe("the app shell", () => {
         "runs.list": (p) => ({ runs: p.unseen_failed ? [] : [RUNNING] }),
       },
     });
-    const [list] = await screen.findAllByRole("list", { name: "Agents" });
-    const ada = await within(list!).findByRole("link", { name: /Ada/ });
+    const list = await screen.findByRole("list", { name: "Team" });
+    const ada = await within(list).findByRole("link", { name: /Ada/ });
+    expect(within(ada).getByText("Staff Engineer")).toBeInTheDocument();
     expect(ada).toHaveTextContent("Waiting on you");
     expect(ada.querySelector(".character")).toHaveAttribute("data-mood", "needs");
-    const bo = within(list!).getByRole("link", { name: /Bo/ });
+    const bo = within(list).getByRole("link", { name: /Bo/ });
     await waitFor(() => expect(bo).toHaveTextContent("Redesign the invoice email"));
     expect(bo.querySelector(".character")).toHaveAttribute("data-mood", "build");
-    const cy = within(list!).getByRole("link", { name: /Cy/ });
+    const cy = within(list).getByRole("link", { name: /Cy/ });
     expect(cy).toHaveTextContent("Held, budget used up");
-
-    const line = document.querySelector(".runline")!;
-    expect(line).toHaveAttribute("data-tone", "amber");
-    expect(line).toHaveAttribute("data-running", "true");
-    expect(document.querySelector(".mark")).toHaveAttribute("data-running", "true");
   });
 
   it("is quiet and still when nothing applies", async () => {
@@ -150,12 +144,12 @@ describe("the app shell", () => {
       routes: ROUTES,
       handlers: { "agents.list": () => ({ agents: [ADA] }) },
     });
-    const [list] = await screen.findAllByRole("list", { name: "Agents" });
-    expect(await within(list!).findByRole("link", { name: /Ada/ })).toHaveTextContent("Staff Engineer, idle");
+    const list = await screen.findByRole("list", { name: "Team" });
+    const ada = await within(list).findByRole("link", { name: /Ada/ });
+    // The role is said once, beside the name.
+    expect(ada).toHaveTextContent(/Staff Engineer.*Idle$/);
+    expect(ada.querySelector(".character")).toHaveAttribute("data-mood", "idle");
     await waitFor(() => expect(document.documentElement).toHaveAttribute("data-agents-state", "quiet"));
-    const line = document.querySelector(".runline")!;
-    expect(line).toHaveAttribute("data-tone", "still");
-    expect(line).not.toHaveAttribute("data-running");
     expect(screen.queryByTestId("needs-count-desktop")).toBeNull();
   });
 
@@ -169,9 +163,7 @@ describe("the app shell", () => {
         "tasks.list": () => ({ tasks: [task("t1", "in_progress", "Review invoices")] }),
       },
     });
-    const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    await within(nav).findByRole("link", { name: "Tasks 1 open task" });
-    expect(within(nav).getByRole("link", { name: "Runs" })).toHaveAttribute("href", "/runs");
+    expect(await screen.findByText("Tasks page")).toBeVisible();
     await user.keyboard("{Control>}k{/Control}");
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
     const search = within(dialog).getByRole("searchbox");
@@ -206,22 +198,24 @@ describe("the app shell", () => {
   it("opens More by keyboard, in order, and goes where an item points", async () => {
     const user = userEvent.setup();
     const { router } = await renderInShell({ entry: "/tasks", routes: ROUTES, handlers: {} });
-    const more = screen.getAllByRole("button", { name: "More" })[0]!;
+    const side = within(screen.getByRole("complementary", { name: "Sidebar" }));
+    // The sidebar's own More is under the phone's. Settings is right below it.
+    const more = side.getAllByRole("button", { name: "More" })[1]!;
+    expect(side.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
     more.focus();
     await user.keyboard("{Enter}");
     const menu = await screen.findByRole("menu");
-    // Runs has its own shortcut in the sidebar and the directory.
     expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
       "Graph",
       "Projects",
+      "Runs",
       "Spending",
       "Connectors",
       "Activity",
       "Approvals",
-      "Settings",
     ]);
     await waitFor(() => expect(within(menu).getByRole("menuitem", { name: "Graph" })).toHaveFocus());
-    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
     expect(within(menu).getByRole("menuitem", { name: "Approvals" })).toHaveFocus();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(router.state.location.pathname).toBe("/approvals"));
@@ -284,11 +278,11 @@ describe("the app shell", () => {
         "memory.list": () => ({ pages: [{ path: "a.md", title: "A", size: 1, updated_at: 1 }] }),
       },
     });
-    await screen.findByRole("link", { name: "Team 1 agent" });
+    await screen.findByRole("link", { name: /^Ada/ });
     expect(screen.queryByRole("button", { name: /setup steps? left/ })).toBeNull();
   });
 
-  it("omits Assistants from desktop nav, routes independent agents to /agents/:id, and skips thread polling", async () => {
+  it("omits Assistants from the sidebar, routes independent agents to /agents/:id, and skips thread polling", async () => {
     const independent: Agent = { ...BO, independent: true };
     const { calls } = await renderInShell({
       entry: "/tasks",
@@ -298,60 +292,36 @@ describe("the app shell", () => {
         "agents.list": () => ({ agents: [ADA, independent] }),
       },
     });
-    const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    await within(nav).findByRole("link", { name: "Team 2 agents" });
-    expect(within(nav).queryByRole("link", { name: /Assistants/i })).toBeNull();
+    const agentList = await screen.findByRole("list", { name: "Team" });
+    const side = screen.getByRole("complementary", { name: "Sidebar" });
+    expect(within(side).queryByRole("link", { name: /Assistants/i })).toBeNull();
 
-    const [agentList] = await screen.findAllByRole("list", { name: "Agents" });
-    const boLink = within(agentList!).getByRole("link", { name: /Bo/ });
+    const boLink = within(agentList).getByRole("link", { name: /Bo/ });
     expect(boLink).toHaveAttribute("href", `/agents/${independent.id}`);
     expect(calls.filter((c) => c.method === "assistants.list_threads")).toHaveLength(0);
   });
 
-  it("shows Team in phone More when standalone chat is enabled and omits Assistants", async () => {
+  it.each([
+    ["with the old Chat", STANDALONE_CHAT_API_LEVEL, ["/", "/agents", "/tasks", "/library", "/chat"]],
+    ["without it", STANDALONE_CHAT_API_LEVEL - 1, ["/", "/agents", "/tasks", "/library"]],
+  ])("has the places on the phone's bar and the rest in More, %s", async (_, serverApiLevel, places) => {
     const user = userEvent.setup();
     await renderInShell({
       entry: "/tasks",
       routes: ROUTES,
-      serverApiLevel: STANDALONE_CHAT_API_LEVEL,
+      serverApiLevel,
       handlers: { "agents.list": () => ({ agents: [ADA] }) },
     });
     const phoneTabs = screen.getByRole("navigation", { name: "Primary navigation" });
-    expect(within(phoneTabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
-      "/",
-      "/inbox",
-      "/chat",
-      "/tasks",
-    ]);
+    expect(within(phoneTabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(places);
+    expect(within(phoneTabs).getByRole("link", { name: "Tasks" })).toHaveAttribute("aria-current", "page");
     expect(within(phoneTabs).queryByRole("link", { name: /Assistants/i })).toBeNull();
 
-    const mobileMore = within(phoneTabs).getByRole("button", { name: "More" });
-    await user.click(mobileMore);
+    // The phone's More is the one in the top row. What the bar has is not in it again.
+    await user.click(screen.getAllByRole("button", { name: "More" })[0]!);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitem", { name: "Team" })).toHaveAttribute("href", "/agents");
-    expect(within(menu).queryByRole("menuitem", { name: /Assistants/i })).toBeNull();
-  });
-
-  it("puts Team on the phone tab bar without duplicating it in More when standalone chat is unavailable", async () => {
-    const user = userEvent.setup();
-    await renderInShell({
-      entry: "/tasks",
-      routes: ROUTES,
-      serverApiLevel: STANDALONE_CHAT_API_LEVEL - 1,
-      handlers: { "agents.list": () => ({ agents: [ADA] }) },
-    });
-    const phoneTabs = screen.getByRole("navigation", { name: "Primary navigation" });
-    expect(within(phoneTabs).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
-      "/",
-      "/inbox",
-      "/tasks",
-      "/agents",
-    ]);
-    expect(within(phoneTabs).queryByRole("link", { name: /Assistants/i })).toBeNull();
-
-    const mobileMore = within(phoneTabs).getByRole("button", { name: "More" });
-    await user.click(mobileMore);
-    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Inbox" })).toHaveAttribute("href", "/inbox");
+    expect(within(menu).getByRole("menuitem", { name: "Settings" })).toHaveAttribute("href", "/settings");
     expect(within(menu).queryByRole("menuitem", { name: "Team" })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: /Assistants/i })).toBeNull();
   });
@@ -376,7 +346,7 @@ describe("the app shell", () => {
     expect(document.querySelector("#content .page-wrap")).toBeNull();
   });
 
-  it("renders the personal nav divider and no-company fallback with sidebar nav classes", async () => {
+  it("leads to Chat, Settings and a first company without one, and to nothing of a company", async () => {
     await renderInShell({
       entry: "/chat",
       companies: [],
@@ -387,11 +357,11 @@ describe("the app shell", () => {
       serverApiLevel: STANDALONE_CHAT_API_LEVEL,
       handlers: {},
     });
-    const personalNav = screen.getByRole("navigation", { name: "Computer navigation" });
-    expect(personalNav).toHaveClass("nav", "nav-personal");
-    const createLink = screen.getByRole("link", { name: "Create a company" });
-    expect(createLink).toHaveClass("nav-item");
-    expect(createLink.parentElement).toHaveClass("side-no-company");
+    const side = within(screen.getByRole("complementary", { name: "Sidebar" }));
+    expect(side.getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
+    expect(side.getByRole("link", { name: "Create a company" })).toHaveAttribute("href", "/");
+    expect(side.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+    for (const name of ["Today", "Tasks", "Library", "Team"]) expect(side.queryByRole("link", { name })).toBeNull();
   });
 });
 

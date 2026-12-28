@@ -17,7 +17,7 @@ import { FAKE_AGENT_BIN, startZeroheadServer, type RunningServer } from "./serve
 
 /**
  * The ticket, the app's one dialog (DESIGN.md, "Dialogs"): a confirm, an approval, a delete and a
- * long form in both designs and themes, on a computer and a phone, under the hosted app's policy.
+ * long form in both themes, on a computer and a phone, under the hosted app's policy.
  */
 
 /** The stub and its buttons are in the window, under the part that scrolls. */
@@ -83,7 +83,7 @@ for (const vp of VIEWPORTS) {
       for (const look of APPEARANCES) {
         await setAppearance(page, look);
         const check = async (dialog: Locator, name: string, focused: Locator) => {
-          const full = `${name}-${look.design}-${look.theme}-${vp.name}`;
+          const full = `${name}-${look.theme}-${vp.name}`;
           await expect(dialog).toBeVisible();
           await expect(focused, `${full}: where the focus starts`).toBeFocused();
           await assertScreenLayout(page, full, vp);

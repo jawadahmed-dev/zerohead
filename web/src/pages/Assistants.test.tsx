@@ -132,7 +132,7 @@ describe("AssistantsPage", () => {
     expect(calls).toEqual([]);
   });
 
-  it("keeps Assistants absent from desktop nav and phone tabs while Team stays on phone tabs at level 33", async () => {
+  it("keeps Assistants absent from desktop nav and phone tabs while the team stays in both at level 33", async () => {
     await renderInShell({
       entry: "/assistants",
       routes: [{ path: "assistants", element: <AssistantsPage /> }],
@@ -144,7 +144,9 @@ describe("AssistantsPage", () => {
     });
     const desktopNav = await screen.findByRole("navigation", { name: "Main navigation" });
     expect(within(desktopNav).queryByRole("link", { name: /Assistants/i })).not.toBeInTheDocument();
-    expect(within(desktopNav).getByRole("link", { name: /Team/i })).toBeInTheDocument();
+    const side = screen.getByRole("complementary", { name: "Sidebar" });
+    expect(within(side).queryByRole("link", { name: /Assistants/i })).not.toBeInTheDocument();
+    expect(within(side).getByRole("link", { name: "Team" })).toHaveAttribute("href", "/agents");
 
     const phoneTabs = screen.getByRole("navigation", { name: "Primary navigation" });
     expect(within(phoneTabs).queryByRole("link", { name: /Assistants/i })).not.toBeInTheDocument();

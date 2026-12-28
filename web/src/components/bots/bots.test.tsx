@@ -208,7 +208,6 @@ function Rail(props: Partial<BotRailProps>) {
       bots={BOTS}
       now={NOW}
       link={(place) => ({ href: `/${Object.values(place).join("/")}` })}
-      onView={() => {}}
       search=""
       onSearch={() => {}}
       onNewBot={() => {}}
@@ -327,13 +326,9 @@ describe("BotRail", () => {
     expect(onCompany.mock.calls).toEqual([["b"]]);
   });
 
-  it("switches the view, and presses a link without loading the page unless a new tab was asked for", async () => {
-    const onView = vi.fn();
+  it("presses a link without loading the page unless a new tab was asked for", async () => {
     const onPress = vi.fn();
-    render(<Rail onView={onView} link={() => ({ href: "#there", onPress })} />);
-    await userEvent.click(screen.getByRole("button", { name: "Chats" }));
-    await userEvent.click(screen.getByRole("button", { name: "Workspace" }));
-    expect(onView.mock.calls).toEqual([["workspace"]]);
+    render(<Rail link={() => ({ href: "#there", onPress })} />);
     const user = userEvent.setup();
     const row = screen.getByRole("link", { name: "Bo, Waiting on you, 9:40, 1 new" });
     await user.click(row);

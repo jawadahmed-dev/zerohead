@@ -555,7 +555,7 @@ export function ChatBridgeCard() {
                 <p className="text-xs text-[var(--text-muted)]">
                   Voice transcription mode and API key are configured in{" "}
                   <Link to="/settings/tools#voice" className="text-[var(--text)] underline">
-                    Settings → Tools &amp; integrations → Voice
+                    Settings → Apps and tools → Voice
                   </Link>
                   .
                 </p>

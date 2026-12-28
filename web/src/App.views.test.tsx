@@ -5,11 +5,10 @@ import { appRoutes } from "./App";
 import type { Agent, Approval, Company, InboxItem, Run, Task } from "./api/types";
 import { endFirstStart, firstStart } from "./lib/firstStart";
 import { forgetStores } from "./lib/botChats/useStores";
-import { forgetViews, setView, storedView } from "./lib/view";
 import { botEntry, botRun, FakeBotChats, isFailure } from "./test/botChats";
 import { ADA, COMPANY, renderInShell, RpcFailure, type RpcHandlers } from "./test/harness";
 
-/** Chats and Workspace as two views of one app (`plan/51` §3), with the app's own routes. */
+/** Chats and the rest as one app (`plan/56`), with the app's own routes. */
 
 const BO: Agent = { ...ADA, id: "agent-2", name: "Bo", title: "Designer" };
 const chatTask = (id: string, title: string): Task => ({
@@ -77,14 +76,13 @@ async function open(entry: string, options: { level?: number; handlers?: RpcHand
 const unread = (agentId: string, taskId: string, count: number) =>
   fake.chat(agentId, taskId, Array.from({ length: count }, (_, i) => botEntry(i + 1, "reply", { text: "News", run: botRun(`run-${i}`) })), { last_read_seq: 0, unread: count });
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
-const switchTo = async (name: RegExp) => userEvent.click(within(await screen.findByRole("group", { name: "View" })).getByRole("button", { name }));
 const sidebar = () => screen.findByRole("complementary", { name: "Sidebar" }, { timeout: 5_000 });
-const rail = () => screen.findByRole("navigation", { name: "Chats" }, { timeout: 5_000 });
+const chatWith = (name: string) => screen.findByRole("region", { name: `Chat with ${name}` }, { timeout: 5_000 });
+const thread = () => screen.findByRole("region", { name: "Thread Launch email with Ada" }, { timeout: 5_000 });
 
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  forgetViews();
   endFirstStart();
   forgetStores();
   fake = new FakeBotChats();
@@ -98,82 +96,55 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("the switch", () => {
-  it("goes to Chats and back to where he was, and saves the choice", async () => {
-    const { path } = await open("/tasks?show=all");
-    await sidebar();
-    expect(storedView()).toBe("workspace");
-    await switchTo(/^Chats/);
-    await rail();
-    expect(path()).toBe("/chats");
-    expect(storedView()).toBe("chats");
-    expect(localStorage.getItem("zerohead.view")).toBe("chats");
-    await userEvent.click(await screen.findByRole("link", { name: /^Ada/ }));
-    await waitFor(() => expect(path()).toBe("/chats/agent-1"));
-    await switchTo(/^Workspace/);
-    expect(path()).toBe("/tasks?show=all");
-    expect(localStorage.getItem("zerohead.view")).toBeNull();
-    await switchTo(/^Chats/);
+describe("one app", () => {
+  it("opens a teammate's chat from the sidebar, which stays, and Back returns", async () => {
+    const { path, back } = await open("/tasks?show=all");
+    const side = await sidebar();
+    await userEvent.click(await within(side).findByRole("link", { name: /^Ada/ }));
+    await chatWith("Ada");
     expect(path()).toBe("/chats/agent-1");
-  });
-
-  it("does not take a place of another company along", async () => {
-    sessionStorage.setItem("zerohead.view_places", JSON.stringify({ chats: { owner: "local/other", path: "/chats/agent-9" } }));
-    const { path } = await open("/tasks");
-    await sidebar();
-    await switchTo(/^Chats/);
-    expect(path()).toBe("/chats");
-  });
-
-  it("starts in Chats when that was chosen, and never bounces afterwards", async () => {
-    setView("chats");
-    const { path, back, router } = await open("/");
-    await rail();
-    expect(path()).toBe("/chats");
-    await act(async () => void router.navigate("/"));
-    await sidebar();
-    expect(path()).toBe("/");
+    expect(within(await sidebar()).getByRole("link", { name: /^Ada/ })).toHaveAttribute("aria-current", "page");
     await back();
-    expect(path()).toBe("/chats");
+    expect(path()).toBe("/tasks?show=all");
   });
 
-  it("opens a link where it leads, whatever was chosen, and keeps the choice", async () => {
-    setView("chats");
-    const { path } = await open("/tasks");
+  it("starts on Today, and an address opens where it leads", async () => {
+    const { path, router } = await open("/");
     await sidebar();
-    expect(path()).toBe("/tasks");
-    expect(storedView()).toBe("chats");
+    expect(await within(await sidebar()).findByRole("link", { name: /^Today/ })).toHaveAttribute("aria-current", "page");
+    expect(path()).toBe("/");
+    await act(async () => void router.navigate("/chats/agent-2"));
+    await chatWith("Bo");
+    expect(path()).toBe("/chats/agent-2");
   });
 
-  it("counts chats with something new, plainly, with one request, without muted ones", async () => {
+  it("marks who has something new, plainly, with one request, without muted ones", async () => {
     unread(ADA.id, "chat-ada", 3);
-    fake.thread(ADA.id, "t-new", "Party", [botEntry(1, "reply", { text: "I found two places.", run: botRun("run-p") })], { last_read_seq: 0, unread: 1 });
     fake.bot({ id: "agent-3", name: "Cy" }, { task_id: "chat-cy", muted: true });
     unread("agent-3", "chat-cy", 4);
-    const { asked } = await open("/tasks");
-    const button = await screen.findByRole("button", { name: "Chats, 2 with something new" });
-    expect(button).toHaveTextContent("2");
-    expect(button.querySelector("[data-you]")).toBeNull();
+    const { asked } = await open("/tasks", {
+      handlers: { "agents.list": (p) => ({ agents: p.archived || p.deleted ? [] : [ADA, BO, { ...ADA, id: "agent-3", name: "Cy" }] }) },
+    });
+    const side = await sidebar();
+    const row = await within(side).findByRole("link", { name: /^Ada.*3 new$/ });
+    // New words are no need of the owner.
+    expect(row.querySelector(".needs-disc")).toBeNull();
+    expect(within(side).getByRole("link", { name: /^Cy/ })).not.toHaveTextContent("new");
+    expect(within(side).getByRole("link", { name: /^Bo/ })).not.toHaveTextContent("new");
     expect(asked("bot_chats.list")).toHaveLength(1);
   });
 
-  it("is a choice in Settings too, which leaves him there", async () => {
-    const { path } = await open("/settings/general");
-    const start = await screen.findByRole("button", { name: "Open with Chats" }, { timeout: 5_000 });
-    const row = start.closest<HTMLElement>('[role="group"]')!;
-    await userEvent.click(within(row).getByRole("button", { name: "Open with Chats" }));
-    expect(within(row).getByRole("status")).toHaveTextContent("Chats");
-    expect(storedView()).toBe("chats");
-    expect(path()).toBe("/settings/general");
+  it("marks who has something new in a thread", async () => {
+    fake.thread(ADA.id, "t-new", "Party", [botEntry(1, "reply", { text: "I found two places.", run: botRun("run-p") })], { last_read_seq: 0, unread: 1 });
+    await open("/tasks");
+    expect(await within(await sidebar()).findByRole("link", { name: /^Ada.*1 new$/ })).toBeInTheDocument();
   });
 
-  it("is not there on an older computer, which looks as before", async () => {
-    setView("chats");
+  it("leads to an agent's page on an older computer, which is asked for no chats", async () => {
     const { path, asked } = await open("/", { level: 72 });
     const side = await sidebar();
+    expect(await within(side).findByRole("link", { name: /^Ada/ })).toHaveAttribute("href", "/agents/agent-1");
     expect(path()).toBe("/");
-    expect(screen.queryByRole("group", { name: "View" })).toBeNull();
-    expect(within(side).getByText("Workspace")).toHaveClass("side-label");
     expect(asked("bot_chats.list")).toHaveLength(0);
   });
 });
@@ -183,7 +154,7 @@ describe("addresses of before", () => {
     const { path, back, router } = await open("/tasks");
     await sidebar();
     await act(async () => void router.navigate("/assistants/agent-1/t-email"));
-    await rail();
+    await thread();
     expect(path()).toBe("/chats/agent-1/t-email");
     await back();
     expect(path()).toBe("/tasks");
@@ -197,7 +168,7 @@ describe("addresses of before", () => {
 
   it("opens a chat named as a task in Chats, except for its browser", async () => {
     const { path, router } = await open("/tasks/t-email");
-    await rail();
+    await thread();
     expect(path()).toBe("/chats/agent-1/t-email");
     await act(async () => void router.navigate("/tasks/chat-ada?browser=open"));
     await sidebar();
@@ -210,14 +181,15 @@ describe("links into chats", () => {
     const { path, router } = await open("/runs/run-b");
     expect(await screen.findByRole("heading", { name: "Ada in “Launch email”" }, { timeout: 5_000 })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("link", { name: "Open the chat" }));
-    await rail();
+    await thread();
     expect(path()).toBe("/chats/agent-1/t-email");
     await waitFor(() => expect(document.querySelector(".bot-transcript")).toHaveTextContent("The email is ready."));
     await act(async () => void router.navigate("/runs/run-b"));
     expect(await screen.findByRole("link", { name: "Open the chat" })).toHaveAttribute("href", "/chats/agent-1/t-email?at=2");
   });
 
-  it("leads from an approval, the Inbox and Home to the chat that asked", async () => {
+  it("leads from an approval, the Inbox and Today to the chat that asked", async () => {
+    // As a computer sends it: without `options`, because there are none.
     const item: InboxItem = {
       id: "i-1", kind: "question", title: "Which day?", body: "", agent_id: ADA.id, task_id: "t-email", run_id: "run-b",
       created_at: 1, updated_at: 1, read_at: 1, done_at: null,
@@ -234,10 +206,11 @@ describe("links into chats", () => {
     await waitFor(() => expect(screen.getAllByRole("link", { name: "Open chat" }).map((link) => link.getAttribute("href"))).toEqual(["/chats/agent-1/t-email", "/chats/agent-1/t-email"]));
     expect(screen.getByRole("link", { name: "Open approval" })).toHaveAttribute("href", "/approvals/ap-1");
     await act(async () => void router.navigate("/"));
-    expect(await screen.findByRole("link", { name: "Look first" })).toHaveAttribute("href", "/chats/agent-1/t-email");
+    // The approval and the question both lead there.
+    await waitFor(() => expect(screen.getAllByRole("link", { name: "Look first" }).map((link) => link.getAttribute("href"))).toEqual(["/chats/agent-1/t-email", "/chats/agent-1/t-email"]));
   });
 
-  it("says on Home what a chat's run was", async () => {
+  it("says on Today what a chat's run was", async () => {
     await open("/", { handlers: { "runs.list": (p) => ({ runs: p.unseen_failed ? [] : [run({}), run({ id: "run-s", purpose: "summary" })] }) } });
     const done = await screen.findByRole("region", { name: "Finished today" }, { timeout: 5_000 });
     expect(await within(done).findByRole("link", { name: /Ada answered in its chat/ })).toHaveAttribute("href", "/chats/agent-1/t-email");
@@ -272,20 +245,8 @@ describe("Ctrl/Cmd+K", () => {
     const hit = within(messages).getAllByRole("link").find((link) => link.getAttribute("href")!.includes("at=2"))!;
     expect(asked("bot_chats.search")).toHaveLength(1);
     await userEvent.click(hit);
-    await rail();
+    await thread();
     expect(path()).toBe("/chats/agent-1/t-email?at=2");
-  });
-
-  it("switches the view, from both sides", async () => {
-    const { path } = await open("/tasks");
-    await sidebar();
-    await search("switch to");
-    await press(/Switch to Chats/);
-    await rail();
-    expect(path()).toBe("/chats");
-    await search("switch to");
-    await press(/Switch to Workspace/);
-    expect(path()).toBe("/tasks");
   });
 
   it("asks an older computer for no message", async () => {
@@ -294,7 +255,7 @@ describe("Ctrl/Cmd+K", () => {
     const found = await search("email");
     await waitFor(() => expect(within(found).queryByText(/^Searching/)).toBeNull());
     expect(asked("bot_chats.search")).toHaveLength(0);
-    expect(within(found).queryByRole("button", { name: /Switch to Chats/ })).toBeNull();
+    expect(within(found).queryByRole("button", { name: /Open Chats/ })).toBeNull();
   });
 });
 
@@ -343,15 +304,13 @@ describe("the first start", () => {
     await fill();
     expect(screen.getByLabelText("Company name")).toHaveValue("Personal");
     await userEvent.dblClick(screen.getByRole("button", { name: "Start chatting" }));
-    await rail();
+    await chatWith("Ada");
     expect(path()).toBe("/chats/agent-1");
     expect(asked("companies.create").map((call) => call.params)).toEqual([{ name: "Personal" }]);
     expect(asked("agents.create").map((call) => call.params)).toEqual([
       { company_id: COMPANY.id, name: "Ada", title: "Help me plan", adapter: "claude_code" },
     ]);
     expect(asked("bot_chats.send")).toHaveLength(0);
-    // The start says nothing about the view the app opens with.
-    expect(storedView()).toBe("workspace");
     expect(firstStart().name).toBe("");
   });
 
@@ -365,7 +324,7 @@ describe("the first start", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByLabelText("Bot’s name")).toHaveValue("Ada");
     await press("Start chatting");
-    await rail();
+    await chatWith("Ada");
     expect(path()).toBe("/chats/agent-1");
     expect([companies.length, agents.length]).toEqual([1, 1]);
   });

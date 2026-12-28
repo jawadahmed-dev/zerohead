@@ -83,7 +83,7 @@ const CASES = [
 ];
 
 for (const { vp, scheme } of CASES) {
-  test(`OpenRouter at ${vp.name} width, ${scheme}: a new agent waits for the key, Home says so, the key is saved once and removed after the question`, async ({
+  test(`OpenRouter at ${vp.name} width, ${scheme}: a new agent waits for the key, Today says so, the key is saved once and removed after the question`, async ({
     browser,
   }) => {
     ensureScreenshotDirs();
@@ -144,8 +144,8 @@ for (const { vp, scheme } of CASES) {
       await expect(page.getByText("Waiting for an OpenRouter key.")).toBeVisible();
       await expect(page.getByText("Pi · OpenRouter · anthropic/claude-sonnet-4-5").first()).toBeVisible();
 
-      // Home: the one amber thing, with its waiting run, and Add key.
-      await openSection(page, vp.isPhone, "Home");
+      // Today: the one amber thing, with its waiting run, and Add key.
+      await openSection(page, vp.isPhone, "Today");
       await expect(page.getByText("OpenRouter key is not set")).toBeVisible();
       await expect(page.getByText(/Ada has 1 run waiting for OpenRouter/)).toBeVisible({ timeout: 30_000 });
       await assertScreenLayout(page, `openrouter-home-${scheme}`, vp);
@@ -173,7 +173,7 @@ for (const { vp, scheme } of CASES) {
       await noKeyInPage(page);
 
       // With the key the waiting run starts, and the key reached it only in its environment.
-      await openSection(page, vp.isPhone, "Home");
+      await openSection(page, vp.isPhone, "Today");
       await expect(page.getByText("OpenRouter key is not set")).toBeHidden();
       const companyId = await page.evaluate(() => localStorage.getItem("zerohead.active_company_id"));
       await expect
@@ -187,7 +187,7 @@ for (const { vp, scheme } of CASES) {
 
       // Remove: only after the question, and the agent waits again.
       await openSection(page, vp.isPhone, "Settings");
-      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Tools/ }).click();
+      await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: /^Apps and tools/ }).click();
       await card.getByRole("button", { name: "Remove key" }).click();
       const question = page.getByRole("dialog", { name: "Remove the OpenRouter key?" });
       await expect(question).toContainText("Agents using OpenRouter will wait until you add a key again.");

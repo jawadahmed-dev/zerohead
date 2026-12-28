@@ -2,12 +2,13 @@ import { z } from 'zod'
 
 const text = z.string().min(1)
 const link = z.object({ label: text, to: text })
-const chapterIds = ['teams', 'guardrails', 'local', 'integrations'] as const
+const chapterIds = ['teams', 'week', 'limits', 'library', 'away'] as const
 const chapter = z.object({
   id: z.enum(chapterIds),
   headline: text,
-  copy: text,
-  links: z.array(link),
+  copy: text.optional(),
+  more: text.optional(),
+  link,
 })
 
 export const homeSchema = z.object({
@@ -15,20 +16,20 @@ export const homeSchema = z.object({
   headline: text,
   lede: text,
   primary: link,
-  secondary: link,
   explore: link,
   installGuide: link,
-  stageCaption: text,
+  stage: z.object({ headline: text, copy: text }),
   chapters: z.array(chapter).refine(
     chapters => chapters.map(chapter => chapter.id).join() === chapterIds.join(),
-    'Expected teams, guardrails, local and integrations in order',
+    'Expected teams, week, limits, library and away in order',
   ),
+  limits: z.array(z.object({ title: text, copy: text })).length(3),
   faq: z.object({
     title: text,
     items: z.array(z.object({ question: text, answer: text })),
     licenseQuestion: text,
   }),
-  momentum: z.object({ summary: text, useCases: z.array(link), comparisons: z.array(link) }),
+  guides: z.object({ useCases: z.array(link), comparisons: z.array(link) }),
   closing: z.object({ headline: text, subcopy: text, primary: link, secondary: link }),
 })
 

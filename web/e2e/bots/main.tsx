@@ -70,7 +70,6 @@ function Page() {
         now={NOW}
         current={current}
         link={(place) => ({ href: `#${Object.values(place).join("/")}`, onPress: () => setCurrent(place) })}
-        onView={() => {}}
         search={search}
         onSearch={setSearch}
         searchResults={

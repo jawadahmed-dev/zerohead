@@ -8,15 +8,14 @@ const GROW_MS = 2_000;
 const scrollerIn = (pane: HTMLElement) => pane.querySelector<HTMLElement>(".settings-content") ?? pane;
 
 /**
- * Starts every screen at its top, except when the owner comes back to it: with Back, or with the
- * switch between Chats and Workspace (`kept` in the state of the address). Then it is where he left
- * it, also when its rows arrive a moment later. His own scroll or press ends that at once.
+ * Starts every screen at its top, except when the owner comes back to it with Back. Then it is where
+ * he left it, also when its rows arrive a moment later. His own scroll or press ends that at once.
  */
 export function useKeptScroll(paneRef: RefObject<HTMLElement | null>): void {
-  const { key, pathname, search, state } = useLocation();
+  const { key, pathname, search } = useLocation();
   const type = useNavigationType();
   const places = useRef(new Map<string, number>());
-  const here = useRef<readonly string[]>([]);
+  const here = useRef("");
   const path = pathname + search;
 
   useEffect(() => {
@@ -24,7 +23,7 @@ export function useKeptScroll(paneRef: RefObject<HTMLElement | null>): void {
     if (!pane) return;
     const note = (event: Event) => {
       if (event.target !== scrollerIn(pane)) return;
-      for (const name of here.current) places.current.set(name, (event.target as HTMLElement).scrollTop);
+      places.current.set(here.current, (event.target as HTMLElement).scrollTop);
     };
     pane.addEventListener("scroll", note, { capture: true, passive: true });
     return () => pane.removeEventListener("scroll", note, { capture: true });
@@ -35,12 +34,9 @@ export function useKeptScroll(paneRef: RefObject<HTMLElement | null>): void {
     const pane = paneRef.current;
     const samePage = before.current === pathname;
     before.current = pathname;
-    // A visit has its own place for Back. The address has the last one, for the switch.
-    here.current = [`key:${key}`, `path:${path}`];
+    here.current = key;
     if (!pane) return;
-    const back = type === "POP" ? places.current.get(`key:${key}`) : undefined;
-    const kept = (state as { kept?: boolean } | null)?.kept ? places.current.get(`path:${path}`) : undefined;
-    const top = back ?? kept;
+    const top = type === "POP" ? places.current.get(key) : undefined;
     if (!top) {
       // Only another screen starts at its top: a filter in the address leaves the page where it is.
       if (!samePage) pane.scrollTop = 0;
@@ -74,5 +70,5 @@ export function useKeptScroll(paneRef: RefObject<HTMLElement | null>): void {
     parts.observe(pane, { childList: true, subtree: true });
     watch();
     return stop;
-  }, [key, path, pathname, paneRef, state, type]);
+  }, [key, path, pathname, paneRef, type]);
 }

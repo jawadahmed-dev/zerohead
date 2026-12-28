@@ -196,12 +196,12 @@ for (const size of SIZES) {
         adapter_config: { command: FAKE_AGENT_BIN, env: { ZEROHEAD_FAKE_SCENARIO: "hang" } },
       });
       await rpc(page, "tasks.create", { company_id, title: "Never ends", assignee_agent_id: agent.id });
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("One agent is at work.", {
         timeout: 30_000,
       });
 
-      // Update now: once. The line says it waits for the run, and Home says it holds new runs.
+      // Update now: once. The line says it waits for the run, and Today says it holds new runs.
       await openUpdates(page, size);
       await page.getByTestId("updates-card").getByRole("button", { name: "Update now" }).click();
       await expect(page.getByTestId("updates-line")).toHaveText(
@@ -212,7 +212,7 @@ for (const size of SIZES) {
       await expect(page.getByTestId("updates-card").getByRole("button", { name: "Check now" })).toBeDisabled();
       await shoot(page, size, "updates-waiting");
 
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       const hold = page.getByTestId("home-update-hold");
       await expect(hold).toHaveText("Holding new runs to update zerohead. 1 run is still going.");
       // The agents' state is unchanged: the agent is at work, and nothing needs the owner.
@@ -226,7 +226,7 @@ for (const size of SIZES) {
       const running = runs.find((r) => r.status === "running");
       expect(running, "the hang run is going").toBeTruthy();
       await rpc(page, "runs.cancel", { company_id, run_id: running!.id });
-      // New runs are still held until the program is replaced, so Home says so in its own words.
+      // New runs are still held until the program is replaced, so Today says so in its own words.
       await expect(hold).toHaveText("Holding new runs while zerohead restarts to update.", {
         timeout: 30_000,
       });

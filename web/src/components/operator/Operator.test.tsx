@@ -309,7 +309,7 @@ describe("Command bar local flows and API level gating", () => {
     // Disabled operator link points straight to /settings/tools#operator.
     const disabledFooter = await within(dialog).findByTestId("workspace-operator-disabled");
     const settingsLink = within(disabledFooter).getByRole("link", {
-      name: /Connect an operator model in Settings → Tools & integrations to ask questions or plan changes/,
+      name: /Connect an operator model in Settings → Apps and tools to ask questions or plan changes/,
     });
     expect(settingsLink).toHaveAttribute("href", "/settings/tools#operator");
 
@@ -360,9 +360,9 @@ describe("Command bar local flows and API level gating", () => {
     const dialog = await screen.findByRole("dialog", { name: "Search workspace" });
     const input = within(dialog).getByRole("searchbox");
 
-    // Fuzzy query matches Settings / Tools & integrations without calling operator.ask.
+    // Fuzzy query matches Settings / Apps and tools without calling operator.ask.
     await user.type(input, "st tools");
-    expect(within(dialog).getByRole("link", { name: /Settings \/ Tools & integrations/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: /Settings \/ Apps and tools/ })).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "operator.ask")).toHaveLength(0);
 
     // Keyboard navigation selects BOTH links and command buttons.

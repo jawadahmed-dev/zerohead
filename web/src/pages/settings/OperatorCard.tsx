@@ -33,7 +33,7 @@ function adapterLabel(adapter: AdapterKind): string {
 }
 
 /**
- * Settings → Tools & integrations → Operator (`#operator`, API level 65).
+ * Settings → Apps and tools → Operator (`#operator`, API level 65).
  * Read-only where `canChangeSettings` says so.
  */
 export function OperatorCard() {

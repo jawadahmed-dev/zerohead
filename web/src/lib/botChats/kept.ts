@@ -1,7 +1,7 @@
 import { onForget } from "./forget";
 
 /*
- * What the owner sees of Chats while he is in Workspace or in another chat, for the way back. It
+ * What the owner sees of Chats while he is on another screen or in another chat, for the way back. It
  * lasts as long as the page: a reload starts at the newest message again.
  */
 

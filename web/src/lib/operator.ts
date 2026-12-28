@@ -5,7 +5,7 @@ export const MIN_TURNS_PER_HOUR = 1;
 export const MAX_TURNS_PER_HOUR = 240;
 export const DEFAULT_TURNS_PER_HOUR = 30;
 export const OPERATOR_DISABLED_COPY =
-  "Connect an operator model in Settings → Tools & integrations to ask questions or plan changes";
+  "Connect an operator model in Settings → Apps and tools to ask questions or plan changes";
 
 /** Effort levels accepted by `crates/runner/src/operator.rs::validate` (excludes `ultra`). */
 export const OPERATOR_EFFORT_LEVELS: readonly EffortLevel[] = [

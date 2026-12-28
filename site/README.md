@@ -18,10 +18,10 @@ Use Node 24 and pnpm 12. Run these commands from the repository root.
 | Preview the export | `pnpm --dir site preview` after generating (local Wrangler at http://localhost:8788) |
 | Unit tests | `pnpm --dir site test` covers content, export parity, CSP and the download Worker |
 | Browser checks and screenshots | `pnpm --dir site exec playwright install chromium` once, then `pnpm --dir site check [screenshot folder]` after generating |
-| Remake the generated artwork | `pnpm --dir site assets` regenerates `public/favicon.svg` and `public/og.png` from the tokens |
+| Remake the generated artwork | `pnpm --dir site assets` regenerates `public/favicon.svg` from the tokens, and `public/og.png` and `public/today.png` from the generated site. Commit them and generate again |
 
 The browser suite runs the unit tests and uses local Wrangler with disposable D1 and R2 fixtures.
-It checks the CSP and subresources of every exported page, both designs and colour schemes,
+It checks the CSP and subresources of every exported page, light and dark,
 appearance before hydration, responsive header geometry, keyboard navigation, search, installer
 visibility and stats. Use Wrangler preview to test deployment behavior such as redirects and
 response headers. See `../plan/48-site-nextjs-migration.md` §8 for export parity and local smoke checks.
@@ -32,8 +32,8 @@ response headers. See `../plan/48-site-nextjs-migration.md` §8 for export parit
 |---|---|
 | `app/(site)/` | Home, docs, guides, comparison pages, changelog, privacy and downloads |
 | `app/` | Root layout, error pages and static route handlers for search, sitemap, robots and text feeds |
-| `app/assets/css/main.css` | Site styles and imports from the design package |
-| `components/`, `hooks/` | Navigation, search, appearance, Home examples, code blocks and download stats |
+| `app/assets/css/main.css`, `home.css` | Site styles and imports from the design package, and the home page |
+| `components/`, `hooks/` | Navigation, search, light and dark, the sample company and pictures of Home, code blocks and download stats |
 | `lib/content/`, `lib/seo.ts` | Content validation, Markdown rendering, navigation, feeds, search and metadata |
 | `content/home.yml`, `content/source/` | Shared Home words and the public/private source variants |
 | `content/installer.yml`, `content/install/` | Installer flags and Home copy for the three release states |

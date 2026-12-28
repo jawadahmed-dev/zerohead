@@ -11,14 +11,6 @@
   margin-inline: auto;
 }
 
-/* Alpine puts the owner's words on pine, in both themes. */
-[data-design="alpine"] .chat-message[data-from="owner"] {
-  padding: 12px 16px;
-  border-radius: var(--rounded-card);
-  background: var(--pine);
-  color: var(--pine-text);
-}
-
 .chat-work {
   margin-top: 4px;
 }

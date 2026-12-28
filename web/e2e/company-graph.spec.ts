@@ -1,20 +1,14 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { installLoopbackConnectCspSimulation } from "./connectCsp";
-import { assertScreenLayout, ensureScreenshotDirs, openSection, rpc, saveScreenshot, shareServer, watchPage } from "./helpers";
+import { APPEARANCES, assertScreenLayout, ensureScreenshotDirs, openSection, rpc, saveScreenshot, setAppearance, shareServer, watchPage } from "./helpers";
 import { FAKE_AGENT_BIN } from "./server";
 
 // Graph against the real server with a made-up company: one agent runs, one waits on the owner, the
 // rest are paused. Every page is served under the hosted app's Content-Security-Policy. Pictures
-// of both designs in light and dark, on a computer and a phone, go to e2e/screenshots.
+// in light and dark, on a computer and a phone, go to e2e/screenshots.
 
 const DESKTOP = { name: "desktop", width: 1440, height: 900, isPhone: false };
 const PHONE = { name: "phone", width: 390, height: 844, isPhone: true };
-const LOOKS = [
-  { design: "classic", theme: "light" },
-  { design: "classic", theme: "dark" },
-  { design: "alpine", theme: "light" },
-  { design: "alpine", theme: "dark" },
-] as const;
 
 const node = (page: Page, name: RegExp) => page.locator("[data-node]").and(page.getByRole("button", { name }));
 const kinds = (page: Page) => page.getByRole("group", { name: "Show on the graph" });
@@ -168,18 +162,12 @@ test("Graph shows a company, its work and every look", async ({ browser }) => {
 
     for (const viewport of [DESKTOP, PHONE]) {
       await page.setViewportSize(viewport);
-      for (const { design, theme } of LOOKS) {
-        await page.evaluate(
-          ([d, t]) => {
-            localStorage.setItem("zerohead.design", d!);
-            localStorage.setItem("zerohead.theme", t!);
-          },
-          [design, theme] as const,
-        );
+      for (const look of APPEARANCES) {
+        await setAppearance(page, look);
         await page.reload();
         await expect(node(page, /^Agent Eli/)).toBeVisible();
         await page.evaluate(() => document.fonts.ready);
-        const name = `graph-${viewport.name}-${design}-${theme}`;
+        const name = `graph-${viewport.name}-${look.theme}`;
         await assertScreenLayout(page, name, viewport, { targetWidth: true });
         await saveScreenshot(page, `${name}-overview.png`);
 
@@ -199,7 +187,7 @@ test("Graph shows a company, its work and every look", async ({ browser }) => {
       await page.getByRole("button", { name: /^Filters/ }).click();
       await expect(page.getByRole("region", { name: "Filters and key" })).toBeVisible();
       await assertScreenLayout(page, `graph-${viewport.name}-filters`, viewport, { targetWidth: true });
-      await saveScreenshot(page, `graph-${viewport.name}-alpine-dark-filters.png`);
+      await saveScreenshot(page, `graph-${viewport.name}-dark-filters.png`);
     }
   });
 });
@@ -283,7 +271,7 @@ test("By touch, one finger pans, two pinch, and a tap right after picks and open
       for (const type of ["pointerdown", "pointerup", "click"]) {
         document.addEventListener(
           type,
-          (event) => {
+          () => {
             const root = document.documentElement;
             if (type === "pointerdown") root.dataset.presses = "";
             root.dataset.presses = `${root.dataset.presses ?? ""} ${type}`;

@@ -1,9 +1,10 @@
 import { heldTriggerSentence } from "../lib/triggers";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, CircleAlert, ChevronDown, ChevronRight, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, X } from "lucide-react";
 import {
   useAcknowledgeSpendFault,
+  useInbox,
   useCostsSummary,
   useDismissUpdateNotes,
   useKnownAgents,
@@ -14,7 +15,8 @@ import {
   useUpdateStatus,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { canChangeSettings, hasRunLimits } from "../api/serverInfo";
+import { useBotChats } from "../api/botChats";
+import { canChangeSettings, hasBotChats, hasRunLimits } from "../api/serverInfo";
 import {
   isApiError,
   type AdapterKind,
@@ -31,11 +33,15 @@ import { AgentFace } from "../components/AgentFace";
 import { ApproveSheet, taskLabel } from "../components/ApproveSheet";
 import { askedLine } from "../components/handoffs/AskedOutside";
 import { AskQuestion } from "../components/handoffs/AskQuestion";
+import { SafeMarkdown } from "../components/memory/SafeMarkdown";
+import { AskedCard } from "../components/today/AskedCard";
+import { Scene } from "../components/today/Scene";
 import { ReleaseNotesView } from "../components/ReleaseNotesView";
 import { Sheet, SheetStub } from "../components/Sheet";
 import { BudgetForm } from "../components/spending/BudgetForm";
 import { Button } from "../components/ui";
 import {
+  agentOfNeed,
   agoWords,
   asSentence,
   finishedToday,
@@ -51,7 +57,7 @@ import {
 import { questionWords, untilDecided } from "../lib/botFiles";
 import { externalLine } from "../lib/connectors";
 import { formatErrorMessage } from "../lib/errors";
-import { budgetStatus, totalCosts, utcMonthStart } from "../lib/governance";
+import { utcMonthStart } from "../lib/governance";
 import { AGENT_TOOLS_PATH, waitingWords } from "../lib/harness";
 import { OPENROUTER_SETTINGS_PATH } from "../lib/openrouter";
 import { formatProposalAuthor } from "../lib/memory";
@@ -68,11 +74,13 @@ import {
   shouldShowPostUpdateBanner,
 } from "../lib/updates";
 import { errorWords, latestStep } from "../lib/whatHappened";
-import { E7_PER_DOLLAR, formatMoneyE7, sumE7 } from "../lib/money";
+import { formatMoneyE7, sumE7 } from "../lib/money";
 import { teamPeople } from "../lib/teams";
+import { chatPath } from "../lib/botChats/address";
+import { partitionInbox } from "../lib/inbox";
 import { useChatPaths } from "../lib/botChats/links";
 import { useSignInAgain } from "../components/connectors/signIn/SignInAgain";
-import { useAgentsState } from "../lib/useAgentsState";
+import { useAgentLines } from "../lib/useAgentRows";
 import { useNow, useThisMonth } from "../lib/useNow";
 
 type Dialog =
@@ -83,21 +91,14 @@ type Dialog =
   | { type: "acknowledge"; fault: SpendFault }
   | null;
 
-// Costs round up to cents. Round available funds down so the summary never
-// claims a cent the owner cannot spend.
-function remainingBudget(e7: number): string {
-  const cent = E7_PER_DOLLAR / 100;
-  if (e7 > 0 && e7 < cent) return "Less than $0.01 remaining";
-  return formatMoneyE7(e7 - (e7 % cent)) + " remaining";
-}
-
 /**
- * Home: the inbox. One sentence says the agents' state, then what needs the owner (at most three
- * cards, then "Show all N"), what is running now and what finished today. New task is in the bar above.
+ * Today (plan/56): the team in its landscape under one sentence that says the state, then what needs
+ * the owner (the first in full, at most three, then "Show all N"), what is going on and what finished
+ * today. New work starts in a chat or with New task, so there is no box for it here.
  */
 export function HomePage() {
   const { activeCompanyId: companyId, connection, hosted, isRemote } = useApi();
-  const state = useAgentsState(companyId);
+  const { state, rows } = useAgentLines(companyId);
   const { result } = state;
   const tasksQuery = useTasks(companyId);
   const views = useLenses(companyId).data;
@@ -105,6 +106,9 @@ export function HomePage() {
   const signInAgain = useSignInAgain(companyId);
   const projectsQuery = useProjects(companyId);
   const monthRange = useThisMonth();
+  const inbox = useInbox(companyId).data;
+  const toRead = useMemo(() => partitionInbox(inbox?.items ?? []).toRead.length, [inbox]);
+  const bots = useBotChats(companyId, hasBotChats(connection.server)).data?.bots;
   const costsQuery = useCostsSummary(companyId, monthRange, "agent");
   const dismissNotes = useDismissUpdateNotes();
   const now = useNow(true, 30_000);
@@ -164,9 +168,6 @@ export function HomePage() {
     );
   }
 
-  const companyBudget = state.budgets.budgets.find((b) => b.scope === "company");
-  const totals = costsQuery.data ? totalCosts(costsQuery.data) : null;
-  const monthly = companyBudget && totals ? budgetStatus(companyBudget, totals.countedE7) : null;
   const spentByAgent = (agentId: string): number | null => {
     const row = costsQuery.data?.find((r) => r.agent_id === agentId);
     return row ? sumE7([row.cost_e7, row.estimated_cost_e7]) : null;
@@ -274,8 +275,16 @@ export function HomePage() {
             ? `${taskLabel(task)}. `
             : "";
         const actor = approvalActor(approval);
+        // The first one says all of it. What goes outside, a hire or a tracker has its exact words in
+        // the dialog, which is also the only place that approves.
+        const plain =
+          first && !trackerWrite && !approval.external && !approval.hire && !approval.delete && !approval.handoff &&
+          approval.kind !== "automation_change"
+            ? approval.details.trim()
+            : "";
         return (
           <Slip
+            preview={plain ? <SafeMarkdown content={plain} /> : null}
             say={
               <>
                 <b>{actor}</b> {actor === "You" ? "asked" : "asks"}: {asSentence(approval.title)}
@@ -298,6 +307,21 @@ export function HomePage() {
               Look first
             </Link>
           </Slip>
+        );
+      }
+      case "asked": {
+        const { item: asked } = item;
+        return (
+          <div className="slip slip-asked">
+            <AskedCard
+              companyId={companyId!}
+              item={asked}
+              bot={asked.agent_id ? nameOf(asked.agent_id) : "zerohead"}
+              href={chatHrefFor(asked.task_id, { run_id: asked.run_id }) ?? (asked.task_id ? `/tasks/${asked.task_id}` : null)}
+              names={namesById}
+              slim={!first}
+            />
+          </div>
         );
       }
       case "team_task": {
@@ -510,16 +534,20 @@ export function HomePage() {
   }
 
   return (
-    <div className="home overview">
+    <div className="home today">
       {signInAgain.sheet}
       <div className="home-body">
         <div className="col">
-          <header className="overview-heading">
+          <Scene
+            sun={(result?.needs.length ?? 0) > 0}
+            rows={rows}
+            hrefOf={(id) => (bots?.some((bot) => bot.agent_id === id) ? chatPath({ agentId: id }) : `/agents/${id}`)}
+          >
             <h1 className="say">
               {sentence ? (
                 <>
                   {sentence.before}
-                  {sentence.underlined ? <u>{sentence.underlined}</u> : null}
+                  {sentence.underlined}
                   {sentence.after}
                 </>
               ) : (
@@ -545,7 +573,7 @@ export function HomePage() {
                 </button>
               </p>
             ) : null}
-          </header>
+          </Scene>
 
           {showWhatsNew && updateStatus?.installed_notes ? (
             <section className="whats-new" aria-label="What's new" data-testid="home-whats-new">
@@ -586,11 +614,18 @@ export function HomePage() {
 
           {result && result.needs.length > 0 ? (
             <section aria-label="What needs you">
-              <h2 className="label">Needs your attention</h2>
+              <h2 className="sr-only">Needs you</h2>
               <ul className="slips">
-                {shown.map((item, index) => (
-                  <li key={item.key}>{card(item, index === 0)}</li>
-                ))}
+                {shown.map((item, index) => {
+                  if (index === 0) return <li key={item.key}>{card(item, true)}</li>;
+                  const who = agentOfNeed(item);
+                  return (
+                    <li key={item.key} className="need-row">
+                      {who ? <AgentFace id={who} name={nameOf(who)} ring="you" /> : <span className="need-mark" aria-hidden="true" />}
+                      {card(item, false)}
+                    </li>
+                  );
+                })}
                 {result.needs.length > NEEDS_SHOWN ? (
                   <li className="more-toggle">
                     <button
@@ -607,11 +642,11 @@ export function HomePage() {
             </section>
           ) : null}
 
-          <div className="overview-summary">
+          <div className="today-rows">
             {result && result.running.length > 0 ? (
               <section aria-labelledby="running-now">
                 <h2 className="label" id="running-now">
-                  Running now
+                  Working now
                 </h2>
                 <ul className="rows-end">
                   {result.running.map((run) => {
@@ -633,33 +668,6 @@ export function HomePage() {
                 </ul>
               </section>
             ) : null}
-
-            {result && totals && (companyBudget || totals.countedE7 > 0 || totals.hasUnpriced) ? (
-              <section aria-labelledby="monthly-spend">
-                <h2 className="label" id="monthly-spend">Monthly spend</h2>
-                <Link className="monthly-spend" to="/budgets">
-                  <strong>
-                    {totals.hasUnpriced && !totals.countedE7 ? "Unpriced" : formatMoneyE7(totals.countedE7)}
-                  </strong>
-                  {companyBudget && monthly ? (
-                    <>
-                      <span>of {formatMoneyE7(companyBudget.limit_e7)} company budget</span>
-                      <progress aria-label="Company budget used" max={100} value={Math.min(100, monthly.percent)} />
-                      <span>
-                        {monthly.blocksNewRuns
-                          ? "New runs held"
-                          : monthly.level === "over"
-                            ? "Limit reached"
-                            : remainingBudget(monthly.remainingE7)}
-                      </span>
-                    </>
-                  ) : null}
-                  {totals.hasEstimated ? <span>Includes estimates</span> : null}
-                  {totals.hasUnpriced ? <span>Unpriced usage excluded</span> : null}
-                </Link>
-              </section>
-            ) : null}
-          </div>
 
           {/* What finished stays on the screen whatever else is on it; the note that nothing
               finished is said only when the screen would otherwise be empty. */}
@@ -685,6 +693,12 @@ export function HomePage() {
                 </ul>
               )}
             </section>
+          ) : null}
+          </div>
+          {toRead > 0 ? (
+            <Link to="/inbox" className="today-more">
+              {toRead} {toRead === 1 ? "update" : "updates"} to read
+            </Link>
           ) : null}
           {views?.length ? (
             <section className="pinned-views" aria-label="Pinned views">
@@ -756,14 +770,14 @@ export function HomePage() {
   );
 }
 
-function Slip({ say, meta, children }: { say: ReactNode; meta: ReactNode; children: ReactNode }) {
+function Slip({ say, meta, preview, children }: { say: ReactNode; meta: ReactNode; preview?: ReactNode; children: ReactNode }) {
   return (
     <div className="slip">
-      <CircleAlert className="slip-icon" aria-hidden="true" />
       <div className="slip-body">
         <p className="slip-say">{say}</p>
         <p className="slip-meta">{meta}</p>
       </div>
+      {preview ? <div className="slip-preview">{preview}</div> : null}
       <div className="slip-acts">{children}</div>
     </div>
   );

@@ -6,6 +6,7 @@ import {
   assertScreenLayout,
   ensureScreenshotDirs,
   openSection,
+  openTaskFilters,
   rpc,
   saveScreenshot,
   watchPage,
@@ -143,6 +144,8 @@ for (const size of SIZES) {
 
       // ---- Tasks, by agent, grouped by team ----
       await openSection(page, size.isPhone, "Tasks");
+      await openTaskFilters(page);
+      await main(page).getByRole("button", { name: "By agent", exact: true }).click();
       await expect(main(page).getByRole("heading", { name: "Design" })).toBeVisible();
       await expect(main(page).getByText("Store the settings")).toBeVisible();
       await shoot(page, size, "tasks");
@@ -157,7 +160,7 @@ for (const size of SIZES) {
       await byTeam.scrollIntoViewIfNeeded();
       await shoot(page, size, "spending");
 
-      // ---- A team held by its budget: one line on Home that raises that budget ----
+      // ---- A team held by its budget: one line on Today that raises that budget ----
       const design = teamId("Design");
       const designBudget = (
         await rpc<{ budget: { id: string } }>(page, "budgets.set", {
@@ -167,7 +170,7 @@ for (const size of SIZES) {
           limit_e7: 0,
         })
       ).budget.id;
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       const held = page.getByRole("region", { name: "What needs you" });
       await expect(held).toContainText("Design has used up its budget, and its agents are held.");
       await shoot(page, size, "home-team-budget");
@@ -186,7 +189,7 @@ for (const size of SIZES) {
           assignee_team_id: design,
         })
       ).task.id;
-      await openSection(page, size.isPhone, "Home");
+      await openSection(page, size.isPhone, "Today");
       const needs = page.getByRole("region", { name: "What needs you" });
       await expect(needs).toContainText("Pick an agent in Design.");
       await shoot(page, size, "home-team-task");

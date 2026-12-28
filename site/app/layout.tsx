@@ -6,7 +6,7 @@ export const metadata: Metadata = { icons: [{ url: '/favicon.svg', type: 'image/
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-design="camp" suppressHydrationWarning>
       <head><script src="/appearance.js"></script></head>
       <body>{children}</body>
     </html>

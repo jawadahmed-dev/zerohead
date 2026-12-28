@@ -1,90 +1,93 @@
 title: zerohead — Local control plane for AI agents
 headline: Run a company of AI agents.
-lede: Give your agents tasks, shared memory and a monthly budget. Run zerohead on your computer and decide what needs your approval.
+lede: Give each one a job. They work together on your own computer, remember what they learn, and come to you when something needs your yes.
 primary:
   label: Get started
   to: /docs/get-started/install
-secondary:
-  label: Explore the workspace
-  to: "#stage"
 explore:
-  label: Try the sample inbox
+  label: Try it below
   to: "#stage"
 installGuide:
   label: Install zerohead
   to: /docs/get-started/install
-stageCaption: "Explore the Fieldnotes sample workspace and decide what needs you, watch isolated runs finish, and inspect how teams delegate."
+stage:
+  headline: Open it, and see what needs you.
+  copy: This is a sample company. Answer Dee and Cy, or look around.
 chapters:
   - id: teams
-    headline: Delegate to teams. Keep every lesson in git.
-    copy: Organize agents into nested teams with clear managers, subtasks, and blockers so employees coordinate before escalating to you. Every decision and reusable Company Skill is committed to a local Markdown git repository you can inspect or undo.
-    links:
-      - label: Teams and reporting lines
-        to: /docs/using-zerohead/teams
-      - label: Company memory and Skills
-        to: /docs/using-zerohead/skills
-  - id: guardrails
-    headline: Cap spend at the server. Approve before anything leaves.
-    copy: Monthly budgets fail closed when limits cannot be verified, failed runs never retry by themselves, and fallback model chains keep work moving inside your cap. Everything stays in local SQLite and git, with approvals pausing sensitive calls until you decide.
-    links:
-      - label: Budgets and approvals
-        to: /docs/using-zerohead/budgets-and-approvals
-      - label: Budget-safe agent runs
-        to: /use-cases/budget-safe-agent-runs
-  - id: local
-    headline: Bring your own agents. Control them from desk, terminal, or phone.
-    copy: Run one local binary on Linux, Apple Silicon Mac, or Windows to drive Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, scripts, or HTTP services without vendor lock-in. Switch freely between the web app, keyboard-driven zerohead tui, Chats with your bots, and end-to-end encrypted phone access.
-    links:
-      - label: Install and supported agents
-        to: /docs/get-started/install
-      - label: Encrypted remote access
-        to: /docs/using-zerohead/remote-access
-  - id: integrations
-    headline: Wire real tools and schedules. Review every outward action.
-    copy: Connect MCP servers and Composio apps with per-tool enable switches and per-call approvals, and wake agents automatically with scheduled Routines or Composio event Triggers. Handle approvals or send quick tasks from Telegram, Slack, or WhatsApp over a single-owner Chat bridge.
-    links:
-      - label: Connectors and Composio triggers
-        to: /docs/using-zerohead/composio
-      - label: Routines and Chat bridge
-        to: /docs/using-zerohead/chat-bridge
+    headline: Tell one. The team gets on with it.
+    copy: Your lead splits the work, hands it to the right teammate and comes back with one answer. You see who does what, and you can stop any of it.
+    link:
+      label: How teams work
+      to: /docs/using-zerohead/teams
+  - id: week
+    headline: Some things just happen every week.
+    copy: Say it once and pick a time. You hear about it when it is done, or only when it needs you.
+    link:
+      label: How regular work runs
+      to: /docs/using-zerohead/routines
+  - id: limits
+    headline: You keep the last word, and the budget.
+    link:
+      label: How limits and approvals work
+      to: /docs/using-zerohead/budgets-and-approvals
+  - id: library
+    headline: What they learn stays in the company.
+    copy: Pages, pictures and lessons are kept in one library that the whole team can use. The pages are plain files on your own computer. You can read them, change them and undo what a teammate wrote.
+    link:
+      label: How memory works
+      to: /docs/using-zerohead/company-memory
+  - id: away
+    headline: On your computer, and in your pocket.
+    copy: zerohead runs on your own machine. Pair your phone once to answer from anywhere. The connection is end-to-end encrypted, and you open nothing on your network.
+    more: Prefer Telegram, Slack or WhatsApp? It can ask you there too, through that service.
+    link:
+      label: Use it from your phone
+      to: /docs/using-zerohead/remote-access
+limits:
+  - title: You see the exact words
+    copy: What goes out through a connected app waits until you say yes, unless you decide otherwise. You read what is really sent.
+  - title: Spending stops at your limit
+    copy: Set a monthly limit for the company, a team or one teammate. At the limit, no new work starts.
+  - title: What failed stays stopped
+    copy: Nothing tries again by itself and runs up a bill. You decide whether it gets a second try.
 faq:
-  title: Common questions.
+  title: Common questions
   items:
-    - question: Where do my code, company memory, and credentials live?
-      answer: Everything stays on your own computer. Each company lives in its own local SQLite database and git repository in your data folder, and connector keys are sealed locally on disk. Your work leaves your machine only through what you turn on or connect, such as your agents' own AI services, an outside connector, or the Chat bridge. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
-    - question: Which AI agents work with zerohead, and do I pay for models separately?
-      answer: zerohead includes built-in adapters for Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi, local Process scripts, and HTTP services. You use your own agent CLIs, subscriptions, or API keys (including OpenRouter) — zerohead orchestrates the tools you already have with zero vendor lock-in.
-    - question: How does zerohead stop runaway loops and surprise bills?
-      answer: Every agent run is finite and never retries automatically after a failure. Monthly dollar caps and subscription usage limits fail closed — if a budget cannot be checked or spend cannot be recorded, runs stop until you intervene — and outside tool calls wait for your approval by default.
-    - question: Can I monitor runs and approve actions from my phone without opening ports?
-      answer: Yes. zerohead Connect pairs your phone to your computer through an outbound, end-to-end encrypted relay at connect.zerohead.app with no open firewall ports. You can also opt in to a single-owner Chat bridge for Telegram, Slack, or WhatsApp (those messages pass through the messaging provider's servers; enable Titles only to hide body snippets).
+    - question: Where are my files, memory and passwords kept?
+      answer: On your own computer. Each company has its own folder there, and the keys of connected apps are sealed on disk. Your work leaves your computer only through what you turn on or connect, such as the AI services your agents use, a connected app or a chat app. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
+    - question: Which AI agents can I use, and do I pay for them separately?
+      answer: Claude Code, Codex, Antigravity, OpenCode, Cursor and Pi work out of the box, and so can your own scripts and web services. You use the subscriptions or keys you already have, and zerohead adds no fee of its own.
+    - question: How does it prevent surprise bills?
+      answer: Every piece of work ends, and nothing that failed starts again by itself. You set a monthly limit in dollars. When it is reached, or when it cannot be checked, no new work starts until you decide. Outside actions through connected apps wait for your yes unless you change that.
+    - question: Can I use it from my phone?
+      answer: Yes. zerohead Connect pairs your phone with your computer over an end-to-end encrypted connection, and you open nothing on your network. You can also answer in Telegram, Slack or WhatsApp. Those messages pass through that service, and you can choose to send titles only.
   licenseQuestion: What does zerohead cost, and what is the license?
-momentum:
-  summary: includes spend-anomaly alerts, transactional subtask completion, and agent-managed Routines & Triggers.
+guides:
   useCases:
     - label: Solo founders
       to: /use-cases/solo-founders
-    - label: Coding teams with Git worktrees
+    - label: Coding teams
       to: /use-cases/coding-teams-with-git-worktrees
-    - label: Phone and Telegram approvals
+    - label: Approve from your phone
       to: /use-cases/phone-and-telegram-approvals
-    - label: Budget-safe agent runs
+    - label: Work that stays in budget
       to: /use-cases/budget-safe-agent-runs
     - label: All use cases
       to: /use-cases
   comparisons:
-    - label: Local control plane vs. cloud agent platforms
+    - label: On your computer or in the cloud
       to: /compare/local-control-plane-vs-cloud-agent-platforms
-    - label: Zerohead vs. terminal tabs and cron scripts
+    - label: zerohead or terminal tabs and scripts
       to: /compare/zerohead-vs-terminal-tabs-and-cron-scripts
     - label: All comparisons
       to: /compare
 closing:
-  headline: Run your first agent today.
-  subcopy: Install locally on Linux, Apple Silicon Mac, or Windows, pair your browser, and keep every run inside your budgets and approvals.
+  headline: Hire your first teammate today.
+  subcopy: Install it, sign in to an agent you already use, and give the first job.
   primary:
     label: Get started
     to: /docs/get-started/install
   secondary:
-    label: Run your first task
+    label: Give the first job
     to: /docs/get-started/your-first-task

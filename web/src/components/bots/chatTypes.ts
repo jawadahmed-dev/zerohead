@@ -208,6 +208,8 @@ export type ThreadStart =
 export type ChatStatus =
   | { is: "working"; step?: string }
   | { is: "failed"; error: string }
+  /** Nobody answers now, and those it asked are still at work. */
+  | { is: "team"; bots: readonly { id: string; name: string }[] }
   | { is: "held"; hold: Hold }
   /** In a thread: nothing goes back by itself. */
   | { is: "stays" }

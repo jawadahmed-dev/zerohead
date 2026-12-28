@@ -6,7 +6,7 @@ import { UnifiedModelSelector } from "../model/UnifiedModelSelector";
 import { Sheet, SheetStub } from "../Sheet";
 import { ControlRow, PickRow } from "../ticket";
 import { Button, Field, Input, Textarea } from "../ui";
-import { lookOf } from "../character/look";
+import { lookOf } from "@zerohead/design/character";
 import { LookFields, ToneRow } from "./CharacterFields";
 import { GoTo } from "./GoTo";
 import type { BotTool, Go, Loadable, NewBot } from "./types";

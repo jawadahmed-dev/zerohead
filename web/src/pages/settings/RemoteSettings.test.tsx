@@ -34,7 +34,8 @@ describe("settings of the computer, changed from a paired device at level 80", (
         ? { settings: { max_runs: max, max_runs_source: "setting", runs_per_hour: 12, runs_per_hour_source: "default" } }
         : undefined;
     });
-    fireEvent.change(await screen.findByLabelText("Maximum concurrent runs"), { target: { value: "5" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Change Runs at once" }));
+    fireEvent.change(screen.getByLabelText("Maximum concurrent runs"), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent("instance.update_settings")).toEqual([{ max_runs: 5 }]));
     expect(screen.queryByTestId("concurrency-remote")).toBeNull();

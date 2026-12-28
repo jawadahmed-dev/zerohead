@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { Network } from "lucide-react";
 import { useAgents, useCompanySettings, useUpdateCompanySettings } from "../api/hooks";
 import { useApi } from "../api/provider";
 import { hasSubagentControl } from "../api/serverInfo";
 import { formatErrorMessage } from "../lib/errors";
-import { Card, InlineAlert } from "./ui";
+import { SettingSwitch } from "./SettingLine";
 
 /**
  * Settings: whether managing agents get full sub-agent control by default (API level 51,
@@ -34,39 +33,25 @@ export function SubAgentControlCard() {
   }
 
   return (
-    <Card id="subagent-control" className="space-y-3 p-4" data-testid="subagent-control-card">
-      <h2 className="flex items-center gap-2 text-sm font-semibold text-[var(--text)]">
-        <Network className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-        Sub-agent control
-      </h2>
-      {error ? <InlineAlert className="text-sm">{error}</InlineAlert> : null}
-      <label className="line-switch" htmlFor="full-subagent-control-switch">
-        <input
-          id="full-subagent-control-switch"
-          type="checkbox"
-          role="switch"
-          aria-label="Managing agents have full control of the agents below them"
-          checked={on ?? false}
-          disabled={on === undefined || update.isPending}
-          onChange={(e) => void change(e.target.checked)}
-        />
-        <span className="line-track" aria-hidden="true" />
-        <span className="text-sm text-[var(--text)]">
-          Managing agents have full control of the agents below them
-        </span>
-      </label>
-      <p className="text-xs text-[var(--text-muted)]">
-        {on
-          ? "On: trusted managing agents can inspect subordinates, reparent or move teams, adjust fallback and workspace settings, manage connector grants, set subordinate or team budgets, start or stop runs, and list skills. Hiring and deleting still follow your Hiring settings. Agents on their own and low-trust agents never get them."
-          : "Off: managing agents get the narrow tools only. Hiring and deleting still follow your Hiring settings. Turn an agent's own line on for an exception."}
-      </p>
-      {overrideCount > 0 ? (
-        <p className="text-xs text-[var(--text-muted)]">
-          {overrideCount === 1
-            ? "1 agent overrides this setting on its own page."
-            : `${overrideCount} agents override this setting on their own page.`}
-        </p>
-      ) : null}
-    </Card>
+    <SettingSwitch
+      anchor="subagent-control"
+      testId="subagent-control-card"
+      id="full-subagent-control-switch"
+      label="Managing agents have full control of the agents below them"
+      hint={
+        <>
+          {on
+            ? "On: managers you trust can move agents and teams, start and stop their work, and set their budgets, apps and settings. Hiring and deleting follow your choices above."
+            : "Off: managers give work and little more. An agent's own page can make an exception."}
+          {overrideCount > 0
+            ? ` ${overrideCount === 1 ? "1 agent overrides this setting on its own page." : `${overrideCount} agents override this setting on their own page.`}`
+            : null}
+        </>
+      }
+      checked={on}
+      disabled={update.isPending}
+      error={error}
+      onChange={(next) => void change(next)}
+    />
   );
 }

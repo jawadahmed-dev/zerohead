@@ -6,6 +6,7 @@ import {
   assertScreenLayout,
   ensureScreenshotDirs,
   openSection,
+  openTaskFilters,
   rpc,
   saveScreenshot,
   watchPage,
@@ -104,6 +105,7 @@ const row = (page: Page, title: string): Locator =>
 /** Opens a task from the list: All shows it whether it is open or finished. */
 async function openTask(page: Page, size: Size, title: string) {
   await openSection(page, size.isPhone, "Tasks");
+  await openTaskFilters(page);
   await main(page).getByRole("link", { name: "All", exact: true }).click();
   await row(page, title).click();
   await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
@@ -169,7 +171,7 @@ for (const size of SIZES) {
 
       // ---- The list ----
       await openSection(page, size.isPhone, "Tasks");
-      const title = page.getByRole("heading", { level: 1 });
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tasks");
       await expect(row(page, "Migrate the database")).toContainText("Waiting on you", { timeout: 60_000 });
       await expect(row(page, "Answer the refund question from Marta")).toContainText("Failed", { timeout: 60_000 });
       await expect(row(page, "Fix the login redirect")).toContainText("Running", { timeout: 60_000 });
@@ -183,16 +185,44 @@ for (const size of SIZES) {
       // The finished one is not "open": it is on the Finished filter, below.
       await expect(main(page).getByRole("link", { name: /Tidy the invoice email/ })).toHaveCount(0);
       await expect(row(page, "Write the December changelog")).toContainText("Needs an agent");
-      // The title says the state of the list, in words; two things wait on the owner.
-      await expect(title).toHaveText("Two tasks wait on you.");
-      await expect(main(page)).toContainText("Four open, one running");
+      // Each thing under what it needs: the owner's answer, nobody, a second try, and the rest.
+      await expect(main(page).getByRole("heading", { level: 2 })).toHaveText([/^Needs you/, "Working now", "Couldn’t finish", "Next"]);
+      const under = (heading: RegExp | string) => main(page).getByRole("region", { name: heading }).locator("a.task-row");
+      await expect(under(/^Needs you/)).toHaveText([/Migrate the database/]);
+      await expect(under("Working now")).toHaveText([/Fix the login redirect/]);
+      await expect(under("Couldn’t finish")).toHaveText([/Answer the refund question/]);
+      await expect(under("Next")).toHaveText([/Write the December changelog/]);
       // No usage reported: no cost, and never $0.
       await expect(row(page, "Write the December changelog")).not.toContainText("$");
-      await expect(main(page).getByRole("link", { name: /^Open/ })).toBeVisible();
+      await expect(main(page).getByRole("link", { name: "Now", exact: true })).toHaveAttribute("aria-current", "true");
+      await shoot(page, size, "tasks-by-need");
+
+      // Keyboard: the tabs, More filters, the view, then the rows in their order, each with a focus ring.
+      const walkFromNow = async (count: number) => {
+        await main(page).getByRole("link", { name: "Now", exact: true }).focus();
+        const walk = await tabThrough(page, count);
+        expect(walk.filter((o) => !o.ring)).toEqual([]);
+        return walk.map((o) => o.name.replace(/\s*\d+$/, ""));
+      };
+      const tabs = ["Every week", "My todos", "Finished", "More filters", "List", "Board"];
+      expect(await walkFromNow(10)).toEqual([
+        ...tabs,
+        expect.stringContaining("Migrate the database"),
+        expect.stringContaining("Fix the login redirect"),
+        expect.stringContaining("Answer the refund question"),
+        expect.stringContaining("Write the December changelog"),
+      ]);
+
+      // The other ways to see the list are behind More filters.
+      const grouping = main(page).getByRole("group", { name: "Show the list" });
+      await expect(grouping).toBeHidden();
+      await openTaskFilters(page);
+      await expect(grouping.getByRole("button", { name: "By what it needs" })).toHaveAttribute("aria-pressed", "true");
+      await grouping.getByRole("button", { name: "By agent" }).click();
       await shoot(page, size, "tasks-by-agent");
 
       // Sections: what waits on you across agents, then each agent's, then nobody's.
-      await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Waiting on you", /Ada$/, "Unassigned"]);
+      await expect(main(page).getByRole("heading", { level: 2 })).toHaveText([/^Needs you/, /Ada$/, "Unassigned"]);
       await expect(main(page).getByRole("heading", { level: 2, name: "Ada" }).getByRole("link")).toHaveAttribute(
         "href",
         `/agents/${ada}`,
@@ -200,20 +230,20 @@ for (const size of SIZES) {
       // Under its agent's heading a row does not name the agent again.
       await expect(row(page, "Write the December changelog")).not.toContainText("Nobody yet");
 
-      // Keyboard: the filters, view, grouping, More filters, then each section's rows, an agent before its
-      // rows, in order, each with a focus ring.
-      await main(page).getByRole("link", { name: /^Open/ }).focus();
-      const walk = await tabThrough(page, 14);
-      expect(walk.map((o) => o.name.replace(/\s*\d+$/, ""))).toEqual([
+      // Keyboard, with the filters open: each of them, then each section's rows, an agent before its rows.
+      expect(await walkFromNow(22)).toEqual([
+        ...tabs,
         "Waiting on you",
-        "My todos",
-        "Finished",
         "All",
-        "List",
-        "Board",
+        "By what it needs",
         "By agent",
         "All together",
-        "More filters",
+        "Filter by title or number",
+        "Filter by status",
+        "Filter by priority",
+        "Filter by assignee",
+        "Filter by project",
+        "Filter by hierarchy",
         expect.stringContaining("Migrate the database"),
         expect.stringContaining("Answer the refund question"),
         // The face's letter comes first in the text; the link's name is the agent's.
@@ -221,11 +251,9 @@ for (const size of SIZES) {
         expect.stringContaining("Fix the login redirect"),
         expect.stringContaining("Write the December changelog"),
       ]);
-      expect(walk.filter((o) => !o.ring)).toEqual([]);
 
       // All together: one list with no sections, what waits still first, each row naming its
       // agent. The choice is kept on this device, through a reload.
-      const grouping = main(page).getByRole("group", { name: "Show the list" });
       await expect(grouping.getByRole("button", { name: "By agent" })).toHaveAttribute("aria-pressed", "true");
       await grouping.getByRole("button", { name: "All together" }).click();
       await expect(main(page).getByRole("heading", { level: 2 })).toHaveCount(0);
@@ -234,6 +262,7 @@ for (const size of SIZES) {
       await expect(row(page, "Fix the login redirect")).toContainText(/Ada|busy line/);
       await shoot(page, size, "tasks-all-together");
       await page.reload();
+      await openTaskFilters(page);
       await expect(grouping.getByRole("button", { name: "All together" })).toHaveAttribute("aria-pressed", "true");
       await grouping.getByRole("button", { name: "By agent" }).click();
       await expect(main(page).getByRole("heading", { level: 2 })).toHaveCount(3);
@@ -252,12 +281,13 @@ for (const size of SIZES) {
       await expect(row(page, "Tidy the invoice email")).toContainText("Finished");
       await expect(row(page, "Tidy the invoice email")).toContainText("$0.02");
       await shoot(page, size, "tasks-finished");
+      await openTaskFilters(page);
       await main(page).getByRole("link", { name: "All", exact: true }).click();
       await expect(main(page).locator(".task-row")).toHaveCount(5);
       await shoot(page, size, "tasks-all");
       await page.goBack();
       await expect(page).toHaveURL(/show=finished/);
-      await main(page).getByRole("link", { name: /^Open/ }).click();
+      await main(page).getByRole("link", { name: "Now", exact: true }).click();
 
       // ---- One task: running ----
       await row(page, "Fix the login redirect").click();
@@ -346,10 +376,10 @@ for (const size of SIZES) {
       ).toBe(true);
       await shoot(page, size, "agent-its-tasks");
 
-      // Runs has a direct sidebar link and a workspace search entry.
+      // Runs is under More, with the other screens that have no place of their own.
       await page.getByRole("button", { name: "More", exact: true }).filter({ visible: true }).click();
       await expect(page.getByRole("menuitem", { name: "Projects", exact: true })).toBeVisible();
-      await expect(page.getByRole("menuitem", { name: "Runs", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("menuitem", { name: "Runs", exact: true })).toHaveAttribute("href", "/runs");
       await page.keyboard.press("Escape");
 
       // ---- Runs: still there by its address; every row a link that says its run ----
@@ -471,9 +501,9 @@ for (const size of SIZES) {
   });
 }
 
-// The box that writes stays at the bottom of the working area, and the screens start where
-// Home does.
-test("Tasks and one task dock their box at the bottom and start where Home does", async ({ browser }) => {
+// The box that writes stays at the bottom of the working area, and Tasks and one task start at the
+// top of it alike. Today has its landscape there.
+test("Tasks and one task dock their box at the bottom and start alike", async ({ browser }) => {
   test.setTimeout(120_000);
   let server: RunningServer | null = null;
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" });
@@ -499,22 +529,25 @@ test("Tasks and one task dock their box at the bottom and start where Home does"
       expect(box.bottom, `${label}: the box is in view`).toBeLessThanOrEqual(box.vh);
     };
 
-    await openSection(page, false, "Home");
+    // Today has its box once there is somebody to give work to.
+    await rpc(page, "agents.create", { company_id, name: "Ada", title: "Engineer", adapter: "claude_code", paused: true });
+    await openSection(page, false, "Today");
     await expect(page).toHaveURL(/\/$/);
     await expect(main(page).getByRole("heading", { level: 1 })).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    const homeTop = await top("main .col > header");
+    await dockedAtTheBottom("Today");
 
     await openSection(page, false, "Tasks");
     await expect(page).toHaveURL(/\/tasks$/);
     await expect(main(page).locator("#tasks-new-task")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await expect.poll(() => top("main .col > header")).toBe(homeTop);
+    const tasksTop = await top("main .tasks-top");
+    expect(tasksTop).toBeLessThan(40);
     await dockedAtTheBottom("Tasks");
 
     await page.goto(`${server.baseUrl}/tasks/${task.id}`);
     await expect(main(page).getByRole("heading", { level: 1, name: "Short task" })).toBeVisible();
-    await expect.poll(() => top("main .task-head")).toBe(homeTop);
+    // The crumb is a smaller line than the title of Tasks, so its box starts a little lower.
+    await expect.poll(async () => Math.abs((await top("main .task-head")) - tasksTop)).toBeLessThanOrEqual(8);
     await dockedAtTheBottom("one task");
 
     // A long history scrolls under the box, which stays in view without scrolling.
@@ -594,18 +627,15 @@ test("Tasks board moves cards by drag and keyboard and scrolls within the page",
     await parent.dragTo(board.getByRole("region", { name: "In progress 0" }));
     await expect(board.getByRole("region", { name: "In progress 1" })).toContainText("Publish the guide");
 
-    for (const design of ["classic", "alpine"]) {
-      await page.evaluate((value) => localStorage.setItem("zerohead.design", value), design);
-      for (const size of SIZES) {
-        await page.setViewportSize({ width: size.width, height: size.height });
-        await page.reload();
-        await expect(parent).toBeVisible();
-        for (const colorScheme of ["light", "dark"] as const) {
-          await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-          const name = `tasks-board-${design}-${size.name}-${colorScheme}`;
-          await assertScreenLayout(page, name, size);
-          await saveScreenshot(page, `${name}.png`);
-        }
+    for (const size of SIZES) {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.reload();
+      await expect(parent).toBeVisible();
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        const name = `tasks-board-${size.name}-${colorScheme}`;
+        await assertScreenLayout(page, name, size);
+        await saveScreenshot(page, `${name}.png`);
       }
     }
     await move.focus();

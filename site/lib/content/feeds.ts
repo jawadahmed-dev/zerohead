@@ -210,8 +210,8 @@ export function fullFeed({ siteUrl: site, repoUrl: repo, version: appVersion, in
     summarySection,
     installLines.join('\n'),
     ['## 3. Documentation', ...docs.filter(doc => repo || !doc.path.startsWith('/docs/contributing/')).map(format)].join('\n\n'),
-    ['## 4. Use Cases', ...guidePages(guides[0].index, home.momentum.useCases).map(format)].join('\n\n'),
-    ['## 5. Architectural Comparisons', ...guidePages(guides[1].index, home.momentum.comparisons).map(format)].join('\n\n'),
+    ['## 4. Use Cases', ...guidePages(guides[0].index, home.guides.useCases).map(format)].join('\n\n'),
+    ['## 5. Architectural Comparisons', ...guidePages(guides[1].index, home.guides.comparisons).map(format)].join('\n\n'),
     ['## 6. Changelog', format(pages.get('/changelog')!)].join('\n\n'),
     ['## 7. Privacy Policy', format(pages.get('/privacy')!)].join('\n\n'),
   ]

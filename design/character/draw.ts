@@ -1,5 +1,4 @@
-import type { BotColor, BotLook, BotShape } from "../../api/types";
-import { FUR } from "./look";
+import { FUR, type BotColor, type BotLook, type BotShape } from "./look";
 import { poseOf, turn, type Mood, type Pose } from "./moods";
 import { drawProp, drop } from "./props";
 

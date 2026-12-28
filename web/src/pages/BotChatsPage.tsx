@@ -10,6 +10,7 @@ import type { AgentId, CompanyId, TaskId } from "../api/types";
 import type { PanelFold } from "../components/bots/BotPanel";
 import { BotRail } from "../components/bots/BotRail";
 import { NewBotSheet } from "../components/bots/NewBotSheet";
+import { orderBots } from "../components/bots/botList";
 import type { BotTool, Go, Loadable, NewBot, RailPlace } from "../components/bots/types";
 import { LoadingState } from "../components/ui";
 import { assistantsPath, chatPath, readChatAddress } from "../lib/botChats/address";
@@ -24,11 +25,9 @@ import { ADAPTER_LABELS } from "../lib/format";
 import { AGENT_TOOLS_PATH } from "../lib/harness";
 import { fallbackHarnessCatalog } from "../lib/models";
 import { agentDisplayName } from "../lib/team";
-import { useAgentsState } from "../lib/useAgentsState";
 import { useNow } from "../lib/useNow";
 import { usePhone } from "../lib/usePhone";
 import { useSwitchCompany } from "../lib/useSwitchCompany";
-import { useSwitchView } from "../lib/useSwitchView";
 import { AskedOpen } from "./chats/AskedOpen";
 import { Conversation, Gone } from "./chats/Conversation";
 import { ArchivedOver, ResultsOver } from "./chats/Over";
@@ -81,8 +80,8 @@ function usePanelChoice(): [boolean, (open: boolean) => void] {
 }
 
 interface FromState {
-  /** He came with the switch between Chats and Workspace. */
-  kept?: boolean;
+  /** He pressed Add a teammate somewhere else. */
+  newBot?: boolean;
   focusBox?: boolean;
   said?: string;
 }
@@ -119,12 +118,12 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   const rows = useMemo(() => (bots ?? []).map((bot) => botRow(bot, held, now, threadId)), [bots, held, now, threadId]);
   const companies = useCompanies().data ?? [];
   const switchCompany = useSwitchCompany();
-  const switchView = useSwitchView();
   const needsYou = useInbox(companyId).data?.needs_count ?? 0;
-  const state = useAgentsState(companyId).result;
   const listKey = `${activeRemoteId ?? "local"}/${companyId}`;
   const [openThreads, setOpenThreads] = useState(() => keptList(listKey).open);
 
+  // On a computer the search stands beside the chat only while he looks for something.
+  const [finding, setFinding] = useState(false);
   // Typed into the box at once, and into the address when he pauses: Back then leaves the search.
   const [search, setSearch] = useState(address.search ?? "");
   const written = useRef(address.search ?? "");
@@ -148,6 +147,13 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   const searched = address.search;
 
   const [newBot, setNewBot] = useState(false);
+  const askedForBot = (location.state as FromState | null)?.newBot === true;
+  useEffect(() => {
+    if (!askedForBot) return;
+    setNewBot(true);
+    // Asked once: Back to this page does not open it again.
+    void navigate(location.pathname + location.search, { replace: true, state: null });
+  }, [askedForBot, location.pathname, location.search, navigate]);
 
   const oldChats = useStandaloneChats(true, hasChatParity(connection.server));
   function railLink(place: RailPlace): Go {
@@ -196,8 +202,8 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   const outbox = useOutbox();
   // A new object asks again, as for the same result pressed twice.
   const { at: atSeq } = address;
-  // Back, and the switch, bring him to where he read and not again to the message he once opened.
-  const back = useNavigationType() === "POP" || from.kept === true;
+  // Back brings him to where he read and not again to the message he once opened.
+  const back = useNavigationType() === "POP";
   const at = useMemo(
     () => (atSeq === undefined || (back && chatId && wasRead(chatKey(activeRemoteId, companyId, chatId))) ? undefined : { seq: atSeq }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -239,7 +245,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
 
   // On a phone one screen takes the place of another, so the focus goes with it.
   const root = useRef<HTMLDivElement>(null);
-  // The list is where he left it when he comes back from Workspace.
+  // The list is where he left it when he comes back.
   const listed = rows.length > 0;
   useLayoutEffect(() => {
     const scroller = listed ? root.current?.querySelector(".bot-list") : null;
@@ -265,11 +271,30 @@ function Chats({ companyId }: { companyId: CompanyId }) {
     return <Navigate to={chatPath({ ...address, taskId: undefined })} replace />;
   }
 
+  // On a computer the team is in the sidebar, so this screen is always somebody's chat.
+  const first = phone || agentId ? undefined : orderBots(rows)[0];
+  if (first) return <Navigate to={chatPath({ agentId: first.agent_id, search: searched })} replace state={location.state} />;
+
+  const notReady = "Chats could not be prepared when zerohead started. It tries again the next time it starts. Nothing else changed.";
   const middle = () => {
     if (!agentId) {
       return (
         <div className="chats-empty">
-          <p>{rows.length > 0 ? "Choose a bot on the left." : "Your chats will be here."}</p>
+          {list.data?.ready === false ? (
+            <p>{notReady}</p>
+          ) : list.data ? (
+            <>
+              <p>Nobody here yet. A teammate has its own chat, files and memory.</p>
+              <button type="button" className="btn btn-main" onClick={() => setNewBot(true)}>Add a teammate</button>
+            </>
+          ) : list.isError ? (
+            <>
+              <p role="alert">Your team could not be loaded.</p>
+              <button type="button" className="btn" onClick={() => void list.refetch()}>Try again</button>
+            </>
+          ) : (
+            <p role="status">Loading your team…</p>
+          )}
         </div>
       );
     }
@@ -333,11 +358,19 @@ function Chats({ companyId }: { companyId: CompanyId }) {
           else setPanelChoice(!panelChoice);
         }}
         onBack={() => go(chatPath({ search: searched }))}
+        onSearch={phone ? undefined : () => (searchOpen ? closeSearch() : setFinding(true))}
+        searching={searchOpen}
         go={go}
       />
     );
   };
 
+  const searchOpen = finding || search !== "";
+  const closeSearch = () => {
+    setFinding(false);
+    setSearch("");
+    root.current?.querySelector<HTMLElement>("[data-search-all]")?.focus();
+  };
   const over = { companyId, now, search: searched, go, onBack: uncover };
   return (
     <div
@@ -347,22 +380,19 @@ function Chats({ companyId }: { companyId: CompanyId }) {
       data-panel={panelOver ? "over" : undefined}
       data-work={work && narrow ? "over" : undefined}
     >
-      <BotRail
+      {phone || searchOpen ? <BotRail
+        onClose={phone ? undefined : closeSearch}
         bots={rows}
         state={list.data ? undefined : list.isError ? "failed" : "loading"}
         onRetry={() => void list.refetch()}
         notice={
           list.data?.ready === false ? (
-            <p>
-              Chats could not be prepared when zerohead started. It tries again the next time it starts. Nothing else
-              changed, and your agents are in Workspace.
-            </p>
+            <p>{notReady}</p>
           ) : undefined
         }
         now={now}
         current={agentId ? (isMain ? { to: "bot", agent_id: agentId } : { to: "thread", agent_id: agentId, task_id: threadId! }) : undefined}
         link={railLink}
-        onView={switchView}
         search={search}
         onSearch={setSearch}
         searchResults={
@@ -371,7 +401,6 @@ function Chats({ companyId }: { companyId: CompanyId }) {
         onNewBot={() => setNewBot(true)}
         onNewThread={connected ? newThread : undefined}
         needsYou={needsYou}
-        line={state ? { needsYou: state.state === "needs" || state.state === "stopped", running: state.running.length > 0 } : undefined}
         companies={companies}
         companyId={companyId}
         onCompany={(id) => switchCompany(id)}
@@ -381,7 +410,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
           setOpenThreads(open);
           keepList(listKey, { open });
         }}
-      />
+      /> : null}
       <div
         className="chats-main"
         data-sized={panelWidth === null ? undefined : ""}
@@ -422,6 +451,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
             agent={agent}
             model={model}
             threadId={isMain ? undefined : threadId}
+            held={held}
             now={now}
             search={searched}
             go={go}

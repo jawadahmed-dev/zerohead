@@ -2,6 +2,7 @@ import { connectorsToSignIn } from "./appSignIn";
 import type {
   Agent,
   Approval,
+  InboxItem,
   Budget,
   BudgetsListResult,
   Connector,
@@ -50,6 +51,8 @@ export type NeedItem =
       runs: Record<string, number>;
     }
   | { kind: "approval"; key: string; approval: Approval }
+  /** Something an agent asked and only the owner can answer. It is in the Inbox too (plan/56). */
+  | { kind: "asked"; key: string; item: InboxItem }
   | { kind: "team_task"; key: string; task: Task; team: Team }
   | { kind: "composio_expired"; key: string; connector: Connector }
   /** An app the owner signed in to from zerohead, whose sign-in ended (plan/52). */
@@ -70,6 +73,8 @@ export interface AgentsStateInput {
   /** Memory proposals waiting for review. */
   proposals: readonly MemoryProposal[];
   budgets: BudgetsListResult;
+  /** The Inbox. Only what is asked there and nowhere else counts (`onlyAsked`). */
+  inbox?: readonly InboxItem[];
   /** `runs.list {unseen_failed: true}`: failed runs the owner has not opened. */
   unseenFailed: readonly Run[];
   /** The company's latest runs (`runs.list`), kept current by the run events. */
@@ -107,6 +112,45 @@ export interface AgentsStateResult {
   running: Run[];
   /** The agents with a run going, each once, in the order of `running`. */
   runningAgentIds: string[];
+}
+
+const ASKED_KINDS: ReadonlySet<string> = new Set(["question", "action_needed", "decision", "run_limit"]);
+
+/**
+ * What waits for the owner in the Inbox and is no other need: a question, something to do, a
+ * decision, or a limit to raise. Approvals, team tasks, proposals and files are asked on their own.
+ */
+export function onlyAsked(items: readonly InboxItem[] | undefined): InboxItem[] {
+  return (items ?? [])
+    .filter((item) => item.done_at == null && ASKED_KINDS.has(item.kind))
+    .sort((a, b) => a.created_at - b.created_at);
+}
+
+/** Whose need it is. A run that failed is its agent's too, though it is no question of that agent. */
+export function agentOfNeed(need: NeedItem): string | null {
+  switch (need.kind) {
+    case "approval":
+      return need.approval.agent_id;
+    case "asked":
+      return need.item.agent_id ?? null;
+    case "held_agent":
+    case "agent_files":
+      return need.agent.id;
+    case "failed_run":
+      return need.run.agent_id;
+    default:
+      return null;
+  }
+}
+
+/** How many of the needs are each agent's own, for the number beside its name. */
+export function needsByAgent(needs: readonly NeedItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const need of needs) {
+    const id = need.kind === "failed_run" ? null : agentOfNeed(need);
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
 }
 
 function holdsOf(agent: Agent) {
@@ -183,6 +227,7 @@ export function computeAgentsState(input: AgentsStateInput): AgentsStateResult {
   for (const approval of approvals) {
     needs.push({ kind: "approval", key: `approval:${approval.id}`, approval });
   }
+  for (const item of onlyAsked(input.inbox)) needs.push({ kind: "asked", key: `asked:${item.id}`, item });
   for (const { task, team } of input.teamTasks ?? []) {
     needs.push({ kind: "team_task", key: `team_task:${task.id}`, task, team });
   }

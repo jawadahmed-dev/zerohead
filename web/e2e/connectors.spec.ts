@@ -222,7 +222,7 @@ for (const vp of VIEWPORTS) {
       await page.getByRole("button", { name: "Approve" }).click();
       await page.getByRole("button", { name: "Confirm approval" }).click();
       await expect(page.getByText(/^Approved\. Ada will run again once/)).toBeVisible();
-      await expect.poll(() => standin.calls.length, { timeout: 30_000 }).toBe(1);
+      await expect.poll(() => standin!.calls.length, { timeout: 30_000 }).toBe(1);
       expect(standin.calls[0]).toContain("echo");
       expect(standin.calls[0]).toContain("hello from the fake agent");
 

@@ -56,6 +56,8 @@ export interface AskedRow {
   task_id?: string;
   /** The bot that was asked. */
   bot: string;
+  /** For its face. */
+  bot_id?: string;
   /** In short, what it was asked. */
   what: string;
   state: AskedState;

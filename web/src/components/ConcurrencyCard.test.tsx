@@ -31,18 +31,26 @@ async function card(handlers: RpcHandlers = {}, serverApiLevel = INSTANCE_SETTIN
   return renderInShell({ entry: "/", routes: ROUTES, handlers, serverApiLevel });
 }
 
+/** The field opens with a press. */
+async function openField(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: "Change Runs at once" }));
+  return screen.getByLabelText("Maximum concurrent runs");
+}
+
 const callsOf = (calls: Array<{ method: string }>, method: string) =>
   calls.filter((c) => c.method === method).length;
 
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("Settings → General → Runs at once", () => {
   it("stays hidden and sends no instance.settings call below INSTANCE_SETTINGS_API_LEVEL", async () => {
     const { calls } = await card({}, INSTANCE_SETTINGS_API_LEVEL - 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The shell asked its own questions, so this card had its turn.
+    await waitFor(() => expect(callsOf(calls, "agents.list")).toBeGreaterThan(0));
     expect(screen.queryByTestId("concurrency-card")).toBeNull();
     expect(callsOf(calls, "instance.settings")).toBe(0);
   });
@@ -50,11 +58,21 @@ describe("Settings → General → Runs at once", () => {
   it("renders default value, bounds, and the non-destructive lowering note", async () => {
     await card({ "instance.settings": () => ({ settings: DEFAULT_SETTINGS }) });
     const view = await screen.findByTestId("concurrency-card");
-    const input = await within(view).findByLabelText("Maximum concurrent runs");
+    expect(await within(view).findByText("2 runs at once")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Maximum concurrent runs")).toBeNull();
+    const input = await openField();
     expect(input).toHaveValue(2);
     expect(within(view).getByText(/Default is 2 \(1–64\)/)).toBeInTheDocument();
     expect(within(view).getByText(/Lowering this does not stop running agents\./)).toBeInTheDocument();
     expect(within(view).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("is open at once when the address leads to it, and closes again", async () => {
+    window.history.replaceState(null, "", "/#concurrency");
+    await card({ "instance.settings": () => ({ settings: DEFAULT_SETTINGS }) });
+    expect(await screen.findByLabelText("Maximum concurrent runs")).toHaveValue(2);
+    fireEvent.click(screen.getByRole("button", { name: "Close Runs at once" }));
+    expect(screen.queryByLabelText("Maximum concurrent runs")).toBeNull();
   });
 
   it("validates out-of-range and non-integer inputs without calling the server", async () => {
@@ -62,7 +80,7 @@ describe("Settings → General → Runs at once", () => {
     const { calls } = await card({
       "instance.settings": () => ({ settings: DEFAULT_SETTINGS }),
     });
-    const input = await screen.findByLabelText("Maximum concurrent runs");
+    const input = await openField();
 
     for (const bad of ["0", "65", "1.5", "-2", ""]) {
       fireEvent.change(input, { target: { value: bad } });
@@ -80,7 +98,7 @@ describe("Settings → General → Runs at once", () => {
     const { calls } = await card({
       "instance.settings": () => ({ settings: DEFAULT_SETTINGS }),
     });
-    const input = await screen.findByLabelText("Maximum concurrent runs");
+    const input = await openField();
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.submit(input.closest("form")!);
     expect(callsOf(calls, "instance.update_settings")).toBe(0);
@@ -102,7 +120,7 @@ describe("Settings → General → Runs at once", () => {
         },
       }),
     });
-    const input = await screen.findByLabelText("Maximum concurrent runs");
+    const input = await openField();
     await user.clear(input);
     await user.type(input, "5");
     const save = screen.getByRole("button", { name: "Save" });
@@ -114,6 +132,7 @@ describe("Settings → General → Runs at once", () => {
       max_runs: 5,
     });
     await waitFor(() => expect(input).toHaveValue(5));
+    expect(screen.getByTestId("concurrency-value")).toHaveTextContent("5 runs at once");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
@@ -123,7 +142,7 @@ describe("Settings → General → Runs at once", () => {
       "instance.settings": () => ({ settings: DEFAULT_SETTINGS }),
       "instance.update_settings": () => NEVER_ANSWERED,
     });
-    const input = await screen.findByLabelText("Maximum concurrent runs");
+    const input = await openField();
     await user.clear(input);
     await user.type(input, "6");
     await user.dblClick(screen.getByRole("button", { name: "Save" }));
@@ -138,7 +157,7 @@ describe("Settings → General → Runs at once", () => {
         throw new RpcFailure("conflict", "Do this on the computer itself.");
       },
     });
-    const input2 = await screen.findByLabelText("Maximum concurrent runs");
+    const input2 = await openField();
     await user.clear(input2);
     await user.type(input2, "6");
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -149,7 +168,7 @@ describe("Settings → General → Runs at once", () => {
     const { emitInstall } = await card({
       "instance.settings": () => ({ settings: DEFAULT_SETTINGS }),
     });
-    const input = await screen.findByLabelText("Maximum concurrent runs");
+    const input = await openField();
     expect(input).toHaveValue(2);
 
     await emitInstall("instance.settings_changed", {
@@ -185,13 +204,13 @@ describe("Settings → General → Runs at once", () => {
     });
     await view.open();
     expect(await screen.findByTestId("concurrency-value")).toHaveTextContent(
-      "4 runs at once (saved)",
+      "4 runs at once",
     );
     expect(screen.getByTestId("concurrency-remote")).toHaveTextContent(
       "Change this on the computer itself.",
     );
     expect(screen.queryByLabelText("Maximum concurrent runs")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change|Save/ })).toBeNull();
   });
 
   it("renders read-only when viewing a remembered remote computer (isRemote)", async () => {
@@ -277,12 +296,12 @@ describe("Settings → General → Runs at once", () => {
     });
 
     expect(await screen.findByTestId("concurrency-value")).toHaveTextContent(
-      "3 runs at once (saved)",
+      "3 runs at once",
     );
     expect(screen.getByTestId("concurrency-remote")).toHaveTextContent(
       "Change this on the computer itself.",
     );
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change|Save/ })).toBeNull();
   });
 
   it("renders read-only when overridden by --max-runs or ZEROHEAD_MAX_RUNS", async () => {
@@ -293,7 +312,7 @@ describe("Settings → General → Runs at once", () => {
     });
     expect(await screen.findByTestId("concurrency-value")).toHaveTextContent("9 runs at once");
     expect(screen.getByTestId("concurrency-override")).toHaveTextContent("--max-runs");
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change|Save/ })).toBeNull();
 
     cleanup();
     await card({
@@ -303,6 +322,6 @@ describe("Settings → General → Runs at once", () => {
     });
     expect(await screen.findByTestId("concurrency-value")).toHaveTextContent("1 run at once");
     expect(screen.getByTestId("concurrency-override")).toHaveTextContent("ZEROHEAD_MAX_RUNS");
-    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Change|Save/ })).toBeNull();
   });
 });

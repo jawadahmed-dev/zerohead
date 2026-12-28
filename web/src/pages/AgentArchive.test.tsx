@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Agent, Approval, BudgetIncident, Run, Task } from "../api/types";
 import { ADA, NEVER_ANSWERED, renderInShell, type RpcHandlers } from "../test/harness";
@@ -116,10 +116,17 @@ describe("a retired agent's name on past records", () => {
         ],
       }),
     });
-    const ship = await main().findByRole("link", { name: /Ship the archive/ });
-    const notes = main().getByRole("link", { name: /Write the old notes/ });
-    // The names come with the archive's answers, after the first draw: each task sits under its
-    // agent's heading, never under Unassigned.
+    // Finished tasks are one list, and each row names its agent.
+    const row = (name: RegExp) => main().getByRole("link", { name });
+    await waitFor(() => expect(row(/Ship the archive/)).toHaveTextContent("Task 20. Cy."));
+    await waitFor(() => expect(row(/Write the old notes/)).toHaveTextContent("Task 21. Bo, deleted."));
+    for (const link of main().getAllByRole("link", { name: /Task 2\d/ })) expect(link).not.toHaveTextContent("Nobody yet");
+
+    fireEvent.click(screen.getByRole("button", { name: /^More filters/ }));
+    fireEvent.click(screen.getByRole("button", { name: "By agent" }));
+    const ship = row(/Ship the archive/);
+    const notes = row(/Write the old notes/);
+    // Each task sits under its agent's heading, never under Unassigned.
     const sectionOf = (row: HTMLElement) => row.closest("section")!;
     await waitFor(() =>
       expect(within(sectionOf(ship)).getByRole("heading", { level: 2 })).toHaveTextContent("Cy"),

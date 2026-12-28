@@ -159,13 +159,13 @@ for (const size of TOUCH_PHONES) {
     const before = await height(pane(page));
 
     await readBack(page);
-    for (const hidden of [composer(page), page.locator(".chat-head"), page.locator(".side"), page.locator(".workspace-bar")]) {
+    for (const hidden of [composer(page), page.locator(".chat-head"), page.locator(".side"), page.getByRole("button", { name: "Search workspace" })]) {
       await expect(hidden).toBeHidden();
     }
     expect(await height(pane(page))).toBeGreaterThan(before + 180);
     expect(await height(pane(page))).toBeGreaterThan(size.height * 0.8);
     expect(await height(restore(page))).toBeGreaterThanOrEqual(44);
-    await saveViewport(page, `reading-${size.width}x${size.height}-${look.design}-${look.theme}.png`);
+    await saveViewport(page, `reading-${size.width}x${size.height}-${look.theme}.png`);
     // Nothing brings the controls back by itself.
     await page.waitForTimeout(500);
     expect(await shifts(page)).toHaveLength(1);
@@ -175,10 +175,10 @@ for (const size of TOUCH_PHONES) {
     await expect(box(page)).toHaveValue("First line\nSecond line");
     await expect(composer(page).getByText(/ridge\.png/)).toBeVisible();
     expect(await fromLatest(page)).toBeGreaterThan(80);
-    await saveViewport(page, `restored-${size.width}x${size.height}-${look.design}-${look.theme}.png`);
+    await saveViewport(page, `restored-${size.width}x${size.height}-${look.theme}.png`);
     await settle(page);
     const moved = await shifts(page);
-    console.log(`shift ${size.width}x${size.height} ${look.design} ${look.theme}:`, JSON.stringify(moved));
+    console.log(`shift ${size.width}x${size.height} ${look.theme}:`, JSON.stringify(moved));
     expect(moved.map((s) => s.reading)).toEqual([true, false]);
     for (const { px } of moved) expect(Math.abs(px)).toBeLessThanOrEqual(1);
 
@@ -301,9 +301,10 @@ test("a computer keeps every control while reading back", async () => {
   const page = await context.newPage();
   await olderComputer(page);
   await openChat(page);
-  const parts = [pane(page), composer(page), page.locator(".chat-head"), page.locator(".workspace-bar")];
+  const parts = [pane(page), composer(page), page.locator(".chat-head"), page.locator(".side"), page.getByRole("button", { name: "Search workspace" })];
   const places = () => Promise.all(parts.map((part) => part.boundingBox()));
   const before = await places();
+  expect(before).not.toContain(null);
   await pane(page).hover();
   await page.mouse.wheel(0, -900);
   await expect.poll(() => fromLatest(page)).toBeGreaterThan(500);

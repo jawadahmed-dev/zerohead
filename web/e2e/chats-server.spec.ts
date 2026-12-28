@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { box, pane } from "./chatChecks";
 import { createAgent, rpc, schedulerPass, watchPage, onlyCompany } from "./helpers";
 import { FAKE_AGENT_BIN, startZeroheadServer } from "./server";
@@ -16,6 +16,22 @@ const send = async (page: Page, text: string) => {
 };
 const mine = (page: Page, text: string) => page.locator(".chat-mine", { hasText: text });
 const said = (page: Page, text: string | RegExp) => pane(page).getByText(text).filter({ visible: true });
+const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sidebar" });
+/** The threads of the bot that is open, beside its chat. */
+const threads = (page: Page) => page.getByRole("region", { name: "Threads" });
+const search = async (page: Page, words: string) => {
+  await page.getByRole("button", { name: "Search all chats" }).click();
+  await page.getByRole("searchbox").fill(words);
+};
+/** The list a phone shows of everybody, in a window as wide as a phone. */
+const onPhone = async (page: Page, look: (rail: Locator) => Promise<void>) => {
+  const back = page.url();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL("/chats", back).href);
+  await look(page.getByRole("navigation", { name: "Chats" }));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(back);
+};
 const menu = async (page: Page, of: string, item: string | RegExp) => {
   await page.getByRole("button", { name: of }).click();
   await page.getByRole("menuitem", { name: item }).click();
@@ -49,10 +65,9 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     const runs = async (agent_id: string) =>
       (await rpc<{ runs: { status: string; purpose?: string; effective_effort?: string }[] }>(page, "runs.list", { company_id, agent_id })).runs;
 
-    // ---- The list, and a main chat that is made when it is first opened ----
-    await page.goto(`${server.baseUrl}/chats`);
-    const rail = page.getByRole("navigation", { name: "Chats" });
-    await rail.getByRole("link", { name: /^Ada/ }).click();
+    // ---- A main chat that is made when it is first opened ----
+    await page.goto(server.baseUrl);
+    await sidebar(page).getByRole("link", { name: /^Ada/ }).click();
     await expect(page.getByRole("heading", { name: "Ada", level: 1 })).toBeVisible();
     await expect(box(page)).toBeEnabled();
     expect(await runs(ada), "opening a chat runs nothing").toEqual([]);
@@ -65,18 +80,30 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     await expect(said(page, HELLO)).toHaveCount(1);
     await expect(mine(page, "Hello Ada")).toHaveCount(1);
     expect(await runs(ada)).toHaveLength(1);
-    await expect(rail.getByRole("link", { name: /^Ada/ })).toContainText(HELLO);
+    await onPhone(page, (rail) => expect(rail.getByRole("link", { name: /^Ada/ })).toContainText(HELLO));
 
-    // ---- A thinking level for this chat only ----
+    await send(page, "And again");
+    await expect(said(page, HELLO)).toHaveCount(2);
+
+    // ---- A thinking level for one chat only. The stand-in for Claude Code names a model without levels ----
+    const { agent: eve } = await rpc<{ agent: { id: string } }>(page, "agents.create", {
+      company_id, name: "Eve", title: "Engineer", adapter: "codex", trust: "trusted",
+      adapter_config: { command: FAKE_AGENT_BIN, env: { ZEROHEAD_FAKE_SCENARIO: "text_only" } },
+    });
+    await sidebar(page).getByRole("link", { name: /^Eve/ }).click();
+    await expect(page.getByRole("heading", { name: "Eve", level: 1 })).toBeVisible();
+    await expect(box(page)).toBeEnabled();
     const effort = page.locator(".chat-top").getByRole("button", { name: /^Reasoning effort: / });
     await effort.click();
     await page.getByRole("dialog").getByRole("button", { name: "High", exact: true }).click();
     await expect(effort).toHaveAccessibleName("Reasoning effort: High");
-    const agent = (await rpc<{ agent: { adapter_config: Record<string, unknown> } }>(page, "agents.get", { company_id, agent_id: ada })).agent;
+    const { agent } = await rpc<{ agent: { adapter_config: Record<string, unknown> } }>(page, "agents.get", { company_id, agent_id: eve.id });
     expect(agent.adapter_config.effort).toBeUndefined();
-    await send(page, "And again");
+    await send(page, "Hello Eve");
+    await expect(said(page, HELLO)).toHaveCount(1);
+    expect((await runs(eve.id))[0]!.effective_effort).toBe("high");
+    await sidebar(page).getByRole("link", { name: /^Ada/ }).click();
     await expect(said(page, HELLO)).toHaveCount(2);
-    expect((await runs(ada))[0]!.effective_effort).toBe("high");
 
     // ---- A thread that starts from nothing said to it, and what comes over from it ----
     await page.locator(".chat-top").getByRole("button", { name: "New thread" }).click();
@@ -100,13 +127,13 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     expect(await runs(ada), "bringing over runs nothing").toHaveLength(ran);
 
     // ---- Archive, restore and delete the thread ----
-    await rail.getByRole("link", { name: /Plan the launch/ }).click();
+    await threads(page).getByRole("link", { name: /Plan the launch/ }).click();
     await menu(page, "More for this thread", /^Archive thread/);
-    await expect(rail.getByRole("link", { name: /Plan the launch/ })).toHaveCount(0);
+    await expect(threads(page).getByRole("link", { name: /Plan the launch/ })).toHaveCount(0);
     await menu(page, "More for Ada", /^Archived threads/);
     await page.locator(".chats-over").getByRole("link", { name: /Plan the launch/ }).click();
     await page.getByRole("button", { name: "Restore" }).first().click();
-    await expect(rail.getByRole("link", { name: /Plan the launch/ })).toBeVisible();
+    await expect(threads(page).getByRole("link", { name: /Plan the launch/ })).toBeVisible();
     await menu(page, "More for this thread", /^Archive thread/);
     await menu(page, "More for Ada", /^Archived threads/);
     await page.locator(".chats-over").getByRole("link", { name: /Plan the launch/ }).click();
@@ -121,7 +148,7 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     await expect(mine(page, "Hello Ada")).toHaveCount(1);
 
     // ---- A reply that is stopped, and asked for again ----
-    await rail.getByRole("link", { name: /^Bo/ }).click();
+    await sidebar(page).getByRole("link", { name: /^Bo/ }).click();
     await expect(page.getByRole("heading", { name: "Bo", level: 1 })).toBeVisible();
     await expect(box(page)).toBeEnabled();
     await send(page, "Count to a million");
@@ -136,7 +163,7 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     await expect.poll(async () => (await runs(bo)).map((run) => run.status)).toEqual(["cancelled", "cancelled"]);
 
     // ---- One that fails says so, once ----
-    await rail.getByRole("link", { name: /^Cy/ }).click();
+    await sidebar(page).getByRole("link", { name: /^Cy/ }).click();
     await expect(page.getByRole("heading", { name: "Cy", level: 1 })).toBeVisible();
     await expect(box(page)).toBeEnabled();
     await send(page, "Try this");
@@ -144,7 +171,7 @@ test("a chat, a thread, a stop, a retry and a fresh start with a real server", a
     expect((await runs(cy)).map((run) => run.status)).toEqual(["failed"]);
 
     // ---- Found again by its words ----
-    await page.getByRole("searchbox").fill("Friday");
+    await search(page, "Friday");
     await page.getByRole("region", { name: "Messages found" }).getByRole("link").first().click();
     await expect(said(page, "The launch is on Friday.")).toBeInViewport();
     watch.assertClean();
@@ -169,9 +196,8 @@ test("the first start, files, questions, two windows and a restart with a real s
     page.setDefaultTimeout(20_000);
     const watch = watchPage(page);
     watch.setAllowedHost(new URL(server.baseUrl).host);
-    const rail = page.getByRole("navigation", { name: "Chats" });
     const openBot = async (name: string) => {
-      await rail.getByRole("link", { name: new RegExp(`^${name}`) }).first().click();
+      await sidebar(page).getByRole("link", { name: new RegExp(`^${name}`) }).first().click();
       await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
       await expect(box(page)).toBeEnabled();
     };
@@ -238,8 +264,8 @@ test("the first start, files, questions, two windows and a restart with a real s
     const sol = await make("Sol", { independent: true }, { ZEROHEAD_FAKE_SCENARIO: "ask_approval", ZEROHEAD_FAKE_APPROVAL_TITLE: "Send the invitation" });
     const pat = await make("Pat", { adapter: "process", adapter_config: { command: FAKE_AGENT_BIN } });
     const old = await make("Old");
-    await expect(rail.getByRole("link", { name: /^Cy/ })).toBeVisible();
-    await expect(rail.getByRole("link", { name: /^Sol/ })).toBeVisible();
+    await expect(sidebar(page).getByRole("link", { name: /^Cy/ })).toBeVisible();
+    await expect(sidebar(page).getByRole("link", { name: /^Sol/ })).toBeVisible();
     await openBot("Old");
     await send(page, "Hello Old");
     await expect(said(page, HELLO)).toHaveCount(1);
@@ -247,11 +273,19 @@ test("the first start, files, questions, two windows and a restart with a real s
     // Its chat can be read and not written in.
     await expect(box(page)).toBeDisabled();
     await expect(said(page, HELLO)).toHaveCount(1);
-    await page.goto(`${server.baseUrl}/chats`);
-    await expect(rail.getByRole("link", { name: /^Cy/ })).toBeVisible();
     // With something said in it, an archived one stays at the end of the list. A program is never in it.
-    await expect(rail.getByRole("link", { name: /^Old, Archived/ })).toBeVisible();
-    await expect(rail.getByRole("link", { name: /^Pat/ })).toHaveCount(0);
+    await onPhone(page, async (rail) => {
+      await expect(rail.getByRole("link", { name: /^Cy/ })).toBeVisible();
+      await expect(rail.getByRole("link", { name: /^Old, Archived/ })).toBeVisible();
+      await expect(rail.getByRole("link", { name: /^Pat/ })).toHaveCount(0);
+    });
+    // On a computer the search finds it.
+    await openBot("Ada");
+    await expect(sidebar(page).getByRole("link", { name: /^Old/ })).toHaveCount(0);
+    await search(page, "Old");
+    await page.getByRole("navigation", { name: "Search all chats" }).getByRole("link", { name: /^Old, Archived/ }).click();
+    await expect(page.getByRole("heading", { name: "Old", level: 1 })).toBeVisible();
+    await expect(said(page, HELLO)).toHaveCount(1);
     await page.goto(`${server.baseUrl}/agents/${pat}`);
     await expect(page.getByRole("heading", { name: "Pat", level: 1 })).toBeVisible();
     await expect(page.getByRole("link", { name: "Talk to Pat" })).toHaveCount(0);
@@ -275,7 +309,8 @@ test("the first start, files, questions, two windows and a restart with a real s
     await expect(asks.getByRole("button", { name: "Friday" })).toBeVisible();
     await expect.poll(() => runs(cy)).toEqual(["succeeded"]);
     // It says it needs him in the list, in the Inbox and here.
-    await expect(rail.getByRole("link", { name: /^Needs you/ })).toBeVisible();
+    await expect(sidebar(page).getByRole("link", { name: /^Cy/ }).getByText("1 thing needs you")).toBeAttached();
+    await expect(sidebar(page).getByRole("link", { name: /^Today/ })).toContainText("1");
     // It would ask again on every run.
     await rpc(page, "agents.update", { company_id, agent_id: cy, adapter_config: { command: FAKE_AGENT_BIN, env: { ZEROHEAD_FAKE_SCENARIO: "text_only" } } });
     await asks.getByRole("button", { name: "Friday" }).click();
@@ -333,10 +368,11 @@ test("the first start, files, questions, two windows and a restart with a real s
     await expect.poll(async () => (await runs(sol)).slice(0, 2)).toEqual(["succeeded", "cancelled"]);
     await expect(mine(page, "Take your time")).toHaveCount(1);
 
-    // ---- To Workspace and back, with the count of what he has not read ----
-    await page.getByRole("group", { name: "View" }).getByRole("button", { name: /^Workspace/ }).click();
+    // ---- To another screen and back ----
+    await sidebar(page).getByRole("link", { name: /^Pat/ }).click();
     await expect(page.getByRole("heading", { name: "Pat", level: 1 })).toBeVisible();
-    await page.getByRole("group", { name: "View" }).getByRole("button", { name: /^Chats/ }).click();
+    await expect(sidebar(page)).toBeVisible();
+    await openBot("Sol");
     await expect(page.getByRole("heading", { name: "Sol", level: 1 })).toBeVisible();
     await expect(mine(page, "Take your time")).toBeVisible();
   } finally {

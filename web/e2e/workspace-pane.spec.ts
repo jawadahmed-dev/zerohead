@@ -6,13 +6,6 @@ import { assertLinksRailWheelBehavior } from "./workspacePaneRail";
 const scrollTop = (node: Locator) => node.evaluate((el) => el.scrollTop);
 const scrollLeft = (node: Locator) => node.evaluate((el) => el.scrollLeft);
 
-async function waitForPhoneFrameReady(page: Page) {
-  const strip = page.locator(".strip-agents");
-  if ((await strip.count()) > 0) {
-    await expect(strip.first()).toBeVisible({ timeout: 15_000 });
-  }
-}
-
 async function assertStationaryFrame(page: Page, name: string) {
   expect(await page.evaluate(() => window.scrollY), `${name}: window should not scroll`).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollTop), `${name}: html should not scroll`).toBe(0);
@@ -67,9 +60,6 @@ function uniqueLinks(count: number, tag: string) {
 async function assertPaneScrolls(page: Page, name: string, isPhone: boolean) {
   const pane = page.getByTestId("workspace-pane");
   const side = page.locator(".side");
-  if (isPhone) {
-    await waitForPhoneFrameReady(page);
-  }
   await expect(pane).toBeVisible();
   await pane.evaluate((el) => {
     el.scrollTop = 0;
@@ -169,7 +159,7 @@ test("Workspace pane scrolling stays isolated across shell routes", async ({ pag
       });
     }
 
-    const { task } = await rpc<{ task: { id: string } }>(page, "tasks.create", {
+    await rpc(page, "tasks.create", {
       company_id: company.id,
       title: "Task detail route",
       description: "Body\n".repeat(60),
@@ -233,7 +223,7 @@ test("Workspace pane scrolling stays isolated across shell routes", async ({ pag
       timeout: 120_000,
       message: "Busy-log agent should produce a run id",
     }).not.toBe("");
-    // A run that ends takes the phone's strip of agents with it, and the pane under it moves up.
+    // Nothing may change on its own while the scrolling is measured.
     await rpc(page, "agents.update", { company_id: company.id, agent_id: agent.id, status: "paused" });
     await expect.poll(async () => {
       const { runs } = await rpc<{ runs: Array<{ status: string }> }>(page, "runs.list", { company_id: company.id });
@@ -242,15 +232,14 @@ test("Workspace pane scrolling stays isolated across shell routes", async ({ pag
 
     for (const { width, height, isPhone } of VIEWPORTS) {
       const look = lookFor(isPhone);
-      const { design, theme } = look;
+      const { theme } = look;
       await setAppearance(page, look);
-      await test.step(`${design}/${theme} ${width}x${height}`, async () => {
+      await test.step(`${theme} ${width}x${height}`, async () => {
         await page.setViewportSize({ width, height });
         if (!isPhone) await page.setViewportSize({ width, height: 520 });
 
         await page.goto(`${server.baseUrl}/settings/tools`);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        expect((await page.locator("html").getAttribute("data-design")) ?? "classic").toBe(design);
         if (isPhone) {
           await assertPaneScrolls(page, "Settings", isPhone);
         } else {
@@ -657,10 +646,12 @@ test("Workspace pane scrolling stays isolated across shell routes", async ({ pag
         expect(await scrollTop(inboxPane), "Inbox with fitting content should stay still on wheel").toBe(inboxTop);
         await assertStationaryFrame(page, "Inbox");
 
-        // Assistants became Chats, a view of its own with a list that scrolls by itself.
+        // Assistants became the chats of the team: a page of its own on a phone, the sidebar on a computer.
         await page.goto(`${server.baseUrl}/assistants`);
         await expect(page).toHaveURL(/\/chats$/);
-        const rail = page.getByRole("navigation", { name: "Chats" });
+        const rail = isPhone
+          ? page.getByRole("navigation", { name: "Chats" })
+          : page.getByRole("complementary", { name: "Sidebar" });
         await expect(rail.getByRole("link", { name: /^Maya/ })).toBeVisible({ timeout: 12_000 });
         await rail.hover();
         await page.mouse.wheel(0, 600);

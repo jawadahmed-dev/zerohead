@@ -1,4 +1,11 @@
-import type { BotColor, BotLook, BotShape } from "../../api/types";
+/** The same words as `BotShape`, `BotColor` and `BotLook` of `crates/core`. */
+export type BotShape = "puff" | "bear" | "cat" | "bunny" | "cloud" | "ghost" | "loaf" | "drop";
+export type BotColor =
+  | "coral" | "tangerine" | "honey" | "moss" | "lagoon" | "sky" | "violet" | "pink" | "cream" | "ash";
+export interface BotLook {
+  shape: BotShape;
+  color: BotColor;
+}
 
 /** Every body and colour a bot can have, in the order the choice shows them. */
 export const SHAPES: readonly { id: BotShape; label: string }[] = [

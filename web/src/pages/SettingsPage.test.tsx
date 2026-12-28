@@ -14,18 +14,26 @@ import {
 } from "../api/serverInfo";
 import { ZeroheadClient } from "../api/ws";
 import {
+  findSettings,
   parseSettingsSection,
   sectionForSettingsHash,
+  SETTINGS_HASH_SECTIONS,
+  SETTINGS_INDEX,
   SETTINGS_PATHS,
+  SETTINGS_SECTIONS,
 } from "../lib/settings";
 import { FakeWebSocket, SAMPLE_DEVICE } from "../test/fakeSocket";
 import { COMPANY, renderInShell, type RpcHandlers } from "../test/harness";
 import { AgentToolsPage } from "./AgentToolsPage";
 import { SettingsPage } from "./SettingsPage";
 
+const scrollIntoView = HTMLElement.prototype.scrollIntoView;
+
 afterEach(() => {
   cleanup();
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
   window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 const ROUTES = [
@@ -211,7 +219,67 @@ describe("settings path helpers", () => {
   });
 });
 
+describe("findSettings", () => {
+  const labels = (query: string) => findSettings(query).map((one) => one.label);
+
+  it("knows every setting that has a place, and leads to that place", () => {
+    const known = SETTINGS_INDEX.map((one) => one.hash);
+    expect(new Set(known).size).toBe(known.length);
+    // News by email is a card of the hosted app alone, for a signed-in account.
+    expect([...known, "news-by-email"].sort()).toEqual(Object.keys(SETTINGS_HASH_SECTIONS).sort());
+    for (const { hash, label } of SETTINGS_INDEX) {
+      expect(findSettings(label).map((one) => one.to)).toContain(`/settings/${SETTINGS_HASH_SECTIONS[hash]}#${hash}`);
+    }
+  });
+
+  it("finds a setting by its name, by another word for it and by its section, whatever the case", () => {
+    expect(labels("dark")).toEqual(["Appearance"]);
+    expect(labels("  TELEGRAM ")).toEqual(["Telegram, Slack and WhatsApp"]);
+    expect(labels("limit hour")).toEqual(["Runs per agent per hour"]);
+    expect(labels("phone pair")).toContain("Pair a device");
+    expect(labels("nothing like this")).toEqual([]);
+    expect(labels("   ")).toEqual([]);
+  });
+
+  it("leaves out a section that is not shown", () => {
+    const shown = SETTINGS_SECTIONS.filter((one) => one.id !== "company");
+    expect(findSettings("hiring")).toHaveLength(1);
+    expect(findSettings("hiring", shown)).toEqual([]);
+  });
+
+  it("uses no technical word where an owner reads it", () => {
+    for (const { label } of SETTINGS_INDEX) expect(label).not.toMatch(/api|key|token|webhook|mcp|oauth|server|credential/i);
+  });
+});
+
 describe("SettingsPage sections (plan/45)", () => {
+  it("searches all settings, and a result opens its place and ends the search", async () => {
+    // jsdom has no scrolling.
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    const user = userEvent.setup();
+    const { router } = await renderInShell({
+      entry: "/settings/general",
+      routes: ROUTES,
+      serverApiLevel: SUBAGENT_CONTROL_API_LEVEL,
+      handlers: FULL_HANDLERS,
+    });
+    const search = await screen.findByRole("searchbox", { name: "Search settings" });
+    await user.type(search, "zzz");
+    expect(screen.getByText("No setting matches “zzz”.")).toHaveAttribute("role", "status");
+    expect(screen.queryByLabelText("Theme")).toBeNull();
+    await user.clear(search);
+    expect(screen.getByLabelText("Theme")).toBeInTheDocument();
+    await user.type(search, "new agent approval");
+    expect(screen.getByText("1 setting")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /^Hiring and deleting agents/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(SETTINGS_PATHS.company));
+    expect(router.state.location.hash).toBe("#hiring");
+    expect(await screen.findByTestId("hiring-card")).toBeInTheDocument();
+    expect(scrolled.mock.contexts).toContain(document.getElementById("hiring"));
+    expect(search).toHaveValue("");
+  });
+
   it("splits all cards across five URL-addressable sections and navigates between them", async () => {
     const user = userEvent.setup();
     const { router } = await renderInShell({
@@ -236,10 +304,10 @@ describe("SettingsPage sections (plan/45)", () => {
     expect(screen.queryByTestId("hiring-card")).toBeNull();
     expect(screen.queryByTestId("remote-access")).toBeNull();
 
-    // Company section: all 9 company policy & bundle cards, with active company name in subtitle
-    await user.click(within(nav).getByRole("link", { name: /Company/ }));
+    // Company section: all 9 company policy & bundle cards, with the active company under its name
+    await user.click(within(nav).getByRole("link", { name: "Your team’s rules Acme Labs" }));
     await waitFor(() => expect(router.state.location.pathname).toBe(SETTINGS_PATHS.company));
-    expect(screen.getByText(/Policies, defaults and bundles for Acme Labs/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your team’s rules" })).toBeInTheDocument();
     expect(await screen.findByTestId("own-instructions-card")).toBeInTheDocument();
     expect(screen.getByTestId("hiring-card")).toBeInTheDocument();
     expect(screen.getByTestId("company-skills-approval-card")).toBeInTheDocument();
@@ -250,22 +318,22 @@ describe("SettingsPage sections (plan/45)", () => {
     expect(screen.getByText("Default fallback models")).toBeInTheDocument();
     expect(screen.getByTestId("export-company-card")).toBeInTheDocument();
 
-    // Tools & integrations section
-    await user.click(within(nav).getByRole("link", { name: /Tools & integrations/ }));
+    // Apps and tools section
+    await user.click(within(nav).getByRole("link", { name: /Apps and tools/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe(SETTINGS_PATHS.tools));
     expect(await screen.findByTestId("agent-tools-summary")).toBeInTheDocument();
     expect(screen.getByTestId("openrouter-card")).toBeInTheDocument();
     expect(screen.getByTestId("composio-card")).toBeInTheDocument();
     expect(screen.queryByTestId("hiring-card")).toBeNull();
 
-    // Notifications & bridge section
-    await user.click(within(nav).getByRole("link", { name: /Notifications & bridge/ }));
+    // Notifications section
+    await user.click(within(nav).getByRole("link", { name: /Notifications/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe(SETTINGS_PATHS.notifications));
     expect(await screen.findByText("Notifications on this device")).toBeInTheDocument();
     expect(screen.getByTestId("chat-bridge-card")).toBeInTheDocument();
 
-    // Devices & remote section
-    await user.click(within(nav).getByRole("link", { name: /Devices & remote/ }));
+    // Phone and other devices section
+    await user.click(within(nav).getByRole("link", { name: /Phone and other devices/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe(SETTINGS_PATHS.devices));
     expect(await screen.findByRole("heading", { name: "Connection" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "This device" })).toBeInTheDocument();
@@ -346,9 +414,9 @@ describe("SettingsPage sections (plan/45)", () => {
     await mountZeroCompanyApp("/settings/company");
 
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).queryByRole("link", { name: /Company/ })).toBeNull();
+    expect(within(nav).queryByRole("link", { name: /Your team’s rules/ })).toBeNull();
     expect(within(nav).getByRole("link", { name: "General" })).toBeInTheDocument();
-    expect(within(nav).getByRole("link", { name: /Tools & integrations/ })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /Apps and tools/ })).toBeInTheDocument();
     expect(await screen.findByTestId("settings-no-company")).toBeInTheDocument();
   });
 
@@ -360,7 +428,7 @@ describe("SettingsPage sections (plan/45)", () => {
       handlers: FULL_HANDLERS,
     });
     expect(await screen.findByTestId("settings-company-unsupported")).toBeInTheDocument();
-    expect(screen.queryByText("Autonomy and approvals")).toBeNull();
+    expect(screen.queryByText("What they may do alone")).toBeNull();
     cleanup();
 
     await renderInShell({
@@ -373,6 +441,7 @@ describe("SettingsPage sections (plan/45)", () => {
   });
 
   it("shows ConcurrencyCard in General at INSTANCE_SETTINGS_API_LEVEL and supports #concurrency", async () => {
+    window.history.replaceState(null, "", "/settings#concurrency");
     const { router } = await renderInShell({
       entry: "/settings#concurrency",
       routes: ROUTES,
@@ -387,6 +456,7 @@ describe("SettingsPage sections (plan/45)", () => {
   });
 
   it("shows RunsPerHourCard in General at RUNS_PER_HOUR_API_LEVEL and supports #runs-per-hour", async () => {
+    window.history.replaceState(null, "", "/settings#runs-per-hour");
     const { router } = await renderInShell({
       entry: "/settings#runs-per-hour",
       routes: ROUTES,

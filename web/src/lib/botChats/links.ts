@@ -72,9 +72,7 @@ export function useChatOfTask(companyId: CompanyId | null, task: Task | undefine
   };
 }
 
-/** Chats and threads with something new, without those of a muted bot. */
-export function unreadChats(list: BotChatsListResult | undefined): number {
-  return (list?.bots ?? [])
-    .filter((bot) => !bot.muted)
-    .reduce((sum, bot) => sum + Number(bot.unread > 0) + bot.threads.filter((thread) => thread.unread > 0).length, 0);
+/** What is new with a bot, in its chat and its threads. A muted one says nothing. */
+export function newWith(bot: BotChatsListResult["bots"][number] | undefined): number {
+  return !bot || bot.muted ? 0 : bot.threads.reduce((sum, thread) => sum + thread.unread, bot.unread);
 }

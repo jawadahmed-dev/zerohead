@@ -1,13 +1,12 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Activity,
-  BookOpen,
-  BookMarked,
   Check,
   ClipboardCheck,
   Ellipsis,
   FolderGit2,
-  Images,
+  Inbox,
+  Play,
   PanelsTopLeft,
   ListChecks,
   Monitor,
@@ -15,50 +14,51 @@ import {
   Plus,
   Repeat,
   Settings,
-  Users,
+  Sparkles,
   Wallet,
   Waypoints,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useApi } from "../api/provider";
-import { hasLenses, hasInbox, hasMediaLibrary, hasRemotes, hasRoutines, hasChatWriter, hasPersonalSkills, type ServerInfo } from "../api/serverInfo";
+import { hasLenses, hasInbox, hasPersonalSkills, hasRemotes, hasRoutines, type ServerInfo } from "../api/serverInfo";
 import type { RemoteId } from "../api/types";
 import { listRouteForDetailPath } from "../lib/routes";
 import { useUnsavedGuard } from "./UnsavedGuard";
 
 /** What More holds (plan/07 §3), in this order. */
 export const MORE_ITEMS = [
+  { to: "/inbox", label: "Inbox", icon: Inbox, match: ["/inbox"] },
   { to: "/graph", label: "Graph", icon: Waypoints, match: ["/graph"] },
   // Only on a computer that keeps routines (`ROUTINES_API_LEVEL`).
   { to: "/routines", label: "Routines", icon: Repeat, match: ["/routines"] },
   { to: "/views", label: "Views", icon: PanelsTopLeft, match: ["/views"] },
-  { to: "/media", label: "Media", icon: Images, match: ["/media"] },
   { to: "/projects", label: "Projects", icon: FolderGit2, match: ["/projects"] },
+  { to: "/runs", label: "Runs", icon: Play, match: ["/runs"] },
   { to: "/budgets", label: "Spending", icon: Wallet, match: ["/budgets", "/usage"] },
   { to: "/connectors", label: "Connectors", icon: Plug, match: ["/connectors"] },
   { to: "/activity", label: "Activity", icon: Activity, match: ["/activity"] },
   { to: "/approvals", label: "Approvals", icon: ClipboardCheck, match: ["/approvals"] },
+  // With a company they are in the Library.
+  { to: "/skills", label: "Skills", icon: Sparkles, match: ["/skills"] },
   { to: "/settings", label: "Settings", icon: Settings, match: ["/settings"] },
 ] as const;
 
 export function visibleMoreItems(server: ServerInfo | null, hasCompanies: boolean) {
-  if (!hasCompanies) return MORE_ITEMS.filter((item) => item.to === "/settings");
+  if (!hasCompanies) {
+    return MORE_ITEMS.filter((item) => item.to === "/settings" || (item.to === "/skills" && hasPersonalSkills(server)));
+  }
   return MORE_ITEMS.filter((item) =>
+    item.to !== "/skills" &&
     (item.to !== "/routines" || hasRoutines(server)) &&
     (item.to !== "/views" || hasLenses(server)) &&
-    (item.to !== "/media" || hasMediaLibrary(server)),
+    (item.to !== "/inbox" || hasInbox(server)),
   );
 }
 
-export function isMorePath(pathname: string): boolean {
-  return MORE_ITEMS.some((item) => item.match.some((m) => pathname === m || pathname.startsWith(`${m}/`)));
-}
-
 /**
- * The More menu: the screens that are not in the main four. `variant` picks the trigger's look
- * (a sidebar item, or a tab of the phone's bottom bar). `setupLeft` adds the setup steps on the
- * phone, where the sidebar's foot is not shown; on the phone the computer switcher also sits here
- * so the top agent strip stays untouched.
+ * The More menu: the screens that are in no place of their own yet (plan/56). `variant` picks the
+ * trigger's look: an item of the sidebar, or a button in the phone's top row. There it also has
+ * Settings, the setup steps and the computers, because the sidebar's foot is not shown.
  */
 export function MoreMenu({
   variant,
@@ -67,7 +67,7 @@ export function MoreMenu({
   onOpenSetup,
   onAddComputer,
 }: {
-  variant: "side" | "tab";
+  variant: "side" | "top";
   hasCompanies?: boolean;
   setupLeft?: number;
   onOpenSetup?: () => void;
@@ -76,20 +76,15 @@ export function MoreMenu({
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { hosted, connection, localConnection, remotes, activeRemoteId, selectComputer } = useApi();
-  const inboxOn = hasInbox(connection.server);
-  const standaloneChatOn = hasChatWriter(connection.server);
   const { confirmLeave } = useUnsavedGuard();
-  const skillsCurrent = /^\/skills(?:\/|$)/.test(pathname);
-  const memoryInMore = hasCompanies && variant === "tab" && inboxOn;
-  const teamInMore = hasCompanies && variant === "tab" && standaloneChatOn;
-  const current =
-    (isMorePath(pathname) && (variant === "tab" || !/^\/(graph|projects|budgets)(\/|$)/.test(pathname))) ||
-    (variant === "tab" && skillsCurrent) ||
-    (memoryInMore && (pathname === "/memory" || pathname.startsWith("/memory/"))) ||
-    (teamInMore && (pathname === "/agents" || pathname.startsWith("/agents/")));
+  const items = visibleMoreItems(connection.server, hasCompanies).filter(
+    // The sidebar has Settings under this menu.
+    (item) => variant === "top" || item.to !== "/settings",
+  );
+  const current = items.some((item) => item.match.some((m) => pathname === m || pathname.startsWith(`${m}/`)));
 
   const showPhoneComputers =
-    variant === "tab" &&
+    variant === "top" &&
     !hosted &&
     hasRemotes(localConnection.server) &&
     (remotes.length > 0 || activeRemoteId !== null);
@@ -110,60 +105,21 @@ export function MoreMenu({
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          className={variant === "side" ? "nav-item" : "tab"}
+          className={variant === "side" ? "nav-item" : "icon-btn side-more"}
           data-current={current ? "true" : undefined}
         >
           <Ellipsis className="icon" aria-hidden="true" />
-          More
+          <span className={variant === "side" ? undefined : "sr-only"}>More</span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           className="menu"
-          side={variant === "side" ? "right" : "top"}
+          side={variant === "side" ? "right" : "bottom"}
           align="end"
           sideOffset={8}
           collisionPadding={8}
         >
-          {teamInMore ? (
-            <DropdownMenu.Item asChild>
-              <Link
-                to="/agents"
-                className="menu-item"
-                data-current={pathname === "/agents" || pathname.startsWith("/agents/") ? "true" : undefined}
-                aria-current={pathname === "/agents" || pathname.startsWith("/agents/") ? "page" : undefined}
-              >
-                <Users className="icon" aria-hidden="true" />
-                Team
-              </Link>
-            </DropdownMenu.Item>
-          ) : null}
-          {variant === "tab" && hasPersonalSkills(connection.server) && (
-            <DropdownMenu.Item asChild>
-              <Link
-                to="/skills"
-                className="menu-item"
-                data-current={skillsCurrent ? "true" : undefined}
-                aria-current={skillsCurrent ? "page" : undefined}
-              >
-                <BookMarked className="icon" aria-hidden="true" />
-                Skills
-              </Link>
-            </DropdownMenu.Item>
-          )}
-          {memoryInMore ? (
-            <DropdownMenu.Item asChild>
-              <Link
-                to="/memory"
-                className="menu-item"
-                data-current={pathname === "/memory" || pathname.startsWith("/memory/") ? "true" : undefined}
-                aria-current={pathname === "/memory" || pathname.startsWith("/memory/") ? "page" : undefined}
-              >
-                <BookOpen className="icon" aria-hidden="true" />
-                Memory
-              </Link>
-            </DropdownMenu.Item>
-          ) : null}
           {!hasCompanies ? (
             <DropdownMenu.Item asChild>
               <Link
@@ -177,7 +133,7 @@ export function MoreMenu({
               </Link>
             </DropdownMenu.Item>
           ) : null}
-          {visibleMoreItems(connection.server, hasCompanies).map(({ to, label, icon: Icon, match }) => {
+          {items.map(({ to, label, icon: Icon, match }) => {
             const here = match.some((m) => pathname === m || pathname.startsWith(`${m}/`));
             return (
               <DropdownMenu.Item key={to} asChild>
@@ -193,7 +149,7 @@ export function MoreMenu({
               </DropdownMenu.Item>
             );
           })}
-          {variant === "tab" && setupLeft > 0 && onOpenSetup ? (
+          {variant === "top" && setupLeft > 0 && onOpenSetup ? (
             <DropdownMenu.Item className="menu-item" onSelect={onOpenSetup}>
               <ListChecks className="icon" aria-hidden="true" />
               {setupLeft} setup {setupLeft === 1 ? "step" : "steps"} left

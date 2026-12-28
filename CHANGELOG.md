@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Usage statistics.** Once a day zerohead sends us counts, its version, its system and a random install ID, so we can see which parts are used and where runs fail. It is on by default, and nothing is sent before the app has shown you a notice. It never sends names, messages, memory, file paths or keys. Turn it off in the notice, in **Settings → General → Usage statistics**, or with `zerohead telemetry off`. The phone apps and the terminal have the notice and the setting too. Settings shows the exact message.
 
+- **Every week** in Tasks shows your routines on the next seven days, with **Pause** and **Do it now**.
+- **Library** holds the pages, pictures, videos, recordings and skills of your team, with everything in one list and one search.
+- **Search in Settings**, and what is left of your subscriptions, for the tools that report it.
+
+### Changed
+
+- **One app.** Chats and Workspace are one app now, with one look in light and dark. The sidebar has Today, Tasks, the Library and your team, and somebody's name opens the chat. Classic and Alpine are gone from the app.
+- **Today** takes the place of Home. Your team stands in the landscape, each doing what it does now. What needs you comes first, with its answers beside it, also questions from the Inbox.
+- **In a chat**, work with several parts is one card that says how much is done, and a line over the message box says who is still working.
+- **Tasks** are grouped by what they need: you, nobody, a second try, or a start.
+- **Settings** has plainer names for its sections, and most policies are one line each.
+- **zerohead.app** has the same look as the app, with a sample company to try on the home page and plainer words.
+
 ### Fixed
 
 - **Watching a bot's browser from another device** showed no picture while the page stood still. It comes at once now, also for a second device that watches.
