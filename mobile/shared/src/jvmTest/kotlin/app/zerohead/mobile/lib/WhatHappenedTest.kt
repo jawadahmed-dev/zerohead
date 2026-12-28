@@ -69,6 +69,41 @@ class WhatHappenedTest {
         assertNull(describeRun(live).pending)
     }
 
+    /** The same cases are in web/src/lib/whatHappened.test.ts and crates/tui/src/what_happened.rs. */
+    @Test
+    fun commandsHideQuotedValuesHeadersAndAddresses() {
+        val value = listOf("made", "up", "123").joinToString("")
+        listOf(
+            """mysql --password "correct V" db""" to """mysql --password … db""",
+            """mysql --password='correct V' db""" to """mysql --password=… db""",
+            """API_KEY="abc V" ./run""" to """API_KEY=… ./run""",
+            """API_KEY="abc \" V" ./run""" to """API_KEY=… ./run""",
+            """env "API_KEY=abc V" ./run""" to """env API_KEY=… ./run""",
+            """curl -H "Bearer V" x""" to """curl -H "Bearer … …""",
+            """curl -H "Authorization: Bearer V" x""" to """curl -H "Authorization: Bearer …""",
+            """curl -H "Authorization: Basic V" x""" to """curl -H "Authorization: Basic …""",
+            """curl -H 'X-Api-Key: V' x""" to """curl -H 'X-Api-Key: … …""",
+            """curl -H X-Api-Key:V x""" to """curl -H X-Api-Key:… x""",
+            """curl -H "Accept: text/html" x""" to """curl -H "Accept: text/html" …""",
+            """curl -u me:V x""" to """curl -u me:… x""",
+            """curl --user "me:my V" x""" to """curl --user me:… x""",
+            """curl https://me:V@host.test/x""" to """curl https://…@host.test/x""",
+            """git clone https://V@host.test/x""" to """git clone https://…@host.test/x""",
+            "curl \"https://host.test/x?a=1&api_key=V&b=2\"" to "curl \"https://host.test/x?a=1&api_key=…&b=2\"",
+            """ssh box sh -c 'API_KEY="abc V" ./run'""" to """ssh box sh -c …""",
+            """sh -c 'API_KEY="abc V" ./run'""" to """API_KEY=… ./run""",
+            """x sh -c 'API_KEY="abc V" ./run'""" to "x sh -c API_KEY=… …",
+            """tool --token --verbose""" to """tool --token --verbose""",
+            """tool --token""" to """tool --token""",
+            """echo https://host.test:8080/a@b""" to """echo https://host.test:8080/a@b""",
+        ).forEach { (command, words) ->
+            val summary = Json.encodeToString(command.replace("V", value))
+            val line = latestStep(entries("""[{"type":"tool_call","name":"Bash","summary":$summary}]"""))
+            assertFalse(value in line, line)
+            assertEquals("Running $words" + if (words.endsWith("…")) "" else ".", line)
+        }
+    }
+
     @Test
     fun answerAsksAndSubtreesKeepRelationships() {
         val answer = needsFromYou("Please check this.\n\n## What I need from you\n\n- First\n  more\n\n- Second")

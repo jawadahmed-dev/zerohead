@@ -760,44 +760,219 @@ fn is_bearer(word: &str) -> bool {
     word.eq_ignore_ascii_case("bearer")
 }
 
-/// The words of a command with secret-looking values cut out. Matches `hideSecrets`.
-fn hide_secrets(words: &[&str]) -> Vec<String> {
+fn is_user_option(word: &str) -> bool {
+    matches!(word, "-u" | "--user")
+}
+
+/// `-c`, `-lc` or `-Command`: the next word is a command of its own.
+fn is_script_option(word: &str) -> bool {
+    let Some(name) = word.strip_prefix('-') else {
+        return false;
+    };
+    let name = name.to_ascii_lowercase();
+    name == "command" || (name.ends_with('c') && name.chars().all(|ch| ch.is_ascii_lowercase()))
+}
+
+fn is_auth_scheme(word: &str) -> bool {
+    ["bearer", "basic", "digest", "token"]
+        .iter()
+        .any(|scheme| word.eq_ignore_ascii_case(scheme))
+}
+
+fn assigns_secret(bare: &str) -> bool {
+    assignment_name(bare).is_some()
+        || option_with_value(bare).is_some_and(|(flag, _)| is_secret_option(flag))
+}
+
+/// Where a secret header's name ends in a word (`X-Api-Key:`), and whether its value follows there.
+fn secret_header(word: &str) -> Option<(usize, bool)> {
+    word.match_indices(':').find_map(|(colon, _)| {
+        let start = word[..colon]
+            .rfind(['"', '\'', '='])
+            .map_or(0, |quote| quote + 1);
+        let name = &word[start..colon];
+        let rest = strip_quotes(&word[colon + 1..]);
+        if name.is_empty()
+            || rest.starts_with("//")
+            || !name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        {
+            return None;
+        }
+        let name = name.to_ascii_lowercase().replace('_', "-");
+        [
+            "authorization",
+            "api-key",
+            "apikey",
+            "token",
+            "secret",
+            "password",
+            "cookie",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+        .then_some((colon + 1, !rest.is_empty()))
+    })
+}
+
+/// The words of a command as a shell reads them: a quoted part keeps its spaces, and its quotes.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && quote != Some('\'') && chars.peek().is_some() {
+            word.push(ch);
+            word.extend(chars.next());
+        } else if quote.is_none() && ch.is_whitespace() {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+        } else {
+            if quote == Some(ch) {
+                quote = None;
+            } else if quote.is_none() && matches!(ch, '"' | '\'') {
+                quote = Some(ch);
+            }
+            word.push(ch);
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// The words split at every space, except that the value of a secret stays in one piece.
+fn secret_words(command: &str) -> Vec<String> {
+    let words = shell_words(command);
+    let mut out = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        let before = index
+            .checked_sub(1)
+            .map_or("", |previous| strip_quotes(&words[previous]));
+        if !word.contains(char::is_whitespace) || is_secret_option(before) || is_user_option(before)
+        {
+            out.push(word.clone());
+            continue;
+        }
+        let inside = ['"', '\''].into_iter().find_map(|quote| {
+            word.strip_prefix(quote)?
+                .strip_suffix(quote)
+                .map(|inside| (quote, inside))
+        });
+        if is_script_option(before)
+            && let Some((quote, inside)) = inside
+        {
+            // `sh -c 'TOKEN=abc run'`: a command inside this one.
+            let mut inner = secret_words(inside);
+            if let Some(first) = inner.first_mut() {
+                first.insert(0, quote);
+            }
+            if let Some(last) = inner.last_mut() {
+                last.push(quote);
+            }
+            out.extend(inner);
+        } else if assigns_secret(strip_quotes(word)) {
+            out.push(word.clone());
+        } else {
+            out.extend(word.split_whitespace().map(str::to_owned));
+        }
+    }
+    out
+}
+
+/// An address without its user, its password and the values of its secret parameters.
+fn mask_address(word: &str) -> String {
+    let mut out = String::new();
+    let mut rest = word;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail.find(['/', '?', '#']).unwrap_or(tail.len());
+        rest = tail;
+        if let Some(user) = tail[..end].rfind('@') {
+            out.push('…');
+            rest = &tail[user..];
+        }
+    }
+    out.push_str(rest);
+
+    let mut masked = String::new();
+    let mut rest = out.as_str();
+    while let Some(at) = rest.find(['?', '&']) {
+        let (head, tail) = rest.split_at(at + 1);
+        masked.push_str(head);
+        rest = tail;
+        let end = tail.find(['&', '"', '\'', '#']).unwrap_or(tail.len());
+        if let Some((name, value)) = tail[..end].split_once('=') {
+            let lower = name.to_ascii_lowercase();
+            if !value.is_empty()
+                && ["token", "key", "secret", "password", "signature"]
+                    .iter()
+                    .any(|part| lower.contains(part))
+            {
+                masked.push_str(name);
+                masked.push_str("=…");
+                rest = &tail[end..];
+            }
+        }
+    }
+    masked.push_str(rest);
+    masked
+}
+
+/// The words of a command with what looks like a secret cut out. Matches `hideSecrets` in the web
+/// app and `hideSecrets` in the phone apps: every assigned value, and what follows a secret option,
+/// `Bearer`, a secret header or `-u name:`.
+pub(crate) fn hide_secrets(command: &str) -> Vec<String> {
+    let words = secret_words(command);
     let mut out = Vec::new();
     let mut index = 0;
     while index < words.len() {
-        let word = words[index];
+        let word = words[index].as_str();
         let bare = strip_quotes(word);
-        if let Some(name) = assignment_name(bare) {
+        let next = words.get(index + 1).map(String::as_str);
+        let header = secret_header(word);
+        index += 1;
+        if assigns_secret(bare) {
+            let name = bare.split_once('=').map_or(bare, |(name, _)| name);
             out.push(format!("{name}=…"));
-        } else if let Some((flag, _)) = option_with_value(bare)
-            && is_secret_option(flag)
-        {
-            out.push(format!("{flag}=…"));
-        } else if is_bearer(bare) || is_secret_option(bare) {
+        } else if let Some((end, true)) = header {
+            out.push(format!("{}…", &word[..end]));
+        } else if header.is_some() || is_bearer(bare) || is_secret_option(bare) {
             out.push(word.to_owned());
-            if let Some(next) = words.get(index + 1)
-                && (is_bearer(bare) || !strip_quotes(next).starts_with('-'))
-            {
+            let Some(next) = next else { continue };
+            if header.is_some() && is_auth_scheme(strip_quotes(next)) && index + 1 < words.len() {
+                out.push(next.to_owned());
+                out.push("…".into());
+                index += 2;
+            } else if !is_secret_option(bare) || !next.starts_with('-') {
                 out.push("…".into());
                 index += 1;
             }
-        } else {
+        } else if is_user_option(bare)
+            && let Some((user, _)) = next.and_then(|next| strip_quotes(next).split_once(':'))
+        {
             out.push(word.to_owned());
+            out.push(format!("{user}:…"));
+            index += 1;
+        } else {
+            out.push(mask_address(word));
         }
-        index += 1;
     }
     out
 }
 
 /// One line of a raw log with the same secret redaction as a command sentence.
 pub(crate) fn redact_line(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    hide_secrets(&words).join(" ")
+    hide_secrets(text).join(" ")
 }
 
 fn first_words(command: &str) -> String {
-    let split: Vec<&str> = unwrap_shell(command).split_whitespace().collect();
-    let parts = hide_secrets(&split);
+    let parts = hide_secrets(unwrap_shell(command));
     let head = parts.iter().take(4).cloned().collect::<Vec<_>>().join(" ");
     let shown = if parts.len() > 4 {
         format!("{head} …")
@@ -2742,6 +2917,74 @@ mod tests {
             line.starts_with("Ran pwsh -configuration"),
             "pwsh -configuration should not unwrap, got {line:?}"
         );
+    }
+
+    /// The same cases are in `web/src/lib/whatHappened.test.ts` and the phone apps' tests.
+    #[test]
+    fn commands_hide_quoted_values_headers_and_addresses() {
+        let value = made_up();
+        for (command, words) in [
+            (
+                r#"mysql --password "correct V" db"#,
+                r#"mysql --password … db"#,
+            ),
+            (
+                r#"mysql --password='correct V' db"#,
+                r#"mysql --password=… db"#,
+            ),
+            (r#"API_KEY="abc V" ./run"#, r#"API_KEY=… ./run"#),
+            (r#"API_KEY="abc \" V" ./run"#, r#"API_KEY=… ./run"#),
+            (r#"env "API_KEY=abc V" ./run"#, r#"env API_KEY=… ./run"#),
+            (r#"curl -H "Bearer V" x"#, r#"curl -H "Bearer … …"#),
+            (
+                r#"curl -H "Authorization: Bearer V" x"#,
+                r#"curl -H "Authorization: Bearer …"#,
+            ),
+            (
+                r#"curl -H "Authorization: Basic V" x"#,
+                r#"curl -H "Authorization: Basic …"#,
+            ),
+            (r#"curl -H 'X-Api-Key: V' x"#, r#"curl -H 'X-Api-Key: … …"#),
+            (r#"curl -H X-Api-Key:V x"#, r#"curl -H X-Api-Key:… x"#),
+            (
+                r#"curl -H "Accept: text/html" x"#,
+                r#"curl -H "Accept: text/html" …"#,
+            ),
+            (r#"curl -u me:V x"#, r#"curl -u me:… x"#),
+            (r#"curl --user "me:my V" x"#, r#"curl --user me:… x"#),
+            (
+                r#"curl https://me:V@host.test/x"#,
+                r#"curl https://…@host.test/x"#,
+            ),
+            (
+                r#"git clone https://V@host.test/x"#,
+                r#"git clone https://…@host.test/x"#,
+            ),
+            (
+                r#"curl "https://host.test/x?a=1&api_key=V&b=2""#,
+                r#"curl "https://host.test/x?a=1&api_key=…&b=2""#,
+            ),
+            (
+                r#"ssh box sh -c 'API_KEY="abc V" ./run'"#,
+                r#"ssh box sh -c …"#,
+            ),
+            (r#"sh -c 'API_KEY="abc V" ./run'"#, r#"API_KEY=… ./run"#),
+            (
+                r#"x sh -c 'API_KEY="abc V" ./run'"#,
+                r#"x sh -c API_KEY=… …"#,
+            ),
+            (r#"tool --token --verbose"#, r#"tool --token --verbose"#),
+            (r#"tool --token"#, r#"tool --token"#),
+            (
+                r#"echo https://host.test:8080/a@b"#,
+                r#"echo https://host.test:8080/a@b"#,
+            ),
+        ] {
+            let line = &said(vec![call("Bash", &command.replace('V', &value))])[0];
+            assert!(!line.contains(&value), "{command} leaked as {line:?}");
+            let end = if words.ends_with('…') { "" } else { "." };
+            assert_eq!(line, &format!("Ran {words}{end}"), "{command}");
+        }
     }
 
     #[test]

@@ -401,26 +401,97 @@ function commandClass(command: string): CommandClass {
 
 const SECRET_OPTION = /^--?(token|password|passwd|secret|api[-_]?key|apikey|auth|access[-_]?token|p)$/i;
 
-/** The words of a command with what looks like a secret value cut out: an assignment keeps its name, and a value after a secret option or `Bearer` is hidden. */
-function hideSecrets(words: readonly string[]): string[] {
+const BEARER = /^bearer$/i;
+/** The end of a header's name, or a name with its value ("X-Api-Key:abc"), whose value is a secret. */
+const SECRET_HEADER = /(^|["'=])([\w-]*(?:authorization|api[-_]?key|token|secret|password|cookie)[\w-]*):(?!\/\/)(.*)$/i;
+const AUTH_SCHEME = /^(bearer|basic|digest|token)$/i;
+const USER_OPTION = /^(-u|--user)$/;
+const SCRIPT_OPTION = /^-([a-z]*c|command)$/i;
+
+const bareWord = (word: string) => word.replace(/^["']+|["']+$/g, "");
+const isAssignment = (word: string) => ASSIGNMENT.test(word);
+const isSecretWithValue = (word: string) => word.includes("=") && SECRET_OPTION.test(word.slice(0, word.indexOf("=")));
+
+/** The words of a command as a shell reads them: a quoted part keeps its spaces, and its quotes. */
+function shellWords(command: string): string[] {
+  const out: string[] = [];
+  let word = "";
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (ch === "\\" && quote !== "'" && i + 1 < command.length) {
+      word += ch + command[i + 1]!;
+      i += 1;
+    } else if (quote === null && /\s/.test(ch)) {
+      if (word) out.push(word);
+      word = "";
+    } else {
+      if (ch === quote) quote = null;
+      else if (quote === null && (ch === '"' || ch === "'")) quote = ch;
+      word += ch;
+    }
+  }
+  if (word) out.push(word);
+  return out;
+}
+
+/** The words split at every space, except that the value of a secret stays in one piece. */
+function secretWords(command: string): string[] {
+  const words = shellWords(command);
+  return words.flatMap((word, i) => {
+    if (!/\s/.test(word)) return [word];
+    const before = bareWord(words[i - 1] ?? "");
+    if (SECRET_OPTION.test(before) || USER_OPTION.test(before)) return [word];
+    const quote = word[0]!;
+    if (SCRIPT_OPTION.test(before) && word.length > 1 && /["']/.test(quote) && word.endsWith(quote)) {
+      // `sh -c 'TOKEN=abc run'`: a command inside this one.
+      return `${quote}${secretWords(word.slice(1, -1)).join("\u0000")}${quote}`.split("\u0000");
+    }
+    const bare = bareWord(word);
+    return isAssignment(bare) || isSecretWithValue(bare) ? [word] : word.split(/\s+/).filter(Boolean);
+  });
+}
+
+/** An address without its user, its password and the values of its secret parameters. */
+function maskAddress(word: string): string {
+  return word
+    .replace(/:\/\/[^\s/?#@]*@/g, "://…@")
+    .replace(/([?&][\w.-]*(?:token|key|secret|password|signature)[\w.-]*=)[^&\s"'#]+/gi, "$1…");
+}
+
+/**
+ * The words of a command with what looks like a secret cut out: every assigned value, and what
+ * follows a secret option, `Bearer`, a secret header or `-u name:`. `crates/tui`
+ * (`what_happened.rs`) and `mobile` (`WhatHappened.kt`) do the same.
+ */
+function hideSecrets(command: string): string[] {
+  const words = secretWords(command);
   const out: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i]!;
-    const assigned = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word);
-    const option = /^(--?[A-Za-z][A-Za-z-]*)=/.exec(word);
-    if (assigned) {
-      out.push(`${assigned[1]}=…`);
-    } else if (option && SECRET_OPTION.test(option[1]!)) {
-      out.push(`${option[1]}=…`);
-    } else if (/^bearer$/i.test(word) || SECRET_OPTION.test(word)) {
+    const bare = bareWord(word);
+    const next = words[i + 1];
+    const header = SECRET_HEADER.exec(bare);
+    if (isAssignment(bare) || isSecretWithValue(bare)) {
+      out.push(`${bare.slice(0, bare.indexOf("="))}=…`);
+    } else if (header && header[3]) {
+      out.push(`${word.slice(0, word.indexOf(`${header[2]}:`))}${header[2]}:…`);
+    } else if (header || BEARER.test(bare) || SECRET_OPTION.test(bare)) {
       out.push(word);
-      const next = words[i + 1];
-      if (next !== undefined && (!next.startsWith("-") || /^bearer$/i.test(word))) {
+      if (next === undefined) continue;
+      if (header && AUTH_SCHEME.test(bareWord(next)) && words[i + 2] !== undefined) {
+        out.push(next, "…");
+        i += 2;
+      } else if (!SECRET_OPTION.test(bare) || !next.startsWith("-")) {
         out.push("…");
         i += 1;
       }
+    } else if (USER_OPTION.test(bare) && next !== undefined && bareWord(next).includes(":")) {
+      const user = bareWord(next);
+      out.push(word, `${user.slice(0, user.indexOf(":"))}:…`);
+      i += 1;
     } else {
-      out.push(word);
+      out.push(maskAddress(word));
     }
   }
   return out;
@@ -428,7 +499,7 @@ function hideSecrets(words: readonly string[]): string[] {
 
 /** The command's first words, enough to tell it apart, with nothing that looks like a secret. */
 function firstWords(command: string): string {
-  const parts = hideSecrets(unwrapShell(command).split(/\s+/).filter(Boolean));
+  const parts = hideSecrets(unwrapShell(command));
   const head = parts.slice(0, 4).join(" ");
   return shorten(parts.length > 4 ? `${head} …` : head, 48);
 }
