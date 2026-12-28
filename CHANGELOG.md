@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-28
+
 ### Added
 
 - **The Android app** can be downloaded from zerohead.app, and has the same look as the app on your computer.
