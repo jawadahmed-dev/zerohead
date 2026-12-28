@@ -37,6 +37,38 @@ fn pending(server: &TestServer, company: &str) -> usize {
     db.unwrap().pending_wakeups().unwrap().len()
 }
 
+/// An agent asks the owner on its task, which is an alert.
+fn ask(server: &TestServer, company: &str, agent: &str, task: &str, words: &str) {
+    let id = CompanyId::from(company);
+    let db = server.server.store().company(&id).unwrap();
+    let agent = zerohead_core::Actor::Agent(zerohead_core::AgentId::from(agent));
+    let task = zerohead_core::TaskId::from(task);
+    db.add_comment(&task, &agent, words).unwrap();
+    let blocked = zerohead_store::TaskPatch {
+        status: Some(zerohead_core::TaskStatus::Blocked),
+        ..Default::default()
+    };
+    let (_, task) = db
+        .update_task_with_side_effects(&task, blocked, &agent)
+        .unwrap();
+    let event = zerohead_core::Event::TaskUpdated { task };
+    server.server.engine().publish(&id, event);
+}
+
+/// A paused agent with a task.
+async fn asker(client: &mut Client, company: &str) -> (String, String) {
+    let ada = create(
+        client,
+        "agents.create",
+        "agent",
+        json!({"company_id": company, "name": "Ada", "title": "Writer", "adapter": "claude_code", "paused": true}),
+    )
+    .await;
+    let task = json!({"company_id": company, "title": "The refund page", "assignee_agent_id": ada});
+    let task = create(client, "tasks.create", "task", task).await;
+    (ada, task)
+}
+
 #[tokio::test]
 async fn a_listener_gets_the_state_of_each_company_then_what_changes() {
     let mut specs = None;
@@ -112,36 +144,15 @@ async fn an_alert_reaches_a_listener_without_any_push_subscription_and_wakes_not
     app.ok("notices.listen", json!({})).await;
     let mut other = server.client().await;
 
-    let ada = create(
-        &mut client,
-        "agents.create",
-        "agent",
-        json!({"company_id": company, "name": "Ada", "title": "Writer", "adapter": "claude_code", "paused": true}),
-    )
-    .await;
-    let task = create(
-        &mut client,
-        "tasks.create",
-        "task",
-        json!({"company_id": company, "title": "The refund page", "assignee_agent_id": ada}),
-    )
-    .await;
+    let (ada, task) = asker(&mut client, &company).await;
     let wakeups = pending(&server, &company);
-    let id = CompanyId::from(company.as_str());
-    let db = server.server.store().company(&id).unwrap();
-    let agent = zerohead_core::Actor::Agent(zerohead_core::AgentId::from(ada.as_str()));
-    let task_id = zerohead_core::TaskId::from(task.as_str());
-    db.add_comment(&task_id, &agent, "Should we refund annual plans?")
-        .unwrap();
-    let blocked = zerohead_store::TaskPatch {
-        status: Some(zerohead_core::TaskStatus::Blocked),
-        ..Default::default()
-    };
-    let (_, updated) = db
-        .update_task_with_side_effects(&task_id, blocked, &agent)
-        .unwrap();
-    let event = zerohead_core::Event::TaskUpdated { task: updated };
-    server.server.engine().publish(&id, event);
+    ask(
+        &server,
+        &company,
+        &ada,
+        &task,
+        "Should we refund annual plans?",
+    );
 
     assert_eq!(
         notice(&mut app, "alert").await,
@@ -170,11 +181,62 @@ async fn an_alert_reaches_a_listener_without_any_push_subscription_and_wakes_not
 }
 
 #[tokio::test]
+async fn alerts_are_turned_off_for_one_device_and_tested_there_only() {
+    let server = TestServer::start().await;
+    // The app and its page are the same device, on two connections.
+    let token = server.pair("Desktop app").await;
+    let mut app = server.connect().await;
+    app.ok("auth.login", json!({"token": token})).await;
+    let mut page = server.connect().await;
+    page.ok("auth.login", json!({"token": token})).await;
+    let mut other = server.client().await;
+
+    assert_eq!(
+        page.ok("notices.status", json!({})).await,
+        json!({"alerts": true, "listening": false})
+    );
+    page.fails("notices.test", json!({})).await;
+    app.ok("notices.listen", json!({})).await;
+    other.ok("notices.listen", json!({})).await;
+    assert_eq!(
+        page.ok("notices.status", json!({})).await["listening"],
+        true
+    );
+
+    page.ok("notices.test", json!({})).await;
+    let test = notice(&mut app, "alert").await;
+    assert!(test["body"].as_str().unwrap().contains("test"), "{test}");
+
+    assert_eq!(
+        page.ok("notices.update", json!({"alerts": false})).await,
+        json!({"alerts": false, "listening": true})
+    );
+    let company = company(&mut other, "Asks").await;
+    let (ada, task) = asker(&mut other, &company).await;
+    ask(&server, &company, &ada, &task, "While it is off?");
+    notice(&mut other, "alert").await;
+    page.ok("notices.update", json!({"alerts": true})).await;
+    let (ada, task) = asker(&mut other, &company).await;
+    ask(&server, &company, &ada, &task, "On again?");
+    // The live status came all the time, the first alert never.
+    let alert = notice(&mut app, "alert").await;
+    assert_eq!(alert["body"], "Ada asks: On again?");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_session_through_the_relay_is_refused() {
     let server = TestServer::start().await;
     let mut relayed = Relayed::open(&server).await;
-    let error = relayed.call("notices.listen", json!({})).await.unwrap_err();
-    assert_eq!(error.code, zerohead_core::ErrorCode::Conflict, "{error:?}");
+    for (method, params) in [
+        ("notices.listen", json!({})),
+        ("notices.status", json!({})),
+        ("notices.update", json!({"alerts": false})),
+        ("notices.test", json!({})),
+    ] {
+        let error = relayed.call(method, params).await.unwrap_err();
+        assert_eq!(error.code, zerohead_core::ErrorCode::Conflict, "{error:?}");
+    }
     server.stop().await;
 }
 

@@ -206,7 +206,10 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 83: emojis on messages in chats (`bot_chats.react`, and `reactions` of an entry).
 /// 84: notices for a program on this computer (`notices.listen` and the `notice.posted` event):
 /// the alerts and live statuses that push sends, over `/ws`. Refused for a relay session.
-pub const API_LEVEL: u32 = 84;
+/// 85: alerts of the desktop app on or off for one device, and a test (`notices.status`,
+/// `notices.update`, `notices.test`).
+pub const API_LEVEL: u32 = 85;
+pub const NOTICE_CONTROLS_API_LEVEL: u32 = 85;
 pub const NOTICES_API_LEVEL: u32 = 84;
 pub const REACTIONS_API_LEVEL: u32 = 83;
 pub const TELEMETRY_API_LEVEL: u32 = 82;

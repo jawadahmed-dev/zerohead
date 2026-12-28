@@ -6,6 +6,22 @@ use ts_rs::TS;
 
 use crate::ids::CompanyId;
 
+/// `notices.status` and `notices.update` (API level 85), for the device that asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NoticesStatus {
+    /// Whether this device gets the alerts. The live status comes either way.
+    pub alerts: bool,
+    /// Whether a program of this device listens now, so that an alert would be shown.
+    pub listening: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NoticesUpdateParams {
+    pub alerts: bool,
+}
+
 /// What a company is doing, as its live status says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]

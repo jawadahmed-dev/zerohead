@@ -44,7 +44,7 @@
 
 Files picked for a message are dropped when its screen closes.
 
-**Stays on the computer:** the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files.
+**Stays on the computer:** the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files. **Belongs to the desktop app:** its own switch for notifications (`notices.*`).
 
 Until milestone 2 an iPhone gets notifications only from the web app on its Home Screen.
 
