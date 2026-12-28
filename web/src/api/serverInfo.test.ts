@@ -20,6 +20,7 @@ import {
   hasVoiceSetup,
   hasTrackers,
   hasAudioAttachments,
+  hasDocumentAttachments,
   hasStandaloneChatUploads,
 } from "./serverInfo";
 
@@ -38,6 +39,7 @@ it.each([
   ["UI blocks", 64, hasUiBlocks],
   ["project trackers", 67, hasTrackers],
   ["audio attachments", 68, hasAudioAttachments],
+  ["document attachments", 88, hasDocumentAttachments],
   ["chat uploads", 68, hasStandaloneChatUploads],
   ["runs per hour", 69, hasRunsPerHour],
   ["run usage", 70, hasRunUsage],

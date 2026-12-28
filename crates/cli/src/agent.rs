@@ -23,6 +23,16 @@ const TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub(crate) enum AgentAction {
     /// List the tools this run may use, with what each does.
     Tools,
+    /// Attach a file to the current task or chat (`attach_media`).
+    Attach {
+        #[arg(value_parser = ["image", "video", "audio", "document"])]
+        kind: String,
+        path: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        caption: Option<String>,
+    },
     /// Call any tool by name with JSON arguments (`--json`, `--json-file`, or `-` for stdin).
     Call {
         tool: String,
@@ -919,6 +929,20 @@ fn outcome(action: AgentAction) -> Result<String, String> {
     let session = Session::from_env()?;
     let (tool, arguments) = match action {
         AgentAction::Tools => return session.tools(),
+        AgentAction::Attach {
+            kind,
+            path,
+            title,
+            caption,
+        } => (
+            "attach_media".into(),
+            object([
+                ("kind", Some(kind)),
+                ("path", Some(path)),
+                ("title", title),
+                ("caption", caption),
+            ]),
+        ),
         AgentAction::Call {
             tool,
             json,

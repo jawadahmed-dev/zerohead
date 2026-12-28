@@ -44,6 +44,30 @@ afterEach(() => {
 });
 
 describe("Media", () => {
+  it("loads hosted documents only on request and reads Markdown without fetching a blob URL", async () => {
+    const user = userEvent.setup();
+    const item = { ...photo, attachment: { ...photo.attachment, kind: "document", id: "doc", title: "Brief", mime_type: "text/markdown", bytes: 7 } };
+    window.localStorage.setItem("zerohead.active_company_id", COMPANY.id);
+    const { calls, open } = mountHosted(<MediaPage />, {
+      respond(method) {
+        if (method === "connect.status") return { status: CONNECT_STATUS, server: { ...SERVER_INFO, api_level: 88 } };
+        if (method === "agents.list") return { agents: [] };
+        if (method === "attachments.list_company") return { items: [item], total_count: 1 };
+        if (method === "attachments.read") return {
+          mime_type: "text/markdown", data_base64: btoa("# Notes"), offset: 0, bytes_read: 7, total_bytes: 7, done: true,
+        };
+      },
+    });
+    await open();
+    const button = await screen.findByRole("button", { name: "Open document: Brief" });
+    expect(calls.some(({ method }) => method === "attachments.read")).toBe(false);
+    await user.click(button);
+    const preview = within(screen.getByRole("dialog"));
+    expect(await preview.findByRole("heading", { name: "Notes" })).toBeVisible();
+    expect(preview.getByRole("link", { name: "Download" })).toHaveAttribute("download", "Brief.md");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("loads hosted images via RPC and waits for explicit video playback across scopes", async () => {
     const user = userEvent.setup();
     window.localStorage.setItem("zerohead.active_company_id", COMPANY.id);

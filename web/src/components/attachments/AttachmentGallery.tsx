@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink, Play, X } from "lucide-react";
+import { Download, ExternalLink, FileText, Play, X } from "lucide-react";
+import { documentLabel } from "../../lib/documents";
 import type { Attachment } from "../../api/types";
 import {
   extractHostname,
@@ -281,8 +282,9 @@ export function AttachmentGallery({ attachments, scope, allowDelete }: Attachmen
   const images = attachments.filter((a) => a.kind === "image");
   const playable = attachments.filter((a) => a.kind === "video" || a.kind === "audio");
   const links = attachments.filter((a) => a.kind === "link");
+  const documents = attachments.filter((a) => a.kind === "document");
 
-  const previews = [...images, ...playable.filter((a) => allowDelete || a.kind === "audio")];
+  const previews = [...images, ...playable.filter((a) => allowDelete || a.kind === "audio"), ...documents];
   const lightboxIndex = previews.findIndex((item) => item.id === openId);
 
   const imageGridClass =
@@ -321,6 +323,20 @@ export function AttachmentGallery({ attachments, scope, allowDelete }: Attachmen
           ))}
         </div>
       )}
+
+      {documents.map((file) => (
+        <div key={file.id} className="attachment-meta">
+          <button type="button" className="attachment-link-card" onClick={() => setOpenId(file.id)}>
+            <span className="attachment-link-body">
+              <span className="attachment-title">{file.title}</span>
+              <span className="attachment-link-host">{documentLabel(file)} · {formatAttachmentBytes(file.bytes)}</span>
+              {file.caption && <span className="attachment-caption">{file.caption}</span>}
+            </span>
+            <FileText className="attachment-link-icon icon" aria-hidden="true" />
+          </button>
+          {allowDelete && !file.agent_id && <DeleteAttachment attachment={file} scope={scope} />}
+        </div>
+      ))}
 
       {links.length > 0 && (
         <div className="attachment-link-list">

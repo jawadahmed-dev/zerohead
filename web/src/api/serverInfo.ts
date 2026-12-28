@@ -673,6 +673,11 @@ export function hasTrackers(server: ServerInfo | null): boolean {
 }
 
 export const AUDIO_ATTACHMENTS_API_LEVEL = 68;
+export const DOCUMENT_ATTACHMENTS_API_LEVEL = 88;
+
+export function hasDocumentAttachments(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= DOCUMENT_ATTACHMENTS_API_LEVEL;
+}
 
 export function hasAudioAttachments(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= AUDIO_ATTACHMENTS_API_LEVEL;

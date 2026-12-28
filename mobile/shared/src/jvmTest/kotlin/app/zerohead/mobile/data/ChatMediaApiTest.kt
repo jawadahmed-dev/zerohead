@@ -19,6 +19,37 @@ class ChatMediaApiTest {
     private val bytes = byteArrayOf(1, 2, 3, 4)
 
     @Test
+    fun onlyOffersDocumentsAtLevel88() = runTest {
+        for (level in listOf(87, 88)) {
+            val channel = TableComputer(ANSWERS + mapOf(
+                "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":$level"),
+                "attachments.upload_start" to """{"upload_id":"staged","chunk_size":512000}""",
+                "attachments.upload_chunk" to """{"received_bytes":4}""",
+                "attachments.read" to """{"data_base64":"YSwxCg==","mime_type":"text/csv","offset":0,"bytes_read":4,"total_bytes":4,"done":true}""",
+                "attachments.list_company" to """{"items":[],"total_count":0}""",
+            ))
+            val rpc = RpcClient { channel }
+            rpc.start(backgroundScope)
+            rpc.state.first { it is ConnectionState.Connected }
+            val api = Computer(rpc).company("c1")
+            val media = ChatMediaApi(api)
+            val file = PhoneFile("report.csv", "text/csv", "a,1\n".encodeToByteArray())
+            if (level == 87) {
+                assertFailsWith<IllegalStateException> { media.stage(file) {} }
+                assertEquals(0, channel.params("attachments.upload_start").size)
+            } else {
+                assertEquals("staged", media.stage(file) {})
+                assertEquals("document", channel.params("attachments.upload_start").single().word("kind"))
+                api.media.list(MediaFilter("document", "", "", "report", null))
+                assertEquals("document", channel.params("attachments.list_company").single().word("kind"))
+                val opened = media.attachment(Attachment("id", "report", kind = "document"))
+                assertEquals(file.name, opened.name)
+                assertContentEquals(file.bytes, opened.bytes)
+            }
+        }
+    }
+
+    @Test
     fun stagesTheFileAndAbortsAnIncompleteChunk() = runTest {
         val channel = TableComputer(ANSWERS + mapOf(
             "attachments.upload_start" to """{"upload_id":"staged","chunk_size":512000}""",

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import type { Attachment } from "../../api/types";
+import { downloadName } from "../../lib/documents";
+import { DocumentPreview } from "./DocumentPreview";
 import {
   formatAttachmentBytes,
   useAttachmentMedia,
@@ -69,7 +71,7 @@ export function AttachmentLightbox({
         onClose();
       } else if (hasMultiple && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         if (event.target instanceof Element &&
-            event.target.closest("video, audio, input, textarea, select, button, [contenteditable]")) return;
+            event.target.closest("video, audio, input, textarea, select, button, [contenteditable], .document-preview")) return;
         event.preventDefault();
         const step = event.key === "ArrowLeft" ? -1 : 1;
         onIndexChange((index + step + images.length) % images.length);
@@ -132,7 +134,7 @@ export function AttachmentLightbox({
           {media.downloadUrl && (
             <a
               href={media.downloadUrl}
-              download={current.title}
+              download={downloadName(current)}
               className="attachment-btn"
               onClick={media.onDownloadClick}
             >
@@ -171,7 +173,9 @@ export function AttachmentLightbox({
         )}
 
         {media.url && !imgFailed ? (
-          current.kind === "audio" ? (
+          current.kind === "document" ? (
+            <DocumentPreview key={current.id} file={current} blob={media.blob} />
+          ) : current.kind === "audio" ? (
             <audio className="attachment-audio-player" src={media.url} controls preload="metadata"
               aria-label={current.title} onError={handleError} />
           ) : isVideo ? (

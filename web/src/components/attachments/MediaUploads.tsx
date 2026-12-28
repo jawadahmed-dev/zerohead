@@ -3,9 +3,9 @@ import { Paperclip, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { applyTaskAttachmentCreated } from "../../api/events";
 import { useApi } from "../../api/provider";
-import { hasAudioAttachments, hasMediaLibrary, hasStandaloneChatUploads } from "../../api/serverInfo";
+import { hasAudioAttachments, hasDocumentAttachments, hasMediaLibrary, hasStandaloneChatUploads } from "../../api/serverInfo";
 import {
-  abortAttachmentUpload, MEDIA_ACCEPT, VISUAL_MEDIA_ACCEPT, stageStandaloneChatAttachment,
+  abortAttachmentUpload, FILE_ACCEPT, MEDIA_ACCEPT, VISUAL_MEDIA_ACCEPT, stageStandaloneChatAttachment,
   stageTaskAttachment, uploadTaskAttachment,
 } from "../../lib/attachmentUpload";
 import { clipboardMedia, validateMediaBatch } from "../../lib/clipboardMedia";
@@ -30,6 +30,7 @@ export function useMediaUploads(scope: UploadScope) {
   const generation = getSwitchGen();
   const cache = useQueryClient();
   const audio = hasAudioAttachments(connection.server);
+  const documents = !chat && hasDocumentAttachments(connection.server);
   const enabled = chat ? hasStandaloneChatUploads(connection.server)
     : Boolean(companyId) && hasMediaLibrary(connection.server);
   const [files, setFiles] = useState<File[]>([]);
@@ -127,7 +128,7 @@ export function useMediaUploads(scope: UploadScope) {
 
   function add(selection: FileList | File[], immediate = false) {
     if (!enabled || active.current) return;
-    const { accepted, rejected } = validateMediaBatch(selection, files.length, audio);
+    const { accepted, rejected } = validateMediaBatch(selection, files.length, audio, documents);
     setErrors(rejected);
     if (immediate && taskId) void upload(taskId, accepted);
     else if (accepted.length) setFiles((prev) => [...prev, ...accepted]);
@@ -138,7 +139,7 @@ export function useMediaUploads(scope: UploadScope) {
     return {
       onPaste(event: ClipboardEvent) {
         if (event.defaultPrevented) return;
-        const files = clipboardMedia(event.clipboardData);
+        const files = clipboardMedia(event.clipboardData, documents);
         if (!files.length) return;
         event.stopPropagation();
         if (disabled || active.current) return;
@@ -158,7 +159,7 @@ export function useMediaUploads(scope: UploadScope) {
   }
 
   return {
-    enabled, audio, files, errors, progress, add, submitStaged, mediaTarget,
+    enabled, audio, documents, files, errors, progress, add, submitStaged, mediaTarget,
     cancel: () => active.current?.abort(),
     remove: (index: number) => setFiles((prev) => prev.filter((_, i) => i !== index)),
   };
@@ -178,7 +179,7 @@ export function MediaUploads({
   return (
     <div className="media-uploads" {...queue.mediaTarget(disabled, immediate)}>
       <input
-        hidden type="file" multiple accept={queue.audio ? MEDIA_ACCEPT : VISUAL_MEDIA_ACCEPT} ref={picker}
+        hidden type="file" multiple accept={queue.documents ? FILE_ACCEPT : queue.audio ? MEDIA_ACCEPT : VISUAL_MEDIA_ACCEPT} ref={picker}
         aria-label={label} disabled={disabled || !!progress}
         onChange={(event) => {
           if (event.target.files) queue.add(event.target.files, immediate);
@@ -195,7 +196,7 @@ export function MediaUploads({
           <button type="button" className="btn" disabled={disabled} onClick={() => picker.current?.click()}>
             <Paperclip className="icon" aria-hidden="true" /><span className="media-attach-label">{label}</span>
           </button>
-          {!files.length && <span className="media-hint">Paste or drop {queue.audio ? "images, video or audio" : "images or video"}</span>}
+          {!files.length && <span className="media-hint">Paste or drop {queue.documents ? "documents, pictures, video or audio" : queue.audio ? "images, video or audio" : "images or video"}</span>}
         </>
       )}
       {files.length > 0 || errors.length > 0 ? <div className="media-queue">

@@ -3,6 +3,7 @@ import type { ZeroheadClient } from "../api/ws";
 
 export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_AUDIO_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_DOCUMENT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_VIDEO_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const MAX_ATTACHMENT_CHUNK_BYTES = 512 * 1024;
 
@@ -17,9 +18,19 @@ export const MEDIA_ACCEPT = [
   VISUAL_MEDIA_ACCEPT, ...audio, ".mp3", ".wav", ".ogg", ".opus", ".m4a", ".flac",
 ].join(",");
 
-type Classification = { ok: true; kind: "image" | "video" | "audio" } | { ok: false; error: string };
+const documentTypes = ["application/pdf", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain", "text/markdown", "text/csv"];
+export const FILE_ACCEPT = [MEDIA_ACCEPT, ...documentTypes, ".pdf", ".xlsx", ".csv", ".txt", ".md", ".markdown"].join(",");
 
-export function classifyUploadFile(file: File, allowAudio = true): Classification {
+export function documentFile(file: File) {
+  const mime = file.type.toLowerCase().split(";")[0]!.trim();
+  return documentTypes.includes(mime) || (/\.(pdf|xlsx|csv|txt|md|markdown)$/i.test(file.name)
+    && ["", "application/octet-stream", "application/vnd.ms-excel", "text/x-markdown", "application/zip"].includes(mime));
+}
+
+type Classification = { ok: true; kind: "image" | "video" | "audio" | "document" } | { ok: false; error: string };
+
+export function classifyUploadFile(file: File, allowAudio = true, allowDocuments = false): Classification {
   const mime = file.type.toLowerCase().split(";")[0]!.trim();
   if (mime === "image/svg+xml" || /\.svgz?$/i.test(file.name)) {
     return { ok: false, error: "SVG files are not allowed; convert to PNG or WebP first." };
@@ -42,6 +53,12 @@ export function classifyUploadFile(file: File, allowAudio = true): Classificatio
       ? { ok: true, kind: "audio" }
       : { ok: false, error: "Audio files must be 25 MiB or smaller." };
   }
+  if (allowDocuments && documentFile(file)) {
+    return file.size <= MAX_DOCUMENT_ATTACHMENT_BYTES
+      ? { ok: true, kind: "document" }
+      : { ok: false, error: "Documents must be 25 MiB or smaller." };
+  }
+  if (allowDocuments) return { ok: false, error: "Choose a picture, video, audio file, PDF, XLSX, CSV, TXT or Markdown file." };
   return { ok: false, error: allowAudio
     ? "Choose a PNG, JPEG, WebP, GIF, MP4, WebM, MOV, MP3, WAV, Ogg, Opus, M4A or FLAC file."
     : "Choose a PNG, JPEG, WebP, GIF, MP4, WebM or MOV file." };
@@ -98,7 +115,7 @@ async function stageAttachment(
   target: { company_id: CompanyId; task_id?: TaskId; comment_id?: CommentId } | { chat_id: StandaloneChatId },
 ): Promise<string> {
   signal?.throwIfAborted();
-  const result = classifyUploadFile(file);
+  const result = classifyUploadFile(file, true, "company_id" in target);
   if (!result.ok) throw new Error(result.error);
   const { upload_id, chunk_size } = await client.rpc("attachments.upload_start", {
     ...target, kind: result.kind, file_name: file.name, total_bytes: file.size,

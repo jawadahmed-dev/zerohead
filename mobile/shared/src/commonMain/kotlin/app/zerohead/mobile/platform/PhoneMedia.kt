@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import app.zerohead.mobile.lib.PhoneFile
 
-internal data class PhonePicker(val photos: () -> Unit, val documents: () -> Unit)
+internal data class PhonePicker(val photos: () -> Unit, val documents: (includeDocuments: Boolean) -> Unit)
 
 @Composable
 internal expect fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): PhonePicker?

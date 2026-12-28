@@ -1,11 +1,12 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { AudioLines, ExternalLink, Image, Play } from "lucide-react";
+import { AudioLines, ExternalLink, FileText, Image, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { queryKeys } from "../api/events";
 import { useAgents } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasAudioAttachments, hasBotChats, hasChatParity, hasMediaLibrary } from "../api/serverInfo";
+import { hasAudioAttachments, hasBotChats, hasChatParity, hasDocumentAttachments, hasMediaLibrary } from "../api/serverInfo";
+import { documentLabel, downloadName } from "../lib/documents";
 import type { AttachmentsListCompanyParams, MediaLibraryItem, MediaSourceKind } from "../api/types";
 import { useMediaInView } from "../components/attachments/AttachmentGallery";
 import { AttachmentLightbox } from "../components/attachments/AttachmentLightbox";
@@ -18,7 +19,7 @@ import {
 } from "../lib/useAttachmentMedia";
 import "../styles/media.css";
 
-const TYPES = { all: "All media", image: "Images", video: "Videos", audio: "Audio", links: "Links & media" } as const;
+const TYPES = { all: "All media", image: "Images", video: "Videos", audio: "Audio", document: "Documents", links: "Links & media" } as const;
 
 export function scopeFor(item: MediaLibraryItem, companyId: string): AttachmentScope {
   return item.source_kind === "standalone_chat"
@@ -48,7 +49,7 @@ export function MediaTile({ item, companyId, onOpen, brief = false }: {
   const download = useRef<HTMLAnchorElement>(null);
   const media = useAttachmentMedia(attachment, scope, {
     enabled: visible || downloading,
-    autoLoad: downloading || kind !== "video" || !(hosted || isRemote),
+    autoLoad: downloading || (kind !== "document" && (kind !== "video" || !(hosted || isRemote))),
     explicitVideoRequest: downloading,
   });
   useEffect(() => {
@@ -74,6 +75,10 @@ export function MediaTile({ item, companyId, onOpen, brief = false }: {
           href && <a className="media-preview" href={href} target="_blank" rel="noopener noreferrer">
             <ExternalLink className="icon" aria-hidden="true" />{extractHostname(href)}
           </a>
+        ) : kind === "document" ? (
+          <button className="media-preview" type="button" aria-label={`Open document: ${title}`} onClick={onOpen}>
+            <FileText className="icon" aria-hidden="true" />{documentLabel(attachment)} · {formatAttachmentBytes(attachment.bytes)}
+          </button>
         ) : kind === "audio" ? (
           <div className="media-audio">
             <button type="button" className="btn btn-plain" aria-label={`Open audio: ${title}`}
@@ -111,7 +116,7 @@ export function MediaTile({ item, companyId, onOpen, brief = false }: {
       <div className="media-actions">
         {media.downloadUrl ? (
           <a className="btn btn-plain" ref={download} href={media.downloadUrl}
-            download={title} onClick={media.onDownloadClick}>Download</a>
+            download={downloadName(attachment)} onClick={media.onDownloadClick}>Download</a>
         ) : kind !== "link" && (
           <button className="btn btn-plain" type="button" disabled={media.loading}
             onClick={() => { if (media.error) media.retry(); setDownloading(true); }}>
@@ -130,12 +135,14 @@ function Library({ companyId }: { companyId: string }) {
   const { connection, client } = useApi();
   const agents = useAgents(companyId);
   const audio = hasAudioAttachments(connection.server);
+  const documents = hasDocumentAttachments(connection.server);
+  const available = (key: string) => (key !== "audio" || audio) && (key !== "document" || documents);
   // The Library's tabs name the kind in the address.
   const [params, setParams] = useSearchParams();
   const asked = params.get("type");
   const selection = asked && Object.hasOwn(TYPES, asked) ? (asked as keyof typeof TYPES) : "all";
   const setType = (next: keyof typeof TYPES) => setParams(next === "all" ? {} : { type: next }, { replace: true });
-  const type = selection === "audio" && !audio ? "all" : selection;
+  const type = available(selection) ? selection : "all";
   const [source, setSource] = useState<MediaSourceKind | "">("");
   const [uploader, setUploader] = useState("");
   // A cursor and every page it loads must use the same date cutoff.
@@ -159,7 +166,7 @@ function Library({ companyId }: { companyId: string }) {
   }
 
   const filters: Partial<AttachmentsListCompanyParams> = {
-    ...(type === "image" || type === "video" || type === "audio" ? { kind: type } : { media_only: type === "all" }),
+    ...(type === "all" || type === "links" ? { media_only: type === "all" } : { kind: type }),
     ...(source && { source }),
     ...(uploader === "owner" ? { owner_only: true } : uploader && { agent_id: uploader }),
     ...(query && { query }),
@@ -191,7 +198,7 @@ function Library({ companyId }: { companyId: string }) {
         <input type="search" aria-label="Search media" placeholder="Search titles, captions, tasks and chats"
           value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="filters" role="group" aria-label="Media type">
-          {(Object.keys(TYPES) as (keyof typeof TYPES)[]).filter((key) => key !== "audio" || audio).map((key) => (
+          {(Object.keys(TYPES) as (keyof typeof TYPES)[]).filter(available).map((key) => (
             <button type="button" className="filter" key={key} aria-pressed={type === key}
               onClick={() => setType(key)}>{TYPES[key]}</button>
           ))}

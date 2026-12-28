@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
-import { MAX_ATTACHMENT_CHUNK_BYTES, MAX_AUDIO_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES } from "./attachmentUpload";
+import { MAX_ATTACHMENT_CHUNK_BYTES, MAX_AUDIO_ATTACHMENT_BYTES, MAX_DOCUMENT_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES } from "./attachmentUpload";
 import { useApi } from "../api/provider";
 import type { Attachment, CompanyId, StandaloneChatId } from "../api/types";
 
@@ -14,6 +14,7 @@ const MAX_CACHE_ENTRIES = 40;
 const MAX_CACHE_BYTES = 64 * 1024 * 1024;
 
 interface CacheEntry {
+  blob: Blob;
   url: string;
   bytes: number;
   refs: number;
@@ -66,7 +67,9 @@ function retireEntry(entry: CacheEntry): void {
   }
 }
 
-function putCachedBlobUrl(key: string, url: string, bytes: number): CacheEntry {
+function putCachedBlob(key: string, blob: Blob, reported = 0): CacheEntry {
+  const url = URL.createObjectURL(blob);
+  const bytes = Math.max(blob.size, reported);
   const existing = blobCache.get(key);
   if (existing) {
     blobCacheBytes = Math.max(0, blobCacheBytes - existing.bytes);
@@ -75,7 +78,7 @@ function putCachedBlobUrl(key: string, url: string, bytes: number): CacheEntry {
       retireEntry(existing);
     }
   }
-  const entry: CacheEntry = { url, bytes, refs: 0, evicted: false };
+  const entry: CacheEntry = { blob, url, bytes, refs: 0, evicted: false };
   blobCache.set(key, entry);
   blobCacheBytes += bytes;
 
@@ -238,6 +241,7 @@ export function formatAttachmentBytes(bytes: number | bigint | null | undefined)
 }
 
 export interface AttachmentMediaState {
+  blob?: Blob;
   url: string | null;
   downloadUrl: string | null;
   loading: boolean;
@@ -278,9 +282,10 @@ export function useAttachmentMedia(
   // The library only fetches a remote video after an explicit preview or download.
   const videoLimit = options.explicitVideoRequest ? MAX_VIDEO_ATTACHMENT_BYTES : MAX_REMOTE_VIDEO_BYTES;
   const relayLimit = attachment.kind === "video" ? videoLimit
+    : attachment.kind === "document" ? MAX_DOCUMENT_ATTACHMENT_BYTES
     : attachment.kind === "audio" ? MAX_AUDIO_ATTACHMENT_BYTES : Infinity;
   const tooLargeForRelay = isRemoteDelivery && totalBytesNum > relayLimit;
-  const useBlob = isRemoteDelivery || attachment.kind === "audio";
+  const useBlob = isRemoteDelivery || attachment.kind === "audio" || attachment.kind === "document";
 
   const heldEntryRef = useRef<CacheEntry | null>(null);
   const swapHeldEntry = useCallback((next: CacheEntry | null) => {
@@ -371,22 +376,22 @@ export function useAttachmentMedia(
           const directUrl = localAttachmentUrlFromPrimitives(scopeCompanyId, scopeChatId, attachment.id);
           if (!await ensureLocalMediaSession(token, forceRefresh)) throw new Error("Could not start media session");
           if (controller.signal.aborted) return;
-          if (attachment.kind !== "audio") {
+          if (!useBlob) {
             setUrl(forceRefresh ? `${directUrl}?r=${Date.now()}` : directUrl);
             setLoading(false);
             return;
           }
 
-          // Local audio uses the same authenticated session as Range-backed images and video.
+          // Audio and documents use the same authenticated session as images and video.
           const request = () => fetch(directUrl, { credentials: "same-origin", signal: controller.signal });
           let response = await request();
           if ((response.status === 401 || response.status === 403) && await ensureLocalMediaSession(token, true)) {
             response = await request();
           }
-          if (!response.ok) throw new Error("Could not load audio");
+          if (!response.ok) throw new Error(`Could not load ${attachment.kind}`);
           const blob = await response.blob();
           if (controller.signal.aborted) return;
-          const entry = putCachedBlobUrl(key, URL.createObjectURL(blob), blob.size);
+          const entry = putCachedBlob(key, blob);
           swapHeldEntry(entry);
           setUrl(entry.url);
           setLoading(false);
@@ -411,6 +416,10 @@ export function useAttachmentMedia(
           mimeType = res.mime_type || mimeType;
           total = Number(res.total_bytes);
           const chunkLen = Number(res.bytes_read);
+          if (attachment.kind === "document" && (res.offset !== offset || total !== totalBytesNum ||
+              chunkLen <= 0 || offset + chunkLen > total || res.done !== (offset + chunkLen === total))) {
+            throw new Error("Incomplete document.");
+          }
           if (total > relayLimit || offset + chunkLen > relayLimit) {
             throw new Error(`File exceeds the ${relayLimit / 1024 / 1024} MiB remote preview limit`);
           }
@@ -427,11 +436,10 @@ export function useAttachmentMedia(
         }
 
         if (controller.signal.aborted || !mountedRef.current) return;
-        const blob = new Blob(chunks, { type: mimeType });
-        const objectUrl = URL.createObjectURL(blob);
-        const entry = putCachedBlobUrl(key, objectUrl, total || blob.size);
+        const blob = new Blob(chunks, { type: attachment.kind === "document" ? "application/octet-stream" : mimeType });
+        const entry = putCachedBlob(key, blob, total);
         swapHeldEntry(entry);
-        setUrl(objectUrl);
+        setUrl(entry.url);
         setLoading(false);
       } catch (err) {
         if (controller.signal.aborted || !mountedRef.current) return;
@@ -503,7 +511,7 @@ export function useAttachmentMedia(
     attachment.kind === "link"
       ? null
       : isRemoteDelivery
-        ? url
+        ? prevKeyRef.current === key ? url : null
         : localAttachmentUrlFromPrimitives(scopeCompanyId, scopeChatId, attachment.id, true);
 
   const onDownloadClick = useCallback(
@@ -513,7 +521,7 @@ export function useAttachmentMedia(
       }
       event.preventDefault();
       const targetUrl = downloadUrl;
-      const fileName = attachment.title || "attachment";
+      const fileName = event.currentTarget.download || "attachment";
       void ensureLocalMediaSession(token, true).then((ok) => {
         if (!ok) return;
         const a = document.createElement("a");
@@ -525,10 +533,11 @@ export function useAttachmentMedia(
         document.body.removeChild(a);
       });
     },
-    [attachment.title, downloadUrl, isRemoteDelivery, token],
+    [downloadUrl, isRemoteDelivery, token],
   );
 
   return {
+    blob: prevKeyRef.current === key && url ? heldEntryRef.current?.blob ?? blobCache.get(key)?.blob : undefined,
     url: prevKeyRef.current === key ? url : null,
     downloadUrl,
     loading,

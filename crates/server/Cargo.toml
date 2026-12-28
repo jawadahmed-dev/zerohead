@@ -63,6 +63,7 @@ sha2.workspace = true
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 zeroize = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

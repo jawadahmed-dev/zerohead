@@ -1,4 +1,4 @@
-//! Agent media attachments (`plan/44`, API level 44): images, videos, audio, and rich links
+//! Attachments (`plan/44`, `plan/58`): images, videos, audio, documents and rich links
 //! attached to company tasks/assistant runs or standalone chat messages.
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ pub const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 10 * 1024 * 1024;
 /// Maximum size for a video attachment (50 MiB).
 pub const MAX_VIDEO_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
 pub const MAX_AUDIO_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
+pub const MAX_DOCUMENT_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
 /// Maximum number of attachments created by one run or standalone chat turn.
 pub const MAX_ATTACHMENTS_PER_RUN: usize = 10;
 /// Maximum total media bytes attached by one run or standalone chat turn (100 MiB).
@@ -35,6 +36,7 @@ pub enum AttachmentKind {
     Image,
     Video,
     Audio,
+    Document,
     Link,
 }
 
@@ -257,7 +259,7 @@ pub struct AttachmentsListCompanyParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<AttachmentKind>,
-    /// When `Some(true)`, only images, videos and audio are returned.
+    /// When `Some(true)`, return files only (omit links).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub media_only: Option<bool>,
@@ -293,7 +295,7 @@ pub struct AttachmentsListCompanyParams {
     pub limit: Option<u32>,
 }
 
-/// One image, video, audio file, or link in the company media library.
+/// One file or link in the company media library.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, optional_fields)]
 pub struct MediaLibraryItem {

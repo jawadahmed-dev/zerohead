@@ -15,6 +15,8 @@ Your computer keeps a record of which runs belong to the same request, when you 
 
 Everything zerohead keeps is in its data folder on your computer: your companies, tasks, runs, company memory, each agent's own files and notes, budgets and the keys you enter. Keys and connector credentials are sealed with a key that never leaves your computer.
 
+Your computer keeps a copy of documents and other files you or your agents attach to tasks, comments and chats. Agents working on them can read those files. Web previews run on your device. If you open a document in another app on your phone, that app receives a copy.
+
 Once a day, zerohead checks for a new version. It asks our download server which version is the newest and sends nothing about you. You can turn the check off in Settings → Updates, or with `zerohead update --mode off`.
 
 ### Usage statistics

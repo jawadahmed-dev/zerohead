@@ -9,7 +9,7 @@ import type { MediaSourceKind } from "./MediaSourceKind";
  */
 export type AttachmentsListCompanyParams = { company_id: CompanyId, kind?: AttachmentKind, 
 /**
- * When `Some(true)`, only images, videos and audio are returned.
+ * When `Some(true)`, return files only (omit links).
  */
 media_only?: boolean, source?: MediaSourceKind, agent_id?: AgentId, 
 /**

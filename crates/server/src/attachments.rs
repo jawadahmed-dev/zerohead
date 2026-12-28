@@ -6,6 +6,8 @@
 //! - Encrypted `/ws` RPC handlers (`attachments.list`, `attachments.read`, `attachments.delete`,
 //!   `standalone_chat.attachments`)
 
+mod document;
+
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -36,9 +38,9 @@ use zerohead_core::{
     AttachmentsUploadStartParams, AttachmentsUploadStartResult, CompanyId, DeviceId, Event,
     InstallEvent, MAX_ATTACHMENT_CAPTION_CHARS, MAX_ATTACHMENT_CHUNK_BYTES,
     MAX_ATTACHMENT_TITLE_CHARS, MAX_ATTACHMENT_URL_BYTES, MAX_AUDIO_ATTACHMENT_BYTES,
-    MAX_IMAGE_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES, MediaLibraryItem, MediaSourceKind,
-    RpcError, StandaloneChatAttachmentsParams, StandaloneChatAttachmentsResult, StandaloneChatId,
-    TaskKind, now_ms,
+    MAX_DOCUMENT_ATTACHMENT_BYTES, MAX_IMAGE_ATTACHMENT_BYTES, MAX_VIDEO_ATTACHMENT_BYTES,
+    MediaLibraryItem, MediaSourceKind, RpcError, StandaloneChatAttachmentsParams,
+    StandaloneChatAttachmentsResult, StandaloneChatId, TaskKind, now_ms,
 };
 use zerohead_store::{MediaLibraryQuery, OwnerUpload, StoredAttachment};
 
@@ -115,8 +117,11 @@ pub fn new_media_cookie_key() -> [u8; 32] {
     key
 }
 
-/// Sniffs magic bytes on the first up to 64 bytes of a file.
+/// Media needs at most 64 bytes. Documents require the entire file.
 pub fn sniff_media(kind: AttachmentKind, header: &[u8]) -> Result<SniffedFormat, String> {
+    if kind == AttachmentKind::Document {
+        return document::identify(header, "");
+    }
     let header = &header[..header.len().min(SNIFF_HEADER_LEN)];
     if header.is_empty() {
         return Err("file is empty".to_owned());
@@ -240,6 +245,7 @@ pub fn sniff_media(kind: AttachmentKind, header: &[u8]) -> Result<SniffedFormat,
                 max_bytes: MAX_AUDIO_ATTACHMENT_BYTES,
             })
         }
+        AttachmentKind::Document => unreachable!(),
         AttachmentKind::Link => Err("link attachments do not accept a file path".to_owned()),
     }
 }
@@ -436,6 +442,7 @@ fn media_folder(kind: AttachmentKind) -> &'static str {
         AttachmentKind::Image => "images",
         AttachmentKind::Video => "videos",
         AttachmentKind::Audio => "audio",
+        AttachmentKind::Document => "documents",
         AttachmentKind::Link => "links",
     }
 }
@@ -504,6 +511,25 @@ pub fn ingest_media_file(
     let declared_len = meta.len();
     if declared_len == 0 {
         return Err("file is empty".to_owned());
+    }
+    if kind == AttachmentKind::Document {
+        if declared_len > MAX_DOCUMENT_ATTACHMENT_BYTES {
+            return Err("Documents must be 25 MiB or smaller.".into());
+        }
+        if declared_len > remaining_run_bytes {
+            return Err("attachment would exceed the per-run 100 MiB media limit".into());
+        }
+        let name = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment");
+        return ingest_media_bytes(
+            kind,
+            &document::read(file)?,
+            name,
+            dest_dir,
+            remaining_run_bytes,
+        );
     }
 
     // Sniff first 64 bytes from the already-opened descriptor.
@@ -616,7 +642,11 @@ pub fn ingest_media_bytes(
         return Err("file is empty".to_owned());
     }
     let sniff_len = data.len().min(SNIFF_HEADER_LEN);
-    let sniffed = sniff_media(kind, &data[..sniff_len])?;
+    let sniffed = if kind == AttachmentKind::Document {
+        document::identify(data, default_title)?
+    } else {
+        sniff_media(kind, &data[..sniff_len])?
+    };
     let total = data.len() as u64;
     if total > sniffed.max_bytes {
         return Err(format!(
@@ -804,7 +834,7 @@ fn open_regular_nofollow(path: &Path) -> Result<File, String> {
 
 fn create_private_file(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
+    opts.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -1182,7 +1212,7 @@ async fn serve_stored_media(
     }
 
     let disposition_name = build_download_filename(&stored.attachment.title, &file_name);
-    let disposition = if force_download {
+    let disposition = if force_download || stored.attachment.kind == AttachmentKind::Document {
         format!("attachment; filename=\"{disposition_name}\"")
     } else {
         format!("inline; filename=\"{disposition_name}\"")
@@ -1385,7 +1415,7 @@ struct UploadSession {
     file: Option<File>,
     staging_path: UploadPath,
     updated_at: Instant,
-    sniffed_ok: bool,
+    format: Option<SniffedFormat>,
 }
 
 impl AttachmentUploadManager {
@@ -1430,7 +1460,7 @@ impl AttachmentUploadManager {
                 file: Some(file),
                 staging_path: UploadPath(Some(staging_path)),
                 updated_at: Instant::now(),
-                sniffed_ok: false,
+                format: None,
             },
         );
         Ok((upload_id, MAX_ATTACHMENT_CHUNK_BYTES))
@@ -1466,7 +1496,7 @@ impl AttachmentUploadManager {
                 session.received_bytes,
                 session.total_bytes,
                 session.header.len(),
-                session.sniffed_ok,
+                session.format.is_some(),
             )
         };
         let Some(next) = received
@@ -1485,7 +1515,7 @@ impl AttachmentUploadManager {
         };
         let sniff_now =
             !sniffed_ok && (header_len + header_extra.len() >= SNIFF_HEADER_LEN || next == total);
-        if sniff_now {
+        if sniff_now && kind != AttachmentKind::Document {
             let mut header = inner
                 .sessions
                 .get(upload_id)
@@ -1493,12 +1523,15 @@ impl AttachmentUploadManager {
                 .header
                 .clone();
             header.extend_from_slice(&header_extra);
-            if let Err(message) = sniff_media(kind, &header) {
-                if let Some(session) = inner.sessions.remove(upload_id) {
-                    drop(inner);
-                    drop(session);
+            match sniff_media(kind, &header) {
+                Ok(format) => inner.sessions.get_mut(upload_id).unwrap().format = Some(format),
+                Err(message) => {
+                    if let Some(session) = inner.sessions.remove(upload_id) {
+                        drop(inner);
+                        drop(session);
+                    }
+                    return Err(ChunkWriteError::Invalid(message));
                 }
-                return Err(ChunkWriteError::Invalid(message));
             }
         }
         let write_result = {
@@ -1508,9 +1541,6 @@ impl AttachmentUploadManager {
                 .expect("upload session remains");
             if !header_extra.is_empty() {
                 session.header.extend_from_slice(&header_extra);
-            }
-            if sniff_now {
-                session.sniffed_ok = true;
             }
             session
                 .file
@@ -1534,6 +1564,39 @@ impl AttachmentUploadManager {
         session.hasher.update(data);
         session.received_bytes = next;
         session.updated_at = Instant::now();
+        if kind == AttachmentKind::Document && next == total {
+            // Read from the same private descriptor. Validate once, before the composer
+            // accepts the file; a chat can ask for its draft metadata several times.
+            let file = session
+                .file
+                .as_mut()
+                .expect("staging file stays open until finish");
+            let reader = file.try_clone();
+            let name = session.file_name.clone().unwrap_or_default();
+            // The last chunk has been written, but no format is available to a
+            // consumer yet. Don't block other uploads while checking a workbook.
+            drop(inner);
+            let result = reader
+                .and_then(|mut file| {
+                    file.rewind()?;
+                    Ok(file)
+                })
+                .map_err(|_| "Could not read this document.".to_owned())
+                .and_then(document::read)
+                .and_then(|bytes| document::identify(&bytes, &name));
+            let mut inner = self.lock();
+            let session = inner
+                .sessions
+                .get_mut(upload_id)
+                .ok_or(ChunkWriteError::NotFound)?;
+            match result {
+                Ok(format) => session.format = Some(format),
+                Err(message) => {
+                    inner.sessions.remove(upload_id);
+                    return Err(ChunkWriteError::Invalid(message));
+                }
+            }
+        }
         Ok(next)
     }
 
@@ -2042,7 +2105,7 @@ pub(crate) async fn rpc_upload_start(
     }
     if params.kind == AttachmentKind::Link {
         return Err(Failure::from(RpcError::invalid(
-            "owner uploads accept images, videos and audio only",
+            "Choose an image, video, audio file or document.",
         )));
     }
     if params.total_bytes == 0 {
@@ -2054,6 +2117,7 @@ pub(crate) async fn rpc_upload_start(
         AttachmentKind::Image => MAX_IMAGE_ATTACHMENT_BYTES,
         AttachmentKind::Video => MAX_VIDEO_ATTACHMENT_BYTES,
         AttachmentKind::Audio => MAX_AUDIO_ATTACHMENT_BYTES,
+        AttachmentKind::Document => MAX_DOCUMENT_ATTACHMENT_BYTES,
         AttachmentKind::Link => 0,
     };
     if params.total_bytes > max_bytes {
@@ -2086,6 +2150,9 @@ pub(crate) async fn rpc_upload_start(
                 (UploadTarget::Company(company_id), dir)
             }
             (None, Some(chat_id)) => {
+                if params.kind == AttachmentKind::Document {
+                    return Err(RpcError::invalid("Old chats cannot accept documents.").into());
+                }
                 if params.task_id.is_some() || params.comment_id.is_some() {
                     return Err(
                         RpcError::invalid("Chat uploads cannot target a task or comment.").into(),
@@ -2238,10 +2305,12 @@ fn finish_upload(
 }
 
 fn validate_complete_upload(session: &UploadSession) -> Outcome<SniffedFormat> {
-    if !session.sniffed_ok || session.received_bytes != session.total_bytes {
+    if session.received_bytes != session.total_bytes {
         return Err(RpcError::invalid("upload is incomplete").into());
     }
-    let sniffed = sniff_media(session.kind, &session.header).map_err(RpcError::invalid)?;
+    let sniffed = session
+        .format
+        .ok_or_else(|| RpcError::invalid("upload is incomplete"))?;
     if session.total_bytes > sniffed.max_bytes {
         return Err(RpcError::invalid(format!(
             "file exceeds maximum size of {} MiB",

@@ -123,7 +123,8 @@ ${app}- **Prerequisites:** \`git\` (Git for Windows on Windows) and at least one
 - [Chats](${site}/docs/using-zerohead/chats): One lasting chat with each agent, threads for separate subjects, and what a bot remembers.
 - [Personal Assistants](${site}/docs/using-zerohead/assistants): Where Assistants went in the app, and how to use them in the terminal UI.
 - [Old chats](${site}/docs/using-zerohead/chat): Read or delete earlier conversations and continue one with a bot.
-- [Media attachments](${site}/docs/using-zerohead/media-attachments): Inline images (PNG/JPEG/WebP/GIF up to 10 MiB), videos (MP4/WebM/MOV up to 50 MiB), and rich links across tasks, chats with bots and old chats.
+- [Library](${site}/docs/using-zerohead/library): Find pages, files and skills. Search documents by name and open the original task or chat.
+- [Media attachments](${site}/docs/using-zerohead/media-attachments): Pictures, video, audio, links and documents (PDF, XLSX, CSV, TXT or Markdown up to 25 MiB) on tasks, comments and chats.
 - [Voice dictation](${site}/docs/using-zerohead/voice-dictation): App-wide voice dictation across web composers (company and zero-company modes, locally or over Connect), local \`whisper-cli\` checks and managed installs, and OpenAI-compatible HTTPS API mode.
 - [Managed browser](${site}/docs/using-zerohead/managed-browser): Isolated per-company local Chromium browsing with SSRF and domain guardrails, write approvals, governed browser tools, and remote Human Takeover over Connect.
 - [Templates and Export](${site}/docs/using-zerohead/templates): Start from built-in company templates and export/import portable secret-stripped bundles paused-first.

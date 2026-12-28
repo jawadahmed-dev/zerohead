@@ -507,7 +507,7 @@ export function TaskCreateForm({
       )}
 
       <div className="mt-3">
-        <MediaUploads queue={media} label={media.audio ? "Attach media" : "Attach photos or videos"} disabled={submitting} />
+        <MediaUploads queue={media} label={media.documents ? "Attach files" : media.audio ? "Attach media" : "Attach photos or videos"} disabled={submitting} />
       </div>
 
       {/* The rest have defaults (To do, Medium, Work, none), so they wait under one toggle. */}

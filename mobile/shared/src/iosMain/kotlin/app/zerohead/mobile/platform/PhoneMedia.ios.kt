@@ -57,6 +57,10 @@ import platform.UIKit.popoverPresentationController
 import platform.UniformTypeIdentifiers.UTTypeAudio
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.UTTypeMovie
+import platform.UniformTypeIdentifiers.UTTypePDF
+import platform.UniformTypeIdentifiers.UTTypePlainText
+import platform.UniformTypeIdentifiers.UTTypeSpreadsheet
+import platform.UniformTypeIdentifiers.UTTypeCommaSeparatedText
 import platform.darwin.NSObject
 import platform.posix.memcpy
 import kotlin.coroutines.resume
@@ -89,8 +93,10 @@ private class IosPicker(private val deliver: (Result<PhoneFile>) -> Unit) :
         presenter().presentViewController(picker, animated = true, completion = null)
     }
 
-    fun documents() {
-        val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeImage, UTTypeMovie, UTTypeAudio), asCopy = true)
+    fun documents(includeDocuments: Boolean) {
+        val types = listOf(UTTypeImage, UTTypeMovie, UTTypeAudio) + if (includeDocuments)
+            listOf(UTTypePDF, UTTypeSpreadsheet, UTTypePlainText, UTTypeCommaSeparatedText) else emptyList()
+        val picker = UIDocumentPickerViewController(forOpeningContentTypes = types, asCopy = true)
         picker.allowsMultipleSelection = true
         picker.delegate = this
         presenter().presentViewController(picker, animated = true, completion = null)

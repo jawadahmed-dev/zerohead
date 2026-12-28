@@ -212,7 +212,9 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 87: work that reaches its time limit goes on by itself once (`plan/57`). `run_minutes` and
 /// `continue_after_time_limit` in the install-wide settings, `continues` of a run, Inbox items of
 /// kind `time_limit` and `runs.continue`.
-pub const API_LEVEL: u32 = 87;
+/// 88: document attachments on tasks and in chats and the Library.
+pub const API_LEVEL: u32 = 88;
+pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;
 pub const AGENT_ORDER_API_LEVEL: u32 = 86;
 pub const NOTICE_CONTROLS_API_LEVEL: u32 = 85;

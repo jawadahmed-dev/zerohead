@@ -124,6 +124,27 @@ for (const viewport of VIEWPORTS) {
       await checkLayout(page);
       await csp.assertNoCspViolations("tasks and comments");
 
+      const bytes = (text: string) => Array.from(new TextEncoder().encode(text));
+      await transfer(task, "paste", { name: "Report.csv", type: "text/csv", bytes: bytes('Item,Price\n"Coffee, large",4') });
+      await task.getByRole("button", { name: /Report.csv/ }).first().click();
+      await expect(page.getByRole("cell", { name: "Coffee, large" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 4 0 R >> endobj
+4 0 obj << /Length 17 >> stream
+0 0 50 50 re f
+endstream
+endobj
+trailer << /Root 1 0 R /Size 5 >>
+%%EOF`;
+      await transfer(task, "drop", { name: "Page.pdf", type: "application/pdf", bytes: bytes(pdf) });
+      await task.getByRole("button", { name: /Page.pdf/ }).first().click();
+      await expect(page.getByRole("dialog").locator("canvas")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await csp.assertNoCspViolations("PDF and spreadsheet");
+
       // The message box of a bot's chat: pasted, dropped and picked files, and no words.
       const ada = await createAgent(page, { name: "Ada", title: "Editor", command: FAKE_AGENT_BIN });
       await page.goto(`${server.baseUrl}/chats/${ada}`);
@@ -158,6 +179,16 @@ for (const viewport of VIEWPORTS) {
       await csp.assertNoCspViolations("new media-only chat");
 
       await page.goto(server.baseUrl + "/media");
+      await page.getByRole("link", { name: "Documents", exact: true }).click();
+      await expect(page.locator(".media-tile")).toHaveCount(2);
+      await page.getByRole("searchbox", { name: "Search media" }).fill("Report");
+      await expect(page.locator(".media-tile")).toHaveCount(1);
+      await page.getByRole("button", { name: "Open document: Report.csv" }).click();
+      const download = page.waitForEvent("download");
+      await page.getByRole("dialog").getByText("Download", { exact: true }).click();
+      expect((await download).suggestedFilename()).toBe("Report.csv");
+      await page.keyboard.press("Escape");
+      await page.getByRole("searchbox", { name: "Search media" }).clear();
       await page.getByRole("button", { name: "Audio", exact: true }).click();
       // The task's own two, the one of its comment and the one of the chat, which is the company's too.
       await expect(page.locator(".media-tile")).toHaveCount(4);

@@ -1147,7 +1147,7 @@ export function TaskDetailPage() {
 
             {taskMedia.enabled && (
               <section aria-label="Task attachments" tabIndex={0} onPaste={taskDrop.onPaste}>
-                <MediaUploads queue={taskMedia} label="Attach media" immediate />
+                <MediaUploads queue={taskMedia} label={taskMedia.documents ? "Attach files" : "Attach media"} immediate />
                 <AttachmentGallery
                   attachments={taskAttachments.filter((a) => !a.comment_id && !a.run_id)}
                   scope={{ companyId }}

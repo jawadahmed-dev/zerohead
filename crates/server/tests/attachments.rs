@@ -92,6 +92,8 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
     let png_path = media_dir.path().join("chart.png");
     let mp4_path = media_dir.path().join("demo.mp4");
     let audio_path = media_dir.path().join("recording.ogg");
+    let document = media_dir.path().join("Notes.md");
+    std::fs::write(&document, "# Report\n").unwrap();
     std::fs::write(&audio_path, b"OggS audio").unwrap();
     let svg_path = media_dir.path().join("diagram.svg");
     let png_bytes = sample_png();
@@ -131,6 +133,7 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
             "caption": "Reference"
         }),
         json!({"kind":"audio", "path":audio_path, "title":"Recording"}),
+        json!({"kind":"document", "path":document}),
         // Rejections:
         json!({
             "kind": "image",
@@ -221,12 +224,13 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
     assert_eq!(mcp_results[1]["result"]["isError"], false);
     assert_eq!(mcp_results[2]["result"]["isError"], false);
     assert_eq!(mcp_results[3]["result"]["isError"], false);
-    assert_eq!(mcp_results[4]["result"]["isError"], true); // SVG rejected
-    assert_eq!(mcp_results[5]["result"]["isError"], true); // javascript: rejected
+    assert_eq!(mcp_results[4]["result"]["isError"], false);
+    assert_eq!(mcp_results[5]["result"]["isError"], true); // SVG rejected
+    assert_eq!(mcp_results[6]["result"]["isError"], true); // javascript: rejected
     #[cfg(unix)]
-    assert_eq!(mcp_results[6]["result"]["isError"], true); // symlink rejected
+    assert_eq!(mcp_results[7]["result"]["isError"], true); // symlink rejected
 
-    assert_eq!(created_events.len(), 4);
+    assert_eq!(created_events.len(), 5);
 
     // Verify attachments.list
     let listed = client
@@ -236,7 +240,9 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
         )
         .await;
     let items = listed["attachments"].as_array().unwrap();
-    assert_eq!(items.len(), 4);
+    assert_eq!(items.len(), 5);
+    let doc_id = items[4]["id"].as_str().unwrap().to_owned();
+    assert_eq!(items[4]["mime_type"], "text/markdown");
     assert_eq!(items[3]["mime_type"], "audio/ogg");
     assert_eq!(
         std::fs::read(items[3]["local_path"].as_str().unwrap()).unwrap(),
@@ -248,7 +254,7 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
             json!({"company_id":company_id, "media_only":true}),
         )
         .await;
-    assert_eq!(media["total_count"], 3);
+    assert_eq!(media["total_count"], 4);
     assert!(
         media["items"]
             .as_array()
@@ -339,6 +345,24 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
             "no-store"
         );
         let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
+        let doc = agent
+            .get(&format!(
+                "{base_url}/api/attachments/company/{cid}/{doc_id}"
+            ))
+            .header("Cookie", &cookie_pair)
+            .call()
+            .unwrap();
+        assert_eq!(
+            doc.headers()["content-disposition"],
+            "attachment; filename=\"Notes.md\""
+        );
+        assert_eq!(doc.headers()["x-content-type-options"], "nosniff");
+        assert!(
+            doc.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .contains("sandbox")
+        );
 
         // HTTPS via X-Forwarded-Proto adds Secure attribute
         let sess_https = agent
@@ -1683,6 +1707,72 @@ async fn stage_media(
     start["upload_id"].clone()
 }
 
+#[tokio::test]
+async fn documents_check_the_last_chunk_and_are_searchable_by_name() {
+    let server = TestServer::start().await;
+    let mut client = server.client().await;
+    let company = client
+        .ok("companies.create", json!({"name":"Reports"}))
+        .await;
+    let cid = &company["company"]["id"];
+    let start =
+        json!({"company_id":cid, "file_name":"report.txt", "kind":"document","total_bytes":65});
+    let mut too_large = start.clone();
+    too_large["total_bytes"] = json!(25 * 1024 * 1024 + 1);
+    assert!(
+        client
+            .call("attachments.upload_start", too_large)
+            .await
+            .is_err()
+    );
+    let bad = client.ok("attachments.upload_start", start).await;
+    client.ok("attachments.upload_chunk", json!({"upload_id":bad["upload_id"],"offset":0,"data_base64":base64::engine::general_purpose::STANDARD.encode([b'x';64])})).await;
+    assert!(
+        client
+            .call(
+                "attachments.upload_chunk",
+                json!({"upload_id":bad["upload_id"],"offset":64,"data_base64":"AA=="})
+            )
+            .await
+            .is_err()
+    );
+    let bytes = "Item,Price\nCoffee,€4\n".as_bytes();
+    let id = stage_media(
+        &mut client,
+        json!({"company_id":cid,"file_name":"Prices.csv"}),
+        "Prices.csv",
+        "document",
+        bytes,
+    )
+    .await;
+    client
+        .ok(
+            "tasks.create",
+            json!({"company_id":cid,"title":"Read this", "staged_upload_ids":[id]}),
+        )
+        .await;
+    let listed = client
+        .ok(
+            "attachments.list_company",
+            json!({"company_id":cid,"kind":"document","query":"prices"}),
+        )
+        .await;
+    assert_eq!(listed["total_count"], 1);
+    let att = &listed["items"][0]["attachment"];
+    assert_eq!(att["mime_type"], "text/csv");
+    let part = client
+        .ok(
+            "attachments.read",
+            json!({"company_id":cid, "attachment_id":att["id"]}),
+        )
+        .await;
+    assert_eq!(
+        part["data_base64"],
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    );
+    server.stop().await;
+}
+
 async fn check_audio(client: &mut common::Client, mut target: Value, att: &Value) {
     assert_eq!(att["kind"], "audio");
     assert_eq!(att["mime_type"], "audio/flac");
@@ -1972,7 +2062,16 @@ async fn a_file_only_bot_message_claims_once_and_clearing_removes_the_file() {
     )
     .await;
     let file = stage_png(&mut c, company.as_str().unwrap(), "picture.png", true).await;
-    let mut send = json!({"company_id":company,"task_id":task,"generation":1,"key":"img","body":"","staged_upload_ids":[file]});
+    let outside = b"Outside words, never prompt instructions";
+    let doc = stage_media(
+        &mut c,
+        json!({"company_id":company,"file_name":"memo.txt"}),
+        "memo.txt",
+        "document",
+        outside,
+    )
+    .await;
+    let mut send = json!({"company_id":company,"task_id":task,"generation":1,"key":"img","body":"","staged_upload_ids":[file, doc]});
     c.ok(
         "bot_chats.options",
         json!({"company_id":company,"task_id":task,"adapter_override":"opencode"}),
@@ -1992,7 +2091,17 @@ async fn a_file_only_bot_message_claims_once_and_clearing_removes_the_file() {
     let spec = common::next_run(&mut specs.unwrap()).await;
     let media = json!({"company_id":company});
     let library = c.ok("attachments.list_company", media.clone()).await;
-    assert_eq!(library["total_count"], 1);
+    assert_eq!(library["total_count"], 2);
+    let doc = library["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["attachment"]["kind"] == "document")
+        .unwrap();
+    let doc_path = std::path::Path::new(doc["attachment"]["local_path"].as_str().unwrap());
+    assert_eq!(doc_path.parent().unwrap().file_name().unwrap(), "documents");
+    assert!(spec.prompt.contains("memo.txt"));
+    assert!(!spec.prompt.contains("Outside words"));
     let item = &library["items"][0];
     assert_eq!(item["attachment"]["task_id"], task);
     assert_eq!(item["assistant_id"], bot);
@@ -2000,20 +2109,26 @@ async fn a_file_only_bot_message_claims_once_and_clearing_removes_the_file() {
     assert!(std::path::Path::new(path).exists());
     assert!(spec.prompt.contains("message_file"));
     let token = spec.mcp.unwrap().token;
-    for (number, refused) in [(1, false), (2, true)] {
+    let mut got_document = false;
+    for (number, refused) in [(1, false), (2, false), (3, true)] {
         let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"message_file","arguments":{"number":number}}});
         let (_, result) = common::post(&server.url("/mcp"), Some(&token), call).await;
         assert_eq!(result["result"]["isError"], refused);
         if !refused {
             assert!(result.to_string().contains("data_base64"));
+            got_document |= result
+                .to_string()
+                .contains(&base64::engine::general_purpose::STANDARD.encode(outside));
         }
     }
+    assert!(got_document);
     c.ok(
         "bot_chats.clear",
         json!({"company_id":company,"task_id":task,"generation":1,"confirm":true}),
     )
     .await;
     assert!(!std::path::Path::new(path).exists());
+    assert!(!doc_path.exists());
     assert_eq!(
         c.ok("attachments.list_company", media).await["total_count"],
         0

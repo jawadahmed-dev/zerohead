@@ -10,9 +10,21 @@ internal const val MAX_RECORDING_BYTES = 10 * MIB
 private val images = setOf("png", "jpg", "jpeg", "webp", "gif")
 private val videos = setOf("mp4", "webm", "mov")
 private val audio = setOf("mp3", "wav", "ogg", "opus", "m4a", "flac")
+internal val documentTypes = mapOf(
+    "application/pdf" to "pdf",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to "xlsx",
+    "text/plain" to "txt", "text/markdown" to "md", "text/csv" to "csv",
+)
+
+internal fun documentLabel(mime: String?) = when (val ext = documentTypes[mime]) {
+    "txt" -> "Text"
+    "md" -> "Markdown"
+    null -> "Document"
+    else -> ext.uppercase()
+}
 
 /** The same media accepted by the web composer. The computer validates magic bytes separately. */
-internal fun mediaKind(name: String, mime: String, bytes: Int): String {
+internal fun mediaKind(name: String, mime: String, bytes: Int, documents: Boolean = false): String {
     val extension = name.substringAfterLast('.', "").lowercase()
     val type = mime.substringBefore(';').trim().lowercase()
     val unknown = type.isEmpty() || type == "application/octet-stream"
@@ -34,6 +46,12 @@ internal fun mediaKind(name: String, mime: String, bytes: Int): String {
             require(bytes <= 25 * MIB) { "Audio files must be 25 MiB or smaller." }
             "audio"
         }
+        documents && (type in documentTypes || ((unknown || type in setOf("application/vnd.ms-excel", "text/x-markdown", "application/zip")) &&
+            (extension in documentTypes.values || extension == "markdown"))) -> {
+            require(bytes <= 25 * MIB) { "Documents must be 25 MiB or smaller." }
+            "document"
+        }
+        documents -> error("Choose a picture, video, audio file, PDF, XLSX, CSV, TXT or Markdown file.")
         else -> error("Choose a PNG, JPEG, WebP, GIF, MP4, WebM, MOV, MP3, WAV, Ogg, Opus, M4A or FLAC file.")
     }
 }
@@ -56,7 +74,7 @@ internal fun fileName(name: String, mime: String): String {
         "audio/wav", "audio/x-wav" -> "wav"
         "audio/flac", "audio/x-flac" -> "flac"
         "audio/webm" -> "webm"
-        else -> "bin"
+        else -> documentTypes[mime] ?: "bin"
     }
     val safe = name.map { if (it.isLetterOrDigit() || it in " ._-") it else '_' }.joinToString("")
         .trim('.', ' ').take(110).ifBlank { "Attachment" }

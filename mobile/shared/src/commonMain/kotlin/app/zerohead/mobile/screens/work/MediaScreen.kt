@@ -11,6 +11,7 @@ import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.OldChatRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.attachmentBytes
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.delay
 
@@ -36,7 +37,8 @@ internal fun MediaScreen(here: Here, only: String = "all") {
         item {
             Say(titles.getValue(only), media.value?.let { "${it.total} ${if (it.total == 1) "item" else "items"}" })
             Input(search, { search = it }, "Search media", placeholder = "Search titles, captions, tasks and chats")
-            if (only == "all") Filters(listOf(Filter("all", "All media"), Filter("image", "Images"), Filter("video", "Videos"), Filter("audio", "Audio"), Filter("links", "Links & media")), type, { type = it })
+            if (only == "all") Filters(listOfNotNull(Filter("all", "All media"), Filter("image", "Images"), Filter("video", "Videos"), Filter("audio", "Audio"),
+                if (here.levels.hasDocumentAttachments) Filter("document", "Documents") else null, Filter("links", "Links & media")), type, { type = it })
             Select("Source", listOf(Option("", "All sources"), Option("task", "Tasks"), Option("assistant", "Chats with bots"), Option("standalone_chat", "Old chats")), source, { source = it })
             Select("Uploader", listOf(Option("", "Anyone"), Option("owner", "You (Owner)")) + here.all.agentList.map { Option(it.id, it.name) }, uploader, { uploader = it })
             Select("Date range", listOf(Option(0, "Any time")) + listOf(7, 30, 90).map { Option(it, "Last $it days") }, days, {
@@ -80,7 +82,7 @@ internal fun MediaScreen(here: Here, only: String = "all") {
     }
 }
 
-private val titles = mapOf("all" to "All files", "image" to "Pictures", "video" to "Video", "audio" to "Sound")
+private val titles = mapOf("all" to "All files", "image" to "Pictures", "video" to "Video", "audio" to "Sound", "document" to "Documents")
 
 private class MediaPagination(first: List<MediaItem>, cursor: String?) {
     private var rows by mutableStateOf(first)
@@ -119,16 +121,7 @@ internal fun MediaTile(here: Here, item: MediaItem, delete: () -> Unit) {
         }
         val uploader = if (item.sourceKind == "standalone_chat") item.agentName ?: "Chat"
             else if (file.agentId != null) item.agentName ?: "Agent" else "You"
-        Note(listOfNotNull(uploader, agoWords(file.createdAt, here.all.now), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
+        Note(listOfNotNull(uploader, agoWords(file.createdAt, here.all.now), file.bytes?.takeUnless { file.kind == "document" }?.let(::attachmentBytes)).joinToString(" · "))
         PlainButton("Delete attachment", onClick = delete)
-    }
-}
-
-private fun attachmentBytes(bytes: Long) = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${(bytes + 512) / 1024} KB"
-    else -> {
-        val tenths = (bytes * 10 + 524_288) / 1_048_576
-        "${tenths / 10}.${tenths % 10} MB"
     }
 }

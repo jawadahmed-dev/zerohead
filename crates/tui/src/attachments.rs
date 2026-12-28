@@ -107,6 +107,7 @@ pub fn format_summary_line(att: &Attachment) -> String {
         AttachmentKind::Image => "[Image]",
         AttachmentKind::Video => "[Video]",
         AttachmentKind::Audio => "[Audio]",
+        AttachmentKind::Document => "[Document]",
         AttachmentKind::Link => "[Link]",
     };
     let title = sanitize_terminal_text(&att.title);
@@ -490,6 +491,15 @@ mod tests {
             ..img.clone()
         };
         assert_eq!(format_summary_line(&audio), "[Audio] Recording (142 KB)");
+        let doc = Attachment {
+            kind: AttachmentKind::Document,
+            title: "Prices.csv".into(),
+            mime_type: Some("text/csv".into()),
+            local_path: None,
+            ..audio
+        };
+        assert_eq!(format_summary_line(&doc), "[Document] Prices.csv (142 KB)");
+        assert!(open_attachment(&doc, true).contains("remote computer"));
 
         let link = Attachment {
             id: AttachmentId::from("a2"),

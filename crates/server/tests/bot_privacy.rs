@@ -396,10 +396,17 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
             &p.closed,
             &|id| json!({"kind": "note", "title": "x", "task_id": id}),
         ),
-        "attach_media" => each(
-            &p.closed,
-            &|id| json!({"kind": "link", "url": "https://example.com/a", "task_id": id}),
-        ),
+        "attach_media" => {
+            let mut calls = each(
+                &p.closed,
+                &|id| json!({"kind": "link", "url": "https://example.com/a", "task_id": id}),
+            );
+            calls.extend(each(
+                &p.closed,
+                &|id| json!({"kind": "document", "path": "notes.md", "task_id": id}),
+            ));
+            calls
+        }
         "present_ui" => {
             let mut calls: Vec<Value> = each(
                 &p.closed,
