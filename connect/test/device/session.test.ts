@@ -161,6 +161,42 @@ describe("session", () => {
     await expect(session.seal(utf8Encode("after"))).rejects.toMatchObject({ code: 4400 });
   });
 
+  // The number in front of a frame is not what the cipher uses: the device counts for itself. So a
+  // frame whose number was changed still decrypts, and only the comparison refuses it (§7.6).
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])(
+    "refuses a frame that is valid but for byte %i of its sequence number",
+    async (at) => {
+      const { session, computer } = await pair();
+      const frame = await computer.seal(0, "renumbered");
+      await expect(session.open(flip(frame, at))).rejects.toMatchObject({ code: 4400 });
+      await expect(session.open(frame)).rejects.toMatchObject({ code: 4400 });
+    },
+  );
+
+  it("opens an empty message and the largest frame", async () => {
+    const { session, computer } = await pair();
+    expect(await session.open(await computer.seal(0, ""))).toHaveLength(0);
+    const largest = await computer.seal(1, "x".repeat(MAX_PLAINTEXT_BYTES));
+    expect(largest.byteLength).toBe(MAX_FRAME_BYTES);
+    expect(await session.open(largest)).toHaveLength(MAX_PLAINTEXT_BYTES);
+  });
+
+  it("holds the key for the computer's frames so that it cannot be exported", async () => {
+    const { session } = await pair();
+    const { replyKey } = session as unknown as { replyKey: CryptoKey };
+    expect(replyKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("raw", replyKey)).rejects.toThrow();
+  });
+
+  it("refuses a Message 0 over 1 MiB with 1009", async () => {
+    const deviceKey = await vectorDeviceKey();
+    const computerPublicKey = (await newComputerKey()).raw;
+    const accessPass = "p".repeat(MAX_FRAME_BYTES);
+    await expect(
+      startSession({ deviceKey, computerPublicKey, computerId: "c", accessPass }),
+    ).rejects.toMatchObject({ code: 1009 });
+  });
+
   it("refuses a replayed frame and a reordered frame", async () => {
     const replay = await pair();
     const first = await replay.computer.seal(0, "first");

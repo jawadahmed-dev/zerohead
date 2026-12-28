@@ -384,3 +384,52 @@ describe("buildTaskRelations", () => {
     expect(result.hasRelations).toBe(true);
   });
 });
+
+describe("what a related task says", () => {
+  const relations = (input: Partial<Parameters<typeof buildTaskRelations>[0]>) =>
+    buildTaskRelations({
+      task: makeTask("t1", 1, "Parent"), parentTask: null, subtasks: [], tasksById: new Map(), agentsById: new Map(), teamsById: new Map(),
+      runs: [], approvals: [], unseenFailed: [], teamTasks: [], now: NOW, ...input,
+    });
+  const child = (n: number, extra: Partial<Task> = {}) => makeTask(`c${n}`, n, `Child ${n}`, { parent_task_id: "t1", ...extra });
+
+  it("is amber only for what still waits on the owner", () => {
+    const decided = { ...makeApproval("c1", "a1"), status: "approved" } as Approval;
+    const opened = makeRun("r1", "c2", "a1", "failed", { seen_at: NOW });
+    const tone = (input: Parameters<typeof relations>[0]) => relations({ subtasks: [child(1), child(2)], ...input }).subtasks.map((row) => [row.id, row.tone]);
+    expect(tone({ approvals: [decided], unseenFailed: [opened] })).toEqual([["c1", "plain"], ["c2", "plain"]]);
+    expect(tone({ approvals: [makeApproval("c2", "a1")] })).toEqual([["c2", "you"], ["c1", "plain"]]);
+    expect(tone({ unseenFailed: [makeRun("r1", "c2", "a1", "failed")] })).toEqual([["c2", "you"], ["c1", "plain"]]);
+  });
+
+  it("orders what waits, what runs, what is open and what is over, each by number", () => {
+    const agentsById = new Map([["a1", makeAgent("a1", "Ada")]]);
+    const subtasks = [child(9, { status: "done" }), child(8), child(3), child(7, { assignee_agent_id: "a1", status: "in_progress" }), child(6), child(2, { status: "done" })];
+    const model = relations({ subtasks, agentsById, runs: [makeRun("r", "c7", "a1", "running")], approvals: [makeApproval("c6", "a1")] });
+    expect(model.subtasks.map((row) => row.number)).toEqual([6, 7, 3, 8, 2, 9]);
+    const unblockees = [child(9), child(8), child(3)].map((task) => ({ ...task, parent_task_id: null, blocked_by: ["t1"] }));
+    const after = relations({ unblockees, approvals: [makeApproval("c9", "a1")] });
+    expect(after.unblocks.map((row) => row.number)).toEqual([9, 3, 8]);
+    expect([after.unblocksSummary, after.subtasksSummary, after.blockersSummary]).toEqual(["Unblocks 3 tasks", null, null]);
+  });
+
+  it("keeps blockers in the order they were given, with one that is gone among them", () => {
+    const task = makeTask("t1", 1, "Parent", { blocked_by: ["c5", "gone", "c4", "c5"] });
+    const model = relations({ task, tasksById: new Map([["c4", child(4)], ["c5", child(5)]]) });
+    expect(model.blockers.map((row) => [row.id, row.alert, Boolean(row.missing)])).toEqual([["c5", false, false], ["gone", false, true], ["c4", false, false]]);
+    expect([model.blockersSummary, model.unblocksSummary, model.subtasksSummary]).toEqual(["Blocked by · 3 open", null, null]);
+  });
+
+  it("names the agent before the team, and a team only for a task given to one", () => {
+    const design = { id: "d", name: "Design", created_at: 1, updated_at: 1 } as Team;
+    const agentsById = new Map([["a1", makeAgent("a1", "Ada")]]);
+    const owner = (extra: Partial<Task>, teamTasks: { task: Task; team: Team }[] = []) =>
+      relations({ subtasks: [child(1, extra)], agentsById, teamsById: new Map([["d", design]]), teamTasks }).subtasks[0]!.owner;
+    expect(owner({ assignee_agent_id: "a1", assignee_team_id: "d" })).toBe("Ada");
+    expect(owner({ assignee_team_id: "d" })).toBe("Design");
+    expect(owner({ assignee_team_id: "gone" })).toBeNull();
+    expect(owner({})).toBeNull();
+    const given = child(1, { assignee_team_id: "late" });
+    expect(owner({ assignee_team_id: "late" }, [{ task: given, team: { ...design, id: "late", name: "Late" } }])).toBe("Late");
+  });
+});

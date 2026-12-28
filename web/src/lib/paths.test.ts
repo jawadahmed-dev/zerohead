@@ -61,6 +61,33 @@ describe("paths helpers", () => {
     ]);
   });
 
+  it("reads a path with spaces around it, doubled separators and either slash", () => {
+    expect(looksAbsolutePath("  /srv ")).toBe(true);
+    expect(pathBasename("  /srv//app ")).toBe("app");
+    expect(pathBasename("c:/Users//me")).toBe("me");
+    expect(pathParent(" c:/Users//me/ ")).toBe("C:\\Users");
+    expect(pathParent("\\\\server\\\\share//repo\\sub")).toBe("\\\\server\\share\\repo");
+    expect(splitBreadcrumbs(" /srv ").map((part) => part.path)).toEqual(["/", "/srv"]);
+  });
+
+  it("does its best with a path that starts nowhere", () => {
+    expect([pathBasename(""), pathBasename("  "), pathBasename("a/b"), pathBasename("a\\b\\"), pathBasename("\\")]).toEqual(["", "", "b", "b", ""]);
+    expect([pathParent(""), pathParent("a"), pathParent("a/b/c"), pathParent("a\\b\\c"), pathParent("a\\b/c")]).toEqual([null, null, "a/b", "a\\b", "a/b"]);
+    expect(pathParent("\\\\server")).toBeNull();
+    expect(splitBreadcrumbs("  ")).toEqual([]);
+    expect(splitBreadcrumbs(" a/b ")).toEqual([{ label: "a/b", path: "a/b" }]);
+    expect(looksAbsolutePath("x/C:\\a")).toBe(false);
+  });
+
+  it("joins to the root of a drive or a share, and to a base that ends in separators", () => {
+    expect(joinChildPath("C:\\", "dev")).toBe("C:\\dev");
+    expect(joinChildPath("C:", "dev")).toBe("C:\\dev");
+    expect(joinChildPath("C:/", "dev")).toBe("C:/dev");
+    expect(joinChildPath(" \\\\server\\share ", "repo")).toBe("\\\\server\\share\\repo");
+    expect(joinChildPath("/srv//", "app")).toBe("/srv/app");
+    expect(joinChildPath("/srv/a:b", "app")).toBe("/srv/a:b/app");
+  });
+
   it("joins child paths using the base path style", () => {
     expect(joinChildPath("/tmp/app", ".agents/skills")).toBe("/tmp/app/.agents/skills");
     expect(joinChildPath("/", "srv")).toBe("/srv");

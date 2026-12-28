@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Agent, AgentHold, Run, Task } from "../api/types";
 import {
   PERSONAL, UNASSIGNED,
+  agentTaskList,
   applyExtraFilters,
   askedFor,
   canChat,
@@ -17,6 +18,7 @@ import {
   sortTasks,
   taskCostWords,
   taskState,
+  taskSubtree,
   waitingTaskIds,
   type TaskStateFacts,
 } from "./tasks";
@@ -278,6 +280,37 @@ describe("what a task cost", () => {
     });
     // A price of exactly nothing is a price.
     expect(taskCostWords({ task_id: "t1", cost_e7: 0, unpriced: false })?.short).toBe("$0.00");
+  });
+});
+
+describe("everything below a task", () => {
+  const tree = [
+    task("t4", { parent_task_id: "t3" }),
+    task("t3", { parent_task_id: "t2", status: "done" }),
+    task("t2", { parent_task_id: "t1", status: "cancelled" }),
+    task("t1"),
+    task("t5", { parent_task_id: "t1", kind: "chat" }),
+    task("t6"),
+  ];
+  it("finds open tasks under closed ones, and not the task itself or a chat", () => {
+    const below = taskSubtree(tree, "t1");
+    expect([...below.descendants].sort()).toEqual(["t1", "t2", "t3", "t4"]);
+    expect(below.openSubtasks.map((t) => t.id)).toEqual(["t4"]);
+    expect(below.openSubtaskCount).toBe(1);
+    expect(taskSubtree(tree, "t6").openSubtaskCount).toBe(0);
+  });
+});
+
+describe("an agent's tasks on its page", () => {
+  const done = (n: number) => task(`t${n}`, { status: "done", updated_at: NOW + n });
+  it("shows open ones in order and the three finished last, eight at most", () => {
+    const open = [task("t1", { updated_at: NOW }), task("t2", { updated_at: NOW - 1 }), task("t3", { updated_at: NOW - 2 })];
+    const { shown, more } = agentTaskList([done(11), done(14), ...open, done(12), done(13)], new Set(["t3"]), new Set(["t2"]));
+    expect(shown.map((t) => t.id)).toEqual(["t3", "t2", "t1", "t14", "t13", "t12"]);
+    expect(more).toBe(true);
+    const many = Array.from({ length: 8 }, (_, i) => task(`t${i + 1}`));
+    expect(agentTaskList(many, new Set(), new Set())).toMatchObject({ shown: { length: 8 }, more: false });
+    expect(agentTaskList([...many, done(20)], new Set(), new Set()).shown.every(isOpenTask)).toBe(true);
   });
 });
 

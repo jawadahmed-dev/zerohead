@@ -101,6 +101,9 @@ function matchesAcronym(target: string, token: string): boolean {
   return true;
 }
 
+/** A task's title has no longest length, and a match far into it is still a match. */
+const matched = (score: number) => Math.max(1, score);
+
 /**
  * Lightweight, deterministic fuzzy matcher for instant local Ctrl/Cmd+K search.
  * Returns a positive score when `query` matches `label` (higher is a stronger match),
@@ -111,9 +114,9 @@ export function fuzzyScore(label: string, rawQuery: string): number {
   if (!query) return 1;
   const target = label.toLowerCase();
   if (target === query) return 1000;
-  if (target.startsWith(query)) return 800 - (target.length - query.length) * 0.01;
+  if (target.startsWith(query)) return matched(800 - (target.length - query.length) * 0.01);
   const subIdx = target.indexOf(query);
-  if (subIdx >= 0) return 600 - subIdx * 2 - target.length * 0.01;
+  if (subIdx >= 0) return matched(600 - subIdx * 2 - target.length * 0.01);
 
   // Token match: every whitespace-separated token matches as a substring or word-boundary acronym.
   const tokens = query.split(/\s+/).filter(Boolean);
@@ -121,12 +124,12 @@ export function fuzzyScore(label: string, rawQuery: string): number {
     tokens.length > 1 &&
     tokens.every((token) => target.includes(token) || matchesAcronym(target, token))
   ) {
-    return 450 - target.length * 0.01;
+    return matched(450 - target.length * 0.01);
   }
 
   // Single-token word-boundary acronym (e.g. "stg" -> "Settings / General", "par" -> "Pause all routines").
   if (tokens.length === 1 && query.length >= 2 && matchesAcronym(target, query)) {
-    return 250 - target.length * 0.01;
+    return matched(250 - target.length * 0.01);
   }
 
   return 0;

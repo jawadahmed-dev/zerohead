@@ -92,7 +92,7 @@ describe("theme", () => {
 describe("theme-boot.js (before the first paint)", () => {
   it("uses the same key and page colours as the theme module and the design tokens", async () => {
     const boot = await readText("public/theme-boot.js");
-    const tokens = await readText("../design/tokens.css");
+    const tokens = await readText("node_modules/@zerohead/design/tokens.css");
     expect(boot).toContain(`var KEY = "${THEME_KEY}";`);
     expect(boot).toContain(`var PAGE = { dark: "${THEME_PAGE.dark}", light: "${THEME_PAGE.light}" };`);
     // The app's own look, and not the two that the website and the phone apps use.

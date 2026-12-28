@@ -104,4 +104,52 @@ describe("uploadCaptureAudio / transcribeVoiceAudio", () => {
     expect(calls.some((c) => c.method === "capture.audio_abort")).toBe(true);
     expect(calls.some((c) => c.method === "capture.audio_finish")).toBe(false);
   });
+
+  const send = (client: ReturnType<typeof makeClient>["client"], size = 6, signal?: AbortSignal) =>
+    uploadCaptureAudio({ client, audio: new Blob(["x".repeat(size)]), duration: 1, signal });
+  const count = (calls: { method: string }[], method: string) => calls.filter((call) => call.method === `capture.audio_${method}`).length;
+
+  it("takes a recording of exactly 10 MiB", async () => {
+    const { client } = makeClient({
+      "capture.audio_start": () => ({ upload_id: "up-1", chunk_size: MAX_CAPTURE_BYTES }),
+      "capture.audio_chunk": ({ offset, data_base64 }) => ({ received_bytes: Number(offset) + atob(String(data_base64)).length }),
+    });
+    const audio = new Blob([new Uint8Array(MAX_CAPTURE_BYTES)]);
+    expect((await uploadCaptureAudio({ client, audio, duration: 5 })).transcript).toBe("Ship it");
+  });
+
+  // Without the check, a size of 0 asks for the same piece for ever.
+  it.each([0, -1, 1.5, NaN])("stops when the computer asks for pieces of %s bytes", async (chunk_size) => {
+    const { client, calls } = makeClient({ "capture.audio_start": () => ({ upload_id: "up-1", chunk_size }) });
+    await expect(send(client)).rejects.toThrow("Invalid upload chunk size.");
+    expect([count(calls, "chunk"), count(calls, "abort")]).toEqual([0, 1]);
+  });
+
+  it("does not write down a recording of which a piece is missing, and lets go of it", async () => {
+    const { client, calls } = makeClient({ "capture.audio_chunk": () => ({ received_bytes: 3 }) });
+    await expect(send(client)).rejects.toThrow(/Incomplete audio upload/);
+    expect([count(calls, "chunk"), count(calls, "finish")]).toEqual([1, 0]);
+    expect(calls.at(-1)).toEqual({ method: "capture.audio_abort", params: { upload_id: "up-1" } });
+  });
+
+  it("lets go once, also when he cancels and it fails, and not after it is done", async () => {
+    const controller = new AbortController();
+    const cancelled = makeClient({
+      "capture.audio_chunk": () => {
+        controller.abort();
+        throw new Error("gone");
+      },
+    });
+    await expect(send(cancelled.client, 6, controller.signal)).rejects.toThrow("gone");
+    expect(count(cancelled.calls, "abort")).toBe(1);
+    const later = new AbortController();
+    const done = makeClient();
+    await send(done.client, 6, later.signal);
+    later.abort();
+    expect(count(done.calls, "abort")).toBe(0);
+    // Six bytes are two pieces, and four are one: no empty piece at the end.
+    const even = makeClient();
+    await send(even.client, 4);
+    expect([count(done.calls, "chunk"), count(even.calls, "chunk")]).toEqual([2, 1]);
+  });
 });
