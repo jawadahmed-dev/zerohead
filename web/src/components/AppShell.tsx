@@ -57,6 +57,7 @@ import { WorkspaceBar } from "./WorkspaceBar";
 import { MoreMenu } from "./MoreMenu";
 import { SetupSheet, useSetupSteps } from "./SetupSteps";
 import { UnsavedGuardProvider } from "./UnsavedGuard";
+import { TelemetryNotice } from "./TelemetryNotice";
 import { UpdateNotice } from "./UpdateNotice";
 import { Button } from "./ui";
 import { memoryScreenPath } from "../lib/memoryScope";
@@ -657,6 +658,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
           ) : null}
 
           <UpdateNotice />
+          <TelemetryNotice />
 
           <WorkspaceBar
             key={activeCompanyId ?? "none"}

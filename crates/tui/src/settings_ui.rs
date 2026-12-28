@@ -107,6 +107,7 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState, now_ms: i64, palett
         Section::Trackers => project_trackers(&mut lines, s, &view, width, now_ms, palette),
         Section::Operator => operator(&mut lines, s, &view, width, palette),
         Section::Handoffs => crate::handoffs::draw_rules(&mut lines, app, width, palette),
+        Section::Telemetry => crate::telemetry::draw_section(&mut lines, s, &view, width, palette),
     };
     if matches!(s.section, Section::Operator) {
         let max_scroll = lines.len().saturating_sub(usize::from(area.height));
@@ -213,6 +214,7 @@ pub fn keybar(app: &AppState) -> String {
         }
         Section::Trackers => "j/k Move  s Sync now  t Test  r Reload  Esc Back".into(),
         Section::Operator => "j/k Scroll  PgUp/PgDn Page  r Reload  Esc Back".into(),
+        Section::Telemetry => "o Off  n On  v What is sent  i New ID  r Reload  Esc Back".into(),
         Section::Handoffs => {
             let paused = s.handoffs.load.data.as_ref().is_some_and(|now| now.paused);
             format!(
@@ -233,7 +235,7 @@ fn row(selected: bool, label: String, palette: &Palette) -> Line<'static> {
     Line::from(Span::styled(format!("{mark}{label}"), style))
 }
 
-fn load_note<T>(
+pub(crate) fn load_note<T>(
     lines: &mut Vec<Line<'static>>,
     load: &Load<T>,
     what: &str,
@@ -323,6 +325,13 @@ fn overview(
                     Some(version) => format!("{version} available"),
                     None => crate::updates::mode_words(u.mode).to_lowercase(),
                 })
+                .unwrap_or_default(),
+            Section::Telemetry => s
+                .telemetry
+                .load
+                .data
+                .as_ref()
+                .map(|status| crate::telemetry::on_off(status).to_owned())
                 .unwrap_or_default(),
             Section::OpenRouter => s
                 .openrouter

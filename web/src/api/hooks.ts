@@ -46,6 +46,7 @@ import {
   hasRoutines,
   hasRunUsage,
   hasSeenMark,
+  hasTelemetry,
   hasSkills,
   hasSlashCommands,
   hasSlashDispatch,
@@ -89,6 +90,9 @@ import type {
   AgentRunUsage,
   InstanceSettings,
   InstanceSettingsUpdateParams,
+  TelemetryPreviewResult,
+  TelemetryStatus,
+  TelemetryUpdateParams,
   PeopleResolveParams,
   VoiceConfigureParams,
   VoiceInstallParams,
@@ -2058,6 +2062,40 @@ export function useUpdateInstanceSettings() {
       (await client.rpc("instance.update_settings", params)).settings,
     onSuccess: (settings) => {
       queryClient.setQueryData(queryKeys.instanceSettings(), settings);
+    },
+  });
+}
+
+/** Usage statistics (`telemetry.status`), asked only of a computer that has them. */
+export function useTelemetryStatus() {
+  const { client, connection } = useApi();
+  const connected = useIsConnected();
+  return useQuery<TelemetryStatus>({
+    queryKey: queryKeys.telemetry(),
+    queryFn: async () => await client.rpc("telemetry.status"),
+    enabled: connected && hasTelemetry(connection.server),
+  });
+}
+
+/** The message as it would be sent now. */
+export function useTelemetryPreview(wanted: boolean) {
+  const { client } = useApi();
+  const connected = useIsConnected();
+  return useQuery<TelemetryPreviewResult>({
+    queryKey: queryKeys.telemetryPreview(),
+    queryFn: async () => await client.rpc("telemetry.preview"),
+    enabled: connected && wanted,
+  });
+}
+
+export function useUpdateTelemetry() {
+  const { client } = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: TelemetryUpdateParams) => await client.rpc("telemetry.update", params),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.telemetry(), status);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.telemetryPreview() });
     },
   });
 }

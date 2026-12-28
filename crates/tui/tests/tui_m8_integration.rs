@@ -97,6 +97,7 @@ async fn start_node(connect: Option<(&str, StoredLink)>) -> Node {
         push: Some(Arc::new(NoPush)),
         connect_url,
         update: Default::default(),
+        telemetry: Default::default(),
         composio_cli: Default::default(),
         harness: zerohead_server::harness::HarnessOptions {
             home: Some(dir.path().join("home")),

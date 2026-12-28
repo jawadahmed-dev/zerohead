@@ -63,6 +63,7 @@ mod tasks;
 mod teams;
 mod trackers;
 pub use trackers::*;
+mod telemetry;
 mod triggers;
 mod ui_blocks;
 mod wakeups;

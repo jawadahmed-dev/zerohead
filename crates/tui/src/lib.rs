@@ -44,6 +44,7 @@ pub mod tasks_model;
 pub mod team;
 pub mod team_ui;
 pub mod teams;
+pub mod telemetry;
 pub mod theme;
 pub mod trackers;
 pub mod triggers;
@@ -272,6 +273,8 @@ async fn event_loop(
             set_paste(paste);
         }
         terminal.draw(|frame| ui::render(frame, app, now_ms(), mode))?;
+        let shown = app.telemetry_shown();
+        app.chat_calls.extend(shown);
 
         tokio::select! {
             _ = tick.tick() => {

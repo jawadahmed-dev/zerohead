@@ -19,7 +19,7 @@ const shots = process.argv[2] && resolve(process.argv[2])
 if (shots) await mkdir(shots, { recursive: true })
 
 const pagesOfBuild = report.paths
-assert.equal(pagesOfBuild.length, 56)
+assert.equal(pagesOfBuild.length, 57)
 const { policy, buildId, rules, longest } = await run(output, true, exportedRoutes(pagesOfBuild))
 assert.equal(buildId, report.buildId)
 assert.equal(rules, report.csp.rules)
@@ -672,18 +672,26 @@ async function checkDemos() {
   await context.route('**/api/stats', route => route.fulfill({ json: { rows: [
     row('install', '0.9.0', 'linux-x86_64', 'MY', 5), row('update', '0.10.0', 'linux-x86_64', 'MY', 7),
     row('direct', '0.10.0', 'windows-x86_64', 'DE', 11),
-  ] } }))
+  ], app: {
+    totals: { installs: 40, used_month: 31, used_week: 19, had_run: 26, asked: 512, runs: 1840, runs_failed: 96, new_installs: 20, came_back: 9 },
+    days: [{ day: '2026-12-23', installs: 30, used: 14 }, { day: '2026-12-24', installs: 33, used: 17 }],
+    versions: [{ name: '0.35.0', installs: 40 }], platforms: [{ name: 'linux-x86_64', installs: 40 }],
+    countries: [{ name: 'MY', installs: 40 }], tools: [{ name: 'claude_code', installs: 28 }],
+    features: [{ name: 'routines', installs: 11 }], site: [{ name: 'get_started', count: 73 }],
+  } } }))
   await page.goto(url + '/stats', { waitUntil: 'networkidle' })
-  await visible('.stats-summary', '23')
+  await visible('.app-stats', '45%')
+  await visible('.app-stats', 'Claude Code')
+  await visible('.stats-summary[aria-label=Totals]', '23')
   assert.ok(await page.locator('.stats-chart rect').count())
   await page.getByLabel('Version').selectOption('0.10.0')
-  await visible('.stats-summary', '18')
+  await visible('.stats-summary[aria-label=Totals]', '18')
   await page.getByLabel('Country').selectOption('MY')
-  await visible('.stats-summary', '7')
+  await visible('.stats-summary[aria-label=Totals]', '7')
   await page.getByLabel('Platform').selectOption('windows-x86_64')
   await visible('.stats-empty', 'No downloads match')
   await page.getByRole('button', { name: 'Clear filters' }).click()
-  await visible('.stats-summary', '23')
+  await visible('.stats-summary[aria-label=Totals]', '23')
   for (const width of [1280, 360]) {
     await page.setViewportSize({ width, height: 900 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `/stats overflows at ${width}`)

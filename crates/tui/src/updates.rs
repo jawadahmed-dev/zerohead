@@ -152,11 +152,7 @@ pub enum NotesPopupKey {
 }
 
 impl NotesPopup {
-    pub fn from_entries(
-        title: String,
-        entries: &[zerohead_core::update::ReleaseNoteEntry],
-    ) -> Self {
-        let lines = format_notes_lines(entries);
+    pub fn from_lines(title: String, lines: Vec<String>) -> Self {
         let max_scroll = lines.len().saturating_sub(1);
         Self {
             title,
@@ -164,6 +160,13 @@ impl NotesPopup {
             scroll: 0,
             max_scroll: std::cell::Cell::new(max_scroll),
         }
+    }
+
+    pub fn from_entries(
+        title: String,
+        entries: &[zerohead_core::update::ReleaseNoteEntry],
+    ) -> Self {
+        Self::from_lines(title, format_notes_lines(entries))
     }
 
     pub fn key(&mut self, key: crossterm::event::KeyEvent) -> NotesPopupKey {

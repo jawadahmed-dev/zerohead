@@ -800,3 +800,10 @@ export function canChangeSettings(session: {
   if (!session.hosted && !session.isRemote) return true;
   return (session.connection.server?.apiLevel ?? 0) >= REMOTE_SETTINGS_API_LEVEL;
 }
+
+/** Usage statistics (`telemetry.*`, `plan/54`). */
+export const TELEMETRY_API_LEVEL = 82;
+
+export function hasTelemetry(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= TELEMETRY_API_LEVEL;
+}

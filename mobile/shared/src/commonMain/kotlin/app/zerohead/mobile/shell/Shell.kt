@@ -36,9 +36,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import app.zerohead.mobile.character.LocalCast
 import app.zerohead.mobile.data.CompanyChanges
+import app.zerohead.mobile.data.Levels
+import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.data.telemetry
 import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
@@ -66,6 +70,8 @@ fun Shell(phone: Phone) {
         onPauseOrDispose { check.cancel() }
     }
     val companies = rememberLive(computer, "companies", CompanyChanges::list) { computer.companies() }
+    val levels = rememberLevels(computer)
+    val telemetry = rememberLive(computer, "telemetry", { false }, ask = levels.hasTelemetry) { computer.telemetry.status() }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val current = rememberSaveable(saver = keepSection) { mutableStateOf(if (phone.appearance.view == ViewChoice.CHATS) Section.CHATS else Section.HOME) }
     val lastWork = rememberSaveable(saver = keepSection) { mutableStateOf(Section.HOME) }
@@ -99,15 +105,16 @@ fun Shell(phone: Phone) {
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
-        key(company.id) { CompanyShell(phone, company, all, sections, connection) { chosen = it } }
+        key(company.id) { CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it } }
         return
     }
     if (all != null) {
         if (company == null && sections.now == Section.SETTINGS) {
             // The computer's own settings, such as connecting a tool, need no company.
-            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection) {}
+            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection, levels, telemetry) {}
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                TelemetryNotice(computer, levels, telemetry, sections)
                 Box(Modifier.weight(1f)) {
                     FirstCompanyScreen(phone, { sections.open(Section.SETTINGS, AgentToolsRoute) }, { startingFirst = true }) { made, chat ->
                         companies.value = all.filterNot { it.id == made.id } + made
@@ -128,18 +135,26 @@ fun Shell(phone: Phone) {
 }
 
 @Composable
-private fun CompanyShell(phone: Phone, company: Company, companies: List<Company>, sections: Sections, connection: ConnectionState, onCompany: (String) -> Unit) {
+private fun CompanyShell(
+    phone: Phone,
+    company: Company,
+    companies: List<Company>,
+    sections: Sections,
+    connection: ConnectionState,
+    levels: Levels,
+    telemetry: Live<TelemetryStatus>,
+    onCompany: (String) -> Unit,
+) {
     val computer = phone.computer
     val api = remember(computer, company.id) { computer.company(company.id) }
     LaunchedEffect(api) { computer.rpc.follow(if (company.id.isEmpty()) emptySet() else setOf(company.id)) }
     val all = rememberOverview(api)
-    val levels = rememberLevels(computer)
     val state = all.result?.state
     LaunchedEffect(state) { phone.agentsState = state }
     DisposableEffect(phone) { onDispose { phone.agentsState = null } }
     val kept = rememberSaveableStateHolder()
 
-    CompositionLocalProvider(LocalCast provides all.cast) {
+    CompositionLocalProvider(LocalCast provides all.cast, LocalTelemetry provides telemetry) {
         val section = sections.now
         kept.SaveableStateProvider(section.name) {
             // Each section has a way back of its own, which is still there when it is opened again.
@@ -149,12 +164,14 @@ private fun CompanyShell(phone: Phone, company: Company, companies: List<Company
             val place = at?.destination?.label?.toString()
             val first = at != null && nav.previousBackStackEntry == null
             // A page of a computer needs all of the phone.
-            val whole = section == Section.CHATS || at?.destination?.hasRoute<BrowserRoute>() == true
+            val browsing = at?.destination?.hasRoute<BrowserRoute>() == true
+            val whole = section == Section.CHATS || browsing
             val mains = remember { mutableIntStateOf(0) }
             Column(Modifier.fillMaxSize().imePadding()) {
                 if (company.id.isNotEmpty() && !whole) TopOfApp(here, agents = section == Section.HOME && first)
                 Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                     if (!whole) Notices(connection, computer.rpc::retryNow)
+                    if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
                     if (place != null) PlaceRow(here, place, isMain = mains.intValue == 0)
                     CompositionLocalProvider(LocalMainButtons provides mains) {
                         NavHost(nav, section.root, Modifier.weight(1f)) { allScreens(here) }

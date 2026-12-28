@@ -271,6 +271,8 @@ test('/api/stats: only with a valid token of Cloudflare Access', async t => {
     return `${data}.${Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(data))).toString('base64url')}`
   }
   const db = makeFakeDb()
+  // The app's sums have their own test (telemetry.test.mjs).
+  db.batch = async list => list.map(() => ({ results: [] }))
   const statsEnv = { ...env, STATS_DB: db, ACCESS_TEAM: team, ACCESS_AUD: 'app' }
   const ask = (jwt, e = statsEnv) => worker.fetch(new Request('https://zerohead.app/api/stats',
     { headers: jwt ? { 'cf-access-jwt-assertion': jwt } : {} }), e)
@@ -287,7 +289,7 @@ test('/api/stats: only with a valid token of Cloudflare Access', async t => {
   const res = await ask(good)
   assert.equal(res.status, 200)
   assert.equal(res.headers.get('cache-control'), 'private, no-store')
-  assert.deepEqual(await res.json(), { rows: [] })
+  assert.deepEqual((await res.json()).rows, [])
   db.broken = true
   assert.equal((await ask(good)).status, 502)
 })

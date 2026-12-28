@@ -403,6 +403,9 @@ pub(crate) fn dispatch(
                 Ok(zerohead_core::InstanceSettingsResult { settings })
             })
         }
+        "telemetry.status" => call(raw, |_: Empty| crate::telemetry::status(state)),
+        "telemetry.update" => call(raw, |p| crate::telemetry::update(state, &p)),
+        "telemetry.preview" => call(raw, |_: Empty| crate::telemetry::preview(state)),
         _ => Err(RpcError::invalid(format!("unknown method `{method}`")).into()),
     }
 }
@@ -2570,6 +2573,7 @@ mod tests {
                 ..Default::default()
             },
             update: crate::update::UpdateOptions::default(),
+            telemetry: Default::default(),
             composio_cli: crate::ComposioCliOptions::default(),
         })
         .await
