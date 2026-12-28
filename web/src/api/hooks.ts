@@ -64,6 +64,7 @@ import {
 import { isApiError } from "./types";
 import { scopeParams } from "../lib/memoryScope";
 import { knownAgents } from "../lib/team";
+import { inOrder } from "../lib/teams";
 import type {
   Attachment,
   AttachmentsDeleteParams,
@@ -219,6 +220,7 @@ import type {
   AgentId,
   AgentsCreateParams,
   AgentsRunNowParams,
+  AgentsArrangeParams,
   AgentsUpdateParams,
   Approval,
   ApprovalsDecideParams,
@@ -710,6 +712,21 @@ export function useUpdateAgent() {
         });
       }
     },
+  });
+}
+
+/** Puts the live agents in another order, on every device. It shows at once, and goes back on an error. */
+export function useArrangeAgents() {
+  const { client } = useApi();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: AgentsArrangeParams) => client.rpc("agents.arrange", params),
+    onMutate: async ({ company_id, agent_ids }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.agents(company_id) });
+      queryClient.setQueryData<Agent[]>(queryKeys.agents(company_id), (prev) => prev && inOrder(prev, agent_ids));
+    },
+    onSettled: (_answer, _error, { company_id }) =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.agents(company_id) }),
   });
 }
 

@@ -106,6 +106,101 @@ button.tree-row {
 .tree-row[data-depth="4"]::before {
   left: 106px;
 }
+/* A team and everyone in it, in one dotted outline: here and in the sidebar's Team. */
+.team-box {
+  border: 1.5px dotted var(--field-line);
+  border-radius: var(--rounded-card);
+}
+.team-box[data-drop] {
+  border-style: solid;
+  border-color: var(--text);
+}
+.tree-box {
+  margin: 8px 0;
+  padding: 0 10px;
+}
+.tree-box[data-depth] {
+  margin-left: 30px;
+}
+.tree-box[data-depth="2"] {
+  margin-left: 62px;
+}
+.tree-box[data-depth="3"],
+.tree-box[data-depth="4"] {
+  margin-left: 94px;
+}
+.tree-box li:last-child > .tree-row:last-child,
+.tree-box li:last-child > .tree-line > .tree-row,
+.tree-box > .tree-row:last-child {
+  border-bottom: 0;
+}
+/* A row on its way, and the line where it lands. */
+[data-dragged] {
+  opacity: 0.45;
+}
+li[data-drop="before"],
+li[data-drop="after"] {
+  position: relative;
+}
+li[data-drop="before"]::after,
+li[data-drop="after"]::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--text);
+}
+li[data-drop="after"]::after {
+  top: auto;
+  bottom: -1px;
+}
+.tree-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tree-line .tree-row {
+  flex: 1;
+  min-width: 0;
+}
+.tree-moves {
+  display: flex;
+  flex: none;
+}
+.tree-move {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  border-radius: var(--rounded-control);
+  color: var(--text-secondary);
+}
+.tree-move:hover {
+  background: var(--hover);
+}
+.tree-move[aria-disabled="true"] {
+  opacity: 0.35;
+  cursor: default;
+}
+.team-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+.team-bar .team-views {
+  margin-top: 0;
+}
+.arrange-error {
+  margin: 8px 12px;
+  font-size: 13.5px;
+  color: var(--text);
+}
 .you-mark {
   display: inline-grid;
   place-items: center;
@@ -434,6 +529,15 @@ button.tree-row {
   .tree-row[data-depth="3"]::before,
   .tree-row[data-depth="4"]::before {
     left: 54px;
+  }
+  .tree-box {
+    padding: 0 8px;
+  }
+  .tree-box[data-depth] {
+    margin-left: 14px;
+  }
+  .tree-move {
+    width: 44px;
   }
   a.tree-row {
     min-height: 52px;

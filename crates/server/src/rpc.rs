@@ -168,6 +168,7 @@ pub(crate) fn dispatch(
         "agents.archive" => call(raw, |p| agents_archive(state, p)),
         "agents.restore" => call(raw, |p| agents_restore(state, p)),
         "agents.delete" => call(raw, |p| agents_delete(state, p)),
+        "agents.arrange" => call(raw, |p| agents_arrange(state, p)),
         "lenses.list" => call(raw, |p| crate::lenses::list(state, p)),
         "lenses.create" => call(raw, |p| crate::lenses::create(state, p)),
         "lenses.update" => call(raw, |p| crate::lenses::update(state, p)),
@@ -826,7 +827,7 @@ fn agents_list(state: &AppState, p: AgentsListParams) -> Outcome<AgentsListResul
     } else if p.archived == Some(true) {
         db.list_archived_agents()?
     } else {
-        db.list_agents()?
+        db.list_agents_arranged()?
     };
     Ok(AgentsListResult {
         agents: agents.into_iter().map(agent_config::mask_agent).collect(),
@@ -1136,6 +1137,28 @@ fn agents_restore(state: &AppState, p: AgentsGetParams) -> Outcome<AgentResult> 
 fn agents_delete(state: &AppState, p: AgentsGetParams) -> Outcome<Empty> {
     state.engine.delete_agent(&p.company_id, &p.agent_id)?;
     Ok(Empty {})
+}
+
+/// More agents than any company has, so one call cannot fill the database.
+const MAX_ARRANGED: usize = 1_000;
+
+fn agents_arrange(state: &AppState, p: AgentsArrangeParams) -> Outcome<AgentsArrangeResult> {
+    if p.agent_ids.len() > MAX_ARRANGED {
+        return Err(
+            RpcError::invalid(format!("agent_ids holds at most {MAX_ARRANGED} agents")).into(),
+        );
+    }
+    let agent_ids = state
+        .store
+        .company(&p.company_id)?
+        .arrange_agents(&p.agent_ids)?;
+    state.engine.publish(
+        &p.company_id,
+        Event::AgentsArranged {
+            agent_ids: agent_ids.clone(),
+        },
+    );
+    Ok(AgentsArrangeResult { agent_ids })
 }
 
 // Agent harnesses

@@ -7598,6 +7598,16 @@ impl AppState {
                 forget_agent(&mut self.company_data, agent_id);
                 self.refresh_active_composer_catalog_if_changed()
             }
+            Event::AgentsArranged { agent_ids } => {
+                let place = |agent: &Agent| {
+                    agent_ids
+                        .iter()
+                        .position(|id| id == &agent.id)
+                        .unwrap_or(usize::MAX)
+                };
+                self.company_data.agents.sort_by_key(place);
+                EventSideEffect::None
+            }
             Event::TeamUpdated { team } => {
                 upsert_by_id(&mut self.company_data.teams, team.clone(), |t| &t.id, false);
                 self.slash.invalidate_catalog();

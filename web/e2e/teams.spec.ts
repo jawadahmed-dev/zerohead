@@ -134,6 +134,25 @@ for (const size of SIZES) {
       if (!size.isPhone) {
         // The sidebar names each team over its people.
         await expect(page.getByRole("list", { name: /Frontend/ })).toContainText("Fay");
+
+        // ---- The owner's own order: dragged in the sidebar, and kept after a reload ----
+        const side = page.getByRole("list", { name: "Team Design" });
+        const gil = await agent("Gil", "Illustrator", { reports_to: cora });
+        await rpc(page, "agents.update", { company_id, agent_id: gil, team_id: teamId("Design") });
+        await expect(side.getByRole("link")).toHaveText([/Dee/, /Gil/]);
+        await side.getByRole("link", { name: /Gil/ }).dragTo(side.getByRole("link", { name: /Dee/ }), { targetPosition: { x: 60, y: 4 } });
+        await expect(side.getByRole("link")).toHaveText([/Gil/, /Dee/]);
+        await expect(tree.getByRole("link").filter({ hasText: /Gil|Dee/ })).toHaveText([/Gil/, /Dee/]);
+        await page.reload();
+        await expect(side.getByRole("link")).toHaveText([/Gil/, /Dee/]);
+        await rpc(page, "agents.archive", { company_id, agent_id: gil });
+        await expect(side.getByRole("link")).toHaveText([/Dee/]);
+      }
+      await main(page).getByRole("button", { name: "Rearrange" }).click();
+      await expect(tree.getByRole("button", { name: "Move Dee up" })).toBeVisible();
+      await shoot(page, size, "rearrange");
+      await main(page).getByRole("button", { name: "Done" }).click();
+      if (!size.isPhone) {
       }
 
       // ---- One team's sheet ----

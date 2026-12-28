@@ -208,7 +208,9 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// the alerts and live statuses that push sends, over `/ws`. Refused for a relay session.
 /// 85: alerts of the desktop app on or off for one device, and a test (`notices.status`,
 /// `notices.update`, `notices.test`).
-pub const API_LEVEL: u32 = 85;
+/// 86: `agents.list` in the order the owner gave the agents (`agents.arrange`, `agent.arranged`).
+pub const API_LEVEL: u32 = 86;
+pub const AGENT_ORDER_API_LEVEL: u32 = 86;
 pub const NOTICE_CONTROLS_API_LEVEL: u32 = 85;
 pub const NOTICES_API_LEVEL: u32 = 84;
 pub const REACTIONS_API_LEVEL: u32 = 83;

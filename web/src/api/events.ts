@@ -38,6 +38,7 @@ import type {
   UiBlockRecord,
   UiBlockStatus,
 } from "./types";
+import { inOrder } from "../lib/teams";
 
 export interface UiBlocksFilter {
   task_id?: TaskId;
@@ -515,6 +516,13 @@ export function applyEventToQueryCache(
       });
       // New instructions are its approved `soul.md`, and joining the team ends its company access.
       void queryClient.invalidateQueries({ queryKey: queryKeys.botFiles(companyId, agent.id) });
+      return;
+    }
+
+    case "agent.arranged": {
+      queryClient.setQueryData<Agent[]>(queryKeys.agents(companyId), (prev) =>
+        prev && inOrder(prev, frame.data.agent_ids),
+      );
       return;
     }
 

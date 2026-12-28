@@ -40,6 +40,7 @@ import {
 import { onDesktopNavigate } from "../lib/desktop";
 import { listRouteForDetailPath } from "../lib/routes";
 import { agentsByTeam, teamPath } from "../lib/teams";
+import { useArrange } from "./team/useArrange";
 import { useAgentRows } from "../lib/useAgentRows";
 import { useAgentsState, useAgentsStateAttribute, useAgentsStateTab } from "../lib/useAgentsState";
 import { useNow } from "../lib/useNow";
@@ -141,16 +142,12 @@ export function AppShell({ companies }: { companies: Company[] }) {
   const teams = useTeams(activeCompanyId).data;
   const sections = useMemo(() => {
     const lineOf = new Map(rows.map((r) => [r.agent.id, r]));
-    // The lead first, then the pinned ones. The rest keep their place, so no row moves by itself.
-    const rank = (id: string) => {
-      const bot = bots?.bots.find((one) => one.agent_id === id);
-      return bot?.lead ? 0 : bot?.pinned ? 1 : 2;
-    };
-    return agentsByTeam(
-      rows.map((r) => r.agent).sort((a, b) => rank(a.id) - rank(b.id)),
-      teams ?? [],
-    ).map(({ team, agents }) => ({ team, rows: agents.map((a) => lineOf.get(a.id)!) }));
-  }, [bots, rows, teams]);
+    return agentsByTeam(rows.map((r) => r.agent), teams ?? []).map(({ team, agents }) => ({
+      team,
+      rows: agents.map((a) => lineOf.get(a.id)!),
+    }));
+  }, [rows, teams]);
+  const arrange = useArrange(activeCompanyId, state.agents, teams ?? []);
   const needsCount = result?.needs.length ?? 0;
   const anyRunning = (result?.running.length ?? 0) > 0;
   const needsOf = useMemo(() => needsByAgent(result?.needs ?? []), [result]);
@@ -414,7 +411,11 @@ export function AppShell({ companies }: { companies: Company[] }) {
               ) : null}
               <div className="agents">
                 {sections.map(({ team, rows: teamRows }) => (
-                  <div key={team?.id ?? "no-team"} className="side-team">
+                  <div
+                    key={team?.id ?? "no-team"}
+                    className={team ? "side-team team-box" : "side-team"}
+                    {...(team ? arrange.teamProps(team) : {})}
+                  >
                     {team ? (
                       <p className="side-team-label" id={`side-team-${team.id}`}>
                         {teamPath(team, teams ?? [])}
@@ -433,8 +434,14 @@ export function AppShell({ companies }: { companies: Company[] }) {
                           (path) => location.pathname === path || location.pathname.startsWith(`${path}/`),
                         );
                         return (
-                          <li key={agent.id}>
-                            <Link to={openIn(agent)} className="agent-row" aria-current={here ? "page" : undefined}>
+                          <li key={agent.id} {...arrange.rowProps(agent)}>
+                            <Link
+                              to={openIn(agent)}
+                              className="agent-row"
+                              draggable={false}
+                              aria-current={here ? "page" : undefined}
+                              aria-keyshortcuts={arrange.on ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+                            >
                               <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
                               <span className="agent-text">
                                 <span className="agent-name">
@@ -466,6 +473,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
                   </div>
                 ))}
               </div>
+              {arrange.feedback}
             </section>
           ) : (
             <div className="side-no-company">

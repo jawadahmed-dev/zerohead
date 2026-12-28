@@ -1,7 +1,9 @@
 package app.zerohead.mobile.data
 
 import app.zerohead.mobile.model.*
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import app.zerohead.mobile.rpc.ServerEvent
@@ -32,6 +34,11 @@ class AgentsApi internal constructor(private val company: CompanyApi) {
 
     suspend fun delete(agent: String) {
         company.change("agents.delete") { put("agent_id", agent) }
+    }
+
+    /** The order they are listed in on every device: all of them, first to last. */
+    suspend fun arrange(agents: List<String>) {
+        company.change("agents.arrange") { put("agent_ids", JsonArray(agents.map(::JsonPrimitive))) }
     }
 
     suspend fun run(agent: String) {

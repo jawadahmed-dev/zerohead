@@ -320,6 +320,10 @@
 .side-team:first-child .side-team-label {
   margin-top: 2px;
 }
+.side-team.team-box {
+  margin: 8px 0;
+  padding: 3px 0;
+}
 .agent-row {
   display: flex;
   align-items: center;

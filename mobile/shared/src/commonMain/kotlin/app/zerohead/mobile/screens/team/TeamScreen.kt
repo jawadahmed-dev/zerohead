@@ -12,12 +12,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
@@ -45,6 +50,43 @@ fun TeamScreen(here: Here) {
     val runningTasks = here.all.runs.value.orEmpty().filter { it.status == "running" }.mapNotNull { it.taskId }.toSet()
     val waitingTasks = (here.all.approvals.value.orEmpty().filter { it.status == "pending" }.mapNotNull { it.taskId } +
         teamTasksWaiting(openWork, roster, teams).map { it.task.id }).toSet()
+    val work = rememberWork()
+    val canArrange = rememberLevels(here.computer).hasAgentOrder
+    var arranging by remember(here.company.id) { mutableStateOf(false) }
+
+    fun moves(agent: Agent): (@Composable () -> Unit)? = if (!arranging || view == "flow") null else { ->
+        for (by in listOf(-1, 1)) {
+            val next = stepped(roster, teams, agent, by)
+            IconButton(if (by < 0) Lucide.ArrowUp else Lucide.ArrowDown, "Move ${agent.name} ${if (by < 0) "up" else "down"}",
+                enabled = next != null && !work.busy) {
+                work.run {
+                    here.api.agents.arrange(next!!)
+                    here.all.agents.refresh()
+                }
+            }
+        }
+    }
+
+    /** [shift] turns the depth in the tree into the one in the box it stands in. */
+    @Composable
+    fun Box(box: OutlineBox, shift: Int) {
+        val inset = (box.row.depth + shift).coerceAtMost(4) * 18
+        when (val row = box.row) {
+            is OutlineRow.OfAgent -> {
+                val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
+                val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
+                TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset, moves = moves(row.agent))
+                if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
+            }
+            is OutlineRow.OfTeam -> Column(Modifier.padding(start = inset.dp, top = 8.dp, bottom = 8.dp).dottedOutline().padding(horizontal = 8.dp)) {
+                ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
+                    { sheet = row.team.id }, noteLines = Int.MAX_VALUE,
+                    leading = { Badge(row.team.name.take(1).uppercase()) })
+                if (view == "flow") Handoffs(here, given.filter { it.task.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, 0)
+                box.inside.forEach { key(it.key) { Box(it, -row.depth - 1) } }
+            }
+        }
+    }
     val heading = if (here.all.result != null) teamHeading(roster, here.all.lines) else null
     Screen(here.onBack) {
         item {
@@ -62,6 +104,10 @@ fun TeamScreen(here: Here) {
         live(agents, "Loading your team.") {
             if (outline.isNotEmpty() || own.isNotEmpty()) item {
                 Inset(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it }, Modifier.padding(top = 16.dp, bottom = 20.dp))
+                if (canArrange && view == "outline" && roster.size > 1) {
+                    PlainButton(if (arranging) "Done" else "Rearrange", Modifier.padding(bottom = 8.dp)) { arranging = !arranging }
+                }
+                work.error?.let { Note(it, Modifier.padding(bottom = 8.dp)) }
             }
             if (outline.isNotEmpty()) {
                 item {
@@ -80,28 +126,12 @@ fun TeamScreen(here: Here) {
                     }
                     Hairline()
                 }
-                items(outline, key = { row -> when (row) { is OutlineRow.OfAgent -> "agent/${row.agent.id}"; is OutlineRow.OfTeam -> "team/${row.team.id}" } }) { row ->
-                    val inset = (row.depth + 1).coerceAtMost(4) * 18
-                    when (row) {
-                        is OutlineRow.OfAgent -> {
-                            val reports = row.manager?.let { manager -> "Reports to ${manager.name}." }
-                            val leads = row.reports.takeIf { it.isNotEmpty() }?.let { "Leads ${nameList(it.map(Agent::name))}." }
-                            TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset)
-                            if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
-                        }
-                        is OutlineRow.OfTeam -> {
-                            ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
-                                { sheet = row.team.id }, branch(inset), noteLines = Int.MAX_VALUE,
-                                leading = { Badge(row.team.name.take(1).uppercase()) })
-                            if (view == "flow") Handoffs(here, given.filter { it.task.assigneeTeamId == row.team.id }, runningTasks, waitingTasks, inset)
-                        }
-                    }
-                }
+                items(teamBoxes(outline), key = { it.key }) { Box(it, 1) }
             }
             if (own.isNotEmpty()) {
                 item { Label("On their own"); Hairline() }
                 items(own, key = { "own/${it.id}" }) { agent ->
-                    TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0)
+                    TeamAgentRow(here, agent, listOf("Works for you, with its own memory."), 0, moves = moves(agent))
                     if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == agent.id }, runningTasks, waitingTasks, 0)
                 }
             }
@@ -125,7 +155,7 @@ fun TeamScreen(here: Here) {
 internal const val ARCHIVE_DAYS = 30L * 86_400_000L
 
 @Composable
-private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset: Int, archived: Boolean = false) {
+private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset: Int, archived: Boolean = false, moves: (@Composable () -> Unit)? = null) {
     val line = here.all.lines[agent.id]
     val role = listOfNotNull(agent.title.takeIf(String::isNotBlank)?.let(::asSentence)) + reports
     Row(branch(inset).fillMaxWidth().press { here.go(AgentRoute(agent.id)) }
@@ -138,8 +168,27 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset:
             if (line != null && line.short.isNotBlank()) Note(line.short, Modifier.padding(top = 3.dp),
                 color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
         }
+        moves?.invoke()
     }
     Hairline()
+}
+
+private val OutlineBox.key get() = when (val row = row) {
+    is OutlineRow.OfAgent -> "agent/${row.agent.id}"
+    is OutlineRow.OfTeam -> "team/${row.team.id}"
+}
+
+/** A team and everyone in it, as `.team-box` of the web app. */
+@Composable
+private fun Modifier.dottedOutline(): Modifier {
+    val line = Zh.colors.fieldLine
+    return drawBehind {
+        val wide = 1.5.dp.toPx()
+        drawRoundRect(
+            line, cornerRadius = CornerRadius(16.dp.toPx()),
+            style = Stroke(wide, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 2.4f * wide))),
+        )
+    }
 }
 
 @Composable
