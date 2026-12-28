@@ -43,6 +43,22 @@
   translate: calc(-100% + 1px);
   scale: -1 1;
 }
+/* On a window wider than the two, they go on to both sides, each edge meeting its own mirror image. */
+.ridge > .ridge-art::before,
+.ridge > .ridge-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  translate: calc(-200% + 2px);
+}
+.ridge > .ridge-art::after {
+  translate: calc(200% - 2px);
+}
+/* There the valley stays in the middle, with the words. Half the window less one ridge. */
+:is(.hero, .closing) > .ridge {
+  right: max(0px, 50% - var(--ridge-height) * 1800 / 876);
+}
 .ridge-sun {
   position: absolute;
   left: 72.2%;
@@ -861,7 +877,7 @@
     --actor: 84px;
     min-height: 690px;
   }
-  .hero .ridge {
+  .hero > .ridge {
     right: -150px;
   }
   .hero h1 {
@@ -1003,7 +1019,7 @@
   .closing > .inner {
     padding-block: 56px 220px;
   }
-  .closing .ridge {
+  .closing > .ridge {
     right: -120px;
   }
   .guides .inner {

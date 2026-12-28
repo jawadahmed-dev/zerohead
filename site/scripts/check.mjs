@@ -224,7 +224,23 @@ async function switchTheme(page, where) {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
 }
 
-// The words of the first screen stay clear of the hills, where their contrast is too low.
+/** The hills reach both edges of a wide window, and the words over them stay clear of them. */
+async function hillsReachBothEdges(page, where) {
+  const gaps = await page.evaluate(() => ['.hero', '.closing'].filter((name) => {
+    const section = document.querySelector(name).getBoundingClientRect()
+    const pieces = [...document.querySelectorAll(`${name} > .ridge > .ridge-art`)].flatMap((art) => {
+      const { left, right, width } = art.getBoundingClientRect()
+      const more = ['::before', '::after'].filter((side) => getComputedStyle(art, side).backgroundImage !== 'none')
+      return [[left, right], ...more.map((side) => side === '::before' ? [left - 2 * width + 2, right - 2 * width + 2] : [left + 2 * width - 2, right + 2 * width - 2])]
+    }).sort((a, b) => a[0] - b[0])
+    let covered = section.left
+    for (const [left, right] of pieces) if (left <= covered + 0.5) covered = Math.max(covered, right)
+    return covered < section.right - 0.5
+  }))
+  if (gaps.length) fail(`${where}: the hills end before the edge in ${gaps.join(', ')}`)
+}
+
+// The words of the first and the last screen stay clear of the hills, where their contrast is too low.
 async function clearOfHills(page, where) {
   const over = await page.evaluate(async () => {
     const image = new Image()
@@ -236,9 +252,12 @@ async function clearOfHills(page, where) {
     const context = canvas.getContext('2d')
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
     const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
-    const arts = [...document.querySelectorAll('.hero .ridge-art')].map(art => [art.getBoundingClientRect(), art.classList.contains('ridge-left')])
+    const arts = [...document.querySelectorAll(':is(.hero, .closing) > .ridge > .ridge-art')].flatMap((art) => {
+      const box = art.getBoundingClientRect()
+      return [-1, 0, 1].map((n) => [{ left: box.left + n * (2 * box.width - 2), top: box.top, width: box.width, height: box.height }, art.classList.contains('ridge-left')])
+    })
     const out = []
-    for (const element of document.querySelectorAll('.hero :is(h1, .lede, .more-link, .hero-note, .download :is(p, a, li))')) {
+    for (const element of document.querySelectorAll(':is(.hero, .closing) :is(h1, h2, .lede, .under-title, .more-link, .hero-note, .status, summary, .download :is(p, a, li))')) {
       const range = document.createRange()
       range.selectNodeContents(element)
       for (const line of range.getClientRects()) {
@@ -432,6 +451,11 @@ for (const scheme of ['dark', 'light']) {
         return [x, y, width, height]
       })),
   })
+  for (const width of [360, 701, 1440, 1727, 2000, 2330, 2560, 3440, 3840, 5120]) {
+    await page.setViewportSize({ width, height: 900 })
+    await clearOfHills(page, `${width}px`)
+    await hillsReachBothEdges(page, `${width}px`)
+  }
   for (const width of [320, 360, 375, 380, 381, 640, 641, 700, 701, 768, 1140, 1141, 1240, 1241, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await page.evaluate(() => document.fonts.ready)
