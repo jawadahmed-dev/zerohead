@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-28
+
 ### Added
 
-- **Emojis in Chats.** Put an emoji on a bot's reply, in the app, on the phone or in the terminal. The bot sees it with your next message, and it starts no run. Bots can put an emoji on your messages too, and they read the emojis you write as part of what you say.
+- **Emojis in Chats.** Put an emoji on a bot's reply, in the app or in the terminal. The bot sees it with your next message, and it starts no run. Bots can put an emoji on your messages too, and they read the emojis you write as part of what you say.
 
 ## [0.35.0] - 2026-12-28
 
