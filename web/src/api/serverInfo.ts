@@ -807,3 +807,10 @@ export const TELEMETRY_API_LEVEL = 82;
 export function hasTelemetry(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= TELEMETRY_API_LEVEL;
 }
+
+/** Emojis on messages in chats (`bot_chats.react`, and `reactions` of an entry). */
+export const REACTIONS_API_LEVEL = 83;
+
+export function hasReactions(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= REACTIONS_API_LEVEL;
+}

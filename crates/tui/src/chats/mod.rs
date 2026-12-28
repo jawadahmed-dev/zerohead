@@ -70,6 +70,10 @@ impl Facts<'_> {
     fn parity(&self) -> bool {
         self.api_level >= zerohead_core::CHAT_PARITY_API_LEVEL
     }
+    /// Emojis on messages.
+    pub(super) fn reactions(&self) -> bool {
+        self.api_level >= zerohead_core::REACTIONS_API_LEVEL
+    }
     fn handoffs(&self) -> bool {
         self.api_level >= crate::handoffs::HANDOFFS_API_LEVEL
     }
@@ -1671,6 +1675,19 @@ impl Chats {
                     .and_then(|open| open.entries.iter_mut().find(|entry| entry.seq == seq))
                 {
                     entry.starred = starred;
+                }
+                Step::default()
+            }
+            (Ask::React { task, seq, .. }, Got::Reacted(reactions)) => {
+                self.busy = false;
+                self.over = None;
+                if let Some(entry) = self
+                    .open
+                    .as_mut()
+                    .filter(|open| open.task.as_ref() == Some(&task))
+                    .and_then(|open| open.entries.iter_mut().find(|entry| entry.seq == seq))
+                {
+                    entry.reactions = reactions;
                 }
                 Step::default()
             }

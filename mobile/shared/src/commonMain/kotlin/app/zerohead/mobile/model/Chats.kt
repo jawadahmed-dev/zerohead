@@ -148,7 +148,12 @@ data class BotEntry(
     val task: BotTask? = null,
     val handoff: BotAsk? = null,
     @SerialName("as_work") val asWork: Boolean = false,
+    val reactions: List<BotReaction> = emptyList(),
 )
+
+/** An emoji on a message, [by] the `owner` or the `bot`. */
+@Serializable
+data class BotReaction(val by: String, val emoji: String)
 
 @Serializable
 data class BotPage(

@@ -117,6 +117,8 @@ interface Base {
   seq: number;
   created_at: number;
   starred?: boolean;
+  /** An emoji on it: the owner's on a reply, the bot's on a message of the owner. */
+  reaction?: string;
 }
 
 /** A message of the owner that the computer has not confirmed yet. */

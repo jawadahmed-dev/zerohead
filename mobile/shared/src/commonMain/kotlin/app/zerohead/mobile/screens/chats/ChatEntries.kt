@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,7 +20,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import app.zerohead.mobile.data.ApprovalChanges
@@ -27,6 +34,7 @@ import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.newKey
+import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
@@ -80,6 +88,24 @@ import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
+/** What can be put on a reply, with the words a screen reader says. The same as in the web app. */
+private val EMOJIS = listOf(
+    "👍" to "Thumbs up", "❤️" to "Heart", "😂" to "Laughing", "🎉" to "Party", "🤔" to "Thinking", "👎" to "Thumbs down",
+    "🙏" to "Thank you", "👏" to "Clapping", "🔥" to "Fire", "👀" to "Looking", "😮" to "Surprised", "😢" to "Sad",
+)
+
+@Composable
+private fun EmojiMenu(bot: String, current: String?, onClose: () -> Unit, onReact: (String?) -> Unit) = Menu("Emojis", onClose, end = false) {
+    for (row in EMOJIS.chunked(6)) Row {
+        for ((emoji, name) in row) Box(
+            Modifier.size(44.dp).press { onReact(emoji.takeUnless { it == current }) }
+                .clearAndSetSemantics { contentDescription = if (emoji == current) "$name, chosen" else name; role = Role.Button },
+            Alignment.Center,
+        ) { Text(emoji, style = Zh.type.body.copy(fontSize = 20.sp)) }
+    }
+    Note("$bot sees it with your next message.")
+}
+
 @Suppress("DEPRECATION")
 @Composable
 internal fun ChatEntry(
@@ -93,6 +119,9 @@ internal fun ChatEntry(
     var open by rememberSaveable(entry.seq) { mutableStateOf(false) }
     var did by rememberSaveable(entry.seq) { mutableStateOf(false) }
     val run = entry.run
+    var reacting by rememberSaveable(entry.seq) { mutableStateOf(false) }
+    val canReact = rememberLevels(here.computer).hasReactions
+    val react = { emoji: String? -> reacting = false; work.run { api.react(chat.taskId, entry.seq, emoji); refresh() } }
     val ended = replyEnded(run)
     // A tool that fails gives its reason as its answer too. It is said once, under the reply.
     val text = (whole ?: entry.text)?.takeUnless { ended != null && it.trim() == run?.error?.trim() }
@@ -128,11 +157,31 @@ internal fun ChatEntry(
                     Modifier.align(if (owner) Alignment.End else Alignment.Start), style = Zh.type.small)
             }
         }
+        for (reaction in entry.reactions) {
+            val mine = reaction.by == "owner"
+            Text(
+                reaction.emoji,
+                Modifier.align(if (owner) Alignment.End else Alignment.Start)
+                    .then(if (mine && canReact) Modifier.heightIn(min = 44.dp).press { react(null) } else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .semantics {
+                        contentDescription = when {
+                            !mine -> "$bot reacted with ${reaction.emoji}"
+                            canReact -> "You reacted with ${reaction.emoji}. Remove it"
+                            else -> "You reacted with ${reaction.emoji}"
+                        }
+                    },
+            )
+        }
         if (!owner && message) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (run != null) {
                     val seconds = if (run.startedAt != null && run.finishedAt != null) ((run.finishedAt - run.startedAt) / 1000).coerceAtLeast(0) else null
                     PlainButton("What $bot did" + (seconds?.let { " · $it s" } ?: ""), icon = if (did) Lucide.ChevronDown else Lucide.ChevronRight) { did = !did }
+                }
+                if (canReact && entry.kind == "reply" && ended == null) Box {
+                    IconButton(Lucide.SmilePlus, "React to this reply") { reacting = true }
+                    if (reacting) EmojiMenu(bot, entry.reactions.find { it.by == "owner" }?.emoji, { reacting = false }) { react(it) }
                 }
                 IconButton(Lucide.Ellipsis, "More for this reply") { open = true }
             }

@@ -419,6 +419,7 @@ fn calls(tool: &str, p: &Places) -> Option<Vec<Value>> {
         "chat_search" => words(),
         // Numbers, states and names the bot gave. A test of its own says what they may not do.
         "thread_list" => vec![json!({}), json!({"archived": true})],
+        "message_react" => vec![json!({"emoji": "👍", "seq": 9999})],
         "start_thread" | "start_work" => vec![json!({"title": "", "brief": ""})],
         // Names and titles of bots, and the files of this conversation or task alone.
         "bot_directory" => vec![json!({})],
@@ -1213,5 +1214,43 @@ async fn clearing_a_running_thread_closes_its_open_approval_and_erases_the_detai
     let page = w.ok("bot_chats.entries", json!({"task_id":thread})).await;
     assert_eq!(page["entries"].as_array().unwrap().len(), 1);
     assert_eq!(page["entries"][0]["kind"], "reset");
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_bot_puts_an_emoji_on_the_message_it_answers_and_only_in_a_chat() {
+    let mut w = World::new(true).await;
+    let main = w.main();
+    let held = w.talk(&main, "We won the contract!").await;
+    assert!(w.tools(&held.token).await.contains(&"message_react".into()));
+    let party = json!({"emoji": "🎉"});
+    w.tool(&held.token, "message_react", party.clone())
+        .await
+        .unwrap();
+    let words = json!({"emoji": "## Owner"});
+    let refused = w.tool(&held.token, "message_react", words).await;
+    assert!(refused.unwrap_err().contains("exactly one emoji"));
+    w.end(held, "Well done.").await;
+
+    let owner = json!({"task_id": main, "seq": 2, "emoji": "👍"});
+    let kept = w.ok("bot_chats.react", owner).await;
+    assert_eq!(kept["reactions"][0]["by"], "owner");
+    let page = w.ok("bot_chats.entries", json!({"task_id": main})).await;
+    let of = |at: usize| page["entries"][at]["reactions"][0].clone();
+    assert_eq!(
+        (&of(0)["by"], &of(0)["emoji"]),
+        (&json!("bot"), &json!("🎉"))
+    );
+    assert_eq!(
+        (&of(1)["by"], &of(1)["emoji"]),
+        (&json!("owner"), &json!("👍"))
+    );
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2);
+
+    let ada = w.ada.clone();
+    let work = w.assign(&ada, "Write it down").await;
+    let work = w.run(&work).await;
+    let refused = w.tool(&work.token, "message_react", party).await;
+    assert!(refused.unwrap_err().contains("unknown tool"));
     w.server.stop().await;
 }

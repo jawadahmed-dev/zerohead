@@ -204,6 +204,14 @@ pub(crate) enum AgentAction {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// Put one emoji on a message of the owner in the chat you are in (`message_react`).
+    React {
+        /// Leave it out to take your emoji away.
+        emoji: Option<String>,
+        /// The number of the message. Without it: the newest one you answer.
+        #[arg(long)]
+        seq: Option<i64>,
+    },
     /// Start and look after your threads from your main chat with the owner (`start_thread`,
     /// `thread_*`).
     Thread {
@@ -1521,6 +1529,13 @@ fn outcome(action: AgentAction) -> Result<String, String> {
                 arguments["limit"] = json!(limit);
             }
             ("chat_search".into(), arguments)
+        }
+        AgentAction::React { emoji, seq } => {
+            let mut arguments = object([("emoji", emoji)]);
+            if let Some(seq) = seq {
+                arguments["seq"] = json!(seq);
+            }
+            ("message_react".into(), arguments)
         }
         AgentAction::Thread { action } => thread_action_to_tool(action),
         AgentAction::Work {

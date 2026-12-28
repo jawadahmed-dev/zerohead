@@ -1813,6 +1813,10 @@ impl CompanyDb {
                 "DELETE FROM bot_chat_stars WHERE chat_task_id = ?1 AND seq = ?2",
                 params![chat.as_str(), seq],
             )?;
+            tx.execute(
+                "DELETE FROM bot_chat_reactions WHERE chat_task_id = ?1 AND seq = ?2",
+                params![chat.as_str(), seq],
+            )?;
             tx.execute("DELETE FROM task_comments WHERE id = ?1", [&comment])?;
             // A thread that got its name from these words has none again.
             tx.execute(

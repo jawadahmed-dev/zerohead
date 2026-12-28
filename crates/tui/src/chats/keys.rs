@@ -4,8 +4,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use zerohead_core::{
     Agent, AgentId, BotChatsSettingsParams, BotConversation, BotEntry, BotEntryKind, BotThread,
-    BotWait, ChatSettingFrom, ContextSource, RunId, StartChange, SummaryState, ThreadFrom,
-    ThreadState,
+    BotWait, ChatSettingFrom, ContextSource, ReactionBy, RunId, StartChange, SummaryState, TaskId,
+    ThreadFrom, ThreadState,
 };
 
 use super::calls::{Ask, Place, WhyWhole};
@@ -15,8 +15,33 @@ use super::words::{self, Fix};
 use super::{Anchor, Archived, Chats, Facts, Find, OutState, Outside, Quote, RowId, Step};
 use crate::models::{effort_label, resolve_model};
 
+/// The emojis offered for a reply, the first of those in the other apps.
+const REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "🤔", "👎"];
+
 /// Rows a long entry moves with one press.
 const SCROLL_ROWS: usize = 3;
+
+fn reaction_menu(task: &TaskId, entry: &BotEntry) -> Over {
+    let act = |emoji: Option<&str>| {
+        Act::Do(Box::new(Ask::React {
+            task: task.clone(),
+            seq: entry.seq,
+            emoji: emoji.map(str::to_owned),
+        }))
+    };
+    let mut items: Vec<Item> = ('1'..)
+        .zip(REACTIONS)
+        .map(|(key, emoji)| item(key, emoji, act(Some(emoji))))
+        .collect();
+    if entry
+        .reactions
+        .iter()
+        .any(|reaction| reaction.by == ReactionBy::Owner)
+    {
+        items.push(item('0', "Remove your emoji", act(None)));
+    }
+    Over::menu("React", items)
+}
 
 /// `/model`, `/effort` and their short names open the form, which asks before it changes anything.
 fn is_model_command(text: &str) -> bool {
@@ -819,6 +844,13 @@ impl Chats {
                     starred: !entry.starred,
                 })),
             ));
+            if facts.reactions() && entry.kind == BotEntryKind::Reply {
+                items.push(item(
+                    'e',
+                    "React with an emoji…",
+                    Act::Show(Box::new(reaction_menu(&task, entry))),
+                ));
+            }
             if !closed && chat.is_main {
                 items.push(item(
                     'T',

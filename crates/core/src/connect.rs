@@ -203,7 +203,9 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 81: signing in to an agent tool from the app (`harness.sign_in_start`, `_code`, `_cancel`, and
 /// `can_sign_in` and `signing_in` of a harness).
 /// 82: usage statistics (`telemetry.status`, `telemetry.update`, `telemetry.preview`; `plan/54`).
-pub const API_LEVEL: u32 = 82;
+/// 83: emojis on messages in chats (`bot_chats.react`, and `reactions` of an entry).
+pub const API_LEVEL: u32 = 83;
+pub const REACTIONS_API_LEVEL: u32 = 83;
 pub const TELEMETRY_API_LEVEL: u32 = 82;
 pub const HARNESS_SIGN_IN_API_LEVEL: u32 = 81;
 pub const REMOTE_SETTINGS_API_LEVEL: u32 = 80;

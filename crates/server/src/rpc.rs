@@ -326,6 +326,7 @@ pub(crate) fn dispatch(
         "bot_chats.take_back" => call(raw, |p| crate::bot_chats::take_back(state, p)),
         "bot_chats.read" => call(raw, |p| crate::bot_chats::read(state, p)),
         "bot_chats.star" => call(raw, |p| crate::bot_chats::star(state, p)),
+        "bot_chats.react" => call(raw, |p| crate::bot_chats::react(state, p)),
         "bot_chats.settings" => call(raw, |p| crate::bot_chats::settings(state, p)),
         "bot_chats.stop" => call(raw, |p| crate::bot_chats::stop(state, p)),
         "bot_chats.retry" => call(raw, |p| crate::bot_chats::retry(state, p)),

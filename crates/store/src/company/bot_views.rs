@@ -514,6 +514,7 @@ fn entry_view(
         by_itself: entry.kind == BotEntryKind::Brought && entry.run_id.is_some(),
         as_work: false,
         attachments: Vec::new(),
+        reactions: super::reactions::of_entry(conn, &entry.chat, entry.seq)?,
     };
     let mut work = Vec::new();
     let mut asked = None;
