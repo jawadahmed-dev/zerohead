@@ -36,6 +36,15 @@ describe("device key", () => {
     expect(await sha256Base64Url(raw)).toBe(keyGen.device_key.public_key_sha256_base64url);
   });
 
+  it("refuses a public key of another curve", async () => {
+    const { publicKey } = (await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-384" },
+      false,
+      ["deriveBits"],
+    )) as CryptoKeyPair;
+    await expect(exportPublicKey(publicKey)).rejects.toThrow(/P-256/);
+  });
+
   it("is created once, saved, and reused by later clients", async () => {
     const keyStore = new MemoryKeyStore();
     expect(await keyStore.load()).toBeNull();
@@ -106,7 +115,42 @@ describe("forgetting the device", () => {
   });
 });
 
+describe("storage that does not work", () => {
+  it("says that another tab still uses the storage, and does not wait for it", async () => {
+    const dbName = `zerohead-test-${crypto.randomUUID()}`;
+    await new IndexedDbPinStore(dbName).pin("computer-1", new Uint8Array([9]));
+    const other = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open(dbName, 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    await expect(deleteDeviceStorage(dbName)).rejects.toThrow(/another tab/);
+    other.close();
+  });
+
+  it("reports a database it cannot open", async () => {
+    const dbName = `zerohead-test-${crypto.randomUUID()}`;
+    // A later version made this database, so version 1 cannot be opened any more.
+    await new Promise<void>((resolve) => {
+      const open = indexedDB.open(dbName, 2);
+      open.onsuccess = () => {
+        open.result.close();
+        resolve();
+      };
+    });
+    await expect(new IndexedDbKeyStore(dbName).load()).rejects.toMatchObject({ name: "VersionError" });
+  });
+});
+
 describe("computer pins", () => {
+  it("keep their own copy, so the caller's bytes can change", async () => {
+    const pins = new MemoryPinStore();
+    const key = new Uint8Array([1, 2, 3]);
+    await pins.pin("computer-1", key);
+    key.fill(0);
+    expect(Array.from((await pins.get("computer-1"))!)).toEqual([1, 2, 3]);
+  });
+
   it.each([
     ["memory", () => new MemoryPinStore()],
     ["IndexedDB", () => new IndexedDbPinStore(`zerohead-test-${crypto.randomUUID()}`)],

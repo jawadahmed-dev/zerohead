@@ -9,3 +9,7 @@ web/e2e/screenshots/
 web/playwright-report/
 web/test-results/
 dist-hosted/
+connect/.stryker-tmp/
+connect/reports/
+web/.stryker-tmp/
+web/reports/

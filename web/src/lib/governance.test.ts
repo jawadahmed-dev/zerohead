@@ -107,6 +107,10 @@ describe("totalCosts", () => {
   it("reports no unpriced usage or estimates when there are none", () => {
     const t = totalCosts([{ agent_id: "a", cost_e7: 1_000_000, estimated_cost_e7: 0, unpriced_input_tokens: 0, unpriced_output_tokens: 0 }]);
     expect(t.hasUnpriced).toBe(false);
+    // Usage of only one kind has no price either, and must not look as if all of it had one.
+    const row = { agent_id: "a", cost_e7: 0, estimated_cost_e7: 0, unpriced_input_tokens: 0, unpriced_output_tokens: 0 };
+    expect(totalCosts([{ ...row, unpriced_input_tokens: 1 }]).hasUnpriced).toBe(true);
+    expect(totalCosts([{ ...row, unpriced_output_tokens: 1 }]).hasUnpriced).toBe(true);
     expect(t.hasEstimated).toBe(false);
   });
 });
@@ -188,6 +192,12 @@ describe("budget incidents helpers", () => {
     ).toBe("Ada's budget");
     expect(incidentAmountsSummary(base)).toBe("$0.60 of $1.00 limit ($0.50 held back per run)");
     expect(incidentAmountsSummary({ ...base, kind: "stop" })).toBe("$0.60 of $1.00 limit");
+    expect(incidentAmountsSummary({ ...base, reservation_e7: 0 })).toBe("$0.60 of $1.00 limit");
+    const team = { ...base, budget_scope: "team" as const, budget_team_id: "t1" };
+    expect(incidentBudgetLabel(team, agents, new Map([["t1", { name: "Design" }]]))).toBe("Design's budget");
+    expect(incidentBudgetLabel(team, agents)).toBe("A team budget");
+    expect(incidentBudgetLabel({ ...team, budget_team_id: undefined }, agents)).toBe("A team budget");
+    expect(incidentBudgetLabel({ ...base, budget_scope: "agent", budget_agent_id: "gone" }, agents)).toBe("An agent budget");
   });
 });
 
@@ -226,6 +236,15 @@ describe("usage windows", () => {
     expect(isWindowHoldCapped(full)).toBe(false);
   });
 
+  it("is capped only while it is full, and not at exactly 8 days", () => {
+    const eight = { ...full, resets_at: NOW + 8 * 86_400_000, observed_at: NOW };
+    expect(isWindowHoldCapped(eight)).toBe(false);
+    expect(isWindowHoldCapped({ ...eight, resets_at: eight.resets_at + 1 })).toBe(true);
+    expect(isWindowHoldCapped({ ...eight, resets_at: eight.resets_at + 1, used_pct: 99 })).toBe(false);
+    expect(isWindowHoldCapped({ ...eight, resets_at: null })).toBe(false);
+    expect(isWindowExhausted(full, full.resets_at!)).toBe(false);
+  });
+
   it("groups by adapter and orders labels", () => {
     const groups = groupWindowsByAdapter([
       { ...full, label: "7-day" },
@@ -234,6 +253,7 @@ describe("usage windows", () => {
     ]);
     expect(groups.map((g) => g.adapter)).toEqual(["claude_code", "codex"]);
     expect(groups[0]!.windows.map((w) => w.label)).toEqual(["5-hour", "7-day"]);
+    expect(groupWindowsByAdapter([{ ...full, adapter: "codex" }, full]).map((g) => g.adapter)).toEqual(["claude_code", "codex"]);
   });
 });
 
@@ -398,6 +418,64 @@ describe("why an agent is held", () => {
       2,
     );
     expect(holds.map((h) => h.rule)).toEqual(["budget", "usage", "hourly_limit", "approval"]);
+  });
+
+  it("shows a typed hold once, also when the reason says the same", () => {
+    const twice = (hold: object, hold_reason: string) =>
+      agentHolds({ ...AGENT, holds: [hold] as never, hold_reason }, NOW, 0).map((item) => item.rule);
+    expect(twice({ type: "spend_fault" }, SPEND_FAULT_HOLD_REASON)).toEqual(["spend_fault"]);
+    expect(twice({ type: "budget_reached", scope: "agent", budget_id: "b" }, "monthly budget reached")).toEqual(["budget"]);
+    expect(twice({ type: "budget_reserved", scope: "agent", budget_id: "b" }, "waiting for a running run to finish")).toEqual(["budget_reserved"]);
+    expect(twice({ type: "usage_exhausted", adapter: "codex", label: "five_hour", resets_at: NOW + 1 }, "subscription usage is full")).toEqual(["usage"]);
+    expect(twice({ type: "sandbox_required" }, "sandbox required for low-trust agent")).toEqual(["sandbox_required"]);
+  });
+
+  it("reads every reason an older computer gives without a typed hold", () => {
+    const from = (hold_reason: string, over = {}) => agentHolds({ ...AGENT, hold_reason, ...over }, NOW, 0);
+    expect(from("waiting for a running run to finish")).toMatchObject([{ rule: "budget_reserved", tone: "info", to: "/runs" }]);
+    expect(from("sandbox required for low-trust agent")).toMatchObject([{ rule: "sandbox_required", tone: "warning", to: "/projects" }]);
+    expect(from("subscription usage is full")).toMatchObject([{ rule: "usage", title: expect.stringContaining("Claude Code") }]);
+    // The time of the reset is known here, so the line with the time is the one that is shown.
+    expect(from("subscription usage is full", { usage_limited_until: NOW + 1 }).map((item) => item.key)).toEqual(["flag:usage"]);
+    expect(from("subscription usage is full", { usage_limited_until: NOW }).map((item) => item.key)).toEqual(["reason:usage:0"]);
+    // Being over the limit says more than waiting for a run, and a fault more than both.
+    expect(from("monthly budget reached; waiting for a running run to finish").map((item) => item.rule)).toEqual(["budget"]);
+    expect(from(`${SPEND_FAULT_HOLD_REASON}; monthly budget reached; waiting for a running run to finish`).map((item) => item.rule)).toEqual(["spend_fault"]);
+    expect(from(` ;; ${SPEND_FAULT_HOLD_REASON} ; `)).toHaveLength(1);
+    expect(from("monthly budget reached; monthly budget reached;")).toHaveLength(1);
+    expect(from("  ")).toEqual([]);
+  });
+
+  it("names the team whose budget holds it, and what no model can run until", () => {
+    const one = (hold: object) => agentHolds({ ...AGENT, holds: [hold] as never }, NOW, 0)[0];
+    expect(one({ type: "budget_reached", scope: "team", budget_id: "b" })!.title).toContain("its team's monthly budget");
+    expect(one({ type: "budget_reserved", scope: "team", budget_id: "b" })!.title).toContain("its team's budget");
+    expect(one({ type: "budget_reserved", scope: "company", budget_id: "b" })!.title).toContain("the company budget");
+    expect(one({ type: "budget_reserved", scope: "agent", budget_id: "b" })!.title).toContain("this agent's budget");
+    const tried = { type: "fallback_exhausted", earliest_retry_at: NOW + 60_000, reasons: ["Codex full", "Pi signed out"] };
+    expect(one(tried)).toMatchObject({ rule: "usage", title: "Held: primary and fallback models are unavailable (Codex full; Pi signed out)." });
+    expect(one(tried)!.ends).toContain("2026-11-29 13:31 UTC");
+    expect(one({ ...tried, reasons: [] })!.title).toBe("Held: primary and fallback models are unavailable.");
+    expect(one({ type: "sandbox_required" })).toMatchObject({ rule: "sandbox_required", to: "/projects" });
+    expect(one({ type: "moon_phase" })).toMatchObject({ rule: "unknown", title: "Held: moon_phase" });
+    expect(one({})).toMatchObject({ title: "Held: unknown hold" });
+  });
+
+  it("is free the moment a time is over, on the line and in the answer alike", () => {
+    const cases = [
+      (at: number) => ({ holds: [{ type: "usage_exhausted", adapter: "codex", label: "five_hour", resets_at: at }] }),
+      (at: number) => ({ holds: [{ type: "fallback_exhausted", earliest_retry_at: at, reasons: [] }] }),
+      (at: number) => ({ usage_limited_until: at }),
+      (at: number) => ({ limited_until: at }),
+    ];
+    for (const held of cases) {
+      for (const [at, is] of [[NOW + 1, true], [NOW, false], [NOW - 1, false]] as const) {
+        const agent = { ...AGENT, ...held(at) } as Agent;
+        expect([isHeld(agent, NOW), agentHolds(agent, NOW, 0).length > 0]).toEqual([is, is]);
+      }
+    }
+    expect([isHeld({ ...AGENT, hold_reason: "x" }, NOW), isHeld({ ...AGENT, hold_reason: " " }, NOW)]).toEqual([true, false]);
+    expect(isHeld({ ...AGENT, holds: [{ type: "sandbox_required" }] as never }, NOW)).toBe(true);
   });
 
   it("counts pending approvals per agent and ignores decided ones", () => {

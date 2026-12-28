@@ -1,3 +1,6 @@
+import type { AdapterKind } from "../api/types";
+import { ADAPTER_LABELS } from "./format";
+
 /** Maximum compressed `.zerohead.tar.gz` size allowed over WebSocket / Connect upload. */
 export const MAX_ARCHIVE_UPLOAD_BYTES = 1_400_000;
 
@@ -20,23 +23,7 @@ export function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
+/** A tool a newer computer has keeps its own word. */
 export function adapterDisplayName(adapter: string): string {
-  switch (adapter) {
-    case "claude_code":
-      return "Claude Code";
-    case "codex":
-      return "Codex";
-    case "cursor":
-      return "Cursor";
-    case "opencode":
-      return "OpenCode";
-    case "pi":
-      return "Pi";
-    case "process":
-      return "Process";
-    case "http":
-      return "HTTP";
-    default:
-      return adapter;
-  }
+  return Object.hasOwn(ADAPTER_LABELS, adapter) ? ADAPTER_LABELS[adapter as AdapterKind] : adapter;
 }

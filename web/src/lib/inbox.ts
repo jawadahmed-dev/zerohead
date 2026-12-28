@@ -461,7 +461,8 @@ function stripMarkdownLinks(text: string): string {
   return out;
 }
 
-function stripInlineMarkdown(line: string): string {
+/** One line without its Markdown marks. What stands in a code span stays as it was written. */
+export function stripInlineMarkdown(line: string): string {
   let s = line
     .replace(/^#{1,6}\s+/, "")
     .replace(/\s+#+\s*$/, "")
@@ -469,7 +470,8 @@ function stripInlineMarkdown(line: string): string {
     .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
     .replace(/^\[[ xX]\]\s+/, "");
   s = stripMarkdownLinks(s);
-  s = s.replace(/`([^`]+)`/g, "$1");
+  const code: string[] = [];
+  s = s.replace(/`([^`]+)`/g, (_span, inside: string) => `\uE000${code.push(inside) - 1}\uE001`);
   // Unwrap nested emphasis/strong/strikethrough delimiters cleanly (including ***x***, **a *b* c**, **a *b***, _x_, ~~x~~).
   let prev = "";
   for (let pass = 0; pass < 4 && s !== prev; pass += 1) {
@@ -485,6 +487,7 @@ function stripInlineMarkdown(line: string): string {
   }
   // Unescape CommonMark backslash-escaped ASCII punctuation.
   s = s.replace(/\\([\\`*_[\]()<>|~:#!+-])/g, "$1");
+  s = s.replace(/\uE000(\d+)\uE001/g, (mark, at: string) => code[Number(at)] ?? mark);
   return s.replace(/\s+/g, " ").trim();
 }
 

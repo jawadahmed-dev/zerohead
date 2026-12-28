@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, HireRequest, Project } from "../api/types";
-import { decidedWords, deleteSummary, hireFacts, hireSummary, ownInstructionsChoice, ownInstructionsWords } from "./hiring";
+import { decidedWords, deleteSummary, hireFacts, hireSummary, ownInstructionsChoice, ownInstructionsCurrent, ownInstructionsWords } from "./hiring";
 
 const hire: HireRequest = {
   name: "Bo",
@@ -109,6 +109,71 @@ describe("a hire in words", () => {
     ]);
   });
 
+  // What is left out here is agreed to without being seen.
+  it("says every power and setting the hire asks for", () => {
+    const facts = (over: Partial<HireRequest>) =>
+      Object.fromEntries(hireFacts({ ...hire, ...over }).map(({ label, value }) => [label, value]));
+    expect(facts({ team_name: "Design", team_id: "t1" }).Team).toBe("Design");
+    expect(facts({ team_id: "t1" }).Team).toBe("t1");
+    expect(facts({ heartbeat_interval_s: 3600 }).Wakes).toBe("Every hour");
+    expect([facts({ trust: "trusted" })["Memory trust"], facts({ trust: "low" })["Memory trust"]]).toEqual(["Trusted", "Low"]);
+    for (const [on, word] of [[true, "On"], [false, "Off"]] as const) {
+      expect(facts({ can_edit_own_instructions: on })["Can change its own instructions"]).toBe(word);
+      expect(facts({ use_all_connectors: on })["Uses every connector"]).toBe(word);
+    }
+    expect(facts({ workspace_mode: "worktree" }).Workspace).toBe("Worktree");
+    expect(facts({ project_ids: ["p9"] }).Projects).toBe("p9");
+    expect(facts({ project_ids: [], default_project_id: "p9" })).not.toHaveProperty("Projects");
+    // Without a value nothing is said, not even "Off".
+    expect(Object.keys(facts({}))).toEqual(["Name", "Role", "Tool", "Why"]);
+  });
+
+  it("says the tool's settings, with names of secrets and never what they hold", () => {
+    const adapter_config = {
+      model: "sonnet", permission_mode: "bypassPermissions", later_setting: 3, later_switch: false, empty: "", none: null,
+      env: { B_TOKEN: "hunter2", A_TOKEN: { set: true } },
+    };
+    const facts = hireFacts({ ...hire, adapter_config });
+    const words = facts.map(({ label, value }) => `${label}: ${value}`);
+    expect(words).toContain("Permission mode: bypassPermissions");
+    expect(words).toContain("later_setting: 3");
+    expect(words).toContain("later_switch: Off");
+    expect(words).toContain("Environment: A_TOKEN, B_TOKEN");
+    expect(JSON.stringify(facts)).not.toContain("hunter2");
+    expect(facts.some(({ label }) => ["empty", "none", "env", "model"].includes(label))).toBe(false);
+    // Each once, in an order that does not change, and nothing that has no words of its own.
+    expect(new Set(facts.map(({ label }) => label)).size).toBe(facts.length);
+    const odd = hireFacts({ ...hire, adapter_config: { zeta: "z", alpha: ["a"], beta: "b", permission_mode: "", effort: null } });
+    expect(odd.slice(3, -1)).toEqual([{ label: "beta", value: "b" }, { label: "zeta", value: "z" }]);
+    const web = hireFacts({ ...hire, adapter: "http", adapter_config: { headers: { Authorization: "hunter2" } } });
+    expect(web).toContainEqual({ label: "Headers", value: "Authorization" });
+    expect(hireFacts({ ...hire, adapter_config: { env: {} } }).map(({ label }) => label)).not.toContain("Environment");
+  });
+
+  it("says what was sent to a tracker, or that nothing was", () => {
+    const details = JSON.stringify({
+      integration_id: "i", integration_name: "Eng", kind: "linear", task_id: "t", task_number: 1, external_id: "x", external_key: "ENG-1",
+      external_url: "https://linear.app/x", actor: "user", action: { type: "post_comment", body: "b", comment_id: "c" },
+    });
+    const saved = approval({ kind: "tracker_write", details, hire: undefined });
+    expect(decidedWords("approved", saved, "Ada", false)).toBe("Approved. Sent the update to Linear (ENG-1).");
+    expect(decidedWords("rejected", saved, "Ada", false)).toBe("Rejected. Nothing was sent to Linear (ENG-1).");
+    expect(decidedWords("rejected", { ...saved, details: "" }, "Ada", false)).toBe("Rejected. Nothing was sent to the external tracker.");
+  });
+
+  it("does not call a change made that the computer refused", () => {
+    const change = approval({ kind: "automation_change", hire: undefined, status: "rejected", reason: " The routine is gone. " });
+    expect(decidedWords("approved", change, "Ada", false)).toBe("The routine is gone.");
+    expect(decidedWords("approved", { ...change, reason: " " }, "Ada", false)).toBe("The change was not made.");
+    expect(decidedWords("approved", { ...change, status: "approved" }, "Ada", false)).toBe("Approved. Ada will run again once.");
+    expect(decidedWords("rejected", change, "Ada", false)).toBe("Rejected. Ada will run again once.");
+    expect(decidedWords("approved", approval({ status: "rejected" }), "Ada", false)).toMatch(/^Not hired\. Nothing was made\./);
+    const tim = { agent_id: "tim", name: "Tim", title: "Toolsmith" };
+    const refused = approval({ status: "rejected", hire: undefined, delete: tim });
+    expect(decidedWords("approved", refused, "Ada", false)).toMatch(/^Not deleted\. Nothing was deleted\./);
+    expect(decidedWords("rejected", refused, "Ada", false)).toBe("Rejected. Ada will run again once.");
+  });
+
   it("says what the decision did", () => {
     const hired = approval({ status: "approved", hire: { ...hire, agent_id: "bo" } });
     expect(decidedWords("approved", hired, "Ada", false)).toBe(
@@ -149,6 +214,10 @@ describe("own instructions", () => {
     expect(ownInstructionsWords(null, true)).toBe("Company setting (On)");
     expect(ownInstructionsWords(true, false)).toBe("On");
     expect(ownInstructionsWords(false, true)).toBe("Off");
+  });
+
+  it("chooses what the agent has now", () => {
+    expect([undefined, null, true, false].map(ownInstructionsCurrent)).toEqual(["company", "company", "on", "off"]);
   });
 
   it("turns a choice into what agents.update sends", () => {
