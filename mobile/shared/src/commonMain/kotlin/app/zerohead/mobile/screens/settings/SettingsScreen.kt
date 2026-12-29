@@ -38,7 +38,7 @@ import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.flow.first
 
-/** The five parts of Settings, with the names of `web/src/lib/settings.ts`. */
+/** The five parts of Settings, with the names of `contract/settingsIndex.ts`. */
 enum class SettingsSection(val label: String, val icon: ImageVector) {
     GENERAL("General", Lucide.SlidersHorizontal),
     COMPANY("Your team’s rules", Lucide.Building2),

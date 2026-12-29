@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { RunEvent, RunLogEntry } from "../api/types";
-import claudeText from "./fixtures/events/claude-text.json";
-import claudeTool from "./fixtures/events/claude-tool.json";
-import codexTool from "./fixtures/events/codex-tool.json";
-import cursorDocs from "./fixtures/events/cursor-docs.json";
-import cursorMcp from "./fixtures/events/cursor-mcp.json";
-import cursorUnknown from "./fixtures/events/cursor-unknown.json";
-import piPieces from "./fixtures/events/pi-pieces.json";
-import piTool from "./fixtures/events/pi-tool.json";
+import claudeText from "../../../contract/fixtures/events/claude-text.json";
+import claudeTool from "../../../contract/fixtures/events/claude-tool.json";
+import codexTool from "../../../contract/fixtures/events/codex-tool.json";
+import cursorDocs from "../../../contract/fixtures/events/cursor-docs.json";
+import cursorMcp from "../../../contract/fixtures/events/cursor-mcp.json";
+import cursorUnknown from "../../../contract/fixtures/events/cursor-unknown.json";
+import piPieces from "../../../contract/fixtures/events/pi-pieces.json";
+import piTool from "../../../contract/fixtures/events/pi-tool.json";
 import {
   describeRun,
   latestStep,

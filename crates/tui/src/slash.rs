@@ -16,7 +16,7 @@ use zerohead_core::{
     SlashSurface, StandaloneChatId, TaskId, TeamId, enum_str,
 };
 
-use crate::client::RpcClient;
+use crate::client::{RpcClient, TuiCalls};
 use crate::confirm::{Confirm, ConfirmKey};
 use crate::memory_ui::clean;
 use crate::models::{ModelCatalogs, effort_label, resolve_model};

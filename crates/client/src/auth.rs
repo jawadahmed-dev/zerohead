@@ -10,7 +10,7 @@ use zerohead_core::DeviceId;
 use zerohead_core::rpc::{ErrorBody, PairRequest, PairResponse};
 use zerohead_store::Store;
 
-use crate::TuiError;
+use crate::ClientError;
 
 pub const CREDENTIAL_FILE: &str = "tui-device.json";
 const TEMPORARY_FILE: &str = "tui-device.json.tmp";
@@ -39,12 +39,12 @@ pub fn credential_path(home: &Path) -> PathBuf {
 /// Loads the saved credential from `<data dir>/tui-device.json`, returning `None` if absent.
 /// On Unix, tightens permissions back to `0600` on the opened file if wider permissions are
 /// found. A failed tighten is an error, and the credential is not used.
-pub fn load_device(home: &Path) -> Result<Option<StoredDevice>, TuiError> {
+pub fn load_device(home: &Path) -> Result<Option<StoredDevice>, ClientError> {
     let path = credential_path(home);
     let mut file = match std::fs::File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(TuiError::Io(error)),
+        Err(error) => return Err(ClientError::Io(error)),
     };
     #[cfg(unix)]
     {
@@ -65,8 +65,9 @@ pub fn load_device(home: &Path) -> Result<Option<StoredDevice>, TuiError> {
     zerohead_runner::platform::private::make_private(&path)?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut file, &mut bytes)?;
-    let device: StoredDevice = serde_json::from_slice(&bytes)
-        .map_err(|error| TuiError::Protocol(format!("{CREDENTIAL_FILE} is not valid: {error}")))?;
+    let device: StoredDevice = serde_json::from_slice(&bytes).map_err(|error| {
+        ClientError::Protocol(format!("{CREDENTIAL_FILE} is not valid: {error}"))
+    })?;
     if device.token.trim().is_empty() {
         return Ok(None);
     }
@@ -74,7 +75,7 @@ pub fn load_device(home: &Path) -> Result<Option<StoredDevice>, TuiError> {
 }
 
 /// Atomically writes `<data dir>/tui-device.json` with mode `0600` on Unix.
-pub fn save_device(home: &Path, device: &StoredDevice) -> Result<(), TuiError> {
+pub fn save_device(home: &Path, device: &StoredDevice) -> Result<(), ClientError> {
     std::fs::create_dir_all(home)?;
     let temporary = home.join(TEMPORARY_FILE);
     let _ = std::fs::remove_file(&temporary);
@@ -93,7 +94,7 @@ pub fn save_device(home: &Path, device: &StoredDevice) -> Result<(), TuiError> {
     #[cfg(windows)]
     let mut file = zerohead_runner::platform::private::create_private(&temporary)?;
     let json = serde_json::to_vec_pretty(device)
-        .map_err(|error| TuiError::Protocol(format!("could not encode credentials: {error}")))?;
+        .map_err(|error| ClientError::Protocol(format!("could not encode credentials: {error}")))?;
     file.write_all(&json)?;
     file.sync_all()?;
     drop(file);
@@ -102,11 +103,11 @@ pub fn save_device(home: &Path, device: &StoredDevice) -> Result<(), TuiError> {
 }
 
 /// Deletes `<data dir>/tui-device.json`. Returns `false` if it did not exist.
-pub fn remove_device(home: &Path) -> Result<bool, TuiError> {
+pub fn remove_device(home: &Path) -> Result<bool, ClientError> {
     match std::fs::remove_file(credential_path(home)) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(TuiError::Io(error)),
+        Err(error) => Err(ClientError::Io(error)),
     }
 }
 
@@ -138,16 +139,16 @@ fn http_agent() -> ureq::Agent {
 }
 
 /// Checks `/api/health` before mutating `instance.sqlite` with a pairing code.
-pub fn check_server_reachable(addr: SocketAddr) -> Result<(), TuiError> {
+pub fn check_server_reachable(addr: SocketAddr) -> Result<(), ClientError> {
     let agent = http_agent();
     let response = agent
         .get(format!("http://{addr}/api/health"))
         .call()
-        .map_err(|_| TuiError::ServerUnreachable { addr })?;
+        .map_err(|_| ClientError::ServerUnreachable { addr })?;
     if response.status().as_u16() == 200 {
         Ok(())
     } else {
-        Err(TuiError::ServerUnreachable { addr })
+        Err(ClientError::ServerUnreachable { addr })
     }
 }
 
@@ -157,9 +158,9 @@ pub fn pair_local(
     home: &Path,
     addr: SocketAddr,
     device_name: &str,
-) -> Result<StoredDevice, TuiError> {
+) -> Result<StoredDevice, ClientError> {
     if !home.join("instance.sqlite").is_file() {
-        return Err(TuiError::NoDataDirectory {
+        return Err(ClientError::NoDataDirectory {
             path: home.to_path_buf(),
         });
     }
@@ -171,22 +172,23 @@ pub fn pair_local(
         code,
         device_name: device_name.trim().chars().take(100).collect(),
     };
-    let body = serde_json::to_string(&request)
-        .map_err(|error| TuiError::Protocol(format!("could not encode pair request: {error}")))?;
+    let body = serde_json::to_string(&request).map_err(|error| {
+        ClientError::Protocol(format!("could not encode pair request: {error}"))
+    })?;
     let mut response = http_agent()
         .post(format!("http://{addr}/api/pair"))
         .header("Content-Type", "application/json")
         .send(body)
-        .map_err(|_| TuiError::ServerUnreachable { addr })?;
+        .map_err(|_| ClientError::ServerUnreachable { addr })?;
     let status = response.status().as_u16();
     let text = response
         .body_mut()
         .read_to_string()
-        .map_err(|error| TuiError::Protocol(format!("could not read pair response: {error}")))?;
+        .map_err(|error| ClientError::Protocol(format!("could not read pair response: {error}")))?;
 
     if status == 200 {
         let paired: PairResponse = serde_json::from_str(&text)
-            .map_err(|error| TuiError::Protocol(format!("unexpected pair response: {error}")))?;
+            .map_err(|error| ClientError::Protocol(format!("unexpected pair response: {error}")))?;
         let device = StoredDevice {
             device_id: paired.device_id,
             token: paired.token,
@@ -208,7 +210,7 @@ pub fn pair_local(
             }
         })
         .unwrap_or_else(|_| format!("HTTP {status}"));
-    Err(TuiError::PairingFailed { addr, message })
+    Err(ClientError::PairingFailed { addr, message })
 }
 
 #[cfg(test)]
@@ -263,7 +265,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
         let err = pair_local(dir.path(), addr, "Terminal").unwrap_err();
-        assert!(matches!(err, TuiError::NoDataDirectory { .. }));
+        assert!(matches!(err, ClientError::NoDataDirectory { .. }));
         assert!(
             !dir.path().join("instance.sqlite").exists(),
             "must not create instance.sqlite when missing"

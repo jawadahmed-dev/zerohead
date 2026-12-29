@@ -2841,7 +2841,7 @@ mod tests {
 
     fn fixture_events(name: &str) -> Vec<RunEvent> {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../web/src/lib/fixtures/events")
+            .join("../../contract/fixtures/events")
             .join(name);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{path:?}: {err}"));
         serde_json::from_str(&text).unwrap_or_else(|err| panic!("{name}: {err}"))

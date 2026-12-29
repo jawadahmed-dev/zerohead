@@ -263,7 +263,7 @@ else. `wrangler.jsonc` holds the production address, the database id and the cus
 and the tests override the address (`.dev.vars`, the test bindings). Sign-up is open to anyone.
 
 **Later deploys are automatic:** `.github/workflows/deploy-connect.yml` runs on every push to `main` that changes
-`connect/`, `web/` or `design/` (and by its button). It applies new migrations, then deploys. The repository's
+`connect/`, `web/`, `contract/` or `design/` (and by its button). It applies new migrations, then deploys. The repository's
 `CLOUDFLARE_API_TOKEN` needs the permission **Account, D1, Edit** besides the template "Edit Cloudflare
 Workers" (Cloudflare dashboard, My Profile, API Tokens, edit the token, add the permission).
 
