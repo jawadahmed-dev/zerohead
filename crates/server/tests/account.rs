@@ -854,6 +854,26 @@ async fn a_computer_that_is_far_behind_reads_the_end_of_the_account() {
     a.server.stop().await;
 }
 
+/// Its place and key in that list are over too, so the next account gets new ones.
+#[tokio::test]
+async fn a_computer_of_a_deleted_account_offers_itself_anew() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(before["computer_id"], *a.computer_id);
+    let close = Body::Close { stop_agents: false };
+    let close = a.phone.sign(&a.service.trust_list(), close);
+    a.service.close_account(Some(close));
+    a.is("state", "closed").await;
+    let now = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(now["computer_id"], Value::Null);
+    assert_ne!(now["host_key"], before["host_key"]);
+    assert_eq!(now["server_id"], before["server_id"]);
+    assert_eq!(now["epoch"], 2);
+    let again = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(again["host_key"], now["host_key"]);
+    a.server.stop().await;
+}
+
 #[tokio::test]
 async fn the_data_runs_in_one_place() {
     let (mut a, company, _) = with_a_run().await;
