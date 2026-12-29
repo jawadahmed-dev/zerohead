@@ -153,9 +153,11 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
         TicketText("Your agents and routines wait until you start them here. A list then says what is left to do, such as signing in to your AI tools.")
         if (check.replaces.isNotEmpty()) {
             Alert(
-                "There is something of zerohead on this computer already (${sizeWords(check.replaces.sumOf { it.bytes })}), without a company. It makes room, and is kept in a folder of its own.",
+                "There is something of zerohead on this computer already (${sizeWords(check.replaces.sumOf { it.bytes })}), without a company. It makes room, and is not in zerohead any more afterwards:",
                 Modifier.padding(top = 14.dp), AlertTone.WARNING,
             )
+            Lines(check.replaces.map { "${it.name}, ${sizeWords(it.bytes)}" })
+            Note("Nothing of it is deleted. It is kept in a folder of its own beside your companies, and nothing puts it back by itself.", Modifier.padding(top = 6.dp))
             Check("Make room for the file", makesRoom, { makesRoom = it }, Modifier.padding(top = 8.dp), enabled = !work.busy)
         }
         if (check.replaces.isEmpty()) Note("zerohead starts again in between, which takes a moment.", Modifier.padding(top = 12.dp))

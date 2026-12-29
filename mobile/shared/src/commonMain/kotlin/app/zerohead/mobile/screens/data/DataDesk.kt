@@ -25,9 +25,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -40,7 +42,7 @@ internal class DataDesk(val computer: ThisComputer) {
     fun of(place: String): PlaceData = places.getOrPut(place) { PlaceData() }
 
     /** The account's part. Null while there are no accounts. */
-    var account: DataAccount? = null
+    var account by mutableStateOf<DataAccount?>(null)
 
     var removal by mutableStateOf<Removal?>(null)
 }
@@ -48,8 +50,23 @@ internal class DataDesk(val computer: ThisComputer) {
 /** The same for one zerohead. */
 @Stable
 internal class PlaceData {
+    private var newest by mutableStateOf<Saving?>(null)
+    private var finished by mutableStateOf<Saving?>(null)
+
     /** The save that goes on, or the last one since the app was opened. */
-    var saving by mutableStateOf<Saving?>(null)
+    var saving: Saving?
+        get() = newest
+        set(next) {
+            // One that fails or is given up takes nothing from the file that is there.
+            newest?.takeIf { it.done }?.let { finished = it }
+            newest = next
+        }
+
+    /**
+     * The last one that was finished since the app was opened. The app stays open in the tray for weeks,
+     * so this is never called everything without a look at [Saving.savedAt] and at what was done since.
+     */
+    val saved: Saving? get() = newest?.takeIf { it.done } ?: finished
 
     var settingUp by mutableStateOf<SettingUp?>(null)
 }
@@ -135,6 +152,10 @@ internal class Saving(
     private var startsOver = false
     private var since: TimeMark? = null
     private var from = 0L
+    private var changed = Clock.System.now()
+
+    /** When it was finished: what the file says about itself, or when this app heard of it. */
+    val savedAt: Instant get() = status.report?.date?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: changed
 
     /** Fails when the computer said no. Then nothing was started. */
     suspend fun begin(api: YourDataApi, stopWork: Boolean) {
@@ -197,6 +218,7 @@ internal class Saving(
         val counted = status.totalBytes == 0L && next.totalBytes > 0
         if (next.phase != status.phase || counted) {
             since = TimeSource.Monotonic.markNow()
+            changed = Clock.System.now()
             from = next.bytes
         }
         status = next
@@ -269,10 +291,15 @@ internal class Removal(
     val place: String,
     /** The system removes the app itself after this. */
     val bySystem: Boolean,
+    /** It was removed before this app was opened, and only what was left is shown once more. */
+    val again: Boolean = false,
 ) {
     enum class Step { ASK, SURE, ACCOUNT, WORKING, DONE }
 
     var step by mutableStateOf(Step.ASK)
+
+    /** The folder with the companies, as the person is shown it. Only this one may be deleted. */
+    var home by mutableStateOf<String?>(null)
 
     /** The companies too. Never ticked for anybody. */
     var data by mutableStateOf(false)

@@ -42,7 +42,6 @@ import app.zerohead.mobile.parts.Choice
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Field
-import app.zerohead.mobile.parts.Fold
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.MainButton
@@ -81,9 +80,11 @@ internal fun SaveSheet(computer: Computer, place: String, onClose: () -> Unit) {
     val mine = data.of(place)
     val saving = mine.saving
     LaunchedEffect(saving, saving?.going) { saving?.watch(computer) }
+    // One that was finished before this was opened is not news, and may be weeks old.
+    val before = remember { mine.saving?.takeIf { it.done } }
     when {
         saving?.going == true -> SaveGoesOn(computer, saving, onClose)
-        saving?.done == true -> SaveIsDone(computer, saving, onClose)
+        saving?.done == true -> SaveIsDone(computer, saving, saving !== before, onClose)
         else -> SaveForm(computer, place, data, mine, onClose)
     }
 }
@@ -238,9 +239,10 @@ private fun AtWorkList(all: List<AtWork>) {
 }
 
 @Composable
-private fun SaveIsDone(computer: Computer, saving: Saving, onClose: () -> Unit) {
+private fun SaveIsDone(computer: Computer, saving: Saving, news: Boolean, onClose: () -> Unit) {
     val report = saving.status.report
-    Sheet("Everything is saved", onClose, large = true, out = null, main = { MainButton("Done", onClick = onClose) }) {
+    Sheet(if (news) "Everything is saved" else "What is not in the file", onClose, large = true, out = null, main = { MainButton("Done", onClick = onClose) }) {
+        TicketText("Saved on ${dateWords(saving.savedAt)}." + if (news) "" else " Work since then is not in it.")
         saving.file?.let { file -> SelectionContainer { TicketText(file.shown) } }
         if (report != null) TicketText("${sizeWords(report.bytes)}, read back and checked. Keep the password in another place than the file.")
         else TicketText("Keep the password in another place than the file.")
@@ -258,12 +260,7 @@ internal fun ColumnScope.NotInTheFile(computer: Computer, report: RestoreCheck) 
         computer.companies().flatMap { computer.company(it.id).connectors.list() }.filter { it.signIn != null }.map { it.name }.distinct()
     }
     val out = leftOut(report.excluded, names.value.orEmpty())
-    if (out.unexpected.isNotEmpty()) {
-        Label("Could not be taken along")
-        Lines(out.unexpected.take(12))
-        if (out.unexpected.size > 12) Note("And ${out.unexpected.size - 12} more, in the list below.")
-        Note("They could not be read, or are none of zerohead's. Copy them yourself if you need them.", Modifier.padding(top = 6.dp))
-    }
+    Missing(out, "Copy them yourself if you need them.")
     if (report.foldersOutside.isNotEmpty() || report.linkedSkills.isNotEmpty()) {
         Label("Folders outside zerohead")
         Note("Copy these yourself, or get them from Git again.")
@@ -290,8 +287,5 @@ internal fun ColumnScope.NotInTheFile(computer: Computer, report: RestoreCheck) 
     }
     if (out.madeAgain > 0) Note("${counted(out.madeAgain, "folder")} with packages stayed behind. Your agents' tools make them again.", Modifier.padding(top = 14.dp))
     if (out.ofThisComputer) Note("What belongs to this computer alone stayed too: its sign-in, logs, updates, voice programs and browser.", Modifier.padding(top = 6.dp))
-    if (out.all.isNotEmpty()) {
-        var open by remember { mutableStateOf(false) }
-        Fold("Everything that stayed, by name (${out.all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { SelectionContainer { Lines(out.all) } }
-    }
+    ByName(out)
 }

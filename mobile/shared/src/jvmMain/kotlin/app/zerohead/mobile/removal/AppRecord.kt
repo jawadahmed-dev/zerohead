@@ -21,7 +21,13 @@ internal data class AppPlace(val version: Int, val kind: String, val path: Strin
 object AppRecord {
     private const val SET_UP = "zerohead.set_up_service"
     private const val FILE = "app.json"
-    private val json = Json { encodeDefaults = true }
+    private val json = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+    }
+
+    /** Other programs have a file of this name too, and the data may be in the folder of a project. */
+    private fun mayTouch(file: Path): Boolean = Files.notExists(file) || runCatching { json.decodeFromString<AppPlace>(Files.readString(file)) }.isSuccess
 
     fun setUpHere(settings: SettingsStore) {
         settings.set(SET_UP, "yes")
@@ -36,14 +42,14 @@ object AppRecord {
     internal fun forget(settings: SettingsStore, home: Path?) {
         settings.set(SET_UP, null)
         if (home != null) {
-            val _ = runCatching { Files.deleteIfExists(home.resolve(FILE)) }
+            val _ = runCatching { home.resolve(FILE).let { if (mayTouch(it)) Files.deleteIfExists(it) } }
         }
     }
 
     internal fun write(home: Path?, place: AppPlace?) {
         // The service makes the folder. Without one there is nobody to tell.
         if (home == null || place == null || !Files.isDirectory(home)) return
-        val _ = runCatching { privateFile(home.resolve(FILE), json.encodeToString(place)) }
+        val _ = runCatching { home.resolve(FILE).let { if (mayTouch(it)) privateFile(it, json.encodeToString(place)) } }
     }
 
     /**
