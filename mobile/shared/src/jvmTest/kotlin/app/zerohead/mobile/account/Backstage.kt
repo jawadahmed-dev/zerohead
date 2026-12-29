@@ -156,6 +156,10 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
         HostOffer(checkNotNull(it.text("server_id")), checkNotNull(it.text("host_key")).fromBase64Url(), checkNotNull(it.number("epoch")), checkNotNull(it.text("name")), checkNotNull(it.text("platform")), it.text("computer_id"))
     }
 
+    override suspend fun withdraw(service: String) {
+        change("account.withdraw_offer", "service" to service)
+    }
+
     override suspend fun linkCredential(service: String): String? {
         val now = account()
         if (now.text("state") != "none" || now.text("computer_id") == null || now.text("service") != service) return null

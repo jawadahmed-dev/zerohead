@@ -474,6 +474,45 @@ class AccountTest {
         assertNull(again.member)
     }
 
+    /** The key of the zerohead beside an app is shown together with those of the app, so the same holds for it. */
+    @Test
+    fun afterANoTheKeyOfTheComputerIsNeverUsedAgain() = world {
+        val (platform, phone) = first()
+        val pc = Beside("server-b", "Laptop", service)
+        val (_, laptop) = device("Laptop", "windows", beside = pc)
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().withComputer = true
+        laptop.entering().askAgain()
+        // Nobody has seen anything yet, so the key stays.
+        val waits = laptop.joiner()
+        waits.until(JoinStep.WAITING)
+        waits.giveUp()
+        assertEquals(0, pc.withdrawn)
+        laptop.entering().askAgain()
+        val joiner = laptop.joiner()
+        joiner.until(JoinStep.WAITING)
+        phone.look(phone.member!!)
+        phone.openRequest()
+        joiner.until(JoinStep.COMPARE)
+        val shown = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).host)
+        joiner.theyDiffer()
+        assertEquals(1, pc.withdrawn)
+        assertTrue(service.computers.isEmpty())
+        assertNotEquals(shown.hostKey, pc.key.toHex())
+
+        // The zerohead did not hear of it, and the service has put the key into the list since.
+        pc.withdrawn = 0
+        phone.request(RequestStep.OVER)
+        phone.approver!!.close()
+        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Host(shown.copy(app = null))).sign(checkNotNull(platform.signingKeys.load("test")))
+        service.put(entry)
+        laptop.entering().askAgain()
+        val last = laptop.joiner()
+        last.until(JoinStep.WAITING)
+        assertEquals(1, pc.withdrawn)
+        assertNotEquals(shown.hostKey, service.computers.single().key.fromBase64Url().toHex())
+    }
+
     /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */
     private suspend fun World.falseList(victim: Account): Pair<TrustList, List<String>> {
         val thief = World(scope).also { it.first("Pixel 9") }
@@ -890,7 +929,9 @@ class AccountTest {
 
     /** The zerohead beside a desktop app. */
     private class Beside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
-        val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
+        /** How often an offer was taken back. Each time there is another key. */
+        var withdrawn = 0
+        val key get() = P256.publicKey(ByteArray(32) { (1 + withdrawn).toByte() }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
         var computerId: String? = null
         var attached: List<String>? = null
         var detached: Boolean? = null
@@ -902,6 +943,9 @@ class AccountTest {
             val id = computerId
             if (id != null && app != null && agrees) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
+        }
+        override suspend fun withdraw(service: String) {
+            withdrawn++
         }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")

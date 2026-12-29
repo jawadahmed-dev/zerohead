@@ -224,6 +224,12 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         request.state = "approved"
     }
 
+    /** Puts an entry into the list that nobody asked for. */
+    suspend fun put(entry: ByteArray) = lock.withLock {
+        list = checkNotNull(list).add(entry)
+        entries += entry.toBase64Url()
+    }
+
     private fun view(it: Approval, mine: Boolean) = of(
         "id" to it.id, "state" to it.state, "kind" to it.kind, "expires_at" to now() + 600_000, "name" to it.name, "platform" to it.platform, "commitment" to it.commitment,
         "list_id" to it.listId, "head" to it.head, "approver" to it.approver?.keyId, "approver_name" to it.approver?.name,
