@@ -51,6 +51,7 @@ The token is new at each start and is only in memory otherwise. `auth.login { "t
 | **P4** Desktop shell | B2 to B5: the window, local connection, WSL, sidebar, two panes, keys, drag and paste, board | `mobile/desktopApp` (new), `mobile/shared/src/jvmMain`, new `mobile/shared/…/desktop/` | §2 |
 | **P5** Data | D1, D2: the lasting hold, `server_id` and `epoch`, export and restore | `crates/backup` (new), `crates/engine` (hold), `crates/store` (their part) | §2 |
 | **P6** Shared code | B1: `contract/`, `crates/client` | `contract/` (new), `crates/client` (new), `crates/tui/src/client*`, `.cargo/config.toml` | – |
+| **P7** Approval key on a desktop | Windows Hello, Touch ID, approval password: a signing key that needs the person for every use | `crates/presence` (new), new files in `mobile/shared/src/jvmMain/…/presence/` | §17 |
 
 After these: the rest of the desktop screens (C), commands that read and act (D4, D5), removing itself and the installers (C13, D3), the website and docs (E1), and the removal (F). F waits on its own branch until the owner has used the new app.
 
@@ -64,12 +65,12 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 | A computer that is behind stays behind although a known device connects | §17.6: `trust_behind` for an unknown head, `trust.follow`, sessions end on removal |
 | On a branch the first entry wins, also one by a removed device | §17.3 "A branch at a computer" and "Signing" |
 | A thief with a trusted device can replace the recovery key | Kept, and the plan now says so. The other way (the old code stays valid) would make a stolen code impossible to switch off |
-| Any approved device can reach a trusted desktop's key through an agent | Said in the plan and on the page for removing. Windows Hello and Touch ID would end it |
+| Any approved device can reach a trusted desktop's key through an agent | Windows Hello, Touch ID or an approval password for every signature (P7), and a warning on the page for removing |
 | A stolen password can use up requests and waiting computers | §18: limits for each asker, a trusted device can clear them, "This was not me" ends the asking session |
 | First trust could be locked out, and `restart` without a list | §18: `409 no_list`, and 7 days when no old computer is left to prove it |
 | A computer that is behind cannot verify the end of an account | §18: the chain is kept until every computer has read it, at most 400 days |
 | N refuses a right list when T replaced itself | §17.5 step 6 |
-| Someone with password and email can start a new list after 24 hours | N shows since when the list exists. The waiting time is the owner's to decide |
+| Someone with password and email can start a new list after 24 hours | 7 days instead (the owner), and N shows since when the list exists |
 | "From before" was not exact | §17.6 |
 | A removed computer could read on | §18: only up to its own removal |
 
