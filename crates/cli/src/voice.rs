@@ -17,6 +17,8 @@ use zerohead_server::voice::{
 };
 use zerohead_store::Store;
 
+use crate::owner::{safe, safe_lines};
+
 #[derive(Subcommand)]
 pub enum VoiceAction {
     /// Check voice transcription readiness (binary, GGML model, optional ffmpeg/ffprobe).
@@ -69,9 +71,9 @@ fn check(home: &Path, run_test: bool) -> Result<()> {
                     &cancel,
                 );
                 if res.ok {
-                    println!("Test: PASS — {}", res.message);
+                    println!("Test: PASS — {}", safe_lines(&res.message));
                 } else {
-                    println!("Test: FAIL — {}", res.message);
+                    println!("Test: FAIL — {}", safe_lines(&res.message));
                     bail!("{}", res.message);
                 }
             }
@@ -126,7 +128,7 @@ fn install(home: &Path, binary_only: bool, model_only: bool, model: &str) -> Res
             };
             let mut prev = last_step.lock().unwrap_or_else(|e| e.into_inner());
             if *prev != line {
-                println!("{line}");
+                println!("{}", safe(&line));
                 let _ = std::io::stdout().flush();
                 *prev = line;
             }
@@ -142,7 +144,7 @@ fn install(home: &Path, binary_only: bool, model_only: bool, model: &str) -> Res
         &on_progress,
     ) {
         Ok(msg) => {
-            println!("{msg}");
+            println!("{}", safe_lines(&msg));
             let refreshed = inspect_voice_status(home, &cfg, None, &cancel);
             println!();
             print_status(&refreshed);
@@ -150,7 +152,7 @@ fn install(home: &Path, binary_only: bool, model_only: bool, model: &str) -> Res
         }
         Err(err) => {
             if let Some(instructions) = err.instructions {
-                eprintln!("{}", err.message);
+                eprintln!("{}", safe_lines(&err.message));
                 eprintln!("\nManual install:\n  {instructions}");
                 bail!("{}", err.message);
             }
@@ -178,7 +180,11 @@ fn print_status(status: &VoiceStatus) {
             VoiceCheckStatus::Error => "error",
             VoiceCheckStatus::Optional => "optional",
         };
-        println!("  [{badge:<8}] {}: {}", check.label, check.message);
+        println!(
+            "  [{badge:<8}] {}: {}",
+            check.label,
+            safe_lines(&check.message)
+        );
         if let Some(path) = &check.path {
             println!(
                 "             path: {} ({})",
