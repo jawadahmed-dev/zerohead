@@ -48,14 +48,17 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
         for (child in children) yieldAll(child.all())
     }
 
-    private fun name(node: SemanticsNode): String =
+    /** A link in a text says nothing by itself, because its paragraph does. */
+    private fun SemanticsNode.isLink() = config.any { it.key.name == "LinkTestMarker" }
+
+    private fun name(node: SemanticsNode): String = if (node.isLink()) "a link" else
         (node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }).joinToString(" ").trim()
 
     /** What can be pressed or written in, and is on the screen. A link among words is reached through its paragraph. */
     private fun SemanticsNode.used(): List<SemanticsNode> = all().filter { node ->
         val config = node.config
         (SemanticsActions.OnClick in config || SemanticsActions.SetText in config) && SemanticsProperties.Disabled !in config &&
-            config.none { it.key.name == "LinkTestMarker" } && node.boundsInWindow.let { it.width > 1 && it.height > 1 }
+            !node.isLink() && node.boundsInWindow.let { it.width > 1 && it.height > 1 }
     }.toList()
 
     private fun send(key: Key, shift: Boolean = false) {
@@ -81,12 +84,17 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
         return IntArray(wide * high) { map[it % wide, it / wide].value.toLong().hashCode() }
     }
 
-    /** Tab through all of the top layer, once around. */
-    fun around(where: String, inside: (SemanticsNode) -> Boolean = { true }) {
+    /** What belongs to the screen, and not to what is beside every one of them. */
+    private var mine: (SemanticsNode) -> Boolean = { true }
+    private fun inside(node: SemanticsNode) = layers().size > 1 || mine(node)
+
+    /** Tab through all of the top layer, once around. Gives the names of all that is in it. */
+    private fun around(where: String): Set<String> {
         ui.waitForIdle()
-        val used = layers().last().used().filter(inside)
+        val used = layers().last().used().filter(::inside)
         for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
         val seen = linkedMapOf<Int, String>()
+        val mineSeen = mutableSetOf<Int>()
         var last: Pair<SemanticsNode, IntArray>? = null
         var unseen = 0
         var steps = 0
@@ -102,7 +110,9 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
             }
             last = null
             if (node == null) {
-                if (++unseen > 3) break
+                val hidden = ui.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().last().all().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }
+                wrong += "$where: Tab goes to where nothing shows the focus, ${hidden?.let { "${it.boundsInWindow} in “${it.parent?.let(::name)}”" } ?: "after “${seen.values.lastOrNull()}”"}"
+                if (++unseen > 12) break
                 continue
             }
             if (node.id in seen) {
@@ -110,13 +120,16 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                 break
             }
             seen[node.id] = name(node)
+            if (inside(node)) mineSeen += node.id
             if (name(node).isEmpty()) wrong += "$where: Tab stops at something without a name, ${node.boundsInWindow}"
             last = node to pixels(node.boundsInWindow)
         }
-        if (unseen > 1) wrong += "$where: Tab goes $unseen times to where nothing shows the focus"
         if (steps >= 400) wrong += "$where: Tab does not come around"
         val names = seen.values.toSet()
-        for (node in used) if (node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
+        val there = layers().last().all().map { it.id }.toSet()
+        for (node in used) if (node.id in there && node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
+        // What is further down was scrolled to.
+        return used.map(::name).toSet() + seen.filterKeys { it in mineSeen }.values - "a link"
     }
 
     private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.id}"
@@ -136,7 +149,21 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
         ui.waitForIdle()
     }
 
-    private fun find(name: String): SemanticsNode? = layers().last().used().firstOrNull { name(it) == name }
+    private fun find(name: String): SemanticsNode? = layers().last().used().firstOrNull { name(it) == name && inside(it) }
+
+    /** The same also further down: in a list only what is near is there at all. */
+    private fun reach(name: String): SemanticsNode? {
+        find(name)?.let { return it }
+        layers().last().all().firstOrNull { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config && !it.isLink() && name(it) == name && inside(it) }?.let { return it }
+        val seen = mutableSetOf<Int>()
+        repeat(300) {
+            send(Key.Tab)
+            val node = focused() ?: return@repeat
+            if (name(node) == name && inside(node)) return node
+            if (!seen.add(node.id)) return null
+        }
+        return null
+    }
 
     private fun take(node: SemanticsNode): Boolean {
         var taken = false
@@ -151,13 +178,13 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
     }
 
     /** Presses each of [names] with Enter. [back] makes the screen what it was. */
-    fun press(where: String, names: List<String>, deep: Int = 0, back: () -> Unit) {
+    private fun press(where: String, names: Iterable<String>, deep: Int = 0, direct: Boolean = false, back: () -> Unit) {
         val floor = layers().size
         for (name in names) {
             if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
             if (deep > 0 && name in WAYS_OUT) continue
             if (layers().size != floor) back()
-            val node = find(name) ?: run { back(); find(name) } ?: continue
+            val node = reach(name) ?: run { back(); reach(name) } ?: continue
             if (SemanticsActions.OnClick !in node.config || SemanticsActions.SetText in node.config) continue
             if (!take(node)) {
                 wrong += "$where: “$name” does not take the focus"
@@ -174,25 +201,27 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                 val title = title(now.last())
                 opened += title
                 val inner = "$where > $title"
-                around(inner)
+                val within = around(inner)
                 // Dialogs behind a menu, and what a dialog opens itself.
                 if (deep < 2) {
                     val again = {
-                        if (instead) back() else while (layers().size > floor) esc()
-                        val opener = find(name)
+                        if (instead || place() != stood) back() else while (layers().size > floor) esc()
+                        val opener = reach(name)
                         if (opener != null && take(opener)) send(Key.Enter)
                     }
-                    press(inner, layers().last().used().map(::name).distinct(), deep + 1, again)
+                    press(inner, within, deep + 1, direct, again)
                     if (layers().size <= under || title(layers().last()) != title) again()
                 }
                 while (layers().size > under + 1) esc()
                 if (layers().size == under + 1) {
+                    val over = place()
                     esc()
                     if (layers().size != under) wrong += "$inner: Esc closes ${if (layers().size > under) "nothing" else "more than the top"}"
-                    if (place() != stood) wrong += "$inner: Esc also leaves the screen under it"
+                    if (place() != over) wrong += "$inner: Esc also leaves the screen under it"
                     val holds = focused()?.let(::name)
                     if (instead) {
-                        if (holds == null) wrong += "$inner: after Esc nothing has the focus"
+                        // Nothing was pressed to open what the walk opened itself.
+                        if (holds == null && !(direct && deep == 1)) wrong += "$inner: after Esc nothing has the focus"
                     } else if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
                 }
             } else if (place() != stood || now.size < floor) back()
@@ -206,22 +235,22 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
         open(opening)
         val over = layers().size > floor
         if (over) opened += title(layers().last())
-        val inside = { node: SemanticsNode -> over || node.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
-        around(where) { inside(it) }
-        val names = layers().last().used().filter(inside).map(::name).distinct() - but
-        press(where, names, if (over) 1 else 0) {
+        mine = { it.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
+        val names = around(where) - but
+        press(where, names, if (over) 1 else 0, over) {
             while (layers().size > floor) esc()
             open(opening)
         }
         while (layers().size > floor) esc()
         println("walked $where: ${names.size} things, ${wrong.size} wrong so far")
-        return names.toSet()
+        return names
     }
 
     /** What is beside every screen. */
     fun sidebar() {
         open(Opening(Section.TODAY))
-        val names = layers().last().used().filter { it.boundsInWindow.right <= SIDEBAR.usual.value + 1 }.map(::name).distinct()
+        mine = { it.boundsInWindow.right <= SIDEBAR.usual.value + 1 }
+        val names = around("The sidebar")
         press("The sidebar", names) { open(Opening(Section.TODAY)) }
     }
 }

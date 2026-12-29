@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +81,7 @@ import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Spinner
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
@@ -304,7 +304,7 @@ private class Shown(val picture: ImageBitmap? = null, val text: String? = null, 
 private fun CsvPreview(table: CsvTable, cut: Boolean) {
     val columns = table.rows.maxOfOrNull { it.size } ?: 0
     Note("Showing ${table.rows.size} ${if (table.rows.size == 1) "row" else "rows"}." + if (cut) " Open it with its own program for the whole table." else "")
-    SelectionContainer(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState())) {
+    Selectable(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState())) {
         Row {
             repeat(columns) { column ->
                 Column(Modifier.width(IntrinsicSize.Max).widthIn(max = 280.dp)) {
@@ -355,7 +355,7 @@ private fun Stage(file: LibraryAttachment, held: HeldFile, work: Work) {
                 else -> Column {
                     if (shown?.cut == true) Note("Showing the first ${PREVIEW_BYTES / 1024} KB. Open it with its own program for the whole text.", Modifier.padding(bottom = 12.dp))
                     if (file.mimeType == "text/markdown") MarkdownText(words)
-                    else SelectionContainer { Text(words, style = Zh.type.code) }
+                    else Selectable { Text(words, style = Zh.type.code) }
                 }
             }
         }

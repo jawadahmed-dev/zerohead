@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -71,6 +70,7 @@ import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
@@ -153,7 +153,7 @@ internal fun ChatEntry(
                 })
                 if (text.isNullOrBlank() && entry.attachments.isEmpty()) Text("Finished without a message.")
                 if (!text.isNullOrBlank()) {
-                    if (owner) SelectionContainer { Text(text) } else MarkdownText(text)
+                    if (owner) Selectable { Text(text) } else MarkdownText(text)
                 }
                 if (entry.more && whole == null) PlainButton("Show the whole message", enabled = !work.busy) {
                     work.run { whole = api.entryText(chat.taskId, entry.seq) }

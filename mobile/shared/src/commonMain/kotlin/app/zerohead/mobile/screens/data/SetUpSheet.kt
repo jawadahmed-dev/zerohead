@@ -2,7 +2,6 @@ package app.zerohead.mobile.screens.data
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +30,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PasswordInput
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.SheetTone
 import app.zerohead.mobile.parts.Text
@@ -120,7 +120,7 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
     ) {
         val choosing = rememberWork()
         Field("File", error = choosing.error ?: "Choose the file.".takeIf { tried && chosen == null }) {
-            if (chosen != null) SelectionContainer { Text(chosen.shown, Modifier.padding(vertical = 6.dp)) }
+            if (chosen != null) Selectable { Text(chosen.shown, Modifier.padding(vertical = 6.dp)) }
             OutlineButton(if (chosen == null) "Choose the file…" else "Choose another file…", enabled = !work.busy && !choosing.busy) {
                 choosing.run {
                     data.computer.source(place)?.let {

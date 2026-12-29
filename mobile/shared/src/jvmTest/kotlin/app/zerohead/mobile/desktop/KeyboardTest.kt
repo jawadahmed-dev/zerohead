@@ -44,7 +44,6 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 
 /** What a group of answers says beyond the common ones. */
 private fun Map<String, String>.own() = filter { ANSWERS[it.key] != it.value }
@@ -106,27 +105,30 @@ class KeyboardTest {
         }
     }.distinctBy { it.key }.toList()
 
+    /** Without the line about a new version, which stands over every screen and is walked once. */
+    private val quiet = mapOf("zerohead.update_notice_dismissed" to "0.36.0")
+
     private fun part(name: String) {
         val part = PARTS.getValue(name)
-        val wrong = mutableListOf<String>()
-        openDesk(EVERYTHING, height = 900, most = 15.minutes) { at ->
+        val wrong = linkedSetOf<String>()
+        val opened = linkedSetOf<String>()
+        // What a list shows is pressed once, and not again beside each thing that is in it.
+        val lists = mutableMapOf<Section, Set<String>>()
+        for (screen in part.screens) openDesk(EVERYTHING, height = 900, chosen = if (screen.route == null && name == "today") emptyMap() else quiet) { at ->
             see("need you")
             val keyboard = Keyboard(this, at)
-            // What a list shows is pressed once, and not again beside each thing that is in it.
-            val lists = mutableMapOf<Section, Set<String>>()
-            for (screen in part.screens) {
-                val names = keyboard.walk(screen, if (screen.route == null) emptySet() else lists[screen.section].orEmpty())
-                if (screen.route == null) lists[screen.section] = names
-            }
+            val names = keyboard.walk(screen, if (screen.route == null) emptySet() else lists[screen.section].orEmpty())
+            if (screen.route == null) lists[screen.section] = names
             wrong += keyboard.wrong
-            for (dialog in part.folders.flatMap(::written)) {
-                val titles = dialog.title?.let { title -> keyboard.opened.any(title::matches) } ?: keyboard.opened.any { it == TITLES[dialog.key] }
-                val known = NOT_WALKED[dialog.key]
-                if (!titles && known == null) wrong += "The dialog ${dialog.key} never came up. Open it here, or say in NOT_WALKED why not."
-                if (titles && known != null) wrong += "The dialog ${dialog.key} does come up. Take it out of NOT_WALKED."
-            }
-            println("$name opened: ${keyboard.opened}")
+            opened += keyboard.opened
         }
+        for (dialog in part.folders.flatMap(::written)) {
+            val came = dialog.title?.let { title -> opened.any(title::matches) } ?: TITLES[dialog.key]?.let { title -> opened.any(title::matches) } ?: false
+            val known = NOT_WALKED[dialog.key]
+            if (!came && known == null) wrong += "The dialog ${dialog.key} never came up. Open it here, or say in NOT_WALKED why not."
+            if (came && known != null) wrong += "The dialog ${dialog.key} does come up. Take it out of NOT_WALKED."
+        }
+        println("$name opened: $opened")
         assertEquals("", wrong.joinToString("\n"), "$name with the keyboard alone")
     }
 
@@ -145,7 +147,7 @@ class KeyboardTest {
     @Test
     fun theSidebar() {
         var wrong = emptySet<String>()
-        openDesk(EVERYTHING, height = 900, most = 15.minutes) { at ->
+        openDesk(EVERYTHING, height = 900, chosen = quiet) { at ->
             see("need you")
             wrong = Keyboard(this, at).also { it.sidebar() }.wrong
         }
@@ -166,7 +168,7 @@ class KeyboardTest {
 
     private companion object {
         /** The words on a dialog whose title is made elsewhere. */
-        val TITLES = mapOf<String, String>()
+        val TITLES = mapOf<String, Regex>()
 
         /** Dialogs the walk does not open, with why. */
         val NOT_WALKED = mapOf<String, String>()

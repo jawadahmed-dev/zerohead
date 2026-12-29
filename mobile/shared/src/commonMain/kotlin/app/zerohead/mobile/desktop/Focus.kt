@@ -48,15 +48,15 @@ internal fun Modifier.sendOnEnter(send: () -> Unit): Modifier {
 internal fun Modifier.arrowKeys(): Modifier {
     val keys = LocalDesk.current?.keys ?: return this
     val focus = LocalFocusManager.current
-    val here = remember { FocusRequester() }
-    LaunchedEffect(Unit) { val _ = here.requestFocus() }
+    val frame = remember { Frame() }
+    LaunchedEffect(Unit) { frame.take() }
     return onKeyEvent {
         when {
             keys.pressed(Shortcut.DOWN, it) -> focus.moveFocus(FocusDirection.Next)
             keys.pressed(Shortcut.UP, it) -> focus.moveFocus(FocusDirection.Previous)
             else -> false
         }
-    }.focusRequester(here).startsHere()
+    }.then(frame.stop())
 }
 
 /** The arrow keys go from a box to what was found for it, also while something is typed in the box. */
@@ -82,7 +82,7 @@ internal fun Modifier.arrowsThrough(): Modifier {
 internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> = emptyMap()): Modifier {
     val keys = LocalDesk.current?.keys ?: return this
     val focus = LocalFocusManager.current
-    val here = remember { FocusRequester() }
+    val frame = remember { Frame() }
     var inside by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos {}
@@ -91,7 +91,7 @@ internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> 
         snapshotFlow { keys.dialogs }.collect { open ->
             withFrameNanos {}
             if (open != level || inside) return@collect
-            val _ = here.requestFocus()
+            frame.take()
             // With the mouse in use only a field takes it, and with the keyboard the first thing there is.
             val _ = focus.moveFocus(FocusDirection.Next)
         }
@@ -101,14 +101,23 @@ internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> 
         if (own != null) true.also { own() }
         else if (!keys.pressed(Shortcut.CONFIRM, event)) false
         else true.also { main.press?.invoke() }
-    }.onFocusChanged { inside = it.hasFocus }.focusRequester(here).startsHere()
+    }.onFocusChanged { inside = it.hasFocus }.then(frame.stop())
 }
 
-/** Has the focus until something inside takes it. After that Tab goes past it: nobody would see that it is here. */
-@Composable
-private fun Modifier.startsHere(): Modifier {
-    var within by remember { mutableStateOf(false) }
-    return onFocusChanged { within = it.hasFocus && !it.isFocused }.focusProperties { canFocus = !within }.focusable()
+/**
+ * The frame of a menu or a dialog. It has the focus until something inside takes it, so that keys
+ * reach it from the start. From then on Tab goes past it: nobody would see that it is there.
+ */
+private class Frame {
+    private val here = FocusRequester()
+    private var takes by mutableStateOf(true)
+
+    fun take() {
+        takes = true
+        val _ = here.requestFocus()
+    }
+
+    fun stop(): Modifier = Modifier.focusRequester(here).onFocusChanged { if (it.hasFocus && !it.isFocused) takes = false }.focusProperties { canFocus = takes }.focusable()
 }
 
 /** In a window Tab leaves a field of several lines, as it leaves every other one, and writes nothing into it. */

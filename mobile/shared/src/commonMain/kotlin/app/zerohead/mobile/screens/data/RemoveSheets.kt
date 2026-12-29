@@ -1,7 +1,6 @@
 package app.zerohead.mobile.screens.data
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +30,7 @@ import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.SheetTone
 import app.zerohead.mobile.parts.TicketText
@@ -166,7 +166,7 @@ private fun Ask(
         },
     ) {
         if (!asked) return@Sheet Loading("Looking at what is here…")
-        if (!removal.data) SelectionContainer { TicketText("Your companies stay on this computer${home?.let { ", in $it" }.orEmpty()}. Install zerohead again, and everything is as it was.") }
+        if (!removal.data) Selectable { TicketText("Your companies stay on this computer${home?.let { ", in $it" }.orEmpty()}. Install zerohead again, and everything is as it was.") }
         val email = account?.email
         if (email != null && removal.place == THIS_SYSTEM && !removal.accountDone) {
             TicketText("This computer is also taken off your account, $email.")
@@ -180,7 +180,7 @@ private fun Ask(
             Note("You can remove zerohead as soon as the file is finished.", Modifier.padding(top = 6.dp))
         } else if (saving?.done == true) {
             Label("Everything is saved", top = 18.dp)
-            if (file != null) SelectionContainer { Note(file.shown) }
+            if (file != null) Selectable { Note(file.shown) }
         } else if (!companies.isNullOrEmpty()) {
             Label("Save everything to a file first?", top = 18.dp)
             if (level?.hasYourData == true) {
@@ -204,7 +204,7 @@ private fun Sure(companies: List<Company>?, mine: PlaceData, onBack: () -> Unit,
     ) {
         TicketText("Everything your agents made here is deleted with them. Nobody can bring it back" + if (file != null) ", except from the file you saved." else ".")
         if (file == null) Alert("You did not save everything to a file.", Modifier.padding(top = 14.dp), AlertTone.WARNING)
-        else SelectionContainer { Note(file.shown, Modifier.padding(top = 10.dp)) }
+        else Selectable { Note(file.shown, Modifier.padding(top = 10.dp)) }
     }
 }
 
@@ -224,7 +224,7 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
         main = { MainButton(if (removal.bySystem) "Finish" else if (removal.place == THIS_SYSTEM) "Quit" else "Close", onClick = onQuit) },
     ) {
         val home = result?.home
-        SelectionContainer {
+        Selectable {
             TicketText(
                 if (removal.data) "Your companies were deleted from this computer."
                 else if (home != null) "Your companies are still in $home. Install zerohead again, and everything is as it was."
@@ -234,7 +234,7 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
         if (left.isNotEmpty()) {
             Label("Left in ${home ?: "the folder"}", top = 18.dp)
             Note("These are none of zerohead's, so they were not touched.")
-            SelectionContainer { Lines(left) }
+            Selectable { Lines(left) }
         }
         removal.accountLeft?.let { Alert("Your account $it still names this computer, because it could not be told. Take it off from another device of yours, under Account and devices.", Modifier.padding(top = 14.dp), AlertTone.WARNING) }
         // The app is signed in for the zerohead beside it, so it cannot sign for another one.

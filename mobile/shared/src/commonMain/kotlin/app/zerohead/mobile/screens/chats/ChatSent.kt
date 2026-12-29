@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -25,6 +24,7 @@ import app.zerohead.mobile.desktop.Outgoing
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.Selectable
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shell.Here
@@ -64,7 +64,7 @@ internal fun SentMessage(message: Outgoing, percent: Int?, onCancel: () -> Unit,
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp), Alignment.End) {
         ChatBubble(owner = true) {
             message.quote?.let { Text("Reply to “${it.text}”", style = Zh.type.small, color = Zh.colors.textSecondary) }
-            if (message.body.isNotBlank()) SelectionContainer { Text(message.body) }
+            if (message.body.isNotBlank()) Selectable { Text(message.body) }
             if (message.files.isNotEmpty()) Note(message.files.joinToString(", ") { it.name })
             Row(Modifier.align(Alignment.End), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Text(

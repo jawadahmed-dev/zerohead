@@ -2,7 +2,6 @@ package app.zerohead.mobile.parts
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -52,7 +51,7 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an add
     val head = body.copy(fontWeight = FontWeight(600), lineHeight = 1.35.sp * 20)
     val code = type.code.copy(fontSize = 12.sp, lineHeight = 19.5.sp, color = colors.text)
     CompositionLocalProvider(LocalUriHandler provides safely) {
-        SelectionContainer(modifier) {
+        Selectable(modifier) {
             val inks = DefaultMarkdownColors(
                 text = colors.text, codeBackground = colors.hover, inlineCodeBackground = colors.hover, dividerColor = colors.line, tableBackground = colors.hover,
                 highlightText = colors.text, highlightBackground = colors.current,
@@ -62,7 +61,9 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an add
                 h4 = head.copy(fontSize = 14.sp, lineHeight = 20.sp), h5 = head.copy(fontSize = 14.sp, lineHeight = 20.sp), h6 = head.copy(fontSize = 14.sp, lineHeight = 20.sp),
                 text = body, code = code, inlineCode = body.copy(fontFamily = type.code.fontFamily, fontSize = 12.sp), quote = body.copy(color = colors.textSecondary),
                 paragraph = body, ordered = body, bullet = body, list = body, table = body,
-                textLink = TextLinkStyles(SpanStyle(fontWeight = FontWeight(500), textDecoration = TextDecoration.Underline)),
+                textLink = TextLinkStyles(SpanStyle(fontWeight = FontWeight(500), textDecoration = TextDecoration.Underline),
+                    // Turned around while the keyboard is on it.
+                    focusedStyle = SpanStyle(color = Zh.colors.page, background = Zh.colors.text)),
             )
             val room = markdownPadding(block = 5.dp, list = 2.dp, listItemTop = 2.dp, listItemBottom = 2.dp, codeBlock = PaddingValues(12.dp))
             // Parsed once and at once: a message that gets its height a moment later moves what is being read.
