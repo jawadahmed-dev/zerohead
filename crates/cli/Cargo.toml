@@ -37,6 +37,7 @@ test-app-sign-in = ["zerohead-server/test-app-sign-in"]
 
 [dependencies]
 zerohead-browser.workspace = true
+zerohead-client.workspace = true
 zerohead-connectors.workspace = true
 zerohead-core.workspace = true
 zerohead-engine.workspace = true

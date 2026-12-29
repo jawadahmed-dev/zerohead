@@ -4676,6 +4676,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "zerohead-browser",
+ "zerohead-client",
  "zerohead-connectors",
  "zerohead-core",
  "zerohead-engine",
@@ -4707,6 +4708,26 @@ dependencies = [
  "url",
  "which",
  "zerohead-core",
+]
+
+[[package]]
+name = "zerohead-client"
+version = "0.41.0"
+dependencies = [
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.29.0",
+ "tracing",
+ "ureq",
+ "zerohead-core",
+ "zerohead-engine",
+ "zerohead-runner",
+ "zerohead-server",
+ "zerohead-store",
 ]
 
 [[package]]
@@ -4964,11 +4985,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror",
  "tokio",
- "tokio-tungstenite 0.29.0",
- "tracing",
- "ureq",
+ "zerohead-client",
  "zerohead-core",
  "zerohead-engine",
  "zerohead-fake-agent",

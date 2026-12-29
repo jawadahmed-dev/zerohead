@@ -3,7 +3,7 @@ package app.zerohead.mobile.lib
 /** One setting by its name on the screen, with other words an owner may look for. [card] is where it is in its [section]. */
 data class SettingEntry(val section: String, val card: String, val label: String, val words: String)
 
-/** What the search in Settings knows (`SETTINGS_INDEX` in `web/src/lib/settings.ts`). A new setting goes in here too. */
+/** What the search in Settings knows (`SETTINGS_INDEX` in `contract/settingsIndex.ts`). A new setting goes in here too. */
 val settingsIndex = listOf(
     SettingEntry("general", "appearance", "Appearance", "theme look dark light colour color night ashfall photocopy"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),

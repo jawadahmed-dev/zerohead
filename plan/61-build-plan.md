@@ -7,6 +7,7 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 - **Nothing is released until everything is built** (the owner, 2026-12-29). All of it goes to the branch `feature/three-apps`, never to `main`, because a merge to `main` deploys Connect and the website. No version is changed.
 - Stay inside the files of your package. When you need something of another one, use the contract, and say in your report what is missing.
 - Write the whole package first, then compile, then fix. Every heavy build goes through one lock, because the machine has 17 GB: `flock /tmp/opencode/build.lock <command>`. Run only the tests that belong to the change, once, and again only what failed.
+- The shared Cargo folder can call a check fresh that did not see your newest code, because all checkouts write to it. Inside the same lock and before cargo: `find crates -name '*.rs' -exec touch {} +`.
 - Compile only for this computer. No emulator, no real agent, no call to Connect, Google or Resend, and never the owner's own service, port 4747 or `~/.local/share/zerohead`.
 - New screens and features go to `mobile/shared`. `web/` and `desktop/` get nothing new.
 - Commit on your branch in signed commits with plain messages. Do not push, open a pull request or edit `AGENTS.md`: put the lines it needs in your report.
@@ -21,7 +22,7 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 
 The token is new at each start and is only in memory otherwise. `auth.login { "token": "zha_…" }` makes a **local** session with every right that `zerohead tui` has now. `zerohead access --json` prints the file's content for the app on Windows, which runs it with `wsl.exe` in the distribution where zerohead is.
 
-**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `web/src/api/generated` until they move to `contract/`.
+**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `contract/generated`.
 
 | Method | Does |
 |---|---|
@@ -51,6 +52,7 @@ The token is new at each start and is only in memory otherwise. `auth.login { "t
 | **P4** Desktop shell | B2 to B5: the window, local connection, WSL, sidebar, two panes, keys, drag and paste, board | `mobile/desktopApp` (new), `mobile/shared/src/jvmMain`, new `mobile/shared/…/desktop/` | §2 |
 | **P5** Data | D1, D2: the lasting hold, `server_id` and `epoch`, export and restore | `crates/backup` (new), `crates/engine` (hold), `crates/store` (their part) | §2 |
 | **P6** Shared code | B1: `contract/`, `crates/client` | `contract/` (new), `crates/client` (new), `crates/tui/src/client*`, `.cargo/config.toml` | – |
+| **P7** Approval key on a desktop | Windows Hello, Touch ID, approval password: a signing key that needs the person for every use | `crates/presence` (new), new files in `mobile/shared/src/jvmMain/…/presence/` | §17 |
 
 After these: the rest of the desktop screens (C), commands that read and act (D4, D5), removing itself and the installers (C13, D3), the website and docs (E1), and the removal (F). F waits on its own branch until the owner has used the new app.
 
@@ -64,12 +66,12 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 | A computer that is behind stays behind although a known device connects | §17.6: `trust_behind` for an unknown head, `trust.follow`, sessions end on removal |
 | On a branch the first entry wins, also one by a removed device | §17.3 "A branch at a computer" and "Signing" |
 | A thief with a trusted device can replace the recovery key | Kept, and the plan now says so. The other way (the old code stays valid) would make a stolen code impossible to switch off |
-| Any approved device can reach a trusted desktop's key through an agent | Said in the plan and on the page for removing. Windows Hello and Touch ID would end it |
+| Any approved device can reach a trusted desktop's key through an agent | Windows Hello, Touch ID or an approval password for every signature (P7), and a warning on the page for removing |
 | A stolen password can use up requests and waiting computers | §18: limits for each asker, a trusted device can clear them, "This was not me" ends the asking session |
 | First trust could be locked out, and `restart` without a list | §18: `409 no_list`, and 7 days when no old computer is left to prove it |
 | A computer that is behind cannot verify the end of an account | §18: the chain is kept until every computer has read it, at most 400 days |
 | N refuses a right list when T replaced itself | §17.5 step 6 |
-| Someone with password and email can start a new list after 24 hours | N shows since when the list exists. The waiting time is the owner's to decide |
+| Someone with password and email can start a new list after 24 hours | 7 days instead (the owner), and N shows since when the list exists |
 | "From before" was not exact | §17.6 |
 | A removed computer could read on | §18: only up to its own removal |
 

@@ -25,13 +25,13 @@ use zerohead_core::{Company, CompanyId, RemoteComputer, RemoteId};
 
 use crate::TuiError;
 use crate::auth;
-use crate::client::{RpcClient, ServerMessage, SocketFlags};
+use crate::client::{RpcClient, ServerMessage, SocketFlags, TuiCalls};
 use crate::memory_ui::{bold, clean, fit, muted_line, paint, text_line};
 use crate::problems::{Problem, ProblemKind, Retry, classify_close, problem_of, remote_copy};
 use crate::state::{AppState, CompanyData};
 use crate::theme::Palette;
 
-/// From this level a computer remembers others (`web/src/api/serverInfo.ts`).
+/// From this level a computer remembers others (`contract/apiLevels.ts`).
 pub const REMOTES_API_LEVEL: u32 = 7;
 
 /// What the owner sees in place of the screens while a computer is not ready.

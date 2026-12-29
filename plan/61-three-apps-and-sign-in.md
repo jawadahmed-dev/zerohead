@@ -152,7 +152,7 @@ Removing a computer that runs agents asks: "If it comes online again, should its
 | All trusted devices are lost, and there is no code | Sign in and confirm by email, then **Start again**. You get a new, empty list of devices. **Your old computers do not accept it.** Someone has to sit at each one and press **Trust the new list** |
 | The old computer is dead, stolen or was wiped | It stays in the list as "last seen 3 weeks ago" until a trusted device removes it |
 
-**Start again** waits 24 hours if another device of the account was seen in the last 30 days. Every device and your email get a notice, and each trusted device can stop it. You can use zerohead on the new computer in the meantime. It just cannot see the others.
+**Start again** waits 7 days (the owner, 2026-12-29; it was 24 hours) if another device of the account was seen in the last 30 days. Every device and your email get a notice, and each trusted device can stop it. You can use zerohead on the new computer in the meantime. It just cannot see the others.
 
 **Three things that sound alike:**
 
@@ -380,7 +380,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 **N has to confirm too.** Without it, a broken Connect could show a new computer a false list, "approve" it, and the attacker would own the new computer.
 
-A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop the key is in a file only this user can read, wrapped with the system's own protection where there is one. Windows Hello and Touch ID are a later step.
+A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop it asks for Windows Hello or Touch ID, in the first version (the owner, 2026-12-29). Where there is neither, as on Linux, it asks for an approval password that the person chose. In each case the key cannot be used without the person, also not by a program of the same user.
 
 ### First trust, and the owner's account
 
@@ -425,7 +425,7 @@ Installers and updates come from another place and carry their own signatures. W
 
 ### What this does not protect against
 
-- **An agent that can run commands** can read the desktop's keys, because it is the same user. So whoever has *any* approved device, also one that may not approve others, could make an agent on a trusted desktop hand over its key. Removing that device is then not enough, and the page for removing says so: "If someone else may have used it, also renew the trusted computers it could reach." On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Approving on a phone is therefore the safer place, a second desktop is not trusted by default, and Windows Hello and Touch ID come later. No tool of an agent can approve or sign anything.
+- **An agent that can run commands** can read the desktop's keys, because it is the same user. So whoever has *any* approved device, also one that may not approve others, could make an agent on a trusted desktop hand over its key. Removing that device is then not enough, and the page for removing says so: "If someone else may have used it, also renew the trusted computers it could reach." On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Windows Hello, Touch ID or the approval password stop this from happening silently. Such a program can still show a prompt of its own, or change the app. Approving on a phone is therefore the safer place, and a second desktop is not trusted by default. No tool of an agent can approve or sign anything.
 - **A stolen, unlocked trusted phone** can approve and remove. The fingerprint slows that down. The removal page lists the devices it approved, so they go in the same step. If it was the only trusted device, its thief can also stop **Start again**. The recovery code beats that only if the thief has not made a new one first, which on a phone needs your fingerprint or screen lock. Otherwise it takes a new account and **Trust the new list** at each computer. This is the strongest reason to save the code or to trust a second device, and the app says so while there is only one.
 - **Someone at the computer**, signed in as you, has everything.
 - **The recovery code and the sign-in together** open everything. That is their purpose.

@@ -11,7 +11,7 @@ import kotlinx.serialization.descriptors.elementNames
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-private val generated = repo.resolve("web/src/api/generated")
+private val generated = repo.resolve("contract/generated")
 
 /** A generated TypeScript type without its comments. */
 internal fun wireType(name: String): String = generated.resolve("$name.ts").readText().replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")

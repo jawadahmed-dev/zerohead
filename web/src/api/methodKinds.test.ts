@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import generated from "./generated/Methods.ts?raw";
-import { MUTATING_METHODS, READING_METHODS } from "./methodKinds";
+import generated from "../../../contract/generated/Methods.ts?raw";
+import { MUTATING_METHODS, READING_METHODS } from "../../../contract/methodKinds";
 
 // The generated list of every method the server has, read as text: it is a type, so it cannot be
 // listed at run time.
@@ -14,7 +14,7 @@ describe("what each method of the protocol does", () => {
 
   it("classifies every method as changing or as reading, so a new one fails here until it is decided", () => {
     const undecided = ALL.filter((name) => !MUTATING_METHODS.has(name) && !READING_METHODS.has(name));
-    expect(undecided, `decide these in api/methodKinds.ts: ${undecided.join(", ")}`).toEqual([]);
+    expect(undecided, `decide these in contract/methodKinds.ts: ${undecided.join(", ")}`).toEqual([]);
   });
 
   it("never lists a method as both, or a method that does not exist", () => {

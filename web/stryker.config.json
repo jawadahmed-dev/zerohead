@@ -12,9 +12,7 @@
     "src/{lib,api,hosted}/**/*.ts",
     "!src/**/*.test.ts",
     "!src/**/use*.ts",
-    "!src/lib/fixtures/**",
     "!src/lib/companyGraphLayout.ts",
-    "!src/api/generated/**",
     "!src/api/hooks.ts",
     "!src/api/types.ts"
   ],
