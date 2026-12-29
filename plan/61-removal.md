@@ -50,7 +50,7 @@ What a person could press or read in the web app and cannot here, with the reaso
 * Other computers through this one, the pairing page and code, and the browser's own registration: the account replaces them (P3).
 * Notifications of a browser, its install notice, its reload notice and its microphone notes: they belong to a browser.
 * Picking a model of another tool in one list: a model belongs to a tool, and the tool is chosen first.
-* Moving a whole chat to old chats, and writing in old chats: they can only be read since plan 51.
+* Writing in old chats: they can only be read since plan 51.
 * A picture of a PDF or a workbook, and sound and video inside the window: they open in the computer's own program.
 * **Use it** for an agent's file that is too long to show whole.
 
