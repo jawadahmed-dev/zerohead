@@ -17,6 +17,7 @@
     "generate:dev-vars": "tsx scripts/generate-dev-vars.ts",
     "interop": "tsx scripts/interop.ts",
     "interop:mobile": "tsx scripts/interop-mobile.ts",
+    "interop:accounts": "tsx scripts/interop-accounts.ts",
     "generate:hook-vector": "tsx scripts/generate-hook-vector.ts"
   },
   "dependencies": {

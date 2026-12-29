@@ -21,7 +21,6 @@ import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -33,6 +32,7 @@ import {
   repoRoot,
   run,
   sleep,
+  startResendStandIn,
   startService,
   until,
   webDir,
@@ -77,49 +77,6 @@ async function check(name: string, step: () => Promise<void>): Promise<void> {
   }
   passed.push(name);
   console.log(`  ok  ${name}`);
-}
-
-/** One call the service made to the stand-in. */
-interface ResendCall {
-  method: string;
-  path: string;
-  authorization: string;
-  userAgent: string;
-  idempotencyKey: string;
-  body: any;
-}
-
-/** Resend, as far as the service calls it: takes every call that carries the key, and keeps it. */
-async function startResendStandIn(apiKey: string, cleanups: Array<() => Promise<void>>) {
-  const calls: ResendCall[] = [];
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const text = Buffer.concat(chunks).toString("utf8");
-      let body: unknown = null;
-      try {
-        body = text ? JSON.parse(text) : null;
-      } catch {
-        body = text;
-      }
-      const authorization = String(req.headers["authorization"] ?? "");
-      calls.push({
-        method: req.method ?? "",
-        path: req.url ?? "",
-        authorization,
-        userAgent: String(req.headers["user-agent"] ?? ""),
-        idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
-        body,
-      });
-      const status = authorization !== `Bearer ${apiKey}` ? 401 : req.headers["user-agent"] ? 200 : 403;
-      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ id: randomUUID() }));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  server.unref();
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
 }
 
 const LINK = /\/confirm-email#t=([A-Za-z0-9_-]{43})/;

@@ -5,7 +5,9 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import fs from "node:fs";
 import { writeFile } from "node:fs/promises";
+import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -67,6 +69,61 @@ export function exited(child: ChildProcess): Promise<void> {
   return new Promise((resolve) => child.once("exit", () => resolve()));
 }
 
+/** A `PATH` with only what the server needs, so no real agent tool of this machine is found or run. */
+export function isolatedPath(tmp: string): string {
+  const bin = path.join(tmp, "bin");
+  fs.mkdirSync(bin, { recursive: true });
+  for (const program of ["git", "sh", "bash", "env"]) {
+    const found = (process.env["PATH"] ?? "").split(path.delimiter).map((dir) => path.join(dir, program)).find((file) => fs.existsSync(file));
+    if (found) fs.symlinkSync(found, path.join(bin, program));
+  }
+  return bin;
+}
+
+/** One call the service made to the stand-in for Resend. */
+export interface ResendCall {
+  method: string;
+  path: string;
+  authorization: string;
+  userAgent: string;
+  idempotencyKey: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body: any;
+}
+
+/** Resend, as far as the service calls it: takes every call that carries the key, and keeps it. */
+export async function startResendStandIn(apiKey: string, cleanups: Array<() => Promise<void>>) {
+  const calls: ResendCall[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const text = Buffer.concat(chunks).toString("utf8");
+      let body: unknown = null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        body = text;
+      }
+      const authorization = String(req.headers["authorization"] ?? "");
+      calls.push({
+        method: req.method ?? "",
+        path: req.url ?? "",
+        authorization,
+        userAgent: String(req.headers["user-agent"] ?? ""),
+        idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
+        body,
+      });
+      const status = authorization !== `Bearer ${apiKey}` ? 401 : req.headers["user-agent"] ? 200 : 403;
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ id: randomUUID() }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  server.unref();
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
+}
+
 async function es256PrivateJwk(kid?: string): Promise<string> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
@@ -89,6 +146,8 @@ export interface RunningService {
   proxy: RecordingProxy;
   servicePort: number;
   log: () => string;
+  /** Where the runtime keeps the database and the relay's state. */
+  persist: string;
 }
 
 /**
@@ -197,7 +256,7 @@ export async function startService(
     if (healthy) break;
     await sleep(250);
   }
-  return { origin, proxy, servicePort, log: () => serviceLog };
+  return { origin, proxy, servicePort, log: () => serviceLog, persist };
 }
 
 /**
