@@ -52,7 +52,7 @@ describe("Team", () => {
     await renderInShell({
       entry: "/agents",
       routes: ROUTES,
-      handlers: { "agents.list": () => ({ agents: [CY, BO, ADA] }), "runs.list": () => ({ runs: [RUNNING] }) },
+      handlers: { "agents.list": () => ({ agents: [BO, ADA, CY] }), "runs.list": () => ({ runs: [RUNNING] }) },
     });
     const tree = within(await screen.findByRole("list", { name: "Your team" }));
     const rows = tree.getAllByRole("link");

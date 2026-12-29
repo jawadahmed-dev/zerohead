@@ -3,6 +3,9 @@ import type { Agent, Task, Team } from "../api/types";
 import {
   agentAboveTeam,
   agentsByTeam,
+  inOrder,
+  placeBeside,
+  teamBoxes,
   teamAndInside,
   teamPeople,
   reportsThroughWords,
@@ -269,5 +272,31 @@ describe("everyone in a team", () => {
     for (const over of [{ status: "done" }, { status: "cancelled" }, { assignee_team_id: "gone" }, { assignee_team_id: null }]) {
       expect(waits(given(over))).toEqual([]);
     }
+  });
+});
+
+describe("the owner's order", () => {
+  it("is the order inside each team, and never moves anybody to another", () => {
+    const { agents, teams } = org();
+    const ids = [...agents].reverse().map((a) => a.id);
+    const sections = agentsByTeam(inOrder([...agents, agent("Gil", { team_id: "Design", reports_to: "Cora" })], ids), teams);
+    expect(sections.find((s) => s.team?.id === "Design")!.agents.map((a) => a.id)).toEqual(["Dee", "Gil"]);
+    expect(sections[0]!.team).toBeNull();
+  });
+
+  it("puts one right before or after another, and changes nothing for one that went", () => {
+    expect(placeBeside(["a", "b", "c"], "c", "a", "before")).toEqual(["c", "a", "b"]);
+    expect(placeBeside(["a", "b", "c"], "a", "b", "after")).toEqual(["b", "a", "c"]);
+    expect(placeBeside(["a", "b"], "a", "gone", "after")).toEqual(["a", "b"]);
+  });
+
+  it("puts what is under a team into its box, a team inside it too", () => {
+    const { agents, teams } = org();
+    const boxes = teamBoxes(teamOutline(agents, teams));
+    const words = (list: typeof boxes): unknown[] =>
+      list.map(({ row, inside }) => (row.kind === "team" ? [row.team.id, words(inside)] : row.agent.id));
+    const flat = JSON.stringify(words(boxes));
+    expect(flat).toContain('["Design",["Dee"]]');
+    expect(flat).toContain('["Developers",[["Frontend",["Fay"]],["Backend",["Ben"]]]]');
   });
 });

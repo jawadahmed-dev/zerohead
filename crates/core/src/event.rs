@@ -48,6 +48,9 @@ pub enum Event {
     /// past runs and costs; it is no longer listed.
     #[serde(rename = "agent.deleted")]
     AgentDeleted { agent_id: AgentId },
+    /// The owner put the agents in another order (`agents.arrange`, API level 86).
+    #[serde(rename = "agent.arranged")]
+    AgentsArranged { agent_ids: Vec<AgentId> },
     #[serde(rename = "task.created")]
     TaskCreated { task: Task },
     #[serde(rename = "task.updated")]

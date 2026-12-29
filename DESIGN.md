@@ -367,6 +367,8 @@ Every agent is a small fuzzy character with a shape and a colour of its own (`we
 
 A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 
+A team and everyone in it stand in one dotted outline (`.team-box`: 1.5 px, `field-line`, the card's corners), in the sidebar and in the outline on the Team page. It turns solid while somebody is dragged onto it. A line in the text colour says where a dragged row lands.
+
 ### Thread lines (signature)
 
 In Chats a bot's threads hang under it. One dotted main line runs from the face down to the last thread, and a short dotted branch goes off to each. The main line moves in water while any of the threads works, and is grey and still otherwise. A branch has its thread's colour: water, moving toward the thread, while it works; amber when it needs the owner or failed; green when it is done; grey when it was stopped, waits or was not sent. The word stands beside every thread, and with reduced motion the dots stand still. Rows are 22 px on a computer and 28 px on a phone (`PRODUCT.md`, "Accessibility & Inclusion").

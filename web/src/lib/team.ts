@@ -30,9 +30,9 @@ export interface TeamRow {
 const order = (a: Agent, b: Agent) =>
   a.created_at - b.created_at || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 
-/** Agents that work on their own (plan/14): outside the tree, in a group after it, oldest first. */
+/** Agents that work on their own (plan/14): outside the tree, in a group after it. */
 export function onTheirOwn(agents: readonly Agent[]): Agent[] {
-  return agents.filter((a) => a.independent).sort(order);
+  return agents.filter((a) => a.independent);
 }
 
 export function teamRows(all: readonly Agent[]): TeamRow[] {

@@ -19,6 +19,7 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "agents.archive",
   "agents.restore",
   "agents.delete",
+  "agents.arrange",
   "tasks.create",
   "tasks.update",
   "tasks.comment",

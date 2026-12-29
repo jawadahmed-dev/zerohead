@@ -165,6 +165,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0054_bot_character.sql"),
     include_str!("../../migrations/company/0055_first_lead.sql"),
     include_str!("../../migrations/company/0056_bot_reactions.sql"),
+    include_str!("../../migrations/company/0057_agent_order.sql"),
 ];
 
 pub struct CompanyDb {
@@ -850,6 +851,46 @@ impl CompanyDb {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         hydrate_agents_projects(&conn, &mut agents)?;
         Ok(agents)
+    }
+
+    /// [`Self::list_agents`] in the order the owner gave them. One he has not placed comes after
+    /// the others, the oldest first.
+    pub fn list_agents_arranged(&self) -> Result<Vec<Agent>> {
+        let order = agent_order(&self.conn())?;
+        let mut agents = self.list_agents()?;
+        agents.sort_by_key(|agent| {
+            order
+                .iter()
+                .position(|id| id == &agent.id)
+                .unwrap_or(usize::MAX)
+        });
+        Ok(agents)
+    }
+
+    /// Keeps `ids` as the order of the agents, and answers what was kept. An agent that went
+    /// meanwhile is left out rather than refused, because the list on a screen can be older.
+    pub fn arrange_agents(&self, ids: &[AgentId]) -> Result<Vec<AgentId>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut kept: Vec<AgentId> = Vec::new();
+        {
+            let mut live = tx.prepare(
+                "SELECT EXISTS (SELECT 1 FROM agents
+                 WHERE id = ?1 AND archived_at IS NULL AND deleted_at IS NULL)",
+            )?;
+            for id in ids {
+                if !kept.contains(id) && live.query_row([id.as_str()], |row| row.get(0))? {
+                    kept.push(id.clone());
+                }
+            }
+        }
+        let json = serde_json::to_string(&kept).expect("ids are plain text");
+        tx.execute(
+            "UPDATE company_settings SET agent_order = ?1 WHERE id = 1",
+            [json],
+        )?;
+        tx.commit()?;
+        Ok(kept)
     }
 
     /// Any agent, archived or deleted ones too, so a past record can show its name.
@@ -1562,6 +1603,15 @@ pub(super) fn read_agent_with_projects(conn: &Connection, id: &AgentId) -> Resul
         hydrate_agent_projects(conn, agent)?;
     }
     Ok(agent)
+}
+
+fn agent_order(conn: &Connection) -> Result<Vec<AgentId>> {
+    let json: String = conn.query_row(
+        "SELECT agent_order FROM company_settings WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    serde_json::from_str(&json).map_err(|_| bad_value("agent_order", &json).into())
 }
 
 fn agent_from_row(row: &Row<'_>) -> rusqlite::Result<Agent> {

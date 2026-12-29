@@ -143,7 +143,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 291] = [
+pub const METHODS: [&str; 292] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -173,6 +173,7 @@ pub const METHODS: [&str; 291] = [
     "agents.create",
     "agents.update",
     "agents.run_now",
+    "agents.arrange",
     "tasks.list",
     "tasks.get",
     "tasks.create",
@@ -653,6 +654,21 @@ pub struct AgentsListParams {
     /// can still name them. Wins over `archived`. (API level 9.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted: Option<bool>,
+}
+
+/// The order the live agents are listed in, for every screen and device (API level 86).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentsArrangeParams {
+    pub company_id: CompanyId,
+    /// All of them, first to last. One left out comes after the others.
+    pub agent_ids: Vec<AgentId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentsArrangeResult {
+    pub agent_ids: Vec<AgentId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -1673,6 +1689,8 @@ pub struct Methods {
     pub agents_restore: MethodDef<AgentsGetParams, AgentResult>,
     #[ts(rename = "agents.delete")]
     pub agents_delete: MethodDef<AgentsGetParams, Empty>,
+    #[ts(rename = "agents.arrange")]
+    pub agents_arrange: MethodDef<AgentsArrangeParams, AgentsArrangeResult>,
     #[ts(rename = "tasks.list")]
     pub tasks_list: MethodDef<TasksListParams, TasksListResult>,
     #[ts(rename = "tasks.get")]

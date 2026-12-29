@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   useArchivedAgents,
@@ -32,6 +33,7 @@ import { AgentFace } from "../components/AgentFace";
 import { NewAgentDialog } from "../components/NewAgentDialog";
 import { TeamDelegationFlow } from "../components/team/TeamDelegationFlow";
 import { TeamSheet } from "../components/TeamSheet";
+import { useArrange } from "../components/team/useArrange";
 import { ErrorState, OfflineState } from "../components/ui";
 import { ADAPTER_LABELS } from "../lib/format";
 import { buildOrgFlow, parseTeamView, type TeamView } from "../lib/orgFlow";
@@ -46,7 +48,7 @@ import {
   teamCounts,
   teamSentence,
 } from "../lib/team";
-import { teamOutline, teamPeople, teamRowWords } from "../lib/teams";
+import { teamBoxes, teamOutline, teamPeople, teamRowWords, type OutlineBox } from "../lib/teams";
 import { formatMoneyE7, sumE7 } from "../lib/money";
 import type { AgentLine } from "../lib/agentsState";
 import type { Agent, Budget, Team } from "../api/types";
@@ -114,6 +116,9 @@ export function AgentsPage() {
   const loaded = state.result !== null;
   const offline = !loaded && !state.failed && connection.state !== "connected";
   const outline = useMemo(() => teamOutline(agents, teams), [agents, teams]);
+  const arrange = useArrange(companyId, agents, teams, true);
+  // With it on, every row has arrows, for a finger, a keyboard and a screen reader.
+  const [arranging, setArranging] = useState(false);
   const own = useMemo(() => onTheirOwn(agents), [agents]);
   const lineOf = useMemo(() => new Map(rows.map((r) => [r.agent.id, r.line])), [rows]);
   const orgFlow = useMemo(
@@ -166,6 +171,69 @@ export function AgentsPage() {
 
   if (!companyId) return null;
 
+  function moves(agent: Agent): ReactNode {
+    if (!arranging || !arrange.on) return null;
+    return (
+      <span className="tree-moves">
+        {([-1, 1] as const).map((by) => (
+          <button
+            key={by}
+            type="button"
+            className="tree-move"
+            aria-label={`Move ${agent.name} ${by < 0 ? "up" : "down"}`}
+            aria-disabled={arrange.busy || !arrange.canStep(agent, by)}
+            onClick={() => arrange.step(agent, by)}
+          >
+            {by < 0 ? <ArrowUp className="icon" aria-hidden="true" /> : <ArrowDown className="icon" aria-hidden="true" />}
+          </button>
+        ))}
+      </span>
+    );
+  }
+
+  /** One row, or a team with everything under it in its dotted outline. `shift` turns the depth in the tree into the one in its box. */
+  function outlineItem({ row, inside }: OutlineBox, shift: number): ReactNode {
+    const depth = Math.min(row.depth + shift, 4);
+    if (row.kind === "team") {
+      const words = teamRowWords(row.members, row.underAgent, row.insideTeam);
+      return (
+        <li key={`team-${row.team.id}`} className="team-box tree-box" data-depth={depth || undefined} {...arrange.teamProps(row.team)}>
+          <button
+            type="button"
+            className="tree-row team-row"
+            aria-label={`Team ${row.team.name}: ${words}`}
+            onClick={() => setTeamSheet(row.team)}
+          >
+            <span className="team-mark" aria-hidden="true">
+              {row.team.name.charAt(0).toUpperCase()}
+            </span>
+            <span className="tree-main">
+              <b>{row.team.name}</b>
+              <span className="role">{words}</span>
+            </span>
+          </button>
+          {inside.length > 0 ? <ul>{inside.map((box) => outlineItem(box, -row.depth - 1))}</ul> : null}
+        </li>
+      );
+    }
+    return (
+      <li key={row.agent.id} {...arrange.rowProps(row.agent)}>
+        <AgentRow
+          agent={row.agent}
+          depth={depth || undefined}
+          moves={moves(row.agent)}
+          role={roleWords(
+            row.agent.title,
+            row.manager ? `Reports to ${row.manager.name}.` : null,
+            leadsWords(row.reports),
+          )}
+          line={lineOf.get(row.agent.id)}
+          spend={spendWords(spent.get(row.agent.id), agentBudget(row.agent.id, state.budgets.budgets))}
+        />
+      </li>
+    );
+  }
+
   return (
     <div className="home team-page">
       <div className="home-body">
@@ -200,6 +268,7 @@ export function AgentsPage() {
           </header>
 
           {hasTeamContent ? (
+            <div className="team-bar">
             <div className="team-views" role="tablist" aria-label="Team view">
               <button
                 ref={outlineTabRef}
@@ -230,7 +299,14 @@ export function AgentsPage() {
                 Delegation flow
               </button>
             </div>
+              {arrange.on && view === "outline" && agents.length > 1 ? (
+                <button type="button" className="btn btn-plain" aria-pressed={arranging} onClick={() => setArranging(!arranging)}>
+                  {arranging ? "Done" : "Rearrange"}
+                </button>
+              ) : null}
+            </div>
           ) : null}
+          {arrange.feedback}
 
           {offline ? (
             <OfflineState resource="agents" onReconnect={reconnectNow} />
@@ -248,41 +324,7 @@ export function AgentsPage() {
                       <span className="tree-note">The owner. Approvals and budgets end with you.</span>
                     </div>
                   </li>
-                  {outline.map((row) =>
-                    row.kind === "team" ? (
-                      <li key={`team-${row.team.id}`}>
-                        <button
-                          type="button"
-                          className="tree-row team-row"
-                          data-depth={Math.min(row.depth + 1, 4)}
-                          aria-label={`Team ${row.team.name}: ${teamRowWords(row.members, row.underAgent, row.insideTeam)}`}
-                          onClick={() => setTeamSheet(row.team)}
-                        >
-                          <span className="team-mark" aria-hidden="true">
-                            {row.team.name.charAt(0).toUpperCase()}
-                          </span>
-                          <span className="tree-main">
-                            <b>{row.team.name}</b>
-                            <span className="role">{teamRowWords(row.members, row.underAgent, row.insideTeam)}</span>
-                          </span>
-                        </button>
-                      </li>
-                    ) : (
-                      <li key={row.agent.id}>
-                        <AgentRow
-                          agent={row.agent}
-                          depth={row.depth + 1}
-                          role={roleWords(
-                            row.agent.title,
-                            row.manager ? `Reports to ${row.manager.name}.` : null,
-                            leadsWords(row.reports),
-                          )}
-                          line={lineOf.get(row.agent.id)}
-                          spend={spendWords(spent.get(row.agent.id), agentBudget(row.agent.id, state.budgets.budgets))}
-                        />
-                      </li>
-                    ),
-                  )}
+                  {teamBoxes(outline).map((box) => outlineItem(box, 1))}
                 </ul>
               ) : null}
 
@@ -293,9 +335,10 @@ export function AgentsPage() {
                   </h2>
                   <ul className="tree" aria-labelledby="own-title">
                     {own.map((agent) => (
-                      <li key={agent.id}>
+                      <li key={agent.id} {...arrange.rowProps(agent)}>
                         <AgentRow
                           agent={agent}
+                          moves={moves(agent)}
                           role={roleWords(agent.title, "Works for you, with its own memory.", null)}
                           line={lineOf.get(agent.id)}
                           spend={spendWords(spent.get(agent.id), agentBudget(agent.id, state.budgets.budgets))}
@@ -385,17 +428,20 @@ function AgentRow({
   role,
   line,
   spend,
+  moves,
 }: {
   agent: Agent;
   depth?: number;
   role: string;
   line: AgentLine | undefined;
   spend: string | null;
+  moves?: ReactNode;
 }) {
-  return (
+  const row = (
     <Link
       to={`/agents/${agent.id}`}
       className="tree-row"
+      draggable={false}
       data-depth={depth === undefined ? undefined : Math.min(depth, 4)}
     >
       <AgentFace id={agent.id} name={agent.name} ring={line?.ring ?? null} />
@@ -416,6 +462,13 @@ function AgentRow({
         ) : null}
       </span>
     </Link>
+  );
+  if (!moves) return row;
+  return (
+    <div className="tree-line">
+      {row}
+      {moves}
+    </div>
   );
 }
 

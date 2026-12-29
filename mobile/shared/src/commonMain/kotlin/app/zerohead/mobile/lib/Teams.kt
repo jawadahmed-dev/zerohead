@@ -6,7 +6,6 @@ import app.zerohead.mobile.model.Team
 
 /* Where a team sits and the order agents are drawn in, as `web/src/lib/teams.ts`. */
 
-private val byAge = compareBy<Agent>({ it.createdAt }, { it.name }, { it.id })
 private val teamByAge = compareBy<Team>({ it.createdAt }, { it.name }, { it.id })
 
 /** One row of the org tree. [depth] is 0 at the top, and one more for each agent or team it sits under. */
@@ -21,10 +20,10 @@ sealed interface OutlineRow {
 /**
  * The org tree with its teams, in the order it is drawn. Under an agent: its reports that are in no
  * team, then its teams. Inside a team: its people, each with what is under them, then its teams.
- * Older first. Agents on their own are not in it, and what a loop would lose stands at the top.
+ * The agents keep the order they came in, which the owner chooses, and the teams go by age. Agents on their own are not in it, and what a loop would lose stands at the top.
  */
 fun teamOutline(all: List<Agent>, allTeams: List<Team>): List<OutlineRow> {
-    val agents = all.filter { !it.independent }.sortedWith(byAge)
+    val agents = all.filter { !it.independent }
     val teams = allTeams.sortedWith(teamByAge)
     val agentById = agents.associateBy { it.id }
     val teamById = teams.associateBy { it.id }
@@ -60,6 +59,38 @@ fun teamOutline(all: List<Agent>, allTeams: List<Team>): List<OutlineRow> {
     return rows
 }
 
+/** A row, and for a team everything under it, which its dotted outline holds. */
+class OutlineBox(val row: OutlineRow, val inside: List<OutlineBox>)
+
+fun teamBoxes(rows: List<OutlineRow>): List<OutlineBox> {
+    val boxes = mutableListOf<OutlineBox>()
+    var at = 0
+    while (at < rows.size) {
+        val row = rows[at]
+        var end = at + 1
+        if (row is OutlineRow.OfTeam) while (end < rows.size && rows[end].depth > row.depth) end++
+        boxes += OutlineBox(row, teamBoxes(rows.subList(at + 1, end)))
+        at = end
+    }
+    return boxes
+}
+
+/**
+ * All agents in their new order when [agent] goes one place up (-1) or down (1) among those it stands
+ * with: its team, or the ones in no team under the same agent. Null when it is first or last there.
+ */
+fun stepped(agents: List<Agent>, teams: List<Team>, agent: Agent, by: Int): List<String>? {
+    val known = agents.map { it.id }.toSet()
+    fun boss(one: Agent) = one.reportsTo?.takeIf { it in known }
+    val sections = agentsByTeam(agents, teams)
+    val section = sections.first { part -> part.agents.any { it.id == agent.id } }
+    val mates = section.agents.filter { it.independent == agent.independent && (section.team != null || boss(it) == boss(agent)) }
+    val target = mates.getOrNull(mates.indexOfFirst { it.id == agent.id } + by) ?: return null
+    val order = sections.flatMap { part -> part.agents.map(Agent::id) }.filter { it != agent.id }.toMutableList()
+    order.add(order.indexOf(target.id) + if (by > 0) 1 else 0, agent.id)
+    return order
+}
+
 /** A team's name with the teams it sits inside: "Developers › Frontend". */
 fun teamPath(team: Team, teams: List<Team>): String {
     val path = mutableListOf(team)
@@ -77,7 +108,7 @@ class TeamSection(val team: Team?, val agents: List<Agent>)
 fun agentsByTeam(agents: List<Agent>, teams: List<Team>): List<TeamSection> {
     val rows = teamOutline(agents, teams)
     val order = rows.filterIsInstance<OutlineRow.OfAgent>().withIndex().associate { (at, row) -> row.agent.id to at }
-    val sorted = agents.sortedWith(compareBy<Agent> { order[it.id] ?: Int.MAX_VALUE }.then(byAge))
+    val sorted = agents.sortedBy { order[it.id] ?: Int.MAX_VALUE }
     val known = teams.map { it.id }.toSet()
     val sections = listOf(TeamSection(null, sorted.filter { it.teamId !in known })) +
         rows.filterIsInstance<OutlineRow.OfTeam>().map { row -> TeamSection(row.team, sorted.filter { it.teamId == row.team.id }) }

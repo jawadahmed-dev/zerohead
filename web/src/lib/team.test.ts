@@ -49,7 +49,7 @@ function agent(id: string, name: string, extra: Partial<Agent> = {}): Agent {
 }
 
 describe("agents on their own", () => {
-  it("leaves them out of the tree and lists them apart, oldest first", () => {
+  it("leaves them out of the tree and lists them apart, in the order they came", () => {
     const agents = [
       agent("ada", "Ada", { created_at: 1 }),
       agent("zed", "Zed", { created_at: 3, independent: true }),
@@ -57,7 +57,7 @@ describe("agents on their own", () => {
       agent("al", "Al", { created_at: 2, independent: true }),
     ];
     expect(teamRows(agents).map((r) => r.agent.name)).toEqual(["Ada", "Bo"]);
-    expect(onTheirOwn(agents).map((a) => a.name)).toEqual(["Al", "Zed"]);
+    expect(onTheirOwn(agents).map((a) => a.name)).toEqual(["Zed", "Al"]);
   });
 
   it("is empty when every agent is on the team", () => {

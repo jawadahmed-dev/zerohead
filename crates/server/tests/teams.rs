@@ -1007,3 +1007,39 @@ async fn a_teams_memory_is_its_peoples_and_the_agent_aboves_only() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn the_owners_order_of_the_agents_is_kept_and_told() {
+    let server = TestServer::start().await;
+    let mut client = server.client().await;
+    let company_id = company(&mut client).await;
+    let mut ids = Vec::new();
+    for name in ["Ada", "Bo", "Cy"] {
+        ids.push(agent(&mut client, &company_id, name).await["id"].clone());
+    }
+    let (ada, bo, cy) = (&ids[0], &ids[1], &ids[2]);
+
+    // Twice the same one and one nobody knows are left out.
+    let kept = client
+        .ok(
+            "agents.arrange",
+            json!({"company_id": company_id, "agent_ids": [cy, ada, cy, "nobody"]}),
+        )
+        .await;
+    assert_eq!(kept["agent_ids"], json!([cy, ada]));
+    let event = client.event_named("agent.arranged").await;
+    assert_eq!(event["data"]["agent_ids"], json!([cy, ada]));
+
+    // Bo was not placed, and a new one comes last too.
+    let dee = agent(&mut client, &company_id, "Dee").await["id"].clone();
+    let listed = client
+        .ok("agents.list", json!({"company_id": company_id}))
+        .await;
+    let order: Vec<Value> = listed["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|agent| agent["id"].clone())
+        .collect();
+    assert_eq!(order, [cy.clone(), ada.clone(), bo.clone(), dee]);
+}

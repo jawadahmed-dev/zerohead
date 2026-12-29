@@ -8,6 +8,7 @@ class MobileTeamScreensTest {
         .replace("\"adapter_config\":{}", """"adapter_config":{"model":"opus","effort":"high","env":{"PRESENT":{"set":true}}}""")
     private val team = """{"id":"team1","name":"App","parent_agent_id":"a1"}"""
     private val answers = ANSWERS + mapOf(
+        "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":86"),
         "agents.get" to """{"agent":$ada}""",
         "agents.update" to """{"agent":$ada}""",
         "agents.create" to """{"agent":${agentJson("a4", "Jo", "Checks the morning inbox")}}""",
@@ -57,6 +58,16 @@ class MobileTeamScreensTest {
     }
 
     @Test fun teamOutline() = everyLook("team-outline", answers) { team(); see("The owner. Approvals and budgets end with you.") }
+    @Test fun teamRearranged() = everyLook("team-rearrange", answers) { team(); press("Rearrange"); see("Move Ada up") }
+
+    @Test
+    fun theOwnersOrderIsSentWhole() = openApp(answers + ("agents.arrange" to """{"agent_ids":[]}""")) {
+        team()
+        press("Rearrange")
+        press("Move Kit up")
+        assertEquals("""["a1","a3","a2"]""", sent("agents.arrange").getValue("agent_ids").toString())
+    }
+
     @Test fun teamSheet() = everyLook("team-sheet", answers) { team(); scrollTo("App"); press("App"); see("Sits under") }
     @Test fun newTeam() = everyLook("team-new", answers) { team(); press("New team"); see("Its people report to the agent it sits under.") }
     @Test fun agentDetail() = everyLook("agent-detail", answers) { agent() }

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Put your team in your own order.** Drag somebody in the sidebar or on the Team page, use the arrows under **Rearrange**, or press Alt with an arrow key. The order is the same on all your devices. Dropping somebody on another team asks first, and then moves them there.
+- **Each team has a dotted outline** around everyone in it, in the sidebar, on the Team page and in the phone app.
+
 ## [0.38.0] - 2026-12-28
 
 ### Added

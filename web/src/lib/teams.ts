@@ -1,4 +1,4 @@
-import type { Agent, Task, Team } from "../api/types";
+import type { Agent, AgentId, Task, Team } from "../api/types";
 import { countWord } from "./agentsState";
 
 /**
@@ -41,11 +41,12 @@ export type OutlineRow =
  * The org tree with its teams, flattened in outline order. Under an agent: its reports that are
  * in no team, then the teams that sit under it. Inside a team: its members (each with what is
  * under it), then its teams. At the top: agents with no manager and no team, then the teams at
- * the top. Older first at each level. Agents on their own are not in it; an agent or team whose
- * place is missing or loops is shown at the top rather than lost.
+ * the top. At each level the agents keep the order they were given in, which the owner chooses
+ * (`agents.arrange`), and the teams go by age. Agents on their own are not in it; an agent or team
+ * whose place is missing or loops is shown at the top rather than lost.
  */
 export function teamOutline(all: readonly Agent[], allTeams: readonly Team[]): OutlineRow[] {
-  const agents = all.filter((a) => !a.independent).sort(byAge);
+  const agents = all.filter((a) => !a.independent);
   const teams = [...allTeams].sort(teamByAge);
   const agentById = new Map(agents.map((a) => [a.id, a]));
   const teamById = new Map(teams.map((t) => [t.id, t]));
@@ -236,7 +237,7 @@ export function agentsByTeam(
   const rows = teamOutline(agents, teams).filter((r) => r.kind === "agent");
   const order = new Map<string, number>(rows.map((r, i) => [r.agent.id, i]));
   const sorted = [...agents].sort(
-    (a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || byAge(a, b),
+    (a, b) => (order.get(a.id) ?? rows.length) - (order.get(b.id) ?? rows.length),
   );
   const teamById = new Map(teams.map((t) => [t.id, t]));
   const loose = sorted.filter((a) => !teamOf(a, teamById));
@@ -247,6 +248,42 @@ export function agentsByTeam(
     if (inTeam.length > 0) sections.push({ team, agents: inTeam });
   }
   return sections;
+}
+
+export type OutlineBox = { row: OutlineRow; inside: OutlineBox[] };
+
+/** The outline with everything under a team put inside that team's row, for its dotted outline. */
+export function teamBoxes(rows: readonly OutlineRow[]): OutlineBox[] {
+  const boxes: OutlineBox[] = [];
+  let at = 0;
+  while (at < rows.length) {
+    const row = rows[at]!;
+    let end = at + 1;
+    if (row.kind === "team") while (end < rows.length && rows[end]!.depth > row.depth) end += 1;
+    boxes.push({ row, inside: row.kind === "team" ? teamBoxes(rows.slice(at + 1, end)) : [] });
+    at = end;
+  }
+  return boxes;
+}
+
+/** `order` with `id` taken out and put right before or after `target`. */
+export function placeBeside(
+  order: readonly AgentId[],
+  id: AgentId,
+  target: AgentId,
+  side: "before" | "after",
+): AgentId[] {
+  const rest = order.filter((one) => one !== id);
+  const at = rest.indexOf(target);
+  if (id === target || at < 0) return [...order];
+  rest.splice(side === "before" ? at : at + 1, 0, id);
+  return rest;
+}
+
+/** `agents` in the order of `ids`. One that is not in it keeps its place after the others. */
+export function inOrder<A extends Pick<Agent, "id">>(agents: readonly A[], ids: readonly AgentId[]): A[] {
+  const at = new Map(ids.map((id, i) => [id, i]));
+  return [...agents].sort((a, b) => (at.get(a.id) ?? ids.length) - (at.get(b.id) ?? ids.length));
 }
 
 /** The agent above a team: the nearest agent it sits under, going up; `null` is the owner. */

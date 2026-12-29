@@ -23,6 +23,7 @@ export type { AgentsGetParams } from "./generated/AgentsGetParams";
 export type { AgentsListParams } from "./generated/AgentsListParams";
 export type { AgentsListResult } from "./generated/AgentsListResult";
 export type { AgentsRunNowParams } from "./generated/AgentsRunNowParams";
+export type { AgentsArrangeParams } from "./generated/AgentsArrangeParams";
 export type { AgentsUpdateParams } from "./generated/AgentsUpdateParams";
 export type { Approval } from "./generated/Approval";
 export type { ApprovalDecision } from "./generated/ApprovalDecision";

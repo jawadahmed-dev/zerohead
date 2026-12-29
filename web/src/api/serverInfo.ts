@@ -827,3 +827,10 @@ export const NOTICE_CONTROLS_API_LEVEL = 85;
 export function hasNoticeControls(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= NOTICE_CONTROLS_API_LEVEL;
 }
+
+/** The owner's own order of the agents (`agents.arrange`, `agent.arranged`). */
+export const AGENT_ORDER_API_LEVEL = 86;
+
+export function hasAgentOrder(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= AGENT_ORDER_API_LEVEL;
+}
