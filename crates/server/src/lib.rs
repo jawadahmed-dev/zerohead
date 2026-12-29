@@ -2,6 +2,7 @@
 //! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
 
 mod account;
+mod app_gone;
 mod app_sign_in;
 mod attachments;
 mod backup;
