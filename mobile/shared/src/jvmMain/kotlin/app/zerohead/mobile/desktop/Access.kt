@@ -11,12 +11,23 @@ import kotlinx.serialization.json.Json
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** How to reach the zerohead that runs for this user (`<data dir>/access.json`, `plan/61-build-plan.md` §2). */
 @Serializable
-class Access(val version: Int, val url: String, val token: String, @SerialName("server_id") val serverId: String? = null, val pid: Long? = null) {
+class Access(
+    val version: Int,
+    val url: String,
+    val token: String,
+    @SerialName("server_id") val serverId: String? = null,
+    val pid: Long? = null,
+    /** With this the server proves that it wrote the file. One from before that has none, and is told nothing. */
+    @SerialName("proof_key") val proofKey: String? = null,
+) {
     /** Where the socket is. Null when it is not on this computer, because the token goes nowhere else. */
     internal val socket: String?
         get() {
@@ -25,6 +36,16 @@ class Access(val version: Int, val url: String, val token: String, @SerialName("
             if (at.scheme != "http" || host !in setOf("127.0.0.1", "localhost", "::1") || at.port !in 1..65535 || at.userInfo != null) return null
             return "ws://${at.rawAuthority}/ws"
         }
+
+    /**
+     * Whether [proof] is what the server that wrote this file answers to [nonce]. Any program can take the
+     * address of one that was killed, so nothing is sent there before this holds.
+     */
+    internal fun isProof(nonce: String, proof: String): Boolean {
+        val key = proofKey?.takeIf { it.isNotBlank() } ?: return false
+        val right = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key.encodeToByteArray(), "HmacSHA256")) }.doFinal("zerohead-access-v1\n$url\n$nonce".encodeToByteArray())
+        return MessageDigest.isEqual(right.toHexString().encodeToByteArray(), proof.encodeToByteArray())
+    }
 
     // It holds the token, so it never says what is in it.
     override fun toString() = "Access($url)"
