@@ -386,7 +386,12 @@ class SignedIn(
      */
     private suspend fun addNow(yesFor: String? = null) {
         val account = checkNotNull(account)
-        if (yesFor != null && servers.value?.look()?.serverId != yesFor) throw AccountProblem("Another zerohead on this computer is open by now, so nothing was changed. Read what this page asks about that one.")
+        if (yesFor != null) {
+            val said = servers.value?.look()
+            if (said?.serverId != yesFor) throw AccountProblem("Another zerohead on this computer is open by now, so nothing was changed. Read what this page asks about that one.")
+            // It takes no other list before that, and then the number would be compared for nothing.
+            if (said.branches.isNotEmpty()) throw AccountProblem("The zerohead on this computer has two different lists of your devices. Choose one of them first.")
+        }
         account.stay { account.addThisComputer(accepted = yesFor != null) }?.let { joiner ->
             adding = joiner
             account.goOn(joiner) { joiner.run() }

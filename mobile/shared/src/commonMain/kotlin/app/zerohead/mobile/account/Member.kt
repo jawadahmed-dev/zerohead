@@ -305,9 +305,13 @@ class Member internal constructor(
         }
         // A try before this one may have arrived, and only its answer was lost. It is finished and not begun again:
         // the list takes the computer's key once, and the service says its credential once.
-        state.value.saved.attach?.let { pending ->
+        if (state.value.saved.attach.isNotEmpty()) {
             sync()
-            if (state.value.list.host(pending.computerId)?.record?.serverId == offer.serverId) return attach(beside)
+            state.value.saved.attach.firstOrNull { state.value.list.host(it.computerId)?.record?.serverId == offer.serverId }?.let { pending ->
+                // The yes can have come after that try.
+                if (accepted) attachLater(pending.copy(accepted = true))
+                return attach(beside)
+            }
         }
         val before = placeBefore(beside)?.computerId
         // From before there were lists it has its place at the service already.
