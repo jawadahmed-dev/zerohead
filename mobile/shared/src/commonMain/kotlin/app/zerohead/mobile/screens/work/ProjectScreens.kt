@@ -47,12 +47,14 @@ fun ProjectsScreen(here: Here, show: String? = null) {
     var looked by rememberSaveable { mutableStateOf(show == null) }
     val rows = projects.value
     if (Zh.desk && !looked && rows != null) LaunchedEffect(Unit) {
-        looked = true
         val at = rows.indexOfFirst { it.id == show }
-        if (at < 0) return@LaunchedEffect
-        list.scrollToItem(at)
-        withFrameNanos {}
-        val _ = runCatching { shown.requestFocus(FocusDirection.Enter) }
+        if (at >= 0) {
+            list.scrollToItem(at)
+            withFrameNanos {}
+            val _ = runCatching { shown.requestFocus(FocusDirection.Enter) }
+        }
+        // Last, because this ends the effect.
+        looked = true
     }
     if (Zh.desk) Screen(here.onBack, state = list, wide = Wide.LIST) {
         item {
