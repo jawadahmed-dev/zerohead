@@ -107,8 +107,7 @@ private object ClipboardAndDrops : DeskFiles {
     }
 
     override suspend fun keep(file: PhoneFile): Kept = withContext(Dispatchers.IO) {
-        val picture = if (file.mime.startsWith("image/")) runCatching { ImageIO.read(file.bytes.inputStream()) }.getOrNull() else null
-        Given(SystemViewer.write(file), picture)
+        Given(SystemViewer.write(file), file.mime in listOf("image/png", "image/jpeg", "image/gif"))
     }
 
     override fun copy(file: Kept) = clipboard.setContents(file as Given, null)
@@ -125,14 +124,14 @@ private object ClipboardAndDrops : DeskFiles {
 }
 
 /** A file for another program, and a picture also as the picture itself, for a document or a chat that wants that. */
-internal class Given(private val file: File, private val picture: Image?) : Kept, Transferable {
-    override fun getTransferDataFlavors(): Array<DataFlavor> = listOfNotNull(DataFlavor.javaFileListFlavor, DataFlavor.imageFlavor.takeIf { picture != null }).toTypedArray()
+internal class Given(private val file: File, private val picture: Boolean) : Kept, Transferable {
+    override fun getTransferDataFlavors(): Array<DataFlavor> = listOfNotNull(DataFlavor.javaFileListFlavor, DataFlavor.imageFlavor.takeIf { picture }).toTypedArray()
 
     override fun isDataFlavorSupported(flavor: DataFlavor) = flavor in transferDataFlavors
 
     override fun getTransferData(flavor: DataFlavor): Any = when {
         flavor == DataFlavor.javaFileListFlavor -> listOf(file)
-        flavor == DataFlavor.imageFlavor && picture != null -> picture
+        flavor == DataFlavor.imageFlavor && picture -> ImageIO.read(file) ?: throw UnsupportedFlavorException(flavor)
         else -> throw UnsupportedFlavorException(flavor)
     }
 }
