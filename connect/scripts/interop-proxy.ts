@@ -113,6 +113,8 @@ export class RecordingProxy {
     for (const send of (this.held.get(key) ?? []).splice(0)) send();
   }
 
+  /** Requests and sockets that did not get through because of an outage. */
+  dropped = 0;
   private isDown = false;
 
   /** An outage: nobody gets through, and every open socket ends. */
@@ -159,6 +161,7 @@ export class RecordingProxy {
     const strange = this.isDown ? {} : (this.interfere?.(method, (req.url ?? "").split("?")[0]!) ?? null);
     if (strange?.thenDown && !strange.arrives) this.down = true;
     if (strange && !strange.arrives) {
+      if (this.isDown) this.dropped += 1;
       if (!strange.answer) return void req.socket.destroy();
       const { status, body } = strange.answer;
       return void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
@@ -209,6 +212,7 @@ export class RecordingProxy {
     const strange = this.isDown ? {} : (this.interfere?.("SOCKET", path.split("?")[0]!) ?? null);
     if (strange) {
       if (strange.thenDown) this.down = true;
+      if (this.isDown) this.dropped += 1;
       if (!strange.answer) return void socket.destroy();
       const body = JSON.stringify(strange.answer.body);
       return void socket.end(

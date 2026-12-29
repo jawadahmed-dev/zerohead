@@ -379,6 +379,8 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       proxy.down = body["down"] === true;
       return {};
     },
+    /** How often somebody asked for nothing since the run began. */
+    dropped: () => ({ requests: proxy.dropped }),
     asked: () => ({ requests: requests() }),
     secret: (body) => {
       secrets.add(word(body, "words"));

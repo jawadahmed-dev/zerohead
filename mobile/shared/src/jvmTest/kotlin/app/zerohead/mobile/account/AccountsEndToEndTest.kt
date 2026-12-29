@@ -467,6 +467,7 @@ class AccountsEndToEndTest {
         val phone = device("Pixel 9")
         phone.account.start()
         phone.account.signIn(email, password)
+        assertIs<ConnectionState.Connected>(phone.account.settled())
         assertNull(phone.account.member)
         assertNull(atConnect()["head"] as? JsonObject)
 
@@ -482,11 +483,12 @@ class AccountsEndToEndTest {
         secret(assertNotNull(app.account.newCode))
         assertNull(app.account.addThisComputer())
 
-        // The same computer, now in the list. The old browser goes on, and is shown.
+        // The same computer, now in the list. What it knew before goes on, and is shown.
         val status = pc.account()
         assertEquals("attached", status.text("state"))
         for (same in listOf("account_id", "computer_id", "server_id", "host_key")) assertEquals(before.text(same), status.text(same), same)
-        assertEquals(listOf("Old browser"), status.all("devices_from_before").map { it.text("name") })
+        val old = status.all("devices_from_before").associate { it.text("name") to it.text("connect_device_id") }
+        assertEquals(setOf<String?>("Old browser", "Pixel 9"), old.keys)
         assertFalse(status.yes("commands_may_approve"))
         assertEquals(1, installations())
         agree(app, pc)
@@ -496,13 +498,26 @@ class AccountsEndToEndTest {
 
         // The ways from before are over: no code, and no device with nothing but the password.
         assertFailsWith<ApiError> { pc.change("connect.pair_start") }
-        val old = ConnectService(MemoryPlatform(app.account.connect.address))
-        assertEquals("approval_needed", assertFailsWith<ServiceError> { old.registerDevice(old.signIn(email, password).token) }.code)
+        val thief = ConnectService(MemoryPlatform(app.account.connect.address))
+        assertEquals("approval_needed", assertFailsWith<ServiceError> { thief.registerDevice(thief.signIn(email, password).token) }.code)
 
         // Turned away at the computer, the browser is out for good.
-        pc.change("connect.refuse", "connect_device_id" to status.all("devices_from_before").single().text("connect_device_id"))
+        pc.change("connect.refuse", "connect_device_id" to old["Old browser"])
         assertEquals(Problem.REFUSED, assertIs<ConnectionState.Blocked>(opens(browser)).problem)
-        assertEquals(emptyList(), pc.account().all("devices_from_before"))
+        assertEquals(listOf("Pixel 9"), pc.account().all("devices_from_before").map { it.text("name") })
+
+        // The phone has worked all the time. It gets into the list with the sign-in it had.
+        phone.account.joinTheList()
+        val joiner = phone.joiner()
+        joiner.until(JoinStep.WAITING)
+        open(app, joiner)
+        match(app, joiner)
+        eventually("the phone to be in") { phone.account.member != null && phone.account.stage is Stage.Open }
+        assertIs<ConnectionState.Connected>(phone.account.settled())
+        assertNull(phone.platform.secrets.get(Account.SIGN_IN))
+        assertEquals(2, installations())
+        assertEquals(listOf("Pixel 9", "Studio Mac"), atConnect().all("devices").filter { it.number("from_before") == 0L }.map { it.text("name").orEmpty() }.sorted())
+        assertEquals(emptyList(), atConnect().all("devices").filter { it.number("from_before") == 1L && it.text("name") == "Pixel 9" })
     }
 
     /** What the owner does with the computer and the phone he has (`plan/61` §10, stage A7). */
@@ -689,4 +704,346 @@ class AccountsEndToEndTest {
         phone.account.openComputer(shed.first.computerId())
         assertEquals(Problem.COMPUTER_UNLINKED, assertIs<ConnectionState.Blocked>(phone.account.settled()).problem)
         assertEquals(listOf("Office PC"), atConnect().all("computers").map { it.text("name") })
+    }
+
+    @Test
+    fun step07theRecoveryCode() = world("7. The recovery code on a new device") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val office = device("Office PC", "linux", pc)
+        val code = signUp(office)
+        office.account.addThisComputer()
+        val phone = device("Pixel 9")
+        approve(office, phone, Decision(mayApprove = true))
+        phone.opens(pc)
+
+        // Both are lost. The new one waits for somebody who will never look.
+        val next = device("Pixel 10")
+        signIn(next)
+        val entering = next.account.entering()
+        val wrong = code.dropLast(1) + if (code.last() == '7') '8' else '7'
+        assertEquals("A recovery code has 30 letters and digits. Check what you typed.", assertFails { entering.checkCode("abc") }.accountTrouble())
+        for (use in listOf<suspend () -> Unit>({ entering.checkCode(wrong) }, { entering.recover(wrong, setOf(office.id, phone.id), stopAgents = true) })) {
+            assertEquals("That is not the recovery code of this account, or a newer one was made since.", assertFails { use() }.accountTrouble())
+        }
+        assertEquals(office.state.list, entering.checkCode(code.lowercase().replace("-", " ")))
+        entering.recover(code, setOf(office.id, phone.id), stopAgents = true, withComputers = false)
+        val fresh = assertNotNull(next.account.newCode, "it stands at ${(next.account.stage as? Stage.Entering)?.entering?.step?.value}")
+        secret(fresh)
+        assertNotEquals(code, fresh)
+        assertEquals(listOf("Pixel 10"), next.state.list.devices.map { it.record.name })
+        assertEquals(listOf("Office PC"), next.state.list.hosts.map { it.record.name })
+        assertTrue(next.state.mayApprove)
+        assertTrue("Your zerohead recovery code was used to add a trusted device." in ask("letters", "email" to email)["subjects"].toString())
+
+        // The lost ones are out: at the service, and at the computer, which goes on.
+        val connection = assertIs<Stage.Open>(phone.account.stage).api.rpc
+        withTimeout(60.seconds) { connection.state.first { it is ConnectionState.Blocked } }
+        for (lost in listOf(office, phone)) {
+            val _ = runCatching { lost.account.look(lost.member) }
+            assertTrue(lost.state.saidRemoved, lost.name)
+        }
+        agree(next, pc)
+        assertEquals(emptyList(), pc.holds())
+        assertEquals(listOf("Acme"), next.opens(pc).companies().map { it.name })
+
+        // The app on the computer comes back with the new code, and takes its zerohead with it.
+        val again = device("Office PC", "linux", pc)
+        signIn(again)
+        assertEquals("That is not the recovery code of this account, or a newer one was made since.", assertFails { again.account.entering().checkCode(code) }.accountTrouble())
+        again.account.entering().recover(fresh, setOf(next.id), stopAgents = true)
+        secret(assertNotNull(again.account.newCode))
+        assertEquals(again.id, again.state.list.hosts.single().record.app)
+        assertEquals(1, installations())
+        agree(again, pc)
+        assertEquals("attached", pc.state())
+        works(company, company.give("Ada", "Find the keys"))
+    }
+
+    @Test
+    fun step08startAgain() = world("8. Start again waits, is stopped, and happens after a week") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val office = device("Office PC", "linux", pc)
+        signUp(office)
+        office.account.addThisComputer()
+        pc.online()
+        val began = office.state.list.id
+
+        val laptop = device("Laptop", "windows")
+        signIn(laptop)
+        val entering = laptop.account.entering()
+        entering.sendRestartCode()
+        assertEquals("That code is not right, or it ran out. Check it, or ask for a new one.", assertFails { entering.restart("00000000") }.accountTrouble())
+        entering.restart(digits("restart"))
+        val at = assertIs<EnterStep.Restarting>(entering.step.value).at
+        assertTrue(at - System.currentTimeMillis() in 6 * 86_400_000L..7 * 86_400_000L)
+        secret(assertNotNull(entering.takeCode()))
+        entering.codeShown(kept = true)
+        assertTrue("Someone asked to start a new list of devices for your zerohead account." in ask("letters", "email" to email)["subjects"].toString())
+        assertFailsWith<AccountProblem> { office.member.confirmSame().also { throw AccountProblem("nothing changed so far") } }
+
+        // One of the devices sees it and stops it.
+        office.account.look(office.member)
+        assertEquals("Laptop", office.state.restart?.deviceName)
+        office.account.connect.stopRestart(office.member.credential)
+        entering.begin()
+        assertEquals(EnterStep.Stopped, entering.step.value)
+        office.account.look(office.member)
+        assertNull(office.state.restart)
+        assertEquals(began, office.state.list.id)
+
+        // Now nobody does, and the app is closed for the week.
+        entering.sendRestartCode()
+        entering.restart(digits("restart"))
+        secret(assertNotNull(entering.takeCode()))
+        entering.codeShown(kept = true)
+        ask("week", "email" to email)
+        later("the new list") {
+            laptop.restart()
+            laptop.account.member != null
+        }
+        assertEquals(listOf("Laptop"), laptop.state.list.devices.map { it.record.name })
+        assertNotEquals(began, laptop.state.list.id)
+        assertNotNull(laptop.state.recovery?.savedAt)
+        assertNull(laptop.account.newCode)
+        assertEquals(1, installations())
+        laptop.member.refresh()
+        assertEquals(listOf("Office PC" to "rejoin"), laptop.state.waiting.map { it.name to it.state })
+
+        // The old device is out, and the computer goes on with its own list until somebody there accepts the new one.
+        val _ = runCatching { office.account.look(office.member) }
+        assertNotEquals(Standing.IN, office.state.standing)
+        later("the computer to see the new list") { pc.state() == "new_list" }
+        assertEquals(laptop.state.list.id, pc.account().text("new_list_id"))
+        assertEquals(began, pc.account().text("list_id"))
+        assertEquals(emptyList(), pc.holds())
+        works(company, company.give("Ada", "Carry on"))
+        assertFailsWith<ApiError> { pc.attach(laptop.state.saved.service, laptop.state.saved.accountId, email, pc.computerId(), "zhc_none", laptop.state.saved.entries) }
+
+        val command = signInCommand(pc, "Trust this list?" to "y")
+        match(laptop, command)
+        command.ends()
+        assertEquals("attached", pc.state())
+        assertEquals(laptop.state.list.id, pc.account().text("list_id"))
+        agree(laptop, pc)
+        assertEquals(listOf("Acme"), laptop.opens(pc).companies().map { it.name })
+        assertEquals(2, installations())
+        later("the old place of the computer to go") { atConnect().all("computers").map { it.text("state") } == listOf("active") }
+        laptop.member.refresh()
+        assertEquals(emptyList(), laptop.state.waiting)
+    }
+
+    @Test
+    fun step08bAtOnceWhenNobodyWasThere() = world("8b. Start again is at once when no other device was seen for 30 days") {
+        val office = device("Office PC", "linux")
+        signUp(office)
+        val laptop = device("Laptop", "windows")
+        signIn(laptop)
+        ask("unseen", "email" to email, "days" to 31)
+        laptop.account.entering().sendRestartCode()
+        laptop.account.entering().restart(digits("restart"))
+        secret(assertNotNull(laptop.account.newCode))
+        assertEquals(listOf("Laptop"), laptop.state.list.devices.map { it.record.name })
+        assertEquals(1, installations())
+        val _ = runCatching { office.account.look(office.member) }
+        assertNotEquals(Standing.IN, office.state.standing)
+        // Nothing of it was an order, so the old device keeps what it had.
+        assertNotNull(office.platform.signingKeys.load("test"))
+        assertNotNull(office.platform.secrets.get(MEMBERSHIP))
+    }
+
+    @Test
+    fun step09signingOut() = world("9. Signing out in the app, with the agents stopping and going on, and in again") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val office = device("Office PC", "linux", pc)
+        val code = signUp(office)
+        office.account.addThisComputer()
+        val phone = device("Pixel 9")
+        val tablet = device("Tablet")
+        approve(office, phone, Decision(mayApprove = true))
+        approve(office, tablet)
+
+        tablet.account.signOut()
+        assertEquals(Stage.SignedOut, tablet.account.stage)
+        assertNull(tablet.platform.signingKeys.load("test"))
+        assertNull(tablet.platform.secrets.get(MEMBERSHIP))
+        agree(office, phone, pc)
+        assertEquals(listOf("Office PC", "Pixel 9"), office.state.list.devices.map { it.record.name })
+        assertEquals(2, installations())
+
+        // The app and its zerohead, and the agents stop.
+        val watch = company.give("Hal", "Watch the door")
+        later("the work to begin") { company.runsOf(watch).any { it.status == "running" } }
+        val before = pc.account()
+        office.account.signOut(stopAgents = true)
+        assertEquals(Stage.SignedOut, office.account.stage)
+        assertEquals("none", pc.state())
+        assertFalse(Files.exists(pc.file("connect-link.json")))
+        later("the work to end") { company.runsOf(watch).none { it.status == "running" } }
+        val waits = pc.isOnHold(company, "signed_out")
+        phone.member.sync()
+        assertEquals(listOf("Pixel 9"), phone.state.list.devices.map { it.record.name })
+        assertEquals(emptyList(), phone.state.list.hosts)
+        assertEquals(1, installations())
+
+        // In again. The computer has another key and place, and what waited goes on.
+        val again = device("Office PC", "linux", pc)
+        approve(phone, again, Decision(mayApprove = true))
+        assertNull(again.account.addThisComputer())
+        val now = pc.account()
+        assertEquals("attached", now.text("state"))
+        assertEquals(before.text("server_id"), now.text("server_id"))
+        for (other in listOf("computer_id", "host_key")) assertNotEquals(before.text(other), now.text(other), other)
+        assertEquals(2, now.number("epoch"))
+        assertEquals(emptyList(), pc.holds())
+        works(company, waits)
+        agree(phone, again, pc)
+
+        // Out again, and the agents go on.
+        again.account.signOut(stopAgents = false)
+        assertEquals("none", pc.state())
+        assertEquals(emptyList(), pc.holds())
+        works(company, company.give("Ada", "Lock up"))
+
+        // The last one that may approve stays in the list, and only the recovery code brings anybody back.
+        phone.member.sync()
+        assertTrue(phone.state.lastTrusted)
+        val old = phone.id
+        phone.account.signOut()
+        assertEquals(listOf(0L), atConnect().all("devices").map { it.number("signed_in") })
+        val back = device("Pixel 9")
+        signIn(back)
+        back.account.entering().recover(code, setOf(old), stopAgents = true)
+        secret(assertNotNull(back.account.newCode))
+        assertEquals(listOf(back.id), back.state.list.devices.map { it.id })
+        assertEquals(1, installations())
+    }
+
+    @Test
+    fun step09bsigningOutByCommandAndWhileTheServiceIsAway() = world("9b. Signing out with the commands, and all of it while the service is away") {
+        val office = device("Office PC", "linux")
+        signUp(office)
+        val laptop = server("Laptop")
+        val company = laptop.company("Side business")
+        suspend fun signIn() {
+            val command = signInCommand(laptop)
+            match(office, command)
+            command.ends()
+            agree(office, laptop)
+            assertEquals(emptyList(), laptop.holds())
+        }
+        signIn()
+        val out = laptop.run("sign-out")
+        out.hear("Should your agents here go on working?")
+        out.say("n")
+        out.ends().let {
+            assertTrue("Its agents are on hold" in it, it)
+            assertTrue("Remove it on your phone" in it, it)
+        }
+        assertEquals("none", laptop.state())
+        val waits = laptop.isOnHold(company, "signed_out")
+        // It is still in the list, so it comes back in the same place of the list.
+        assertEquals(2, installations())
+        signIn()
+        works(company, waits)
+        assertEquals(2, installations())
+        assertEquals(1, office.state.list.hosts.size)
+
+        // The service is away: the computer signs out alone, and the app keeps everything until it is there again.
+        ask("service", "down" to true)
+        laptop.run("sign-out", "--let-them-work").ends()
+        assertEquals("none", laptop.state())
+        works(company, company.give("Ada", "Sweep the floor"))
+        val computer = office.state.list.hosts.single().record.computerId
+        assertFails { office.member.remove(emptySet(), setOf(computer), stopAgents = false) }
+        assertFails { office.account.signOut() }
+        assertEquals(1, office.state.list.hosts.size)
+        assertNotNull(office.platform.secrets.get(MEMBERSHIP))
+        ask("service", "down" to false)
+        office.member.remove(emptySet(), setOf(computer), stopAgents = false)
+        assertEquals(1, installations())
+        assertEquals("none", laptop.state())
+        signIn()
+        assertEquals(2, installations())
+    }
+
+    @Test
+    fun step10aNewPassword() = world("10. A new password by email while another device waits") {
+        val office = device("Office PC", "linux")
+        signUp(office)
+        val phone = device("Pixel 9")
+        approve(office, phone)
+        val laptop = device("Laptop", "windows")
+        val joiner = signIn(laptop)
+        open(office, joiner)
+
+        val connect = office.account.connect
+        val request = connect.sendPasswordCode(email, office.member.credential)
+        val new = UUID.randomUUID().toString()
+        assertFalse(connect.resetPassword(email, digits("password"), new, request))
+        joiner.until(JoinStep.OVER)
+        office.account.request(RequestStep.OVER)
+        office.approver.close()
+        atConnect().run {
+            assertEquals(0, number("sessions"))
+            assertEquals(emptyList(), all("requests"))
+            assertEquals(2, all("devices").size)
+        }
+        // The devices never notice.
+        agree(office, phone)
+        assertEquals(listOf(Standing.IN, Standing.IN), listOf(office, phone).map { it.state.standing })
+
+        laptop.account.entering().askAgain()
+        assertEquals(Stage.SignedOut, laptop.account.stage)
+        assertEquals("The email or the password is wrong.", assertFails { laptop.account.signIn(email, password) }.accountTrouble())
+        password = new
+        approve(office, laptop)
+        assertEquals(3, installations())
+    }
+
+    @Test
+    fun step10bDeletingTheAccount() = world("10b. The account is deleted, with the agents stopping and going on") {
+        for (stop in listOf(true, false)) {
+            email = "jo-${UUID.randomUUID()}@interop.test"
+            val pc = server("Office PC $stop")
+            pc.company("Acme")
+            val office = device("Office PC", "linux", pc)
+            signUp(office)
+            office.account.addThisComputer()
+            val laptop = server("Laptop $stop")
+            val company = laptop.company("Side business")
+            val command = signInCommand(laptop)
+            match(office, command)
+            command.ends()
+            val phone = device("Pixel 9")
+            approve(office, phone)
+
+            // Only with a sign-in that was just made.
+            val session = office.account.connect.signIn(email, password)
+            office.account.deleteAccount(session, stopAgents = stop)
+            assertEquals(Stage.SignedOut, office.account.stage)
+            assertEquals("Your account is deleted. Everything on your computers is still there.", office.account.notice)
+            assertFalse(atConnect().yes("exists"))
+            assertEquals("none", pc.state())
+            assertEquals(stop, pc.holds().isNotEmpty())
+            val _ = runCatching { phone.account.look(phone.member) }
+            assertEquals(Standing.CLOSED, phone.state.standing)
+            later("the laptop to read the end") { laptop.state() == "closed" }
+            assertEquals(if (stop) listOf("closed") else emptyList(), laptop.holds())
+            val task = if (stop) laptop.isOnHold(company, "closed") else company.give("Ada", "Go on").also { works(company, it) }
+            assertEquals(listOf("Side business"), laptop.computer.companies().map { it.name })
+
+            // Another account, which somebody at the computer has to accept.
+            email = "sam-${UUID.randomUUID()}@interop.test"
+            val desk = device("Desk")
+            signUp(desk)
+            val next = signInCommand(laptop, "Trust this list?" to "y")
+            match(desk, next)
+            next.ends()
+            agree(desk, laptop)
+            assertEquals(emptyList(), laptop.holds())
+            works(company, task)
+        }
     }
