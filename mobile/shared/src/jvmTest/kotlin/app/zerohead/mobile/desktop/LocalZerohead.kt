@@ -85,7 +85,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                     return of("server_id" to serverId, "computer_id" to null, "host_key" to offered.toBase64Url(), "epoch" to 1, "name" to name, "platform" to "windows")
                 }
                 val there = list?.hostOfServer(serverId)?.record?.takeIf { it.computerId == computerId }
-                if (there != null) service.vouched[there.computerId] = word("app")
+                if (there != null && "app" in params) service.vouched[there.computerId] = word("app")
                 return of("server_id" to serverId, "computer_id" to there?.computerId, "host_key" to key.toBase64Url(), "epoch" to 1, "name" to name, "platform" to "windows")
             }
             "account.attach" -> {
