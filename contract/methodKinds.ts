@@ -2,7 +2,7 @@
  * Every method of the client protocol is one of two kinds. A method that changes something is
  * never sent again after a lost connection or a lost answer, and when its answer is lost the app
  * says "may have been saved" and reloads what it shows. A method that only reads or sets up the
- * connection can simply be asked again. `web/src/api/methodKinds.test.ts` fails for a method in the generated
+ * connection can simply be asked again. The shared apps' `ProtocolRulesTest` fails for a method in the generated
  * list that is in neither set, so a new method cannot be forgotten: someone has to decide.
  */
 

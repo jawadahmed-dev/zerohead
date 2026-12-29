@@ -1,0 +1,179 @@
+package app.zerohead.mobile.desktop
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import app.zerohead.mobile.data.WireJson
+import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.NOTICES_API_LEVEL
+import app.zerohead.mobile.lib.safePath
+import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.rpc.RpcClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
+
+/**
+ * What the system around the window does for the app: the icon in the tray, which stays when the
+ * window is closed, its notifications, and starting at login.
+ */
+@Stable
+interface DeskSystem {
+    /** What the agents are doing, on the icon. */
+    fun say(board: BoardWords)
+
+    /** A notification. [onPress] opens what it is about. */
+    fun alert(title: String, body: String, onPress: () -> Unit)
+
+    /** Whether the app starts at login. Null where that cannot be set, as in a run from source. */
+    var startsAtLogin: Boolean?
+
+    /** Brings the window to the front, also when it was closed. */
+    fun open()
+
+    /** Where the system lets notifications of a program through. */
+    val notificationSettings: String
+
+    /** For tests and the check: nothing around the window. */
+    object None : DeskSystem {
+        override fun say(board: BoardWords) = Unit
+        override fun alert(title: String, body: String, onPress: () -> Unit) = Unit
+        override var startsAtLogin: Boolean?
+            get() = null
+            set(value) = Unit
+        override fun open() = Unit
+        override val notificationSettings = "your system’s settings"
+    }
+}
+
+/** `NoticePosted`: an alert, or what one company is doing now. */
+@Serializable
+internal data class NoticePosted(
+    val kind: String,
+    val title: String = "",
+    val body: String = "",
+    val navigate: String = "",
+    @SerialName("company_id") val company: String? = null,
+    val state: String? = null,
+)
+
+/** What the icon in the tray says, and whether it is marked. */
+class BoardWords(val sentence: String, val needs: Boolean, internal val leads: Pressed?)
+
+/** The state of every company of this computer, by the same rules as `desktop/src/notices.rs`. */
+internal class Board {
+    private val companies = mutableMapOf<String, NoticePosted>()
+
+    fun set(notice: NoticePosted) {
+        notice.company?.let { companies[it] = notice }
+    }
+
+    fun clear() = companies.clear()
+
+    fun words(): BoardWords {
+        val top = companies.values.maxByOrNull { weight(it) } ?: return BoardWords("Nothing needs you", false, null)
+        val waiting = companies.values.count { weight(it) >= NEEDS }
+        val sentence = when (weight(top)) {
+            QUIET -> "Nothing needs you"
+            WORKING -> clip(top.title, 80).ifEmpty { "Agents are at work" }
+            NEEDS -> clip(top.title, 80).ifEmpty { "Something needs you" }
+            else -> clip(top.title, 80).ifEmpty { "A company is stopped" }
+        }
+        val more = when (waiting) {
+            0, 1 -> ""
+            2 -> ", and one more company needs you"
+            else -> ", and ${waiting - 1} more companies need you"
+        }
+        return BoardWords(sentence + more, weight(top) >= NEEDS, if (weight(top) == QUIET) null else Pressed(safePath(top.navigate), top.company))
+    }
+
+    private fun weight(notice: NoticePosted) = when (notice.state) {
+        "working" -> WORKING
+        "needs" -> NEEDS
+        "stopped" -> STOPPED
+        else -> QUIET
+    }
+
+    private companion object {
+        const val QUIET = 0
+        const val WORKING = 1
+        const val NEEDS = 2
+        const val STOPPED = 3
+    }
+}
+
+/** Plain text for the system, of at most [most] letters. */
+internal fun clip(text: String, most: Int, lines: Boolean = false): String {
+    val plain = text.map { if (it == '\n' && lines) it else if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+    return if (plain.length <= most) plain else plain.take(most - 1) + "…"
+}
+
+/**
+ * Passes on what the zerohead on this computer says, on a connection of its own: it goes on while
+ * the window shows another computer or is closed. Nothing is decided here and nobody is woken.
+ */
+@Composable
+internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = LaunchedEffect(place.id, desk) {
+    val rpc = RpcClient { place.open() }
+    val board = Board()
+    fun go(to: Pressed?) {
+        show(place)
+        if (to != null) desk.pressed.value = to
+        desk.system.open()
+    }
+    coroutineScope {
+        launch {
+            rpc.events.collect { event ->
+                if (event.name != "notice.posted") return@collect
+                val notice = runCatching { WireJson.decodeFromJsonElement<NoticePosted>(event.data["notice"] as? JsonObject ?: event.data) }.getOrNull() ?: return@collect
+                when (notice.kind) {
+                    "alert" -> desk.system.alert(clip(notice.title, 200).ifEmpty { "zerohead" }, clip(notice.body, 600, lines = true)) { go(Pressed(safePath(notice.navigate))) }
+                    "live" -> {
+                        board.set(notice)
+                        desk.say(board.words(), { go(it) })
+                    }
+                }
+            }
+        }
+        launch {
+            rpc.state.collectLatest { state ->
+                when (state) {
+                    is ConnectionState.Connected -> {
+                        board.clear()
+                        if (state.server.apiLevel < NOTICES_API_LEVEL) desk.say(BoardWords("zerohead is too old for notices", false, null), { go(it) })
+                        else try {
+                            Computer(rpc).change("notices.listen")
+                            desk.say(board.words(), { go(it) })
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            // The next connection asks again.
+                        }
+                    }
+                    is ConnectionState.Waiting, is ConnectionState.Blocked -> desk.say(BoardWords("zerohead does not answer", false, null), { go(it) })
+                    ConnectionState.Connecting -> Unit
+                }
+            }
+        }
+        rpc.run()
+    }
+}
+
+/** `NoticesStatus`: whether this app gets the alerts. What the agents do now comes either way. */
+@Serializable
+internal data class NoticesStatus(val alerts: Boolean = true, val listening: Boolean = false)
+
+internal class NoticesApi(private val computer: Computer) {
+    suspend fun status(): NoticesStatus = WireJson.decodeFromJsonElement(computer.read("notices.status"))
+    suspend fun setAlerts(on: Boolean): NoticesStatus = WireJson.decodeFromJsonElement(computer.change("notices.update") { put("alerts", on) })
+    suspend fun test() {
+        computer.change("notices.test")
+    }
+}

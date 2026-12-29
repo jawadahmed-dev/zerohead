@@ -5,6 +5,7 @@ import app.zerohead.mobile.screens.approvals.approvalScreens
 import app.zerohead.mobile.screens.browser.browserScreens
 import app.zerohead.mobile.screens.chats.chatScreens
 import app.zerohead.mobile.screens.connectors.connectorScreens
+import app.zerohead.mobile.screens.data.dataScreens
 import app.zerohead.mobile.screens.home.homeScreens
 import app.zerohead.mobile.screens.inbox.inboxScreens
 import app.zerohead.mobile.screens.library.libraryScreens
@@ -34,4 +35,5 @@ internal fun NavGraphBuilder.allScreens(here: Here) {
     searchScreens(here)
     browserScreens(here)
     startScreens(here)
+    dataScreens(here)
 }

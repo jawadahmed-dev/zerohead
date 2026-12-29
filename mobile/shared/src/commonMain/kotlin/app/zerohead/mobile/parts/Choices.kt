@@ -156,11 +156,13 @@ fun Check(
     modifier: Modifier = Modifier,
     hint: String? = null,
     enabled: Boolean = true,
+    /** What a screen reader says where the label is only clear beside something else. */
+    said: String? = null,
 ) {
     val colors = Zh.colors
     Column(modifier.alpha(if (enabled) 1f else 0.6f)) {
         Row(
-            Modifier.clip(ControlShape).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked).heightIn(min = Finger).padding(vertical = 5.dp),
+            Modifier.clip(ControlShape).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked).then(if (said != null) Modifier.semantics { contentDescription = said } else Modifier).heightIn(min = Finger).padding(vertical = 5.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
@@ -254,9 +256,9 @@ class Filter<out T>(val value: T, val label: String, val count: Int? = null, val
 
 /** The filters over a list (`.filter`), each with how many there are. One line, which moves sideways when it is too long. */
 @Composable
-fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, over: Dp = 18.dp) {
     val sideways = rememberSideways()
-    Row(modifier.padding(top = 18.dp).horizontalScroll(sideways.scroll).selectableGroup(), Arrangement.spacedBy(4.dp)) {
+    Row(modifier.padding(top = over).horizontalScroll(sideways.scroll).selectableGroup(), Arrangement.spacedBy(4.dp)) {
         for (filter in filters) {
             Chip(filter.label, filter.value == value, Modifier.keepInSight(sideways, filter.value == value), count = filter.count, needsYou = filter.needsYou) { onValue(filter.value) }
         }

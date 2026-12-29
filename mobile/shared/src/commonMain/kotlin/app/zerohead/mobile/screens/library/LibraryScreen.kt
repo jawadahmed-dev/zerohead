@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
@@ -28,6 +31,8 @@ import app.zerohead.mobile.data.MemoryChanges
 import app.zerohead.mobile.data.media
 import app.zerohead.mobile.data.memory
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.Tiled
+import app.zerohead.mobile.desktop.tiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.LibraryItem
 import app.zerohead.mobile.lib.agoWords
@@ -49,12 +54,15 @@ import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.Tabs
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.parts.Wide
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.memory.MemoryScreen
 import app.zerohead.mobile.screens.memory.NewMemoryPageRoute
 import app.zerohead.mobile.screens.memory.SkillsScreen
+import app.zerohead.mobile.screens.work.DeskMediaTile
+import app.zerohead.mobile.screens.work.DeskViewer
 import app.zerohead.mobile.screens.work.MediaScreen
 import app.zerohead.mobile.screens.work.MediaTile
 import app.zerohead.mobile.shell.Here
@@ -109,25 +117,41 @@ private fun Everything(here: Here) {
     val (items, held) = mergeLibrary(mine, first?.items.orEmpty() + later, next != null)
     val problem = pages.error ?: media.error ?: found.error.takeIf { query.isNotEmpty() }
     val loading = problem == null && (pages.value == null || first == null || (query.isNotEmpty() && found.value == null))
-    Screen {
-        item(key = "head") {
+    val desk = Zh.desk
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    val again = {
+        pages.refresh()
+        media.refresh()
+        if (query.isNotEmpty()) found.refresh()
+    }
+    val everybody = here.all.agentList + here.all.archivedAgents
+    val makers = listOf(Option("", "Made by anyone"), Option("owner", "You")) + everybody.map { Option(it.id, it.name) }
+    // Only a window has room for tiles beside each other.
+    val all: @Composable (Int) -> Unit = { columns -> Screen(wide = if (desk) Wide.LIST else Wide.WORDS) {
+        if (desk) item(key = "head") {
+            Head(columns, { Input(search, { search = it }, "Search everything", it, placeholder = "Search everything") },
+                { Select("Made by", makers, maker, { maker = it }, compact = true) }, { here.go(NewMemoryPageRoute()) })
+            if (problem != null) Failed(problem, modifier = Modifier.padding(top = 16.dp), onRetry = again)
+            else if (loading) Loading("Loading.")
+            else if (items.isEmpty() && held == 0 && next == null) Note(nothing(query.isNotEmpty() || maker.isNotEmpty()), Modifier.padding(top = 18.dp))
+        } else item(key = "head") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Say("Library")
                 Input(search, { search = it }, "Search everything", placeholder = "Search everything")
-                val everybody = here.all.agentList + here.all.archivedAgents
-                Select("Made by", listOf(Option("", "Made by anyone"), Option("owner", "You")) + everybody.map { Option(it.id, it.name) }, maker, { maker = it })
+                Select("Made by", makers, maker, { maker = it })
                 MainButton("Write a page", Modifier.fillMaxWidth(), icon = Lucide.Plus) { here.go(NewMemoryPageRoute()) }
-                if (problem != null) Failed(problem) {
-                    pages.refresh()
-                    media.refresh()
-                    if (query.isNotEmpty()) found.refresh()
-                } else if (loading) Loading("Loading.")
+                if (problem != null) Failed(problem, onRetry = again) else if (loading) Loading("Loading.")
                 else if (items.isEmpty() && held == 0 && next == null) {
-                    Note(if (query.isNotEmpty() || maker.isNotEmpty()) "Nothing here matches." else "Nothing here yet. What your team writes and makes comes here.")
+                    Note(nothing(query.isNotEmpty() || maker.isNotEmpty()))
                 }
             }
         }
-        items(items.take(limit), { it.key }) { item ->
+        if (desk) tiles(items.take(limit), columns, { it.key }) { item ->
+            when (item) {
+                is LibraryItem.Page -> PageTile(here, item.page, snippets[item.page.path]) { MadeBy(here, item.maker, item.at, now) }
+                is LibraryItem.File -> DeskMediaTile(here, item.media, { open = item.media.attachment.id }, { deleting = item.media }) { MadeBy(here, item.maker, item.at, now) }
+            }
+        } else items(items.take(limit), { it.key }) { item ->
             when (item) {
                 is LibraryItem.Page -> PageTile(here, item.page, snippets[item.page.path]) { MadeBy(here, item.maker, item.at, now) }
                 is LibraryItem.File -> Column(Modifier.padding(top = 10.dp)) { MediaTile(here, item.media) { deleting = item.media } }
@@ -146,6 +170,10 @@ private fun Everything(here: Here) {
             }
             Trouble(work.error)
         }
+    } }
+    if (desk) Tiled(content = all) else all(1)
+    open?.let { id ->
+        DeskViewer(here, items.take(limit).filterIsInstance<LibraryItem.File>().map { it.media }.filter { it.attachment.kind != "link" }, id, { open = it }, media::refresh) { open = null }
     }
     deleting?.let { entry ->
         ConfirmSheet("Delete attachment?", entry.attachment.title, "Delete", { deleting = null }, calm = true) {
@@ -156,10 +184,39 @@ private fun Everything(here: Here) {
     }
 }
 
+private fun nothing(filtered: Boolean) = if (filtered) "Nothing here matches." else "Nothing here yet. What your team writes and makes comes here."
+
+/** The Library's name, and what is over its tiles: on one line, or on two where it is a narrow list. */
+@Composable
+private fun Head(columns: Int, search: @Composable (Modifier) -> Unit, maker: @Composable () -> Unit, write: () -> Unit) {
+    val title: @Composable (Modifier) -> Unit = { Text("Library", it.semantics { heading() }, Zh.type.say) }
+    val add: @Composable () -> Unit = { MainButton("Write a page", icon = Lucide.Plus, onClick = write) }
+    val line = Arrangement.spacedBy(12.dp)
+    if (columns > 2) Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
+        title(Modifier.weight(1f))
+        search(Modifier.width(300.dp))
+        maker()
+        add()
+    } else Column(verticalArrangement = line) {
+        Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
+            title(Modifier.weight(1f))
+            add()
+        }
+        // Beside an open page there is no room for both in one line.
+        if (columns == 1) {
+            search(Modifier)
+            maker()
+        } else Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
+            search(Modifier.weight(1f))
+            maker()
+        }
+    }
+}
+
 @Composable
 private fun PageTile(here: Here, page: MemoryPageInfo, snippet: String?, by: @Composable () -> Unit) = Column(
-    Modifier.padding(top = 10.dp).fillMaxWidth().clip(CardShape).background(Zh.colors.raised).press(shape = CardShape) { here.go(MemoryPageRoute(page.path)) }
-        .semantics(mergeDescendants = true) {}.padding(16.dp),
+    (if (Zh.desk) Modifier else Modifier.padding(top = 10.dp)).fillMaxWidth().clip(CardShape).background(Zh.colors.raised).press(shape = CardShape) { here.go(MemoryPageRoute(page.path)) }
+        .semantics(mergeDescendants = true) {}.then(if (Zh.desk) Modifier.heightIn(min = 132.dp) else Modifier).padding(16.dp),
     Arrangement.spacedBy(6.dp),
 ) {
     Text(page.title, style = Zh.type.cardTitle)

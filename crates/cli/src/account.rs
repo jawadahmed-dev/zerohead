@@ -173,7 +173,9 @@ fn refused(error: AccountError) -> anyhow::Error {
             Some("list_full") => {
                 "the list of this account's devices is full. Devices can still be removed, but none can be added"
             }
-            Some("clock") => "the date on this computer is wrong. Set it right and run this again",
+            Some("clock") => {
+                "the date on this computer is wrong, or your first try was more than a week ago. Check the date and run this again. You get a new recovery code, and the old one does not count"
+            }
             _ => "",
         };
         if !words.is_empty() {
@@ -230,6 +232,7 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
+        let holds = local.holds().await?;
         let list = if is_unreadable(&status) {
             println!("The list of your devices that zerohead has here cannot be read. Signing in gets it again.");
             None
@@ -243,6 +246,8 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
             .is_some_and(|host| Some(&host.record.computer_id) == status.computer_id.as_ref());
         let here = status.state == AccountState::Attached
             && has_it
+            // Restored data needs an entry of its own before its agents may start here.
+            && !holds.iter().any(|hold| hold.reason == HoldReason::Restored)
             && status.link_problem.is_none();
         if here {
             println!(
@@ -254,7 +259,6 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
         if status.state == AccountState::Branch {
             bail!("there are two versions of the list of your devices. Run `zerohead devices choose` first");
         }
-        let holds = local.holds().await?;
         if !holds.is_empty() && holds.iter().all(|hold| ends_with_sign_in(hold.reason)) {
             println!("The agents here are on hold. They start again when this computer is signed in.");
         }

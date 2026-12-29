@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -349,10 +350,9 @@ class AccountService(private val http: ConnectHttp) {
         }.waiting("restart")
     }
 
-    /** [token] is of a device that may approve, or the session that asked. */
-    suspend fun stopRestart(token: String) {
-        ask(HttpMethod.Delete, "/v1/trust/restart", token)
-    }
+    /** [token] is of a device that may approve, or the session that asked. False when none waits: it was stopped before, or it has happened. */
+    suspend fun stopRestart(token: String): Boolean =
+        (ask(HttpMethod.Delete, "/v1/trust/restart", token).jsonObject["cancelled"] as? JsonPrimitive)?.booleanOrNull == true
 
     suspend fun deleteAccount(credential: String, session: String, close: ByteArray) {
         ask(HttpMethod.Delete, "/v1/me", credential, buildJsonObject {

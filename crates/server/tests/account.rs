@@ -1783,3 +1783,55 @@ async fn a_stop_while_a_list_is_taken_costs_nobody_his_place() {
     assert!(file.get("before").is_none(), "only until then");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn restored_data_does_not_forget_that_there_was_a_list() {
+    let mut a = Account::new().await;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("copy.age");
+    let source = std::sync::Arc::new(zerohead_store::Store::open(src.path().join("from")).unwrap());
+    source.create_company("Moved").unwrap();
+    let password = zerohead_backup::suggest_password().unwrap();
+    let (output, secret) = (path.clone(), password.clone());
+    tokio::task::spawn_blocking(move || {
+        let p = zerohead_backup::Progress {
+            cancelled: &std::sync::atomic::AtomicBool::new(false),
+            report: &|_| {},
+        };
+        let hold = zerohead_backup::ExportHold::take(source).unwrap();
+        zerohead_backup::export(&hold, &output, &secret.into(), &p).unwrap();
+    })
+    .await
+    .unwrap();
+    let params = json!({ "path": path, "password": password, "replace": true });
+    a.client.ok("restore.start", params).await;
+    tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let status = a.client.ok("backup.status", json!({})).await;
+            assert_ne!(status["phase"], "failed", "{status}");
+            if status["phase"] == "restart_needed" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    (a.server, a.client) = restart(a.server).await;
+    assert_eq!(status(&mut a.client).await["state"], "attached");
+    let had = a.server.server.store().account_last().unwrap().had;
+    let keep = json!({ "stop_agents": false });
+    a.client.ok("account.detach", keep).await;
+    (a.server, a.client) = restart(a.server).await;
+    let other = FakeService::start().await;
+    let link = plain_link(&other).await;
+    connect_link::save(&home(&a.server), &link).unwrap();
+    let online = comes_online(&other).await;
+    let stranger = other.add_device("Stranger");
+    let got_in = online && answers(&other, &stranger).await;
+    a.server.stop().await;
+    assert!(
+        had.is_some() && !got_in,
+        "the list it had: {had:?}, a valid pass alone opened it: {got_in}"
+    );
+}

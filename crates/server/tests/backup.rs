@@ -71,7 +71,7 @@ async fn a_failed_start_restores_the_old_install_and_reports_why() {
 
 #[tokio::test]
 async fn changed_database_schemas_never_reach_server_start() {
-    use zerohead_backup::{Error, ExportHold, Progress, export, prepare};
+    use zerohead_backup::{Error, ExportHold, Progress, export};
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("to");
     let target = zerohead_store::Store::open(&home).unwrap();
@@ -101,17 +101,14 @@ async fn changed_database_schemas_never_reach_server_start() {
             cancelled: &std::sync::atomic::AtomicBool::new(false),
             report: &|_| {},
         };
-        export(
+        let result = export(
             &ExportHold::take(source).unwrap(),
             &file,
             &password,
             &progress,
-        )
-        .unwrap();
-        assert!(matches!(
-            prepare(&target, &file, &password, &progress),
-            Err(Error::Schema(_))
-        ));
+        );
+        assert!(matches!(result, Err(Error::Schema(_))));
+        assert!(!file.exists());
         assert!(!zerohead_backup::pending(&home));
     }
     drop(target);

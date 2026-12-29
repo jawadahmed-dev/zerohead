@@ -378,6 +378,32 @@ class DesktopSigningKeysTest {
         assertTrue(heard().last().contains("forget"))
     }
 
+    @Test
+    fun anotherApprovalPassword() = runBlocking {
+        val store = store()
+        val asks = """{"id":2,"need":"passwords"}"""
+        val status = known("password")
+        script(status, asks.replace("2", "1"), """{"id":1,"outcome":"ok"}""")
+        store.changePassword("the old password", GOOD)
+        // Both in one line, so that nobody else can say the new one.
+        assertEquals("${base64.encode("the old password".encodeToByteArray())} ${base64.encode(GOOD.encodeToByteArray())}", heard()[2])
+        assertFalse(heard()[1].contains("password\":"))
+        for ((said, words) in listOf(
+            """{"id":1,"outcome":"wrong_password","wait_seconds":0}""" to "That is not the approval password. Nothing was changed.",
+            """{"id":1,"outcome":"wrong_password","wait_seconds":30}""" to "That is not the approval password. Nothing was changed. Wait 30 seconds, then try again.",
+            """{"id":1,"outcome":"failed","detail":"damaged"}""" to SigningRefused.gone().message,
+        )) {
+            script(status, asks.replace("2", "1"), said)
+            assertEquals(words, assertFailsWith<SigningRefused> { store.changePassword("the old password", GOOD) }.message)
+        }
+        script(status, """{"id":1,"outcome":"locked","wait_seconds":60}""")
+        assertEquals("There were too many wrong tries. Wait 60 seconds, then try again.", assertFailsWith<SigningRefused> { store.changePassword("the old password", GOOD) }.message)
+        // One that cannot be is not sent at all.
+        val before = heard().size
+        assertEquals("Use at least 10 characters.", assertFailsWith<SigningRefused> { store.changePassword("the old password", "short") }.message)
+        assertEquals(before, heard().size)
+    }
+
     /** With the real program: `ZEROHEAD_PRESENCE=<path to zerohead-presence>` in the environment. */
     @Test
     fun theRealHelperWithAPassword() = runBlocking {
@@ -397,6 +423,10 @@ class DesktopSigningKeysTest {
         val (entry, troubles) = typing(store, "a wrong password", GOOD) { next.sign(key) }
         assertEquals(listOf(null, "That is not the approval password. Try again."), troubles)
         assertEquals(2, list.add(entry).devices.size)
+        store.changePassword(GOOD, "  noch ein Wört")
+        assertFailsWith<SigningRefused> { store.changePassword(GOOD, "yet another one") }
+        val (again, _) = typing(store, "  noch ein Wört") { next.sign(key) }
+        assertEquals(2, list.add(again).devices.size)
         // What is no entry is refused, and nobody is asked.
         assertEquals(Reason.FAILED, refusal { val _ = key.sign(one) })
         assertEquals(Reason.FAILED, refusal { val _ = store.createNew("Try it") })

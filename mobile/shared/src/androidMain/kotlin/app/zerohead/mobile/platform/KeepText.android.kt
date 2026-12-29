@@ -32,6 +32,7 @@ actual fun rememberKeepText(): KeepText {
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
                 true
             },
+            shareWarns = "The app you choose can read the code and may keep it, and some send it on to other devices. Take only one that you trust with it, such as your password manager. Saving it as a file or writing it down is safer.",
         )
     }
 }

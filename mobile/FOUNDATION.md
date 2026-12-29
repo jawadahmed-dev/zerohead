@@ -8,7 +8,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 |---|---|
 | `theme/` | Colours, type, and the owner's choice of light or dark |
 | `parts/` | Components, one file for each topic |
-| `icons/` | Every Lucide icon that `web/src` uses |
+| `icons/` | The apps' Lucide icons |
 | `character/` | The bots' characters and `AgentFace` |
 | `trust/` | The rules of the account's list of devices, the same as in `crates/trust`. Never change them here alone |
 | `account/` | Signing in, being let in, approving, and signing changes, without a screen. See "The account" |
@@ -49,6 +49,18 @@ fun RunScreen(here: Here, id: String) {
     }
 }
 ```
+
+## In a window
+
+The desktop app shows the same screens. A new one needs nothing for it, and these are the places where it can have more:
+
+- `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
+- `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
+- A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
+- A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
+- Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
+- What is written and not sent goes through `LocalDesk.current?.drafts`, so that it is there after a restart.
+- Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
 
 ## `Here`
 
@@ -154,7 +166,7 @@ Each card is a file of its own in `screens/settings/`, listed in its section in 
 
 **Characters:** `AgentFace(id, name, ring)` knows the bot's look and mood. `Character(look, mood = Mood.READ)` is the large one.
 
-**Icons:** after the web uses a new one, run `node mobile/scripts/icons.mjs` (needs `web/node_modules`).
+**Icons:** use `Lucide.Name` in Kotlin, then run `node mobile/scripts/icons.mjs` after `pnpm --dir site install --frozen-lockfile`. The generator keeps the original palette and finds new names in the apps' sources.
 
 ## Tests
 
@@ -193,7 +205,10 @@ class RunsTest {
 - **A name that only Connect gives is not shown as true.** A request is "A new device" until the device itself has shown its offer with the number.
 - **A recovery code fits one list,** the one that its first device began. Compare it with `Entering.checkCode` before anything of a list is shown.
 - **`Member.change` is the only way to sign.** It compares the service's list with the own one, asks the service without a signature, signs with one question, saves, and sends the same bytes until the outcome is known. Never sign beside it.
-- **A plain `401` wipes nothing.** Keys go only with `device_removed`, a signed end, or the person's own sign-out.
+- **Nothing Connect says wipes anything.** Keys and the list go only with a signed end or the person's own sign-out. Signing in again makes its keys in the other place (`Platform.keys(spare)`, saved with the membership and with the sign-in), and the old ones go once the device is in.
+- **`ServiceError.definite`** says whether an answer is about what was sent. A plain `401`, `403` or `404` is not: what was signed is kept and asked for again. A refused entry stays in `SavedMembership.refused`, goes out with the same bytes the next time, and is told to the person when it turns up in the list.
+- **A no counts at once.** `Approver.refuse` ends the request here first, and goes on telling Connect behind it.
+- **The way from before there were lists** goes back only to the computer that this phone had open, with the key it kept (`Account.old`).
 - **The recovery code** is only in `Account.newCode`. A screen that shows or takes it calls `KeepScreenPrivate()`.
 - Classes with a credential have their own `toString()` without it.
 - `platform/SigningKeys.kt` is what each system implements. `StandInConnect` in the tests answers as the service does, and can lie or lose an answer: a new step gets a test for each value that it could change.

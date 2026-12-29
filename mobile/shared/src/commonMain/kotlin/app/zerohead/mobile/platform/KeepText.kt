@@ -11,6 +11,8 @@ class KeepText(
     val save: (suspend (name: String, text: String) -> Boolean)? = null,
     /** Hands it to another app. */
     val share: (suspend (text: String) -> Boolean)? = null,
+    /** Why [share] is not for something secret, when the person has to know that first. */
+    val shareWarns: String? = null,
     val print: (suspend (text: String) -> Boolean)? = null,
 )
 

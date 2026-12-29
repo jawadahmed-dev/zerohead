@@ -64,7 +64,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 @Composable
-internal fun BotPanel(here: Here, agent: String, name: String) {
+internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it stands beside the chat. */ close: (() -> Unit)? = null) {
     val api = here.api.chats
     val bots = rememberLive(here.computer, here.key("bot/$agent"), BotChatChanges::list) { api.list(agent) }
     val summary = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }
@@ -98,8 +98,9 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
 
     Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
-            Text("What ${bot?.name ?: name} is on", style = Zh.type.strong)
+            if (close == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
+            Text("What ${bot?.name ?: name} is on", if (close == null) Modifier else Modifier.weight(1f).padding(start = 14.dp), Zh.type.strong)
+            if (close != null) IconButton(Lucide.X, "Close the panel", key = app.zerohead.mobile.desktop.Shortcut.PANEL, onClick = close)
         }
         Screen {
             if (work.error != null || bots.error != null) item { Trouble(work.error ?: bots.error) }
@@ -226,22 +227,22 @@ internal fun BotPanel(here: Here, agent: String, name: String) {
             }
         }
     }
-    val close = { open = "" }
+    val shut = { open = "" }
     when (open) {
-        "results" -> ResultsSheet(here, agent, name, close)
-        "archived" -> ArchivedThreadsSheet(here, agent, name, close)
-        "character" -> if (bot != null) CharacterSheet(here, bot, close, ::refresh)
-        "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), close) { text ->
+        "results" -> ResultsSheet(here, agent, name, shut)
+        "archived" -> ArchivedThreadsSheet(here, agent, name, shut)
+        "character" -> if (bot != null) CharacterSheet(here, bot, shut, { refresh() })
+        "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), shut) { text ->
             val rate = text.toIntOrNull()?.takeIf { it in 0..600 && text.all(Char::isDigit) } ?: error("Use a number from 0 to 600.")
             api.settings(agent) { put("owner_per_hour", rate) }
             refresh()
         }
         "access" -> files.value?.let { view ->
             app.zerohead.mobile.parts.ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
-                else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", close) {
+                else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", shut) {
                 api.fileAccess(agent, view.revision, !view.companyRead)
                 files.refresh()
-                close()
+                shut()
             }
         }
     }

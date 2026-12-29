@@ -48,11 +48,12 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
         if (seq == null) company.computer.kept.remove(key) else company.computer.kept[key] = seq
     }
 
-    suspend fun entries(task: String, before: Long? = null, around: Long? = null, after: Long? = null): BotPage = company.read("bot_chats.entries") {
+    suspend fun entries(task: String, before: Long? = null, around: Long? = null, after: Long? = null, limit: Int? = null): BotPage = company.read("bot_chats.entries") {
         put("task_id", task)
         before?.let { put("before_seq", it) }
         around?.let { put("around_seq", it) }
         after?.let { put("after_seq", it) }
+        limit?.let { put("limit", it) }
     }.whole()
 
     /** All the words of an entry that is longer than a page carries. */

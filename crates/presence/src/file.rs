@@ -36,7 +36,7 @@ impl std::fmt::Debug for Bytes {
 }
 
 impl Bytes {
-    /// From a line that is only the text and no JSON.
+    /// From a word in a line that is no JSON.
     pub(crate) fn from_text(text: &[u8]) -> Option<Self> {
         BASE64_URL_SAFE_NO_PAD.decode(text).ok().map(Self)
     }

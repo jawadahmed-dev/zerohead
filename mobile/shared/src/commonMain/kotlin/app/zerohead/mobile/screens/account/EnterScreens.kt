@@ -44,9 +44,11 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.SettingRow
+import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.Spinner
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.TicketText
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.Platform
@@ -62,11 +64,18 @@ fun EnterScreens(account: Account, platform: Platform, entering: Entering) {
     val leaving = rememberWork { it.accountTrouble() }
     val leave: () -> Unit = { leaving.run { account.stopEntering() } }
     var lost by rememberSaveable { mutableStateOf(false) }
+    leaving.error?.let { words ->
+        Sheet("Not signed out", { leaving.error = null }, out = { PlainButton("Close") { leaving.error = null } }) { TicketText(words) }
+    }
     when (val now = step) {
         EnterStep.Checking -> Frame("zerohead", "Signing in", entering.email, leave) { Loading("Looking at your account…") }
         is EnterStep.Failed -> Frame("zerohead", "Signing in", entering.email, leave) {
             val again = rememberWork { it.accountTrouble() }
             Failed(now.words) { again.run { account.stay { entering.begin() } } }
+            if (now.signIn) {
+                Note("What was begun on this ${platform.noun} is kept. It goes on when you sign in again as ${entering.email}.")
+                Button("Sign in again", icon = Lucide.LogIn) { account.signInToGoOn() }
+            }
         }
         is EnterStep.ConfirmEmail -> ConfirmEmailScreen(account, entering, now.email, leave)
         is EnterStep.Protect -> ProtectScreen(account, platform, entering, now, leave)
@@ -87,7 +96,8 @@ fun EnterScreens(account: Account, platform: Platform, entering: Entering) {
         is EnterStep.Restarting -> RestartingScreen(account, entering, now.at, leave)
         EnterStep.Stopped -> Frame("zerohead", "Signing in", entering.email, leave) {
             Card(pad = 20.dp) {
-                Head("Starting again was stopped", "One of your devices or a new password stopped it, so your list of devices is as it was. Get this ${platform.noun} approved there, or use your recovery code.")
+                Head("Starting again was stopped", "So your list of devices is as it was. Get this ${platform.noun} approved on one of them, or use your recovery code.")
+                Note("If you saved a recovery code when you started again, that one is worth nothing. The code from before counts.")
                 val again = rememberWork { it.accountTrouble() }
                 Button("Go on", kind = ButtonKind.PRIMARY, enabled = !again.busy) { again.run { account.stay { entering.begin() } } }
             }
@@ -112,10 +122,10 @@ private fun ConfirmEmailScreen(account: Account, entering: Entering, email: Stri
     LaunchedEffect(entering) { if (!sent) send() }
     Card(pad = 20.dp) {
         Head("Type the 6 digits", "We sent them to $email. This proves that the address is yours. They work for 10 minutes. Look in the spam folder too.")
-        Field("The 6 digits") { DigitsInput(code, { code = it }, "The 6 digits", !work.busy || !sent, ::go) }
+        Field("The 6 digits") { DigitsInput(code, { code = it }, "The 6 digits", !work.busy || !sent, { go() }) }
         if (again) Alert("New digits are on their way. The ones before do not work any more.", tone = AlertTone.SUCCESS)
         work.error?.let { Alert(it) }
-        Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::go)
+        Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { go() })
         PlainButton("Send the digits again", enabled = !work.busy, onClick = { send() })
     }
 }
@@ -174,11 +184,11 @@ fun ApprovalSteps(account: Account, joiner: Joiner, title: String, there: String
     work.error?.let { Alert(it) }
 }
 
-/** Which device approves, and how old the list is. A list that is younger than the account is somebody else's. */
+/** Which device approves, and how old the list is. Only the number proves it: before that it is the service's word. */
 @Composable
 private fun Since(join: JoinState) {
     val since = join.since ?: return
-    Note("${join.approver} approves this one. Your list of devices exists since ${dayWords(since, year = true)}.", color = Zh.colors.textSecondary)
+    Note("If the numbers match, ${join.approver} approves this one, and your list of devices exists since ${dayWords(since, year = true)}.", color = Zh.colors.textSecondary)
 }
 
 /** Before a key is made that asks the person, and when they said no. A phone only gets here with [EnterStep.Protect.words]. */

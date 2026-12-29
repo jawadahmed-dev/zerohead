@@ -2,7 +2,7 @@ package app.zerohead.mobile.platform
 
 import androidx.compose.runtime.Composable
 
-/* The JVM only runs the tests. */
+/* The desktop app has no notifications yet, so only the tests ask. */
 
 @Composable
 actual fun rememberAskToNotify(): suspend () -> Boolean = { true }

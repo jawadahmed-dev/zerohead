@@ -29,10 +29,13 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-private const val ALIAS = "zerohead.account.sign"
-
 /** How long the key signs after the person said yes. */
 private const val SECONDS = 5
+
+/** The app's own screen while it is in front. The phone asks over it and nowhere else. */
+internal class Front {
+    var activity = WeakReference<Activity>(null)
+}
 
 /**
  * The key that signs the list of devices, in the phone's own security chip where it has one. Android
@@ -40,11 +43,8 @@ private const val SECONDS = 5
  * question is enough for an approval with several entries. The app asks before every signing, also when
  * the phone was unlocked a moment ago.
  */
-internal class AndroidSigningKeys(private val context: Context) : SigningKeyStore {
+internal class AndroidSigningKeys(private val context: Context, private val alias: String, private val front: Front) : SigningKeyStore {
     private val lock = Mutex()
-
-    /** The app's own screen while it is in front. The phone asks over it and nowhere else. */
-    var front = WeakReference<Activity>(null)
 
     override suspend fun asks() = Confirmation.SCREEN_LOCK
 
@@ -52,7 +52,7 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
 
     override suspend fun createNew(why: String): SigningKey = lock.withLock {
         withContext(Dispatchers.IO) {
-            if (store().containsAlias(ALIAS)) throw SigningRefused.failed("There is a key on this phone already that zerohead did not make now. Try again.")
+            if (store().containsAlias(alias)) throw SigningRefused.failed("There is a key on this phone already that zerohead did not make now. Try again.")
             // Without a lock on the screen there is nobody the key could ask for.
             if (!context.getSystemService(KeyguardManager::class.java).isDeviceSecure) throw SigningRefused.noLock()
             val chip = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
@@ -68,18 +68,18 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
     }
 
     private fun find(why: String): SigningKey? = store().run {
-        val private = getKey(ALIAS, null) as? PrivateKey ?: return null
-        AskedKey({ front.get() }, why, private, getCertificate(ALIAS).publicKey as ECPublicKey)
+        val private = getKey(alias, null) as? PrivateKey ?: return null
+        AskedKey({ front.activity.get() }, why, private, getCertificate(alias).publicKey as ECPublicKey)
     }
 
     override suspend fun delete() = lock.withLock {
-        withContext(Dispatchers.IO) { store().deleteEntry(ALIAS) }
+        withContext(Dispatchers.IO) { store().deleteEntry(alias) }
     }
 
     private fun make(strongBox: Boolean) {
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE).run {
             initialize(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
                     .setUserAuthenticationRequired(true)

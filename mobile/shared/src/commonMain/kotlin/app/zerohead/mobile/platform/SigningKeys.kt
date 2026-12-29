@@ -61,6 +61,12 @@ interface SigningKeyStore {
     /** Forgets the key, and asks nobody. */
     suspend fun delete()
 
+    /**
+     * Another approval password for the same key. Throws [SigningRefused] and changes nothing when [now] is
+     * not the password, or [new] cannot be one. Who forgot it needs a new key, and to be let in again.
+     */
+    suspend fun changePassword(now: String, new: String): Unit = throw SigningRefused.failed("This device has no approval password.")
+
     /** Where a store with [Confirmation.PASSWORD] asks for it. The screens draw the question. */
     val password: ApprovalPassword? get() = null
 }

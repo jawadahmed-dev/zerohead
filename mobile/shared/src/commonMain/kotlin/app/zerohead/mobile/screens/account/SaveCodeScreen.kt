@@ -23,6 +23,7 @@ import app.zerohead.mobile.parts.AlertTone
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
 import app.zerohead.mobile.parts.Card
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Text
@@ -42,6 +43,7 @@ fun SaveCodeScreen(code: String, email: String, onDone: suspend (kept: Boolean) 
     val keep = rememberKeepText()
     val work = rememberWork { it.message ?: it.accountTrouble() }
     var kept by remember { mutableStateOf<String?>(null) }
+    var sharing by remember { mutableStateOf(false) }
     val text = "zerohead recovery code\n\n$code\n\nFor the account $email. You need it together with your sign-in when all your devices are lost.\nKeep it where nobody else finds it."
     Card(pad = 20.dp) {
         Head("Save your recovery code", "If you lose all your devices, this code gets you back into your account. We do not have it and cannot send it to you.")
@@ -56,7 +58,11 @@ fun SaveCodeScreen(code: String, email: String, onDone: suspend (kept: Boolean) 
                 Button("Save as a file", enabled = !work.busy, icon = Lucide.Download) { work.run { if (save("zerohead-recovery-code.txt", text)) kept = "The file is saved." } }
             }
             keep.share?.let { share ->
-                Button("Share or print".takeIf { keep.save == null } ?: "Share", enabled = !work.busy, icon = Lucide.Upload) { work.run { if (share(text)) kept = "Check that it arrived where you wanted it." } }
+                Button("Share or print".takeIf { keep.save == null } ?: "Share", enabled = !work.busy, icon = Lucide.Upload) { sharing = true }
+                if (sharing) ConfirmSheet("Give the code to another app?", keep.shareWarns ?: "The app you choose can read the code and may keep it.", "Choose where", { sharing = false }) {
+                    sharing = false
+                    work.run { if (share(text)) kept = "Check that it arrived where you wanted it." }
+                }
             }
             keep.print?.let { print -> Button("Print", enabled = !work.busy) { work.run { if (print(text)) kept = "It is on its way to the printer." } } }
         }
