@@ -1,0 +1,14 @@
+home database save instance.sqlite
+home database local skills-index.sqlite
+home folder companies companies
+home folder save skills skills-pending chats patches
+home folder local updates tmp logs voice browser .chat-uploads .restore-ready .restore-installed
+home file save connector.key
+home file local .restore-hold .restore-failed .restore-accepted connect-link.json connect-remotes.json access.json app.json app-seen.json tui-device.json cli-device.json
+home lock local server.lock
+home prefix local .saving-
+home prefix report before-restore-
+company database save company.sqlite
+company database local memory-index.sqlite
+company folder save agents memory memory-pending runs attachments
+company folder local browser tmp worktrees sandbox-staging
