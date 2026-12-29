@@ -965,6 +965,35 @@ class AccountTest {
         assertTrue(service.list!!.hosts.isEmpty())
     }
 
+    /** Only the answer is lost, or the approval itself. Either way the page does not say that it failed. */
+    @Test
+    fun anApprovalWithoutAnAnswerIsStillAnApproval() {
+        for (arrives in listOf(true, false)) world {
+            val (platform, phone) = first()
+            val (_, laptop, joiner) = ask(phone, "Laptop")
+            val before = platform.signingKeys.asked.size
+            val at = "POST /v1/approvals/${service.approval!!.id}/approve"
+            if (arrives) service.lie = { path, answer ->
+                if (path == at) {
+                    service.lie = null
+                    service.down = true
+                    throw java.io.IOException("no network")
+                }
+                answer
+            } else service.block = at
+            joiner.theyMatch()
+            phone.approver!!.theyMatch(Decision())
+            eventually("the trouble to be said") { phone.approver!!.state.value?.words != null }
+            service.block = null
+            service.down = false
+            phone.request(RequestStep.DONE)
+            eventually("the laptop to be in") { laptop.member != null }
+            assertEquals(before + 1, platform.signingKeys.asked.size)
+            assertEquals(service.list, phone.member!!.state.value.list)
+            assertNull(phone.member!!.state.value.saved.sent)
+        }
+    }
+
     /** A zerohead that was in the list before starts to count at one again, and the list knows better (PROTOCOL.md §17.5). */
     @Test
     fun aComputerThatComesBackIsApprovedOnce() = world {
