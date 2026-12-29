@@ -75,7 +75,8 @@ export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; l
     { label: "Goes to", value: <span dir="auto">{action.to}</span> },
   ];
   const { content } = action;
-  const ready = canBeRead(action);
+  // What is here is shown, also when it is not enough to approve.
+  const ready = !content || content.state === "ready";
   const cut = action.shortened
     ? "Secrets were taken out and long values cut here, so this is not every word of it."
     : action.hidden

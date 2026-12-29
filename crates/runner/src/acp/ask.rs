@@ -107,7 +107,10 @@ fn parts_of(call: &Call) -> Vec<(&'static str, String)> {
     for part in &call.content {
         match part["type"].as_str() {
             Some("diff") => {
-                add("File", part["path"].as_str().unwrap_or("It did not say which"));
+                add(
+                    "File",
+                    part["path"].as_str().unwrap_or("It did not say which"),
+                );
                 add("Old text", part["oldText"].as_str().unwrap_or_default());
                 let new = part["newText"].as_str().unwrap_or_default();
                 let empty = "(nothing: the file is emptied)";
@@ -319,7 +322,11 @@ mod tests {
     #[test]
     fn a_command_in_separate_words_shows_where_each_word_ends() {
         let ask = |words: Value| {
-            about(json!({"kind": "execute", "rawInput": {"command": words}}), &[]).unwrap()
+            about(
+                json!({"kind": "execute", "rawInput": {"command": words}}),
+                &[],
+            )
+            .unwrap()
         };
         let one = ask(json!(["rm", "-r", "a b"]));
         let two = ask(json!(["rm", "-r", "a", "b"]));
@@ -336,7 +343,11 @@ mod tests {
             &[],
         )
         .unwrap();
-        let shown: Vec<_> = ask.parts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        let shown: Vec<_> = ask
+            .parts
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
         assert_eq!(
             shown[1..4],
             [
@@ -389,7 +400,10 @@ mod tests {
             one,
             other(|call| call["rawInput"]["description"] = json!("Builds all of it"))
         );
-        assert_ne!(one, other(|call| call["rawInput"]["command"] = json!("make ")));
+        assert_ne!(
+            one,
+            other(|call| call["rawInput"]["command"] = json!("make "))
+        );
         assert_ne!(one, other(|call| call["rawInput"]["timeout"] = json!(5)));
         assert_ne!(one, other(|call| call["kind"] = json!("other")));
         let folder = ask_about(&call(make.clone()), "/other", "Once", &[]).unwrap();

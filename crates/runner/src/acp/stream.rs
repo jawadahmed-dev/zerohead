@@ -131,7 +131,11 @@ impl Call {
             name: self.name.as_ref().map(hide),
             server: self.server.as_ref().map(|(a, b)| (hide(a), hide(b))),
             input: redact_json(&self.input, secrets),
-            content: self.content.iter().map(|part| redact_json(part, secrets)).collect(),
+            content: self
+                .content
+                .iter()
+                .map(|part| redact_json(part, secrets))
+                .collect(),
             places: self.places.iter().map(hide).collect(),
             ..Self::default()
         }
@@ -153,10 +157,7 @@ impl Call {
         let input = redact_json(&self.input, secrets);
         let one_line = |text: &str| one_line(&redact(text, secrets));
         if let Some((server, tool)) = &self.server {
-            return Some((
-                format!("mcp__{server}__{tool}"),
-                tool_input(tool, &input),
-            ));
+            return Some((format!("mcp__{server}__{tool}"), tool_input(tool, &input)));
         }
         let place = || {
             self.places.first().cloned().or_else(|| {

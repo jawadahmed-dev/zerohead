@@ -408,7 +408,10 @@ impl Session {
         self.tell(events).await;
         let of = update["toolCallId"].as_str().filter(|of| {
             matches!(kind, "tool_call" | "tool_call_update")
-                && self.open.iter().any(|open| open.call.as_deref() == Some(of))
+                && self
+                    .open
+                    .iter()
+                    .any(|open| open.call.as_deref() == Some(of))
         });
         let Some(of) = of else { return Ok(()) };
         match update["status"].as_str() {
@@ -545,10 +548,7 @@ impl Session {
         Ok(())
     }
 
-    async fn answered(
-        &mut self,
-        done: Result<(Id, DeskAnswer), JoinError>,
-    ) -> Result<(), Trouble> {
+    async fn answered(&mut self, done: Result<(Id, DeskAnswer), JoinError>) -> Result<(), Trouble> {
         let (task, answer) = match done {
             Ok(done) => done,
             Err(error) if error.is_cancelled() => return Ok(()),
@@ -899,7 +899,9 @@ impl Session {
         }
         self.must_ask = true;
         self.still_asks().map_err(|_| {
-            plain("It did not go into the setting in which it asks you first, so it was not started")
+            plain(
+                "It did not go into the setting in which it asks you first, so it was not started",
+            )
         })
     }
 
