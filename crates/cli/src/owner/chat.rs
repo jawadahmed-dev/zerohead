@@ -106,11 +106,9 @@ impl Owner<'_> {
             return Ok(());
         }
 
-        // A reply already underway when this message was queued belongs to an earlier turn.
-        let previous = chat
-            .reply
-            .as_ref()
-            .or_else(|| sent.chat.reply.as_ref().filter(|_| sent.entry.waiting));
+        // Only the reply seen *before* sending is certainly an earlier turn. The scheduler
+        // may admit this message between the two reads that build the send response.
+        let previous = chat.reply.as_ref();
         let mut after = sent.entry.seq - 1;
         loop {
             let page: BotEntriesPage = self
@@ -125,6 +123,7 @@ impl Owner<'_> {
                 page.chat.generation == chat.generation,
                 "The chat started fresh before the reply arrived."
             );
+            let mut waiting = false;
             for entry in &page.entries {
                 if entry.seq == sent.entry.seq {
                     ensure!(
@@ -132,6 +131,12 @@ impl Owner<'_> {
                             && entry.kind == BotEntryKind::Owner,
                         "That message was taken back or cleared."
                     );
+                    waiting = entry.waiting;
+                    if waiting {
+                        // Re-read the message while it can still be taken back. Any completed
+                        // replies on this page belong to earlier messages.
+                        break;
+                    }
                 }
                 after = entry.seq;
                 let Some(run) = &entry.run else {
@@ -156,12 +161,13 @@ impl Owner<'_> {
                     _ => (),
                 }
             }
-            if page.has_after {
+            if !waiting && (page.has_after || page.chat.last_seq > after) {
                 continue;
             }
             if page.chat.state == ThreadState::Stopped {
                 bail!("The chat stopped.");
             }
+            ensure!(page.chat.closed.is_none(), "This chat is now closed.");
             if page.chat.reply.is_none()
                 && (page.chat.state == ThreadState::Needs
                     || matches!(

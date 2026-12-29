@@ -188,6 +188,98 @@ async fn work_and_company_selection_keep_names_safe_and_settings_private() {
 }
 
 #[tokio::test]
+async fn bridge_setup_pair_unpair_and_remove_through_the_server() {
+    let s = TestServer::start_unconnected().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let result = if uri.path().ends_with("/getMe") {
+            json!({"id":999,"is_bot":true,"username":"standin"})
+        } else if uri.path().ends_with("/getUpdates") {
+            std::future::pending::<Value>().await
+        } else {
+            json!(true)
+        };
+        axum::Json(json!({"ok":true,"result":result}))
+    });
+    let standin = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    s.server.point_telegram_at(&base, 1);
+    let mut child = command(&s, &["bridge", "telegram", "setup"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let token = format!("1234:{}", AgentId::new());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(token.as_bytes())
+        .await
+        .unwrap();
+    let output = timeout(PATIENCE, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success() && text.contains("/pair "));
+    assert!(!text.contains(&token) && !String::from_utf8_lossy(&output.stderr).contains(&token));
+    assert!(run(&s, &["bridge", "status"], 0).await.contains("standin"));
+    assert!(
+        run(&s, &["bridge", "pair", "telegram"], 0)
+            .await
+            .contains("/pair ")
+    );
+    run(&s, &["bridge", "unpair", "telegram"], 0).await;
+    run(&s, &["bridge", "remove", "telegram"], 0).await;
+    assert!(!run(&s, &["bridge", "status"], 0).await.contains("standin"));
+    standin.abort();
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn waiting_ends_when_the_owner_takes_the_message_back() {
+    let mut specs = None;
+    let s = TestServer::start_with(|cfg| specs = Some(HoldingAdapter::install(cfg))).await;
+    let mut specs = specs.unwrap();
+    let mut client = s.client().await;
+    let c = company(&mut client, "Studio").await;
+    client
+        .ok(
+            "agents.create",
+            json!({"company_id":c,"adapter":"claude_code","name":"Ada","title":"Write"}),
+        )
+        .await;
+    run(&s, &["ask", "Ada", "First"], 0).await;
+    next_run(&mut specs).await;
+    let mut child = command(&s, &["ask", "Ada", "Second", "--wait"])
+        .spawn()
+        .unwrap();
+    let mut sent = String::new();
+    timeout(
+        PATIENCE,
+        BufReader::new(child.stdout.take().unwrap()).read_line(&mut sent),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(sent.contains("Message 2"), "{sent}");
+    let list = client.ok("bot_chats.list", json!({"company_id":c})).await;
+    client
+        .ok(
+            "bot_chats.take_back",
+            json!({"company_id":c,"task_id":list["bots"][0]["task_id"],"seq":2}),
+        )
+        .await;
+    let out = timeout(PATIENCE, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("taken back"));
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn one_ask_one_reply_and_reads_leave_it_unread() {
     let s = TestServer::start().await;
     let mut client = s.client().await;

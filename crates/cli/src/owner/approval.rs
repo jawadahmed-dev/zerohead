@@ -151,18 +151,60 @@ impl Owner<'_> {
                 println!("From note: {}", safe(note));
             }
         }
-        // Include structured fields not present in the summary (instructions, files,
-        // destination and the exact words one bot wants to send to another).
-        for (label, data) in [
-            ("Work requested by", json!(approval.handoff)),
-            ("Ask once", json!(approval.ask)),
-            ("Hire", json!(approval.hire)),
-            ("Delete for good", json!(approval.delete)),
-        ] {
-            if !data.is_null() {
-                println!("{label}:");
-                words(&serde_json::to_string_pretty(&data)?);
+        if let Some(work) = &approval.handoff {
+            println!("Task #{}: {}", work.task_number, safe(&work.task_title));
+            for agent in &work.asked_by {
+                println!(
+                    "Requested by {} ({})",
+                    safe(&agent.name),
+                    safe(agent.agent_id.as_str())
+                );
             }
+            if let Some(destination) = &work.destination {
+                println!("To: {}", safe(destination));
+            }
+        }
+        if let Some(ask) = &approval.ask {
+            println!(
+                "Ask {} ({}) once:",
+                safe(&ask.bot_name),
+                safe(ask.bot_id.as_str())
+            );
+            words(&ask.brief);
+            if let Some(done) = &ask.done_when {
+                println!("Done when:");
+                words(done);
+            }
+            println!("Reply: {}", enum_str(&ask.reply).replace('_', " "));
+            for file in &ask.files {
+                println!("{}: {}", enum_str(&file.kind), safe(&file.title));
+                for text in [&file.caption, &file.url].into_iter().flatten() {
+                    words(text);
+                }
+            }
+        }
+        if let Some(hire) = &approval.hire {
+            println!("Hire {} as {}", safe(&hire.name), safe(&hire.title));
+            words(&hire.reason);
+            println!("Instructions:");
+            words(&hire.instructions);
+            // Keep every proposed setting, including ones this version doesn't label.
+            let mut settings = json!(hire);
+            if let Some(fields) = settings.as_object_mut() {
+                for key in ["name", "title", "instructions", "reason"] {
+                    fields.remove(key);
+                }
+            }
+            println!("Settings:");
+            words(&serde_json::to_string_pretty(&settings)?);
+        }
+        if let Some(delete) = &approval.delete {
+            println!(
+                "Delete for good: {} · {} ({})",
+                safe(&delete.name),
+                safe(&delete.title),
+                safe(delete.agent_id.as_str())
+            );
         }
         if let Some(payload) = payload {
             println!("What will be sent:");
