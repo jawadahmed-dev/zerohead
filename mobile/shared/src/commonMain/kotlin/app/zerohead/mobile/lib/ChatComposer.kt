@@ -24,10 +24,12 @@ internal fun insertSlash(text: String, token: SlashToken, command: String): Pair
 
 internal fun insertDictation(text: String, start: Int, end: Int, transcript: String): Pair<String, Int> {
     val spoken = transcript.trim()
-    if (spoken.isEmpty()) return text to end
+    if (spoken.isEmpty()) return text to maxOf(start, end).coerceIn(0, text.length)
     val before = text.substring(0, minOf(start, end).coerceIn(0, text.length))
     val after = text.substring(maxOf(start, end).coerceIn(0, text.length))
-    val lead = if (before.lastOrNull()?.isWhitespace() == false) " " else ""
-    val tail = if (after.firstOrNull()?.let { !it.isWhitespace() && it !in ".,!?;:)]}" } == true) " " else ""
+    fun space(left: String, right: String) = if (left.isNotEmpty() && right.isNotEmpty() &&
+        !left.last().isWhitespace() && !right.first().isWhitespace() && left.last() !in "([{" && right.first() !in ".,!?;:)]}") " " else ""
+    val lead = space(before, spoken)
+    val tail = space(spoken, after)
     return (before + lead + spoken + tail + after) to (before.length + lead.length + spoken.length)
 }
