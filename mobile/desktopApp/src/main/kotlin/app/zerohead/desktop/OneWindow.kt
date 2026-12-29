@@ -35,7 +35,7 @@ internal class OneWindow private constructor(private val lock: FileLock, private
 
     private fun SocketChannel.words(): String? {
         val said = ByteBuffer.allocate(MOST)
-        while (said.hasRemaining() && read(said) >= 0) Unit
+        while (said.hasRemaining()) if (read(said) < 0) break
         return String(said.array(), 0, said.position()).ifEmpty { null }
     }
 
