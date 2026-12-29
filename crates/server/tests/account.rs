@@ -1928,13 +1928,18 @@ async fn a_device_from_before_never_gets_the_name_or_key_of_another_one() {
     let away = json!({ "connect_device_id": laptop.id });
     client.ok("connect.refuse", away).await;
     let laptop_in = answers(&service, &laptop).await;
-    let mut channel = service.connect(&phone.device);
-    let ask = json!({"id": "1", "method": "companies.list", "params": {}});
-    channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
-    let said = channel.recv(Duration::from_secs(5)).await;
-    eprintln!("DEBUG said {said:?} refused {:?} before {:?}", server.server.store().connect_refused(), server.server.store().devices_from_before());
-    eprintln!("DEBUG keys laptop {:?} phone {:?}", laptop.key.public_key(), phone.device.key.public_key());
-    eprintln!("DEBUG closed {:?}", channel.closed_with(Duration::from_secs(2)).await);
+    let mut said = Err((0, String::new()));
+    for method in ["companies.create", "companies.create", "companies.list"] {
+        let begun = std::time::Instant::now();
+        let mut channel = service.connect(&phone.device);
+        let ask = json!({"id": "1", "method": method, "params": {"name": "Owned"}});
+        channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
+        said = channel.recv(Duration::from_secs(10)).await;
+        let words = said
+            .as_ref()
+            .map(|said| String::from_utf8_lossy(said).into_owned());
+        eprintln!("DEBUG {method} after {:?}: {words:?}", begun.elapsed());
+    }
     let phone_in = said.is_ok();
     server.stop().await;
     assert!(

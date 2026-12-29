@@ -235,7 +235,7 @@ mod tests {
         for kind in ["codex", "opencode", "pi"] {
             assert!(parse_name(kind).is_ok());
         }
-        for bad in ["http", "process", "gemini", ""] {
+        for bad in ["http", "process", "nobody", ""] {
             assert!(parse_name(bad).is_err(), "{bad}");
         }
     }
