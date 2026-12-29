@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,6 +113,12 @@ class SignedIn(
     private var hosts by mutableStateOf<List<TrustHost>>(emptyList())
     private val places = mutableMapOf<String, Place>()
 
+    /** Which computer of the list a place on this computer is, as it said last. */
+    private val known = mutableStateMapOf<String, String>()
+
+    /** What the zerohead on this computer says now. */
+    private var said by mutableStateOf<ServerAccount?>(null)
+
     internal var step by mutableStateOf<SetUpStep?>(null)
         private set
 
@@ -147,13 +154,18 @@ class SignedIn(
 
     /** What runs on this computer is among the local ones already. */
     override val others: List<Place>
-        get() = hosts.filter { host -> state.local.none { platform.settings.get(it.computerKey) == host.record.computerId } }.map { host ->
+        get() = hosts.filterNot(::isHere).map { host ->
             val name = shown(host.record.name)
-            val known = places[host.record.computerId]
-            if (known?.name == name) known else Place(host.record.computerId, name, systemName(host.record.platform), here = false, follow = { account?.followList(it) }) {
+            val before = places[host.record.computerId]
+            if (before?.name == name) before else Place(host.record.computerId, name, systemName(host.record.platform), here = false, follow = { account?.followList(it) }) {
                 checkNotNull(account).channel(host.record.computerId)
             }.also { places[host.record.computerId] = it }
         }
+
+    /** By what it said, and right after it was added also by its server, because it says so only a moment later. */
+    private fun isHere(host: TrustHost): Boolean =
+        state.local.any { (known[it.id] ?: platform.settings.get(it.computerKey)) == host.record.computerId } ||
+            said?.let { it.serverId == host.record.serverId && !it.runsElsewhere } == true
 
     override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
 
@@ -188,7 +200,12 @@ class SignedIn(
         val server by servers.collectAsState()
         val said = server?.account?.collectAsState()?.value
         // So that a place on this computer is not shown a second time for its entry in the list.
-        LaunchedEffect(place, said?.computerId) { if (place != null && said != null) platform.settings.set(place.computerKey, said.computerId) }
+        LaunchedEffect(place, said) {
+            this@SignedIn.said = said
+            if (place == null || said == null) return@LaunchedEffect
+            if (said.computerId == null) known -= place.id else known[place.id] = said.computerId
+            platform.settings.set(place.computerKey, said.computerId)
+        }
         val member = account.member
         LaunchedEffect(member) {
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
@@ -248,6 +265,8 @@ class SignedIn(
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
                 }
+                // It was set up to be used, also when the account has other computers.
+                state.here?.let(state::show)
             } finally {
                 step = null
             }
