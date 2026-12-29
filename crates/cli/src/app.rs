@@ -15,7 +15,7 @@ use semver::Version;
 use serde_json::{Value, json};
 use zerohead_core::update::UpdatePhase;
 use zerohead_runner::platform::service::{InstalledCommand, Service, ServiceCommand, ServiceState};
-use zerohead_runner::platform::{program, search_path, user_path};
+use zerohead_runner::platform::{app_place, program, search_path, user_path};
 use zerohead_store::Store;
 use zerohead_update::{DOWNLOAD_FILE, NEW_FILE, PREVIOUS_FILE, PROGRAM_FILE};
 
@@ -433,7 +433,7 @@ fn wait_for_update(service: &Service, home: &Path, out: &mut dyn Write) -> Resul
 }
 
 /// Only looks: a database that is missing, or of another version, says nothing.
-fn update_in_progress(home: &Path) -> bool {
+pub fn update_in_progress(home: &Path) -> bool {
     home.join("instance.sqlite").is_file()
         && Store::open_read_only(home)
             .and_then(|store| store.update_state())
@@ -447,19 +447,29 @@ fn update_in_progress(home: &Path) -> bool {
 
 /// `service uninstall --from-app`: the service, the installed program, what updates left beside it
 /// and the `PATH` entry on Windows. Works when the program is already gone. Answers the data
-/// folder, which it never touches.
+/// folder, where only the two notes about where the app was go.
 pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<PathBuf> {
-    let folder = usual_folder()?;
+    uninstall_from(service, &usual_folder()?, home, out)
+}
+
+/// The same for a program in `folder`.
+pub fn uninstall_from(
+    service: &Service,
+    folder: &Path,
+    home: &Path,
+    out: &mut dyn Write,
+) -> Result<PathBuf> {
     // An update on its way would install the service again.
     let _ = service.stop_helper();
     let home = service::uninstall(service, home, out)?;
-    remove_program(&folder, out)?;
-    if user_path::remove(&folder)? {
+    app_place::forget(&home);
+    remove_program(folder, out)?;
+    if user_path::remove(folder)? {
         writeln!(out, "Removed {} from your PATH.", folder.display())?;
     }
     if cfg!(windows) {
         // Only when nothing else is in it.
-        let _ = std::fs::remove_dir(&folder);
+        let _ = std::fs::remove_dir(folder);
     }
     Ok(std::path::absolute(home)?)
 }
