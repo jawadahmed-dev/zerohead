@@ -39,6 +39,7 @@ import app.zerohead.mobile.screens.data.sizeWords
 import app.zerohead.mobile.screens.openApp
 import app.zerohead.mobile.screens.word
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -994,7 +995,7 @@ class DataScreensTest {
         assertEquals(10, out.all.size)
         assertTrue("Previous data: before-restore-2026-12-12-101500 (1200000000 bytes)" in out.all, "with it the folder can be found")
         // The name is in UTC, and the person's day can be another one.
-        fun before(name: String, zone: String = "UTC", now: String = "2027-01-02T12:00:00Z") = leftOut(listOf(name), emptyMap(), Instant.parse(now), TimeZone.of(zone)).unexpected.single()
+        fun before(name: String, zone: String = "UTC", now: String = "2027-01-02T12:00:00Z") = leftOut(listOf(name), emptyMap(), Instant.parse(now), TimeZoneContext.System.get(zone)).unexpected.single()
         assertEquals("What was here before you opened a saved file on 13 December 2026", before("before-restore-2026-12-12-223000-1798538100000", "Asia/Tokyo"))
         assertEquals("What came from a saved file that was not opened to its end, 2 kB", before("Previous data: before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455 (2000 bytes)"))
         assertEquals("What was here before you opened a saved file", before("Previous data: before-restore-2026-99-99-999999 (size unknown)"))
