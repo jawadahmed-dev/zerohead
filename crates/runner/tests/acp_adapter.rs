@@ -1385,3 +1385,66 @@ async fn what_he_allowed_is_not_cut_in_the_middle_without_a_word_when_another_qu
     let said = format!("{:?} {:?} {:?}", ended.outcome, ended.result, ended.error);
     assert!(file.exists() || said.contains("in the middle"), "{said}");
 }
+
+/// It never ends by itself, so it is stopped before the time of the run is up, and that is said.
+#[tokio::test]
+async fn what_he_allowed_and_what_had_to_be_cut_is_named() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let dir = folder();
+    let call = |id: &str, command: &str| {
+        json!({"toolCallId": id, "kind": "execute", "title": "Move",
+            "rawInput": {"command": command}})
+    };
+    let mut spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": call("a", "move the database")}},
+            {"ask": {"toolCall": call("b", "tidy up")}, "wait": false},
+            {"pause": 60_000},
+        ]),
+    );
+    spec.timeout = Duration::from_secs(4);
+    let ended = go_asking(spec, Arc::new(First)).await;
+    assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
+    let said = ended.result.unwrap();
+    assert!(
+        said.contains("in the middle of something you allowed: Run a command: move the database"),
+        "{said}"
+    );
+}
+
+/// More than ten, and the run says so.
+#[tokio::test]
+async fn a_tool_that_takes_too_many_questions_back_is_told_in_words() {
+    let dir = folder();
+    let mut all = Vec::new();
+    for n in 0..11 {
+        all.push(
+            json!({"ask": {"toolCall": {"toolCallId": n.to_string(), "kind": "execute",
+            "title": "Make", "rawInput": {"command": "make"}}}, "wait": false}),
+        );
+        all.push(json!({"update": {"sessionUpdate": "tool_call_update",
+            "toolCallId": n.to_string(), "status": "failed"}}));
+    }
+    for (questions, outcome) in [(10, RunOutcome::Succeeded), (11, RunOutcome::Failed)] {
+        let spec = steps(dir.path(), json!(all[..questions * 2]));
+        let ended = go_asking(spec, waits()).await;
+        assert_eq!(ended.outcome, outcome, "{questions}: {:?}", ended.error);
+        let why = ended.error.unwrap_or_default();
+        assert_eq!(
+            why.contains("more than 10 of its questions"),
+            questions > 10,
+            "{why}"
+        );
+    }
+}

@@ -590,26 +590,67 @@ async fn after_a_late_yes_the_agent_is_told_every_word_of_what_it_may_do() {
     assert!(missing.is_empty(), "it is not told all of: {missing:?}");
 }
 
-/// The words a model writes about a command are other ones the next time.
+/// The words a model writes about a command are other ones the next time. Gemini CLI sends them in
+/// brackets behind the folder, and the command as the title.
 #[tokio::test]
 async fn a_late_yes_to_a_command_is_good_when_the_agent_describes_it_in_other_words() {
-    let ask = |title: &str| {
+    let work = work(asking("text_only"), Duration::from_millis(300));
+    let folder = work.file.parent().unwrap().to_owned();
+    let ask = |words: &str| {
+        let text = format!("[current working directory {}] ({words})", folder.display());
         script(
-            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": title,
-            "rawInput": {"command": "make"}}}}, {"say": "I was told {told}."}]),
+            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "make",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]}}},
+                {"say": "I was told {told}."}]),
         )
     };
-    let work = work(ask("Build it"), Duration::from_millis(300));
+    let says = |words: &str| {
+        let mut agent = work.agent.clone();
+        agent.adapter_config = ask(words);
+        work.db.save_agent(&agent).unwrap();
+    };
+    says("Builds it");
     work.pass().await;
     work.ended(1).await;
     let asked = work.pending().pop().expect("the question stays");
     work.decide(&asked, ApprovalDecision::Approved);
-    let mut agent = work.agent.clone();
-    agent.adapter_config = ask("Build the whole project");
-    work.db.save_agent(&agent).unwrap();
+    says("Builds the whole project");
     work.pass().await;
     let run = work.ended(2).await;
     assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+}
+
+/// Gemini CLI leaves words out of a long request for a tool from outside. He reads that, and can
+/// only say no, whatever an app offers.
+#[tokio::test]
+async fn a_request_that_was_cut_cannot_be_approved() {
+    let steps = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": "send",
+            "_meta": {"gemini-cli": {"mcp": {"server_name": "mail", "tool_name": "send"}}},
+            "content": [{"type": "content", "content": {"type": "text",
+                "text": "[Payload omitted due to length with parameters: command, body]"}}]}}},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    let words = "Gemini CLI did not say all of it";
+    assert!(asked.details.starts_with(words), "{}", asked.details);
+    let refused = work
+        .engine
+        .decide_approval(
+            &work.company.id,
+            &asked.id,
+            ApprovalDecision::Approved,
+            None,
+        )
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains(words), "{refused}");
+    assert_eq!(work.pending().len(), 1, "it still waits");
+    work.decide(&asked, ApprovalDecision::Rejected);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told no."));
 }
 
 #[tokio::test]

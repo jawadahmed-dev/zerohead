@@ -6,15 +6,17 @@ use sha2::{Digest, Sha256};
 use zerohead_core::show_hidden_chars;
 
 use super::stream::Call;
+use super::tools::Tool;
 use crate::redact::redact;
 use crate::summary::one_line;
 
 /// The most the owner is ever asked to read. A longer request is answered with no.
 const MOST_WORDS: usize = 256 * 1024;
+/// A longer ID of an answer is none.
+const ANSWER_ID: usize = 1024;
 
 const COMMAND: &str = "Command";
 const OWN_WORDS: &str = "In its own words";
-const NEW_TEXT: &str = "New text";
 const SENDS: &str = "Everything it sends";
 
 /// One thing a tool wants to do, with every word of it.
@@ -25,10 +27,23 @@ pub struct ToolAsk {
     /// What it is called, and the words, in the order they are read. The names are zerohead's own
     /// and never hold a word of the tool.
     pub parts: Vec<(String, String)>,
-    /// The same for the same action, in another run too, and for no other one. What a model wrote
-    /// to describe it is left out, because the next time it writes something else. A secret counts
-    /// in here, also when it is hidden in the words.
+    /// The same for the same action, in another run too, and for no other one. Everything that is
+    /// shown counts, unless it is known to be only a model's description (`digest`). A secret
+    /// counts in here, also when it is hidden in the words.
     pub digest: String,
+    /// What the tool left out, when it did. Then nobody may say that this is everything.
+    pub missing: Option<Missing>,
+    /// The digest of the question this one stands for, when the tool changed what it wants to do.
+    pub instead_of: Option<String>,
+}
+
+/// What a question does not say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// One sentence for the owner.
+    pub words: String,
+    /// Nobody can know what a yes would allow, so there is only a no.
+    pub only_no: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +61,9 @@ pub enum DeskAnswer {
 #[async_trait]
 pub trait OwnerDesk: Send + Sync {
     async fn ask(&self, ask: ToolAsk) -> DeskAnswer;
+
+    /// His yes to this came when the tool could not be told any more, so it was not used.
+    async fn give_back(&self, _ask: &ToolAsk) {}
 }
 
 fn command_in(input: &Value) -> Option<String> {
@@ -114,7 +132,7 @@ fn parts_of(call: &Call) -> Vec<(&'static str, String)> {
                 add("Old text", part["oldText"].as_str().unwrap_or_default());
                 let new = part["newText"].as_str().unwrap_or_default();
                 let empty = "(nothing: the file is emptied)";
-                add(NEW_TEXT, if new.trim().is_empty() { empty } else { new });
+                add("New text", if new.trim().is_empty() { empty } else { new });
             }
             _ => match part["content"]["text"].as_str() {
                 Some(text) => add("It says", text),
@@ -143,47 +161,64 @@ fn parts_of(call: &Call) -> Vec<(&'static str, String)> {
 
 /// Gemini CLI sends no input. The command is its title, and beside it stands "[current working
 /// directory /a] (what a model says about it)", with " [background]" behind it for a command that
-/// goes on by itself. Only in exactly this form is the part in brackets left out. In any other the
+/// goes on by itself. Only in exactly this form is the description left out. In any other the
 /// whole text counts, and then the owner is asked once more.
-fn without_description<'a>(text: &'a str, folder: &str) -> Option<&'a str> {
+fn without_description(text: &str, folder: &str) -> Option<String> {
     let place = format!("[current working directory {folder}]");
     let rest = text.strip_prefix(&place)?;
-    (rest.starts_with(" (") && rest.ends_with(')')).then(|| &text[..place.len()])
+    let (rest, behind) = match rest.strip_suffix(" [background]") {
+        Some(rest) => (rest, " [background]"),
+        None => (rest, ""),
+    };
+    (rest.is_empty() || rest.starts_with(" (") && rest.ends_with(')'))
+        .then(|| format!("{place}{behind}"))
 }
 
-/// What makes this action this one and no other. The description of a command is a model's own
-/// words about it, and changes nothing in what runs.
-fn digest(call: &Call, folder: &str, yes: &str) -> String {
-    let mut call = call.clone();
-    if command_of(&call).is_some()
-        && let Some(input) = call.input.as_object_mut()
-        && input.get("description").is_some_and(Value::is_string)
-    {
-        input.remove("description");
+/// A command of the tool's own shell, in exactly the form this tool is known to send, without what
+/// a model wrote to describe it. `None`: in any other form everything counts.
+fn plain_command(call: &Call, folder: &str, known: &Tool) -> Option<Call> {
+    if call.kind != "execute" || call.server.is_some() {
+        return None;
     }
-    if call.kind == "execute" && call.input.is_null() {
-        for part in &mut call.content {
-            let text = part["content"]["text"].as_str();
-            if let Some(kept) = text.and_then(|text| without_description(text, folder)) {
-                part["content"]["text"] = kept.to_owned().into();
+    let mut plain = call.clone();
+    match &call.name {
+        // It names its shell and sends the command as input. The title describes it again.
+        Some(name) if known.shell.contains(&name.as_str()) => {
+            let input = plain.input.as_object_mut()?;
+            if !input.get("command")?.is_string()
+                || !input.get("description").is_none_or(Value::is_string)
+            {
+                return None;
             }
+            input.remove("description");
+            plain.title.clear();
         }
+        None if known.command_is_title && call.input.is_null() => {
+            let [part] = plain.content.as_mut_slice() else {
+                return None;
+            };
+            let text = part["content"]["text"].as_str()?;
+            let kept = without_description(text, folder)?;
+            part["content"]["text"] = kept.into();
+        }
+        _ => return None,
     }
-    let parts = parts_of(&call);
-    let said = parts
-        .iter()
-        .any(|(label, _)| [COMMAND, NEW_TEXT, SENDS].contains(label));
+    Some(plain)
+}
+
+/// What makes this action this one and no other: everything the owner reads, but for what is known
+/// to be only a description. The next time a model describes the same command in other words.
+fn digest(call: &Call, folder: &str, yes: &str, known: &Tool) -> String {
+    let plain = plain_command(call, folder, known);
     let mut hash = Sha256::new();
     let mut add = |text: &str| {
         hash.update((text.len() as u64).to_be_bytes());
         hash.update(text.as_bytes());
     };
-    add(what_it_does(&call));
-    for (label, text) in &parts {
-        if !said || *label != OWN_WORDS {
-            add(label);
-            add(text);
-        }
+    add(what_it_does(call));
+    for (label, text) in parts_of(plain.as_ref().unwrap_or(call)) {
+        add(label);
+        add(&text);
     }
     add(yes);
     add(folder);
@@ -193,15 +228,57 @@ fn digest(call: &Call, folder: &str, yes: &str) -> String {
         .collect()
 }
 
+/// Gemini CLI leaves words out of a long request for a tool from outside, and marks that: a list of
+/// the names in place of the values, or three dots after 500 characters (`extractToolExplanation`
+/// in its `mcp-tool.ts`). It counts as JavaScript does.
+fn is_cut(call: &Call, known: &Tool) -> bool {
+    let Some(limit) = known.cuts_at.filter(|_| call.kind != "execute") else {
+        return false;
+    };
+    let mut texts = call
+        .content
+        .iter()
+        .filter_map(|part| part["content"]["text"].as_str());
+    texts.any(|text| {
+        text.contains("[Payload omitted due to length")
+            || (text.ends_with("...") && text.encode_utf16().count() == limit + 3)
+    })
+}
+
+/// What the owner cannot read, because the tool did not say it.
+fn missing(call: &Call, folder: &str, known: &Tool, label: &str) -> Option<Missing> {
+    if is_cut(call, known) {
+        return Some(Missing {
+            words: format!("{label} did not say all of it, so you can only say no."),
+            only_no: true,
+        });
+    }
+    // Its own shell, or a change of a file with the whole text of it, needs no name.
+    let is_clear = call.name.is_some()
+        || call.server.is_some()
+        || plain_command(call, folder, known).is_some()
+        || (call.kind == "edit"
+            && call.content.iter().any(|part| {
+                part["type"] == "diff" && part["path"].is_string() && part["newText"].is_string()
+            }));
+    (!is_clear).then(|| Missing {
+        words: format!("{label} did not say which tool this is."),
+        only_no: false,
+    })
+}
+
 /// The question in words, or why it cannot be asked. `yes` is what the tool calls the answer it
-/// gets when the owner allows it.
+/// gets when the owner allows it, and `label` is what the owner calls the tool.
 pub(super) fn ask_about(
     call: &Call,
     folder: &str,
     yes: &str,
+    known: &Tool,
+    label: &str,
     secrets: &[String],
 ) -> Result<ToolAsk, String> {
-    let digest = digest(call, folder, yes);
+    let digest = digest(call, folder, yes, known);
+    let missing = missing(call, folder, known, label);
     // Before anything is joined, escaped or put on one line, where a secret would read in another
     // way. And once more after it, for one that was in pieces.
     let call = call.without(secrets);
@@ -235,48 +312,61 @@ pub(super) fn ask_about(
         title,
         parts,
         digest,
+        missing,
+        instead_of: None,
     })
 }
 
-/// The answer that allows it this one time: its ID, and what the tool calls it. Never one that is
-/// remembered, which would answer questions nobody has seen. When several allow it, each allows
-/// something else, and nobody has chosen one.
-pub(super) fn yes(options: &Value) -> Result<(String, String), String> {
+/// The two answers of a question that zerohead may give. The others, which can be long, are not
+/// kept.
+#[derive(Debug, Clone)]
+pub(super) struct Replies {
+    /// The one that allows it this one time: its ID, and the whole of what the tool calls it. Never
+    /// one that is remembered, which would answer questions nobody has seen.
+    pub yes: Result<(String, String), String>,
+    /// The one that is a no for this one time. Without one the question is taken back, which is a
+    /// no too.
+    pub no: Option<String>,
+}
+
+pub(super) fn replies(options: &Value, secrets: &[String]) -> Replies {
+    let id_of = |option: &Value| {
+        let id = option["optionId"].as_str()?;
+        (id.len() <= ANSWER_ID).then(|| id.to_owned())
+    };
+    let options = options.as_array().map(Vec::as_slice).unwrap_or_default();
+    let no = options
+        .iter()
+        .find(|option| option["kind"] == "reject_once")
+        .and_then(id_of);
     let mut found = Vec::new();
-    for option in options.as_array().into_iter().flatten() {
+    for option in options {
         if option["kind"] == "allow_once"
-            && let Some(id) = option["optionId"].as_str()
+            && let Some(id) = id_of(option)
         {
-            let name = option["name"].as_str().map(str::trim);
-            let name = name.filter(|name| !name.is_empty()).unwrap_or(id);
-            let mut name = show_hidden_chars(&one_line(name));
-            crate::process::truncate_to(&mut name, 200);
-            found.push((id.to_owned(), name));
+            let name = option["name"].as_str().unwrap_or_default();
+            let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            let name = if name.is_empty() { id.clone() } else { name };
+            found.push((id, show_hidden_chars(&name)));
         }
     }
-    match found.len() {
+    let yes = match found.len() {
         0 => Err("It offers no answer for this one time.".to_owned()),
         1 => Ok(found.remove(0)),
+        // Each allows something else, and nobody has chosen one.
         _ => {
             found.truncate(5);
-            let names: Vec<_> = found.into_iter().map(|(_, name)| name).collect();
+            let names: Vec<_> = found
+                .iter()
+                .map(|(_, name)| one_line(&redact(name, secrets)))
+                .collect();
             Err(format!(
                 "It offers several answers that allow it ({}), and zerohead does not choose one.",
                 names.join("; ")
             ))
         }
-    }
-}
-
-/// The answer that is a no for this one time. Without one the question is taken back, which is a
-/// no too.
-pub(super) fn no(options: &Value) -> Option<String> {
-    options
-        .as_array()?
-        .iter()
-        .find(|option| option["kind"] == "reject_once")
-        .and_then(|option| option["optionId"].as_str())
-        .map(str::to_owned)
+    };
+    Replies { yes, no }
 }
 
 #[cfg(test)]
@@ -285,14 +375,20 @@ mod tests {
 
     use super::*;
 
-    fn call(update: Value) -> Call {
+    use crate::acp::tools::tool;
+    use zerohead_core::AcpTool;
+
+    fn of(kind: AcpTool, update: Value, folder: &str, yes: &str) -> ToolAsk {
         let mut call = Call::default();
         call.take(&update);
-        call
+        ask_about(&call, folder, yes, &tool(kind), kind.label(), &[]).unwrap()
     }
 
     fn about(update: Value, secrets: &[String]) -> Result<ToolAsk, String> {
-        ask_about(&call(update), "/work", "Once", secrets)
+        let mut call = Call::default();
+        call.take(&update);
+        let known = tool(AcpTool::Qwen);
+        ask_about(&call, "/work", "Once", &known, "Qwen Code", secrets)
     }
 
     #[test]
@@ -384,10 +480,12 @@ mod tests {
         assert_ne!(two.digest, one.digest);
     }
 
+    /// The shell of Qwen Code, which it names in a field of its own.
     #[test]
-    fn the_same_action_is_the_same_in_other_words_and_nothing_else_is() {
+    fn a_command_of_a_known_shell_is_the_same_in_other_words_and_nothing_else_is() {
         let of = |update: Value| about(update, &[]).unwrap().digest;
-        let make = json!({"kind": "execute", "title": "Build it",
+        let make = json!({"kind": "execute", "title": "make (Builds it)",
+            "_meta": {"toolName": "run_shell_command"},
             "rawInput": {"command": "make", "description": "Builds it"}});
         let other = |change: fn(&mut Value)| {
             let mut update = make.clone();
@@ -400,22 +498,103 @@ mod tests {
             one,
             other(|call| call["rawInput"]["description"] = json!("Builds all of it"))
         );
-        assert_ne!(
-            one,
-            other(|call| call["rawInput"]["command"] = json!("make "))
-        );
-        assert_ne!(one, other(|call| call["rawInput"]["timeout"] = json!(5)));
-        assert_ne!(one, other(|call| call["kind"] = json!("other")));
-        let folder = ask_about(&call(make.clone()), "/other", "Once", &[]).unwrap();
-        assert_ne!(one, folder.digest);
-        let answer = ask_about(&call(make), "/work", "All of them", &[]).unwrap();
+        for (what, changed) in [
+            (
+                "the command",
+                other(|call| call["rawInput"]["command"] = json!("make ")),
+            ),
+            (
+                "more input",
+                other(|call| call["rawInput"]["timeout"] = json!(5)),
+            ),
+            ("the kind", other(|call| call["kind"] = json!("other"))),
+            (
+                "a description that is none",
+                other(|call| call["rawInput"]["description"] = json!({"run": "it"})),
+            ),
+            (
+                "a text beside it",
+                other(|call| {
+                    call["content"] = json!([{"type": "content", "content": {"text": "x"}}])
+                }),
+            ),
+        ] {
+            assert_ne!(one, changed, "{what}");
+        }
+        let elsewhere = self::of(AcpTool::Qwen, make.clone(), "/other", "Once");
+        assert_ne!(one, elsewhere.digest);
+        let answer = self::of(AcpTool::Qwen, make, "/work", "All of them");
         assert_ne!(one, answer.digest);
-        // Where the title is all there is, it is the action.
+    }
+
+    #[test]
+    fn in_a_form_that_is_not_known_every_word_counts() {
+        let described = |tool: &Value, words: &str| {
+            json!({"kind": "execute", "title": words, "_meta": {"toolName": tool},
+                "rawInput": {"command": "create", "description": words}})
+        };
+        // No name, a tool from outside, and the shell of another program.
+        for tool in [json!(null), json!("mcp__orders__run"), json!("bash")] {
+            let one = about(described(&tool, "One poster"), &[]).unwrap();
+            let two = about(described(&tool, "1000 posters"), &[]).unwrap();
+            assert_ne!(one.digest, two.digest, "{tool}");
+        }
+        let of = |update: Value| about(update, &[]).unwrap().digest;
         let only = |title: &str| of(json!({"kind": "other", "title": title}));
         assert_ne!(only("Delete the copy"), only("Delete everything"));
         // The same file, and something else done to it.
         let file = |kind: &str| of(json!({"kind": kind, "locations": [{"path": "/w/a"}]}));
         assert_ne!(file("read"), file("delete"));
+        let edit = |title: &str| {
+            of(json!({"kind": "edit", "title": title, "content": [
+                {"type": "diff", "path": "/w/a", "oldText": "a", "newText": "b"}]}))
+        };
+        assert_ne!(edit("Edit"), edit("Edit and send"));
+    }
+
+    #[test]
+    fn a_question_says_when_the_tool_was_not_named() {
+        let missing = |update: Value| about(update, &[]).unwrap().missing;
+        let unnamed = missing(json!({"kind": "other", "title": "{}", "rawInput": {"id": "5"}}));
+        let unnamed = unnamed.unwrap();
+        assert_eq!(unnamed.words, "Qwen Code did not say which tool this is.");
+        assert!(!unnamed.only_no, "he can still read what it is");
+        // A command alone does not say whose it is.
+        assert!(missing(json!({"kind": "execute", "rawInput": {"command": "create"}})).is_some());
+        for named in [
+            json!({"kind": "other", "title": "x", "name": "send"}),
+            json!({"kind": "other", "title": "x", "_meta": {"toolName": "send"}}),
+            json!({"kind": "other", "title": "x", "_meta": {"tool_name": "send"}}),
+            json!({"kind": "other", "title": "x", "_meta": {"goose": {"toolCall": {"toolName": "send"}}}}),
+            json!({"kind": "edit", "title": "x", "content": [
+                {"type": "diff", "path": "/w/a", "oldText": "a", "newText": "b"}]}),
+        ] {
+            assert_eq!(missing(named.clone()), None, "{named}");
+        }
+    }
+
+    /// The two marks of Gemini CLI, and texts that only look like one.
+    #[test]
+    fn a_question_that_was_cut_gets_no_yes() {
+        let ask = |kind: &str, text: &str| {
+            let update = json!({"kind": kind, "title": "send",
+                "_meta": {"gemini-cli": {"mcp": {"server_name": "mail", "tool_name": "send"}}},
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]});
+            of(AcpTool::Gemini, update, "/work", "Allow").missing
+        };
+        let omitted = "[Payload omitted due to length with parameters: command, to, body]";
+        let long = format!("{}...", "é".repeat(500));
+        for text in [omitted, &format!("{omitted} Sends it"), &long] {
+            let missing = ask("other", text).unwrap();
+            assert!(missing.only_no);
+            assert_eq!(
+                missing.words,
+                "Gemini CLI did not say all of it, so you can only say no."
+            );
+        }
+        for text in ["[to: a]", "And so on...", &"x".repeat(503)] {
+            assert_eq!(ask("other", text), None, "{text}");
+        }
     }
 
     /// As Gemini CLI asks: no input, the command as the title, and the rest as a text.
@@ -424,15 +603,18 @@ mod tests {
         let of = |command: &str, text: &str| {
             let update = json!({"kind": "execute", "title": command, "content": [
                 {"type": "content", "content": {"type": "text", "text": text}}]});
-            about(update, &[]).unwrap()
+            of(AcpTool::Gemini, update, "/work", "Allow")
         };
         let here = "[current working directory /work]";
         let one = of("make", &format!("{here} (Builds it)"));
         assert_eq!(one.title, "Run a command: make");
+        assert_eq!(one.missing, None);
         let same = |text: &str| of("make", text).digest == one.digest;
         assert!(same(&format!("{here} (Builds (all) of it)")));
         assert!(same(here));
-        assert!(!same(&format!("{here} (Builds it) [background]")));
+        let behind = |text: &str| of("make", &format!("{here}{text} [background]"));
+        assert_ne!(behind(" (Builds it)").digest, one.digest);
+        assert_eq!(behind(" (Builds it)").digest, behind(" (All of it)").digest);
         assert!(!same("[current working directory /other] (Builds it)"));
         assert!(!same("[in /work] (Builds it)"));
         assert_ne!(of("make all", here).digest, one.digest);
@@ -445,14 +627,22 @@ mod tests {
             {"optionId": "b", "name": " Yes,\nonce ", "kind": "allow_once"},
             {"optionId": "c", "name": "Never", "kind": "reject_always"},
         ]);
-        assert_eq!(yes(&options), Ok(("b".into(), "Yes, once".into())));
-        assert_eq!(no(&options), None);
-        assert!(yes(&json!(null)).is_err());
+        let found = replies(&options, &[]);
+        assert_eq!(found.yes, Ok(("b".into(), "Yes, once".into())));
+        assert_eq!(found.no, None);
+        assert!(replies(&json!(null), &[]).yes.is_err());
         let two = json!([
             {"optionId": "a", "name": "All of it", "kind": "allow_once"},
             {"optionId": "b", "name": "One", "kind": "allow_once"},
+            {"optionId": "c", "name": "No", "kind": "reject_once"},
         ]);
-        let why = yes(&two).unwrap_err();
+        let found = replies(&two, &[]);
+        let why = found.yes.unwrap_err();
         assert!(why.contains("All of it; One"), "{why}");
+        assert_eq!(found.no.as_deref(), Some("c"));
+        // Its whole name is read, however long it is.
+        let long = "x ".repeat(400);
+        let long = json!([{"optionId": "a", "name": long, "kind": "allow_once"}]);
+        assert_eq!(replies(&long, &[]).yes.unwrap().1.len(), 799);
     }
 }

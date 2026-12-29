@@ -348,8 +348,20 @@ impl Exact {
 
     /// Nothing can be approved that could not be read.
     pub fn can_be_read(&self) -> bool {
-        let more = self.payload.as_ref().map(|payload| payload.more);
-        more.is_some_and(|more| !more || self.tool.is_none())
+        self.payload.as_ref().is_some_and(|payload| {
+            (!payload.more || self.tool.is_none()) && payload.only_no != Some(true)
+        })
+    }
+
+    /// Why Approve does nothing now.
+    pub fn why_not(&self) -> String {
+        let missing = self.payload.as_ref().filter(|p| p.only_no == Some(true));
+        missing
+            .and_then(|payload| payload.missing.as_deref())
+            .map_or_else(
+                || "What would be sent is not here yet, so you can’t approve it.".into(),
+                clean,
+            )
     }
 
     /// The button under the words, when there is one.
@@ -428,7 +440,10 @@ impl Exact {
             let words = match &self.payload {
                 None if self.loading => "Loading what {} wants to do…",
                 None => "What {} wants to do could not be loaded, so you can’t approve it yet.",
-                Some(_) => "This is everything {} said about it.",
+                Some(payload) => match &payload.missing {
+                    Some(missing) => return clean(missing),
+                    None => "This is everything {} said about it.",
+                },
             };
             words.replace("{}", tool)
         });

@@ -1,6 +1,6 @@
 // Routines in words (`plan/20`): the schedule, when it is next due in the routine's own zone, a
 // list's line, and the form's draft of a schedule.
-import type { Routine, RoutineNotify, RoutineSchedule, Weekday } from "../api/types";
+import type { Routine, RoutineNotify, RoutineSchedule, Task, Weekday } from "../api/types";
 
 export const WEEKDAYS: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
@@ -84,6 +84,24 @@ export function nextWords(routine: Routine, now: number): string {
   if (routine.paused) return "paused";
   if (routine.next_due_at == null) return "not due";
   return `next ${dueWords(routine.next_due_at, routine.time_zone, now)}`;
+}
+
+/**
+ * "Waits until you close" and "the task of 12 December", while the last task it made waits for the
+ * owner in review. Null when nothing waits for him.
+ */
+export function waitsForOwner(routine: Routine, tasks: readonly Task[]): { id: string; what: string } | null {
+  const open = tasks.find((task) => task.id === routine.open_task_id);
+  if (routine.paused || open?.status !== "in_review") return null;
+  const day = (timeZone: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "long" }).format(open.created_at);
+  let of: string;
+  try {
+    of = day(routine.time_zone);
+  } catch {
+    of = day("UTC");
+  }
+  return { id: open.id, what: `the task of ${of}` };
 }
 
 /** The list's line: "Every weekday at 09:00 (Asia/Kuala_Lumpur) · Ada · next Mon 09:00". */

@@ -130,6 +130,20 @@ impl Owner<'_> {
         );
         let shown = self.request(&id).await?;
         let (approval, payload) = &shown;
+        if let Some(payload) = payload
+            && payload.only_no == Some(true)
+        {
+            ensure!(
+                !approve,
+                "{}",
+                safe(
+                    payload
+                        .missing
+                        .as_deref()
+                        .unwrap_or("This can only be refused.")
+                )
+            );
+        }
         ensure!(
             !d.yes || (approval.kind != DELETE_AGENT_KIND && approval.delete.is_none()),
             Usage("A request to delete an agent always needs an answer. Leave out --yes.".into())
@@ -213,6 +227,9 @@ impl Owner<'_> {
                     println!("  {}:", safe(label));
                 }
                 words(&part.text);
+            }
+            if let Some(missing) = &payload.missing {
+                println!("{}", safe(missing));
             }
         }
         if !d.yes {

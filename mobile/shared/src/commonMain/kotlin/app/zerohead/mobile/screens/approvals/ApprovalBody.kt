@@ -72,7 +72,7 @@ fun rememberExact(here: Here, approval: Approval?): Live<ApprovalPayload>? =
  */
 fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = when (request.kind) {
     "tracker_write" -> trackerWrite(request) != null
-    "external_action" -> request.external?.let { it.connectorId == THREAD_WORDS || (exact?.value?.more == false && exact.error == null) } == true
+    "external_action" -> request.external?.let { it.connectorId == THREAD_WORDS || (exact?.value?.let { all -> !all.more && !all.onlyNo } == true && exact.error == null) } == true
     "hire_agent" -> request.hire != null
     "delete_agent" -> request.delete != null
     "ask_bot" -> false
@@ -162,10 +162,11 @@ private fun Sent(exact: Live<ApprovalPayload>, whole: String = "This is exactly 
             for (part in payload.parts) Part(part.label ?: "What is sent", part.text)
             Small(
                 when {
+                    payload.missing != null -> payload.missing
                     payload.hidden -> "A stored sign-in was taken out here. Everything else is word for word."
                     payload.parts.isEmpty() -> "No words are sent with it."
                     else -> whole
-                } + " It allows this one time and nothing else.",
+                } + if (payload.onlyNo) "" else " It allows this one time and nothing else.",
             )
         }
         exact.error != null -> {

@@ -1767,6 +1767,7 @@ impl Engine {
                             label: name.unwrap_or_else(|| tool.label().to_owned()),
                             until: crate::tool_desk::lets_go_at(timeout),
                             going: std::sync::Arc::default(),
+                            taken: std::sync::Arc::default(),
                         })
                             as std::sync::Arc<dyn zerohead_runner::acp::OwnerDesk>
                     })

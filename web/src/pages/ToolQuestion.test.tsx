@@ -85,6 +85,22 @@ describe("a question of an agent's own tool", () => {
     expect(main.getByRole("button", { name: "Reject" })).toBeEnabled();
   }, 15_000);
 
+  it("says what the tool left out, and never that it is everything", async () => {
+    const missing = "Gemini CLI did not say which tool this is.";
+    const main = await open(() => ({ ...PAYLOAD, missing }));
+    expect(await main.findByText(missing)).toBeInTheDocument();
+    expect(main.queryByText(/This is everything/)).toBeNull();
+    expect(main.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("offers no yes to a request that was cut", async () => {
+    const missing = "Gemini CLI did not say all of it, so you can only say no.";
+    const main = await open(() => ({ ...PAYLOAD, missing, only_no: true }));
+    expect(await main.findByText(missing)).toBeInTheDocument();
+    expect(main.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(main.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
   // The phone and the terminal app say it. In a dialog the web app leaves it out.
   it("says in the dialog which agent asks, for whom and in which task", async () => {
     const asked: Approval = {
