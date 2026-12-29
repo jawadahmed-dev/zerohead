@@ -660,7 +660,7 @@ impl Server {
             let _lock = serving_lock;
             let serve = axum::serve(
                 listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
+                app,
             )
             .with_graceful_shutdown(stop.cancelled_owned());
             if let Err(error) = serve.await {
