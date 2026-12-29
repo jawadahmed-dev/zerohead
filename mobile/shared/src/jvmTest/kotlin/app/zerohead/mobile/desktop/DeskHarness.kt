@@ -26,6 +26,21 @@ internal class GivenFiles : DeskFiles {
     override suspend fun paste() = copied.map { Result.success(it) }
     override fun canDrop(event: DragAndDropEvent) = false
     override fun drop(event: DragAndDropEvent): suspend () -> List<Result<PhoneFile>> = { emptyList() }
+
+    private class One(val file: PhoneFile) : Kept
+
+    /** What was put on the clipboard. */
+    val given = mutableListOf<PhoneFile>()
+    override suspend fun keep(file: PhoneFile): Kept = One(file)
+    override fun copy(file: Kept) = given.plusAssign((file as One).file)
+
+    /** What the system's dialogs answer. Without one the app has none to ask. */
+    var folder: String? = null
+    var path: String? = null
+    override val asks get() = folder != null || path != null
+    override suspend fun folder(title: String, from: String?) = folder
+    override suspend fun file(title: String, endings: List<String>) = path
+    override suspend fun target(title: String, name: String) = path
 }
 
 /** Finds what a test puts here. */

@@ -313,10 +313,17 @@ async fn only_the_access_file_may_change_the_account() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    // On every system: `false` means that nothing had to be narrowed.
+    for file in [&path, &connect_link::path(&home(&a.server))] {
+        let narrowed = zerohead_runner::platform::private::make_private(file).unwrap();
+        assert!(!narrowed, "{}", file.display());
+    }
+
     let mut paired = a.server.client().await;
     let mut phone = open(&a.service, &a.phone).await;
     for method in [
         "account.host_offer",
+        "account.withdraw_offer",
         "account.attach",
         "account.detach",
         "account.trust_new_list",
@@ -401,19 +408,26 @@ async fn a_server_takes_only_a_true_list_that_has_it() {
     server.stop().await;
 }
 
-/// It was let in, and then the credential of its place was lost before it could attach.
+/// What a person at this computer said no to, or never said yes to, is over for good, whatever list
+/// has it afterwards.
 #[tokio::test]
-async fn a_computer_whose_sign_in_was_lost_asks_again_with_a_new_key() {
+async fn an_offer_that_was_taken_back_is_in_no_list_that_counts() {
     let service = FakeService::start().await;
     let phone = TestApp::new("Phone");
     service.start_list(&phone);
     let server = TestServer::start().await;
     let mut client = local(&server).await;
-    let (first, _) = reserve(&service, &mut client).await;
+    let (first, credential) = reserve(&service, &mut client).await;
+    let over = json!({ "service": service.service() });
+    client.ok("account.withdraw_offer", over.clone()).await;
     service.sign(&phone, Body::Host(first.clone()));
-    let lost = attach_params(&service, "lost", "lost");
-    assert!(client.call("account.attach", lost).await.is_err());
+    let taken_back = attach_params(&service, &first.computer_id, &credential);
+    let refused = client.call("account.attach", taken_back.clone()).await;
+    assert!(refused.is_err());
+    assert_eq!(status(&mut client).await["state"], "none");
 
+    let (server, mut client) = restart(server).await;
+    assert!(client.call("account.attach", taken_back).await.is_err());
     let (host, credential) = reserve(&service, &mut client).await;
     assert_ne!(host.host_key, first.host_key);
     let id = host.computer_id.clone();
@@ -423,6 +437,27 @@ async fn a_computer_whose_sign_in_was_lost_asks_again_with_a_new_key() {
     let now = client.ok("account.attach", params).await;
     assert_eq!(now["epoch"], epoch);
     until_online(&service, &mut client).await;
+    let refused = client.call("account.withdraw_offer", over).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
+    server.stop().await;
+}
+
+/// A browser on the same computer comes over loopback too, and that is no access file.
+#[tokio::test]
+async fn a_paired_browser_on_this_computer_is_nobody_special() {
+    let server = TestServer::start().await;
+    let mut paired = server.client().await;
+    for method in zerohead_core::rpc::METHODS {
+        let guarded = method.starts_with("account.")
+            || method.starts_with("backup.")
+            || method.starts_with("restore.")
+            || method == "agents.release_hold";
+        if !guarded || matches!(method, "account.status" | "account.sync") {
+            continue;
+        }
+        let refused = paired.call(method, json!({})).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict, "{method}");
+    }
     server.stop().await;
 }
 
@@ -617,6 +652,7 @@ async fn linked_before(service: &FakeService) -> (TestServer, Client, StoredLink
             name: "Owner".into(),
         },
         linked_at: 1,
+        list_id: None,
     };
     let server =
         TestServer::start_with(|config| connect_link::save(&config.home, &link).unwrap()).await;
@@ -815,6 +851,51 @@ async fn a_computer_that_is_far_behind_reads_the_end_of_the_account() {
     })
     .await
     .expect("the service never learned that it may forget the list");
+    a.server.stop().await;
+}
+
+/// Also while this computer is still in the account before, once the person here accepted another.
+#[tokio::test]
+async fn another_account_never_gets_the_place_or_key_of_the_one_before() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    let desk = TestApp::new("Desk");
+    let start = desk.start_entry("another", &a.service.service());
+    let list = TrustList::verify([start.as_slice()]).unwrap();
+    let accepted = json!({ "account_id": "another", "list_id": hex(&list.id()) });
+    a.client.ok("account.trust_new_list", accepted).await;
+    let offer = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(offer["computer_id"], Value::Null);
+    assert_ne!(offer["host_key"], before["host_key"]);
+
+    let added = desk.sign(&list, Body::Host(record(&offer, "there")));
+    let mut params = attach_params(&a.service, "there", "zhc_there");
+    params["account_id"] = json!("another");
+    params["entries"] = json!(texts(&[start, added]));
+    let now = a.client.ok("account.attach", params).await;
+    assert_eq!(now["account_id"], "another");
+    assert_eq!(now["host_key"], offer["host_key"]);
+    assert_eq!(now["epoch"], 2);
+    a.server.stop().await;
+}
+
+/// Its place and key in that list are over too, so the next account gets new ones.
+#[tokio::test]
+async fn a_computer_of_a_deleted_account_offers_itself_anew() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(before["computer_id"], *a.computer_id);
+    let close = Body::Close { stop_agents: false };
+    let close = a.phone.sign(&a.service.trust_list(), close);
+    a.service.close_account(Some(close));
+    a.is("state", "closed").await;
+    let now = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(now["computer_id"], Value::Null);
+    assert_ne!(now["host_key"], before["host_key"]);
+    assert_eq!(now["server_id"], before["server_id"]);
+    assert_eq!(now["epoch"], 2);
+    let again = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(again["host_key"], now["host_key"]);
     a.server.stop().await;
 }
 
@@ -1055,12 +1136,10 @@ async fn signing_out_keeps_the_data_and_another_list_needs_a_person_here() {
     a.is("state", "new_list").await;
     let now = status(&mut a.client).await;
     assert_eq!(now["list_id"], list_id, "it goes on with its own");
-    let link = a.client.ok("account.link_credential", json!({})).await;
-    let offer = host_offer(&a.service, &mut a.client).await;
-    a.service
-        .sign(&thief, Body::Host(record(&offer, &a.computer_id)));
-    let credential = link["credential"].as_str().unwrap();
-    let theirs = attach_params(&a.service, &a.computer_id, credential);
+    let (host, credential) = reserve(&a.service, &mut a.client).await;
+    let id = host.computer_id.clone();
+    a.service.sign(&thief, Body::Host(host));
+    let theirs = attach_params(&a.service, &id, &credential);
     let refused = a.client.call("account.attach", theirs.clone()).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
     assert_eq!(status(&mut a.client).await["list_id"], list_id);
@@ -1111,5 +1190,329 @@ async fn a_list_that_was_changed_on_disk_lets_nobody_in() {
     let entries = a.service.trust_entries();
     assert_eq!(refusal(&a.service, &a.phone, &entries).await, NOT_APPROVED);
     assert_eq!(status(&mut client).await["agents_held"], false);
+    server.stop().await;
+}
+
+/// Whether anybody who sends `line` first gets an answer from this computer.
+async fn answers(service: &FakeService, device: &FakeDevice) -> bool {
+    let mut channel = service.connect(device);
+    let ask = json!({"id": "1", "method": "companies.create", "params": {"name": "Owned"}});
+    channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
+    // Closed, or nothing at all when the computer is gone.
+    channel.recv(Duration::from_millis(500)).await.is_ok()
+}
+
+async fn companies(client: &mut Client) -> usize {
+    let companies = client.ok("companies.list", json!({})).await;
+    companies["companies"].as_array().unwrap().len()
+}
+
+/// Signing out is the moment in which there is no list, and somebody with a valid pass keeps
+/// trying through all of it.
+#[tokio::test]
+async fn signing_out_lets_nobody_in() {
+    let mut a = Account::new().await;
+    let stranger = a.service.add_device("Stranger");
+    let left = std::sync::atomic::AtomicBool::new(false);
+    let tries = async {
+        while !left.load(std::sync::atomic::Ordering::Relaxed) {
+            if a.service.computer_online() {
+                assert!(!answers(&a.service, &stranger).await, "it got in");
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let out = async {
+        let keep = json!({ "stop_agents": false });
+        let now = a.client.ok("account.detach", keep).await;
+        assert_eq!(now["state"], "none");
+        assert_eq!(now["link_problem"], Value::Null);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        left.store(true, std::sync::atomic::Ordering::Relaxed);
+    };
+    tokio::join!(tries, out);
+    assert!(!a.service.computer_online());
+    assert_eq!(companies(&mut a.client).await, 0);
+    a.server.stop().await;
+}
+
+/// The file cannot be deleted. It names a list that this computer does not have any more.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_link_file_that_stays_after_signing_out_opens_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut a = Account::new().await;
+    let folder = home(&a.server);
+    let file = connect_link::path(&folder);
+    let bytes = std::fs::read(&file).unwrap();
+    // A folder in its place cannot be written or removed as a file.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    std::fs::write(file.join("kept"), b"").unwrap();
+    let keep = json!({ "stop_agents": false });
+    let now = a.client.ok("account.detach", keep.clone()).await;
+    assert_eq!(now["state"], "none");
+    assert_eq!(now["link_problem"], "left_over");
+    std::fs::remove_dir_all(&file).unwrap();
+    std::fs::write(&file, bytes).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    let TestServer { server, dir } = a.server;
+    server.shutdown().await;
+    let server = start_in(dir).await;
+    let mut client = local(&server).await;
+    assert_eq!(status(&mut client).await["link_problem"], "left_over");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!a.service.computer_online());
+    // Signing out once more deletes it.
+    let now = client.ok("account.detach", keep).await;
+    assert_eq!(now["link_problem"], Value::Null);
+    assert!(!file.exists());
+    server.stop().await;
+}
+
+/// Once this server had a list, no link without one counts, wherever it comes from.
+#[tokio::test]
+async fn an_old_link_never_brings_the_old_rule_back() {
+    let mut a = Account::new().await;
+    let keep = json!({ "stop_agents": false });
+    a.client.ok("account.detach", keep).await;
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let keys = generate_computer_keys();
+    let session = AccountSession {
+        token: SESSION.into(),
+        expires_in: 60,
+    };
+    let link = StoredLink {
+        service_url: service.service(),
+        computer: register_computer(&cfg, &session, "PC", &keys)
+            .await
+            .unwrap(),
+        keys,
+        account: AccountInfo {
+            id: service.user_id().into(),
+            email: service.email().into(),
+            name: "Owner".into(),
+        },
+        linked_at: 1,
+        list_id: None,
+    };
+    connect_link::save(&home(&a.server), &link).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!service.computer_online());
+    let mut paired = a.server.client().await;
+    for method in ["connect.pair_start", "connect.account"] {
+        let refused = paired.call(method, json!({ "password": "x" })).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict, "{method}");
+    }
+    let (server, _client) = restart(a.server).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!service.computer_online());
+    server.stop().await;
+}
+
+/// `instance.sqlite` is lost or put back from an older copy, and the link file stays.
+#[tokio::test]
+async fn a_link_with_a_list_needs_the_database_that_has_it() {
+    let a = Account::new().await;
+    let link = std::fs::read(connect_link::path(&home(&a.server))).unwrap();
+    a.server.stop().await;
+    let server = TestServer::start_with(|config| {
+        std::fs::create_dir_all(&config.home).unwrap();
+        std::fs::write(connect_link::path(&config.home), link).unwrap();
+    })
+    .await;
+    let mut client = local(&server).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!a.service.computer_online());
+    let now = status(&mut client).await;
+    assert_eq!(now["state"], "none");
+    assert_eq!(now["computer_id"], Value::Null, "nothing to go on from");
+    // A program that knows nothing of lists cannot read that file either.
+    let file: Value =
+        serde_json::from_slice(&std::fs::read(connect_link::path(&home(&server))).unwrap())
+            .unwrap();
+    assert!(file.get("service_url").is_none() && file.get("computer").is_none());
+    server.stop().await;
+}
+
+/// The service gives a device its ID, so the ID says nothing about who it is.
+#[tokio::test]
+async fn a_refused_device_stays_out_under_any_id() {
+    let mut a = Account::new().await;
+    drop(open(&a.service, &a.phone).await);
+    let id = json!({ "connect_device_id": a.phone.device.id });
+    a.client.ok("connect.refuse", id).await;
+    let turned_away = a.service.connect_app(&a.phone, None, &[]);
+    let mut turned_away = turned_away;
+    assert_eq!(turned_away.closed(PATIENCE).await, Some(4401));
+    let other = FakeDevice {
+        id: a.service.add_device("Phone").id,
+        name: "Phone".into(),
+        key: a.phone.device.key.clone(),
+    };
+    let closed = a.service.connect(&other).closed_with(PATIENCE).await;
+    assert_eq!(closed.unwrap().0, 4401);
+    // Not after a restart either.
+    let (server, mut client) = restart(a.server).await;
+    until_online(&a.service, &mut client).await;
+    let closed = a.service.connect(&other).closed_with(PATIENCE).await;
+    assert_eq!(closed.unwrap().0, 4401);
+    server.stop().await;
+}
+
+/// The one who brings the removal is gone before its answer, as when a time limit ends the call.
+#[tokio::test]
+async fn a_removal_is_carried_out_also_when_whoever_brought_it_is_gone() {
+    let (mut a, company, _) = with_a_run().await;
+    let known = a.service.trust_entries();
+    let stop = Body::Remove(Target::Host {
+        computer_id: a.computer_id.clone(),
+        stop_agents: true,
+    });
+    let entries = grown(&known, &a.phone, stop);
+    let params = json!({ "entries": texts(&entries[known.len()..]) });
+    let ask = json!({"id": "1", "method": "trust.follow", "params": params}).to_string();
+    let mut phone = open(&a.service, &a.phone).await;
+    phone.channel.send(&[&[0u8][..], ask.as_bytes()].concat());
+    drop(phone);
+    a.is("state", "removed").await;
+    assert_eq!(a.holds().await, ["removed"]);
+    tokio::time::timeout(PATIENCE, async {
+        while runs(&mut a.client, &company).await == ["running"] {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the run went on");
+    a.server.stop().await;
+}
+
+/// The disk is full while a removal is stored.
+#[tokio::test]
+async fn a_removal_that_cannot_be_stored_still_keeps_the_device_out() {
+    let mut a = Account::new().await;
+    let tablet = TestApp::new("Tablet");
+    a.service.let_in(&a.phone, &tablet, false);
+    a.catches_up().await;
+    let mut phone = open(&a.service, &a.phone).await;
+    let mut old = open(&a.service, &tablet).await;
+    let conn = rusqlite::Connection::open(home(&a.server).join("instance.sqlite")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON trust_entries
+         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+    )
+    .unwrap();
+    let known = a.service.trust_entries();
+    a.service.sign(&a.phone, remove(&tablet));
+    assert_eq!(ended(&mut old).await.0, 4401);
+    let entries = texts(&a.service.trust_entries()[known.len()..]);
+    let follow = json!({ "entries": entries });
+    let failed = phone.call("trust.follow", follow.clone()).await;
+    assert_eq!(failed.unwrap_err().code, ErrorCode::Internal);
+    // The list here is the old one still, and the tablet is in it.
+    let head = status(&mut a.client).await["head"].clone();
+    assert_eq!(head, head_of(&known));
+    let closed = a.service.connect_app(&tablet, None, &[]);
+    let mut closed = closed;
+    assert_eq!(closed.closed(PATIENCE).await, Some(4401));
+    phone.ok("companies.list", json!({})).await;
+
+    conn.execute_batch("DROP TRIGGER full;").unwrap();
+    phone.ok("trust.follow", follow).await;
+    a.catches_up().await;
+    a.server.stop().await;
+}
+
+/// Who lost the right to approve when a person chose cannot make him choose again and again, and a
+/// version that was not chosen has taken nothing from anybody.
+#[tokio::test]
+async fn a_choice_is_made_once() {
+    let mut a = Account::new().await;
+    let (old, tablet) = (TestApp::new("Old phone"), TestApp::new("Tablet"));
+    a.service.let_in(&a.phone, &old, true);
+    a.service.let_in(&a.phone, &tablet, false);
+    a.catches_up().await;
+    let common = a.service.trust_entries();
+    drop(open(&a.service, &tablet).await);
+    let devices = |store: std::sync::Arc<zerohead_store::Store>| {
+        let devices = store.list_devices().unwrap();
+        devices.iter().any(|device| device.name == "Tablet")
+    };
+    let store = a.server.server.store().clone();
+    assert!(devices(store.clone()));
+
+    // The phone removes the old one, which removes the tablet at the same place.
+    let ours = grown(&common, &a.phone, remove(&old));
+    a.service.show_list(ours.clone());
+    a.service.tell_account();
+    a.is("head", head_of(&ours)).await;
+    let fork = |number: u8| {
+        let new = TestApp::new(&format!("Helper {number}"));
+        let first = grown(&common, &old, remove(&tablet));
+        grown(&first, &old, device(&new, true))
+    };
+    let mut phone = open(&a.service, &a.phone).await;
+    let bring = |entries: Vec<Vec<u8>>| json!({ "entries": texts(&entries[common.len()..]) });
+    let theirs = fork(0);
+    let branch = phone.call("trust.follow", bring(theirs)).await;
+    assert_eq!(branch.unwrap_err().message, "branch");
+    assert_eq!(status(&mut a.client).await["state"], "branch");
+    assert!(devices(store.clone()), "nobody chose that yet");
+    let choice = json!({ "head": head_of(&ours) });
+    a.client.ok("account.choose_branch", choice).await;
+    assert!(devices(store.clone()));
+
+    // Every other entry it signs for that place is another version, if anybody counts it.
+    for number in 1..4 {
+        let new = TestApp::new(&format!("Again {number}"));
+        let again = grown(&common, &old, device(&new, true));
+        let refused = phone.call("trust.follow", bring(again)).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Invalid);
+        assert_eq!(status(&mut a.client).await["state"], "attached");
+    }
+    open(&a.service, &tablet).await;
+    a.server.stop().await;
+}
+
+/// A computer that was off for months: the list says that its agents have to stop, and none of them
+/// starts before it has read that. An outage holds them for a moment only.
+#[tokio::test]
+async fn no_agent_starts_before_the_first_look_at_the_list() {
+    let mut specs = None;
+    let server =
+        TestServer::start_with(|config| specs = Some(HoldingAdapter::install(config))).await;
+    let mut a = Account::with(server).await;
+    let (company, agent) = working_agent(&mut a.client).await;
+    // A task that waits: the hold of an export ends when the server starts again.
+    // Through the engine, which waits for a pass that looked before there was a hold.
+    let engine = a.server.server.engine();
+    let export = zerohead_core::HoldReason::Export;
+    engine.hold_agents(export, None).await.unwrap();
+    give_task(&mut a.client, &company, &agent).await;
+    assert_eq!(runs(&mut a.client, &company).await, [""; 0]);
+    let TestServer { server, dir } = a.server;
+    server.shutdown().await;
+    a.service.sign(
+        &a.phone,
+        Body::Remove(Target::Host {
+            computer_id: a.computer_id.clone(),
+            stop_agents: true,
+        }),
+    );
+    let data = dir.path().join("data");
+    let mut started = None;
+    let mut server = TestServer::start_with(|config| {
+        config.home = data;
+        started = Some(HoldingAdapter::install(config));
+    })
+    .await;
+    server.dir = dir;
+    let mut client = local(&server).await;
+    until(&mut client, "state", json!("removed")).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(runs(&mut client, &company).await, [""; 0]);
+    assert!(started.unwrap().try_recv().is_err());
     server.stop().await;
 }

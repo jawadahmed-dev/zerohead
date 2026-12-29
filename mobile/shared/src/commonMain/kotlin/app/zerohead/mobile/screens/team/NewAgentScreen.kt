@@ -89,10 +89,10 @@ fun NewAgentScreen(here: Here) {
         "An agent tool you connected on this computer.", "It can see tasks assigned to itself and anyone below it in the tree.")
     val routerProblem = if (tool == "openrouter") slugProblem(model.model.orEmpty()) else null
     Sheet(
-        heading[activeStep], ::close, lead = leads[activeStep], tone = SheetTone.ONBOARDING, busy = work.busy, error = problem ?: work.error,
-        out = { if (activeStep > 0) OutlineButton("Back", enabled = !work.busy) { step--; problem = null } else PlainButton("Cancel", onClick = ::close) },
+        heading[activeStep], { close() }, lead = leads[activeStep], tone = SheetTone.ONBOARDING, busy = work.busy, error = problem ?: work.error,
+        out = { if (activeStep > 0) OutlineButton("Back", enabled = !work.busy) { step--; problem = null } else PlainButton("Cancel", onClick = { close() }) },
         main = {
-            if (activeStep > 0) PlainButton("Cancel", enabled = !work.busy, onClick = ::close)
+            if (activeStep > 0) PlainButton("Cancel", enabled = !work.busy, onClick = { close() })
             MainButton(if (last) if (work.busy) "Creating…" else "Create" else "Next", enabled = !work.busy && (activeStep == 0 || routeTool != null && routerProblem == null)) {
                 problem = when {
                     name.isBlank() -> "Give the agent a name."

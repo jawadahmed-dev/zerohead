@@ -11,8 +11,8 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use common::TestServer;
 use common::relay::Relayed;
+use common::{HoldingAdapter, TestServer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -31,6 +31,7 @@ use zerohead_store::{AgentNoticeParams, ApprovalRequest, NewAgent, NewTask};
 #[derive(Default)]
 struct TgState {
     expected_token: String,
+    given: Vec<Value>,
     updates: VecDeque<Value>,
     sent_messages: Vec<Value>,
     edited_messages: Vec<Value>,
@@ -61,6 +62,16 @@ impl TelegramStandin {
                      State(st): State<Arc<Mutex<TgState>>>,
                      Json(body): Json<Value>| async move {
                         if method == "getUpdates" {
+                            // What was given out before and is not confirmed comes again.
+                            let next = body["offset"].as_i64().unwrap_or(i64::MIN);
+                            {
+                                let mut g = st.lock().unwrap();
+                                for update in std::mem::take(&mut g.given).into_iter().rev() {
+                                    if update["update_id"].as_i64().unwrap() >= next {
+                                        g.updates.push_front(update);
+                                    }
+                                }
+                            }
                             // As Telegram does, it answers when there is news. An empty answer at
                             // once makes a loop that uses up every port Windows has.
                             for _ in 0..100 {
@@ -88,6 +99,7 @@ impl TelegramStandin {
                                 while let Some(u) = g.updates.pop_front() {
                                     batch.push(u);
                                 }
+                                g.given = batch.clone();
                                 Json(json!({ "ok": true, "result": batch }))
                             }
                             "sendMessage" => {
@@ -1381,11 +1393,17 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
         keys,
         account,
         linked_at: now_ms(),
+        list_id: None,
     };
-    let server = TestServer::start_with(|config| {
+    let mut specs = None;
+    let mut server = TestServer::start_with(|config| {
         connect_link::save(&config.home, &stored).unwrap();
+        specs = Some(HoldingAdapter::install(config));
     })
     .await;
+    // Nobody answers there: what this computer says in WhatsApp is not looked at here.
+    let nowhere = "http://127.0.0.1:9";
+    server.server.point_whatsapp_at(nowhere);
 
     let mut local = server.client().await;
     for _ in 0..80 {
@@ -1509,6 +1527,9 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     .unwrap();
     let pair_sig = hmac_sha256_hex(wa_secret, &pair_body);
     let post_url = wa_hook_url.clone();
+    wait_for(|| service.queued_hooks(&computer.computer_id) == 0).await;
+    let moved = zerohead_core::HoldReason::Elsewhere;
+    server.server.store().hold_agents(moved, None).unwrap();
     let post_status = tokio::task::spawn_blocking(move || {
         ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -1524,6 +1545,132 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     .await
     .unwrap();
     assert_eq!(post_status, 200);
+
+    // While something holds the agents this computer keeps it, so the service has nothing left,
+    // however many there are, and what comes for somebody else goes past them.
+    let text = |id: &str, from: &str, text: &str| {
+        serde_json::to_vec(&json!({
+            "object": "whatsapp_business_account",
+            "entry": [{ "changes": [{ "value": { "messages": [{
+                "id": id, "from": from, "type": "text", "text": { "body": text }
+            }]}}]}]
+        }))
+        .unwrap()
+    };
+    let post = |url: String, body: Vec<u8>, headers: Vec<(&'static str, String)>| async move {
+        let sent = tokio::task::spawn_blocking(move || {
+            let mut request = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .new_agent()
+                .post(&url);
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            request.send(body.as_slice()).unwrap().status().as_u16()
+        });
+        assert_eq!(sent.await.unwrap(), 200);
+    };
+    let signature = |body: &[u8]| vec![("x-hub-signature-256", hmac_sha256_hex(wa_secret, body))];
+    for number in 0..20 {
+        let body = text(
+            &format!("wamid.many{number}"),
+            "15550000001",
+            "/pair nothing",
+        );
+        let signed = signature(&body);
+        post(wa_hook_url.clone(), body, signed).await;
+    }
+    let headers = ["webhook-id", "webhook-timestamp", "webhook-signature"];
+    let headers = headers.map(|name| (name, "1".to_owned())).to_vec();
+    post(composio_hook.url().to_owned(), b"{}".to_vec(), headers).await;
+    let whatsapp = zerohead_core::ChatPlatform::Whatsapp;
+    wait_for(|| service.queued_hooks(&computer.computer_id) == 0).await;
+    let store = server.server.store();
+    let paired = |store: &zerohead_store::Store| {
+        store
+            .get_chat_bridge(whatsapp)
+            .unwrap()
+            .unwrap()
+            .paired_chat_id
+    };
+    assert_eq!(paired(store), None);
+    let first = store.next_kept_chat_hook().unwrap().unwrap();
+    assert!(String::from_utf8(first.body).unwrap().contains(&wa_code));
+
+    // The computer starts again before the hold is over, and none of them is lost.
+    let TestServer { server: old, dir } = server;
+    old.shutdown().await;
+    let home = dir.path().join("data");
+    server = TestServer::start_with(|config| {
+        config.home = home;
+        specs = Some(HoldingAdapter::install(config));
+    })
+    .await;
+    server.dir = dir;
+    server.server.point_whatsapp_at(nowhere);
+    local = server.client().await;
+    let store = server.server.store();
+    assert_eq!(paired(store), None);
+    store.release_hold(moved).unwrap();
+    wait_for(|| paired(store).as_deref() == Some("15559998888")).await;
+    wait_for(|| store.next_kept_chat_hook().unwrap().is_none()).await;
+
+    // An export that waits for a run is such a hold too. Nobody else's words are kept.
+    let company = local.ok("companies.create", json!({"name": "Acme"})).await;
+    let company = company["company"]["id"].clone();
+    let agent = json!({
+        "company_id": company, "name": "Ada", "title": "Engineer", "adapter": "claude_code",
+    });
+    let agent = local.ok("agents.create", agent).await["agent"]["id"].clone();
+    let task = json!({"company_id": company, "title": "Work", "assignee_agent_id": agent});
+    local.ok("tasks.create", task).await;
+    common::next_run(specs.as_mut().unwrap()).await;
+    let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let access: Value = serde_json::from_slice(&access).unwrap();
+    let mut owner = server.connect().await;
+    let token = json!({ "token": access["token"] });
+    owner.ok("auth.login", token).await;
+    let export = json!({
+        "path": server.dir.path().join("everything.zerohead"),
+        "password": zerohead_store::new_token(),
+        "stop_runs": false,
+    });
+    owner.ok("backup.start", export).await;
+    wait_for(|| server.server.engine().agents_held()).await;
+    for (id, from) in [
+        ("wamid.export1", "15559998888"),
+        ("wamid.export2", "15550000001"),
+    ] {
+        let body = text(id, from, "/status");
+        let signed = hmac_sha256_hex(wa_secret, &body);
+        assert!(
+            server
+                .server
+                .deliver_whatsapp_hook_for_test(&body, Some(&signed))
+                .await
+        );
+    }
+    let kept = store.next_kept_chat_hook().unwrap().unwrap();
+    let body = String::from_utf8(kept.body).unwrap();
+    assert!(body.contains("wamid.export1"), "{body}");
+    server.server.engine().stop_runs().await;
+    // The password of the file is made slow on purpose.
+    tokio::time::timeout(Duration::from_secs(180), async {
+        while server.server.engine().agents_held() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the export never ended");
+    wait_for(|| store.next_kept_chat_hook().unwrap().is_none()).await;
+    let seen = |id: &str| {
+        !store
+            .mark_chat_inbound_seen(whatsapp, id, now_ms())
+            .unwrap()
+    };
+    assert!(seen("wa:wamid.export1"));
+    assert!(!seen("wa:wamid.export2"));
 
     wait_for(|| {
         server
@@ -7303,5 +7450,105 @@ async fn telegram_pre_pairing_common_callbacks_and_voice_titles_only_redaction()
             .any(|c| c.body.contains("Fresh valid comment"))
     );
 
+    server.stop().await;
+}
+
+/// Another computer has the data now and reads the same messages. This one takes none of them from
+/// the moment it knows, and goes on where it was when the hold ends.
+#[tokio::test]
+async fn telegram_waits_while_something_holds_the_agents() {
+    let token = "bot-held";
+    let standin = TelegramStandin::start(token).await;
+    let server = TestServer::start().await;
+    server.server.point_telegram_at(&standin.url, 1);
+    let mut client = server.client().await;
+    let company = client.ok("companies.create", json!({"name": "Acme"})).await;
+    let company_id = CompanyId::from(company["company"]["id"].as_str().unwrap());
+    let agent = json!({
+        "company_id": company_id, "name": "Ada", "title": "Engineer", "adapter": "claude_code",
+    });
+    let agent = client.ok("agents.create", agent).await;
+    let agent_id = zerohead_core::AgentId::from(agent["agent"]["id"].as_str().unwrap());
+    let configure =
+        json!({"platform": "telegram", "bot_token": token, "config": {"enabled": true}});
+    client.ok("chat.configure", configure).await;
+    pair_telegram(&mut client, &standin, 1).await;
+    wait_for_telegram_cursor(&server, "2").await;
+
+    let moved = zerohead_core::HoldReason::Elsewhere;
+    let store = server.server.store();
+    store.hold_agents(moved, None).unwrap();
+    let sent = standin.sent().len();
+    standin.push_update(json!({
+        "update_id": 2,
+        "message": {
+            "message_id": 20,
+            "chat": { "id": 4242, "type": "private" },
+            "from": { "id": 777, "username": "alice" },
+            "text": "/status"
+        }
+    }));
+    // A question and a card of an agent that was still at work, and nothing happens after them.
+    let db = store.company(&company_id).unwrap();
+    let ask = AgentNoticeParams {
+        agent_id: agent_id.clone(),
+        kind: AgentFlagKind::Question,
+        title: "Which domain?".into(),
+        body: "Should we use zerohead.app?".into(),
+        options: vec![],
+        task_id: None,
+        run_id: None,
+        wait: false,
+    };
+    let asked = db.flag_for_owner(ask, now_ms()).unwrap();
+    let item = Box::new(asked.item);
+    let engine = server.server.engine();
+    engine.publish(&company_id, Event::InboxUpdated { item });
+    let run_id = server.seed_run(&db, &agent_id, None, None).await.id;
+    let mut card = zerohead_core::UiBlockRecord {
+        id: zerohead_core::UiBlockId::new(),
+        company_id: company_id.clone(),
+        run_id,
+        task_id: None,
+        comment_id: None,
+        assistant_thread_id: None,
+        assistant_message_id: None,
+        agent_id: agent_id.clone(),
+        inbox_item_id: None,
+        state_hash: None,
+        kind: zerohead_core::UiBlockKind::DecisionCard,
+        status: zerohead_core::UiBlockStatus::Active,
+        payload: zerohead_core::UiBlockPayload::DecisionCard {
+            title: "Pick a colour".into(),
+            summary: None,
+            fields: vec![],
+            submit_label: None,
+        },
+        resolution: None,
+        created_at: now_ms(),
+        resolved_at: None,
+    };
+    db.insert_ui_block(&mut card, &Default::default(), false)
+        .unwrap();
+    let block = Box::new(card);
+    engine.publish(&company_id, Event::UiBlockCreated { block });
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(standin.sent().len(), sent);
+    let bridge = store
+        .get_chat_bridge(zerohead_core::ChatPlatform::Telegram)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bridge.cursor.as_deref(), Some("2"));
+    // Without any other event, as when the owner lets the agents go on and does nothing else.
+    store.release_hold(moved).unwrap();
+    let said = |words: &str| {
+        let sent = standin.sent();
+        let texts = sent.iter().filter_map(|m| m["text"].as_str());
+        texts.filter(|text| text.contains(words)).count()
+    };
+    wait_for(|| said("Which domain?") > 0 && said("Pick a colour") > 0).await;
+    wait_for_telegram_cursor(&server, "3").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!((said("Which domain?"), said("Pick a colour")), (1, 1));
     server.stop().await;
 }

@@ -23,16 +23,27 @@ import mockwebserver3.MockWebServer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** A server on this computer with the login of `crates/server/src/ws.rs` and nothing behind it. */
-private class StandIn(private val token: String, port: Int = 0) : AutoCloseable {
+/** What a server says when it is asked to prove that it wrote the access file. */
+private enum class Proof { RIGHT, WRONG, REFUSED, NOTHING, CLOSES }
+
+/** A server on this computer with the login of `crates/server/src/ws.rs` and nothing behind it, or something else at its address. */
+private class StandIn(private val token: String, private val shows: Proof = Proof.RIGHT, port: Int = 0) : AutoCloseable {
+    val proofKey = "proof-key-of-$token"
+
+    /** Everything it was sent. */
+    val heard = CopyOnWriteArrayList<String>()
     val http = MockWebServer()
     val logins = CopyOnWriteArrayList<String>()
     val sockets = CopyOnWriteArrayList<WebSocket>()
@@ -45,14 +56,22 @@ private class StandIn(private val token: String, port: Int = 0) : AutoCloseable 
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             sockets += webSocket
-            // An event may come before the answer to the login.
-            webSocket.send("""{"event":"companies.updated","company_id":null,"data":{}}""")
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            heard += text
             val asked = Json.parseToJsonElement(text).jsonObject
             val id = asked.getValue("id")
-            if (asked.getValue("method").jsonPrimitive.content == "auth.login") {
+            val method = asked.getValue("method").jsonPrimitive.content
+            if (method == "auth.challenge") when (shows) {
+                Proof.RIGHT -> webSocket.send("""{"id":$id,"ok":true,"result":{"proof":"${prove(asked.getValue("params").jsonObject.getValue("nonce").jsonPrimitive.content)}"}}""")
+                Proof.WRONG -> webSocket.send("""{"id":$id,"ok":true,"result":{"proof":"${"0".repeat(64)}"}}""")
+                Proof.REFUSED -> webSocket.send("""{"id":$id,"ok":false,"error":{"code":"invalid_params","message":"unknown method"}}""")
+                Proof.NOTHING -> Unit
+                Proof.CLOSES -> webSocket.close(1000, null)
+            } else if (method == "auth.login") {
+                // An event may come before the answer.
+                webSocket.send("""{"event":"companies.updated","company_id":null,"data":{}}""")
                 val said = asked.getValue("params").jsonObject.getValue("token").jsonPrimitive.content
                 logins += said
                 if (said == token) webSocket.send("""{"id":$id,"ok":true,"result":{}}""")
@@ -60,6 +79,10 @@ private class StandIn(private val token: String, port: Int = 0) : AutoCloseable 
             } else webSocket.send("""{"id":$id,"ok":true,"result":{"server":{"version":"0.41.0","api_level":89,"min_app_level":1}}}""")
         }
     }
+
+    private fun prove(nonce: String): String =
+        Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(proofKey.encodeToByteArray(), "HmacSHA256")) }
+            .doFinal("zerohead-access-v1\nhttp://127.0.0.1:${http.port}\n$nonce".encodeToByteArray()).toHexString()
 
     override fun close() {
         sockets.forEach { it.close(1001, "server_stopping") }
@@ -79,7 +102,7 @@ class LocalChannelTest {
     }
 
     private fun announce(server: StandIn, token: String) {
-        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${server.http.port}","token":"$token","server_id":"s1","pid":7}""")
+        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${server.http.port}","token":"$token","proof_key":"${server.proofKey}","server_id":"s1","pid":7}""")
     }
 
     private fun stopAnnouncing() = Files.delete(folder.resolve("access.json"))
@@ -126,6 +149,54 @@ class LocalChannelTest {
         }
     }
 
+    /** The numbers of `plan/61-build-plan.md` §2. */
+    @Test
+    fun theProofIsTheOneOfThePlan() {
+        val right = "650d3c0b3608781d02b778e17890f9af8cbadce01eff86cf208762860692099f"
+        fun proves(url: String = "http://127.0.0.1:4747", key: String? = "key", nonce: String = "0123456789abcdef", proof: String = right) = Access(1, url, "zha_x", proofKey = key).isProof(nonce, proof)
+        assertTrue(proves())
+        assertFalse(proves(url = "http://127.0.0.1:4748"))
+        assertFalse(proves(key = "other"))
+        assertFalse(proves(nonce = "0123456789abcdee"))
+        assertFalse(proves(proof = right.dropLast(1)))
+        assertFalse(proves(proof = ""))
+        for (none in listOf(null, "", " ")) assertFalse(proves(key = none))
+    }
+
+    /** A server that was killed leaves its file, and then any program can take its address. */
+    @Test
+    fun somethingElseAtTheAddressIsToldNothing() = runBlocking {
+        val nonces = mutableSetOf<String>()
+        for (shows in Proof.entries - Proof.RIGHT) StandIn("zha_secret", shows).use { server ->
+            announce(server, "zha_secret")
+            val why = assertFailsWith<ChannelClosed>("$shows") { openLocal(FileAccess(folder), http, 300.milliseconds) }
+            assertEquals(Problem.NOT_OURS, Problem.of(why), "$shows")
+            val asked = Json.parseToJsonElement(server.heard.single()).jsonObject
+            assertEquals("auth.challenge", asked.getValue("method").jsonPrimitive.content)
+            nonces += asked.getValue("params").jsonObject.getValue("nonce").jsonPrimitive.content
+            val request = server.http.takeRequest()
+            for (sent in server.heard + request.requestLine + request.headers.toString()) for (secret in listOf("zha_secret", server.proofKey)) assertFalse(secret in sent, "$shows: $sent")
+        }
+        assertEquals(4, nonces.size, "a new one for each connection")
+        assertTrue(nonces.all { it.matches(Regex("[!-~]{16,128}")) })
+        // It does not even speak like a server.
+        MockWebServer().use { page ->
+            page.enqueue(MockResponse.Builder().code(200).body("hello").build())
+            page.start()
+            Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${page.port}","token":"zha_secret","proof_key":"k"}""")
+            assertEquals(ChannelClosed.NOT_OURS, assertFailsWith<ChannelClosed> { openLocal(FileAccess(folder), http) }.code)
+        }
+    }
+
+    @Test
+    fun aServerFromBeforeTheProofIsNotEvenAsked() = runBlocking {
+        StandIn("zha_secret").use { server ->
+            Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${server.http.port}","token":"zha_secret"}""")
+            assertEquals(Problem.NO_PROOF, Problem.of(assertFailsWith<ChannelClosed> { openLocal(FileAccess(folder), http) }))
+            assertEquals(0, server.http.requestCount)
+        }
+    }
+
     @Test
     fun theTokenOnlyGoesToThisComputer() = runBlocking {
         fun at(url: String) = Access(1, url, "zha_secret").socket
@@ -135,7 +206,7 @@ class LocalChannelTest {
         assertEquals(ChannelClosed.NOT_LET_IN, assertFailsWith<ChannelClosed> { openLocal({ Access(1, "http://10.0.0.4:1", "zha_x") }, http) }.code)
         assertTrue("secret" !in Access(1, "http://127.0.0.1:1", "zha_secret").toString())
         // A server that was killed leaves its file behind.
-        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:1","token":"zha_x"}""")
+        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:1","token":"zha_x","proof_key":"k"}""")
         assertEquals(ChannelClosed.NOT_RUNNING, assertFailsWith<ChannelClosed> { openLocal(FileAccess(folder), http) }.code)
     }
 

@@ -9,6 +9,7 @@
 //! until a person at this computer chooses, and until then only devices of both come in (§17.3).
 
 pub(crate) mod access;
+pub mod commands;
 mod sync;
 
 use std::collections::{HashMap, HashSet};
@@ -17,20 +18,22 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
     AccountAttachParams, AccountBelongsTo, AccountBranch, AccountBranchDevice,
     AccountChooseBranchParams, AccountDetachParams, AccountHostOffer, AccountHostOfferParams,
-    AccountLinkCredential, AccountState, AccountStatus, AccountTrustNewListParams,
-    AgentsHoldStatus, AgentsReleaseHoldParams, DeviceId, HoldReason, InstallEvent, RpcError,
-    TrustEntriesParams, TrustEntriesResult, TrustFollowParams, TrustFollowResult, now_ms,
+    AccountLinkCredential, AccountLinkProblem, AccountOldDevice, AccountState, AccountStatus,
+    AccountTrustNewListParams, AccountWithdrawOfferParams, AgentsHoldStatus,
+    AgentsReleaseHoldParams, DeviceId, HoldReason, InstallEvent, RpcError, TrustEntriesParams,
+    TrustEntriesResult, TrustFollowParams, TrustFollowResult, now_ms,
 };
 use zerohead_link::account::{
     AccountError, base64url, from_base64url, hash_from_hex, hex, plain_name, vouch_for_app,
 };
 use zerohead_link::{
-    AccountInfo, ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, TRUST_BEHIND,
+    AccountInfo, ComputerKeys, ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello,
+    TRUST_BEHIND,
 };
 use zerohead_store::{AccountRow, AccountRowState, NewAccount, Store};
 use zerohead_trust::{Body, Entry, Refusal, TrustList};
@@ -40,7 +43,7 @@ use crate::connect::stored::{self, StoredLink};
 use crate::rpc::{self, Outcome};
 
 use sync::SyncError;
-pub(crate) use sync::keep_in_step;
+pub(crate) use sync::{FIRST_LOOK_LIMIT, keep_in_step};
 
 /// How long a method waits for the service.
 const CALL_LIMIT: Duration = Duration::from_secs(20);
@@ -52,7 +55,9 @@ const ENTRIES_AT_ONCE: usize = 200;
 
 const AT_THE_COMPUTER: &str =
     "Only the zerohead app or the zerohead command on the computer itself can do this.";
-pub(crate) const APPROVE_INSTEAD: &str = "This computer belongs to an account now. Sign in on the new device and approve it on one that is in the account.";
+/// Why the ways to link a computer or a device from before lists are over here.
+const APPROVE_INSTEAD: &str = "This computer belongs to an account now. Sign in on the new device and approve it on one that is in the account.";
+const SIGN_IN_INSTEAD: &str = "This computer was in an account with trusted devices, so one of them has to let it in again. Sign in to your account in the zerohead app on this computer.";
 
 /// The account as it is in the database, and its list, verified.
 #[derive(Clone)]
@@ -64,6 +69,30 @@ struct Current {
     other: Option<Arc<TrustList>>,
     /// The devices from before the list, by their ID, each with the only key it may have.
     before: Arc<HashMap<String, Vec<u8>>>,
+}
+
+/// The account as it counts now.
+#[derive(Default)]
+struct Lists {
+    current: Option<Current>,
+    /// What a verified entry already took away, from the moment it is known until it is stored.
+    /// When it cannot be stored (a full disk), nobody it took out comes in meanwhile.
+    stricter: Option<Current>,
+    /// This server had a list. From then on a valid pass alone never opens anything, with an
+    /// account or without one (PROTOCOL.md §17.6).
+    had: bool,
+}
+
+impl Lists {
+    fn takes(&self, device_id: &str, key: &[u8]) -> bool {
+        match &self.current {
+            Some(current) => [Some(current), self.stricter.as_ref()]
+                .into_iter()
+                .flatten()
+                .all(|lists| lists.takes(device_id, key)),
+            None => !self.had,
+        }
+    }
 }
 
 impl Current {
@@ -107,9 +136,11 @@ impl Current {
 pub(crate) struct Account {
     /// One change of the account or its list at a time.
     gate: tokio::sync::Mutex<()>,
-    current: Mutex<Option<Current>>,
+    lists: Mutex<Lists>,
     /// Asks for a look at the service.
     ask: Notify,
+    /// Whether the list was read once since this server started.
+    looked: watch::Sender<bool>,
     /// The service has been told that this computer read the end of the account.
     end_told: AtomicBool,
     pub(crate) access: access::AccessToken,
@@ -129,11 +160,13 @@ impl Account {
     pub(crate) fn open(store: &Store) -> zerohead_store::Result<Self> {
         let account = Self {
             gate: tokio::sync::Mutex::new(()),
-            current: Mutex::new(None),
+            lists: Mutex::default(),
             ask: Notify::new(),
+            looked: watch::channel(false).0,
             end_told: AtomicBool::new(false),
             access: access::AccessToken::new(),
         };
+        account.lock().had = store.account_last()?.had.is_some();
         if let Some(row) = store.account()? {
             let entries = store.trust_entries()?;
             let list = TrustList::verify(entries.iter().map(Vec::as_slice))
@@ -151,32 +184,65 @@ impl Account {
                     "the stored list of devices does not verify; nobody can connect from afar until this computer is signed in again"
                 );
             }
-            account.set(Some(Current {
+            account.set(Current {
                 row,
                 list: list.filter(|_| !broken).map(Arc::new),
                 other: other.map(Arc::new),
                 before: Arc::new(store.devices_from_before()?),
-            }));
+            });
         }
         Ok(account)
     }
 
     fn current(&self) -> Option<Current> {
-        self.lock().clone()
+        self.lock().current.clone()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Current>> {
-        self.current
+    fn lock(&self) -> std::sync::MutexGuard<'_, Lists> {
+        self.lists
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn set(&self, current: Option<Current>) {
-        *self.lock() = current;
+    /// What is stored now.
+    fn set(&self, current: Current) {
+        *self.lock() = Lists {
+            current: Some(current),
+            stricter: None,
+            had: true,
+        };
+    }
+
+    /// No account any more, and nobody comes in.
+    fn clear(&self) {
+        *self.lock() = Lists {
+            had: true,
+            ..Lists::default()
+        };
+    }
+
+    /// Before `next` is stored: what it takes away is gone already.
+    fn tighten(&self, next: &Current) {
+        self.lock().stricter = Some(next.clone());
     }
 
     pub(crate) fn has_list(&self) -> bool {
-        self.lock().is_some()
+        self.lock().current.is_some()
+    }
+
+    /// Whether this server ever had a list.
+    pub(crate) fn had_list(&self) -> bool {
+        self.lock().had
+    }
+
+    /// Why this computer cannot be linked, or show a code, the way it was before lists.
+    pub(crate) fn instead_of_linking(&self) -> Option<&'static str> {
+        let lists = self.lock();
+        match (&lists.current, lists.had) {
+            (Some(_), _) => Some(APPROVE_INSTEAD),
+            (None, true) => Some(SIGN_IN_INSTEAD),
+            (None, false) => None,
+        }
     }
 
     /// Asks for a look at the service soon.
@@ -184,14 +250,36 @@ impl Account {
         self.ask.notify_one();
     }
 
+    /// Why this link file is not the one that belongs to what the database says. A link from before
+    /// lists counts only where there never was one, and a link with a list only while the database
+    /// has that list.
+    fn unfit(&self, link: &StoredLink) -> Option<&'static str> {
+        let lists = self.lock();
+        match (&lists.current, &link.list_id) {
+            (Some(current), Some(list_id))
+                if is_of(link, &current.row) && *list_id == current.row.list_id =>
+            {
+                None
+            }
+            (Some(_), _) => {
+                Some("the link file is not the one of this computer's account; sign in again")
+            }
+            (None, None) if !lists.had => None,
+            (None, None) => Some(
+                "this computer was in an account with trusted devices, so a link without one does not count; sign in again",
+            ),
+            (None, Some(_)) => Some(
+                "the link file belongs to a list of devices that the data here does not have; sign in again",
+            ),
+        }
+    }
+
     /// Why the link may not run although there is a link file.
     pub(crate) fn blocks(&self, link: &StoredLink) -> Option<&'static str> {
-        let current = self.lock();
-        let row = &current.as_ref()?.row;
-        if !is_of(link, row) {
-            return Some("the link file is not the one of this computer's account; sign in again");
+        if let Some(why) = self.unfit(link) {
+            return Some(why);
         }
-        match row.state {
+        match self.lock().current.as_ref()?.row.state {
             AccountRowState::Attached => None,
             AccountRowState::Removed => Some("this computer was removed from the account"),
             AccountRowState::Closed => Some("the account was deleted"),
@@ -200,21 +288,26 @@ impl Account {
 
     /// The name of the device in the list that has this key.
     pub(crate) fn listed(&self, key: &[u8]) -> Option<String> {
-        let current = self.lock();
-        let list = current.as_ref()?.list.as_ref()?;
+        let lists = self.lock();
+        let list = lists.current.as_ref()?.list.as_ref()?;
         Some(list.device_by_agree_key(key)?.record.name.clone())
     }
 
     /// Whether an open session of this device may go on.
     pub(crate) fn takes(&self, device_id: &str, key: &[u8]) -> bool {
-        self.lock()
-            .as_ref()
-            .is_none_or(|current| current.takes(device_id, key))
+        self.lock().takes(device_id, key)
+    }
+
+    /// Waits for the first look at the list since the start, for at most `limit`: this computer
+    /// may have been off when it was taken out of the account.
+    pub(crate) async fn first_look(&self, limit: Duration) {
+        let mut looked = self.looked.subscribe();
+        let _ = tokio::time::timeout(limit, looked.wait_for(|looked| *looked)).await;
     }
 
     /// A device from before the list was turned away here. It does not come back.
     pub(crate) fn forget_before(&self, device_id: &str) {
-        if let Some(current) = self.lock().as_mut()
+        if let Some(current) = self.lock().current.as_mut()
             && current.before.contains_key(device_id)
         {
             Arc::make_mut(&mut current.before).remove(device_id);
@@ -222,11 +315,12 @@ impl Account {
     }
 
     fn look(&self, hello: &DeviceHello) -> Known {
-        let current = self.lock();
-        let Some(current) = current.as_ref() else {
-            return Known::NoList;
+        let lists = self.lock();
+        let takes = lists.takes(&hello.device_id, &hello.public_key);
+        let Some(current) = &lists.current else {
+            return if takes { Known::NoList } else { Known::No };
         };
-        if !current.takes(&hello.device_id, &hello.public_key) {
+        if !takes {
             Known::No
         } else if hello.trust_head.is_none_or(|head| current.knows(&head)) {
             Known::Yes
@@ -250,11 +344,12 @@ impl Account {
             }),
             Known::Yes => Some(Ok(())),
             Known::Ahead => None,
-            // Nothing can be learned about an account that is over.
+            // Nothing can be learned without an account, or about one that is over.
             Known::No => self
                 .lock()
+                .current
                 .as_ref()
-                .is_some_and(|c| c.list.is_none() || c.row.state != AccountRowState::Attached)
+                .is_none_or(|c| c.list.is_none() || c.row.state != AccountRowState::Attached)
                 .then_some(Err(DEVICE_NOT_APPROVED)),
         }
     }
@@ -299,14 +394,6 @@ fn ever_keys(entries: &[Vec<u8>]) -> HashSet<Vec<u8>> {
         .collect()
 }
 
-/// Whether this host key was ever in these entries. A key that was is never taken again.
-fn was_host_key(entries: &[Vec<u8>], key: &[u8]) -> bool {
-    entries.iter().any(|entry| {
-        Entry::parse(entry)
-            .is_ok_and(|read| matches!(&read.entry.body, Body::Host(host) if host.host_key == key))
-    })
-}
-
 fn announce(state: &AppState) {
     // An error only means nobody is listening.
     let _ = state.install_events.send(InstallEvent::AccountChanged {});
@@ -326,6 +413,16 @@ fn drop_devices(state: &AppState, gone: Vec<DeviceId>) {
     for device in gone {
         let _ = state.revoked.send(device);
     }
+}
+
+/// Runs a change to its end, also when whoever asked for it is gone or out of patience: half a
+/// change could leave runs going that a stored hold ends, or a computer between two accounts.
+async fn whole<T: Send + 'static>(
+    change: impl Future<Output = Outcome<T>> + Send + 'static,
+) -> Outcome<T> {
+    tokio::spawn(change)
+        .await
+        .map_err(|_| RpcError::internal("internal error"))?
 }
 
 async fn blocking<T: Send + 'static>(
@@ -356,6 +453,7 @@ pub(crate) fn handles(method: &str) -> bool {
         || matches!(
             method,
             "account.host_offer"
+                | "account.withdraw_offer"
                 | "account.attach"
                 | "account.detach"
                 | "account.trust_new_list"
@@ -366,14 +464,16 @@ pub(crate) fn handles(method: &str) -> bool {
 }
 
 /// `account.*`, `trust.entries` and the hold of the agents. `local` is a session that signed in
-/// with the access file. The caller has checked that the device still exists.
+/// with the access file, and `remote` one that came through the relay, which never is one. The
+/// caller has checked that the device still exists.
 pub(crate) async fn dispatch(
     state: &AppState,
     method: &str,
     raw: Value,
     local: bool,
+    remote: bool,
 ) -> Outcome<Value> {
-    if !local && !from_anywhere(method) {
+    if !(local && !remote) && !from_anywhere(method) {
         return Err(RpcError::conflict(AT_THE_COMPUTER).into());
     }
     match method {
@@ -382,15 +482,26 @@ pub(crate) async fn dispatch(
             rpc::result(blocking(state, status).await?)
         }
         "account.host_offer" => rpc::result(offer_host(state, rpc::params(raw)?).await?),
-        "account.attach" => rpc::result(attach(state, attach_params(raw)?).await?),
-        "account.detach" => rpc::result(detach(state, rpc::params(raw)?).await?),
+        "account.withdraw_offer" => {
+            let p = rpc::params(raw)?;
+            rpc::result(blocking(state, move |state| withdraw_offer(state, p)).await?)
+        }
+        "account.attach" => {
+            let (state, p) = (state.clone(), attach_params(raw)?);
+            rpc::result(whole(async move { attach(&state, p).await }).await?)
+        }
+        "account.detach" => {
+            let (state, p) = (state.clone(), rpc::params(raw)?);
+            rpc::result(whole(async move { detach(&state, p).await }).await?)
+        }
         "account.trust_new_list" => {
             let p = rpc::params(raw)?;
             rpc::result(blocking(state, move |state| trust_new_list(state, p)).await?)
         }
         "account.choose_branch" => {
             let AccountChooseBranchParams { head } = rpc::params(raw)?;
-            sync::choose(state, head).await?;
+            let chosen = state.clone();
+            whole(async move { sync::choose(&chosen, head).await }).await?;
             rpc::result(blocking(state, status).await?)
         }
         "account.link_credential" => {
@@ -402,6 +513,7 @@ pub(crate) async fn dispatch(
             sync::with_service(state, CALL_LIMIT)
                 .await
                 .map_err(|error| RpcError::conflict(error.to_string()))?;
+            commands::wake(state);
             rpc::result(blocking(state, status).await?)
         }
         "trust.entries" => {
@@ -452,24 +564,52 @@ fn record_name(name: &str) -> String {
 fn status(state: &AppState) -> Outcome<AccountStatus> {
     let identity = state.store.server_identity()?;
     let last = state.store.account_last()?;
-    // Without a readable file there is no link to show, and the relay says why.
-    let link = stored::load(&state.connect.home).ok().flatten();
     let current = state.account.current();
+    // Without a file that can be used there is no link to show.
+    let file = stored::load(&state.connect.home);
+    let link =
+        (file.as_ref().ok().cloned().flatten()).filter(|link| state.account.unfit(link).is_none());
+    let link_problem = match current.as_ref().map(|current| current.row.state) {
+        Some(AccountRowState::Attached) => link.is_none().then_some(AccountLinkProblem::Missing),
+        Some(_) => None,
+        None if state.account.had_list() && !matches!(file, Ok(None)) => {
+            Some(AccountLinkProblem::LeftOver)
+        }
+        None => None,
+    };
     let list = current.as_ref().and_then(|current| current.list.clone());
     let other = current.as_ref().and_then(|current| current.other.clone());
-    let branches = match (&list, &other) {
-        (Some(list), Some(other)) => vec![branch(list), branch(other)],
+    let branches = match (&current, &list, &other) {
+        (Some(current), Some(list), Some(other)) => [list, other]
+            .map(|list| branch(list, &current.row, &identity.server_id))
+            .into(),
         _ => Vec::new(),
     };
+    let devices_from_before = match &current {
+        Some(current) if !current.before.is_empty() => state
+            .store
+            .list_connect_devices(Some(&current.row.computer_id))?
+            .into_iter()
+            .filter(|device| current.before.contains_key(&device.connect_device_id))
+            .map(|device| AccountOldDevice {
+                connect_device_id: device.connect_device_id,
+                name: plain_name(&device.name),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let commands_may_approve = list
+        .as_ref()
+        .is_some_and(|list| commands::may_approve(&state.connect.home, list));
     let row = current.map(|current| current.row);
     let runs_elsewhere = list.as_ref().zip(row.as_ref()).is_some_and(|(list, row)| {
         list.host_of_server(&identity.server_id)
             .is_some_and(|host| host.record.computer_id != row.computer_id)
     });
-    let belongs_to = match (last.account_id, &link) {
-        (Some(account_id), _) => Some(AccountBelongsTo {
+    let belongs_to = match (last.had, &link) {
+        (Some((account_id, list_id)), _) => Some(AccountBelongsTo {
             account_id,
-            list_id: last.list_id,
+            list_id: Some(list_id),
             head: last.head,
         }),
         (None, Some(link)) => Some(AccountBelongsTo {
@@ -523,10 +663,19 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         new_list_id: row.as_ref().and_then(|row| row.other_list.clone()),
         belongs_to,
         branches,
+        devices_from_before,
+        commands_may_approve,
+        link_problem,
     })
 }
 
-fn branch(list: &TrustList) -> AccountBranch {
+fn branch(list: &TrustList, row: &AccountRow, server_id: &str) -> AccountBranch {
+    let removed = (list.host(&row.computer_id).is_none())
+        .then(|| list.removed_host(&row.computer_id))
+        .flatten();
+    let runs_elsewhere = list
+        .host_of_server(server_id)
+        .is_some_and(|host| host.record.computer_id != row.computer_id);
     AccountBranch {
         head: hex(&list.head()),
         count: list.len() as u32,
@@ -545,6 +694,12 @@ fn branch(list: &TrustList) -> AccountBranch {
             .iter()
             .map(|host| host.record.name.clone())
             .collect(),
+        account_closed: list.closed().is_some(),
+        computer_removed: removed.is_some(),
+        runs_elsewhere,
+        stops_agents: runs_elsewhere
+            || list.closed() == Some(true)
+            || (list.closed().is_none() && removed == Some(true)),
     }
 }
 
@@ -616,9 +771,21 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
     let home = &state.connect.home;
     let link = stored::load(home)
         .map_err(file_problem)?
-        .filter(|link| link.service_url == service && !restored);
-    let list = state.account.current().and_then(|current| current.list);
+        .filter(|link| link.service_url == service && !restored)
+        .filter(|link| state.account.unfit(link).is_none());
+    let current = state.account.current();
+    let list = current.as_ref().and_then(|current| current.list.clone());
+    // The offer is for another list when the account was deleted, when the service has another one
+    // for it, and when the person here accepted another one.
+    let accepted = state.store.account_last()?.accepted;
+    let list_counts = current.is_none_or(|current| {
+        let row = current.row;
+        row.state == AccountRowState::Attached
+            && row.other_list.is_none()
+            && accepted.is_none_or(|accepted| accepted == (row.account_id, row.list_id))
+    });
     if let Some(link) = &link
+        && list_counts
         && let Some(host) = list
             .as_ref()
             .and_then(|list| list.host_of_server(&identity.server_id))
@@ -635,10 +802,16 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
             platform: host.platform,
         });
     }
-    // The key of a link from before goes on, unless a list has let go of it.
-    let entries = state.store.trust_entries()?;
-    let keys = match link.filter(|link| !was_host_key(&entries, &link.keys.public_key)) {
-        Some(link) => link.keys.clone(),
+    // The key of a link from before goes on, unless it was offered and not approved here. Every
+    // other key of a link was in a list, and none comes back.
+    let mut keys = None;
+    if let Some(link) = link.filter(|link| link.list_id.is_none())
+        && !stored::is_withdrawn(home, &link.keys.public_key).map_err(file_problem)?
+    {
+        keys = Some(link.keys);
+    }
+    let keys = match keys {
+        Some(keys) => keys,
         None => stored::host_key(home, &service).map_err(file_problem)?,
     };
     let next = list.and_then(|list| list.next_epoch(&identity.server_id));
@@ -652,159 +825,212 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
     })
 }
 
+fn withdraw_offer(state: &AppState, p: AccountWithdrawOfferParams) -> Outcome<Empty> {
+    let service = service_address(&p.service)?;
+    let ask = AccountHostOfferParams {
+        service: service.clone(),
+        app: None,
+    };
+    let offer = host_offer(state, ask)?;
+    if offer.computer_id.is_some() {
+        return Err(refuse("This computer is in the account already.").into());
+    }
+    let key = from_base64url(&offer.host_key).unwrap_or_default();
+    stored::withdraw(&state.connect.home, &service, &key).map_err(file_problem)?;
+    Ok(Empty {})
+}
+
 fn refuse(message: &str) -> RpcError {
     RpcError::conflict(message)
 }
 
+/// What `account.attach` found to be true, before it changes anything.
+struct Joining {
+    service: String,
+    list: TrustList,
+    entries: Vec<Vec<u8>>,
+    keys: ComputerKeys,
+    epoch: u32,
+    /// The link from before lists that this computer had with the same account.
+    linked_as: Option<String>,
+}
+
+fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
+    let service = service_address(&p.service)?;
+    if state.account.current().is_some_and(|c| c.other.is_some()) {
+        return Err(refuse("Choose which version of the list is right first.").into());
+    }
+    if p.credential.is_empty() || p.credential.len() > 256 || p.email.len() > 320 {
+        return Err(RpcError::invalid("the sign-in of this computer is missing").into());
+    }
+    if p.entries.iter().map(String::len).sum::<usize>() > MAX_LIST_BYTES {
+        return Err(RpcError::invalid("the list is too long").into());
+    }
+    let entries: Vec<Vec<u8>> = p
+        .entries
+        .iter()
+        .map(|entry| from_base64url(entry))
+        .collect::<Option<_>>()
+        .ok_or_else(|| RpcError::invalid("an entry of the list is not base64url"))?;
+    let list = TrustList::verify(entries.iter().map(Vec::as_slice))
+        .map_err(|refusal| RpcError::invalid(format!("the list is not true: {refusal}")))?;
+    if list.account_id() != p.account_id || list.service() != service {
+        return Err(refuse("This list belongs to another account or service.").into());
+    }
+    if list.closed().is_some() {
+        return Err(refuse("This account was deleted.").into());
+    }
+
+    let home = &state.connect.home;
+    let link = stored::load(home)
+        .map_err(file_problem)?
+        .filter(|link| state.account.unfit(link).is_none());
+    let last = state.store.account_last()?;
+    let wanted = (p.account_id.clone(), hex(&list.id()));
+    let same = match (&last.had, &link) {
+        (Some(had), _) => *had == wanted,
+        (None, Some(link)) => link.account.id == p.account_id && link.service_url == service,
+        (None, None) => true,
+    };
+    let accepted = last.accepted.as_ref() == Some(&wanted);
+    if !same && !accepted {
+        return Err(refuse(
+            "This computer was used with another account or list. Accept the new one first.",
+        )
+        .into());
+    }
+    if last.had == Some(wanted)
+        && let Some(head) = last.head.as_deref().and_then(hash_from_hex)
+        && !list.knows(&head)
+        && !accepted
+    {
+        return Err(refuse("This computer has already seen a newer list than this one.").into());
+    }
+
+    let identity = state.store.server_identity()?;
+    let own = link
+        .as_ref()
+        .filter(|link| link.computer.computer_id == p.computer_id && link.service_url == service);
+    let keys = match own {
+        Some(link) => link.keys.clone(),
+        None => stored::host_key(home, &service).map_err(file_problem)?,
+    };
+    // Somebody at this computer said no to it, so no list makes it right.
+    if stored::is_withdrawn(home, &keys.public_key).map_err(file_problem)? {
+        return Err(refuse("This computer was not approved with a number that matched.").into());
+    }
+    let host = list.host(&p.computer_id).filter(|host| {
+        host.record.server_id == identity.server_id
+            && host.record.host_key[..] == keys.public_key[..]
+    });
+    let Some(host) = host else {
+        return Err(refuse("The list does not have this computer.").into());
+    };
+    let epoch = host.record.epoch;
+    // An older record of this data must not take back the number a newer one gave it.
+    if epoch < identity.epoch {
+        return Err(refuse("The list has an older record of this computer. Try again.").into());
+    }
+    let linked_as = link
+        .filter(|link| link.list_id.is_none())
+        .filter(|link| link.account.id == p.account_id && link.service_url == service)
+        .map(|link| link.computer.computer_id.clone());
+    Ok(Joining {
+        service,
+        list,
+        entries,
+        keys,
+        epoch,
+        linked_as,
+    })
+}
+
 async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStatus> {
     let _gate = state.account.gate.lock().await;
+    let (p, joining) = blocking(state, move |state| {
+        check_attach(state, &p).map(|joining| (p, joining))
+    })
+    .await?;
+    // Nobody is let in by one rule while the other one is on its way.
+    let stopped = state.connect.stop_link().await;
     let (gone, before) = blocking(state, move |state| {
-        let service = service_address(&p.service)?;
-        if state.account.current().is_some_and(|c| c.other.is_some()) {
-            return Err(refuse("Choose which version of the list is right first.").into());
-        }
-        if p.credential.is_empty() || p.credential.len() > 256 || p.email.len() > 320 {
-            return Err(RpcError::invalid("the sign-in of this computer is missing").into());
-        }
-        if p.entries.iter().map(String::len).sum::<usize>() > MAX_LIST_BYTES {
-            return Err(RpcError::invalid("the list is too long").into());
-        }
-        let entries: Vec<Vec<u8>> = p
-            .entries
-            .iter()
-            .map(|entry| from_base64url(entry))
-            .collect::<Option<_>>()
-            .ok_or_else(|| RpcError::invalid("an entry of the list is not base64url"))?;
-        let list = TrustList::verify(entries.iter().map(Vec::as_slice))
-            .map_err(|refusal| RpcError::invalid(format!("the list is not true: {refusal}")))?;
-        if list.account_id() != p.account_id || list.service() != service {
-            return Err(refuse("This list belongs to another account or service.").into());
-        }
-        if list.closed().is_some() {
-            return Err(refuse("This account was deleted.").into());
-        }
-
         let home = &state.connect.home;
         let link = stored::load(home).map_err(file_problem)?;
-        let last = state.store.account_last()?;
-        let list_id = hex(&list.id());
-        let wanted = (p.account_id.clone(), list_id.clone());
-        let same = match (&last.account_id, &link) {
-            (Some(account), _) => {
-                *account == p.account_id && last.list_id.as_ref().is_none_or(|id| *id == list_id)
-            }
-            (None, Some(link)) => link.account.id == p.account_id && link.service_url == service,
-            (None, None) => true,
-        };
-        let accepted = last.accepted == Some(wanted);
-        if !same && !accepted {
-            return Err(refuse(
-                "This computer was used with another account or list. Accept the new one first.",
-            )
-            .into());
-        }
-        if last.list_id.as_ref() == Some(&list_id)
-            && let Some(head) = last.head.as_deref().and_then(hash_from_hex)
-            && !list.knows(&head)
-            && !accepted
-        {
-            return Err(
-                refuse("This computer has already seen a newer list than this one.").into(),
-            );
-        }
-
-        let identity = state.store.server_identity()?;
-        let own = link
-            .as_ref()
-            .filter(|link| {
-                link.computer.computer_id == p.computer_id && link.service_url == service
-            })
-            .map(|link| link.keys.clone());
-        let keys = match own {
-            Some(keys) => keys,
-            None => stored::host_key(home, &service).map_err(file_problem)?,
-        };
-        let host = list
-            .host(&p.computer_id)
-            .filter(|host| {
-                host.record.server_id == identity.server_id
-                    && host.record.host_key[..] == keys.public_key[..]
-            })
-            .map(|host| host.record.clone());
-        let Some(host) = host else {
-            // Its key was let in once, for a computer that is gone or whose sign-in was lost. Only
-            // a new key can be let in, and the next offer has one.
-            if was_host_key(&entries, &keys.public_key) {
-                stored::forget_host_key(home, &service).map_err(file_problem)?;
-            }
-            return Err(refuse("The list does not have this computer.").into());
-        };
-
-        // An older record of this data must not take back the number a newer one gave it.
-        if host.epoch < identity.epoch {
-            return Err(refuse("The list has an older record of this computer. Try again.").into());
-        }
-
-        let linked_as = link
-            .as_ref()
-            .filter(|link| link.account.id == p.account_id && link.service_url == service)
-            .map(|link| link.computer.computer_id.as_str());
-        let listed = list.devices().iter();
-        let listed = listed.map(|device| device.record.agree_key.to_vec());
-        let gone = state.store.attach_account(&NewAccount {
-            service: &service,
-            account_id: &p.account_id,
-            email: &p.email,
-            computer_id: &p.computer_id,
-            list_id: &list_id,
-            head: &hex(&list.head()),
-            epoch: host.epoch,
-            entries: &entries,
-            linked_as,
-            listed: &listed.collect(),
-            ever: &ever_keys(&entries),
-        })?;
+        let list_id = hex(&joining.list.id());
+        // The file first. With a list that the database does not have it is refused, so whatever
+        // happens from here on lets nobody in, and signing in again helps.
         stored::save(
             home,
             &StoredLink {
-                service_url: service,
+                service_url: joining.service.clone(),
                 computer: ComputerLink {
                     computer_id: p.computer_id.clone(),
                     user_id: p.account_id.clone(),
                     credential: p.credential.clone(),
                 },
-                keys,
+                keys: joining.keys,
                 account: AccountInfo {
                     id: p.account_id.clone(),
                     email: p.email.clone(),
                     name: String::new(),
                 },
                 linked_at: now_ms(),
+                list_id: Some(list_id.clone()),
             },
         )
         .map_err(|error| file_problem(error.to_string()))?;
+        let listed = joining.list.devices().iter();
+        let listed = listed.map(|device| device.record.agree_key.to_vec());
+        let attached = state.store.attach_account(&NewAccount {
+            service: &joining.service,
+            account_id: &p.account_id,
+            email: &p.email,
+            computer_id: &p.computer_id,
+            list_id: &list_id,
+            head: &hex(&joining.list.head()),
+            epoch: joining.epoch,
+            entries: &joining.entries,
+            linked_as: joining.linked_as.as_deref(),
+            listed: &listed.collect(),
+            ever: &ever_keys(&joining.entries),
+        });
+        let gone = match attached {
+            Ok(gone) => gone,
+            Err(error) => {
+                let back = match &link {
+                    Some(link) => stored::save(home, link),
+                    None => stored::clear(home),
+                };
+                if let Err(error) = back {
+                    tracing::error!(%error, "could not put the link file back");
+                }
+                return Err(error.into());
+            }
+        };
         let row = state
             .store
             .account()?
             .ok_or_else(|| RpcError::internal("internal error"))?;
-        state.account.set(Some(Current {
+        state.account.set(Current {
             row,
-            list: Some(Arc::new(list)),
+            list: Some(Arc::new(joining.list)),
             other: None,
             before: Arc::new(state.store.devices_from_before()?),
-        }));
+        });
         Ok((
             gone,
             link.filter(|link| link.computer.computer_id != p.computer_id),
         ))
     })
     .await?;
+    drop(stopped);
     drop_devices(state, gone);
     if let Some(before) = before {
         // It has no place in the list, so its registration is of no use to anyone.
         tokio::spawn(unlink(before));
     }
     state.engine.look_again();
+    state.account.look_at_service();
     announce(state);
     blocking(state, status).await
 }
@@ -822,22 +1048,25 @@ async fn unlink(link: StoredLink) {
 
 async fn detach(state: &AppState, p: AccountDetachParams) -> Outcome<AccountStatus> {
     let _gate = state.account.gate.lock().await;
-    let stop = p.stop_agents;
+    // The connection first, and to its end: no session may be judged without the list.
+    let stopped = state.connect.stop_link().await;
     let (gone, before) = blocking(state, move |state| {
-        // The database first: when the file stays behind, nothing runs that it names.
         let home = &state.connect.home;
         let link = stored::load(home).ok().flatten();
-        let gone = state.store.detach_account(stop)?;
-        state.account.set(None);
-        stored::remove(home).map_err(|error| file_problem(error.to_string()))?;
+        let gone = state.store.detach_account(p.stop_agents)?;
+        state.account.clear();
+        if let Err(error) = stored::clear(home) {
+            // It opens nothing: its list is one that the database does not have any more.
+            // `link_problem` says that it is there.
+            tracing::error!(%error, "could not delete the file with this computer's sign-in");
+        }
         Ok((gone, link))
     })
     .await?;
-    if stop {
-        state.engine.stop_runs().await;
-    } else {
-        state.engine.look_again();
-    }
+    drop(stopped);
+    // Whatever holds the agents now, ended runs or not, is in the database.
+    state.engine.stop_held_runs().await;
+    state.engine.look_again();
     drop_devices(state, gone);
     if let Some(before) = before {
         tokio::spawn(unlink(before));
@@ -860,6 +1089,7 @@ fn trust_new_list(state: &AppState, p: AccountTrustNewListParams) -> Outcome<Acc
 fn link_credential(state: &AppState) -> Outcome<AccountLinkCredential> {
     let link = stored::load(&state.connect.home)
         .map_err(file_problem)?
+        .filter(|link| state.account.unfit(link).is_none())
         .ok_or_else(|| RpcError::invalid("This computer is not linked to an account."))?;
     Ok(AccountLinkCredential {
         service: link.service_url.clone(),

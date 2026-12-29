@@ -35,10 +35,10 @@ pub use attachments::{
     MediaLibraryQuery, NewStandaloneChatAttachment, StandaloneLibraryAttachment,
 };
 pub use chat::{
-    CHAT_CALLBACK_RETENTION_MS, CHAT_DELIVERY_RETENTION_MS, CHAT_PAIR_CODE_LIFETIME_MS,
-    CHAT_RATE_LIMIT_WINDOW_MS, ConsumeCallbackOutcome, NewChatCallback, NewChatDelivery,
-    StoredChatBridge, StoredChatCallback, StoredChatDelivery, generate_callback_token,
-    generate_chat_pair_code,
+    CHAT_CALLBACK_RETENTION_MS, CHAT_DELIVERY_RETENTION_MS, CHAT_KEPT_HOOK_LIFETIME_MS,
+    CHAT_PAIR_CODE_LIFETIME_MS, CHAT_RATE_LIMIT_WINDOW_MS, ConsumeCallbackOutcome, KeptChatHook,
+    NewChatCallback, NewChatDelivery, StoredChatBridge, StoredChatCallback, StoredChatDelivery,
+    generate_callback_token, generate_chat_pair_code,
 };
 pub use company::{
     Admission, Admitted, BudgetRoom, LaneBlock, MAX_THREADS_AT_ONCE, OwnerLimit, RunLane,
@@ -69,7 +69,7 @@ pub use company::{
     BotFileProblem, BotFileQuestionChange, BotFileReview, BotFileRow, BotReviewSource,
     BotReviewState, BotText,
 };
-pub use company::{BotView, ChatView, EntryView};
+pub use company::{BotView, ChatPageView, ChatView, EntryView};
 pub use company::{
     ChatForRun, ChatLine, ChatStart, ChatSummary, OpenWork, RunRefusal, START_MAX_CHARS,
     SUMMARY_MAX_CHARS, SummaryKind, SummaryProblem, SummaryState, SummaryWork, ThreadStatus,
@@ -93,7 +93,7 @@ pub use models::CachedModelCatalog;
 pub use openrouter::StoredOpenRouterConfig;
 pub use operator::OperatorUsage;
 pub use push::{StoredSubscription, VAPID_PRIVATE_SETTING};
-pub use secret::new_token;
+pub use secret::{access_proof, hmac_sha256, new_token};
 pub use standalone_chat::{
     ExpectedStandaloneChatCompaction, ExpectedStandaloneChatConfig, NewStandaloneChat,
     StandaloneChatCost, StandaloneChatFinish, StandaloneChatPatch, StoredStandaloneChat,

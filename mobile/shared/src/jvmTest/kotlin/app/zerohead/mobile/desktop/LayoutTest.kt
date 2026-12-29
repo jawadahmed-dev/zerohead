@@ -5,16 +5,12 @@ package app.zerohead.mobile.desktop
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.test.KeyInjectionScope
 import androidx.compose.ui.test.isFocused
 import app.zerohead.mobile.screens.word
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.withKeyDown
-import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.geometry.Offset
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestPhone
@@ -24,13 +20,20 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A key as the window gets it: what has the focus is asked first, and the window itself when nothing has it. */
+/**
+ * A key as the window gets it: what has the focus is asked first, and the window itself when nothing has
+ * it or wants it. On the main thread, which `performKeyInput` is not on: a screen that Enter opened there
+ * was only half open.
+ */
 internal fun TestPhone.key(at: TestDesk, key: Key, control: Boolean = false, shift: Boolean = false, alt: Boolean = false) {
-    fun KeyInjectionScope.held(on: Boolean, which: Key, block: () -> Unit) = if (on) withKeyDown(which) { block() } else block()
+    fun event(type: KeyEventType) = KeyEvent(key, type, isCtrlPressed = control, isShiftPressed = shift, isAltPressed = alt)
     val focused = ui.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty()
-    if (focused) ui.onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }.performKeyInput {
-        held(control, Key.CtrlLeft) { held(shift, Key.ShiftLeft) { held(alt, Key.AltLeft) { pressKey(key) } } }
-    } else main { at.desk.keys.after(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = control, isShiftPressed = shift, isAltPressed = alt)) }
+    val root = if (focused) ui.onAllNodes(isRoot()).fetchSemanticsNodes().last().root else null
+    main {
+        val taken = root?.sendKeyEvent(event(KeyEventType.KeyDown)) == true
+        if (!taken) at.desk.keys.after(event(KeyEventType.KeyDown))
+        root?.sendKeyEvent(event(KeyEventType.KeyUp))
+    }
     ui.waitForIdle()
 }
 

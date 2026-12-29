@@ -80,12 +80,16 @@ internal fun chooseFiles(title: String, kinds: List<String>, several: Boolean = 
 
 /** Asks where to save and writes it there. The system asks before it replaces a file. */
 internal suspend fun saveAs(name: String, bytes: ByteArray) {
-    val dialog = FileDialog(DesktopWindow.frame, "Save", FileDialog.SAVE)
+    val to = chooseTarget("Save", name)
+    if (to != null) withContext(Dispatchers.IO) { to.writeBytes(bytes) }
+}
+
+/** Asks where to write a file called [name]. */
+internal fun chooseTarget(title: String, name: String): File? {
+    val dialog = FileDialog(DesktopWindow.frame, title, FileDialog.SAVE)
     dialog.file = name
     dialog.isVisible = true
-    val to = dialog.files.firstOrNull()
-    dialog.dispose()
-    if (to != null) withContext(Dispatchers.IO) { to.writeBytes(bytes) }
+    return dialog.files.firstOrNull().also { dialog.dispose() }
 }
 
 @Composable
@@ -146,7 +150,7 @@ private class LineRecording : PhoneRecording {
 }
 
 /** Shows a file with the program the system has for it. "Share" is "save a copy" on a computer. */
-private object SystemViewer : PhoneFileViewer {
+internal object SystemViewer : PhoneFileViewer {
     // Gone with the app, and what a crash left behind after a day.
     private val folder: Path by lazy {
         val all = privateFolder(Path.of(System.getProperty("java.io.tmpdir"), "zerohead-app-${System.getProperty("user.name").filter(Char::isLetterOrDigit)}"))
@@ -155,14 +159,17 @@ private object SystemViewer : PhoneFileViewer {
         Files.createTempDirectory(all, "open-").also { mine -> Runtime.getRuntime().addShutdownHook(Thread { mine.toFile().deleteRecursively() }) }
     }
 
+    /** A copy in a folder of its own, so that it keeps its name. */
+    internal fun write(file: PhoneFile): File =
+        Files.createTempDirectory(folder, "file-").resolve(fileName(file.name, file.mime)).also { Files.write(it, file.bytes) }.toFile()
+
     override suspend fun view(file: PhoneFile) = withContext(Dispatchers.IO) {
         check(!GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
             "This computer has no program set up to open files. Save a copy instead."
         }
-        val copy = Files.createTempDirectory(folder, "file-").resolve(fileName(file.name, file.mime))
-        Files.write(copy, file.bytes)
+        val copy = write(file)
         try {
-            Desktop.getDesktop().open(copy.toFile())
+            Desktop.getDesktop().open(copy)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

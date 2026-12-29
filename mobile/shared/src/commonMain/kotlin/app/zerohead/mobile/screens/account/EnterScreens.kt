@@ -112,10 +112,10 @@ private fun ConfirmEmailScreen(account: Account, entering: Entering, email: Stri
     LaunchedEffect(entering) { if (!sent) send() }
     Card(pad = 20.dp) {
         Head("Type the 6 digits", "We sent them to $email. This proves that the address is yours. They work for 10 minutes. Look in the spam folder too.")
-        Field("The 6 digits") { DigitsInput(code, { code = it }, "The 6 digits", !work.busy || !sent, ::go) }
+        Field("The 6 digits") { DigitsInput(code, { code = it }, "The 6 digits", !work.busy || !sent, { go() }) }
         if (again) Alert("New digits are on their way. The ones before do not work any more.", tone = AlertTone.SUCCESS)
         work.error?.let { Alert(it) }
-        Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::go)
+        Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { go() })
         PlainButton("Send the digits again", enabled = !work.busy, onClick = { send() })
     }
 }
