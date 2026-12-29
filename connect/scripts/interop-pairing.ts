@@ -217,7 +217,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await firstCompany.fill("Acme Robotics");
       await computerPage.getByRole("button", { name: "Create company" }).click();
     }
-    await computerPage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 30_000 });
+    await computerPage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 30_000 });
     await computerPage.goto("/settings/devices");
     const card = computerPage.getByTestId("pair-device");
 
@@ -286,7 +286,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await devicePage.getByLabel("Name of this device").fill("Chrome on Mac");
       await devicePage.getByRole("button", { name: "Pair this device" }).click();
       // The computer's own app, through the encrypted relay: its shell, with the Settings link.
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await shot(devicePage, "device-opened");
       await audit(devicePage, "the opened computer");
       const mine = proxy.requests.slice(mark).filter((r) => r.path.startsWith("/api/auth/") && r.path !== "/api/auth/get-session");
@@ -319,7 +319,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
 
     await check(`${viewport.name}: the device comes back later with no code, and its Settings say it is paired`, async () => {
       await devicePage.reload();
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await devicePage.goto("/settings/devices");
       await devicePage.getByText(/Paired with a code/).first().waitFor({ timeout: 30_000 });
       await devicePage.getByRole("button", { name: /Forget this device/ }).waitFor();
@@ -350,7 +350,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await shot(devicePage, "device-refused");
       await row.getByRole("button", { name: "Allow" }).click();
       await devicePage.reload();
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
     });
 
     await check(`${viewport.name}: removing the device on the computer ends it, and it has to pair again`, async () => {

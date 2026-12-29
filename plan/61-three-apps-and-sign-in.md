@@ -366,7 +366,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 - An entry is valid only if its signer had the right at that point of the chain.
 - An entry that would leave more than 3 devices with `may_approve`, or none, is invalid. **This is how computers enforce the limit themselves.** A host is not a device and does not count here.
-- The recovery key is made from the code's 30 characters (150 random bits) with HKDF, on the device. Only its public half leaves it. `recover` is the only entry it can sign. It must remove enough devices to keep the limit of 3.
+- The recovery key is made from the code's 30 characters (150 random bits) with HKDF, on the device. Only its public half leaves it. The ID of the list's first device is mixed in, so that Connect cannot use the public half for a list of its own that the code would fit. `recover` is the only entry it can sign. It must remove enough devices to keep the limit of 3.
 - A host or app keeps the list's ID and the newest entry it has seen, and only ever moves forward along one chain. A second branch is refused and shown as a warning.
 - Connect adds an entry only if it follows the newest one (compare and swap). The loser of two entries at once signs again.
 

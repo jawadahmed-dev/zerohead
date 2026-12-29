@@ -104,6 +104,8 @@ ALTER TABLE devices ADD COLUMN may_approve INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE devices ADD COLUMN joined_session TEXT REFERENCES session(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX devices_sign_key ON devices(user_id, key_id) WHERE key_id IS NOT NULL;
 CREATE INDEX devices_joined_session ON devices(joined_session) WHERE joined_session IS NOT NULL;
+-- Sessions that ran out are looked for every few minutes, and go.
+CREATE INDEX session_expires ON session(expiresAt);
 
 ALTER TABLE computers ADD COLUMN server_id TEXT;
 ALTER TABLE computers ADD COLUMN local_app TEXT;

@@ -39,11 +39,11 @@ chapters:
       to: /docs/using-zerohead/company-memory
   - id: away
     headline: On your computer, and in your pocket.
-    copy: zerohead runs on your own machine. Pair your phone once to answer from anywhere. The connection is end-to-end encrypted, and you open nothing on your network.
+    copy: zerohead runs on your own machine. Sign in on your phone, approve it once on your computer, and answer from anywhere. The connection is end-to-end encrypted, and you open nothing on your network.
     more: Prefer Telegram, Slack or WhatsApp? It can ask you there too, through that service.
     link:
       label: Use it from your phone
-      to: /docs/using-zerohead/remote-access
+      to: /docs/get-started/sign-in#add-your-next-phone-or-computer
 limits:
   - title: You see the exact words
     copy: What goes out through a connected app waits until you say yes, unless you decide otherwise. You read what is really sent.
@@ -54,14 +54,16 @@ limits:
 faq:
   title: Common questions
   items:
+    - question: Do I need an account?
+      answer: Yes, a free one. It holds your email address and the list of your devices, so your phone finds your computer and nobody else gets in. Your agents and everything they make stay on your own computer. When our service is down, zerohead on that computer keeps working.
     - question: Where are my files, memory and passwords kept?
-      answer: On your own computer. Each company has its own folder there, and the keys of connected apps are sealed on disk. Your work leaves your computer only through what you turn on or connect, such as the AI services your agents use, a connected app or a chat app. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
+      answer: On your own computer. Each company has its own folder there, and the keys of connected apps are sealed on disk. We have only what your account needs, such as your email address and the list of your devices. Your work leaves your computer only through what you turn on or connect, such as the AI services your agents use, a connected app or a chat app. zerohead itself checks once a day for updates and sends usage statistics (counts and a random install ID, never names, messages or files). You can turn both off in Settings.
     - question: Which AI agents can I use, and do I pay for them separately?
-      answer: Claude Code, Codex, Antigravity, OpenCode, Cursor and Pi work out of the box, and so can your own scripts and web services. You use the subscriptions or keys you already have, and zerohead adds no fee of its own.
+      answer: Claude Code, Codex, Antigravity, OpenCode, Cursor and Pi work out of the box. So do seven more, such as Gemini CLI and GitHub Copilot, and your own scripts and web services. You use the subscriptions or keys you already have, and zerohead adds no fee of its own.
     - question: How does it prevent surprise bills?
       answer: Every piece of work ends, and nothing that failed starts again by itself. You set a monthly limit in dollars. When it is reached, or when it cannot be checked, no new work starts until you decide. Outside actions through connected apps wait for your yes unless you change that.
     - question: Can I use it from my phone?
-      answer: Yes. zerohead Connect pairs your phone with your computer over an end-to-end encrypted connection, and you open nothing on your network. You can also answer in Telegram, Slack or WhatsApp. Those messages pass through that service, and you can choose to send titles only.
+      answer: Yes, with the Android app. You sign in on the phone and approve it once on your computer. The connection is end-to-end encrypted, and you open nothing on your network. There is no iPhone app, but on any phone you can answer in Telegram, Slack or WhatsApp. Those messages pass through that chat service, and you can choose to send titles only.
   licenseQuestion: What does zerohead cost, and what is the license?
 guides:
   useCases:

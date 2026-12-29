@@ -19,7 +19,7 @@ const shots = process.argv[2] && resolve(process.argv[2])
 if (shots) await mkdir(shots, { recursive: true })
 
 const pagesOfBuild = report.paths
-assert.equal(pagesOfBuild.length, 58)
+assert.equal(pagesOfBuild.length, 62)
 const { policy, buildId, rules, longest } = await run(output, true, exportedRoutes(pagesOfBuild), Boolean(analyticsId))
 assert.equal(buildId, report.buildId)
 assert.equal(rules, report.csp.rules)
@@ -329,11 +329,11 @@ for (const scheme of ['dark', 'light']) {
     if (everywhere && ps1.status() !== 200) fail(`${scheme}: /install.ps1 answered ${ps1.status()}`)
     if (!everywhere && ps1.status() !== 404) fail(`${scheme}: /install.ps1 answered ${ps1.status()} with macOS and Windows off`)
 
-    // Copy button (a code block on Pair a browser, there in both positions).
-    await page.goto(url + '/docs/get-started/pair-a-browser', { waitUntil: 'networkidle' })
-    await page.locator('.code-block', { hasText: 'zerohead pair' }).first().locator('.copy').click()
+    // Copy button (a code block on Sign in, there in both positions).
+    await page.goto(url + '/docs/get-started/sign-in', { waitUntil: 'networkidle' })
+    await page.locator('.code-block', { hasText: 'zerohead sign-in' }).first().locator('.copy').click()
     const copied = await page.evaluate(() => navigator.clipboard.readText())
-    if (!copied.includes('zerohead pair')) fail(`${scheme}: the copy button copied ${JSON.stringify(copied)}`)
+    if (!copied.includes('zerohead sign-in')) fail(`${scheme}: the copy button copied ${JSON.stringify(copied)}`)
 
     // Search: Ctrl K opens it, typing finds pages, Enter follows a result, Escape closes it.
     await page.keyboard.press('Control+k')
@@ -350,7 +350,7 @@ for (const scheme of ['dark', 'light']) {
     await input.press('Enter')
     await page.waitForFunction(() => location.pathname === '/docs/using-zerohead/budgets-and-approvals')
     await page.goBack({ waitUntil: 'load' })
-    await page.waitForURL(url + '/docs/get-started/pair-a-browser')
+    await page.waitForURL(url + '/docs/get-started/sign-in')
     await page.goForward({ waitUntil: 'load' })
     await page.getByRole('heading', { level: 1, name: 'Budgets and approvals' }).waitFor()
     await page.reload({ waitUntil: 'networkidle' })
@@ -446,10 +446,10 @@ for (const scheme of ['dark', 'light']) {
     await page.waitForTimeout(300)
     if (!(await focusedIsMenu())) fail(`${scheme} 360: closing search opened from the menu did not return focus to the menu button`)
     await page.getByRole('button', { name: 'Menu' }).click()
-    await page.locator('#site-menu .tree a', { hasText: 'Pair a browser' }).click()
-    await page.waitForURL(url + '/docs/get-started/pair-a-browser')
+    await page.locator('#site-menu .tree a', { hasText: 'Sign in' }).click()
+    await page.waitForURL(url + '/docs/get-started/sign-in')
     await page.locator('#site-menu').waitFor({ state: 'hidden', timeout: 3000 }).catch(() => fail(`${scheme} 360: the menu stayed open after a link`))
-    await noSideScroll(page, `${scheme} 360 pair`)
+    await noSideScroll(page, `${scheme} 360 sign in`)
     await context.close()
   }
 }
@@ -522,6 +522,8 @@ async function checkHttp() {
     ['/docs', INSTALL, 301], ['/docs/', INSTALL, 301],
     ['/docs/get-started/quickstart', INSTALL, 301],
     ['/docs/get-started/build-from-source', '/docs/contributing/build-from-source', 301],
+    ['/docs/get-started/pair-a-browser', '/docs/get-started/sign-in', 301],
+    ['/docs/using-zerohead/remote-access', '/docs/using-zerohead/account-and-devices', 301],
     [INSTALL + '/', INSTALL, 307], [INSTALL + '.html', INSTALL, 307],
     ['/stats/', '/stats', 307], ['/404.html', '/404', 307],
   ]) {
@@ -839,7 +841,7 @@ async function checkSearchStates() {
       requests++
       return requests === 1 ? route.fulfill({ status: 200, body: 'unavailable' }) : route.continue()
     })
-    await page.goto(url + '/docs/get-started/pair-a-browser', { waitUntil: 'networkidle' })
+    await page.goto(url + '/docs/get-started/sign-in', { waitUntil: 'networkidle' })
     assert.equal(requests, 0)
     const opener = page.getByRole('button', { name: 'Search the docs', exact: true })
     await opener.click()
@@ -847,10 +849,10 @@ async function checkSearchStates() {
     const input = page.getByPlaceholder('Search the docs')
     await input.fill('zzzznomatchingsectionzzzz')
     await page.getByText('No results found.').waitFor()
-    await input.fill('pair the first browser')
-    const section = page.locator('[role="option"][href="/docs/get-started/pair-a-browser#pair-the-first-browser"]')
+    await input.fill('save your recovery code')
+    const section = page.locator('[role="option"][href="/docs/get-started/sign-in#save-your-recovery-code"]')
     await section.click()
-    await page.waitForURL('**/pair-a-browser#pair-the-first-browser')
+    await page.waitForURL('**/sign-in#save-your-recovery-code')
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
     await page.keyboard.press('Meta+k')
     await input.waitFor()

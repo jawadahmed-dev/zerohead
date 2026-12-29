@@ -42,12 +42,20 @@ on:
         description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64)'
         type: string
         default: ""
+      update:
+        description: Write the test vectors and event fixtures again (the result is the artifact changed-files)
+        type: boolean
+        default: false
       connect:
         description: 'The Connect service: arguments of vitest, or "all" (its types are checked too)'
         type: string
         default: ""
       interop:
         description: The real Connect service, computer and browser together (pnpm --dir connect interop)
+        type: boolean
+        default: false
+      site:
+        description: The website's types, tests, export, links and policy
         type: boolean
         default: false
 
@@ -123,7 +131,9 @@ jobs:
         shell: bash
         env:
           LISTS: ${{ inputs.rust }}
+          UPDATE: ${{ inputs.update }}
         run: |
+          [ "$UPDATE" != true ] || export ZEROHEAD_UPDATE_VECTORS=1 ZEROHEAD_UPDATE_FIXTURES=1
           failed=0
           while IFS= read -r list; do
             read -ra words <<<"$list"
@@ -138,7 +148,7 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          git add -A -- contract/generated
+          git add -A -- contract connect/protocol
           git diff --cached > "$RUNNER_TEMP/changed.patch"
 
       - uses: actions/upload-artifact@v4
@@ -377,3 +387,33 @@ jobs:
             connect/interop-screenshots
           retention-days: 3
           if-no-files-found: ignore
+
+  site:
+    name: Website
+    if: inputs.site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm generate
+      - run: pnpm links
+      - run: node scripts/csp.mjs --verify out

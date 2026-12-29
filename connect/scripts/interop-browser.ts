@@ -958,7 +958,9 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       assert((await page.getByTestId("connection-problem").getAttribute("data-kind")) === "device_removed", "not shown as removed");
       await shot("13-device-removed", page, true);
       await other.getByRole("button", { name: /Register this device again/ }).click();
-      await other.getByRole("heading", { name: "Your computers" }).waitFor();
+      // The only computer opens at once, so the list of computers is not there to be waited for.
+      // It shows the first company, because it does not know which one the other browser chose.
+      await visible(/^ZH-COMPANY/, other).waitFor({ timeout: 30_000 });
       await second.close();
       // Free the slot again, then register the first browser again.
       for (const device of (await accountApi("GET", "/v1/devices"))["devices"] as Json[]) {
