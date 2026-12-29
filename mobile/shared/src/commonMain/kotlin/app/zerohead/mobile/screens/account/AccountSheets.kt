@@ -15,12 +15,13 @@ import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Installation
 import app.zerohead.mobile.account.Member
-import app.zerohead.mobile.account.MemberState
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
+import app.zerohead.mobile.account.letInBy
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.connect.AccountSession
@@ -128,22 +129,17 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
     TextLink("I do not know it") { byEmail = true }
 }
 
-/** Everything that [one] let in, and what those let in after it. Not this device. */
-private fun letInBy(state: MemberState, one: Installation): List<Installation> {
-    val by = mutableSetOf(one.device?.id ?: return emptyList())
-    do {
-        val more = state.list.devices.filter { it.addedBy in by }.map { it.id }
-    } while (by.addAll(more))
-    return state.installations.filter { it.device != null && it.device.id in by && it.device.id != state.saved.keyId && it.key != one.key }
-}
-
 @Composable
-private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
+private fun RemoveSheet(account: Account, member: Member, asked: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
+    val state by member.state.collectAsStateWithLifecycle()
+    // As it is now, because it can let more in while this is open.
+    val one = state.installations.firstOrNull { it.key == asked.key } ?: asked
     val name = shown(one.name)
-    val state = member.state.value
+    val first = remember { state.list }
     // For a stolen device: what it let in may be the thief's.
-    val approved = letInBy(state, one)
+    val letIn = state.list.letInBy(setOfNotNull(one.device?.id))
+    val approved = state.installations.filter { it.device != null && it.device.id in letIn && it.device.id != state.saved.keyId && it.key != one.key }
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
     // A zerohead that goes on without its app counts as a device of its own.
@@ -155,8 +151,9 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
         main = {
             OutlineButton("Remove", enabled = !work.busy) {
+                val seen = state.list
                 work.run {
-                    account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop) }
+                    account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop, seen) }
                     onRemoved()
                 }
             }
@@ -174,7 +171,10 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
             TicketText("$name let these in, or one of them did. If it was stolen, tick the ones you do not know, and they go with it.")
             for (other in approved) Check(
                 shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy,
-                hint = other.hosts.takeIf { it.isNotEmpty() }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
+                hint = listOfNotNull(
+                    "New since you opened this".takeIf { other.device?.let { first.device(it.id) } == null },
+                    other.hosts.takeIf { it.isNotEmpty() }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
+                ).joinToString(". ").ifEmpty { null },
             )
         }
         if (one.device != null && state.list.hosts.any { it.record.computerId !in removed }) {
@@ -312,7 +312,11 @@ private fun DeleteWithoutRight(account: Account, platform: Platform, member: Mem
         TicketText("A device that can approve others deletes the account at once. From here it takes 7 days, and each of your devices can stop it.")
         val signedIn = session
         if (signedIn == null) SignInAgain(again, platform, work.busy)
-        else DeleteByEmail({ account.connect.sendCode(signedIn, "delete") }, { account.connect.askDeletion(signedIn, it) }) { account.stay { account.forgetMember() } }
+        else DeleteByEmail({ account.connect.sendCode(signedIn, "delete") }, { digits ->
+            // An account with a list goes after a week, or at once with an entry of a device that may approve.
+            // Nobody signed one here, so "it is gone" cannot be right, and nothing is given up for it.
+            account.connect.askDeletion(signedIn, digits) ?: throw AccountProblem("zerohead Connect says that your account is gone already, but none of your devices signed that. So nothing was deleted on this ${platform.noun}. Look at your account again later.")
+        }) {}
     }
 }
 

@@ -4,12 +4,14 @@ import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.ConnectJson
 import app.zerohead.mobile.connect.bytesOrNull
 import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.readEntry
 import app.zerohead.mobile.trust.toHex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -101,7 +103,7 @@ internal data class SavedEntering(
     val refused: Begun? = null,
 ) {
     /** Something may have come of it, so its keys are not given up for another sign-in. */
-    val unfinished: Boolean get() = begun != null || join != null
+    val unfinished: Boolean get() = begun != null || join != null || refused != null
 }
 
 /** A list, or a way back into one, that was sent. Its answer can be lost, so it is kept until it is known. */
@@ -115,6 +117,8 @@ internal data class Begun(
     /** Computers of lost devices that did not fit in, and whether their agents stop. */
     val computers: List<String> = emptyList(),
     val stopAgents: Boolean = true,
+    /** Lost devices that were ticked after these entries had been signed. They go right afterwards. */
+    val devices: List<Hex> = emptyList(),
     /** The credential of a computer from before, for the first list of an older account. */
     val proof: String? = null,
     /** When the list begins again. */
@@ -178,6 +182,8 @@ internal suspend fun Platform.entering(session: AccountSession) = SavedEntering(
 /** Gives up a try to get in, with its keys. What this device had before stays, whatever the service says. */
 internal suspend fun Platform.forgetEntering() {
     val entering = saved<SavedEntering>(ENTERING) ?: return
+    // Still good at its place, so what is here goes on looking for it.
+    entering.refused?.let { refused -> saved<SavedMembership>(MEMBERSHIP)?.let { save(MEMBERSHIP, it.copy(refused = it.refused + refused.asSent())) } }
     save<SavedEntering>(ENTERING, null)
     keys(entering.spare).delete()
 }
@@ -192,5 +198,8 @@ internal suspend fun Platform.freshDevice(why: String, spare: Boolean): FreshDev
     val key = keys.sign.createNew(why)
     return FreshDevice(DeviceRecord(key.publicKey.toHex(), keys.agree.loadOrCreate().publicKey.toHex(), recordName(deviceName), system), key)
 }
+
+/** A way back in that was refused, as a member remembers it. */
+internal suspend fun Begun.asSent() = SavedSent(readEntry(entries.first().fromBase64Url()).entry.number.toInt(), entries, recovery = SavedRecovery(recoveryKey, 0))
 
 internal fun List<ByteArray>.asText(): List<String> = map { it.toBase64Url() }

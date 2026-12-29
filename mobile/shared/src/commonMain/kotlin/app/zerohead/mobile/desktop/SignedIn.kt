@@ -355,7 +355,8 @@ class SignedIn(
 
     /** What the person has to decide about the zerohead here before the app is of use, if anything. */
     private fun needsAdding(said: ServerAccount?, member: MemberState): Boolean =
-        said != null && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
+        // With two lists that question comes first.
+        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
 
     // Drawing
 
@@ -391,11 +392,16 @@ class SignedIn(
         when {
             joiner != null -> AddingScreen(this, account, joiner)
             busy != null -> SettingUpScreen(this, busy)
-            comparing && said?.state == "branch" -> BranchScreen(this, said, now.list) { comparing = false }
+            comparing && said != null && said.branches.isNotEmpty() -> BranchScreen(this, said, now.list) { comparing = false }
             said != null && needsAdding(said, now) -> AddThisComputerScreen(this, account, platform, said, now)
             here == null && !state.looking && !state.elsewhere -> WhereScreen(this, account, now, others)
             else -> Column(Modifier.fillMaxSize()) {
-                if (said?.state == "branch") Line("The zerohead on this computer has two different lists of your devices. Until you choose, only devices that are in both can open it from elsewhere.", trouble) {
+                // Also after it was taken out of the account: the other list can be the right one.
+                if (said != null && said.branches.isNotEmpty()) Line(
+                    if (said.state == "branch") "The zerohead on this computer has two different lists of your devices. Until you choose, only devices that are in both can open it from elsewhere."
+                    else "The zerohead on this computer has two different lists of your devices. In the one it goes by it is not in your account any more. If the other one is right, choose it.",
+                    trouble,
+                ) {
                     Button("Look at both") { comparing = true }
                 }
                 Box(Modifier.weight(1f)) { app() }

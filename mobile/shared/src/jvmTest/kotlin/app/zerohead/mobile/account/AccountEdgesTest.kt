@@ -613,4 +613,87 @@ class AccountEdgesTest {
         assertTrue("Laptop" in service.list!!.devices.map { it.record.name })
         assertEquals("Laptop", phone.member!!.state.value.saved.turnedUp.singleOrNull()?.letIn(), "nobody says that it is in")
     }
+
+    /** The same bytes go first, and what the person ticked since then goes right after them. */
+    @Test
+    fun aRefusedWayBackInGoesOutAgainWithWhatWasTickedSince() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        laptop.entering().checkCode(code)
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        assertNotNull(laptop.member)
+        assertEquals(signed, service.entries.drop(1).take(signed.size))
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        assertEquals(emptyList(), laptop.member!!.state.value.saved.refused)
+        assertNull(laptop.notice)
+    }
+
+    /** It was refused, and is in the list all the same when the person looks again. */
+    @Test
+    fun aRefusedWayBackInThatCountsAfterAllLetsTheDeviceIn() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val refused = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused)
+        service.put(refused.entries.single().fromBase64Url())
+        service.devices += StandInConnect.Device("device-late", refused.keyId, "Laptop", app.zerohead.mobile.connect.credentialHash(refused.credential), seen = service.now())
+        laptop.entering().begin()
+        assertEquals(refused.keyId, laptop.member?.state?.value?.saved?.keyId)
+    }
+
+    /** Signing out while the answer to the code is missing: it had worked, so the person is in and is told. */
+    @Test
+    fun signingOutWhileAWayBackInIsOnItsWay() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lose = "POST /v1/trust/recover"
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertIs<EnterStep.Failed>(laptop.entering().step.value)
+        val before = platform.secrets.get(ENTERING)
+        service.down = true
+        assertFailsWith<AccountProblem> { laptop.stopEntering() }
+        assertEquals(before, platform.secrets.get(ENTERING))
+        service.down = false
+        laptop.stopEntering()
+        assertNotNull(laptop.member)
+        assertTrue("was let in before that could be stopped" in laptop.notice.orEmpty())
+        assertNotNull(platform.signingKeys.load("test"))
+    }
+
+    /** The stolen phone lets another one in while its owner looks at the page that removes it. */
+    @Test
+    fun removingADeviceStopsWhenItLetInAnother() = world {
+        val (_, phone) = first()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        phone.member!!.sync()
+        val seen = phone.member!!.state.value.list
+        val id = stolen.member!!.state.value.saved.keyId
+        val (_, other, next) = ask(stolen, "Another")
+        next.theyMatch()
+        stolen.approver!!.theyMatch(Decision())
+        eventually("the other one to be in") { other.member != null }
+        val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
+        assertEquals(3, service.list!!.devices.size)
+        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id)), seen = changed)
+        assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
+    }
 }

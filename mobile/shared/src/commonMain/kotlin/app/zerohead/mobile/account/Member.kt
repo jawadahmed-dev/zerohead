@@ -193,9 +193,13 @@ class Member internal constructor(
 
     // Changes, each signed by this device
 
-    /** Takes away devices and computers, all in one step as long as they fit in one request. */
-    suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true) {
+    /**
+     * Takes away devices and computers, all in one step as long as they fit in one request. [seen] is the list that
+     * the person chose from: when one of [devices] has let something in since, nothing is signed and they are asked again.
+     */
+    suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true, seen: TrustList? = null) {
         change(if (devices.size + computers.size == 1) "Remove ${nameOf(devices.firstOrNull() ?: computers.first())}" else "Remove devices") { list ->
+            if (seen != null && (list.letInBy(devices).any { it != self && seen.device(it) == null } || list.hosts.any { it.record.app in devices && seen.host(it.record.computerId) == null })) throw ListChanged(list)
             computers.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) } +
                 devices.filter { list.device(it) != null }.map { Body.RemoveDevice(it) }
         }
@@ -322,7 +326,7 @@ class Member internal constructor(
             val wanted = bodies(before).take(MOST)
             if (wanted.isEmpty()) return@withLock
             // Refused before and still good at this place: the same bytes, and never a second entry beside them.
-            val same = state.value.saved.refused.firstOrNull { one -> one.number == before.size && one.approvalId == approvalId && one.entries.map { readEntry(it.fromBase64Url()).entry.body } == wanted }
+            val same = state.value.saved.refused.firstOrNull { one -> one.number == before.size && one.approvalId == approvalId && one.entries.map { readEntry(it.fromBase64Url()).entry }.let { was -> was.all { it.signer == self } && was.map { it.body } == wanted } }
             if (same != null) {
                 keep { it.copy(sent = same.copy(session = session, recovery = recovery ?: same.recovery), refused = it.refused - same) }
                 send()
@@ -494,6 +498,13 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
     val (there, open) = refused.partition { one -> one.entries.any { list.knows(readEntry(it.fromBase64Url()).hash) } }
     val unseen = there.mapNotNull { it.recovery }.firstOrNull { it.key == list.recoveryKey }?.copy(savedAt = null, remindAt = 0)
     return copy(refused = open.filter { list.size <= it.number }, turnedUp = turnedUp + there, recovery = unseen ?: recovery)
+}
+
+/** Everything that [devices] let in, and what those let in after them. */
+internal fun TrustList.letInBy(devices: Set<Hex>): Set<Hex> {
+    val by = devices.toMutableSet()
+    while (by.addAll(this.devices.filter { it.addedBy in by }.map { it.id })) Unit
+    return by - devices
 }
 
 /** The name of the device or the computer that these entries put into the list, if they do. */

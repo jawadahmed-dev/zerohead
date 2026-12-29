@@ -315,7 +315,7 @@ class Account(
 
     private suspend fun entered(entered: Entered) {
         forgetOld()
-        notice = null
+        notice = if (entered.left) "Not everything that you ticked as lost could be taken out of your account. Open Account and devices and remove it there." else null
         newCode = entered.code
         join(entered.member)
         goHome(null)

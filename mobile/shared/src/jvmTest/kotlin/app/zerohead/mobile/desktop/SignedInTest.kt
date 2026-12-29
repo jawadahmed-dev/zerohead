@@ -496,6 +496,15 @@ class SignedInTest {
             press("Go by this list")
             waitFor("the choice") { pc.state == "attached" }
             gone("two different lists of your devices")
+
+            // In the one it goes by, this computer was removed. The other one can still be chosen.
+            pc.branches = listOf(branch(list.head, "Laptop"), branch("cd".repeat(32), "Laptop", "Pixel 9"))
+            pc.state = "removed"
+            pc.table.event("account.changed")
+            see("it is not in your account any more")
+            assertFalse(has("Add this computer to your account?"))
+            press("Look at both")
+            see("Devices: Laptop, Pixel 9")
         }
     }
 
