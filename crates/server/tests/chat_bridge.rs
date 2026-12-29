@@ -1655,6 +1655,14 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     let body = String::from_utf8(kept.body).unwrap();
     assert!(body.contains("wamid.export1"), "{body}");
     server.server.engine().stop_runs().await;
+    // The password of the file is made slow on purpose.
+    tokio::time::timeout(Duration::from_secs(180), async {
+        while server.server.engine().agents_held() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the export never ended");
     wait_for(|| store.next_kept_chat_hook().unwrap().is_none()).await;
     let seen = |id: &str| {
         !store
