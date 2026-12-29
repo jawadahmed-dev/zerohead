@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +36,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.OnKey
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.CompanyConstellation
@@ -87,7 +88,7 @@ private val PANEL = 320.dp
 
 /** The graph in a window: the map as high as there is room, and at its side what was picked or the filters. */
 @Composable
-internal fun DeskGraph(head: @Composable (wide: Boolean) -> Unit, foot: @Composable () -> Unit, map: @Composable () -> Unit, panel: (@Composable () -> Unit)?) =
+internal fun DeskGraph(head: @Composable (wide: Boolean) -> Unit, foot: @Composable RowScope.() -> Unit, map: @Composable () -> Unit, panel: (@Composable () -> Unit)?) =
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 820.dp
         Column(Modifier.fillMaxSize()) {
@@ -112,6 +113,7 @@ internal fun DeskGraph(head: @Composable (wide: Boolean) -> Unit, foot: @Composa
 @Composable
 internal fun GraphPanel(title: String, over: String?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
+    OnKey(Shortcut.CLOSE) { true.also { close() } }
     LaunchedEffect(title) { scroll.scrollTo(0) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 24.dp)) {
@@ -257,7 +259,7 @@ internal fun DeskCanvas(
                             val change = event.changes.first()
                             val point = change.position
                             when (event.type) {
-                                PointerEventType.Press -> if (event.button == null || event.button == PointerButton.Primary) {
+                                PointerEventType.Press -> if (event.buttons.isPrimaryPressed) {
                                     val _ = focus.requestFocus()
                                     from = point
                                     last = point

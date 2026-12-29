@@ -12,7 +12,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -105,6 +104,8 @@ internal suspend fun PointerInputScope.mouse(view: () -> PageView, mac: Boolean,
 }
 
 private class Clicks(private val near: Float) {
+    /** What was held before this event: 1 left, 2 right, 4 middle, as a browser counts them. */
+    var held = 0
     private var at = Offset.Zero
     private var since = 0L
     private var button = ""
@@ -124,11 +125,14 @@ private suspend fun AwaitPointerEventScope.step(
 ) {
     val event = awaitPointerEvent()
     val change = event.changes.first()
-    val button = when (event.button) {
-        PointerButton.Secondary -> "right"
-        PointerButton.Tertiary -> "middle"
+    val buttons = event.buttons.let { (if (it.isPrimaryPressed) 1 else 0) or (if (it.isSecondaryPressed) 2 else 0) or (if (it.isTertiaryPressed) 4 else 0) }
+    // The one that changed.
+    val button = when (buttons xor clicks.held) {
+        2 -> "right"
+        4 -> "middle"
         else -> "left"
     }
+    clicks.held = buttons
     when (event.type) {
         PointerEventType.Press -> {
             onPress()
@@ -139,12 +143,11 @@ private suspend fun AwaitPointerEventScope.step(
         }
         // Also when it is let go beside the page, or the page would keep the button down.
         PointerEventType.Release -> if (inside) {
-            hold(false)
+            hold(buttons != 0)
             send(PageInput.Up(view.nearest(change.position), button, clicks.count, event.held))
         }
         PointerEventType.Move -> {
             val at = if (inside) view.nearest(change.position) else view.onPage(change.position) ?: return
-            val buttons = event.buttons.let { (if (it.isPrimaryPressed) 1 else 0) or (if (it.isSecondaryPressed) 2 else 0) or (if (it.isTertiaryPressed) 4 else 0) }
             send(PageInput.Move(at, buttons, event.held))
         }
         PointerEventType.Scroll -> view.onPage(change.position)?.let {
