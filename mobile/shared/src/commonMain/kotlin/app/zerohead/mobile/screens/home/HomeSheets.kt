@@ -128,7 +128,7 @@ internal fun BudgetSheet(here: Here, about: HomeSheet.RaiseBudget, onClose: () -
                     spending.deleteBudget(budget.id)
                     done()
                 }
-            } else MainButton(if (work.busy) "Saving…" else if (budget != null) "Save budget" else "Set budget", enabled = !work.busy, onClick = ::save)
+            } else MainButton(if (work.busy) "Saving…" else if (budget != null) "Save budget" else "Set budget", enabled = !work.busy, onClick = { save() })
         },
     ) {
         if (removing) {

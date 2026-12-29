@@ -275,7 +275,8 @@ async fn waiting_ends_when_the_owner_takes_the_message_back() {
         .unwrap()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("taken back"));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("taken back"), "{said}");
     s.stop().await;
 }
 

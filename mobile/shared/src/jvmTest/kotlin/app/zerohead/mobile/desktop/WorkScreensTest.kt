@@ -59,9 +59,11 @@ class WorkScreensTest {
         "usage" to { place("Spending"); press("Usage"); see("Five-hour window") },
     )
 
-    /** `ZEROHEAD_LOOKS=all` draws them in both looks, light and dark, for whoever looks at the pictures. */
-    @Test
-    fun everyScreenFitsTheWindow() {
+    /**
+     * Each of [names] in three sizes. `ZEROHEAD_LOOKS=all` draws them in both looks, light and dark, for
+     * whoever looks at the pictures. A few in a test, because the check on GitHub stops one that takes minutes.
+     */
+    private fun fits(vararg names: String) {
         val wrong = mutableListOf<String>()
         val all = System.getenv("ZEROHEAD_LOOKS") == "all"
         fun look(name: String, width: Int, height: Int, look: TestLook = TestLook.DARK, design: String = "ashfall") = try {
@@ -69,11 +71,27 @@ class WorkScreensTest {
         } catch (problem: Throwable) {
             wrong += "$name at $width, $design ${look.file}: ${problem.message?.take(600)}"
         }
-        for (name in screens.keys) {
+        for (name in names) {
             for ((width, height) in listOf(1280 to 800, 1000 to 700, 1920 to 1080)) look(name, width, height)
             if (all) for ((which, design) in listOf(TestLook.LIGHT to "ashfall", TestLook.DARK to "photocopy", TestLook.LIGHT to "photocopy")) look(name, 1280, 800, which, design)
         }
         assertEquals(emptyList(), wrong)
+    }
+
+    @Test fun inboxFits() = fits("inbox", "inbox-item")
+    @Test fun approvalsFit() = fits("approvals", "approval")
+    @Test fun runsFit() = fits("runs", "run")
+    @Test fun teamFits() = fits("team", "agent")
+    @Test fun routinesFit() = fits("week", "routines", "routine")
+    @Test fun projectsAndActivityFit() = fits("projects", "activity")
+    @Test fun viewsFit() = fits("views", "view")
+    @Test fun spendingFits() = fits("budgets", "costs", "usage")
+
+    @Test
+    fun noScreenIsLeftOut() {
+        val text = java.io.File("src/jvmTest/kotlin/app/zerohead/mobile/desktop/WorkScreensTest.kt").readText()
+        val tried = Regex("""= fits\((.*)\)""").findAll(text).flatMap { Regex("\"([a-z-]+)\"").findAll(it.value) }.map { it.groupValues[1] }.toSet()
+        assertEquals(screens.keys, tried)
     }
 
     private fun TestPhone.box(name: String) = button(name).fetchSemanticsNode().boundsInRoot

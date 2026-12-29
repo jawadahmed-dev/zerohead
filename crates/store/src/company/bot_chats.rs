@@ -1611,6 +1611,56 @@ pub(super) fn rename_in(
     get_task(tx, thread)
 }
 
+/// [`CompanyDb::chat_entries`] for a caller that reads more in the same step.
+pub(super) fn entries_in(
+    conn: &Connection,
+    chat: &TaskId,
+    cursor: ChatCursor,
+    limit: usize,
+) -> Result<BotChatPage> {
+    let view = chat_in(conn, chat)?;
+    let limit = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
+    let read = |order: &str, from: i64, many: i64| -> Result<Vec<BotChatEntry>> {
+        let compare = if order == "DESC" { "<" } else { ">" };
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT e.*, s.seq IS NOT NULL AS starred FROM bot_chat_entries e
+             LEFT JOIN bot_chat_stars s ON s.chat_task_id = e.chat_task_id AND s.seq = e.seq
+             WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 ORDER BY e.seq {order} LIMIT ?3"
+        ))?;
+        let rows = statement.query_map(params![chat.as_str(), from, many], entry_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    let mut entries = match cursor {
+        ChatCursor::Newest => read("DESC", i64::MAX, limit)?,
+        ChatCursor::Before(seq) => read("DESC", seq, limit)?,
+        ChatCursor::After(_) => Vec::new(),
+        ChatCursor::Around(seq) => read("DESC", seq, limit / 2)?,
+    };
+    entries.reverse();
+    match cursor {
+        ChatCursor::After(seq) => entries = read("ASC", seq, limit)?,
+        ChatCursor::Around(seq) => {
+            entries.extend(read("ASC", seq.saturating_sub(1), limit - limit / 2)?);
+        }
+        _ => {}
+    }
+    // Numbers have no gaps, so the ends say whether there is more.
+    let (first, last) = match (entries.first(), entries.last()) {
+        (Some(first), Some(last)) => (first.seq, last.seq),
+        _ => match cursor {
+            ChatCursor::Before(seq) => (1, seq - 1),
+            ChatCursor::After(seq) => (seq + 1, view.last_seq),
+            _ => (1, view.last_seq),
+        },
+    };
+    Ok(BotChatPage {
+        has_before: first > 1,
+        has_after: last < view.last_seq,
+        entries,
+        chat: view,
+    })
+}
+
 impl CompanyDb {
     pub(super) fn chat_tx<T>(
         &self,
@@ -2041,48 +2091,7 @@ impl CompanyDb {
         cursor: ChatCursor,
         limit: usize,
     ) -> Result<BotChatPage> {
-        let conn = self.conn();
-        let view = chat_in(&conn, chat)?;
-        let limit = i64::try_from(limit.max(1)).unwrap_or(i64::MAX);
-        let read = |order: &str, from: i64, many: i64| -> Result<Vec<BotChatEntry>> {
-            let compare = if order == "DESC" { "<" } else { ">" };
-            let mut statement = conn.prepare_cached(&format!(
-                "SELECT e.*, s.seq IS NOT NULL AS starred FROM bot_chat_entries e
-                 LEFT JOIN bot_chat_stars s ON s.chat_task_id = e.chat_task_id AND s.seq = e.seq
-                 WHERE e.chat_task_id = ?1 AND e.seq {compare} ?2 ORDER BY e.seq {order} LIMIT ?3"
-            ))?;
-            let rows = statement.query_map(params![chat.as_str(), from, many], entry_from_row)?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        };
-        let mut entries = match cursor {
-            ChatCursor::Newest => read("DESC", i64::MAX, limit)?,
-            ChatCursor::Before(seq) => read("DESC", seq, limit)?,
-            ChatCursor::After(_) => Vec::new(),
-            ChatCursor::Around(seq) => read("DESC", seq, limit / 2)?,
-        };
-        entries.reverse();
-        match cursor {
-            ChatCursor::After(seq) => entries = read("ASC", seq, limit)?,
-            ChatCursor::Around(seq) => {
-                entries.extend(read("ASC", seq.saturating_sub(1), limit - limit / 2)?);
-            }
-            _ => {}
-        }
-        // Numbers have no gaps, so the ends say whether there is more.
-        let (first, last) = match (entries.first(), entries.last()) {
-            (Some(first), Some(last)) => (first.seq, last.seq),
-            _ => match cursor {
-                ChatCursor::Before(seq) => (1, seq - 1),
-                ChatCursor::After(seq) => (seq + 1, view.last_seq),
-                _ => (1, view.last_seq),
-            },
-        };
-        Ok(BotChatPage {
-            has_before: first > 1,
-            has_after: last < view.last_seq,
-            entries,
-            chat: view,
-        })
+        entries_in(&self.conn(), chat, cursor, limit)
     }
 
     /// Messages that hold every word of `query`, newest first, in upper or lower case.

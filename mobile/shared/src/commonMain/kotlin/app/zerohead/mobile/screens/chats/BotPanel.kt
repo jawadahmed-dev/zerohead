@@ -231,7 +231,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     when (open) {
         "results" -> ResultsSheet(here, agent, name, shut)
         "archived" -> ArchivedThreadsSheet(here, agent, name, shut)
-        "character" -> if (bot != null) CharacterSheet(here, bot, shut, ::refresh)
+        "character" -> if (bot != null) CharacterSheet(here, bot, shut, { refresh() })
         "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), shut) { text ->
             val rate = text.toIntOrNull()?.takeIf { it in 0..600 && text.all(Char::isDigit) } ?: error("Use a number from 0 to 600.")
             api.settings(agent) { put("owner_per_hour", rate) }

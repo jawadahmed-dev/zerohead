@@ -39,12 +39,14 @@ pub struct AccountRow {
     pub other_list: Option<String>,
 }
 
-/// The account and list the data was used with last, also after signing out.
+/// The account and list the data was used with last, also after signing out or on another computer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountLast {
-    pub account_id: Option<String>,
-    pub list_id: Option<String>,
+    /// The account and its list. Once there is one it stays.
+    pub had: Option<(String, String)>,
     pub head: Option<String>,
+    /// The newest entry of the version a person chose, when there were two.
+    pub chosen_head: Option<String>,
     /// The account and list a person at the computer accepted instead.
     pub accepted: Option<(String, String)>,
 }
@@ -78,7 +80,7 @@ pub struct TrustStep<'a> {
     pub first: u32,
     pub entries: &'a [Vec<u8>],
     /// The person chose between two versions: this is the hash of the first entry of the other
-    /// one. `entries` then take the place of what is here from `first` on.
+    /// one. `entries` then take the place of what is here from `first` on, up to `head`.
     pub rejects: Option<&'a str>,
     pub head: &'a str,
     pub state: AccountRowState,
@@ -125,20 +127,24 @@ impl Store {
     }
 
     pub fn account_last(&self) -> Result<AccountLast> {
-        Ok(self
-            .conn()
+        let conn = self.conn();
+        let last = conn
             .query_row("SELECT * FROM account_last", [], |row| {
                 let accepted: (Option<String>, Option<String>) =
                     (row.get("accepted_account")?, row.get("accepted_list")?);
                 Ok(AccountLast {
-                    account_id: row.get("account_id")?,
-                    list_id: row.get("list_id")?,
+                    had: None,
                     head: row.get("head")?,
+                    chosen_head: row.get("chosen_head")?,
                     accepted: accepted.0.zip(accepted.1),
                 })
             })
             .optional()?
-            .unwrap_or_default())
+            .unwrap_or_default();
+        Ok(AccountLast {
+            had: had_list(&conn)?,
+            ..last
+        })
     }
 
     /// The entries of the list, in order.
@@ -184,11 +190,7 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         drop_list(&tx)?;
-        let last: Option<String> = tx
-            .query_row("SELECT list_id FROM account_last", [], |row| row.get(0))
-            .optional()?
-            .flatten();
-        match last {
+        match had_list(&tx)? {
             None => {
                 tx.execute(
                     "UPDATE connect_devices SET before_key = public_key, updated_at = ?2
@@ -197,7 +199,7 @@ impl Store {
                     params![new.linked_as, now],
                 )?;
             }
-            Some(last) if last != new.list_id => {
+            Some((_, last)) if last != new.list_id => {
                 tx.execute("UPDATE connect_devices SET before_key = NULL", [])?;
             }
             Some(_) => {}
@@ -217,8 +219,12 @@ impl Store {
         )?;
         insert_entries(&tx, "trust_entries", 0, new.entries, now)?;
         tx.execute(
-            "INSERT OR REPLACE INTO account_last (one, account_id, list_id, head) VALUES (1, ?1, ?2, ?3)",
-            params![new.account_id, new.list_id, new.head],
+            "INSERT OR REPLACE INTO had_list (one, account_id, list_id) VALUES (1, ?1, ?2)",
+            params![new.account_id, new.list_id],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO account_last (one, head) VALUES (1, ?1)",
+            [new.head],
         )?;
         set_epoch(&tx, new.epoch)?;
         for reason in [
@@ -253,7 +259,13 @@ impl Store {
             return Err(StoreError::Conflict("the list moved".into()));
         }
         insert_entries(&tx, "trust_entries", step.first, step.entries, now)?;
-        tx.execute("UPDATE account_last SET head = ?1", [step.head])?;
+        // Without a row when the data came from another computer.
+        tx.execute(
+            "INSERT INTO account_last (one, head) VALUES (1, ?1)
+             ON CONFLICT (one) DO UPDATE SET head = ?1,
+                 chosen_head = CASE WHEN ?2 THEN ?1 ELSE chosen_head END",
+            params![step.head, step.rejects.is_some()],
+        )?;
         tx.execute(
             "UPDATE account SET state = ?1, updated_at = ?2",
             params![enum_str(&step.state), now],
@@ -274,22 +286,13 @@ impl Store {
     }
 
     /// Keeps the other version of the list, whose first differing entry has the number `first`.
-    /// `listed` are the keys that both have.
-    pub fn keep_branch(
-        &self,
-        first: u32,
-        entries: &[Vec<u8>],
-        listed: &HashSet<Vec<u8>>,
-        ever: &HashSet<Vec<u8>>,
-    ) -> Result<Vec<DeviceId>> {
-        let now = now_ms();
+    /// Nothing else changes: no device loses anything because of a version nobody chose.
+    pub fn keep_branch(&self, first: u32, entries: &[Vec<u8>]) -> Result<()> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM trust_branch", [])?;
-        insert_entries(&tx, "trust_branch", first, entries, now)?;
-        let gone = keep_listed(&tx, listed, ever, now)?;
-        tx.commit()?;
-        Ok(gone)
+        insert_entries(&tx, "trust_branch", first, entries, now_ms())?;
+        Ok(tx.commit()?)
     }
 
     /// Notes the list the service has instead of the one here. Whether that is news.
@@ -374,11 +377,13 @@ impl Store {
         let now = now_ms();
         {
             let conn = self.conn();
+            // What was refused keeps the key it was refused with, whatever comes under its ID.
             conn.execute(
                 "INSERT INTO connect_devices (connect_device_id, name, first_seen_at, last_seen_at,
                                               updated_at, computer_id, listed_key)
                  VALUES (?1, ?2, ?3, ?3, ?3, ?4, ?5)
-                 ON CONFLICT (connect_device_id) DO UPDATE SET name = ?2, listed_key = ?5",
+                 ON CONFLICT (connect_device_id) DO UPDATE SET name = ?2, listed_key = ?5
+                 WHERE refused_at IS NULL",
                 params![connect_device_id, name, now, computer_id, agree_key],
             )?;
         }
@@ -400,6 +405,14 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
         list_id: row.get("list_id")?,
         other_list: row.get("other_list")?,
     })
+}
+
+fn had_list(conn: &Connection) -> Result<Option<(String, String)>> {
+    Ok(conn
+        .query_row("SELECT account_id, list_id FROM had_list", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?)
 }
 
 fn set_epoch(conn: &Connection, epoch: u32) -> Result<()> {
@@ -595,7 +608,7 @@ mod tests {
         assert_eq!(store.account_last().unwrap().head.as_deref(), Some("cc"));
         store.accept_list("v", "dd").unwrap();
         let last = store.account_last().unwrap();
-        assert_eq!(last.account_id.as_deref(), Some("u"));
+        assert_eq!(last.had, Some(("u".into(), "aa".into())));
         assert_eq!(last.accepted, Some(("v".into(), "dd".into())));
     }
 
@@ -641,11 +654,14 @@ mod tests {
     fn two_versions_of_the_list_stay_until_one_is_chosen() {
         let (_dir, store) = store();
         attach(&store, &[vec![1], vec![2]], &[], &[]);
-        let none = HashSet::new();
-        store.keep_branch(1, &[vec![3]], &none, &none).unwrap();
-        store
-            .keep_branch(1, &[vec![3], vec![4]], &none, &none)
+        let phone = store
+            .listed_session_opened("phone", "c", "Pixel", &[4, 3])
+            .unwrap()
             .unwrap();
+        let none = HashSet::new();
+        store.keep_branch(1, &[vec![3]]).unwrap();
+        store.keep_branch(1, &[vec![3], vec![4]]).unwrap();
+        assert!(store.device_exists(&phone.id).unwrap());
         assert_eq!(store.trust_branch().unwrap(), vec![vec![3], vec![4]]);
         assert_eq!(store.trust_entries().unwrap(), vec![vec![1], vec![2]]);
         store
@@ -666,6 +682,9 @@ mod tests {
         );
         assert!(store.trust_branch().unwrap().is_empty());
         assert!(store.trust_rejected().unwrap().contains("ff"));
+        let last = store.account_last().unwrap();
+        assert_eq!(last.chosen_head.as_deref(), Some("dd"));
+        assert!(!store.device_exists(&phone.id).unwrap());
         assert_eq!(store.account_last().unwrap().head.as_deref(), Some("dd"));
     }
 }

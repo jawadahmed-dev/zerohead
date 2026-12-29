@@ -146,7 +146,7 @@ internal fun GraphScreen(here: Here) {
             }
         }
         item {
-            GraphCanvas(visible, edges, selected, reset, working, needing, ::pick)
+            GraphCanvas(visible, edges, selected, reset, working, needing, { pick(it) })
             Actions {
                 PlainButton("Fit graph") { reset++ }
                 PlainButton(if (showNodes) "Hide nodes" else "List nodes") { showNodes = !showNodes }
@@ -160,7 +160,7 @@ internal fun GraphScreen(here: Here) {
                 val fold = if (node.key !in graph.foldable) null else {
                     { folds = if (node.key in folded) folded - node.key else folded + node.key }
                 }
-                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, fold, ::pick)
+                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, fold, { pick(it) })
             }
         }
         item {

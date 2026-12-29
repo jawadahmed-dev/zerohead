@@ -122,7 +122,7 @@ fun AgentScreen(here: Here, id: String) {
     @Composable
     fun Settings(agent: Agent) {
         Label("Instructions and settings")
-        AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, ::saved,
+        AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, { saved(it) },
             none = if (introductionUnderway(agent, itsWork, liveRuns.value.orEmpty(), held = waitingFor(agent, here.all.tools.value) != null || agent.holds.isNotEmpty()))
                 "${agent.name} is reading ${memoryOf(agent)} and writing its instructions."
             else "No instructions yet. ${agent.name} works from the task and from what is in memory.")
@@ -130,7 +130,7 @@ fun AgentScreen(here: Here, id: String) {
             BotFiles(here, agent.name, view, retired) { notice = it; files.refresh() }
         }
         if (agent.deletedAt == null) {
-            FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, ::saved)
+            FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, { saved(it) })
             Label("Memory")
             Note(if (agent.independent || agent.trust == "low") "${agent.name} has a memory of its own. Only ${agent.name} reads it."
                 else "${agent.name} uses company memory.")

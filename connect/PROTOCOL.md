@@ -1354,7 +1354,7 @@ What asks to be let in (N) makes an **offer**: `1 (u8) | flag, device | flag, ho
 
 ### 17.6 What a computer checks
 
-Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back:
+Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back, also not after it left the account:
 
 - `pkS` MUST be the agreement key of a device in **its own copy** of the list. A valid pass alone opens nothing.
 - Message 0 may carry more than the pass: `"trust_head"` (the hex hash of the newest entry the app has) and `"trust_entries"` (a list of entries, base64url, from the start).
@@ -1362,6 +1362,8 @@ Once a computer has a list, step 4 of §7.3 is replaced, and the computer never 
 - An app gives every computer it can reach each new entry over the open channel (`trust.follow`), at once when it signed a removal.
 - After each new entry the computer ends the open sessions of every device that is no longer in the list, before it does anything else.
 - **From before.** When a computer takes its first list, it notes the devices it knew then, by their ID and agreement key as it had pinned them. Exactly those keep working. They are removed at the computer or by a device in the list, and the note only gets shorter. The service cannot add to it.
+- A device that was turned away at the computer is known by its key, not only by the ID the service gives it, and no answer of the service lifts that.
+- After a person chose between two versions (§17.3), another version counts only when its first entry is signed by a key that may approve in the chosen one, at that moment or now, or by the recovery key.
 - An app takes the host key from the list, never from the answer of §4.5, and refuses a computer that is not in its list. A computer that is ahead gives the app its entries over the open channel (`trust.entries`).
 
 ---
@@ -1426,7 +1428,7 @@ The app then wipes its own keys. Signing out alone does not withdraw a key's rig
 
 Registration and trust routes count each request once against each applicable limit (`429 rate_limited`). Each credential, session or ticket has 240 a minute; callers without one share 240 per network. A listed device or computer spends only its own allowance. Its reservations and tickets share a further 240 per minute for that requester, including tickets requested through a waiting computer. Only sessions and the reservations and tickets made through them share the account's 600 a minute. This keeps recovery and removal available from another device.
 
-**`GET /v1/computers?waiting=1`** (device that may approve) → `200 { "computers": [ … ] }`, both `waiting` and `rejoin`. **`DELETE /v1/computers/:id`** (device that may approve) → `200 { "unlinked": true, "computer_id": "…" }` discards either, including its hook addresses. `404 computer_not_found` for any other target.
+**`GET /v1/computers?waiting=1`** (device that may approve) → `200 { "computers": [ … ] }`, both `waiting` and `rejoin`. **`DELETE /v1/computers/:id`** (device that may approve) → `200 { "unlinked": true, "computer_id": "…" }` discards either, including its hook addresses. `404 computer_not_found` for any other target. A computer in either state can also give up its own place, with **`DELETE /v1/computers/me`** and its own credential: one that signs in again after a restart gets a new place, and the old one is in no list. A listed computer cannot (`409 approval_needed`), because only a signed entry removes it.
 
 **`POST /v1/computers/me/app`** (active listed computer credential) `{ "app": "<key ID>" }` → `204` with no body. The computer vouches for the app beside it for 10 minutes. Only the newest grant counts. The `host` entry that joins the app to an already listed computer (§17.3) consumes the matching grant; preflight checks without consuming it. Missing, expired, or different grant: `400 entry_refused` with `details.reason: "computer_did_not_agree"`. A waiting, rejoining or unlisted computer gets `403 approval_needed`.
 

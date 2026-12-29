@@ -377,6 +377,28 @@ fn a_message_with_only_a_file_reaches_the_bot() {
     assert!(c.try_send(&c.main, " ", "empty").is_err());
 }
 
+/// An app reads the chat while messages come and are taken back. An entry and its words are read in
+/// one step, so none is there without them.
+#[test]
+fn a_chat_can_be_read_while_messages_are_taken_back() {
+    let c = company();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for _ in 0..150 {
+                let seq = c.say(&c.main, "Wait, not that.");
+                c.db.take_back(&c.main, seq).unwrap();
+            }
+        });
+        while !writer.is_finished() {
+            c.db.chat_page(&c.main, ChatCursor::Newest, 20).unwrap();
+        }
+        writer.join().unwrap();
+    });
+    let page = c.db.chat_page(&c.main, ChatCursor::Newest, 200).unwrap();
+    assert_eq!(page.entries.len(), 150);
+    assert!(page.entries.iter().all(|view| view.entry.text.is_none()));
+}
+
 #[test]
 fn a_message_can_be_long_and_is_never_cut() {
     let c = company();

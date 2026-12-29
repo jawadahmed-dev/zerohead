@@ -147,6 +147,7 @@ class DeskScreensTest {
         key(at, Key.Enter)
         waitFor("the task to be asked for") { computer.params("tasks.get").isNotEmpty() }
         gone("Ask / Plan")
+        see("Order the parts")
     }
 
     @Test

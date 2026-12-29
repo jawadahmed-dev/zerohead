@@ -15,7 +15,7 @@ use zerohead_core::{
 
 use super::asks::{self, AskView};
 use super::bot_chats::{
-    self, Bot, BotChat, BotChatEntry, BotEntryKind, BotEntryRef, chat_from_row, chat_in,
+    self, Bot, BotChat, BotChatEntry, BotEntryKind, BotEntryRef, ChatCursor, chat_from_row, chat_in,
 };
 use super::handoffs::{self, WorkView};
 use super::{CompanyDb, agent_from_row};
@@ -91,6 +91,14 @@ pub struct EntryView {
     pub work: Vec<(WorkView, Option<ChatView>)>,
     /// `entry.handoff` waits for something the engine knows.
     pub asked_waits: bool,
+}
+
+/// A page of a chat, oldest first.
+#[derive(Debug, Clone)]
+pub struct ChatPageView {
+    pub entries: Vec<EntryView>,
+    pub has_before: bool,
+    pub has_after: bool,
 }
 
 /// A main chat has the name of its bot, whatever its task was called when it was made.
@@ -457,6 +465,20 @@ fn files_made_for(conn: &Connection, task: &TaskId) -> Result<Vec<StoredAttachme
     )?;
     let rows = statement.query_map([task.as_str()], super::attachments::read_stored_attachment)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Entries with everything their screen draws, in the order given.
+fn views_in(
+    conn: &Connection,
+    chat: &BotChat,
+    entries: Vec<BotChatEntry>,
+) -> Result<Vec<EntryView>> {
+    // Read once for all cards, and only when there is one.
+    let open = OnceCell::new();
+    entries
+        .into_iter()
+        .map(|entry| entry_view(conn, &chat.agent_id, entry, &open))
+        .collect()
 }
 
 /// Puts an entry together with everything its screen draws.
@@ -907,19 +929,30 @@ impl CompanyDb {
             .optional()?)
     }
 
-    /// Entries with everything their screen draws, in the order given.
-    pub fn entry_views(
+    /// Up to `limit` entries with everything their screen draws. All of it is read in one step: a
+    /// message that is taken back between two would be an entry whose words are gone.
+    pub fn chat_page(
+        &self,
+        chat: &TaskId,
+        cursor: ChatCursor,
+        limit: usize,
+    ) -> Result<ChatPageView> {
+        let conn = self.conn();
+        let page = bot_chats::entries_in(&conn, chat, cursor, limit)?;
+        Ok(ChatPageView {
+            entries: views_in(&conn, &page.chat, page.entries)?,
+            has_before: page.has_before,
+            has_after: page.has_after,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn entry_views(
         &self,
         chat: &BotChat,
         entries: Vec<BotChatEntry>,
     ) -> Result<Vec<EntryView>> {
-        let conn = self.conn();
-        // Read once for all cards, and only when there is one.
-        let open = OnceCell::new();
-        entries
-            .into_iter()
-            .map(|entry| entry_view(&conn, &chat.agent_id, entry, &open))
-            .collect()
+        views_in(&self.conn(), chat, entries)
     }
 
     /// All words of an entry.
