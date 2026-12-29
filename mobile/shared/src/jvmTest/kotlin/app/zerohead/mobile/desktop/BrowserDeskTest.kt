@@ -6,9 +6,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.performMouseInput
@@ -78,7 +78,7 @@ class BrowserDeskTest {
     @Test
     fun theMouseIsThePages() = openDesk(answers("active")) {
         open()
-        stage().performMouseInput { click(center, PointerButton.Secondary) }
+        stage().performMouseInput { click(center, MouseButton.Secondary) }
         waitFor("the click") { inputs().any { it.word("type") == "mouse_up" } }
         val down = inputs().first { it.word("type") == "mouse_down" }
         assertEquals("right", down.word("button"))

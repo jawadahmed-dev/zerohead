@@ -4,11 +4,11 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollToNode
@@ -125,7 +125,7 @@ class KnowledgeDeskTest {
     fun aRightClickOffersWhatCanBeDone() = openDesk(KNOWLEDGE) { at ->
         place("Library")
         see("The cover in cream")
-        button("Open image: The cover in cream").performMouseInput { click(Offset(60f, 60f), PointerButton.Secondary) }
+        button("Open image: The cover in cream").performMouseInput { click(Offset(60f, 60f), MouseButton.Secondary) }
         see("Save a copy")
         assertFalse(has("1 of 4"), "the tile was not opened")
         picture("library-menu")
