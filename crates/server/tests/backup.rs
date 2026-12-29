@@ -221,15 +221,27 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     .unwrap();
     let file = server.dir.path().join("copy.age");
     let password = zerohead_store::new_token();
-    let mut params = json!({"path":file,"password":password,"stop_runs":false});
+    let mut params = json!({"id":"first","path":file,"password":password,"stop_runs":false});
+    let started = client.ok("backup.start", params.clone()).await;
+    assert_eq!(started["phase"], "waiting_for_runs");
     assert_eq!(
-        client.ok("backup.start", params.clone()).await["phase"],
-        "waiting_for_runs"
+        (&started["id"], &started["kind"]),
+        (&json!("first"), &json!("save"))
     );
     assert!(server.server.engine().agents_held());
-    client.ok("backup.cancel", json!({})).await;
+    // A form that only counts is refused meanwhile, and closing it stops nothing but its own look.
+    client.fails("backup.plan", json!({"id":"look"})).await;
+    let nobody = client.ok("backup.cancel", json!({"id":"look"})).await;
+    assert_eq!(
+        (&nobody["id"], &nobody["phase"]),
+        (&json!(""), &json!("idle"))
+    );
+    assert!(!client.fails("backup.cancel", json!({})).await.is_empty());
+    let goes_on = client.ok("backup.status", json!({"id":"first"})).await;
+    assert_eq!(goes_on["phase"], "waiting_for_runs");
+    client.ok("backup.cancel", json!({"id":"first"})).await;
     tokio::time::timeout(Duration::from_secs(30), async {
-        while client.ok("backup.status", json!({})).await["phase"] != "cancelled" {
+        while client.ok("backup.status", json!({"id":"first"})).await["phase"] != "cancelled" {
             tokio::task::yield_now().await;
         }
     })
@@ -238,12 +250,14 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     assert!(!file.exists());
     assert_eq!(server.server.engine().runs_going(), 1);
     params["stop_runs"] = true.into();
+    params["id"] = "second".into();
     client.ok("backup.start", params).await;
     tokio::time::timeout(Duration::from_secs(180), async {
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         loop {
             tick.tick().await;
-            let status = client.ok("backup.status", json!({})).await;
+            let status = client.ok("backup.status", json!({"id":"second"})).await;
+            assert_eq!(status["id"], "second", "{status}");
             assert!(!status.to_string().contains(&password));
             assert_ne!(status["phase"], "failed", "{status}");
             if status["phase"] == "done" {
@@ -256,5 +270,30 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     assert!(file.is_file());
     assert_eq!(server.server.engine().runs_going(), 0);
     assert!(!server.server.engine().agents_held());
+    // Whoever asks late hears about their own one, also after others.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        // It lets go a moment after it said that it is done.
+        while client
+            .call("backup.plan", json!({"id":"look"}))
+            .await
+            .is_err()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for (id, phase) in [("first", "cancelled"), ("second", "done"), ("look", "idle")] {
+        let status = client.ok("backup.status", json!({"id":id})).await;
+        assert_eq!(
+            (&status["id"], &status["phase"]),
+            (&json!(id), &json!(phase))
+        );
+    }
+    let unknown = client.ok("backup.status", json!({"id":"never"})).await;
+    assert_eq!(
+        (&unknown["id"], &unknown["phase"]),
+        (&json!(""), &json!("idle"))
+    );
     server.stop().await;
 }

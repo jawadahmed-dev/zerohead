@@ -7,14 +7,34 @@ use ts_rs::TS;
 #[derive(TS)]
 #[ts(export)]
 pub struct BackupStartParams {
+    #[ts(optional)]
+    pub id: Option<String>,
     pub path: String,
     pub password: String,
     pub stop_runs: bool,
 }
 
+// Whoever begins a save, a restore or a look may choose its ID, and can then ask what became of it
+// also when the answer to the beginning was lost. An unknown one is answered with an empty ID.
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct BackupJobParams {
+    #[ts(optional)]
+    pub id: Option<String>,
+}
+
+// Only the job with this ID is stopped, and never whatever goes on by now.
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct BackupCancelParams {
+    pub id: String,
+}
+
 #[derive(TS)]
 #[ts(export)]
 pub struct RestoreParams {
+    #[ts(optional)]
+    pub id: Option<String>,
     pub path: String,
     pub password: String,
     #[ts(optional)]
@@ -100,9 +120,25 @@ pub enum BackupPhase {
     Failed,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum BackupKind {
+    #[default]
+    None,
+    // Counts what a save would have, or reads a file. It writes nothing.
+    Look,
+    Save,
+    Restore,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BackupStatus {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub kind: BackupKind,
     pub phase: BackupPhase,
     #[ts(type = "number")]
     pub bytes: u64,

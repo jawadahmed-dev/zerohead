@@ -92,9 +92,13 @@ interface DataAccount {
 
     /**
      * Signs that the companies of [computer], which came from a file, run here from now on. Asked
-     * again after a failure, so it does nothing that is done already.
+     * again after a failure, so it does nothing that is done already. What was here before the file
+     * leaves the account with it, and the person reads its name ([placeBefore]) before they say yes.
      */
     suspend fun letIn(computer: Computer)
+
+    /** The name in the account of what was here before the file. Null when it has no place there. */
+    suspend fun placeBefore(): String? = null
 
     /** Takes this computer and this app off the account. Fails with [NotReached] when nobody can be told now. */
     suspend fun leave()

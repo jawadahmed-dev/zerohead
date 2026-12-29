@@ -272,6 +272,13 @@ class Member internal constructor(
         if (joined(state.value.list, offer) != null) {
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
+        // A try before this one may have arrived, and only its answer was lost. It is finished and not begun again:
+        // the list takes the computer's key once, and the service says its credential once.
+        state.value.saved.attach?.let { pending ->
+            sync()
+            if (state.value.list.host(pending.computerId)?.record?.serverId == offer.serverId) return attach(beside)
+        }
+        val before = placeBefore(beside)?.computerId
         // From before there were lists it has its place at the service already.
         val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it) }?.takeIf { state.value.list.host(it.computerId) == null }
         val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
@@ -279,7 +286,12 @@ class Member internal constructor(
         // Kept first, because the service says a computer's credential once.
         lock.withLock { keep { it.copy(attach = computer.copy(accepted = accepted)) } }
         try {
-            change("Add this computer") { list -> if (list.host(computer.computerId) == null) listOf(hostEntry(list, record)) else emptyList() }
+            change("Add this computer") { list ->
+                // Both in one step, or a full account has no room.
+                val gone = before?.takeIf { list.host(it) != null }
+                if (list.host(computer.computerId) != null) emptyList()
+                else listOfNotNull(gone?.let { Body.RemoveHost(it, stopAgents = false) }, hostEntry(list, record))
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -292,6 +304,16 @@ class Member internal constructor(
             throw error
         }
         attach(beside)
+    }
+
+    /**
+     * The place of what was here before the data of [beside] came from a file. Nothing runs there any more. The data
+     * folder itself says that this place is its own: a computer can have two, such as one in Windows and one in
+     * Linux, and neither may take the other's. Nor may a copy of the folder take the place of another computer.
+     */
+    suspend fun placeBefore(beside: ServerBeside): HostRecord? {
+        val own = beside.ownPlace(state.value.saved.accountId, state.value.list.id) ?: return null
+        return state.value.list.host(own.computerId)?.record?.takeIf { it.serverId != own.serverId && (it.app == null || it.app == self) }
     }
 
     /** Tells the zerohead beside this app that it is in the account, once the list says so. */

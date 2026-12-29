@@ -636,7 +636,6 @@ async fn every_method_in_the_design_is_implemented() {
             "backup.suggest_password"
                 | "backup.plan"
                 | "backup.status"
-                | "backup.cancel"
                 | "restore.checklist"
                 | "devices.list"
                 | "companies.list"
