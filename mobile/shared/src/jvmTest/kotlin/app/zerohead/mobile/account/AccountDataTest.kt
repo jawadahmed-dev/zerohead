@@ -145,10 +145,19 @@ class AccountDataTest {
         val before = assertNotNull(beside.computerId)
         service.maxDevices = 1
         beside.restore("server-from-file")
-        service.lose = "POST /v1/trust/entries"
-        assertFailsWith<Exception> { data.letIn(computer) }
+        // The network goes with the answer, or the app reads the list again and is done at once.
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/entries") {
+                service.down = true
+                throw java.io.IOException("the answer was lost")
+            }
+            answer
+        }
+        assertFailsWith<NotReached> { data.letIn(computer) }
         assertEquals(setOf(before), service.list!!.removedHosts.keys)
         assertNull(beside.computerId)
+        service.lie = null
+        service.down = false
         data.letIn(computer)
         val host = assertNotNull(service.list).hosts.single().record
         assertEquals("server-from-file", host.serverId)
