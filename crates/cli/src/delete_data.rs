@@ -1,0 +1,594 @@
+//! `service uninstall --from-app --delete-data`: deletes a person's companies from this computer
+//! (`plan/61-build-plan.md` §2, "Removing zerohead"). Only this command does, and only when it is
+//! asked to by that name. What keeps it from the wrong files:
+//!
+//! * The folder has to be a data folder of zerohead ([`check`]): not a link, never the root, a
+//!   home folder or a folder above one, and with zerohead's own database in it.
+//! * No server and no copy may be at work on it. Whoever does holds `server.lock`, so this takes
+//!   the lock first and keeps it to the end.
+//! * Only names that zerohead gives are deleted ([`ours`]), which are those `crates/backup`'s
+//!   catalog has and what stands beside them for a moment. Everything else is left and named.
+//! * No link is followed. Folders are opened one inside the other and never by their whole path,
+//!   so a link that takes the place of a folder in between leads nowhere either. A disk that is
+//!   mounted somewhere inside is left, with all that is on it.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{File, TryLockError};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use cap_std::ambient_authority;
+use cap_std::fs::{Dir, Metadata};
+use etcetera::base_strategy::{BaseStrategy as _, choose_native_strategy};
+use zerohead_store::{Store, StoreError};
+
+/// How long a server that was just stopped may take to give its lock back.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The folder to delete from, without links above it. `None` when there is none any more.
+pub fn check(home: &Path) -> Result<Option<PathBuf>> {
+    let no = |why: &str| {
+        format!(
+            "{} is not deleted, because {why}. Nothing was changed",
+            home.display()
+        )
+    };
+    let real = match home.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| no("it cannot be read")),
+        Ok(found) if !found.is_dir() => bail!(no("it is a link or no folder")),
+        Ok(_) => home
+            .canonicalize()
+            .with_context(|| no("it cannot be read"))?,
+    };
+    if holds_more(&real, &homes()?) {
+        bail!(no("other things than zerohead's are in that folder"));
+    }
+    if !real
+        .join("companies")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_dir())
+        || !has_database(&real)
+    {
+        bail!(no("it does not look like a data folder of zerohead"));
+    }
+    Ok(Some(real))
+}
+
+/// The root of a disk, a folder a person keeps everything in, and every folder above one.
+fn holds_more(folder: &Path, homes: &[PathBuf]) -> bool {
+    folder.parent().is_none() || homes.iter().any(|home| home.starts_with(folder))
+}
+
+/// The home folder of this user, and the folders in it that all programs share.
+fn homes() -> Result<Vec<PathBuf>> {
+    let native = choose_native_strategy().context("this system has no home folder")?;
+    let variables = ["HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA"];
+    let folders = [
+        native.home_dir().to_owned(),
+        native.data_dir(),
+        native.config_dir(),
+        native.cache_dir(),
+        std::env::temp_dir(),
+        std::env::current_exe()?,
+    ];
+    Ok(variables
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain(folders)
+        .flat_map(|folder| [folder.canonicalize().ok(), Some(folder)])
+        .flatten()
+        .filter(|folder| folder.is_absolute())
+        .collect())
+}
+
+/// zerohead's own database, of this version or another one.
+fn has_database(folder: &Path) -> bool {
+    let file = folder.join("instance.sqlite");
+    let mut start = [0; 16];
+    let sqlite = file.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        && File::open(&file).is_ok_and(|mut file| file.read_exact(&mut start).is_ok())
+        && &start == b"SQLite format 3\0";
+    sqlite
+        && match Store::open_read_only(folder) {
+            Ok(store) => store.list_companies().is_ok(),
+            // Another version wrote it.
+            Err(StoreError::Conflict(_)) => true,
+            Err(_) => false,
+        }
+}
+
+/// Keeps every server and every copy away from the folder.
+fn lock(folder: &Path) -> Result<File> {
+    let path = folder.join("server.lock");
+    if path.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
+        bail!(
+            "the data stays in {}: its lock is not a file",
+            folder.display()
+        );
+    }
+    let lock = File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
+    let started = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+            Err(TryLockError::WouldBlock) if started.elapsed() < PATIENCE => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(TryLockError::WouldBlock) => bail!(
+                "zerohead still runs with the data in {}, so the data stays. Stop it, then try again",
+                folder.display()
+            ),
+        }
+    }
+}
+
+/// Folders of the data folder that are zerohead's as a whole, and its files.
+const FOLDERS: [&str; 13] = [
+    "skills",
+    "skills-pending",
+    "chats",
+    "patches",
+    "updates",
+    "tmp",
+    "logs",
+    "voice",
+    "browser",
+    // Uploads of old chats, and a restore that is on its way.
+    ".chat-uploads",
+    ".restore-ready",
+    ".restore-installed",
+    "companies",
+];
+const FILES: [&str; 8] = [
+    "connector.key",
+    "connect-link.json",
+    "connect-remotes.json",
+    "access.json",
+    "app.json",
+    "app-seen.json",
+    "tui-device.json",
+    "cli-device.json",
+];
+const DATABASES: [&str; 2] = ["instance.sqlite", "skills-index.sqlite"];
+
+/// The same in the folder of one company.
+const COMPANY_FOLDERS: [&str; 8] = [
+    "agents",
+    "memory",
+    "memory-pending",
+    "runs",
+    "attachments",
+    "browser",
+    "tmp",
+    "worktrees",
+];
+const COMPANY_DATABASES: [&str; 2] = ["company.sqlite", "memory-index.sqlite"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Folder,
+    File,
+}
+
+/// What a name in the data folder is, when zerohead gives that name.
+fn ours(name: &str) -> Option<Kind> {
+    let half_written = |name: &str| {
+        name.strip_suffix(".tmp")
+            .is_some_and(|whole| FILES.contains(&whole) || whole.starts_with(".connect-remotes."))
+    };
+    if FOLDERS.contains(&name) || name.starts_with(".saving-") {
+        Some(Kind::Folder)
+    } else if FILES.contains(&name) || half_written(name) || is_database(name, &DATABASES) {
+        Some(Kind::File)
+    } else {
+        None
+    }
+}
+
+fn ours_of_company(name: &str) -> Option<Kind> {
+    if COMPANY_FOLDERS.contains(&name) {
+        Some(Kind::Folder)
+    } else {
+        is_database(name, &COMPANY_DATABASES).then_some(Kind::File)
+    }
+}
+
+/// A database, or what SQLite keeps beside it.
+fn is_database(name: &str, databases: &[&str]) -> bool {
+    let file = ["-wal", "-shm", "-journal"]
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name);
+    databases.contains(&file)
+}
+
+/// The folder of a company is named by its ID, and one that is being made is marked.
+fn is_company(name: &str) -> bool {
+    let id = name.strip_prefix(".staging-").unwrap_or(name);
+    id.len() == 36
+        && id.char_indices().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
+        })
+}
+
+/// Deletes the data in a folder that [`check`] allowed. Answers what is left of it, by names
+/// inside the folder with `/` between them. The folder itself goes when nothing is.
+pub fn delete(folder: &Path) -> Result<Vec<String>> {
+    // Again: the service was removed since then.
+    let Some(folder) = check(folder)? else {
+        return Ok(Vec::new());
+    };
+    let lock = lock(&folder)?;
+    let root = Dir::open_ambient_dir(&folder, ambient_authority())?;
+    let mut job = Job {
+        disk: disk(&root)?,
+        left: Vec::new(),
+        failed: None,
+    };
+    for name in names(&root)? {
+        match name.to_str() {
+            // Last of all: it keeps a server away from what is half deleted.
+            Some("server.lock") => {}
+            // Each company by itself, and before the database that names them all.
+            Some("companies") => job.companies(&root),
+            Some(known) if ours(known) == Some(Kind::Folder) => job.entry(&root, &name, known),
+            Some(known) if ours(known) == Some(Kind::File) => {}
+            _ => job.left.push(name.to_string_lossy().into_owned()),
+        }
+    }
+    // The database goes only once the rest is gone, because without it this would no longer be a
+    // folder that a second try may delete from.
+    job.no_failure(&folder)?;
+    for name in names(&root)? {
+        if let Some(known) = name.to_str().filter(|name| ours(name) == Some(Kind::File)) {
+            job.file(&root, &name, known);
+        }
+    }
+    job.no_failure(&folder)?;
+    drop(root);
+    drop(lock);
+    let _ = std::fs::remove_file(folder.join("server.lock"));
+    // Refused by the system when anything is in it.
+    let _ = std::fs::remove_dir(&folder);
+    job.left.sort();
+    Ok(job.left)
+}
+
+struct Job {
+    disk: u64,
+    /// What zerohead does not know, what is a link where a folder or a file of its own should be,
+    /// and other disks.
+    left: Vec<String>,
+    /// The first thing that should have gone and did not.
+    failed: Option<(String, std::io::Error)>,
+}
+
+impl Job {
+    fn no_failure(&mut self, folder: &Path) -> Result<()> {
+        let Some((name, error)) = self.failed.take() else {
+            return Ok(());
+        };
+        Err(error).with_context(|| {
+            format!(
+                "not all of the data could be deleted. {} is still there",
+                folder.join(name).display()
+            )
+        })
+    }
+
+    fn note(&mut self, name: &str, done: std::io::Result<()>) {
+        if let Err(error) = done
+            && self.failed.is_none()
+        {
+            self.failed = Some((name.to_owned(), error));
+        }
+    }
+
+    fn companies(&mut self, root: &Dir) {
+        let Some((all, inside)) = self.folder(root, "companies".as_ref(), "companies") else {
+            return;
+        };
+        for name in inside {
+            let shown = format!("companies/{}", name.to_string_lossy());
+            if !name.to_str().is_some_and(is_company) {
+                self.left.push(shown);
+                continue;
+            }
+            let Some((company, inside)) = self.folder(&all, &name, &shown) else {
+                continue;
+            };
+            for part in inside {
+                let shown = format!("{shown}/{}", part.to_string_lossy());
+                match part.to_str().and_then(ours_of_company) {
+                    Some(Kind::Folder) => self.entry(&company, &part, &shown),
+                    Some(Kind::File) => self.file(&company, &part, &shown),
+                    None => self.left.push(shown),
+                }
+            }
+            drop(company);
+            self.remove_folder(&all, &name, &shown);
+        }
+        drop(all);
+        self.remove_folder(root, "companies".as_ref(), "companies");
+    }
+
+    /// Opens a folder of zerohead's to go through it. A link or a file in its place is left.
+    fn folder(&mut self, parent: &Dir, name: &OsStr, shown: &str) -> Option<(Dir, Vec<OsString>)> {
+        if !parent
+            .symlink_metadata(name)
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            self.left.push(shown.to_owned());
+            return None;
+        }
+        let opened = parent.open_dir(name).and_then(|dir| {
+            let (disk, names) = (disk(&dir)?, names(&dir)?);
+            Ok((dir, disk, names))
+        });
+        match opened {
+            Ok((dir, disk, names)) if disk == self.disk => Some((dir, names)),
+            Ok(_) => {
+                self.left.push(shown.to_owned());
+                None
+            }
+            Err(error) => {
+                self.note(shown, Err(error));
+                None
+            }
+        }
+    }
+
+    /// A folder of zerohead's, with everything in it.
+    fn entry(&mut self, parent: &Dir, name: &OsStr, shown: &str) {
+        match parent.symlink_metadata(name) {
+            Ok(meta) if meta.is_dir() => self.tree(parent, name, shown),
+            _ => self.left.push(shown.to_owned()),
+        }
+    }
+
+    /// A file of zerohead's.
+    fn file(&mut self, parent: &Dir, name: &OsStr, shown: &str) {
+        match parent.symlink_metadata(name) {
+            Ok(meta) if meta.is_file() => {
+                let done = unlink(parent, name, &meta);
+                self.note(shown, done);
+            }
+            _ => self.left.push(shown.to_owned()),
+        }
+    }
+
+    /// Whatever it is. In here a link goes, and what it leads to stays.
+    fn tree(&mut self, parent: &Dir, name: &OsStr, shown: &str) {
+        let meta = match parent.symlink_metadata(name) {
+            Ok(meta) => meta,
+            Err(error) => return self.note(shown, Err(error)),
+        };
+        if !meta.is_dir() {
+            let done = unlink(parent, name, &meta);
+            return self.note(shown, done);
+        }
+        make_writable(parent, name, &meta);
+        let Some((dir, inside)) = self.folder(parent, name, shown) else {
+            return;
+        };
+        for child in inside {
+            self.tree(
+                &dir,
+                &child,
+                &format!("{shown}/{}", child.to_string_lossy()),
+            );
+        }
+        drop(dir);
+        self.remove_folder(parent, name, shown);
+    }
+
+    /// Unless something in it was left, which was named.
+    fn remove_folder(&mut self, parent: &Dir, name: &OsStr, shown: &str) {
+        let inside = format!("{shown}/");
+        if self.failed.is_none() && !self.left.iter().any(|left| left.starts_with(&inside)) {
+            let done = parent.remove_dir(name);
+            self.note(shown, done);
+        }
+    }
+}
+
+fn names(dir: &Dir) -> std::io::Result<Vec<OsString>> {
+    dir.entries()?.map(|entry| Ok(entry?.file_name())).collect()
+}
+
+/// The number of the disk. Windows shows a disk that is mounted in a folder as a link.
+fn disk(dir: &Dir) -> std::io::Result<u64> {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::MetadataExt as _;
+        Ok(dir.dir_metadata()?.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        dir.dir_metadata().map(|_| 0)
+    }
+}
+
+/// Some tools make their folders read-only, and then nothing in them can be deleted.
+fn make_writable(parent: &Dir, name: &OsStr, meta: &Metadata) {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{Permissions, PermissionsExt as _};
+        if meta.permissions().mode() & 0o700 != 0o700 {
+            let _ = parent.set_permissions(name, Permissions::from_mode(0o700));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (parent, name, meta);
+}
+
+/// Removes a file, or a link and not what it leads to.
+fn unlink(parent: &Dir, name: &OsStr, meta: &Metadata) -> std::io::Result<()> {
+    let done = parent.remove_file(name);
+    #[cfg(windows)]
+    let done = done.or_else(|error| {
+        if meta.is_file() {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(false);
+            parent.set_permissions(name, permissions)?;
+            return parent.remove_file(name);
+        }
+        // A link to a folder.
+        parent.remove_dir(name).map_err(|_| error)
+    });
+    #[cfg(not(windows))]
+    let _ = meta;
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    const COMPANY: &str = "companies/0197f0c2-1111-7abc-8def-001122334455";
+
+    /// A data folder with one company, as a server that was stopped leaves it, and something of
+    /// the person's beside it.
+    struct Place(tempfile::TempDir);
+
+    impl Place {
+        fn new() -> Self {
+            let place = Self(tempfile::tempdir().unwrap());
+            drop(Store::open(place.data()).unwrap());
+            for file in [
+                "server.lock",
+                "connector.key",
+                "app.json",
+                "app-seen.json",
+                "access.json.tmp",
+                "instance.sqlite-wal",
+                "logs/zerohead.log",
+                "updates/0.1.0/instance.sqlite",
+                ".saving-x/part",
+                &format!("{COMPANY}/company.sqlite"),
+                &format!("{COMPANY}/memory-index.sqlite-shm"),
+                &format!("{COMPANY}/memory/.git/objects/ab/cd"),
+                &format!("{COMPANY}/agents/a/project/node_modules/x/index.js"),
+            ] {
+                place.write(file);
+            }
+            fs::create_dir(place.path("mine")).unwrap();
+            fs::write(place.path("mine/letter"), "dear").unwrap();
+            place
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.path().join(name)
+        }
+
+        fn data(&self) -> PathBuf {
+            self.path("data")
+        }
+
+        fn write(&self, name: &str) {
+            let file = self.data().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, name).unwrap();
+        }
+
+        fn untouched(&self) {
+            assert_eq!(fs::read(self.path("mine/letter")).unwrap(), b"dear");
+        }
+    }
+
+    /// A link to a folder, or on Windows, where a link needs a right of its own, a junction.
+    fn link(to: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, at).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([at, to])
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
+    #[test]
+    fn everything_of_zerohead_goes_and_the_folder_with_it() {
+        let place = Place::new();
+        // A read-only file, as Git keeps its objects.
+        let object = place.data().join(COMPANY).join("memory/.git/objects/ab/cd");
+        let mut only_read = object.metadata().unwrap().permissions();
+        only_read.set_readonly(true);
+        fs::set_permissions(&object, only_read).unwrap();
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+        assert!(!place.data().exists());
+        place.untouched();
+        // Nothing is there any more, and that is no fault.
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+    }
+
+    #[test]
+    fn what_zerohead_does_not_know_is_left_and_named() {
+        let place = Place::new();
+        for mine in [
+            "notes.txt",
+            "photos/cat.jpg",
+            "companies/plans.txt",
+            "companies/0197F0C2-1111-7abc-8def-001122334455x/a",
+            &format!("{COMPANY}/invoice.pdf"),
+        ] {
+            place.write(mine);
+        }
+        let left = delete(&place.data()).unwrap();
+        let expected = [
+            &format!("{COMPANY}/invoice.pdf"),
+            "companies/0197F0C2-1111-7abc-8def-001122334455x",
+            "companies/plans.txt",
+            "notes.txt",
+            "photos",
+        ];
+        assert_eq!(left, expected);
+        assert!(place.data().join("photos/cat.jpg").exists());
+        assert!(place.data().join(COMPANY).join("invoice.pdf").exists());
+        for gone in ["instance.sqlite", "connector.key", "server.lock", "logs"] {
+            assert!(!place.data().join(gone).exists(), "{gone}");
+        }
+        assert!(!place.data().join(COMPANY).join("company.sqlite").exists());
+    }
+
+    #[test]
+    fn no_link_is_followed_wherever_it_is() {
+        let place = Place::new();
+        let (data, mine) = (place.data(), place.path("mine"));
+        // In an agent's folder the link goes. Where a folder of zerohead's should be, it is left.
+        link(&mine, &data.join(COMPANY).join("agents/a/link"));
+        link(&mine, &data.join("chats"));
+        link(&mine, &data.join(COMPANY).join("runs"));
+        link(
+            &mine,
+            &data.join("companies/0197f0c2-2222-7abc-8def-001122334455"),
+        );
+        let left = delete(&data).unwrap();
+        let expected = [
+            &format!("{COMPANY}/runs"),
+            "companies/0197f0c2-2222-7abc-8def-001122334455",
+            "chats",
+        ];
+        assert_eq!(left.len(), expected.len(), "{left:?}");
+        assert!(expected.iter().all(|name| left.iter().any(|l| l == name)));
+        assert!(!data.join(COMPANY).join("agents").exists());
+        place.untouched();
+    }
+}

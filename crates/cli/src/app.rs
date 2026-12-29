@@ -19,6 +19,7 @@ use zerohead_runner::platform::{app_place, program, search_path, user_path};
 use zerohead_store::Store;
 use zerohead_update::{DOWNLOAD_FILE, NEW_FILE, PREVIOUS_FILE, PROGRAM_FILE};
 
+use crate::delete_data;
 use crate::service::{self, How, Wanted};
 
 /// How long a program may take to say its version. Windows and macOS check a new one first.
@@ -449,7 +450,40 @@ pub fn update_in_progress(home: &Path) -> bool {
 /// and the `PATH` entry on Windows. Works when the program is already gone. Answers the data
 /// folder, where only the two notes about where the app was go.
 pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<PathBuf> {
-    uninstall_from(service, &usual_folder()?, home, out)
+    let home = uninstall_from(service, &usual_folder()?, home, out)?;
+    service::say_kept(&home, out)?;
+    Ok(home)
+}
+
+/// `service uninstall --from-app --delete-data`: the same, and then the data. Answers the folder
+/// and what is left in it. A folder that may not be deleted from is refused before anything goes.
+pub fn uninstall_with_data(
+    service: &Service,
+    wanted: &Wanted,
+    out: &mut dyn Write,
+) -> Result<(PathBuf, Vec<String>)> {
+    crate::owner::require_owner()?;
+    let home = std::path::absolute(&wanted.home)?;
+    let used = service::unit_settings(service)?.and_then(|unit| unit.home);
+    if let Some(used) = &used
+        && wanted.home_given
+        && !same_file(used, &home)
+    {
+        bail!(
+            "the service {} keeps its data in {}, not in {}. Nothing was changed",
+            service.name,
+            used.display(),
+            home.display()
+        );
+    }
+    delete_data::check(used.as_deref().unwrap_or(&home))?;
+    let home = uninstall_from(service, &usual_folder()?, &home, out)?;
+    let left = delete_data::delete(&home)?;
+    writeln!(out, "Deleted the data in {}.", home.display())?;
+    for name in &left {
+        writeln!(out, "Left there: {name}")?;
+    }
+    Ok((home, left))
 }
 
 /// The same for a program in `folder`.

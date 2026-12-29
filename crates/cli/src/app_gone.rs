@@ -67,7 +67,9 @@ impl Machine for SystemMachine<'_> {
         let (true, Some(folder)) = (installed.from_app, folder) else {
             bail!("the app did not make this service, so it stays");
         };
-        super::app::uninstall_from(self.service, folder, self.home, out)
+        let home = super::app::uninstall_from(self.service, folder, self.home, out)?;
+        super::service::say_kept(&home, out)?;
+        Ok(home)
     }
 
     fn tell(&self, title: &str, words: &str) -> Result<()> {

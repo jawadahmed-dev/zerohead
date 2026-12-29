@@ -9,6 +9,7 @@ mod backup;
 mod browser;
 mod company;
 mod connect;
+mod delete_data;
 mod finish;
 mod harness;
 mod owner;
@@ -402,6 +403,10 @@ enum ServiceAction {
         /// For the desktop app: remove the installed program too, and what updates left beside it.
         #[arg(long, hide = true)]
         from_app: bool,
+        /// For the desktop app, when the person asked for it twice: delete the companies on this
+        /// computer as well.
+        #[arg(long, hide = true, requires = "from_app")]
+        delete_data: bool,
         /// Print the result as one JSON object on the last line; everything else goes to stderr.
         #[arg(long)]
         json: bool,
@@ -733,11 +738,22 @@ fn run() -> Result<()> {
                         Ok(serde_json::Value::Null)
                     }
                 }),
-                ServiceAction::Uninstall { from_app, json } => app::said(json, |out| {
+                ServiceAction::Uninstall {
+                    delete_data: true,
+                    json,
+                    ..
+                } => app::said(json, |out| {
+                    let (home, left) = app::uninstall_with_data(&service, &wanted, out)?;
+                    let home = home.display().to_string();
+                    Ok(serde_json::json!({ "ok": true, "home": home, "left": left }))
+                }),
+                ServiceAction::Uninstall { from_app, json, .. } => app::said(json, |out| {
                     let home = if from_app {
                         app::uninstall(&service, &wanted.home, out)?
                     } else {
-                        service::uninstall(&service, &wanted.home, out)?
+                        let home = service::uninstall(&service, &wanted.home, out)?;
+                        service::say_kept(&home, out)?;
+                        home
                     };
                     Ok(serde_json::json!({ "ok": true, "home": home.display().to_string() }))
                 }),

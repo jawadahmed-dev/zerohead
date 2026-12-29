@@ -510,12 +510,17 @@ pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<
         )?,
         None => writeln!(out, "No user service called {} is installed.", service.name)?,
     }
+    Ok(used)
+}
+
+/// What every way of removing says that leaves the data.
+pub fn say_kept(home: &Path, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "Your data is kept in {}. Delete that folder yourself if you want it gone.",
-        used.display()
+        home.display()
     )?;
-    Ok(used)
+    Ok(())
 }
 
 /// `zerohead restart`: restarts the installed service, unless an update's helper has it.
