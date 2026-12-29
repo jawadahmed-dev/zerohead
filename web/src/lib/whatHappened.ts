@@ -9,6 +9,7 @@ import type {
 } from "../api/types";
 import { asSentence } from "./agentsState";
 import { formatFallbackRunSentence, formatTaskOverrideRunSentence } from "./fallback";
+import { plainLine } from "./inbox";
 import { formatMoneyE7 } from "./money";
 
 /**
@@ -1216,9 +1217,9 @@ export function latestStep(
   const run = describeRun(entries, context, { live: true });
   const step = run.pending ?? run.steps[run.steps.length - 1];
   if (!step) return "Working";
-  // A message is one line here, whole: the line is cut by the screen, not by the words.
-  const line = (step.full ? step.full.replace(/\s+/g, " ").trim() : stepText(step)) || "Working";
-  return line;
+  // A message is one plain line here, whole: the line is cut by the screen, not by the words.
+  const said = run.passages.some((passage) => passage.key === step.key);
+  return (said ? plainLine(step.full ?? partsText(step.parts)) : stepText(step)) || "Working";
 }
 
 // ---- A task's whole history ---------------------------------------------------
