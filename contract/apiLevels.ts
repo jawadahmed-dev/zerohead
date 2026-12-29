@@ -451,3 +451,6 @@ export const STEPS_API_LEVEL = 89;
 
 /** Accounts with a list of trusted devices (`account.*`, `trust.*`, `agents.hold_status`). */
 export const ACCOUNT_API_LEVEL = 90;
+
+/** Local save and restore, plan 61 §11. */
+export const BACKUP_API_LEVEL = 90;

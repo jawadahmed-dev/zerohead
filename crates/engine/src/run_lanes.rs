@@ -188,6 +188,13 @@ impl Engine {
         if agent.status != AgentStatus::Active {
             return wait(RunWait::Paused);
         }
+        // A restored project has no folder. Keep the input pending instead of charging a
+        // run and failing in brief() every time a routine or a message reaches this project.
+        if let Some(id) = task.and_then(|task| task.project_id.as_ref())
+            && db.get_project(id)?.path.trim().is_empty()
+        {
+            return wait(RunWait::Paused);
+        }
         if let Some(block) = db.lane_block(&agent.id, input, None)? {
             return wait(block.into());
         }

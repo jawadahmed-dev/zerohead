@@ -552,10 +552,14 @@ fn branch(list: &TrustList) -> AccountBranch {
 /// run where it was saved, so it takes the epoch after the one it was saved with.
 fn lowest_epoch(store: &Store) -> zerohead_store::Result<u32> {
     let epoch = store.server_identity()?.epoch;
-    Ok(if is_restored(store)? {
-        epoch.saturating_add(1)
-    } else {
-        epoch
+    if !is_restored(store)? {
+        return Ok(epoch);
+    }
+    // The epoch in the file, not the one here, which an attachment may have raised already.
+    // Without the file's own record a higher one is always safe.
+    Ok(match zerohead_backup::next_epoch(store) {
+        Ok(next) => next.max(epoch),
+        Err(_) => epoch.saturating_add(1),
     })
 }
 

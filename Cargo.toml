@@ -11,6 +11,7 @@ repository = "https://github.com/zerohead/zerohead"
 publish = false
 
 [workspace.dependencies]
+zerohead-backup = { path = "crates/backup" }
 zerohead-core = { path = "crates/core" }
 zerohead-client = { path = "crates/client" }
 zerohead-trackers = { path = "crates/trackers" }

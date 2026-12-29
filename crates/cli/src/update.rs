@@ -719,7 +719,10 @@ pub fn server_options(
 ) -> zerohead_server::update::UpdateOptions {
     use zerohead_server::update::UpdateOptions;
     if !built_for_updates {
-        return UpdateOptions::default();
+        return UpdateOptions {
+            unit: unit_of(service),
+            ..Default::default()
+        };
     }
     let program = std::env::current_exe()
         .and_then(zerohead_runner::platform::canonicalize)

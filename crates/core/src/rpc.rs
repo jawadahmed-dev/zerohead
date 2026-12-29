@@ -144,7 +144,15 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 307] = [
+pub const METHODS: [&str; 315] = [
+    "backup.plan",
+    "backup.start",
+    "backup.status",
+    "backup.cancel",
+    "restore.check",
+    "restore.start",
+    "restore.checklist",
+    "restore.start_here",
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -1660,6 +1668,22 @@ pub struct MethodDef<P, R> {
 #[derive(TS)]
 #[ts(export)]
 pub struct Methods {
+    #[ts(rename = "backup.plan")]
+    pub backup_plan: MethodDef<Empty, crate::BackupPlan>,
+    #[ts(rename = "backup.start")]
+    pub backup_start: MethodDef<crate::BackupStartParams, crate::BackupStatus>,
+    #[ts(rename = "backup.status")]
+    pub backup_status: MethodDef<Empty, crate::BackupStatus>,
+    #[ts(rename = "backup.cancel")]
+    pub backup_cancel: MethodDef<Empty, crate::BackupStatus>,
+    #[ts(rename = "restore.check")]
+    pub restore_check: MethodDef<crate::RestoreParams, crate::RestoreCheck>,
+    #[ts(rename = "restore.start")]
+    pub restore_start: MethodDef<crate::RestoreParams, crate::BackupStatus>,
+    #[ts(rename = "restore.checklist")]
+    pub restore_checklist: MethodDef<Empty, crate::RestoreChecklist>,
+    #[ts(rename = "restore.start_here")]
+    pub restore_start_here: MethodDef<crate::RestoreHereParams, crate::RestoreChecklist>,
     #[ts(rename = "trackers.list")]
     pub trackers_list: MethodDef<CompaniesGetParams, crate::TrackersListResult>,
     #[ts(rename = "trackers.get")]

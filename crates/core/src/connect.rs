@@ -221,6 +221,7 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 pub const API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;
+pub const BACKUP_API_LEVEL: u32 = 90;
 pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;
 pub const AGENT_ORDER_API_LEVEL: u32 = 86;
@@ -447,6 +448,8 @@ pub struct RemoteBinding {
 #[serde(tag = "event", content = "data")]
 #[ts(export)]
 pub enum InstallEvent {
+    #[serde(rename = "backup.changed")]
+    BackupChanged { status: crate::BackupStatus },
     #[serde(rename = "operator.delta")]
     OperatorDelta(crate::OperatorDeltaEvent),
     #[serde(rename = "operator.completed")]

@@ -130,6 +130,9 @@ pub struct Helper {
 /// The service's unit, as the server needs it. A trait so tests answer for it and never run
 /// `systemctl`.
 pub trait Unit: Send + Sync {
+    fn restart_after_restore(&self, _home: &std::path::Path) -> Result<(), String> {
+        Err("Restart zerohead to finish restoring your data.".into())
+    }
     /// The unit's name, without `.service`.
     fn name(&self) -> &str;
     /// The unit's main process id from the service manager; 0 for none.
@@ -180,6 +183,30 @@ impl SystemUnit {
 }
 
 impl Unit for SystemUnit {
+    fn restart_after_restore(&self, home: &std::path::Path) -> Result<(), String> {
+        use zerohead_runner::platform::service::HelperCommand;
+        if self.main_pid()? != std::process::id() {
+            return Err(NOT_RUN_BY_SERVICE.into());
+        }
+        let mut args: Vec<std::ffi::OsString> = vec![
+            "restart".into(),
+            "--service-name".into(),
+            self.service.name.clone().into(),
+            "--home".into(),
+            home.into(),
+        ];
+        if self.service.runtime {
+            args.push("--service-runtime".into());
+        }
+        self.service
+            .start_helper(&HelperCommand {
+                program: std::env::current_exe().map_err(|e| e.to_string())?,
+                args,
+                env: vec![],
+                log: Some(self.service.helper_log_file(home)),
+            })
+            .map_err(|e| e.to_string())
+    }
     fn name(&self) -> &str {
         &self.service.name
     }
@@ -385,6 +412,20 @@ fn unit_why_not(unit: Option<&Arc<dyn Unit>>) -> Option<String> {
 }
 
 impl Updates {
+    pub(crate) fn reserve_copy(self: &Arc<Self>) -> Result<impl Send + use<>, RpcError> {
+        if self.engine.on_trial() || self.applying.swap(true, Ordering::AcqRel) {
+            return Err(RpcError::conflict("Wait for the update to finish."));
+        }
+        Ok(Applying(self.clone()))
+    }
+
+    pub(crate) fn restart_after_restore(&self) {
+        if self.unit_why_not.is_none()
+            && let Some(unit) = &self.options.unit
+        {
+            let _ = unit.restart_after_restore(self.store.root());
+        }
+    }
     pub(crate) async fn new(
         store: Arc<Store>,
         engine: Engine,
@@ -533,6 +574,11 @@ impl Updates {
     /// (`plan/10` §5, up to the swap). It answers at once; the rest runs on a task.
     /// `hold_at_once`: the owner pressed Update, so new runs are held without waiting for a gap.
     pub(crate) async fn begin(self: &Arc<Self>, hold_at_once: bool) -> Result<(), RpcError> {
+        if zerohead_backup::pending(self.store.root()) {
+            return Err(RpcError::conflict(
+                "Restart zerohead to finish restoring your data.",
+            ));
+        }
         if let Some(why) = self.why_not() {
             return Err(RpcError::conflict(why));
         }

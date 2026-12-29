@@ -168,16 +168,70 @@ impl Store {
                 return Err(err.into());
             }
         };
-        if let Err(err) = self.conn().execute(
-            "INSERT INTO companies (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-            params![company.id.as_str(), company.name, now],
-        ) {
+        let register = || -> Result<()> {
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if self.root.join(".restore-ready").try_exists()? {
+                return Err(StoreError::Conflict(
+                    "Restart zerohead to finish restoring first.".into(),
+                ));
+            }
+            tx.execute(
+                "INSERT INTO companies (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+                params![company.id.as_str(), company.name, now],
+            )?;
+            tx.commit()?;
+            Ok(())
+        };
+        if let Err(err) = register() {
             drop(company_db);
             let _ = std::fs::remove_dir_all(&final_dir);
-            return Err(StoreError::from(err).into());
+            return Err(err.into());
         }
         self.cache().insert(company.id.clone(), company_db);
         Ok(company)
+    }
+
+    /// Publish the marker under the same lock as registration of a new company. Holding the
+    /// SQLite write lock also serialises registrations by other commands on this computer.
+    pub fn publish_restore(&self, dir: &Path) -> Result<bool> {
+        self.writable()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM companies)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            return Ok(false);
+        }
+        std::fs::rename(dir, self.root.join(".restore-ready"))?;
+        Ok(true)
+    }
+
+    /// The account package only advances the local epoch when it has checked and stored the
+    /// signed host entry. Without an account we can only record the owner's confirmation.
+    pub fn start_restored(&self, next: u32) -> Result<bool> {
+        self.writable()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM account)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            let approved: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM account WHERE state='attached')
+                 AND EXISTS(SELECT 1 FROM trust_entries)
+                 AND EXISTS(SELECT 1 FROM server_identity WHERE epoch>=?1)
+                 AND NOT EXISTS(SELECT 1 FROM agent_holds WHERE reason IN ('elsewhere','removed','closed'))",
+                [next], |r| r.get(0),
+            )?;
+            if !approved {
+                return Ok(false);
+            }
+        } else {
+            tx.execute("UPDATE server_identity SET epoch=max(epoch,?1)", [next])?;
+        }
+        tx.execute("DELETE FROM agent_holds WHERE reason='restored'", [])?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn list_companies(&self) -> Result<Vec<Company>> {

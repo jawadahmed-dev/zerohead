@@ -3098,6 +3098,7 @@ impl AppState {
             | InstallEvent::BrowserFrame { .. }
             | InstallEvent::NoticePosted(_)
             | InstallEvent::AccountChanged {}
+            | InstallEvent::BackupChanged { .. }
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => false,
@@ -8176,6 +8177,7 @@ impl AppState {
             | InstallEvent::BrowserFrame { .. }
             | InstallEvent::NoticePosted(_)
             | InstallEvent::AccountChanged {}
+            | InstallEvent::BackupChanged { .. }
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => {}

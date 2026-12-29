@@ -1,0 +1,134 @@
+//! A portable copy of one installation (plan 61 §§5, 11). The payload is an ordinary GNU tar
+//! ending in `manifest.json`; the outer file is binary age v1, passphrase mode.
+//!
+//! Library review: `age` is the Rust library behind rage (https://github.com/str4d/rage),
+//! licensed MIT OR Apache-2.0; we use the MIT option. The project is maintained (0.11.5
+//! maintenance release in July 2026, 0.13 in December); the 0.11 branch is labelled beta,
+//! supports Rust 1.65 and provides the safe streaming Read/Write APIs needed here without
+//! plugins, an external program, or unsafe code on our side. See https://docs.rs/age/0.11.5/.
+
+#![forbid(unsafe_code)]
+
+mod archive;
+mod catalog;
+mod database;
+mod restore;
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub use age::secrecy::{ExposeSecret, SecretString};
+pub use archive::{check, export};
+pub use catalog::plan;
+pub use restore::{
+    apply_pending, checklist, completed_start, next_epoch, pending, prepare, start_here,
+};
+use zerohead_core::{BackupPhase, BackupStatus};
+use zerohead_store::Store;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("That password did not open this file. Check it and try again.")]
+    Password,
+    #[error("This file is damaged or incomplete. Choose another copy.")]
+    Damaged,
+    #[error("A newer zerohead made this file. Update zerohead before opening it.")]
+    Newer,
+    #[error("This file has too many entries or is too large to open safely.")]
+    Limit,
+    #[error("This copy contains a link or an unsafe file name.")]
+    Unsafe,
+    #[error("This computer already has companies. Restore on a computer with none.")]
+    Companies,
+    #[error("Choose a new file outside the zerohead data folder.")]
+    Target,
+    #[error("Enter a password to lock or open this file.")]
+    EmptyPassword,
+    #[error("Cancelled.")]
+    Cancelled,
+    #[error("Could not save the changes in an open task. Check its project folder and Git.")]
+    Git,
+    #[error("Could not read or write a file. Check the folder, permissions and free space.")]
+    Io(#[from] std::io::Error),
+    #[error("The database could not be copied or checked.")]
+    Sql(#[from] rusqlite::Error),
+    #[error("Could not open or update the zerohead data folder.")]
+    Store(#[from] zerohead_store::StoreError),
+    #[error("Restart zerohead to finish restoring your data.")]
+    Pending,
+    #[error(
+        "Is zerohead still running on the other computer? The same work could be done and paid for twice. Confirm to start here."
+    )]
+    Confirm,
+    #[error("Approve this computer on your account before starting your agents here.")]
+    Account,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// One job. Callbacks contain only fixed human-readable words and counts, never paths or secrets.
+pub struct Progress<'a> {
+    pub cancelled: &'a AtomicBool,
+    pub report: &'a dyn Fn(BackupStatus),
+}
+
+impl Progress<'_> {
+    fn poll(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn send(&self, phase: BackupPhase, bytes: u64, total_bytes: u64) -> Result<()> {
+        self.poll()?;
+        let message = match phase {
+            BackupPhase::Copying => "Saving your data…",
+            BackupPhase::Checking => "Checking the saved file…",
+            BackupPhase::Restoring => "Setting up your data…",
+            _ => "Counting files…",
+        };
+        (self.report)(BackupStatus {
+            phase,
+            bytes,
+            total_bytes,
+            message: message.into(),
+        });
+        Ok(())
+    }
+}
+
+/// The holder must own server.lock (or run in the server which does).
+pub struct ExportHold(std::sync::Arc<Store>);
+
+impl ExportHold {
+    pub fn take(store: std::sync::Arc<Store>) -> Result<Self> {
+        if pending(store.root()) {
+            return Err(Error::Pending);
+        }
+        store.hold_agents(zerohead_core::HoldReason::Export, None)?;
+        Ok(Self(store))
+    }
+}
+
+impl Drop for ExportHold {
+    fn drop(&mut self) {
+        let _ = self.0.release_hold(zerohead_core::HoldReason::Export);
+    }
+}
+
+fn private_dir(root: &Path) -> Result<tempfile::TempDir> {
+    let dir = tempfile::Builder::new()
+        .prefix(".saving-")
+        .tempdir_in(root)?;
+    zerohead_runner::platform::private::make_private(dir.path())?;
+    Ok(dir)
+}
+
+pub fn password(value: String) -> Result<SecretString> {
+    if value.trim().is_empty() || value.len() > 4096 {
+        return Err(Error::EmptyPassword);
+    }
+    Ok(value.into())
+}

@@ -1,0 +1,250 @@
+//! SQLite owns the snapshot, including any pages still in the WAL. Remove machine-specific
+//! rows and repack before archiving: a DELETE alone could leave their bytes on free pages.
+
+use std::{fs, path::Path};
+
+use rusqlite::{
+    Connection, OpenFlags,
+    backup::{Backup, StepResult},
+};
+use zerohead_core::{HoldReason, OutsideFolder, RestoreCheck, RestoreChecklist};
+use zerohead_store::Store;
+
+use crate::{Error, Progress, Result, catalog::safe};
+
+const PRIVATE: &str = "
+    DELETE FROM push_subscriptions;
+    DELETE FROM connect_devices;
+    DELETE FROM pairing_codes;
+    DELETE FROM devices;
+    DELETE FROM account;
+    DELETE FROM account_last;
+    DELETE FROM trust_entries;
+    DELETE FROM agent_holds;
+    DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key='restore_checklist';
+    DELETE FROM update_state;
+    UPDATE standalone_chats SET harness_session_id=NULL;
+    DELETE FROM chat_callbacks;
+    UPDATE chat_bridges SET pair_code_hash=NULL, pair_code_expires_at=NULL, hook_url=NULL;
+    UPDATE composio_config SET triggers_on=0,triggers_since=NULL,webhook_subscription_id=NULL,webhook_secret_sealed=NULL;
+";
+
+fn strings(db: &Connection, sql: &str) -> Result<Vec<String>> {
+    let mut stmt = db.prepare(sql)?;
+    Ok(stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn copy(from: &Path, to: &Path, progress: &Progress<'_>) -> Result<Connection> {
+    if from.canonicalize()? != from || !from.is_file() {
+        return Err(Error::Unsafe);
+    }
+    fs::create_dir_all(to.parent().ok_or(Error::Unsafe)?)?;
+    let source = Connection::open_with_flags(
+        from,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    source.execute_batch("BEGIN; SELECT count(*) FROM sqlite_master")?;
+    let mut target = Connection::open(to)?;
+    let backup = Backup::new(&source, &mut target)?;
+    loop {
+        progress.poll()?;
+        match backup.step(256)? {
+            StepResult::Done => break,
+            StepResult::More => (),
+            _ => return Err(Error::Damaged),
+        }
+    }
+    drop(backup);
+    target.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;")?;
+    Ok(target)
+}
+
+pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Result<Vec<String>> {
+    let db = copy(
+        &root.join("instance.sqlite"),
+        &dest.join("instance.sqlite"),
+        progress,
+    )?;
+    db.execute_batch(PRIVATE)?;
+    db.execute_batch("VACUUM")?;
+    let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
+    for id in &ids {
+        if !safe(id) {
+            return Err(Error::Unsafe);
+        }
+        let path = format!("companies/{id}/company.sqlite");
+        copy(&root.join(&path), &dest.join(&path), progress)?;
+    }
+    Ok(ids)
+}
+
+type OpenChanges = Vec<(String, String)>;
+
+pub(crate) fn project_data(path: &Path) -> Result<(Vec<OutsideFolder>, OpenChanges)> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = db.prepare("SELECT name,path FROM projects WHERE path<>'' ORDER BY id")?;
+    let folders = stmt
+        .query_map([], |r| {
+            Ok(OutsideFolder {
+                project: r.get(0)?,
+                path: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = db.prepare(
+        "SELECT task_id,title FROM task_worktrees JOIN tasks ON tasks.id=task_id
+        WHERE tasks.status NOT IN ('done','cancelled') AND cleaned_at IS NULL ORDER BY task_id",
+    )?;
+    let tasks = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok((folders, tasks))
+}
+
+fn verified(path: &Path) -> Result<Connection> {
+    if !path.is_file() {
+        return Err(Error::Damaged);
+    }
+    let db = Connection::open(path)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    if db.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0))? != "ok" {
+        return Err(Error::Damaged);
+    }
+    Ok(db)
+}
+
+// The data directory can contain a mix of flat and kind-specific attachment paths. Keep
+// their database references usable when a name needed a portable spelling.
+fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> Result<()> {
+    for rename in &info.renamed {
+        let path = rename.saved_as.split('/').collect::<Vec<_>>();
+        let Some(original) = rename.original.rsplit('/').next() else {
+            continue;
+        };
+        match (company, path.as_slice()) {
+            (Some(id), ["companies", owner, "attachments", .., saved]) if id == *owner => {
+                db.execute(
+                    "UPDATE attachments SET file_name=?1 WHERE file_name=?2",
+                    [*saved, original],
+                )?;
+            }
+            (None, ["chats", chat, "attachments", .., saved]) => {
+                db.execute("UPDATE standalone_chat_attachments SET file_name=?1 WHERE file_name=?2 AND chat_id=?3", [*saved,original,*chat])?;
+            }
+            _ => (),
+        }
+    }
+    let names = if company.is_some() {
+        "SELECT id FROM agents UNION ALL SELECT id FROM tasks UNION ALL SELECT id FROM runs
+         UNION ALL SELECT file_name FROM attachments WHERE file_name IS NOT NULL"
+    } else {
+        "SELECT id FROM standalone_chats UNION ALL SELECT file_name FROM standalone_chat_attachments WHERE file_name IS NOT NULL"
+    };
+    let mut stmt = db.prepare(names)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if !safe(&row.get::<_, String>(0)?) {
+            return Err(Error::Unsafe);
+        }
+    }
+    Ok(())
+}
+
+/// No connection to the live install is used here. Only open a company's DB after validating
+/// its ID: IDs read from SQLite are strings, not necessarily well-formed UUIDs.
+pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
+    let instance = root.join("instance.sqlite");
+    drop(verified(&instance)?);
+    let store = Store::open(root)?;
+    let identity = store.server_identity()?;
+    if identity.server_id != info.server_id || identity.epoch != info.epoch {
+        return Err(Error::Damaged);
+    }
+    let mut list = RestoreChecklist {
+        server_id: identity.server_id,
+        epoch: identity.epoch,
+        held: true,
+        uncommitted: info.uncommitted.clone(),
+        renamed: info.renamed.clone(),
+        ..Default::default()
+    };
+    let db = verified(&instance)?;
+    db.execute_batch(PRIVATE)?;
+    attachments(&db, info, None)?;
+    list.whatsapp = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM chat_bridges WHERE platform='whatsapp')",
+        [],
+        |r| r.get(0),
+    )?;
+    list.whisper = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM voice_config WHERE mode='local')",
+        [],
+        |r| r.get(0),
+    )?;
+    list.browser = db.query_row("SELECT EXISTS(SELECT 1 FROM browser_config)", [], |r| {
+        r.get(0)
+    })?;
+    list.ai_tools = strings(&db, "SELECT harness FROM harness_connections")?;
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM composio_config WHERE calls_via='cli')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        list.apps.push("Composio".into());
+    }
+    db.execute_batch("DELETE FROM harness_connections; DELETE FROM harness_paths;
+        DELETE FROM harness_commands; DELETE FROM model_catalogs; DELETE FROM personal_skill_sources;
+        DELETE FROM browser_config; DELETE FROM chat_bridges WHERE platform='whatsapp';
+        UPDATE voice_config SET whisper_path=NULL,whisper_model_path=NULL,mode=CASE WHEN mode='local' THEN 'off' ELSE mode END;
+        UPDATE composio_config SET calls_via=NULL,cli_email=NULL WHERE calls_via='cli';")?;
+    drop(db);
+    for company in store.list_companies()? {
+        progress.poll()?;
+        if !safe(company.id.as_str()) {
+            return Err(Error::Unsafe);
+        }
+        let path = store.company_dir(&company.id).join("company.sqlite");
+        if !path.is_file() {
+            return Err(Error::Damaged);
+        }
+        store.company(&company.id)?;
+        let db = verified(&path)?;
+        attachments(&db, info, Some(company.id.as_str()))?;
+        list.project_folders.extend(project_data(&path)?.0);
+        list.apps.extend(strings(
+            &db,
+            "SELECT name FROM connectors JOIN connector_sign_ins ON connector_id=id ORDER BY name",
+        )?);
+        list.triggers
+            .extend(strings(&db, "SELECT name FROM triggers ORDER BY name")?);
+        list.ai_tools.extend(strings(&db,
+            "SELECT DISTINCT adapter FROM agents WHERE adapter NOT IN ('http','process') AND status<>'deleted'",
+        )?);
+        list.browser |= db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE browser_enabled=1)",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+        // A refresh may have been spent since the snapshot. Mark every direct sign-in stale
+        // before the server can try even one renewal. Keep grants and sealed static keys.
+        db.execute_batch(
+            "DELETE FROM task_worktrees; DELETE FROM skill_sources;
+            UPDATE agents SET adapter_config=json_remove(adapter_config,'$.command')
+                WHERE adapter NOT IN ('http','process') AND json_valid(adapter_config);
+            UPDATE projects SET path=''; UPDATE connector_sign_ins SET needs_sign_in=1,renewing=0;
+            UPDATE triggers SET paused=1; UPDATE tracker_integrations SET webhook_enabled=0;
+            UPDATE runs SET runtime_handle=NULL;",
+        )?;
+    }
+    list.ai_tools.sort();
+    list.ai_tools.dedup();
+    store.hold_agents(HoldReason::Restored, None)?;
+    store.set_setting(
+        "restore_checklist",
+        &serde_json::to_string(&list).map_err(|_| Error::Damaged)?,
+    )?;
+    drop(store);
+    Ok(())
+}

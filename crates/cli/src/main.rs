@@ -4,6 +4,7 @@
 mod account;
 mod agent;
 mod app;
+mod backup;
 mod browser;
 mod company;
 mod connect;
@@ -59,6 +60,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Save everything to a password-protected file.
+    Export {
+        file: PathBuf,
+        /// Stop running work instead of waiting for it to finish.
+        #[arg(long)]
+        stop_runs: bool,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
+    /// Set up from a saved file on a computer without companies. Agents stay on hold.
+    Restore {
+        file: PathBuf,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
     /// Run the server until it is stopped with Ctrl-C.
     Serve {
         /// How often the scheduler looks for work, in milliseconds.
@@ -464,6 +480,15 @@ fn run() -> Result<()> {
         .join("zerohead"),
     };
     match cli.command {
+        Command::Export {
+            file,
+            stop_runs,
+            password_file,
+        } => backup::run(&home, file, Some(stop_runs), password_file),
+        Command::Restore {
+            file,
+            password_file,
+        } => backup::run(&home, file, None, password_file),
         Command::Serve {
             tick_ms,
             max_runs,

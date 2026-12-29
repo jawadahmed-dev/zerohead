@@ -7,6 +7,10 @@
  */
 
 export const MUTATING_METHODS: ReadonlySet<string> = new Set([
+  "backup.start",
+  "backup.cancel",
+  "restore.start",
+  "restore.start_here",
   "devices.revoke",
   "companies.create",
   "companies.update",
@@ -226,6 +230,10 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 export const READING_METHODS: ReadonlySet<string> = new Set([
+  "backup.plan",
+  "backup.status",
+  "restore.check",
+  "restore.checklist",
   "auth.login",
   "events.subscribe",
   "events.unsubscribe",
