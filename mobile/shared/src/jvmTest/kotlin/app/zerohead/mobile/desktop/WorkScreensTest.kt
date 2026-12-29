@@ -7,6 +7,12 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.requestFocus
@@ -34,7 +40,7 @@ class WorkScreensTest {
 
     private val screens: Map<String, TestPhone.(TestDesk) -> Unit> = mapOf(
         "inbox" to { place("Inbox"); see("Which colour should the housing be?") },
-        "inbox-item" to { place("Inbox"); if (!has("The price comparison is ready")) scrollTo("The price comparison is ready"); press("The price comparison is ready"); see("Alpine") },
+        "inbox-item" to { place("Inbox"); see("Which colour"); scroll("The price comparison is ready"); press("The price comparison is ready"); see("Alpine") },
         "approvals" to { place("Approvals"); see("Delete the old test data") },
         "approval" to { place("Approvals"); press("Send the order to the supplier"); see("Please send 30 housings to our workshop.") },
         "runs" to { place("Runs"); see("The first page has its text") },
@@ -78,6 +84,19 @@ class WorkScreensTest {
     }
 
     private fun TestPhone.focused(): String = ui.onAllNodes(isFocused()).fetchSemanticsNodes().joinToString { it.config.toString() }
+
+    /** Enter on what has the focus. A test's keys are not on the main thread, and going to a screen has to be. */
+    private fun TestPhone.enter() {
+        ui.onAllNodes(isFocused()).onLast().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+    }
+
+    /** Scrolls the screen, not the sidebar beside it. */
+    private fun TestPhone.scroll(text: String) {
+        if (has(text)) return
+        ui.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText(text, substring = true))
+        ui.waitForIdle()
+    }
 
     private fun TestPhone.team() {
         see("Spent this month")
@@ -155,7 +174,7 @@ class WorkScreensTest {
         assertFalse(row in focused(), "the next row has the focus")
         key(at, Key.DirectionUp)
         assertTrue(row in focused(), "and the first one again: ${focused()}")
-        key(at, Key.Enter)
+        enter()
         see("Two pictures are still missing.")
         escape()
         gone("Hide the list")
@@ -186,10 +205,13 @@ class WorkScreensTest {
     @Test
     fun aProjectOpenedFromActivityHasTheFocus() = openDesk(OFFICE) { at ->
         place("Activity")
-        press("Website")
+        // With only the mouse in use nothing takes the focus.
+        focus("Website")
+        key(at, Key.DirectionRight)
+        enter()
         see("/home/jo/work/website")
         waitFor("the project to have the focus") { "Website" in focused() }
-        key(at, Key.Enter)
+        enter()
         see("Edit Website")
     }
 }
