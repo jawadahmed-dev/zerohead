@@ -11,6 +11,7 @@ import app.zerohead.mobile.platform.HostOffer
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.keyId
@@ -538,5 +539,78 @@ class AccountEdgesTest {
         val error = runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull()
         assertNotNull(laptop.member, "the code gave ${error?.accountTrouble()}")
         assertNotEquals(shown.signKey, laptop.member!!.state.value.self?.record?.signKey)
+    }
+
+    /** Whoever has the lost phone lets another one in while the person looks at the list and ticks. */
+    @Test
+    fun theRecoveryCodeLeavesNobodyInWhomThePersonDidNotSee() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val seen = laptop.entering().checkCode(code).devices.mapTo(mutableSetOf()) { it.id }
+        val other = DeviceRecord(P256.publicKey(ByteArray(32) { 3 }).toHex(), P256.publicKey(ByteArray(32) { 4 }).toHex(), "Another", "android")
+        service.put(checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(other, true)).sign(checkNotNull(platform.signingKeys.load("test"))))
+        // Everything on the page was ticked.
+        val error = runCatching { laptop.entering().recover(code, seen, stopAgents = true) }.exceptionOrNull()
+        val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
+        assertTrue(laptop.member == null || left.none { "Another" in it }, "the code gave ${error?.accountTrouble()}, and in the account are $left")
+    }
+
+    /** What was signed with the code and refused is still good at its place, also after the sign-in that asked is over. */
+    @Test
+    fun aWayBackInThatWasRefusedIsNotForgottenWithTheSignIn() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        val began = checkNotNull(service.list)
+        // A plain 401 for the session, and the person signs in once more.
+        service.sessions.clear()
+        laptop.entering().begin()
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+        val one = began.add(signed.first().fromBase64Url())
+        val other = began.add(service.entries[began.size].fromBase64Url())
+        val kept = laptop.member!!.state.value.saved.refused.any { it.entries == signed }
+        assertTrue(one.head == other.head || kept, "both are good at place ${began.size}, and nothing here knows of the first one")
+    }
+
+    /** The person said no after it was signed. It turns up, and this phone was signed out in between. */
+    @Test
+    fun whatWasSignedAndRefusedIsStillSaidAfterSigningInAgain() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (_, _, joiner) = ask(phone, "Laptop")
+        val approver = phone.approver!!
+        var signed: List<String>? = null
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/check") service.refuseWith = "somehow"
+            if (path.endsWith("/approve")) signed = phone.member!!.state.value.saved.sent?.entries
+            answer
+        }
+        joiner.theyMatch()
+        approver.theyMatch(Decision())
+        eventually("the answer") { approver.state.value?.words != null }
+        approver.refuse()
+        assertTrue("You are told when it is." in approver.state.value?.words.orEmpty())
+        service.lie = null
+        service.refuseWith = null
+        val before = phone.member!!.state.value.saved.keyId
+        service.force(checkNotNull(signed).single().fromBase64Url(), "Laptop")
+        service.unknown = true
+        val _ = runCatching { phone.look(phone.member!!) }
+        service.unknown = false
+        phone.signInAgain()
+        phone.signIn(EMAIL, PASSWORD)
+        phone.entering().recover(code, setOf(before), stopAgents = true)
+        assertTrue("Laptop" in service.list!!.devices.map { it.record.name })
+        assertEquals("Laptop", phone.member!!.state.value.saved.turnedUp.singleOrNull()?.letIn(), "nobody says that it is in")
     }
 }

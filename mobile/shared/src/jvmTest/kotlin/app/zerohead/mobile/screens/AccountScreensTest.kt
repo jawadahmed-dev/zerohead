@@ -7,6 +7,7 @@ import app.zerohead.mobile.account.Decision
 import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
+import app.zerohead.mobile.account.MEMBERSHIP
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
@@ -35,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +46,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 private const val EMAIL = "jo@acme.example"
 private const val PASSWORD = "correct horse"
@@ -423,5 +427,47 @@ class AccountScreensTest {
             see("Save your recovery code")
         }
         assertEquals(listOf("Pixel 9"), service.list?.devices?.map { it.record.name })
+    }
+
+    /** An account with a list goes after a week or by a signed entry, so this answer cannot be true. */
+    @Test
+    fun nothingIsForgottenBecauseTheServiceSaysThatTheAccountIsGone() {
+        val world = World(dark = true)
+        try {
+            val phone = world.first(world.account(world.device("Pixel 9")))
+            val platform = world.device("Laptop", "windows")
+            val laptop = world.account(platform)
+            world.does { laptop.signIn(EMAIL, PASSWORD) }
+            val joiner = world.joiner(laptop)
+            world.scope.launch { joiner.run() }
+            world.does {
+                joiner.until(JoinStep.WAITING)
+                phone.look(phone.member!!)
+                phone.openRequest()
+                joiner.until(JoinStep.COMPARE)
+                phone.request(RequestStep.COMPARE)
+                phone.approver!!.theyMatch(Decision())
+                joiner.theyMatch()
+                eventually("the laptop to be in") { laptop.member != null }
+            }
+            world.service.lie = { path, answer -> if (path == "POST /v1/me/deletion") JsonObject(answer + ("deletion" to JsonNull)) else answer }
+            shows("account-not-gone", 360, laptop, platform, 1f) {
+                press("Account and devices")
+                press("Advanced")
+                press("Delete account…")
+                type("Password", PASSWORD)
+                press("Go on")
+                press("Email me the digits")
+                type("The 8 digits", "12345678")
+                press("Delete the account")
+                waitFor("the answer") { "POST /v1/me/deletion" in world.service.asked }
+                val _ = runCatching { gone("Delete the account by email") }
+            }
+            var kept: String? = null
+            world.does { kept = platform.secrets.get(MEMBERSHIP) }
+            assertNotNull(kept, "the list and the keys of this device are deleted, and nobody signed that")
+        } finally {
+            world.scope.cancel()
+        }
     }
 }
