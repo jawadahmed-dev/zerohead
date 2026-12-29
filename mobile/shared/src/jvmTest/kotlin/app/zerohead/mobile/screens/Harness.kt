@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -163,7 +164,17 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     fun gone(text: String) = ui.waitUntil("“$text” gone from the screen", 10_000) { !has(text) }
 
-    fun waitFor(what: String, test: () -> Boolean) = ui.waitUntil(what, 10_000, test)
+    /** When it never comes, the failure says what is on the screen instead. */
+    fun waitFor(what: String, test: () -> Boolean) {
+        try {
+            ui.waitUntil(what, 10_000, test)
+        } catch (error: ComposeTimeoutException) {
+            val there = ui.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().map { root -> said(root).filter { it.isNotBlank() }.joinToString(" | ").take(700) }
+            throw AssertionError("$what never came. On the screen: ${there.joinToString(" /// ")}", error)
+        }
+    }
+
+    private fun said(node: SemanticsNode): List<String> = listOf(words(node)) + node.children.flatMap(::said)
 
     /** The last thing pressable with exactly this name, which is the one on top. */
     fun button(name: String): SemanticsNodeInteraction {
