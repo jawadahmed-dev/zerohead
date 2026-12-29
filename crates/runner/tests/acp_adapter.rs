@@ -844,6 +844,8 @@ async fn a_question_about_something_that_is_over_is_taken_back() {
         json!([
             {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Make",
                 "rawInput": {"command": "make"}}}, "wait": false},
+            // Long enough to reach the owner. One that is over at once never does.
+            {"pause": 1000},
             {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed"}},
             {"pause": 4000},
         ]),
@@ -855,7 +857,9 @@ async fn a_question_about_something_that_is_over_is_taken_back() {
         .await
         .unwrap();
     let ended = tokio::spawn(finish(run));
+    let since = Instant::now();
     while desk.asked.lock().unwrap().is_empty() {
+        assert!(since.elapsed() < Duration::from_secs(20), "nobody was asked");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
