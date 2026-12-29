@@ -52,8 +52,8 @@ class SettingsDeskTest {
                     return true // Even a mistaken request must not override the owner's choice.
                 }
             }
-            val status = answers.getValue("update.status").replace("notify", mode)
-            openDesk(answers + ("update.status" to status), system = system) {
+            val status = SETTINGS_DESK.getValue("update.status").replace("notify", mode)
+            openDesk(SETTINGS_DESK + ("update.status" to status), system = system) {
                 waitFor("the update mode") { system.heard != null }
                 assertEquals(mode == "auto", system.heard)
                 if (mode == "auto") sent("update.apply") else {
@@ -70,7 +70,7 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override val appUpdate = AppUpdate.Ready { restarted = true }
         }
-        openDesk(answers, system = system) { at ->
+        openDesk(SETTINGS_DESK, system = system) { at ->
             see("The app is updated when you quit it.")
             val recording = { true }
             main { at.desk.holds.add(recording) }
@@ -90,7 +90,7 @@ class SettingsDeskTest {
         val system = object : DeskSystem by DeskSystem.None {
             override val appUpdate = AppUpdate.Package("0.42.0", { downloads++ }, { later = true })
         }
-        openDesk(answers, system = system) {
+        openDesk(SETTINGS_DESK, system = system) {
             see("zerohead 0.42.0 is ready to install.")
             assertEquals(0, downloads)
             press("Download")
