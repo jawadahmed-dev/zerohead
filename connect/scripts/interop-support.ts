@@ -102,6 +102,8 @@ export async function startService(
   cleanups: Array<() => Promise<void>>,
   /** More `NAME=value` lines for the service's environment (the email stage's Resend settings). */
   extraEnv: string[] = [],
+  /** More arguments for `wrangler dev`. */
+  extraArgs: string[] = [],
 ): Promise<RunningService> {
   const wranglerBin = path.join(
     path.dirname(createRequire(import.meta.url).resolve("wrangler/package.json")),
@@ -165,6 +167,7 @@ export async function startService(
       "--show-interactive-dev-session=false",
       "--log-level",
       "warn",
+      ...extraArgs,
     ],
     // Its own process group, so the runtime it starts is stopped with it.
     { cwd: connectDir, env: wranglerEnv, stdio: ["ignore", "pipe", "pipe"], detached: true },

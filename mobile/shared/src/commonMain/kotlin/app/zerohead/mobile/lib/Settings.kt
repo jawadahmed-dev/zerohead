@@ -86,8 +86,9 @@ fun openRouterSlugProblem(slug: String): String? = when {
 fun fallbackLabel(target: app.zerohead.mobile.model.FallbackTarget): String {
     val paid = isPaidFallback(target)
     val name = if (paid) "OpenRouter" else adapterLabel(target.adapter)
-    val model = if (paid) target.model?.removePrefix("openrouter/") ?: "default" else target.model
-    val parts = listOfNotNull(model, target.effort)
+    val model = target.model.orEmpty().trim()
+    val shown = if (paid) model.removePrefix("openrouter/").ifEmpty { "default" } else model
+    val parts = listOf(shown, target.effort.orEmpty().trim()).filter(String::isNotEmpty)
     return if (parts.isEmpty()) name else "$name (${parts.joinToString(" · ")})"
 }
 
