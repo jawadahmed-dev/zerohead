@@ -52,7 +52,8 @@ bash scripts/release-files.sh "desktop-$system" "$version" > "$stage/list"
 while read -r file; do
   size=$(wc -c < "$release/$file")
   echo "$file: $size bytes" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  test "$size" -lt 150000000
+  # The owner's limit (plan 61 §7). The updater of an app that is installed takes more (crates/update).
+  test "$size" -lt 250000000
   sum=$(sha "$release/$file")
   echo "$sum  $file" > "$release/$file.sha256"
   printf 'file=%s\nsha256=%s\n' "$file" "$sum" >> "$index"
