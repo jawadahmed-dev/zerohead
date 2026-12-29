@@ -243,7 +243,8 @@ def main():
         sys.exit("Only on a clean machine: the old app installs itself.")
     OUT = pathlib.Path(said.out).resolve()
     OUT.mkdir(parents=True, exist_ok=True)
-    work = pathlib.Path(tempfile.mkdtemp())
+    # Without links in it: the service of a Mac is known by the real path.
+    work = pathlib.Path(tempfile.mkdtemp()).resolve()
     if hashlib.sha256(pathlib.Path(said.old).read_bytes()).hexdigest() != said.sha256:
         sys.exit("The old installer is another file.")
     refusing_connect(work)
@@ -276,6 +277,9 @@ def main():
             pass
     else:
         screen.save(screen.grab(), "old-setup")
+        carried = next((p for p in program.parent.parent.rglob("zerohead") if p.is_file()), None)
+        if carried:
+            print(subprocess.run([str(carried), "service", "install", "--from-app", "--json"], env={**os.environ, **old_env}, capture_output=True, text=True))
         sys.exit("The old app did not sign itself in.")
     seed(Api(at, device["token"]), old_env["ZEROHEAD_HOME"])
     time.sleep(3)
