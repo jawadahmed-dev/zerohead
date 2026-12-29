@@ -73,6 +73,7 @@ kotlin {
         jvmTest.dependencies {
             implementation(libs.coroutines.swing)
             implementation(libs.compose.ui.test)
+            implementation(libs.okhttp.server)
         }
     }
 }

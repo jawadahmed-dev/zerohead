@@ -18,8 +18,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -38,7 +38,7 @@ private class StandIn(private val token: String, port: Int = 0) : AutoCloseable 
     val sockets = CopyOnWriteArrayList<WebSocket>()
 
     init {
-        repeat(20) { http.enqueue(MockResponse().withWebSocketUpgrade(Listener())) }
+        repeat(20) { http.enqueue(MockResponse.Builder().webSocketUpgrade(Listener()).build()) }
         http.start(port)
     }
 
@@ -63,7 +63,7 @@ private class StandIn(private val token: String, port: Int = 0) : AutoCloseable 
 
     override fun close() {
         sockets.forEach { it.cancel() }
-        http.shutdown()
+        http.close()
     }
 }
 
@@ -183,7 +183,7 @@ class LocalChannelTest {
         // Only when nothing answers is one started that may have it.
         assertEquals(listOf("Debian, Linux on this computer"), look(windows(listOf("Ubuntu", "Debian"), listOf("Ubuntu"), setOf("Debian"))))
         // Without WSL there is no such program.
-        assertEquals(emptyList(), look { null })
+        assertEquals(emptyList(), look(Programs { null }))
         Files.writeString(folder.resolve("access.json"), access)
         assertEquals(listOf("This computer, Windows", "Ubuntu, Linux on this computer"), look(windows(listOf("Ubuntu"), listOf("Ubuntu"), setOf("Ubuntu"))))
     }
