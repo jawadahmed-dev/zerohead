@@ -161,6 +161,13 @@ class RemovalTest {
         assertNull(find(Os.WINDOWS, "C:\\Users\\jo\\AppData\\Local\\Programs\\zerohead-desktop\\zerohead-desktop.exe"))
     }
 
+    /** A browser that is an AppImage starts the installed app for a `zerohead://` link, and leaves its own path in `APPIMAGE`. */
+    @Test
+    fun anotherProgramsAppImageIsNotThisApp() {
+        val place = AppRecord.find(Os.LINUX, { if (it == "APPIMAGE") "/home/jo/Browser.AppImage" else null }, "/opt/zerohead/bin/zerohead", debian = true)
+        assertEquals(AppPlace(1, "deb", "/opt/zerohead/bin/zerohead"), place)
+    }
+
     @Test
     fun theRecordIsWrittenOnlyWhereThereIsDataAndOnlyForItsUser() {
         AppRecord.write(folder.resolve("not there"), AppPlace(1, "deb", "/opt/zerohead/bin/zerohead"))
