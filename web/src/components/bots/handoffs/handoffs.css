@@ -137,8 +137,6 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
   scroll-padding-block: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 .handoff-open:focus {
   outline: 0;

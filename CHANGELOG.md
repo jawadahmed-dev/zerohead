@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The green look is gone. Everybody starts with Ashfall. The terminal app has its colours too.
+- Teams have no outline any more. Their name stands over them.
+- Scroll bars are hidden everywhere in the app.
+
+### Fixed
+
+- **The desktop app shows a new version by itself after an update**, without a reload notice and without a second refresh. It waits while you are typing or have something open.
+- The edge of the sidebar no longer stays lit after you drag it.
 
 ## [0.40.0] - 2026-12-29
 

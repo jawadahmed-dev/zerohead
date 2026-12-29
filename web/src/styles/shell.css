@@ -306,8 +306,6 @@
   padding: 4px;
   margin: 0 -4px;
   /* In a short window only this list scrolls; its bar is thin and quiet, with no arrows. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 /* Agents grouped by team (plan/22): the team's name above its agents. */
 .side-team-label {
@@ -479,7 +477,6 @@
 @media (min-width: 600px) {
   .side {
     overflow-y: auto;
-    scrollbar-width: thin;
   }
   .side > * {
     flex-shrink: 0;
@@ -657,7 +654,6 @@
   margin: 0 auto;
   padding: 18px 32px 0;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 .library-tabs a {
   display: inline-flex;

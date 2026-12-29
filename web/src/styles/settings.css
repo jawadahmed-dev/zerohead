@@ -271,12 +271,8 @@
     padding: 4px 4px 10px;
     margin: -4px -4px 0;
     border-bottom: 1px solid var(--line);
-    scrollbar-width: none;
   }
 
-  .settings-nav::-webkit-scrollbar {
-    display: none;
-  }
 
   .settings-nav-item {
     flex: none;

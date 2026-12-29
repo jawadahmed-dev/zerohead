@@ -276,6 +276,10 @@ Sidebar items: icon, word, and the sun with a number when something needs the ow
 
 On Today up to six of the team stand on the ground in front of the ridge, those who need the owner first, each acting out what it does now, with its name and that in words under it. The sun rises behind the ridge while something needs the owner and sets when nothing does. With reduced motion it is there or not.
 
+### Scrolling
+
+No part of the app shows a scroll bar.
+
 ### Settings
 
 One setting is one line (`SettingLine`): its name, what it does in a sentence, and its switch or its value with **Change** at the end. Lines of one kind share a card. The larger ones keep a card of their own.
@@ -286,7 +290,7 @@ Every agent is a small fuzzy character with a shape and a colour of its own (`we
 
 A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 
-A team and everyone in it stand in one dotted outline (`.team-box`: 1.5 px, `field-line`, the card's corners), in the sidebar and in the outline on the Team page. It turns solid while somebody is dragged onto it. A line in the text colour says where a dragged row lands.
+A team is its name over everyone in it, with no line around them, in the sidebar and in the outline on the Team page. A line shows around it only while somebody is dragged onto it (`.team-box[data-drop]`). A line in the text colour says where a dragged row lands.
 
 ### Thread lines (signature)
 

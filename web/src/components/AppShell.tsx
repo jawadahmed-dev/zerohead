@@ -54,6 +54,8 @@ import { ComputerSwitcher } from "./ComputerSwitcher";
 import { WorkspaceBar } from "./WorkspaceBar";
 import { MoreMenu } from "./MoreMenu";
 import { SetupSheet, useSetupSteps } from "./SetupSteps";
+import { desktopApp } from "../lib/desktop";
+import { takeNewerApp } from "../lib/desktopUpdate";
 import { UnsavedGuardProvider } from "./UnsavedGuard";
 import { TelemetryNotice } from "./TelemetryNotice";
 import { UpdateNotice } from "./UpdateNotice";
@@ -114,6 +116,9 @@ export function AppShell({ companies }: { companies: Company[] }) {
     reconnectNow,
   } = useApi();
   const [pwaUpdate, setPwaUpdate] = useState(() => getPwaUpdateState());
+  // After an update of the computer the desktop app shows the new one by itself.
+  const answers = localConnection.state === "connected";
+  useEffect(() => (answers && desktopApp() ? takeNewerApp() : undefined), [answers]);
   const [sideWidth, setSideWidth] = useKeptWidth(SIDEBAR);
   const [setupOpen, setSetupOpen] = useState(false);
   const [addComputerOpen, setAddComputerOpen] = useState(false);

@@ -42,17 +42,19 @@ export function takeReload(now = Date.now()): boolean {
   }
 }
 
-/** Whether this page runs the app the address serves now. False when that cannot be told. */
-export async function pageIsNewest(): Promise<boolean> {
+/** Whether this page runs the app the address serves now. Null when that cannot be told. */
+export async function newestApp(): Promise<boolean | null> {
   const running = document.querySelector('script[type="module"][src]')?.getAttribute("src");
-  if (!running) return false;
+  if (!running) return null;
   try {
     const response = await fetch(`/?check=${Date.now()}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(5_000),
     });
-    return response.ok && (await response.text()).includes(`"${running}"`);
+    return response.ok ? (await response.text()).includes(`"${running}"`) : null;
   } catch {
-    return false;
+    return null;
   }
 }
+
+export const pageIsNewest = async (): Promise<boolean> => (await newestApp()) === true;

@@ -29,6 +29,14 @@
   box-sizing: border-box;
 }
 
+/* Everything scrolls, and nothing shows a bar for it. */
+* {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
+
 html,
 body {
   margin: 0;

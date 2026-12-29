@@ -353,12 +353,8 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
-.ems-tabs::-webkit-scrollbar {
-  display: none;
-}
 
 .ems-tab {
   position: relative;
