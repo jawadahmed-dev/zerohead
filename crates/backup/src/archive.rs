@@ -99,10 +99,13 @@ pub fn export(
             continue;
         }
         let source = if file.copied { &job.copies } else { &job.home };
-        let mut input = if catalog::ordinary(&file.name) {
-            match stable_agent_file(source, &file, job.temp.path(), progress) {
+        let mut input = if catalog::optional(&file.name) {
+            match stable_agent_file(source, &file, job.temp.path(), progress, |dir| {
+                fs2::available_space(dir)
+            }) {
                 Ok(input) => input,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(e @ (Error::Space(_) | Error::Source(_))) => return Err(e),
                 Err(_) => {
                     manifest.info.excluded.push(file.name);
                     manifest.info.bytes -= file.bytes;
@@ -153,9 +156,13 @@ pub fn export(
     part.as_file_mut().rewind()?;
     drop(manifest.files);
     drop(data);
-    if read(part.as_file(), password, None, progress)? != manifest.info {
+    let review = crate::private_dir(store.root())?;
+    let root = review.path().canonicalize()?;
+    let checked = read(part.as_file(), password, &root, false, progress)?;
+    if checked != manifest.info {
         return Err(Error::Damaged);
     }
+    crate::restore::validate(&root, &checked, progress)?;
     progress.poll()?;
     part.persist_noclobber(target)
         .map_err(|e| Error::Io(e.error))?;
@@ -182,6 +189,7 @@ fn stable_agent_file(
     file: &catalog::File,
     temp: &Path,
     progress: &Progress<'_>,
+    available: impl FnOnce(&Path) -> io::Result<u64>,
 ) -> Result<Box<dyn Read>> {
     let input = root.open(&file.path)?.into_std();
     let before = input.metadata()?;
@@ -194,7 +202,15 @@ fn stable_agent_file(
         reader.read_exact(&mut buf)?;
         Box::new(io::Cursor::new(buf))
     } else {
-        let mut tmp = tempfile::tempfile_in(temp)?;
+        let disk = || temp.parent().unwrap_or(temp).display().to_string();
+        let writing = |err: io::Error| match err.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::Space(disk()),
+            _ => Error::Source(format!("{} in {}", file.name, disk())),
+        };
+        if available(temp).map_err(writing)? < file.bytes {
+            return Err(Error::Space(disk()));
+        }
+        let mut tmp = tempfile::tempfile_in(temp).map_err(writing)?;
         let mut buf = vec![0; CHUNK];
         while reader.limit() > 0 {
             progress.poll()?;
@@ -202,9 +218,9 @@ fn stable_agent_file(
             if n == 0 {
                 return Err(Error::Damaged);
             }
-            tmp.write_all(&buf[..n])?;
+            tmp.write_all(&buf[..n]).map_err(writing)?;
         }
-        tmp.rewind()?;
+        tmp.rewind().map_err(writing)?;
         Box::new(tmp)
     };
     let after = input.metadata()?;
@@ -247,16 +263,22 @@ pub fn check(
     password: &SecretString,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    read(&File::open(path)?, password, None, progress)
+    let temp = tempfile::tempdir()?;
+    private::make_private(temp.path())?;
+    let root = temp.path().canonicalize()?;
+    let info = read(&File::open(path)?, password, &root, false, progress)?;
+    crate::restore::validate(&root, &info, progress)?;
+    Ok(info)
 }
 
 pub(crate) fn read(
     input: &File,
     password: &SecretString,
-    staging: Option<&Path>,
+    root: &Path,
+    restoring: bool,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    let phase = if staging.is_some() {
+    let phase = if restoring {
         BackupPhase::Restoring
     } else {
         BackupPhase::Checking
@@ -303,7 +325,7 @@ pub(crate) fn read(
         })?;
     unpack(
         BufReader::with_capacity(CHUNK, stream),
-        staging,
+        Some(root),
         progress,
         phase,
         total,
@@ -392,6 +414,10 @@ fn unpack(
         if !catalog::allowed(&name, directory) || !seen.insert(name.to_lowercase()) {
             return Err(Error::Unsafe);
         }
+        // Read and hash every file. Only the installation, company databases and managed
+        // repositories need to be materialised for the same migration and Git checks.
+        let staging =
+            staging.filter(|_| phase == BackupPhase::Restoring || !catalog::optional(&name));
         if directory {
             if let Some(root) = staging {
                 fs::create_dir_all(root.join(name))?;
@@ -494,6 +520,30 @@ fn padding(input: &mut impl Read, size: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_staging_disk_is_not_a_missing_movie() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("film.mp4"), vec![0; CHUNK + 1]).unwrap();
+        let root =
+            cap_std::fs::Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+        let file = catalog::File {
+            name: "companies/one/agents/ada/film.mp4".into(),
+            path: "film.mp4".into(),
+            bytes: (CHUNK + 1) as u64,
+            copied: false,
+            directory: false,
+            executable: false,
+        };
+        let progress = Progress {
+            cancelled: &AtomicBool::new(false),
+            report: &|_| {},
+        };
+        assert!(matches!(
+            stable_agent_file(&root, &file, temp.path(), &progress, |_| Ok(0)),
+            Err(Error::Space(_))
+        ));
+    }
     use std::sync::atomic::AtomicBool;
 
     #[test]

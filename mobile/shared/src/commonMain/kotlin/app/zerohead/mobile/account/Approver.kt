@@ -8,6 +8,7 @@ import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustException
+import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.approvalNumber
 import app.zerohead.mobile.trust.commitment
 import app.zerohead.mobile.trust.fromHex
@@ -235,12 +236,11 @@ class Approver internal constructor(
         val mine = checkNotNull(said)
         val request = _state.value ?: return
         if (view == null || view.id != mine.id || view.state !in OPEN) {
-            // Only the list says who is in, and it is checked here. Connect shows no request that is not open, so
-            // what became of an entry that was signed here is found nowhere else.
-            if (decision != null || view?.state == "approved") {
+            // The service only shows a request that is open. What became of an entry that was signed here is in the
+            // list, and only the list says who is in.
+            if (decision != null) {
                 member.sync()
-                val offer = shownOffer?.offer
-                if (decision != null && offer != null && isIn(offer)) return done()
+                if (shownOffer?.offer?.isIn(member.state.value.list) == true) return done()
             }
             if (view?.id == mine.id && view.state == "approved") throw AccountProblem(UNSAID)
             return stop(GONE)
@@ -311,13 +311,11 @@ class Approver internal constructor(
         )
     }
 
-    /** The epoch of a computer is the list's to say. */
-    private suspend fun isIn(offer: Offer): Boolean {
-        val list = member.state.value.list
-        return offer.device?.let { list.device(checkNotNull(offer.deviceId()))?.record == it } != false && offer.host?.let { list.host(it.computerId)?.record?.copy(epoch = it.epoch) == it } != false
-    }
-
     private suspend fun Offer.deviceId(): Hex? = device?.let { keyId(it.signKey.fromHex()) }
+
+    /** The epoch of a computer is the list's to say. */
+    private suspend fun Offer.isIn(list: TrustList): Boolean =
+        (device == null || deviceId()?.let(list::device)?.record == device) && (host == null || list.host(host.computerId)?.record?.copy(epoch = host.epoch) == host)
 
     private suspend fun sign(mine: Said, offer: Offer, choice: Decision) {
         _state.update { it?.copy(step = RequestStep.SIGNING, words = null) }

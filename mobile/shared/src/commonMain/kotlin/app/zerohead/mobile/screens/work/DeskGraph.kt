@@ -340,7 +340,7 @@ internal fun DeskCanvas(
                     val long = by.getDistance()
                     if (long < 1f) continue
                     val along = by / long
-                    val tip = to - along * (byKey[edge.to]?.let(::radius) ?: 0f)
+                    val tip = to - along * (byKey[edge.to]?.let { radius(it) } ?: 0f)
                     val side = Offset(-along.y, along.x)
                     val back = 6.dp.toPx()
                     drawLine(colors.textSecondary, tip, tip - along * back + side * back / 2f, thin * 1.6f)

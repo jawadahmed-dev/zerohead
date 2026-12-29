@@ -8,6 +8,7 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.rpc.ApiError
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray

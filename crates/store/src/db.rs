@@ -114,7 +114,11 @@ pub fn check_backup_schema(path: &Path, company: bool) -> Result<()> {
     let mut expected = Connection::open_in_memory()?;
     expected.pragma_update(None, "foreign_keys", true)?;
     while migrate_one(&mut expected, path, steps)? {}
-    let sql = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name,tbl_name,sql";
+    // ANALYZE maintains these optional internal tables. Never ignore a trigger, view,
+    // or any other object just because its name begins with sqlite_.
+    let sql = "SELECT type,name,tbl_name,sql FROM sqlite_schema
+        WHERE NOT (type='table' AND name=tbl_name AND name IN ('sqlite_stat1','sqlite_stat2','sqlite_stat3','sqlite_stat4'))
+        ORDER BY type,name,tbl_name,sql";
     let mut left = expected.prepare(sql)?;
     let mut right = db.prepare(sql)?;
     let mut actual = right.query([])?;

@@ -20,7 +20,7 @@ class InstallApi internal constructor(private val computer: Computer) {
 
     /* A phone only reads. The desktop app also does these. */
 
-    suspend fun checkForUpdate(): UpdateStatus = computer.change("update.check").whole()
+    suspend fun checkForUpdate(): UpdateStatus = computer.read("update.check").whole()
 
     suspend fun update(): UpdateStatus = computer.change("update.apply").whole()
 

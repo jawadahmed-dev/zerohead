@@ -1977,13 +1977,30 @@ fn redact_repo_path(repo: &Path, text: &str) -> String {
     out
 }
 
+fn checked_git(repo: &Path, program: &Path, args: &[&str]) -> Result<Command, MemoryError> {
+    zerohead_git::check(repo, program, true).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound && repo.join(".git").is_dir() {
+            MemoryError::GitUnavailable
+        } else {
+            MemoryError::Io(e)
+        }
+    })?;
+    if matches!(
+        args.first(),
+        Some(&"add" | &"status" | &"commit" | &"revert")
+    ) {
+        zerohead_git::check_tree(repo)?;
+    }
+    Ok(git_command(repo, program, args))
+}
+
 fn git_output(
     repo: &Path,
     git_program: &Path,
     args: &[&str],
     _author: Option<&Author>,
 ) -> Result<Output, MemoryError> {
-    let mut cmd = git_command(repo, git_program, args);
+    let mut cmd = checked_git(repo, git_program, args)?;
     let out = cmd.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             MemoryError::GitUnavailable
@@ -2004,7 +2021,7 @@ fn git_with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<Output, MemoryError> {
-    let mut child = git_command(repo, git_program, args)
+    let mut child = checked_git(repo, git_program, args)?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2033,7 +2050,7 @@ fn git_run(
     args: &[&str],
     extra: Option<(&[(&str, &str)], &Author)>,
 ) -> Result<(), MemoryError> {
-    let mut cmd = git_command(repo, git_program, args);
+    let mut cmd = checked_git(repo, git_program, args)?;
     if let Some((env, _)) = extra {
         for (k, v) in env {
             cmd.env(k, v);
@@ -2058,7 +2075,7 @@ fn git_command(repo: &Path, git_program: &Path, args: &[&str]) -> Command {
     cmd.env_clear();
     for (key, value) in std::env::vars_os() {
         let name = key.to_string_lossy();
-        if name == "GIT_EXEC_PATH" || !name.starts_with("GIT_") {
+        if !name.to_ascii_uppercase().starts_with("GIT_") {
             cmd.env(key, value);
         }
     }
@@ -2072,7 +2089,19 @@ fn git_command(repo: &Path, git_program: &Path, args: &[&str]) -> Command {
             "-c",
             "core.quotepath=false",
             "-c",
-            "core.hooksPath=.git/zerohead-hooks",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "diff.ignoreSubmodules=all",
+            "-c",
+            "submodule.recurse=false",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
             "-c",
             "core.excludesFile=",
             "-c",
@@ -2080,12 +2109,13 @@ fn git_command(repo: &Path, git_program: &Path, args: &[&str]) -> Command {
             "-c",
             "tag.gpgsign=false",
         ])
-        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
         .env("LANGUAGE", "C")
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", repo.join(".git/zerohead-empty-config"));
+        .env("GIT_CONFIG_GLOBAL", "");
+    cmd.env("GIT_DIR", ".git").env("GIT_WORK_TREE", ".");
+    zerohead_git::args(&mut cmd, args);
     cmd
 }
 fn init_git_isolation_files(repo: &Path) -> Result<(), MemoryError> {
@@ -2921,14 +2951,17 @@ mod command_tests {
                 .all(|(key, _)| [
                     "GIT_TERMINAL_PROMPT",
                     "GIT_CONFIG_NOSYSTEM",
-                    "GIT_CONFIG_GLOBAL"
+                    "GIT_CONFIG_GLOBAL",
+                    "GIT_DIR",
+                    "GIT_WORK_TREE"
                 ]
                 .contains(&key.to_string_lossy().as_ref()))
         );
         for required in [
             "GIT_TERMINAL_PROMPT",
             "GIT_CONFIG_NOSYSTEM",
-            "GIT_CONFIG_GLOBAL",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
         ] {
             let value = envs
                 .iter()
@@ -2944,7 +2977,9 @@ mod command_tests {
         for flag in [
             "core.autocrlf=false",
             "core.quotepath=false",
-            "core.hooksPath=.git/zerohead-hooks",
+            "core.hooksPath=/dev/null",
+            "core.fsmonitor=false",
+            "--ignore-submodules=all",
             "core.excludesFile=",
             "commit.gpgsign=false",
             "tag.gpgsign=false",

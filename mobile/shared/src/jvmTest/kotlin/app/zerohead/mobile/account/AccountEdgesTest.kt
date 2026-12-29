@@ -18,6 +18,7 @@ import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -126,6 +127,28 @@ class AccountEdgesTest {
         assertEquals(1, service.list?.size, "after a no that gave $no: step ${approver.state.value?.step}, questions ${platform.signingKeys.asked.drop(asked)}, laptop in ${laptop.member != null}")
     }
 
+    /** The service hears of a no later, also when the person has gone on to something else. */
+    @Test
+    fun aNoIsSaidUntilItIsHeard() = world {
+        val (_, phone) = first()
+        val (_, laptop, joiner) = ask(phone, "Laptop")
+        val approver = phone.approver!!
+        val path = "POST /v1/approvals/${service.approval!!.id}/refuse"
+        service.block = path
+        approver.refuse()
+        assertEquals(RequestStep.REFUSED, approver.state.value?.step)
+        approver.close()
+        phone.looking = false
+        // It still waits there, and is not asked about again here.
+        phone.look(phone.member!!)
+        assertNull(approver.state.value)
+        assertEquals("revealed", service.approval!!.state)
+        service.block = null
+        eventually("the no to arrive") { service.approval!!.state == "refused" }
+        joiner.until(JoinStep.OVER)
+        assertNull(laptop.member)
+    }
+
     @Test
     fun aNoAfterASignatureHolds() = world {
         val (_, phone) = first()
@@ -143,11 +166,18 @@ class AccountEdgesTest {
         assertEquals(RequestStep.COMPARE, approver.state.value?.step)
         approver.refuse()
         assertEquals(RequestStep.REFUSED, approver.state.value?.step)
+        service.lie = null
         service.refuseWith = null
         service.force(checkNotNull(signed).single().fromBase64Url(), "Laptop")
         unless { laptop.member != null }
         phone.member!!.sync()
-        assertNull(laptop.member, "the phone said ${approver.state.value?.step}, and its list has ${phone.member!!.state.value.list.devices.map { it.record.name }}, branch ${phone.member!!.state.value.saved.branch}")
+        // What was signed before the no cannot be taken back, so the person was told then and is told now.
+        assertTrue("remove it there" in approver.state.value?.words.orEmpty())
+        val told = phone.member!!.state.value.saved.turnedUp.single()
+        assertEquals("Laptop", told.letIn())
+        phone.member!!.putTurnedUpAway()
+        phone.member!!.remove(setOf(service.list!!.devices.last().id))
+        assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
     }
 
     /** The service says that there is no list, and names a computer. */
@@ -269,6 +299,77 @@ class AccountEdgesTest {
         if (waits) service.restartNow()
         val _ = runCatching { phone.look(phone.member!!) }
         assertFalse(waits, "a week later the list has ${service.list!!.devices.map { it.record.name }}, the laptop has a key ${platform.signingKeys.load("test") != null}, the phone is ${phone.member!!.state.value.standing}")
+    }
+
+    @Test
+    fun signingOutDeletesNothingWhileTheListThatWaitsCannotBeStopped() = world {
+        first()
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().restart("12345678")
+        val before = platform.secrets.get(ENTERING)
+        service.block = "DELETE /v1/trust/restart"
+        val words = assertFailsWith<AccountProblem> { laptop.stopEntering() }.message.orEmpty()
+        assertTrue("could not be stopped" in words, words)
+        assertEquals(before, platform.secrets.get(ENTERING))
+        assertNotNull(platform.signingKeys.load("test"))
+        assertIs<Stage.Entering>(laptop.stage)
+        // It goes on, and is in when its time comes.
+        service.block = null
+        service.restartNow()
+        laptop.entering().begin()
+        assertNotNull(laptop.member)
+    }
+
+    /** The code of a list that was stopped is worth nothing, and the page says so. */
+    @Test
+    fun stoppingItHereSaysSo() = world {
+        first()
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().restart("12345678")
+        laptop.entering().stopRestart()
+        assertEquals(EnterStep.Stopped, laptop.entering().step.value)
+        assertNull(service.restart)
+        assertNull(laptop.entering().takeCode())
+        assertNull(platform.saved<SavedEntering>(ENTERING)?.begun)
+    }
+
+    /** The keys of before are in one place and the new ones in the other, and only being in changes that. */
+    @Test
+    fun signingInAgainTakesTheOtherPlaceForKeys() = world {
+        val (_, phone) = first()
+        val (platform, laptop, joiner) = ask(phone, "Laptop")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision())
+        eventually("the laptop to be in") { laptop.member != null }
+        phone.approver!!.close()
+        val old = laptop.member!!.state.value.saved
+        assertFalse(old.spare)
+        service.devices.last().gone = true
+        val _ = runCatching { laptop.look(laptop.member!!) }
+        laptop.signInAgain()
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.joiner().until(JoinStep.WAITING)
+        assertEquals(old.keyId, keyId(checkNotNull(platform.signingKeys.load("test")).publicKey))
+        // Closed in between, it goes on with asking and not with what it had.
+        val reopened = account(platform).also { it.start() }
+        val again = reopened.joiner()
+        again.until(JoinStep.WAITING)
+        assertEquals(old.keyId, keyId(checkNotNull(platform.signingKeys.load("test")).publicKey))
+        phone.look(phone.member!!)
+        phone.openRequest()
+        again.until(JoinStep.COMPARE)
+        phone.request(RequestStep.COMPARE)
+        again.theyMatch()
+        phone.approver!!.theyMatch(Decision())
+        eventually("the laptop to be in again") { reopened.member != null }
+        val now = reopened.member!!.state.value.saved
+        assertTrue(now.spare)
+        assertNotEquals(old.keyId, now.keyId)
+        assertEquals(now.keyId, keyId(checkNotNull(platform.spareKeys.sign.load("test")).publicKey))
+        assertNull(platform.signingKeys.load("test"))
+        assertNull(platform.secrets.get(ENTERING))
     }
 
     @Test

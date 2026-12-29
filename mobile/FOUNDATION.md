@@ -205,7 +205,10 @@ class RunsTest {
 - **A name that only Connect gives is not shown as true.** A request is "A new device" until the device itself has shown its offer with the number.
 - **A recovery code fits one list,** the one that its first device began. Compare it with `Entering.checkCode` before anything of a list is shown.
 - **`Member.change` is the only way to sign.** It compares the service's list with the own one, asks the service without a signature, signs with one question, saves, and sends the same bytes until the outcome is known. Never sign beside it.
-- **A plain `401` wipes nothing.** Keys go only with `device_removed`, a signed end, or the person's own sign-out.
+- **Nothing Connect says wipes anything.** Keys and the list go only with a signed end or the person's own sign-out. Signing in again makes its keys in the other place (`Platform.keys(spare)`, saved with the membership and with the sign-in), and the old ones go once the device is in.
+- **`ServiceError.definite`** says whether an answer is about what was sent. A plain `401`, `403` or `404` is not: what was signed is kept and asked for again. A refused entry stays in `SavedMembership.refused`, goes out with the same bytes the next time, and is told to the person when it turns up in the list.
+- **A no counts at once.** `Approver.refuse` ends the request here first, and goes on telling Connect behind it.
+- **The way from before there were lists** goes back only to the computer that this phone had open, with the key it kept (`Account.old`).
 - **The recovery code** is only in `Account.newCode`. A screen that shows or takes it calls `KeepScreenPrivate()`.
 - Classes with a credential have their own `toString()` without it.
 - `platform/SigningKeys.kt` is what each system implements. `StandInConnect` in the tests answers as the service does, and can lie or lose an answer: a new step gets a test for each value that it could change.
