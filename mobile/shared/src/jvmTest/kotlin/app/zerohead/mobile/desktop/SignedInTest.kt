@@ -598,12 +598,15 @@ class SignedInTest {
         assertTrue(service.list!!.hosts.isEmpty())
         does { platform.secrets.set(MEMBERSHIP, then) }
         opens(platform, found, table = pc.table) {
-            see("Tasks")
-            press("Switch computer, now This computer")
-            press("Account and devices")
-            see("Runs agents")
-            picture("desk-cut-short")
-            assertFalse(has("Your account has it, and it is told as soon as it answers."), "it is in no list, and there is nothing to press")
+            waitFor("a page") { has("Tasks") || has("Add this computer to your account?") }
+            val asks = has("Add this computer to your account?")
+            if (!asks) {
+                press("Switch computer, now This computer")
+                press("Account and devices")
+                see("Runs agents")
+                picture("desk-cut-short")
+            }
+            assertTrue(asks, "it is in no list, nothing asks again, and the page says that the account has it: ${has("Your account has it, and it is told as soon as it answers.")}")
         }
     }
 

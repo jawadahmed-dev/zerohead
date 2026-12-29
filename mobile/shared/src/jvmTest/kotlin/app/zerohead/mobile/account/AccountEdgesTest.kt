@@ -710,9 +710,9 @@ class AccountEdgesTest {
     // The fourth review
 
     /** Signs a way back in that the service then refuses. What it was. */
-    private suspend fun World.refusedWayBackIn(platform: MemoryPlatform, on: Account, code: String): Begun {
+    private suspend fun World.refusedWayBackIn(platform: MemoryPlatform, on: Account, code: String, lost: Set<String> = emptySet()): Begun {
         service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
-        assertNotNull(runCatching { on.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        assertNotNull(runCatching { on.entering().recover(code, lost, stopAgents = true) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
         return checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused)
@@ -742,6 +742,20 @@ class AccountEdgesTest {
         assertNotNull(laptop.member)
         val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
         assertTrue(left.none { "Another" in it } || laptop.notice != null, "in the account are $left, and the person is told nothing")
+    }
+
+    /** The phone was found meanwhile. "What you do not tick stays in your account", says the page. */
+    @Test
+    fun whatIsNotTickedAnyMoreStaysOrIsSaid() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val _ = refusedWayBackIn(platform, laptop, code, setOf(phone.member!!.state.value.saved.keyId))
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+        val left = service.list!!.devices.map { it.record.name }
+        assertTrue("Pixel 9" in left || laptop.notice != null, "in the account are $left, and the person is told nothing")
     }
 
     /** Both are signed for one place, and both were refused. Either can still turn up. */
