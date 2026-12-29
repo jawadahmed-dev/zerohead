@@ -216,8 +216,9 @@ private fun AccountTrouble(removal: Removal, onClose: () -> Unit, onAnyway: () -
 @Composable
 private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
     val result = removal.result
+    val left = result?.left.orEmpty()
     Sheet(
-        "zerohead is removed", onQuit, tone = SheetTone.CALM, large = !result?.left.isNullOrEmpty(),
+        "zerohead is removed", onQuit, tone = SheetTone.CALM, large = left.isNotEmpty(),
         main = { MainButton(if (removal.bySystem) "Finish" else if (removal.place == THIS_SYSTEM) "Quit" else "Close", onClick = onQuit) },
     ) {
         val home = result?.home
@@ -228,10 +229,10 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
                 else "Your companies are still on this computer. Install zerohead again, and everything is as it was.",
             )
         }
-        if (!result?.left.isNullOrEmpty()) {
+        if (left.isNotEmpty()) {
             Label("Left in ${home ?: "the folder"}", top = 18.dp)
             Note("These are none of zerohead's, so they were not touched.")
-            SelectionContainer { Lines(result.left) }
+            SelectionContainer { Lines(left) }
         }
         removal.accountLeft?.let { Alert("Your account $it still names this computer, because it could not be told. Take it off from another device of yours, under Account and devices.", Modifier.padding(top = 14.dp), AlertTone.WARNING) }
         val last = if (removal.bySystem) "The app itself goes next." else desk.data.computer.lastStep.takeIf { removal.place == THIS_SYSTEM }
