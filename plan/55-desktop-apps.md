@@ -89,7 +89,7 @@ Settings → Paired devices shows one entry, "Desktop app". If it is revoked, th
 
 - **Notices.** The server already decides what deserves a notification (`crates/server/src/live.rs`) and only knows how to send it as Web Push. A paired device on this computer gets a second way: the same notices over `/ws` (a new API level). The words, the limits and the settings stay the same, and nothing about it can wake an agent.
 - **Clicking** a notice opens the thing itself. Nothing is approved from a notice.
-- **Tray or menu bar:** a mark when something needs the owner, then Open, Start at login, Check for updates, Remove, Quit.
+- **Tray or menu bar:** a mark when something needs the owner, then Open, Start at login, Update zerohead, Remove, Quit.
 - **Closing the window** keeps the app in the tray, so notices keep coming. The first time, it says so.
 - **Quit** ends the app and says that agents keep working in the background.
 - Opening the app twice shows the window that is already there.
@@ -107,7 +107,8 @@ Deleting the app must not leave a service running that nobody can see.
 
 - **The server** updates itself as today (`plan/10`), and brings the screens with it. Most releases therefore need nothing from the app.
 - **The app** has its own version, which rises only when the shell changes. It uses Tauri's updater, with a signing key of its own in the `release` environment.
-- **The owner's update mode** (off, notify, automatic) rules both. With updates off, the app asks nothing.
+- **One update for the owner** (2026-12-29): the server's mode (off, notify, automatic) rules zerohead, and the app follows it. `latest/desktop-<system>.json` names the zerohead inside (`zerohead`), and the app takes a new version by itself, with no notice, only once the service runs that zerohead or a newer one, in every mode. In off it looks only when the service changed version.
+- **An app newer than the service** asks the service for `update.apply` once per start of the app (`updates::bring_service`), instead of leaving it to the mode. The menu's **Update zerohead** installs a new app the service is ready for, or else opens Settings → Updates and calls `update.apply`.
 - **Installers** are built with every zerohead release, so a new download carries the current server.
 - A `.deb` or `.rpm` belongs to the system, so there the app says that a new version exists and links to it. A package repository can come later.
 

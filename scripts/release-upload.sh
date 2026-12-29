@@ -232,8 +232,9 @@ for p in "${platforms[@]}"; do
       if [ -n "$f" ]; then
         # A signature goes up just before its file, so it is of that file, also when an upload was finished later.
         if there "releases/$version/$f.sig"; then
-          printf '{"version":"%s","pub_date":"%s","platforms":{"%s":{"url":"%s","signature":"%s"}}}\n' \
-            "$app_version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(tauri_target "$p")" \
+          # `zerohead` is the server inside: the app takes the update only once the service runs it.
+          printf '{"version":"%s","zerohead":"%s","pub_date":"%s","platforms":{"%s":{"url":"%s","signature":"%s"}}}\n' \
+            "$app_version" "$version" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(tauri_target "$p")" \
             "https://zerohead.app/download/releases/$version/$f" "$(s3 cp "s3://$bucket/releases/$version/$f.sig" - | tr -d '\n')" >"$work/$p.json"
           s3 cp "$work/$p.json" "s3://$bucket/latest/$p.json" \
             --cache-control "public, max-age=300" --content-type "application/json; charset=utf-8"

@@ -284,7 +284,7 @@ echo -n second-signature >"$again/releases/0.1.11/zerohead-desktop-0.1.11-linux-
 run "$again" 0.1.11 desktop-linux-x86_64
 json="$bucket/latest/desktop-linux-x86_64.json"
 check "an upload finished later offers the published file with the signature of that file" \
-  python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); p = d["platforms"]["linux-x86_64"]; assert d["version"] == "0.7.0" and p == {"url": "https://zerohead.app/download/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage", "signature": "first-signature"}, d' "$json"
+  python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); p = d["platforms"]["linux-x86_64"]; assert d["version"] == "0.7.0" and d["zerohead"] == "0.1.11" and p == {"url": "https://zerohead.app/download/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage", "signature": "first-signature"}, d' "$json"
 check "and latest/ comes after the .json" [ "$(tail -n 1 "$tmp/writes")" = "$bucket/latest/desktop-linux-x86_64" ]
 check "and names the published checksum" grep -q "$(sha256sum "$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage" | cut -d' ' -f1)" "$bucket/latest/desktop-linux-x86_64"
 

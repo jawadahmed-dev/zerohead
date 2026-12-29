@@ -344,6 +344,7 @@ impl Flow {
             };
             return self.fail(At::Start, &failure).await;
         };
+        updates::carry(&self.app, &status.version);
         let version = format!("Version {version}");
         self.step(At::Install, StepState::Done, &version);
         self.step(At::Start, StepState::Done, "Running");
