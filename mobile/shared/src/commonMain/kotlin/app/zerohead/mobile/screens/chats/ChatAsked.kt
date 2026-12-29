@@ -145,6 +145,8 @@ internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Un
         }
         shown = now
     }
+    // One that is asked about has all of its words in the question.
+    if (!together && ask.state == "asking" && ask.approvalId != null) return AskNeeds(here, ask, bot, refresh)
     if (together) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         AgentFace(ask.bot, name, ring = Ring.WORKING.takeIf { ask.state == "working" }, mood = when {
             ask.state == "working" -> null

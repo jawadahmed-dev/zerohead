@@ -119,15 +119,18 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
         for (node in used) if (node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
     }
 
-    private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.arguments}"
+    private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.id}"
 
     fun open(opening: Opening) {
+        val route = opening.route
+        if (route == null) {
+            phone.main { here.sections.open(opening.section) }
+            // Each section has a way back of its own, which is there only now.
+            ui.waitForIdle()
+        }
         phone.main {
-            val route = opening.route
-            if (route == null) {
-                here.sections.open(opening.section)
-                here.nav.popBackStack(opening.section.first, inclusive = false)
-            } else if (here.over?.takes(route) == true) here.go(route)
+            if (route == null) here.nav.popBackStack(opening.section.first, inclusive = false)
+            else if (here.over?.takes(route) == true) here.go(route)
             else here.sections.start(opening.section, route)
         }
         ui.waitForIdle()
@@ -143,7 +146,6 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
     }
 
     private fun esc() {
-        at.desk.here
         phone.escape()
         ui.waitForIdle()
     }
@@ -162,9 +164,13 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                 continue
             }
             val stood = place()
+            val before = title(layers().last())
             send(Key.Enter)
             val now = layers()
-            if (now.size > floor) {
+            // A menu goes away for the dialog it opens.
+            val instead = deep > 0 && now.size == floor && title(now.last()) != before
+            if (now.size > floor || instead) {
+                val under = if (instead) floor - 1 else floor
                 val title = title(now.last())
                 opened += title
                 val inner = "$where > $title"
@@ -172,20 +178,22 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                 // Dialogs behind a menu, and what a dialog opens itself.
                 if (deep < 2) {
                     val again = {
-                        while (layers().size > floor) esc()
+                        if (instead) back() else while (layers().size > floor) esc()
                         val opener = find(name)
                         if (opener != null && take(opener)) send(Key.Enter)
                     }
                     press(inner, layers().last().used().map(::name).distinct(), deep + 1, again)
-                    if (layers().size <= floor) again()
+                    if (layers().size <= under || title(layers().last()) != title) again()
                 }
-                while (layers().size > floor + 1) esc()
-                if (layers().size == floor + 1) {
+                while (layers().size > under + 1) esc()
+                if (layers().size == under + 1) {
                     esc()
-                    if (layers().size != floor) wrong += "$inner: Esc closes ${if (layers().size > floor) "nothing" else "more than the top"}"
+                    if (layers().size != under) wrong += "$inner: Esc closes ${if (layers().size > under) "nothing" else "more than the top"}"
                     if (place() != stood) wrong += "$inner: Esc also leaves the screen under it"
                     val holds = focused()?.let(::name)
-                    if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
+                    if (instead) {
+                        if (holds == null) wrong += "$inner: after Esc nothing has the focus"
+                    } else if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
                 }
             } else if (place() != stood || now.size < floor) back()
         }

@@ -17,11 +17,22 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import app.zerohead.mobile.lib.PhoneFile
 import kotlinx.coroutines.launch
 
@@ -45,7 +56,7 @@ internal fun Modifier.arrowKeys(): Modifier {
             keys.pressed(Shortcut.UP, it) -> focus.moveFocus(FocusDirection.Previous)
             else -> false
         }
-    }.focusRequester(here).focusable()
+    }.focusRequester(here).startsHere()
 }
 
 /** The arrow keys go from a box to what was found for it, also while something is typed in the box. */
@@ -90,7 +101,31 @@ internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> 
         if (own != null) true.also { own() }
         else if (!keys.pressed(Shortcut.CONFIRM, event)) false
         else true.also { main.press?.invoke() }
-    }.onFocusChanged { inside = it.hasFocus }.focusRequester(here).focusable()
+    }.onFocusChanged { inside = it.hasFocus }.focusRequester(here).startsHere()
+}
+
+/** Has the focus until something inside takes it. After that Tab goes past it: nobody would see that it is here. */
+@Composable
+private fun Modifier.startsHere(): Modifier {
+    var within by remember { mutableStateOf(false) }
+    return onFocusChanged { within = it.hasFocus && !it.isFocused }.focusProperties { canFocus = !within }.focusable()
+}
+
+/** In a window Tab leaves a field of several lines, as it leaves every other one, and writes nothing into it. */
+@Composable
+internal fun Modifier.tabLeaves(): Modifier {
+    if (LocalDesk.current == null) return this
+    val focus = LocalFocusManager.current
+    val input = LocalInputModeManager.current
+    return onPreviewKeyEvent {
+        if (it.key != Key.Tab || it.isCtrlPressed || it.isAltPressed || it.isMetaPressed) return@onPreviewKeyEvent false
+        if (it.type == KeyEventType.KeyDown) {
+            // Without it only another field would take the focus.
+            val _ = input.requestInputMode(InputMode.Keyboard)
+            val _ = focus.moveFocus(if (it.isShiftPressed) FocusDirection.Previous else FocusDirection.Next)
+        }
+        true
+    }
 }
 
 /** Pasting files or a picture gives them to [onFile]. Text goes on into the field. */

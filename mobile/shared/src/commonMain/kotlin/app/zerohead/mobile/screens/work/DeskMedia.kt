@@ -171,8 +171,10 @@ internal fun DeskMediaTile(here: Here, item: MediaItem, open: () -> Unit, delete
     WithActs(file.title, acts) {
         Column(Modifier.fillMaxWidth()) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(CardShape).background(colors.side).dragOut(held)
+                Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(CardShape).background(colors.side)
                     .press(shape = CardShape, label = "Open") { if (address != null) work.run { browser.openUri(address) } else open() }
+                    // Inside, because it draws from a copy that does not follow the hover colour and the line of the focus.
+                    .dragOut(held)
                     .semantics { contentDescription = "Open ${if (address != null) "link" else file.kind}: ${file.title}" },
                 Alignment.Center,
             ) {

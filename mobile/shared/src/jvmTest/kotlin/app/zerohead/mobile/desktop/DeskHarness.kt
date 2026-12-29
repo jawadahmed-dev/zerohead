@@ -21,6 +21,8 @@ import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.assertEquals
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /** Another program's files, as a test gives them. */
 internal class GivenFiles : DeskFiles {
@@ -71,6 +73,8 @@ internal fun openDesk(
     local: ThisComputer = ThisComputer.None,
     /** The files of messages that were not sent. They stay with the app's folder when it ends. */
     waiting: WaitingFiles = InMemory(),
+    /** For a test that goes through much of the app. */
+    most: Duration = 1.minutes,
     test: TestPhone.(TestDesk) -> Unit,
 ) {
     val computer = TableComputer(answers)
@@ -82,7 +86,7 @@ internal fun openDesk(
     }
     val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local, waiting = waiting)
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
-    runDesktopComposeUiTest(width, height) {
+    runDesktopComposeUiTest(width, height, testTimeout = most) {
         val window = TestPhone(this, computer, 1f, width, finger = 28)
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher

@@ -44,6 +44,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /** What a group of answers says beyond the common ones. */
 private fun Map<String, String>.own() = filter { ANSWERS[it.key] != it.value }
@@ -95,7 +96,8 @@ class KeyboardTest {
     private fun written(folder: String): List<Written> = File("src/commonMain/kotlin/app/zerohead/mobile", folder).walk().filter { it.extension == "kt" }.flatMap { file ->
         call.findAll(file.readText().lines().filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }.joinToString("\n")).map { found ->
             val said = found.groupValues[1]
-            val title = if (!said.startsWith('"')) null else {
+            // Words that depend on something are looked up in TITLES.
+            val title = if (!said.startsWith('"') || "\${if" in said) null else {
                 val words = said.removeSurrounding("\"").replace("\\\"", "\"")
                 val parts = hole.split(words).map(Regex::escape)
                 Regex(parts.joinToString(".*"), RegexOption.DOT_MATCHES_ALL)
@@ -107,7 +109,7 @@ class KeyboardTest {
     private fun part(name: String) {
         val part = PARTS.getValue(name)
         val wrong = mutableListOf<String>()
-        openDesk(EVERYTHING, height = 900) { at ->
+        openDesk(EVERYTHING, height = 900, most = 15.minutes) { at ->
             see("need you")
             val keyboard = Keyboard(this, at)
             // What a list shows is pressed once, and not again beside each thing that is in it.
@@ -143,7 +145,7 @@ class KeyboardTest {
     @Test
     fun theSidebar() {
         var wrong = emptySet<String>()
-        openDesk(EVERYTHING, height = 900) { at ->
+        openDesk(EVERYTHING, height = 900, most = 15.minutes) { at ->
             see("need you")
             wrong = Keyboard(this, at).also { it.sidebar() }.wrong
         }

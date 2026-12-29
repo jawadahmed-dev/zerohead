@@ -420,7 +420,8 @@ internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () 
     var show by rememberSaveable(id) { mutableStateOf<Boolean?>(null) }
     var decided by rememberSaveable(id) { mutableStateOf<String?>(null) }
     Card(pad = 12.dp) {
-        Text(request?.title?.ifBlank { fallback } ?: fallback, style = Zh.type.strong)
+        // Who wants to ask whom says more than the title that was made for it.
+        Text(request?.takeIf { it.ask == null }?.title?.ifBlank { null } ?: fallback, style = Zh.type.strong)
         if (request == null) {
             Loaded(read, "Loading…") {}
             PlainButton("Look first") { here.go(ApprovalRoute(id)) }

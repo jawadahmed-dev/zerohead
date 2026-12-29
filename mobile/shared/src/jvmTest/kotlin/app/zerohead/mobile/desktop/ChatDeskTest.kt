@@ -71,10 +71,10 @@ class ChatDeskTest {
         openAda()
         see("The new label, thread with Ada, Needs you")
         assertTrue(top("The new label, thread with Ada, Needs you") < top("Launch letter, thread with Ada, Working"), "what needs him is first")
-        assertEquals(0, count("Shipping to Norway, thread with Ada, Stopped"))
+        assertEquals(0, count("Supplier prices, thread with Ada, Done"))
         assertFalse(has("Empty one"), "an empty thread leaves nothing behind")
         press("1 more, threads of Ada")
-        see("Shipping to Norway, thread with Ada, Stopped")
+        see("Supplier prices, thread with Ada, Done")
         press("Launch letter, thread with Ada, Working")
         see("Write in this thread")
         see("The final answer goes to the main chat by itself.")
@@ -147,7 +147,7 @@ class ChatDeskTest {
     fun aDraftWithAQuoteAndAFileIsThereAfterARestart() {
         val waiting = InMemory()
         var kept = emptyMap<String, String>()
-        openDesk(CHAT, waiting = waiting) { at ->
+        openDesk(CHAT, height = 1000, waiting = waiting) { at ->
             openAda()
             pressFirst("More for this reply")
             press("Reply")
@@ -232,7 +232,7 @@ class ChatDeskTest {
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) openDesk(CHAT, look, 1500, 1000, chosen = mapOf("zerohead.design" to design)) {
             openAda()
             see("What Ada is on")
-            see("Ada asked 2 bots")
+            see("Ada wants to ask Kit")
             picture("desk-chat-$design-${look.file}")
             check("a chat in $design, ${look.file}")
         }

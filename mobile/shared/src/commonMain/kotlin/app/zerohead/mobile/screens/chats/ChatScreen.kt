@@ -452,18 +452,19 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     for (ask in chat.asks.filter { it.doneAt == null && it.approvalId !in requests }) {
                         ChatQuestion(here, ask, name, { refresh() })
                     }
-                    if (outbox != null) for (message in sent) androidx.compose.runtime.key(message.key) {
-                        SentMessage(message, outbox.percent[message.key], { outbox.cancelUpload(message.key) }, { outbox.sendAgain(message.key) }) { edit(message) }
-                    }
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
                     }
-                    if (chat.isMain) {
+                    // In a window the sidebar and the panel have them.
+                    if (chat.isMain && desk == null) {
                         val knownWork = entries.flatMap { it.work }.mapNotNull { it.thread?.taskId }.toSet()
                         ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->
                             thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
                                 state = thread.state, answer = if (thread.brought) "brought" else null)
                         }, name, { refresh() }, { target, seq, result -> bring(target, seq, result) })
+                    }
+                    if (outbox != null) for (message in sent) androidx.compose.runtime.key(message.key) {
+                        SentMessage(message, outbox.percent[message.key], { outbox.cancelUpload(message.key) }, { outbox.sendAgain(message.key) }) { edit(message) }
                     }
                     Trouble(livePage.error)
                 }
