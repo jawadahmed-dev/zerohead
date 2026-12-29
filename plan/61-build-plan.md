@@ -84,7 +84,7 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 
 A second model compared the three verifiers byte for byte and found that they agree, and that `P256.kt` is right for every key it can see. It named the forged number as well. From it come the check of `account_id` and `service` by N, explicit bounds for signatures and offers, and bounds where Kotlin writes an entry. It also noted that the waiting times and notices of **Start again** depend on an honest Connect. That is so, and it is why computers never take a new list by themselves.
 
-**The code of Connect** was reviewed after that, and its fixes once more. No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
+**The code of Connect** was reviewed after that, and its fixes again after each round until nothing was left that should stop a release (`8f106f9e`; `connect/README.md` has the table of every way that makes a session or writes a password, and a new way goes in there with a test). No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
 
 - One account cannot hold up another one's waiting restart or deletion.
 - A new password ends every sign-in, request, reserved computer, waiting restart and waiting deletion of the account. Its code belongs to the request that asked for it, so nobody else can use it up.

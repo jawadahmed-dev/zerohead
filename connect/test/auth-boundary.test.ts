@@ -324,3 +324,17 @@ it("limits sign-ups for each network, and says when the next one fits", async ()
   expect(Number(full.headers.get("retry-after"))).toBeGreaterThan(3500);
   expect((await signUp({ "cf-connecting-ip": "192.0.2.78" })).status).toBe(400);
 });
+
+it("\"This was not me\" also ends a device code that the refused session had approved", async () => {
+  const f = await fixture();
+  await f.begin();
+  const stranger = await f.login(), exchange = await approvedCode(stranger);
+  const asked = await f.request(f.list, await identity("Unknown"), undefined, stranger);
+  await f.call(f.first.token, `${asked.path}/refuse`, {});
+  await f.call(stranger, "me", undefined, 401);
+  const answer = await exchange();
+  expect(answer.status).toBe(400);
+  expect(await answer.json()).not.toHaveProperty("access_token");
+  // The owner's own sign-in stays.
+  await f.call(f.session, "me");
+});
