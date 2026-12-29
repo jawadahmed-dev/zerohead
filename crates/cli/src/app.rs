@@ -212,6 +212,9 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     let unit = service::unit_settings(service)?.unwrap_or_default();
     let (home, bind, port, _) = service::resolve(wanted, &unit);
     let home = std::path::absolute(home)?;
+    // The app is here, so nobody goes on removing the service because it was gone. What was removed
+    // already is put back below.
+    let _ = service.stop_remover();
     wait_for_update(service, &home, out)?;
 
     let installed = service.installed()?;
