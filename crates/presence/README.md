@@ -24,7 +24,7 @@ AI agents run commands as the same user on the same computer. They can read ever
 
 - A program that shows a question of its own. It can start this program, or ask Hello or the chip directly with what is in the file. The person sees a real prompt. On a Mac it names the program that asks and shows words of that program's choice. Windows Hello shows neither who asks nor why. **So: say no to a prompt that you did not cause.**
 - A program that changes the app, this program or what they show, or that reads the keyboard while an approval password is typed.
-- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment (a new one for up to two minutes), and then wiped. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`). On a Mac the key is never in memory.
+- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment (a new one for up to two minutes), and then wiped as far as a program can: a value that was moved may leave a copy behind until the program ends, which it does right after. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`). On a Mac the key is never in memory.
 - Guessing an approval password with a copy of the file. The growing wait is only in this program. Someone who guesses elsewhere is slowed down by Argon2id alone, about a second and 256 MiB for each try, so a weak password falls.
 - Destroying the key. A program of this user can delete the file or the Hello credential. Nothing is given away, and the computer has to be let in again.
 - Administrators, and whoever controls the system.

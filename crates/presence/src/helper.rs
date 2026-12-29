@@ -217,7 +217,9 @@ impl<'a> Helper<'a> {
         let checked = self.system.map(|system| system.check(&file.protection));
         status.way = Some(way);
         status.ready = system == Some(way) && checked == Some(Ok(()));
-        status.problem = checked.and_then(|checked| detail(&checked.err()?));
+        // Any other failure can pass.
+        let gone = Some(Err(Failure::Failed(Detail::Gone)));
+        status.problem = (checked == gone).then_some(Detail::Gone);
         status
     }
 
