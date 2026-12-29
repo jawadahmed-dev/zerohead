@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.parts.*
@@ -30,6 +31,7 @@ internal fun ConnectionCard(here: Here) {
             is ConnectionState.Blocked -> Note(current.problem.message)
             else -> Unit
         }
-        Note("${here.phone.stage.computer.name} through zerohead Connect")
+        val name = here.phone.stage.computer.name
+        Note(if (LocalPlaces.current?.now?.here == true) "$name, not through the internet" else "$name through zerohead Connect")
     }
 }

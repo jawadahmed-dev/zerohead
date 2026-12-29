@@ -84,11 +84,11 @@ private fun TypeCode(entering: Entering, typed: String, onTyped: (String) -> Uni
     Field("Recovery code") {
         Input(
             typed, { onTyped(it.take(80)) }, "Recovery code", placeholder = "XXXXX-XXXXX-…", enabled = !work.busy, mono = true,
-            options = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, ImeAction.Go), onGo = ::go,
+            options = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, ImeAction.Go), onGo = { go() },
         )
     }
     work.error?.let { Alert(it) }
-    Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && typed.isNotBlank(), busy = work.busy, onClick = ::go)
+    Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && typed.isNotBlank(), busy = work.busy, onClick = { go() })
 }
 
 @Composable
@@ -136,10 +136,10 @@ internal fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp
     fun go() {
         if (digits(code).length != 8) work.error = "Type the 8 digits from the email." else work.run { account.stay { entering.restart(digits(code)) } }
     }
-    if (sent) Field("The 8 digits", hint = "We sent them to ${entering.email}. They work for 10 minutes.") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::go) }
+    if (sent) Field("The 8 digits", hint = "We sent them to ${entering.email}. They work for 10 minutes.") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, { go() }) }
     work.error?.let { Alert(it) }
     if (sent) {
-        Button("Start again", Modifier.fillMaxWidth(), enabled = !work.busy, busy = work.busy, onClick = ::go)
+        Button("Start again", Modifier.fillMaxWidth(), enabled = !work.busy, busy = work.busy, onClick = { go() })
         PlainButton("Send the digits again", enabled = !work.busy) { send() }
     } else Button("Email me the digits", Modifier.fillMaxWidth(), enabled = !work.busy, icon = Lucide.Mail, busy = work.busy) { send() }
 }

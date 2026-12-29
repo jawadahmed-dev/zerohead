@@ -56,7 +56,7 @@ internal fun SecretListEditor(
     }
     Sheet(spec.label, closeAndClear, lead = spec.hint, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = closeAndClear) },
-        main = { MainButton("Save", enabled = !work.busy, onClick = ::commit) },
+        main = { MainButton("Save", enabled = !work.busy, onClick = { commit() }) },
     ) {
         for (row in rows) key(row.id) {
             if (row.saved) Text("${row.name} set")
@@ -64,7 +64,7 @@ internal fun SecretListEditor(
                 Input(row.name, { row.name = it }, spec.nameLabel, placeholder = spec.namePlaceholder, enabled = !work.busy, mono = true)
             }
             if (!row.saved || row.replacing) {
-                Field("Value") { PasswordInput(row.secret, "Value for ${row.name.ifBlank { spec.nameLabel.lowercase() }}", enabled = !work.busy, onGo = ::commit) }
+                Field("Value") { PasswordInput(row.secret, "Value for ${row.name.ifBlank { spec.nameLabel.lowercase() }}", enabled = !work.busy, onGo = { commit() }) }
                 if (row.secret.text.isNotEmpty() && row.secret.text.length < 8) Note("A value this short cannot be hidden from what the agent prints.")
             }
             Actions {

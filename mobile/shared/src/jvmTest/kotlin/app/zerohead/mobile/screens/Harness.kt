@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -84,7 +85,9 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     /** What a real computer would have refused. A screen may not show it, so [openApp] looks here. */
     val refused = CopyOnWriteArrayList<String>()
 
-    override suspend fun send(text: String) {
+    override suspend fun send(text: String) = answer(text, out)
+
+    private suspend fun answer(text: String, out: Channel<String>) {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
@@ -105,8 +108,23 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 
     override suspend fun close() = Unit
 
+    private val others = CopyOnWriteArrayList<Channel<String>>()
+
+    /** One more connection to the same computer, as the desktop app has for its notices. */
+    fun again(): MessageChannel = object : MessageChannel {
+        private val mine = Channel<String>(Channel.UNLIMITED).also(others::add)
+        override suspend fun send(text: String) = answer(text, mine)
+        override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
+            for (text in mine) onMessage(text)
+            awaitCancellation()
+        }
+        override suspend fun close() = Unit
+    }
+
     /** Something that happens on the computer by itself. */
-    fun event(name: String, data: String = "{}", company: String = "c1") = out.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+    fun event(name: String, data: String = "{}", company: String = "c1") {
+        for (to in others + out) to.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+    }
 
     /** What was sent with every call of a method, in order. */
     fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }
@@ -115,7 +133,8 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 fun JsonObject.word(name: String): String? = this[name]?.jsonPrimitive?.content
 
 /** A phone in a test: what stands on it, presses, pictures and checks. */
-class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int) {
+class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int,
+                /** The smallest thing to press, in dp. */ private val finger: Int = 44) {
     private val pictures = System.getenv("ZEROHEAD_SCREENSHOTS")?.let(::File)
 
     private fun all(matcher: SemanticsMatcher) = ui.onAllNodes(matcher, useUnmergedTree = false)
@@ -141,7 +160,17 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     fun gone(text: String) = ui.waitUntil("“$text” gone from the screen", 10_000) { !has(text) }
 
-    fun waitFor(what: String, test: () -> Boolean) = ui.waitUntil(what, 10_000, test)
+    /** When it never comes, the failure says what is on the screen instead. */
+    fun waitFor(what: String, test: () -> Boolean) {
+        try {
+            ui.waitUntil(what, 10_000, test)
+        } catch (error: ComposeTimeoutException) {
+            val there = ui.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().map { root -> said(root).filter { it.isNotBlank() }.joinToString(" | ").take(700) }
+            throw AssertionError("$what never came. On the screen: ${there.joinToString(" /// ")}", error)
+        }
+    }
+
+    private fun said(node: SemanticsNode): List<String> = listOf(words(node)) + node.children.flatMap(::said)
 
     /** The last thing pressable with exactly this name, which is the one on top. */
     fun button(name: String): SemanticsNodeInteraction {
@@ -238,7 +267,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     private fun presses(node: SemanticsNode, wrong: MutableList<String>) {
         if (SemanticsActions.OnClick in node.config) {
-            val least = 44 * density - 1
+            val least = finger * density - 1
             if (node.size.width < least || node.size.height < least) wrong += "“${words(node)}” is ${node.size.width / density} by ${node.size.height / density} dp"
             if (words(node).isBlank()) wrong += "something to press at ${node.positionInRoot} has no name"
         }

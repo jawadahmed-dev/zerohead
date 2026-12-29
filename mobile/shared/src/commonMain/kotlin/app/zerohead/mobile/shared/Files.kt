@@ -157,6 +157,8 @@ fun AddFilesButton(files: Files, enabled: Boolean = true) {
     val picker = rememberPhonePicker(files::select) ?: return
     val documents = rememberLevels(files.computer).hasDocumentAttachments
     var open by remember(files) { mutableStateOf(false) }
+    // A computer has one dialog for all of them.
+    if (Zh.desk) return IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { picker.documents(documents) }
     Box {
         IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { open = true }
         if (open) Menu("Attach files", { open = false }) {
@@ -171,6 +173,7 @@ fun AddFilesButton(files: Files, enabled: Boolean = true) {
 fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
     val documents = here.levels.hasDocumentAttachments
     val label = if (documents) "Attach files" else "Attach media"
+    val desk = Zh.desk
     val work = rememberWork { it.words("The file could not be added.") }
     val api = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
     var progress by remember { mutableStateOf(0) }
@@ -194,7 +197,7 @@ fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
-            OutlineButton(label, icon = Lucide.Paperclip, enabled = next == null) { open = true }
+            OutlineButton(label, icon = Lucide.Paperclip, enabled = next == null) { if (desk) picker.documents(documents) else open = true }
             if (open) Menu(label, { open = false }) {
                 MenuItem("Photos and videos", { open = false; picker.photos() }, Lucide.Images)
                 MenuItem("Choose files", { open = false; picker.documents(documents) }, Lucide.Folder)
@@ -274,7 +277,7 @@ private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) 
             ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
             if (file.kind == "document") Note(listOfNotNull(documentLabel(file.mimeType), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
             Actions {
-                if (viewer != null && url == null) PlainButton("Share file", enabled = !work.busy) {
+                if (viewer != null && url == null) PlainButton(if (Zh.desk) "Save a copy" else "Share file", enabled = !work.busy) {
                     work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
                 }
                 if (onDeleted != null) PlainButton("Delete", enabled = !work.busy) { deleting = true }

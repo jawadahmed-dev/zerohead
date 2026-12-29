@@ -20,6 +20,8 @@ import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.NewTask
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.data.words
+import app.zerohead.mobile.desktop.dropFiles
+import app.zerohead.mobile.desktop.pasteFiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.teamPath
 import app.zerohead.mobile.model.Agent
@@ -122,6 +124,7 @@ fun TaskDock(here: Here, fixed: Agent? = null, preferred: String? = null, skills
             if (fixed != null) "New task for ${fixed.name}" else "New task",
             if (target == Assignee.PERSONAL) "Add a personal todo" else if (fixed != null) "Write a task for ${fixed.name}" else "Add a task",
             if (fixed != null) "Send task to ${fixed.name}" else "Send task",
+            Modifier.pasteFiles(!work.busy, files::select).dropFiles(!work.busy, onFile = files::select),
             busy = work.busy || files.busy, enterSends = true, canSend = !slash.blocked, onCaret = { slash.pick.caret = it },
             who = if (fixed != null) null else ({
                 Select("Assign task to", options, target, {

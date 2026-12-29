@@ -64,10 +64,10 @@ private fun PairCard(account: Account, deviceName: String) = Card(pad = 20.dp) {
             code, { code = it.uppercase().take(32) }, "Pairing code", Modifier.semantics { contentType = ContentType.SmsOtpCode },
             placeholder = "ABCDE-FGHJK", enabled = !work.busy, mono = true,
             options = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, ImeAction.Go),
-            onGo = ::go,
+            onGo = { go() },
         )
     }
     work.error?.let { Alert(it) }
-    Button("Pair this phone", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.KeyRound, work.busy, ::go)
+    Button("Pair this phone", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.KeyRound, work.busy, { go() })
     Note("Pair only with a computer of yours. This phone keeps a key that never leaves it, and can be removed on your computer at any time.")
 }

@@ -50,6 +50,18 @@ fun RunScreen(here: Here, id: String) {
 }
 ```
 
+## In a window
+
+The desktop app shows the same screens. A new one needs nothing for it, and these are the places where it can have more:
+
+- `Zh.desk` says how something is drawn: a mouse, a keyboard, a wide window, and things to press from 28 dp. `LocalDesk.current` is what only a computer has, and null on a phone. Never copy a screen for it.
+- `Screen(…, wide = Wide.LIST)` gives a list with columns more width than words get.
+- A section whose list stays beside what it opens is one line in `listOf` (`desktop/DesktopCompany.kt`). `LocalPane` says whether a screen stands beside its list.
+- A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
+- Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
+- What is written and not sent goes through `LocalDesk.current?.drafts`, so that it is there after a restart.
+- Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
+
 ## `Here`
 
 | Use | For |
