@@ -4,11 +4,13 @@ import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.MemorySigningKeys
 import app.zerohead.mobile.account.Computers
 import app.zerohead.mobile.account.Decision
-import app.zerohead.mobile.account.EnterStep
+import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
+import app.zerohead.mobile.account.joiner
 import app.zerohead.mobile.account.request
+import app.zerohead.mobile.account.until
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.platform.AccountKeys
@@ -21,7 +23,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withTimeout
@@ -67,11 +68,12 @@ class AppFolderForMeasuringTest {
                 app.start()
                 app.signIn("jo@acme.example", "correct horse")
             }
-            val joiner = (app.entering().step.value as EnterStep.Approve).joiner
-            scope.launch { joiner.run() }
             does {
+                val joiner = app.joiner()
+                joiner.until(JoinStep.WAITING)
                 phone.look(phone.member!!)
                 phone.openRequest()
+                joiner.until(JoinStep.COMPARE)
                 phone.request(RequestStep.COMPARE)
                 joiner.theyMatch()
                 phone.approver!!.theyMatch(Decision())
