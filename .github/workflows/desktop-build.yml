@@ -55,7 +55,8 @@ jobs:
 
   app:
     needs: servers
-    if: ${{ !cancelled() && (inputs.part != '' || needs.servers.result == 'success') }}
+    # A dry run can lose one server runner. Test every artifact that did arrive.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
