@@ -27,7 +27,7 @@ use zerohead_core::{
     InstallEvent, RpcError, TrustEntriesParams, TrustEntriesResult, TrustFollowParams,
     TrustFollowResult, now_ms,
 };
-use zerohead_link::account::{base64url, from_base64url, hash_from_hex, hex};
+use zerohead_link::account::{base64url, from_base64url, hash_from_hex, hex, plain_name};
 use zerohead_link::{
     AccountInfo, ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, TRUST_BEHIND,
 };
@@ -438,13 +438,13 @@ fn service_address(raw: &str) -> Outcome<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
-/// A name as a list may have it (PROTOCOL.md §17.2).
+/// A name as a list and a request may have it (PROTOCOL.md §17.2, §18.5).
 fn record_name(name: &str) -> String {
-    let mut short: String = name.chars().filter(|c| !c.is_control()).collect();
+    let mut short = plain_name(name).trim().to_owned();
     while short.len() > 128 {
         short.pop();
     }
-    if short.trim().is_empty() {
+    if short.is_empty() {
         "Computer".to_owned()
     } else {
         short
@@ -660,7 +660,8 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             })
             .map(|host| host.record.clone());
         let Some(host) = host else {
-            // Its key was let in once and is over: only a new one can be let in again.
+            // Its key was let in once, for a computer that is gone or whose sign-in was lost. Only
+            // a new key can be let in, and the next offer has one.
             if was_host_key(&entries, &keys.public_key) {
                 stored::forget_host_key(home, &service).map_err(file_problem)?;
             }

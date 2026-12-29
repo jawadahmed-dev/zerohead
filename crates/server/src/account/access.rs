@@ -5,6 +5,8 @@
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
+use zerohead_core::Device;
+use zerohead_store::Store;
 use zeroize::Zeroizing;
 
 use crate::connect_link::write_private;
@@ -25,8 +27,20 @@ impl AccessToken {
     }
 
     /// Compares hashes, so that the time it takes says nothing about the token.
-    pub(crate) fn is(&self, token: &str) -> bool {
+    fn is(&self, token: &str) -> bool {
         Sha256::digest(token) == Sha256::digest(self.0.as_str())
+    }
+
+    /// The device behind a token, and whether it is this computer's own access file.
+    pub(crate) fn sign_in(
+        &self,
+        store: &Store,
+        token: &str,
+    ) -> zerohead_store::Result<Option<(Device, bool)>> {
+        if self.is(token) {
+            return Ok(Some((store.local_access_device()?, true)));
+        }
+        Ok(store.device_for_token(token)?.map(|device| (device, false)))
     }
 
     pub(crate) fn write(&self, home: &Path, url: &str, server_id: &str) -> std::io::Result<()> {

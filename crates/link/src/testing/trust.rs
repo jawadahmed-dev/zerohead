@@ -665,7 +665,7 @@ async fn ask(
         name: text(&body, "name"),
         platform: text(&body, "platform"),
         state: "waiting",
-        commitment: thirty_two(&body, "commitment"),
+        commitment: hash_from_hex(&text(&body, "commitment")).expect("a commitment in hex"),
         known,
         opened: None,
         shown: None,
@@ -736,7 +736,7 @@ impl Inner {
             return answer(Err(refused));
         }
         let mut approval = self.asked_json(asked);
-        approval["commitment"] = base64url(&asked.commitment).into();
+        approval["commitment"] = hex(&asked.commitment).into();
         if let Some((opened, _)) = &asked.opened {
             approval["approver_random"] = base64url(&opened.random).into();
         }

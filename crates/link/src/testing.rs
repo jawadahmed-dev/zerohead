@@ -1304,7 +1304,7 @@ async fn register(
     let limit = inner.max_computers.load(Ordering::SeqCst);
     let has_list = inner.trust.lock().unwrap().has_list();
     if has_list && !body["server_id"].is_string() {
-        return error(StatusCode::CONFLICT, "approval_needed");
+        return error(StatusCode::BAD_REQUEST, "invalid_request");
     }
     if !has_list && computers.len() >= limit {
         return error(StatusCode::FORBIDDEN, "plan_limit_exceeded");
@@ -1368,7 +1368,7 @@ async fn unlink_me(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Respo
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     };
     if inner.is_listed(&id) {
-        return error(StatusCode::CONFLICT, "entry_needed");
+        return error(StatusCode::CONFLICT, "approval_needed");
     }
     inner.unlink_computer(&id);
     Json(json!({"unlinked": true, "computer_id": id})).into_response()

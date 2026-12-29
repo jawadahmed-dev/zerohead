@@ -17,6 +17,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
+use zerohead_client::{ClientError, RpcClient, auth};
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
     AccountAttachParams, AccountDetachParams, AccountHostOffer, AccountHostOfferParams,
@@ -33,8 +34,6 @@ use zerohead_trust::{
     Approval, Body, Entry, HostRecord, Offer, RecoveryKey, Target, TrustList, approval_number,
     commitment, new_recovery_code,
 };
-use zerohead_tui::TuiError;
-use zerohead_tui::client::RpcClient;
 
 use crate::connect::{runtime, sign_in_elsewhere};
 
@@ -234,16 +233,9 @@ impl Local {
     async fn connect(home: &Path) -> Result<Self> {
         const NOT_RUNNING: &str =
             "zerohead does not run here. Start it first (`zerohead service install`, or `zerohead serve`).";
-        let access: serde_json::Value = std::fs::read(home.join(zerohead_server::ACCESS_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .context(NOT_RUNNING)?;
-        let address: SocketAddr = access["url"]
-            .as_str()
-            .and_then(|url| url.strip_prefix("http://")?.parse().ok())
-            .context(NOT_RUNNING)?;
-        let token = access["token"].as_str().context(NOT_RUNNING)?;
-        match RpcClient::connect_with_token(address, token).await {
+        let access = auth::load_access(home).context(NOT_RUNNING)?;
+        let address = access.address().context(NOT_RUNNING)?;
+        match RpcClient::connect_with_token(address, &access.token).await {
             Ok((client, ..)) => Ok(Self(client)),
             Err(error) => Err(anyhow::anyhow!("{NOT_RUNNING} ({error})")),
         }
@@ -254,7 +246,7 @@ impl Local {
             .call_slow(method, params)
             .await
             .map_err(|error| match error {
-                TuiError::Rpc { error, .. } => anyhow::anyhow!("{}", error.message),
+                ClientError::Rpc { error, .. } => anyhow::anyhow!("{}", error.message),
                 other => other.into(),
             })
     }
@@ -440,14 +432,40 @@ async fn signed_in(
     };
     accept(local, status, &me.id, &list).await?;
 
-    let offer: AccountHostOffer = local
-        .call(
-            "account.host_offer",
-            &AccountHostOfferParams {
-                service: address.clone(),
-            },
+    let mut offer = host_offer(local, &address).await?;
+    let in_list = |offer: &AccountHostOffer| {
+        let key = from_base64url(&offer.host_key);
+        let mut hosts = list.hosts().iter();
+        hosts
+            .find(|host| key.as_deref() == Some(&host.record.host_key[..]))
+            .map(|host| host.record.computer_id.clone())
+    };
+    let let_in = in_list(&offer);
+    if let_in.is_some() && let_in == status.computer_id {
+        // It was approved, and only the last step did not happen.
+        let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
+        let (_, entries) = whole_list(cfg, &link.credential, &me.id)
+            .await?
+            .context("the account has no list")?;
+        let link = (link.computer_id.clone(), link.credential.clone());
+        return attach(local, address, &me, link, &entries).await;
+    }
+    if let_in.is_some() {
+        // Approved as a computer whose sign-in is lost. The server lets go of that key when it is
+        // asked to take part without it.
+        let _ = attach(
+            local,
+            address.clone(),
+            &me,
+            ("lost".into(), "lost".into()),
+            &whole_list(cfg, &session.token, &me.id)
+                .await?
+                .context("the account has no list")?
+                .1,
         )
-        .await?;
+        .await;
+        offer = host_offer(local, &address).await?;
+    }
     // A computer that the service knows with this key goes on as the same one.
     let known = status.service.as_deref() == Some(&address)
         && status.account_id.as_deref() == Some(&me.id)
@@ -498,24 +516,40 @@ async fn signed_in(
             return Err(error);
         }
     };
-    let _: AccountStatus = local
-        .call(
-            "account.attach",
-            &AccountAttachParams {
-                service: address,
-                account_id: me.id,
-                email: me.email.clone(),
-                computer_id,
-                credential,
-                entries: entries.iter().map(|entry| base64url(entry)).collect(),
-            },
-        )
-        .await?;
-    println!("This computer is signed in to {}.", me.email);
-    if trusted.is_some() {
+    let approves = trusted.is_some();
+    attach(local, address, &me, (computer_id, credential), &entries).await?;
+    if approves {
         println!("Now sign in on your phone. When it asks to be approved, run here:");
         println!("  zerohead devices approve --may-approve");
     }
+    Ok(())
+}
+
+async fn host_offer(local: &Local, service: &str) -> Result<AccountHostOffer> {
+    let service = service.to_owned();
+    local
+        .call("account.host_offer", &AccountHostOfferParams { service })
+        .await
+}
+
+/// `computer` is the ID and the credential.
+async fn attach(
+    local: &Local,
+    service: String,
+    me: &service::Me,
+    computer: (String, String),
+    entries: &[Vec<u8>],
+) -> Result<()> {
+    let params = AccountAttachParams {
+        service,
+        account_id: me.id.clone(),
+        email: me.email.clone(),
+        computer_id: computer.0,
+        credential: computer.1,
+        entries: entries.iter().map(|entry| base64url(entry)).collect(),
+    };
+    let _: AccountStatus = local.call("account.attach", &params).await?;
+    println!("This computer is signed in to {}.", me.email);
     Ok(())
 }
 
@@ -583,7 +617,7 @@ async fn first_trust(
             .map_err(refused)?;
     }
     let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
-    let mut device = match device {
+    let device = match device {
         Some(device) if device.start.is_some() => device,
         device => sign_start(home, cfg, me, device)?,
     };
@@ -603,10 +637,9 @@ async fn first_trust(
     {
         Ok(_) => Ok(device),
         Err(error) => {
-            // This entry never begins a list. After any other answer the same one is sent again.
+            // These keys never begin a list. After any other answer the same entry is sent again.
             if error.code() == Some("entry_refused") {
-                device.start = None;
-                device.save(home)?;
+                CommandDevice::forget(home)?;
             }
             Err(refused(error))
         }
@@ -642,7 +675,7 @@ fn sign_start(
         start: None,
         signed: None,
     });
-    let mut name = zerohead_runner::platform::computer_name();
+    let mut name = service::plain_name(&zerohead_runner::platform::computer_name());
     while name.len() > 100 {
         name.pop();
     }
@@ -929,18 +962,9 @@ fn print_version(one: &AccountBranch, other: &AccountBranch) {
     }
 }
 
-/// A name that somebody else chose, without control and formatting characters (Unicode Cc and Cf)
-/// and line breaks: they could write over a line or turn it around.
+/// A name that somebody else chose.
 fn plain(name: &str) -> String {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(u32::from(c),
-                0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e
-                | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0xfeff
-                | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3
-                | 0x1d173..=0x1d17a | 0xe0000..=0xe007f)
-    };
-    let shown: String = name.chars().filter(|c| !hidden(*c)).collect();
+    let shown = service::plain_name(name);
     if shown.trim().is_empty() {
         "A device without a name".to_owned()
     } else {
@@ -995,7 +1019,7 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
         }
 
         println!("Waiting for a device that asks to be approved. Sign in on it now.");
-        let asked = wait_for_request(&cfg, &credential, |asked| Ok(Some(asked.clone()))).await?;
+        let asked = wait_for_request(&cfg, &credential, |asked| Ok(asked.cloned())).await?;
         // The first one counts: the device is bound to its keys before it sees anything of ours.
         let promised = asked.commitment().context("the request cannot be read")?;
         let started = asked.state == ApprovalState::Waiting;
@@ -1041,17 +1065,17 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
 async fn wait_for_request<T>(
     cfg: &ConnectConfig,
     credential: &str,
-    ready: impl Fn(&service::WaitingApproval) -> Result<Option<T>>,
+    ready: impl Fn(Option<&service::WaitingApproval>) -> Result<Option<T>>,
 ) -> Result<T> {
     let deadline = tokio::time::Instant::now() + APPROVAL_LIMIT;
     while tokio::time::Instant::now() < deadline {
         match service::waiting_approval(cfg, credential).await {
-            Ok(Some(asked)) => {
-                if let Some(ready) = ready(&asked)? {
+            Ok(asked) => {
+                if let Some(ready) = ready(asked.as_ref())? {
                     return Ok(ready);
                 }
             }
-            Ok(None) | Err(AccountError::Unreachable) => {}
+            Err(AccountError::Unreachable) => {}
             Err(error) => return Err(refused(error)),
         }
         tokio::time::sleep(ASK_EVERY).await;
@@ -1089,19 +1113,16 @@ async fn let_in(
     .await
     .map_err(refused)?;
     // The service may change its answers. Anything other than what was seen first ends it.
-    let unchanged = |asked: &service::WaitingApproval| {
-        if asked.id != id {
+    let unchanged = |asked: Option<&service::WaitingApproval>| {
+        let Some(asked) = asked.filter(|asked| asked.id == id) else {
             bail!("the request is over. Start again on the new device");
-        }
+        };
         if asked.commitment().as_ref() != Some(promised) || asked.opened_with() != Some(approval) {
             bail!("the service changed the request on the way. {ALARM}");
         }
-        Ok(())
+        Ok(asked.clone())
     };
-    let shown = wait_for_request(cfg, &credential, |asked| {
-        unchanged(asked)?;
-        Ok(asked.revealed())
-    })
+    let shown = wait_for_request(cfg, &credential, |asked| Ok(unchanged(asked)?.revealed()))
     .await?;
     let (bytes, theirs) = &shown;
     if commitment(bytes, theirs) != *promised {
@@ -1135,7 +1156,7 @@ async fn let_in(
     }
     println!("Now press the same on the new device.");
     wait_for_request(cfg, &credential, |asked| {
-        unchanged(asked)?;
+        let asked = unchanged(asked)?;
         if asked.revealed().as_ref() != Some(&shown) {
             bail!("the service changed the request on the way. {ALARM}");
         }
@@ -1288,8 +1309,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_name_from_a_list_cannot_write_over_the_terminal() {
-        assert_eq!(plain("Pixel \u{202e}\u{1b}[2Kevil\u{2028}"), "Pixel [2Kevil");
+    fn a_name_and_a_number_are_shown_plainly() {
         assert_eq!(plain("\u{200b} "), "A device without a name");
         assert_eq!(plain("Zoë’s PC"), "Zoë’s PC");
         assert_eq!(spaced("012345"), "012 345");

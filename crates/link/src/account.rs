@@ -190,6 +190,21 @@ fn thirty_two(bytes: Option<Vec<u8>>) -> Result<Option<[u8; 32]>> {
         .transpose()
 }
 
+/// A name without control and formatting characters (Unicode Cc and Cf) and line breaks, which
+/// could write over a line or turn it around. The service refuses them in a request, and a name
+/// somebody else chose is only shown like this.
+pub fn plain_name(name: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(u32::from(c),
+                0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e
+                | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0xfeff
+                | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3
+                | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f)
+    };
+    name.chars().filter(|c| !hidden(*c)).collect()
+}
+
 // The keys of an app.
 
 /// The keys and the credential of a device in a trust list: what signs entries, what opens
@@ -614,7 +629,7 @@ pub async fn ask_approval(
     platform: &str,
 ) -> Result<AskedApproval> {
     let body = json!({
-        "commitment": b64(commitment),
+        "commitment": hex(commitment),
         "kind": match kind { ApprovalKind::Device => "device", ApprovalKind::Host => "host" },
         "name": name,
         "platform": platform,
@@ -728,8 +743,8 @@ pub struct WaitingApproval {
     pub expires_at: i64,
     /// The approving device keeps the one it saw before it opened the request, and checks the
     /// offer against that.
-    #[serde(default, deserialize_with = "bytes_text::maybe_bytes")]
-    commitment: Option<Vec<u8>>,
+    #[serde(default, deserialize_with = "bytes_text::maybe_hash")]
+    commitment: Option<Hash>,
     #[serde(default, deserialize_with = "bytes_text::maybe_bytes")]
     pub offer: Option<Vec<u8>>,
     #[serde(default, deserialize_with = "bytes_text::maybe_bytes")]
@@ -757,7 +772,7 @@ impl WaitingApproval {
     }
 
     pub fn commitment(&self) -> Option<Hash> {
-        self.commitment.clone()?.try_into().ok()
+        self.commitment
     }
 
     /// What the new device showed, once it did: its offer and its random value.
@@ -833,6 +848,12 @@ mod tests {
         assert_eq!(read.credential_hash(), keys.credential_hash());
         assert_eq!(keys.credential().len(), 4 + 43);
         assert!(!format!("{keys:?}").contains("zhd_"));
+    }
+
+    #[test]
+    fn a_name_cannot_write_over_what_stands_around_it() {
+        assert_eq!(plain_name("Pixel \u{202e}\u{1b}[2Kevil\u{2028}"), "Pixel [2Kevil");
+        assert_eq!(plain_name("Zoë’s PC"), "Zoë’s PC");
     }
 
     #[test]

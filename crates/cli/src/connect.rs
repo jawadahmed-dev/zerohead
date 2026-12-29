@@ -155,6 +155,7 @@ fn in_an_account(home: &Path) -> Result<bool> {
 fn register_error(error: &LinkError) -> String {
     match error {
         LinkError::PlanLimit => "the account's plan allows no more computers. Unlink one in your Connect account, or run this again with --relink on the computer that is linked now".to_owned(),
+        LinkError::Rejected => "the service did not take this computer. If your account has trusted devices already, use `zerohead sign-in`".to_owned(),
         error => format!("could not link this computer: {error}"),
     }
 }

@@ -1185,11 +1185,11 @@ async fn bind_remote(state: &AppState, text: &str) -> Bind {
     };
     let device = match blocking({
         let state = state.clone();
-        move || Ok(state.store.device_for_token(&token)?)
+        move || Ok(state.account.access.sign_in(&state.store, &token)?)
     })
     .await
     {
-        Ok(Some(device)) => device,
+        Ok(Some((device, _))) => device,
         Ok(None) => {
             return Bind::Answer(zerohead_core::Response::failure(
                 id,
@@ -1321,17 +1321,9 @@ async fn handle(
             return Err(RpcError::unauthenticated("log in first with auth.login").into());
         }
         let AuthLoginParams { token, remote_id } = params(raw)?;
-        // Not with `remote_id`, whose dial takes only a device's own token.
-        let local = remote_id.is_none() && state.account.access.is(&token);
-        let device = blocking(move || {
-            Ok(if local {
-                Some(state.store.local_access_device()?)
-            } else {
-                state.store.device_for_token(&token)?
-            })
-        })
-        .await?;
-        let Some(device) = device else {
+        let signed_in =
+            blocking(move || Ok(state.account.access.sign_in(&state.store, &token)?)).await?;
+        let Some((device, local)) = signed_in else {
             return Err(RpcError::unauthenticated("unknown or revoked device token").into());
         };
         // `bind_remote` dials when `remote_id` is set. This is the backstop: never sign in locally
