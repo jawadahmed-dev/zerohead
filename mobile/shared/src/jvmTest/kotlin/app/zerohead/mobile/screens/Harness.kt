@@ -115,7 +115,8 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 fun JsonObject.word(name: String): String? = this[name]?.jsonPrimitive?.content
 
 /** A phone in a test: what stands on it, presses, pictures and checks. */
-class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int) {
+class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int,
+                /** The smallest thing to press, in dp. */ private val finger: Int = 44) {
     private val pictures = System.getenv("ZEROHEAD_SCREENSHOTS")?.let(::File)
 
     private fun all(matcher: SemanticsMatcher) = ui.onAllNodes(matcher, useUnmergedTree = false)
@@ -232,7 +233,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     private fun presses(node: SemanticsNode, wrong: MutableList<String>) {
         if (SemanticsActions.OnClick in node.config) {
-            val least = 44 * density - 1
+            val least = finger * density - 1
             if (node.size.width < least || node.size.height < least) wrong += "“${words(node)}” is ${node.size.width / density} by ${node.size.height / density} dp"
             if (words(node).isBlank()) wrong += "something to press at ${node.positionInRoot} has no name"
         }

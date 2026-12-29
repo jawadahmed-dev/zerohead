@@ -29,7 +29,7 @@ kotlin {
         }
     }
 
-    // Not an app of its own: it runs the tests, and the check against a real computer, on any machine.
+    // The desktop app (../desktopApp), and where the tests run.
     jvm()
 
     sourceSets {
