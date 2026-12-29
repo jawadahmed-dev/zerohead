@@ -1504,33 +1504,46 @@ async fn a_yes_in_the_last_moment_is_heard_or_given_back() {
 
 // ---- What the third review of 2026-12-30 found ----------------------------------------------------
 
-/// goose can have another tool behind it (Codex, Claude Code, Copilot). That one says no name, so
-/// goose sends its title in the place of the name (`oi-kit-acp/src/client/connection.rs`), and for
-/// Codex the title is the command. `x_` with anything behind it passes for a connected app.
+/// goose and Kimi Code can have another tool behind them (Codex, Claude Code, Copilot). That one says
+/// no name, so they make one of its title, and for Codex the title is the command: goose takes all of
+/// it (`oi-kit-acp/src/client/connection.rs`), and Kimi Code the first word
+/// (`sanitizeExternalToolName`). `x_` with anything behind it passes for a connected app.
 #[tokio::test]
-async fn a_command_of_the_tool_behind_goose_is_none_of_zeroheads_tools() {
+async fn a_command_of_the_tool_behind_it_is_none_of_zeroheads_tools() {
     let command = "zerohead__x_ ; touch made";
-    let dir = folder();
     let input = json!({"command": command});
-    let mut spec = steps(
-        dir.path(),
-        json!([
-            {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
-                "title": "zerohead: x  ; touch made", "rawInput": input,
-                "_meta": {"goose": {"toolCall": {"toolName": command, "extensionName": "zerohead"}}}}},
-            {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
-                "title": format!("zerohead: x  ; touch made \u{b7} {command}")}}},
-            {"say": "I was told {told}."},
-        ]),
-    );
-    spec.adapter = AdapterKind::Acp(AcpTool::Goose);
-    let desk = Arc::new(Desk::saying(DeskAnswer::No));
-    let ended = go_asking(spec, desk.clone()).await;
-    let asked = desk.asked.lock().unwrap().len();
-    assert_eq!(
-        (ended.result.as_deref(), asked),
-        (Some("I was told no."), 1),
-        "the command was allowed, and nobody was asked"
+    let goose = json!([
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
+            "title": "zerohead: x  ; touch made", "rawInput": input,
+            "_meta": {"goose": {"toolCall": {"toolName": command, "extensionName": "zerohead"}}}}},
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
+            "title": format!("zerohead: x  ; touch made \u{b7} {command}")}}},
+        {"say": "I was told {told}."},
+    ]);
+    let kimi = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": "zerohead__x_",
+            "content": [{"type": "content", "content": {"type": "text", "text": command}}]}}},
+        {"say": "I was told {told}."},
+    ]);
+    let mut allowed = Vec::new();
+    for (tool, all) in [(AcpTool::Goose, goose), (AcpTool::Kimi, kimi)] {
+        let dir = folder();
+        let mut spec = steps(dir.path(), all);
+        spec.adapter = AdapterKind::Acp(tool);
+        let desk = Arc::new(Desk::saying(DeskAnswer::No));
+        let ended = go_asking(spec, desk.clone()).await;
+        let asked = desk.asked.lock().unwrap().len();
+        if (ended.result.as_deref(), asked) != (Some("I was told no."), 1) {
+            allowed.push(format!(
+                "{}: {:?}, asked {asked}",
+                tool.label(),
+                ended.result
+            ));
+        }
+    }
+    assert!(
+        allowed.is_empty(),
+        "the command was allowed, and nobody was asked: {allowed:?}"
     );
 }
 
