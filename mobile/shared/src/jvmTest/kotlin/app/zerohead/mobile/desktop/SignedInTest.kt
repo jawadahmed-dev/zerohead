@@ -521,6 +521,17 @@ class SignedInTest {
             press("Go on")
             see("Do you know these computers?")
         }
+        // It was updated in the browser, and nobody presses anything here.
+        found.places.clear()
+        old.there = older
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Go on without it")
+            see("Start on your computer")
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+            see("Do you know these computers?")
+        }
         assertEquals(0, old.installed)
     }
 
@@ -982,6 +993,7 @@ class SignedInTest {
             see("May this account use what is on this computer?")
             see("It leaves old@acme.example. Devices of that account can no longer open it.")
             picture("desk-still-in-another-account")
+            see("Until then it stays in the other account")
             check("in another account")
             press("Yes, add this computer")
             waitFor("it to be in") { pc.list?.id == service.list!!.id }

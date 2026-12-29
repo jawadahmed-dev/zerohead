@@ -574,9 +574,16 @@ class JourneysEndToEndTest {
         does { val _ = usedSince("0.41.0", pc, phone) }
         opens(pc) {
             signsIn()
-            typesDigits()
             // It must not send the person to another computer, or let them wait for nothing.
-            comes("what to do about the old zerohead") { has("0.41.0") || has("Update") }
+            shows("zerohead 0.41.0 on this computer has to be updated first")
+            assertTrue(presses("Update"))
+            assertFalse(has("Start on your computer") || has("Set up zerohead here"))
+            picture("journey-old-zerohead")
+            // The button has the released program ask zerohead.app, so here the update comes from somewhere else.
+            meanwhile("the update") { ask("update", "server" to pc.name) }
+            typesDigits()
+            shows("Do you know these computers?")
+            shows(pc.name)
         }
     }
 

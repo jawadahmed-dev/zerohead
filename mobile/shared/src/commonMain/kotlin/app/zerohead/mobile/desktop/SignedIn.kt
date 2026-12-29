@@ -459,6 +459,15 @@ class SignedIn(
         val now by entering.step.collectAsState()
         val busy = step
         if (busy != null) return SettingUpScreen(this, busy)
+        // The computer that it waits for can be this one, also when it was updated or started somewhere else.
+        val said = servers.collectAsState().value?.account?.collectAsState()?.value?.serverId
+        var tried by remember(entering) { mutableStateOf<String?>(null) }
+        LaunchedEffect(said, now) {
+            if (said == null || now != EnterStep.NeedsComputer || tried == said) return@LaunchedEffect
+            tried = said
+            entering.withComputer = account.bringsComputer()
+            go { account.stay { entering.begin() } }
+        }
         var skipped by remember(entering) { mutableStateOf(false) }
         if (now != EnterStep.NeedsComputer || here != null || skipped || !canSetUp) return EnterScreens(account, platform, entering)
         LaunchedEffect(Unit) { lookHere() }

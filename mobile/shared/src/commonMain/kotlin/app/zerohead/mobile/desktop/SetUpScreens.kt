@@ -191,7 +191,7 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
             }
             PlainButton("Not now", enabled = !pressed) { gate.putOff(said.serverId) }
         }
-        Note("Until then only this app can open it, and your agents go on as before.")
+        Note(if (said.isInAnother(now)) "Until then it stays in the other account, and your agents go on as before." else "Until then only this app can open it, and your agents go on as before.")
         PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true }
     }
 
