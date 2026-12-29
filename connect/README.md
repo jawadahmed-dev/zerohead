@@ -62,7 +62,8 @@ An account can ask for news about zerohead by email, and nobody else is ever ema
 - `src/marketing/record.ts`: the choice, the links and the limits. `src/marketing/resend.ts`: the settings, the confirmation email, the outbox and the webhook's check. `src/app.ts`: the routes, and the sign-up's `marketing_opt_in`. `src/index.ts`: `scheduled`, which the Cron Trigger in `wrangler.jsonc` runs every 5 minutes.
 - **Double opt-in.** A ticked box is `pending` and sends one email with a link (`/confirm-email#t=…`, a screen of the hosted app). Only the button on that screen makes the choice `on` and adds the contact at Resend. Opting out is immediate and is tried again until Resend takes it.
 - **Dormant without its settings.** With any of the four missing, choices are stored, nothing is sent, and `/webhooks/resend` answers `404`. Merging and deploying this changes nothing a person can see beyond the box.
-- **Settings** (all four): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM`, `RESEND_SEGMENT_ID`. `RESEND_API_URL` is only for a local run against a stand-in and takes a loopback `http` address; any other value is ignored.
+- **Codes for an account** (PROTOCOL.md §15, `src/account/codes.ts`) need only `RESEND_API_KEY` and `RESEND_FROM`. Tests: `test/account-codes.test.ts`.
+- **Settings for news** (all four): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM`, `RESEND_SEGMENT_ID`. `RESEND_API_URL` is only for a local run against a stand-in and takes a loopback `http` address; any other value is ignored.
 - Tests: `test/marketing.test.ts` (the choice, dormant) and `test/marketing-resend.test.ts` (the email, the link, the limits, the outbox, the webhook), with a stand-in for Resend given as `fetch` and settings made up when they run. Nothing contacts Resend.
 
 ### Turning it on (the owner, once)

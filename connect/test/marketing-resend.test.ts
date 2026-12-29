@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { sha256Hex } from "../src/crypto/encoding.js";
 import type { Env } from "../src/env.js";
-import { runMarketingCron, sendConfirmation, syncOutbox, type ResendFetch } from "../src/marketing/resend.js";
+import { runMarketingCron, sendConfirmation, syncOutbox } from "../src/marketing/resend.js";
+import type { ResendFetch } from "../src/email/send.js";
 import { BASE_URL, extractSessionCookie } from "./helpers.js";
 
 // Email about zerohead with the email service set up (plan/18 §4, §5). Nothing here leaves the

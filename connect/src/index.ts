@@ -1,3 +1,4 @@
+import { dropOldCodes } from "./account/codes.js";
 import { createApp } from "./app.js";
 import { dropOldAppSignIns } from "./app-sign-in/db.js";
 import type { Env } from "./env.js";
@@ -18,6 +19,7 @@ export default {
   // none is kept for longer than it says (PROTOCOL.md §14.2).
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
     ctx.waitUntil(dropOldAppSignIns(env.DB, Date.now()));
+    ctx.waitUntil(dropOldCodes(env.DB));
     ctx.waitUntil(runMarketingCron(env, (url, init) => fetch(url, init)));
   },
 } satisfies ExportedHandler<Env>;

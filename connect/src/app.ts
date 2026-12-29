@@ -55,6 +55,8 @@ import {
   sealHook,
   type HookHeaders,
 } from "./hooks/seal.js";
+import { confirmEmail, prepareResetCode, resetPassword, sendConfirmCode } from "./account/codes.js";
+import type { ResendFetch } from "./email/send.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -64,7 +66,6 @@ import {
   verifyWebhook,
   WEBHOOK_MAX_BODY_BYTES,
   type Confirmation,
-  type ResendFetch,
 } from "./marketing/resend.js";
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
@@ -78,7 +79,7 @@ const APP_RETURN_MAX_QUERY = 8192;
 
 export interface AppOptions {
   pushFetch?: PushFetch;
-  /** Calls to Resend (plan/18). Tests give a stand-in; the service uses `fetch`. */
+  /** Calls to Resend (PROTOCOL.md §13, §15). Tests give a stand-in; the service uses `fetch`. */
   resendFetch?: ResendFetch;
 }
 
@@ -86,6 +87,7 @@ interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
+  email_confirmed: boolean;
 }
 
 function extractBearerToken(request: Request): string | null {
@@ -110,6 +112,7 @@ async function requireUserSession(
     id: session.user.id,
     email: session.user.email,
     name: session.user.name,
+    email_confirmed: session.user.emailVerified,
   };
 }
 
@@ -419,7 +422,7 @@ async function marketingView(env: Env, userId: string) {
 
 /** Work that goes on after the answer: the request does not wait for the email service. */
 function later(c: Context<{ Bindings: Env }>, work: Promise<unknown>): void {
-  const quiet = work.catch(() => console.error(JSON.stringify({ event: "marketing.later_failed" })));
+  const quiet = work.catch(() => console.error(JSON.stringify({ event: "later_failed" })));
   try {
     c.executionCtx.waitUntil(quiet);
   } catch {
@@ -596,6 +599,38 @@ export function createApp(options: AppOptions = {}) {
       later(c, sendConfirmation(c.env, resendFetch, pending, clientAddress(c)));
     }
     return fromBrowser(c.req.raw) ? withoutSessionToken(answer) : answer;
+  });
+
+  // --- Codes by email: confirming the address, a new password (PROTOCOL.md §15) ---
+
+  app.post("/v1/me/email/code", async (c) => {
+    const user = await requireUserSession(c);
+    if (user.email_confirmed) return c.json({ sent: false, email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+    await sendConfirmCode(c.env, resendFetch, user.email, clientAddress(c));
+    return c.json({ sent: true, email_confirmed: false }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/me/email/confirm", async (c) => {
+    const user = await requireUserSession(c);
+    const body = await parseJsonBody(c);
+    if (!user.email_confirmed) await confirmEmail(c.env, user.email, body["code"]);
+    return c.json({ email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+  });
+
+  // Public. The email goes after the answer, so neither its words nor its time say whether an
+  // account has the address.
+  app.post("/v1/password/code", async (c) => {
+    const email = (await parseJsonBody(c))["email"];
+    if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
+    const { send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c));
+    later(c, send());
+    return c.json({ accepted: true }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/password/reset", async (c) => {
+    const body = await parseJsonBody(c);
+    await resetPassword(c.env, body["email"], body["code"], body["password"]);
+    return c.json({ reset: true }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---

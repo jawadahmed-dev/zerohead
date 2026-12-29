@@ -90,18 +90,20 @@ If you turn on the **Chat bridge** for Telegram, Slack, or WhatsApp, your comput
 
 ## Email from us
 
-We email you only if you asked. When you create a Connect account, the box **Email me news about zerohead** is unticked, and an account made before the box existed is not opted in. We send no other email: not to check your address, and not about your account.
+**About your account.** When someone asks to confirm your address or to set a new password for your account, we send you a code. It works for 10 minutes, and Connect keeps only a hash of it. We send these emails because the account needs them, whether or not you want news.
+
+**News.** We send news only if you asked. When you create a Connect account, the box **Email me news about zerohead** is unticked, and an account made before the box existed is not opted in.
 
 If you tick the box, at sign-up or later in Settings at connect.zerohead.app:
 
 1. Connect sends one email to your address asking you to confirm. Its link works once, for 48 hours, and Connect keeps it only as a hash. Until you press the link and confirm, you are not on any list.
-2. When you confirm, we give your name and your email address to [Resend](https://resend.com), the service that sends our email, so it can send you news about zerohead. Resend gets nothing else from us.
+2. When you confirm, we give your name and your email address to [Resend](https://resend.com), the service that sends our email, so it can send you news about zerohead.
 
-The confirmation email is also sent through Resend, so Resend sees your address when you ask for it. Resend keeps its own record of the email it sends, under [its privacy policy](https://resend.com/legal/privacy-policy).
+Every email goes through Resend, also the codes, so Resend sees your address and what the email says. Resend keeps its own record of the email it sends, under [its privacy policy](https://resend.com/legal/privacy-policy).
 
-So that the box cannot be used to send email to someone else, Connect counts confirmation emails for a day: by account, and by a hash of the network address the request came from.
+So that nobody can use us to flood someone with email, Connect counts these emails for a day: by account or a hash of the email address, and by a hash of the network address the request came from.
 
-To stop, untick the box in Settings at connect.zerohead.app, or use the unsubscribe link in any email we send. Either way you are opted out at once, the box becomes unticked, and we delete your contact at Resend.
+To stop the news, untick the box in Settings at connect.zerohead.app, or use the unsubscribe link in any news email. Either way you are opted out at once, the box becomes unticked, and we delete your contact at Resend.
 
 ## Services you choose to use
 

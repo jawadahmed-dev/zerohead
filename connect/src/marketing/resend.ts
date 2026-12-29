@@ -1,71 +1,22 @@
-/**
- * Resend, the service that sends zerohead's email (plan/18 §5, PROTOCOL.md §13). Its API as read
- * on 2026-12-08 is in plan/18 §2.
- */
+/** News about zerohead by email, through Resend (plan/18 §5, PROTOCOL.md §13). */
 import { toArrayBuffer, utf8Encode } from "../crypto/encoding.js";
+import { callResend as call, mailSettings, ok, type MailSettings, type ResendFetch } from "../email/send.js";
 import type { Env } from "../env.js";
 import { getIssuer } from "../env.js";
 import { allowSend, createLink, dropLink, endOlderLinks } from "./record.js";
 
-export interface ResendSettings {
-  apiKey: string;
+export interface ResendSettings extends MailSettings {
   webhookSecret: string;
-  from: string;
   segmentId: string;
-  /** `https://api.resend.com`, or a loopback stand-in for a local run. */
-  baseUrl: string;
 }
 
-const RESEND_API = "https://api.resend.com";
-const LOOPBACK = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/;
-
-/** The four settings, or `null`: with any of them missing, nothing is sent and nothing is taken. */
+/** The four settings, or `null`: with any of them missing, no news is sent and nothing is taken. */
 export function resendSettings(env: Env): ResendSettings | null {
-  const apiKey = env.RESEND_API_KEY?.trim();
+  const mail = mailSettings(env);
   const webhookSecret = env.RESEND_WEBHOOK_SECRET?.trim();
-  const from = env.RESEND_FROM?.trim();
   const segmentId = env.RESEND_SEGMENT_ID?.trim();
-  if (!apiKey || !webhookSecret || !from || !segmentId) return null;
-  const local = env.RESEND_API_URL?.trim().replace(/\/+$/, "");
-  return { apiKey, webhookSecret, from, segmentId, baseUrl: local && LOOPBACK.test(local) ? local : RESEND_API };
+  return mail && webhookSecret && segmentId ? { ...mail, webhookSecret, segmentId } : null;
 }
-
-/** `fetch`, as far as Resend is called with it. Tests give a stand-in. */
-export type ResendFetch = (url: string, init: RequestInit) => Promise<Response>;
-
-const CALL_TIMEOUT_MS = 10_000;
-
-/** One call. Resend refuses a request with no `User-Agent`. A call that does not get through is a 599. */
-async function call(
-  settings: ResendSettings,
-  fetcher: ResendFetch,
-  method: string,
-  path: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-): Promise<number> {
-  try {
-    const response = await fetcher(`${settings.baseUrl}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${settings.apiKey}`,
-        "User-Agent": "zerohead-connect/1",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...headers,
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      // Never followed: a redirect answer is a failed call (the status is not 2xx).
-      redirect: "manual",
-      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-    });
-    await response.body?.cancel();
-    return response.status;
-  } catch {
-    return 599;
-  }
-}
-
-const ok = (status: number) => status >= 200 && status < 300;
 
 /** An address as a path segment, the way Resend's docs write it (`/contacts/a@b.co`). */
 function contactPath(email: string): string {
