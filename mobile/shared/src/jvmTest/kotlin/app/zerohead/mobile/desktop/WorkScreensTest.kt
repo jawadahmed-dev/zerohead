@@ -1,8 +1,25 @@
+@file:OptIn(ExperimentalTestApi::class)
+
 package app.zerohead.mobile.desktop
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.requestFocus
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.screens.word
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** The screens of the work and the team as the owner of a computer uses them. */
 class WorkScreensTest {
@@ -12,8 +29,8 @@ class WorkScreensTest {
         press(name)
     }
 
-    private fun shot(name: String, width: Int = 1280, height: Int = 800, look: TestLook = TestLook.DARK, open: TestPhone.(TestDesk) -> Unit) =
-        openDesk(OFFICE, look, width, height) { open(it); picture("$name-$width"); check("$name at $width") }
+    private fun shot(name: String, width: Int = 1280, height: Int = 800, look: TestLook = TestLook.DARK, design: String = "ashfall", open: TestPhone.(TestDesk) -> Unit) =
+        openDesk(OFFICE, look, width, height, chosen = mapOf("zerohead.design" to design)) { open(it); picture("$name-$width"); check("$name at $width") }
 
     private val screens: Map<String, TestPhone.(TestDesk) -> Unit> = mapOf(
         "inbox" to { place("Inbox"); see("Which colour should the housing be?") },
@@ -36,14 +53,132 @@ class WorkScreensTest {
         "usage" to { place("Spending"); press("Usage"); see("Five-hour window") },
     )
 
+    /** `ZEROHEAD_LOOKS=all` draws them in both looks, light and dark, for whoever looks at the pictures. */
     @Test
-    fun lookRound() {
+    fun everyScreenFitsTheWindow() {
         val wrong = mutableListOf<String>()
-        for ((name, open) in screens) for (width in listOf(1280)) try {
-            shot(name, width, open = open)
+        val all = System.getenv("ZEROHEAD_LOOKS") == "all"
+        fun look(name: String, width: Int, height: Int, look: TestLook = TestLook.DARK, design: String = "ashfall") = try {
+            shot(if (look == TestLook.DARK && design == "ashfall") name else "$name-$design-${look.file}", width, height, look, design, screens.getValue(name))
         } catch (problem: Throwable) {
-            wrong += "$name at $width: ${problem.message?.take(600)}"
+            wrong += "$name at $width, $design ${look.file}: ${problem.message?.take(600)}"
         }
-        kotlin.test.assertEquals(emptyList<String>(), wrong)
+        for (name in screens.keys) {
+            for ((width, height) in listOf(1280 to 800, 1000 to 700, 1920 to 1080)) look(name, width, height)
+            if (all) for ((which, design) in listOf(TestLook.LIGHT to "ashfall", TestLook.DARK to "photocopy", TestLook.LIGHT to "photocopy")) look(name, 1280, 800, which, design)
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    private fun TestPhone.box(name: String) = button(name).fetchSemanticsNode().boundsInRoot
+
+    private fun TestPhone.focus(name: String) {
+        button(name).requestFocus()
+        ui.waitForIdle()
+    }
+
+    private fun TestPhone.focused(): String = ui.onAllNodes(isFocused()).fetchSemanticsNodes().joinToString { it.config.toString() }
+
+    private fun TestPhone.team() {
+        press("Teams and settings")
+        see("New agent")
+    }
+
+    private fun order(from: JsonObject) = from.getValue("agent_ids").jsonArray.map { it.jsonPrimitive.content }
+
+    @Test
+    fun anAgentIsDraggedToAnotherPlace() = openDesk(OFFICE) {
+        team()
+        val from = box("Bo").center
+        val to = box("Kit").bottomCenter - Offset(0f, 6f)
+        ui.onRoot().performMouseInput {
+            moveTo(from); press(); moveTo(from + Offset(0f, 20f)); moveTo(to)
+        }
+        ui.waitForIdle()
+        picture("team-drag")
+        ui.onRoot().performMouseInput { release() }
+        assertEquals(listOf("a1", "a3", "a2", "a4", "a5", "a6"), order(sent("agents.arrange")))
+        see("Bo is now 2 of 2.")
+    }
+
+    @Test
+    fun anAgentIsMovedWithTheKeys() = openDesk(OFFICE) { at ->
+        team()
+        focus("Bo")
+        key(at, Key.DirectionDown, alt = true)
+        assertEquals(listOf("a1", "a3", "a2", "a4", "a5", "a6"), order(sent("agents.arrange")))
+        see("Bo is now 2 of 2.")
+    }
+
+    @Test
+    fun aTeamIsAskedForBeforeAnAgentGoesThere() = openDesk(OFFICE) {
+        team()
+        val from = box("Bo").center
+        val to = box("Mo").center + Offset(0f, 8f)
+        ui.onRoot().performMouseInput {
+            moveTo(from); press(); moveTo(from + Offset(0f, 20f)); moveTo(to); release()
+        }
+        see("Move")
+        assertTrue(computer.params("agents.update").isEmpty(), "nothing is sent before the question is answered")
+        picture("team-move")
+        press("Move")
+        val sent = sent("agents.update")
+        assertEquals("g1", sent.word("team_id"))
+        assertEquals("a2", sent.word("agent_id"))
+    }
+
+    @Test
+    fun aRowHasItsActionsUnderTheRightButtonAndAKey() = openDesk(OFFICE) { at ->
+        team()
+        val row = box("Bo").center
+        ui.onRoot().performMouseInput { moveTo(row); press(MouseButton.Secondary); release(MouseButton.Secondary) }
+        see("Move to Design")
+        picture("team-menu")
+        key(at, Key.Escape)
+        gone("Move to Design")
+        focus("Bo")
+        key(at, Key.F10, shift = true)
+        see("Move to Design")
+        key(at, Key.Escape)
+        gone("Move to Design")
+        assertTrue("Bo" in focused(), "the row has the focus again: ${focused()}")
+    }
+
+    @Test
+    fun theArrowsGoFromRowToRowAndEscComesBack() = openDesk(OFFICE) { at ->
+        place("Runs")
+        see("The first page has its text")
+        val row = "Nia on Write the text of the first page"
+        focus(row)
+        key(at, Key.DirectionDown)
+        assertFalse(row in focused(), "the next row has the focus")
+        key(at, Key.DirectionUp)
+        assertTrue(row in focused(), "and the first one again: ${focused()}")
+        key(at, Key.Enter)
+        see("Two pictures are still missing.")
+        key(at, Key.Escape)
+        gone("Hide the list")
+        assertTrue(row in focused(), "the row it was opened from has the focus: ${focused()}")
+    }
+
+    @Test
+    fun runNowStartsOneRunForOnePress() = openDesk(OFFICE) {
+        team()
+        press("Bo")
+        see("Talk to")
+        assertTrue(computer.params("agents.run_now").isEmpty(), "opening it starts nothing")
+        press("Run now")
+        sent("agents.run_now")
+        see("Wakeup queued")
+    }
+
+    @Test
+    fun aRequestIsAnsweredWhenAllOfItIsThere() = openDesk(OFFICE) {
+        place("Approvals")
+        press("Send the order to the supplier")
+        see("Please send 30 housings to our workshop.")
+        press("Approve")
+        assertTrue(computer.params("approvals.decide").isEmpty(), "it is asked once more")
+        picture("approve")
     }
 }

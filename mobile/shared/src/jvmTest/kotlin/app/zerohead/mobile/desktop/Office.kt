@@ -64,6 +64,7 @@ internal val OFFICE: Map<String, String> = ANSWERS + mapOf(
     "agents.list deleted=true" to """{"agents":[]}""",
     "agents.get" to """{"agent":$ADA}""",
     "agents.update" to """{"agent":$ADA}""",
+    "agents.run_now" to "{}",
     "agents.arrange" to """{"agent_ids":[]}""",
     "teams.list" to TEAMS,
     "tasks.list" to """{"tasks":[${taskJson("t1", 1, "Order the parts", "blocked", "a2")},${taskJson("t2", 2, "Compare the prices of three suppliers", "in_progress", "a1")},
