@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -22,6 +24,8 @@ android {
         // Another service only for a local check: -Pzerohead.connectUrl=http://10.0.2.2:8787
         val service = providers.gradleProperty("zerohead.connectUrl").getOrElse("https://connect.zerohead.app")
         buildConfigField("String", "CONNECT_URL", "\"$service\"")
+        // Whose link leads back from signing in with Google.
+        manifestPlaceholders["connectHost"] = URI(service).host
     }
 
     buildFeatures { buildConfig = true }

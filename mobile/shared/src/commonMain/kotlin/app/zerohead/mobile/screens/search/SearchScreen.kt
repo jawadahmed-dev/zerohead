@@ -122,7 +122,7 @@ internal fun SearchScreen(here: Here) {
             SearchRow("Settings / Your team’s rules") { here.replace(SettingsRoute("company")) },
             SearchRow("Settings / Apps and tools") { here.replace(SettingsRoute("tools")) },
             SearchRow("Settings / Notifications") { here.replace(SettingsRoute("notifications")) },
-            SearchRow("Settings / Phone and other devices") { here.replace(SettingsRoute("devices")) },
+            SearchRow("Settings / Account and devices") { here.replace(SettingsRoute("devices")) },
         )))
     }.map { group ->
         if (group.name == "Notes & People") group else group.copy(rows = group.rows.map { row -> row to

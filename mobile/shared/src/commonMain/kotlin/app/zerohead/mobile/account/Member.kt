@@ -1,0 +1,495 @@
+package app.zerohead.mobile.account
+
+import app.zerohead.mobile.connect.AccountMe
+import app.zerohead.mobile.connect.AccountService
+import app.zerohead.mobile.connect.AccountSession
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.ListHead
+import app.zerohead.mobile.connect.ServiceDevice
+import app.zerohead.mobile.connect.ServiceError
+import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.connect.Waiting
+import app.zerohead.mobile.connect.bytesOrNull
+import app.zerohead.mobile.crypto.fromBase64Url
+import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.platform.SigningRefused
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.Hex
+import app.zerohead.mobile.trust.HostRecord
+import app.zerohead.mobile.trust.Refusal
+import app.zerohead.mobile.trust.TrustDevice
+import app.zerohead.mobile.trust.TrustException
+import app.zerohead.mobile.trust.TrustHost
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.fromHex
+import app.zerohead.mobile.trust.keyId
+import app.zerohead.mobile.trust.payload
+import app.zerohead.mobile.trust.readEntry
+import app.zerohead.mobile.trust.signPayloads
+import app.zerohead.mobile.trust.toHex
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+/** Where this device stands. Only [REMOVED] and [CLOSED] come from a signed entry. */
+enum class Standing {
+    IN,
+
+    /** A device of the account removed this one. */
+    REMOVED,
+
+    /** The account was deleted by one of its devices. */
+    CLOSED,
+
+    /** The service no longer takes this device and shows no order for it. Nothing is wiped for that. */
+    SIGNED_OUT,
+
+    /** The service has another list for the account. This device does not take it by itself. */
+    NEW_LIST,
+}
+
+/** What an account counts as one: an app with the computers it set up, or a computer without one. */
+data class Installation(val device: TrustDevice?, val hosts: List<TrustHost>) {
+    val key: String get() = device?.id ?: hosts.first().record.computerId
+    val name: String get() = device?.record?.name ?: hosts.first().record.name
+    val system: String get() = device?.record?.platform ?: hosts.first().record.platform
+    val runsAgents: Boolean get() = hosts.isNotEmpty()
+}
+
+data class MemberState(
+    val saved: SavedMembership,
+    val list: TrustList,
+    val standing: Standing = Standing.IN,
+    /** The service said that this device was removed, and not only that it does not know it. */
+    val saidRemoved: Boolean = false,
+    val restart: Waiting? = null,
+    val deletion: Waiting? = null,
+    /** The plan and what is used of it. Null until the service said it. */
+    val me: AccountMe? = null,
+    val devices: List<ServiceDevice> = emptyList(),
+    val computers: List<ConnectComputer> = emptyList(),
+    /** Computers that wait to be added. Only a device that may approve sees them. */
+    val waiting: List<ConnectComputer> = emptyList(),
+) {
+    val self: TrustDevice? get() = list.device(saved.keyId)
+    val mayApprove: Boolean get() = self?.mayApprove == true
+
+    /** It cannot remove itself, and only the recovery code brings anybody back in after it. */
+    val lastTrusted: Boolean get() = mayApprove && list.trusted == 1
+
+    val installations: List<Installation>
+        get() = list.devices.map { device -> Installation(device, list.hosts.filter { it.record.app == device.id }) } +
+            list.hosts.filter { host -> host.record.app?.let(list::device) == null }.map { Installation(null, listOf(it)) }
+
+    fun seen(keyId: Hex): Long? = devices.firstOrNull { it.keyId == keyId }?.lastSeenAt
+
+    fun computer(id: String): ConnectComputer {
+        val record = list.host(id)?.record
+        val known = computers.firstOrNull { it.id == id }
+        return ConnectComputer(id, record?.name ?: known?.name.orEmpty(), known?.lastSeenAt, known?.online == true)
+    }
+
+    /** The code of the list was made here, and not replaced since. */
+    val recovery: SavedRecovery? get() = saved.recovery?.takeIf { it.key == list.recoveryKey }
+
+    fun remindOfRecovery(now: Long): Boolean = mayApprove && recovery?.let { it.savedAt == null && it.remindAt <= now } == true
+}
+
+/**
+ * This device in an account with a trust list (PROTOCOL.md §17 and §18). It keeps the list, only ever
+ * goes forward along it, and signs what is changed. Everything runs on one thread.
+ */
+class Member internal constructor(
+    private val platform: Platform,
+    internal val service: AccountService,
+    saved: SavedMembership,
+    list: TrustList,
+    internal val now: () -> Long,
+) {
+    private val lock = Mutex()
+    private val _state = MutableStateFlow(judged(MemberState(saved, list)))
+    val state: StateFlow<MemberState> = _state.asStateFlow()
+
+    internal val credential: String get() = state.value.saved.credential
+    private val self: Hex get() = state.value.saved.keyId
+
+    /** The list as the service showed it last. Null when that was not of this account. */
+    private var seen: ListHead? = null
+
+    /** Called after this device took something out of the list, so that every computer hears of it at once. */
+    internal var onRemoval: () -> Unit = {}
+
+    /** As the requests of a phone from before name it. */
+    fun signIn(computerId: String? = null): SignIn = state.value.run {
+        SignIn(credential, saved.email, ConnectDevice(saved.deviceId, self?.record?.name.orEmpty(), self?.record?.agreeKey?.fromHex()?.toBase64Url().orEmpty()), computerId?.let(::computer))
+    }
+
+    /** Reads what is new in the list. An outage, and whatever is no order, changes nothing. */
+    suspend fun sync() = lock.withLock {
+        read()
+        // Something signed here is still on its way: the same bytes again.
+        if (state.value.saved.sent != null && state.value.standing == Standing.IN) send()
+    }
+
+    /**
+     * Before this device approves or signs anything, the service has to show the very list that this device
+     * verified itself: the same one, with the same newest entry. A list that has this device in it is no
+     * proof, because the service knows its public keys and can make one (PROTOCOL.md §17.3).
+     */
+    internal suspend fun confirmSame() = lock.withLock { compareWithOwn() }
+
+    private suspend fun compareWithOwn() {
+        read()
+        val now = state.value
+        if (now.standing == Standing.SIGNED_OUT || now.standing == Standing.REMOVED) throw AccountProblem("This device was signed out of your account.")
+        if (now.standing != Standing.IN || seen?.id != now.list.id || seen?.head != now.list.head) {
+            throw AccountProblem("zerohead Connect shows another list of devices than this device knows, so nothing was approved or changed. Someone may be interfering. Try again later, and approve nothing until you know why.")
+        }
+    }
+
+    /** The list, and what the service knows beside it. */
+    suspend fun refresh() {
+        sync()
+        if (state.value.standing != Standing.IN) return
+        val me = service.me(credential)
+        val devices = service.devices(credential)
+        val computers = service.computers(credential)
+        val waiting = if (state.value.mayApprove) service.waitingComputers(credential) else emptyList()
+        _state.update { it.copy(me = me, devices = devices, computers = computers, waiting = waiting) }
+    }
+
+    /** Entries from a computer that is ahead. */
+    suspend fun take(entries: List<String>) = lock.withLock {
+        val _ = follow(entries)
+    }
+
+    suspend fun remember(computerId: String?) = lock.withLock { keep { it.copy(computerId = computerId) } }
+
+    /** A computer said that it knows another entry in the place of one of ours. */
+    suspend fun sawBranch() = lock.withLock { keep { it.copy(branch = true) } }
+
+    suspend fun putBranchAway() = lock.withLock { keep { it.copy(branch = false) } }
+
+    // Changes, each signed by this device
+
+    /** Takes away devices and computers, all in one step as long as they fit in one request. */
+    suspend fun remove(devices: Set<Hex>, computers: Set<String> = emptySet(), stopAgents: Boolean = true) {
+        change(if (devices.size + computers.size == 1) "Remove ${nameOf(devices.firstOrNull() ?: computers.first())}" else "Remove devices") { list ->
+            computers.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) } +
+                devices.filter { list.device(it) != null }.map { Body.RemoveDevice(it) }
+        }
+    }
+
+    suspend fun mayApprove(device: Hex, may: Boolean) = change(if (may) "Let ${nameOf(device)} approve others" else "Take a right away") { list ->
+        if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
+    }
+
+    /** Makes a new recovery code. The one before stops working. Gives the new one, which is kept nowhere. */
+    suspend fun newRecoveryCode(): String {
+        val code = freshCode(state.value.saved.accountId)
+        // When the answer is lost for long, nobody sees this code. So it is asked for again at once then.
+        change("Make a new recovery code", recovery = SavedRecovery(code.key, now(), remindAt = now())) { if (it.recoveryKey == code.key) emptyList() else listOf(Body.Recovery(code.key)) }
+        remindOfRecoveryLater()
+        return code.words
+    }
+
+    suspend fun recoverySaved() = lock.withLock { keep { it.copy(recovery = it.recovery?.copy(savedAt = now())) } }
+
+    suspend fun remindOfRecoveryLater() = lock.withLock { keep { it.copy(recovery = it.recovery?.copy(remindAt = now() + REMIND_AFTER)) } }
+
+    /**
+     * Signs this device out: an entry that takes it out of the list, with the computers it set up. The
+     * last one that may approve stays in the list and only gives up its credential (§18.4). The keys are
+     * wiped by whoever calls this.
+     */
+    suspend fun leave(stopAgents: Boolean) {
+        val hosts = state.value.list.hosts.filter { it.record.app == self }.mapTo(mutableSetOf()) { it.record.computerId }
+        if (state.value.lastTrusted) {
+            if (hosts.isNotEmpty()) remove(emptySet(), hosts, stopAgents)
+            service.leave(credential)
+        } else try {
+            change("Sign out") { list ->
+                // Both together, because after its own entry this device signs nothing any more.
+                val left = hosts.filter { list.host(it) != null }.map { Body.RemoveHost(it, stopAgents) }
+                if (list.device(self) == null) emptyList() else left.take(MOST - 1) + if (left.size < MOST) listOf(Body.RemoveDevice(self)) else emptyList()
+            }
+        } catch (error: ServiceError) {
+            // The answer was lost, and by now the service no longer takes this device.
+            if (error.status != 401) throw error
+        }
+    }
+
+    suspend fun deleteAccount(session: AccountSession, stopAgents: Boolean) = change("Delete the account", session = session.token) { list ->
+        if (list.closed == null) listOf(Body.Close(stopAgents)) else emptyList()
+    }
+
+    /**
+     * Adds the zerohead on this computer. Only a device that may approve can do it alone. Another one
+     * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
+     */
+    suspend fun addComputer(beside: ServerBeside) {
+        val offer = beside.offer(service.address, self)
+        if (joined(state.value.list, offer) != null) {
+            return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
+        }
+        // From before there were lists it has its place at the service already.
+        val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it) }?.takeIf { state.value.list.host(it.computerId) == null }
+        val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
+        val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.computerId, offer.epoch, recordName(offer.name), offer.platform, self)
+        // Kept first, because the service says a computer's credential once.
+        lock.withLock { keep { it.copy(attach = computer) } }
+        try {
+            change("Add this computer") { list -> if (list.host(computer.computerId) == null) listOf(hostEntry(list, record)) else emptyList() }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (state.value.saved.sent == null) {
+                lock.withLock { keep { it.copy(attach = null) } }
+                if (linked == null) {
+                    val _ = runCatching { service.discardComputer(computer.credential) }
+                }
+            }
+            throw error
+        }
+        attach(beside)
+    }
+
+    /** Tells the zerohead beside this app that it is in the account, once the list says so. */
+    internal suspend fun attach(beside: ServerBeside) {
+        val saved = state.value.saved
+        val computer = saved.attach?.takeIf { state.value.list.host(it.computerId) != null } ?: return
+        beside.attach(saved.service, saved.accountId, saved.email, computer.computerId, computer.credential, saved.entries)
+        lock.withLock { keep { it.copy(attach = null) } }
+    }
+
+    internal suspend fun attachLater(computer: SavedAttach) = lock.withLock { keep { it.copy(attach = computer) } }
+
+    /**
+     * Signs what [bodies] asks for on top of the newest entry and sends it, as often as it has more to ask.
+     * When somebody else was faster the list is read again, and [bodies] is asked again with the new one. So
+     * it has to leave out what is done.
+     *
+     * An entry that is signed and not published stays valid at its place. So it is put to every rule here
+     * and at the service first, it is saved before it is sent, and nothing else is signed until its outcome
+     * is known (PROTOCOL.md §17.3). [approvalId] is the request it approves, and [session] deletes the account.
+     */
+    internal suspend fun change(why: String, approvalId: String? = null, session: String? = null, recovery: SavedRecovery? = null, bodies: suspend (TrustList) -> List<Body>) = lock.withLock {
+        if (state.value.saved.sent != null) {
+            read()
+            send()
+        }
+        compareWithOwn()
+        var tries = 0
+        while (true) {
+            val before = state.value.list
+            val wanted = bodies(before).take(MOST)
+            if (wanted.isEmpty()) return@withLock
+            var planned = before
+            val payloads = wanted.map { body -> planned.next(self, now(), body).also { planned = planned.propose(it) }.payload() }
+            val way = if (approvalId != null) "approve" else if (session != null) "close" else "entries"
+            try {
+                service.check(credential, way, payloads, approvalId, session)
+            } catch (error: ServiceError) {
+                if (error.code != "list_moved" || ++tries == 4) throw error
+                read()
+                // An answer that says "moved" and shows nothing new would go round for ever.
+                if (state.value.list.head == before.head) throw error
+                continue
+            }
+            val key = platform.signingKeys.load(why)?.takeIf { keyId(it.publicKey) == self } ?: throw SigningRefused.gone()
+            val signed = key.signPayloads(payloads)
+            // A key that signs wrongly is found here, and not by the others.
+            check(signed.fold(before) { list, entry -> list.add(entry) }.head == planned.head)
+            keep { it.copy(sent = SavedSent(before.size, signed.asText(), approvalId, session, recovery)) }
+            send()
+            if (++tries > 8) throw AccountProblem("The list of your devices keeps changing. Try again.")
+        }
+    }
+
+    /** Sends what was signed. Afterwards its outcome is known, or this throws and it is sent again later. */
+    private suspend fun send() {
+        val sent = state.value.saved.sent ?: return
+        val entries = sent.entries.map { it.fromBase64Url() }
+        try {
+            when {
+                sent.approvalId != null -> service.approve(credential, sent.approvalId, entries)
+                sent.session != null -> service.deleteAccount(credential, sent.session, entries.single())
+                else -> service.addEntries(credential, entries)
+            }
+            add(entries.fold(state.value.list) { list, entry -> list.add(entry) }, entries)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val refused = error is ServiceError && error.status in 400..499 && error.status != 408 && error.status != 429
+            if (refused && error.code != "list_moved") {
+                keep { it.copy(sent = null) }
+                throw error
+            }
+            // It may have been taken all the same, or another one has its place. The list says which.
+            val _ = runCatching { read() }
+            if (state.value.saved.sent != null) throw error
+        }
+    }
+
+    private fun nameOf(id: String): String = state.value.list.run { device(id)?.record?.name ?: host(id)?.record?.name }?.let(::shown) ?: "a device"
+
+    private suspend fun read() {
+        seen = null
+        try {
+            var page = service.list(credential, state.value.list.size - 1)
+            var whole = false
+            while (true) {
+                val held = state.value
+                if (page.accountId != held.saved.accountId) return
+                _state.update { it.copy(restart = page.restart, deletion = page.deletion) }
+                val head = page.list ?: return
+                seen = head
+                if (head.id != held.list.id) return _state.update { it.copy(standing = Standing.NEW_LIST) }
+                val had = held.list.size
+                val refused = follow(page.entries)
+                if (refused == Refusal.Branch) return
+                if (page.more && state.value.list.size > had && refused == null) {
+                    page = service.list(credential, state.value.list.size - 1)
+                } else if (!state.value.list.knows(head.head) && !whole) {
+                    // The new entries do not follow ours. From the start on it shows whether it is another list.
+                    whole = true
+                    page = wholePage(credential)
+                } else break
+            }
+            // What the service said before without an order is over.
+            _state.update { judged(it.copy(standing = Standing.IN, saidRemoved = false)) }
+        } catch (error: ServiceError) {
+            when (error.status) {
+                401 -> _state.update { if (it.standing == Standing.IN) it.copy(standing = Standing.SIGNED_OUT, saidRemoved = error.code == "device_removed") else it }
+                410 -> readEnd(error)
+                else -> throw error
+            }
+        }
+    }
+
+    /** The account is gone. Only its own last entry is an order, and without one this is no more than a sign-out. */
+    private suspend fun readEnd(first: ServiceError) {
+        var error = first
+        while (true) {
+            val had = state.value.list.size
+            val refused = follow((error.details?.get("entries") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
+            if ((error.details?.get("more") as? JsonPrimitive)?.booleanOrNull != true || refused != null || state.value.list.size == had) break
+            error = try {
+                val _ = service.list(credential, state.value.list.size - 1)
+                return
+            } catch (next: ServiceError) {
+                if (next.status != 410) throw next
+                next
+            }
+        }
+        _state.update { if (it.standing == Standing.IN) it.copy(standing = Standing.SIGNED_OUT) else it }
+    }
+
+    private suspend fun wholePage(token: String) = service.list(token).let { first ->
+        if (first.more) first.copy(entries = wholeList(service, token).first, more = false) else first
+    }
+
+    private suspend fun follow(entries: List<String>): Refusal? {
+        val given = entries.map { it.bytesOrNull() ?: return Refusal.Malformed }
+        var reached = state.value.list
+        val added = mutableListOf<ByteArray>()
+        val refused = try {
+            reached.follow(given) { next, bytes ->
+                reached = next
+                added += bytes
+            }
+            null
+        } catch (error: TrustException) {
+            error.refusal
+        }
+        if (added.isNotEmpty()) add(reached, added)
+        if (refused == Refusal.Branch) keep { it.copy(branch = true) }
+        return refused
+    }
+
+    private suspend fun add(list: TrustList, entries: List<ByteArray>) {
+        val saved = state.value.saved.let { it.copy(entries = it.entries + entries.asText()) }.let { now ->
+            // What this device sent has its place now, or somebody else's entry has it.
+            val sent = now.sent?.takeIf { list.size > it.number } ?: return@let now
+            val mine = list.knows(readEntry(sent.entries.last().fromBase64Url()).hash)
+            now.copy(sent = null, recovery = sent.recovery.takeIf { mine } ?: now.recovery)
+        }
+        // Kept before it is used, so this device never goes back to an older one.
+        platform.save(MEMBERSHIP, saved)
+        _state.update { judged(it.copy(saved = saved, list = list)) }
+        if (entries.any { bytes -> readEntry(bytes).entry.let { it.signer == self && it.body.removes } }) onRemoval()
+    }
+
+    private suspend fun keep(change: (SavedMembership) -> SavedMembership) {
+        val saved = change(state.value.saved)
+        if (saved == state.value.saved) return
+        platform.save(MEMBERSHIP, saved)
+        _state.update { it.copy(saved = saved) }
+    }
+
+    private companion object {
+        /** Entries in one request (PROTOCOL.md §18.4). */
+        const val MOST = 8
+
+        val Body.removes: Boolean get() = this is Body.RemoveDevice || this is Body.RemoveHost || this is Body.Recover || (this is Body.Device && replaces != null)
+
+        fun judged(state: MemberState) = when {
+            state.list.closed != null -> state.copy(standing = Standing.CLOSED)
+            state.self == null -> state.copy(standing = Standing.REMOVED)
+            else -> state
+        }
+    }
+}
+
+/** The epoch is the list's to say when it knows the server, and the server's otherwise (§17.5). */
+internal fun hostEntry(list: TrustList, record: HostRecord) =
+    Body.Host(if (list.host(record.computerId)?.record?.hostKey == record.hostKey) record else record.copy(epoch = list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
+
+/** The record of a zerohead that is in the list already, by all that names it. An app beside it joins it. */
+internal fun joined(list: TrustList, offer: HostOffer): HostRecord? =
+    list.hostOfServer(offer.serverId)?.record?.takeIf { it.computerId == offer.computerId && it.hostKey == offer.hostKey.toHex() }
+
+/** A list from the service that holds together and is the one of this account at this service (§17.3). */
+internal class SoundList(val list: TrustList, val entries: List<String>, val accountId: String) {
+    /** When it began, as the first device had it. */
+    suspend fun since(): Long = readEntry(entries.first().fromBase64Url()).entry.at
+
+    /** Who signed the newest entry that is about [what]. */
+    suspend fun signer(what: (Body) -> Boolean): Hex? = entries.map { readEntry(it.fromBase64Url()).entry }.lastOrNull { what(it.body) }?.signer
+}
+
+internal suspend fun soundList(service: AccountService, token: String): SoundList {
+    val (entries, accountId) = wholeList(service, token)
+    fun unsound(): Nothing = throw AccountProblem("The list of your devices that zerohead Connect showed does not hold together, so nothing was changed. Try again later.")
+    val list = try {
+        TrustList.verify(entries.map { it.bytesOrNull() ?: unsound() })
+    } catch (_: TrustException) {
+        unsound()
+    }
+    if (list.accountId != accountId || list.service != service.address) unsound()
+    return SoundList(list, entries, accountId)
+}
+
+/** Every entry the service has, and whose account it is. */
+internal suspend fun wholeList(service: AccountService, token: String): Pair<List<String>, String> {
+    val entries = mutableListOf<String>()
+    var page = service.list(token)
+    entries += page.entries
+    while (page.more && page.entries.isNotEmpty() && entries.size < 20_000) {
+        page = service.list(token, entries.size - 1)
+        entries += page.entries
+    }
+    return entries to page.accountId
+}

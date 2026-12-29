@@ -17,6 +17,9 @@ interface PhoneNotifications {
     /** Set by a press on one, until the app is there. */
     val pressed: MutableStateFlow<Pressed?>
 
+    /** Counts what the service said about the account while the app is there, so that it looks at once. */
+    val accountNews: MutableStateFlow<Int>
+
     /** Asks the phone's own push service for this app's address. Fails with words for the owner. */
     suspend fun register(): String
 
