@@ -19,9 +19,9 @@ export async function identity(name = "Someone's device") {
   const point = new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey));
   const id = await sha256Hex(point), token = generateRandomToken("zhd_");
   const device = join(point, (await generateP256PublicKey()).raw, text(name), text("test"));
-  const sign = async (kind: number, body: Uint8Array, head?: Head) => {
+  const sign = async (kind: number, body: Uint8Array, head?: Head, at = Date.now()) => {
     const data = join(1, kind, u32(head?.count ?? 0), head ? hexDecode(head.head) : new Uint8Array(32),
-      new Uint8Array(8), hexDecode(id), body);
+      u32(Math.floor(at / 2 ** 32)), u32(at % 2 ** 32), hexDecode(id), body);
     const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.privateKey,
       toArrayBuffer(join(utf8Encode("zerohead-trust-v1\0"), data)));
     const raw = join(data, new Uint8Array(signature));
@@ -35,9 +35,9 @@ export function unsigned(entry: string) {
   return encode(base64UrlDecode(entry).slice(0, -64));
 }
 
-export async function candidate(user: string) {
+export async function candidate(user: string, at = Date.now()) {
   const first = await identity(), recovery = await identity();
-  const start = await first.sign(1, join(text(user), text(BASE_URL), first.device, recovery.point));
+  const start = await first.sign(1, join(text(user), text(BASE_URL), first.device, recovery.point), undefined, at);
   return { first, recovery, input: { entry: start.entry, credential_hash: first.hash }, list: start.list };
 }
 

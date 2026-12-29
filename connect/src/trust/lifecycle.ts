@@ -11,7 +11,7 @@ import { parseEntry, TrustError } from "./entry.js";
 import { TrustList } from "./list.js";
 import { PRUNE } from "./history.js";
 import { disconnect, emailNotice } from "./notify.js";
-import { Change, checkNext, checkOwner, current, moved, notHere, refused, summary, verified } from "./store.js";
+import { Change, checkBegun, checkNext, checkOwner, current, moved, notHere, refused, summary, verified } from "./store.js";
 
 type Kind = "restart" | "delete";
 type Wait = { user_id: string; id: string; kind: Kind; at: number; asked_at: number;
@@ -77,6 +77,7 @@ export async function askRestart(c: Ctx, body: Record<string, unknown>) {
   const db = c.env.DB, id = crypto.randomUUID(), raw = bytes(body.entry), hash = digest(body.credential_hash);
   const list = await TrustList.start(raw);
   checkOwner(c.env, user.id, list);
+  checkBegun(list);
   const old = await current(db, user.id);
   const lost = `EXISTS (SELECT 1 FROM trust_legacy_accounts WHERE user_id = ?1)
     AND NOT EXISTS (SELECT 1 FROM computers WHERE user_id = ?1 AND first_trust_proof = 1)

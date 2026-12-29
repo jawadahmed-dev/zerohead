@@ -137,6 +137,21 @@ it("rejects an already allocated computer hash on every device intake, including
   expect((await f.call(f.session, "trust")).list).toEqual(f.list);
 });
 
+it("takes no new list that claims to be old, or to come from tomorrow", async () => {
+  const f = await fixture();
+  const start = (at: number, status: number) => candidate(f.user, at).then(next => f.call(f.session, "trust/start", next.input, status));
+  for (const at of [Date.now() - 8 * DAY, Date.now() + 2 * DAY, 0]) {
+    expect((await start(at, 400)).error).toMatchObject({ code: "entry_refused", details: { reason: "clock" } });
+  }
+  const next = await candidate(f.user, Date.now() - 6 * DAY);
+  await f.call(f.session, "trust/start", next.input, 201);
+  const old = await candidate(f.user, Date.now() - 8 * DAY);
+  const code = await f.code("restart");
+  expect((await f.call(f.session, "trust/restart", { ...old.input, code }, 400)).error.details.reason).toBe("clock");
+  // The code was not used up by it.
+  await f.call(f.session, "trust/restart", { ...(await candidate(f.user)).input, code });
+}, 30_000);
+
 it.each([true, false])("a password reset cancels a pending restart and approval, listed=%s", async listed => {
   const f = await fixture();
   if (listed) await f.begin();
