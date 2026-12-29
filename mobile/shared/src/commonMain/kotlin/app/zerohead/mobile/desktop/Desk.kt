@@ -46,7 +46,7 @@ class Desk internal constructor(
     internal val drafts = Drafts(settings)
 
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
-    val seen = Seen()
+    val seen = WindowSeen()
 }
 
 /**
@@ -54,7 +54,7 @@ class Desk internal constructor(
  * that lost the keyboard as paused, which would stop a reply that is being read beside something
  * else, and one in the tray as open, which would tell the computer that its owner is reading.
  */
-class Seen internal constructor() : LifecycleOwner {
+class WindowSeen internal constructor() : LifecycleOwner {
     private val registry = LifecycleRegistry(this)
     private var on = true
     override val lifecycle: Lifecycle get() = registry

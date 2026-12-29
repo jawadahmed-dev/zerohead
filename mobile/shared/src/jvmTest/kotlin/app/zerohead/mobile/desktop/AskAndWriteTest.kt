@@ -105,8 +105,7 @@ class AskAndWriteTest {
     /** Compose counts a window without the keyboard as paused. The app counts one that is seen. */
     @Test
     fun theComputerIsToldWhoLooks() = openDesk { at ->
-        see("need you")
-        press("Ada")
+        openAda()
         waitFor("the computer to be told") { computer.params("bot_chats.looking").lastOrNull()?.word("task_id") == "ch1" }
         main { at.desk.seen.set(false) }
         waitFor("nobody to look any more") { computer.params("bot_chats.looking").last().word("task_id") == null }
