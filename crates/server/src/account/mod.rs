@@ -36,7 +36,7 @@ use zerohead_link::{
     TRUST_BEHIND,
 };
 use zerohead_store::{AccountRow, AccountRowState, NewAccount, Store};
-use zerohead_trust::{Body, Entry, Refusal, TrustList};
+use zerohead_trust::{Body, Entry, Hash, Refusal, TrustList};
 
 use crate::AppState;
 use crate::connect::stored::{self, StoredLink};
@@ -179,6 +179,8 @@ impl Account {
                 TrustList::branch(&entries, &branch).ok()
             };
             let broken = list.is_none() || (other.is_none() && !branch.is_empty());
+            // Then there is nothing to choose either. Signing in again gets the list anew.
+            let other = other.filter(|_| !broken);
             if broken {
                 tracing::error!(
                     "the stored list of devices does not verify; nobody can connect from afar until this computer is signed in again"
@@ -213,12 +215,20 @@ impl Account {
         };
     }
 
-    /// No account any more, and nobody comes in.
+    /// No account any more. Whoever had a list keeps that, and nobody comes in.
     fn clear(&self) {
-        *self.lock() = Lists {
-            had: true,
+        let mut lists = self.lock();
+        *lists = Lists {
+            had: lists.had,
             ..Lists::default()
         };
+    }
+
+    /// The list here and its newest entry.
+    fn newest(&self) -> Option<(Hash, Hash)> {
+        let lists = self.lock();
+        let list = lists.current.as_ref()?.list.as_ref()?;
+        Some((list.id(), list.head()))
     }
 
     /// Before `next` is stored: what it takes away is gone already.
@@ -575,6 +585,8 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         None if state.account.had_list() && !matches!(file, Ok(None)) => {
             Some(AccountLinkProblem::LeftOver)
         }
+        // As after a stop while this computer took its first list.
+        None if link.is_none() && matches!(file, Ok(Some(_))) => Some(AccountLinkProblem::LeftOver),
         None => None,
     };
     let list = current.as_ref().and_then(|current| current.list.clone());
@@ -586,14 +598,16 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         _ => Vec::new(),
     };
     let devices_from_before = match &current {
+        // Every one that comes in, whatever ID this computer had when it knew them. They are let in
+        // without a number, so this is the only place where a person sees them.
         Some(current) if !current.before.is_empty() => state
             .store
-            .list_connect_devices(Some(&current.row.computer_id))?
+            .names_from_before()?
             .into_iter()
-            .filter(|device| current.before.contains_key(&device.connect_device_id))
-            .map(|device| AccountOldDevice {
-                connect_device_id: device.connect_device_id,
-                name: plain_name(&device.name),
+            .filter(|(id, _)| current.before.contains_key(id))
+            .map(|(id, name)| AccountOldDevice {
+                connect_device_id: id,
+                name: plain_name(&name),
             })
             .collect(),
         _ => Vec::new(),
@@ -931,10 +945,13 @@ fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
     if epoch < identity.epoch {
         return Err(refuse("The list has an older record of this computer. Try again.").into());
     }
-    let linked_as = link
+    let mut linked_as = link
         .filter(|link| link.list_id.is_none())
         .filter(|link| link.account.id == p.account_id && link.service_url == service)
         .map(|link| link.computer.computer_id.clone());
+    if linked_as.is_none() && last.had.is_none() {
+        linked_as = stored::in_place_of(home, &hex(&list.id())).map_err(file_problem)?;
+    }
     Ok(Joining {
         service,
         list,
@@ -959,26 +976,24 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         let list_id = hex(&joining.list.id());
         // The file first. With a list that the database does not have it is refused, so whatever
         // happens from here on lets nobody in, and signing in again helps.
-        stored::save(
-            home,
-            &StoredLink {
-                service_url: joining.service.clone(),
-                computer: ComputerLink {
-                    computer_id: p.computer_id.clone(),
-                    user_id: p.account_id.clone(),
-                    credential: p.credential.clone(),
-                },
-                keys: joining.keys,
-                account: AccountInfo {
-                    id: p.account_id.clone(),
-                    email: p.email.clone(),
-                    name: String::new(),
-                },
-                linked_at: now_ms(),
-                list_id: Some(list_id.clone()),
+        let next = StoredLink {
+            service_url: joining.service.clone(),
+            computer: ComputerLink {
+                computer_id: p.computer_id.clone(),
+                user_id: p.account_id.clone(),
+                credential: p.credential.clone(),
             },
-        )
-        .map_err(|error| file_problem(error.to_string()))?;
+            keys: joining.keys,
+            account: AccountInfo {
+                id: p.account_id.clone(),
+                email: p.email.clone(),
+                name: String::new(),
+            },
+            linked_at: now_ms(),
+            list_id: Some(list_id.clone()),
+        };
+        stored::save_in_place_of(home, &next, joining.linked_as.as_deref())
+            .map_err(|error| file_problem(error.to_string()))?;
         let listed = joining.list.devices().iter();
         let listed = listed.map(|device| device.record.agree_key.to_vec());
         let attached = state.store.attach_account(&NewAccount {
@@ -1007,6 +1022,12 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
                 return Err(error.into());
             }
         };
+        // The database has it all now.
+        if joining.linked_as.is_some()
+            && let Err(error) = stored::save(home, &next)
+        {
+            tracing::warn!(%error, "the link file still names the link from before");
+        }
         let row = state
             .store
             .account()?
@@ -1053,6 +1074,11 @@ async fn detach(state: &AppState, p: AccountDetachParams) -> Outcome<AccountStat
     let (gone, before) = blocking(state, move |state| {
         let home = &state.connect.home;
         let link = stored::load(home).ok().flatten();
+        // Without a list ever, the file alone opens this computer. It is signed out when that is
+        // gone, and not before.
+        if !state.account.had_list() {
+            stored::clear(home).map_err(|error| file_problem(error.to_string()))?;
+        }
         let gone = state.store.detach_account(p.stop_agents)?;
         state.account.clear();
         if let Err(error) = stored::clear(home) {

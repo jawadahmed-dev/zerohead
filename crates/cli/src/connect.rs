@@ -18,6 +18,8 @@ use zerohead_link::{
 use zerohead_server::connect_link::{self, StoredLink};
 use zerohead_store::Store;
 
+use crate::owner::safe;
+
 /// How long `disconnect` waits for the service before unlinking locally anyway.
 const UNLINK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -128,8 +130,8 @@ pub(crate) async fn sign_in_elsewhere(cfg: &ConnectConfig, to: &str) -> Result<A
     let login = start_device_login(cfg).await.map_err(|error| {
         anyhow::anyhow!("could not reach the Connect service at {url}: {error}")
     })?;
-    println!("{to}, open {}", login.verification_uri);
-    println!("and enter the code {}", login.user_code);
+    println!("{to}, open {}", safe(&login.verification_uri));
+    println!("and enter the code {}", safe(&login.user_code));
     println!("Approve it only if you started this sign-in yourself.");
     let _ = std::io::stdout().flush();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(login.expires_in);
