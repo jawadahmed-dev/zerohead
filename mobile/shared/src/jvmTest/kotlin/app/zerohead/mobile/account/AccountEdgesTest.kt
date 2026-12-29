@@ -554,7 +554,7 @@ class AccountEdgesTest {
         assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
-        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull()).entries
         val began = checkNotNull(service.list)
         // A plain 401 for the session, and the person signs in once more.
         service.sessions.clear()
@@ -613,7 +613,7 @@ class AccountEdgesTest {
         assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
-        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull()).entries
         laptop.entering().recover(code, setOf(lost), stopAgents = true)
         assertNotNull(laptop.member)
         assertEquals(signed, service.entries.drop(1).take(signed.size))
@@ -633,7 +633,7 @@ class AccountEdgesTest {
         assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
-        val refused = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused)
+        val refused = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull())
         service.put(refused.entries.single().fromBase64Url())
         service.devices += StandInConnect.Device("device-late", refused.keyId, "Laptop", app.zerohead.mobile.connect.credentialHash(refused.credential), seen = service.now())
         laptop.entering().begin()
@@ -691,7 +691,7 @@ class AccountEdgesTest {
         assertNotNull(runCatching { on.entering().recover(code, lost, stopAgents = true) }.exceptionOrNull())
         service.lie = null
         service.refuseWith = null
-        return checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused)
+        return checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull())
     }
 
     /** The lost phone lets another one in between the bytes that go out again and the entry that takes it out. */
@@ -717,7 +717,8 @@ class AccountEdgesTest {
         service.lie = null
         assertNotNull(laptop.member)
         val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
-        assertTrue(left.none { "Another" in it } || laptop.notice != null, "in the account are $left, and the person is told nothing")
+        assertEquals(listOf("Laptop (may approve)"), left)
+        assertTrue("let in Another" in laptop.notice.orEmpty(), "the person is told ${laptop.notice}")
     }
 
     /** The phone was found meanwhile. "What you do not tick stays in your account", says the page. */
@@ -728,10 +729,14 @@ class AccountEdgesTest {
         val (platform, laptop) = device("Laptop", "windows")
         laptop.signIn(EMAIL, PASSWORD)
         val _ = refusedWayBackIn(platform, laptop, code, setOf(phone.member!!.state.value.saved.keyId))
-        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        // Said before the old entry goes out again, and nothing is sent.
+        val more = assertFailsWith<TakesMore> { laptop.entering().recover(code, emptySet(), stopAgents = true) }
+        assertEquals(setOf(phone.member!!.state.value.saved.keyId), more.devices)
+        assertTrue("takes Pixel 9 out of your account" in more.message.orEmpty(), more.message)
+        assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
+        laptop.entering().recover(code, more.devices, stopAgents = true)
         assertNotNull(laptop.member)
-        val left = service.list!!.devices.map { it.record.name }
-        assertTrue("Pixel 9" in left || laptop.notice != null, "in the account are $left, and the person is told nothing")
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
     }
 
     /** Both are signed for one place, and both were refused. Either can still turn up. */
@@ -755,7 +760,7 @@ class AccountEdgesTest {
         service.lie = null
         service.refuseWith = null
         val saved = platform.secrets.get(ENTERING).orEmpty()
-        val two = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        val two = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused?.lastOrNull()).entries
         assertNotEquals(one, two)
         val began = checkNotNull(service.list)
         assertNotEquals(began.add(one.first().fromBase64Url()).head, began.add(two.first().fromBase64Url()).head)
@@ -789,7 +794,7 @@ class AccountEdgesTest {
         val refused = refusedWayBackIn(platform, old, code)
         withoutList(platform)
         old.entering().begin()
-        val kept = platform.saved<SavedEntering>(ENTERING)?.refused?.entries == refused.entries
+        val kept = platform.saved<SavedEntering>(ENTERING)?.refused?.singleOrNull()?.entries == refused.entries
         val key = platform.signingKeys.load("test")?.let { keyId(it.publicKey) } == refused.keyId
         assertTrue(kept && key, "what was signed is kept: $kept, its key is kept: $key, and the person reads: ${old.notice}")
     }
@@ -811,12 +816,12 @@ class AccountEdgesTest {
     /** The yes was about one zerohead, which was off. The app then goes on with another one on the same computer. */
     @Test
     fun aYesForOneZeroheadIsNotToldToAnother() = world {
-        val mine = Beside("server-a", "Laptop", service).also { it.off = true }
+        val mine = StandInBeside("server-a", "Laptop", service).also { it.off = true }
         val (platform, laptop) = device("Laptop", "windows", beside = mine)
         laptop.signUp(EMAIL, PASSWORD)
         laptop.entering().confirmEmail("123456")
         assertFailsWith<LostError> { laptop.addThisComputer(accepted = true) }
-        val linux = Beside("server-b", "Laptop in Linux", service)
+        val linux = StandInBeside("server-b", "Laptop in Linux", service)
         val next = MemoryPlatform(SERVICE, service = service.engine, deviceName = "Laptop", system = "windows", beside = linux)
         next.secrets.set(MEMBERSHIP, platform.secrets.get(MEMBERSHIP))
         val again = account(next).also { it.start() }

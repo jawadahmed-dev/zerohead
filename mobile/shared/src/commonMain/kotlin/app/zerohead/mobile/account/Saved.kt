@@ -42,8 +42,11 @@ data class SavedMembership(
     val branch: Boolean = false,
     /** Entries this device signed and does not know the outcome of. Until then it signs nothing else. */
     val sent: SavedSent? = null,
-    /** The zerohead beside this app is in the list, and has not been told yet. */
-    val attach: SavedAttach? = null,
+    /**
+     * Zeroheads on this computer that have not been told yet that they are in the list. One that is not in it was cut
+     * short before its entry was signed ([Member.dropUnsigned]).
+     */
+    val attach: List<SavedAttach> = emptyList(),
     /** The keys are in [Platform.spareKeys]. */
     val spare: Boolean = false,
     /** Entries this device signed that were refused. They stay valid at their place, so they can still turn up. */
@@ -81,6 +84,8 @@ data class SavedAttach(
      * use it. The computer is told right before it is attached, and not when the person pressed.
      */
     val accepted: Boolean = false,
+    /** It had this place before there were lists, so nobody gives it back. */
+    val linked: Boolean = false,
 ) {
     override fun toString() = "SavedAttach($computerId)"
 }
@@ -99,13 +104,13 @@ internal data class SavedEntering(
     val join: SavedJoin? = null,
     /** Its keys are in [Platform.spareKeys], because the others belong to what this device has now. */
     val spare: Boolean = false,
-    /** A way back in that was signed and refused. The same bytes go first the next time. */
-    val refused: Begun? = null,
-    /** The keys of [refused] were offered to another device since. After that they are offered to nobody again. */
-    val offered: Boolean = false,
+    /** Ways back in that were signed and refused, the newest last. The same bytes go first the next time. */
+    val refused: List<Begun> = emptyList(),
+    /** The key of this device that another device answered to. It is offered to nobody again. */
+    val offered: Hex? = null,
 ) {
     /** Something may have come of it, so its keys are not given up for another sign-in. */
-    val unfinished: Boolean get() = begun != null || join != null || refused != null
+    val unfinished: Boolean get() = begun != null || join != null || refused.isNotEmpty()
 }
 
 /** A list, or a way back into one, that was sent. Its answer can be lost, so it is kept until it is known. */
@@ -185,7 +190,7 @@ internal suspend fun Platform.entering(session: AccountSession) = SavedEntering(
 internal suspend fun Platform.forgetEntering() {
     val entering = saved<SavedEntering>(ENTERING) ?: return
     // Still good at its place, so what is here goes on looking for it.
-    entering.refused?.let { refused -> saved<SavedMembership>(MEMBERSHIP)?.let { save(MEMBERSHIP, it.copy(refused = it.refused + refused.asSent())) } }
+    if (entering.refused.isNotEmpty()) saved<SavedMembership>(MEMBERSHIP)?.let { save(MEMBERSHIP, it.copy(refused = it.refused + entering.refused.map { one -> one.asSent() })) }
     save<SavedEntering>(ENTERING, null)
     keys(entering.spare).delete()
 }

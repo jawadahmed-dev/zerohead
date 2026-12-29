@@ -37,6 +37,10 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
     /** How often an offered key was taken back. */
     var withdrawn = 0
 
+    /** What it offers to another account while it is still in this one. */
+    private var anew: ByteArray? = null
+    private var times = 0
+
     private fun newKey(first: Int) = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> serverId.encodeToByteArray().copyInto(bytes, 1) }.also { it[31] = first.toByte() })
     var state = "none"
     var list: TrustList? = null
@@ -75,6 +79,11 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
         when (method) {
             "connect.refuse" -> fromBefore = fromBefore.filter { it.first != word("connect_device_id") }
             "account.host_offer" -> {
+                if (params["anew"]?.jsonPrimitive?.boolean == true) {
+                    check("app" !in params) { "app and anew do not go together" }
+                    val offered = anew ?: newKey(100 + ++times).also { anew = it }
+                    return of("server_id" to serverId, "computer_id" to null, "host_key" to offered.toBase64Url(), "epoch" to 1, "name" to name, "platform" to "windows")
+                }
                 val there = list?.hostOfServer(serverId)?.record?.takeIf { it.computerId == computerId }
                 if (there != null) service.vouched[there.computerId] = word("app")
                 return of("server_id" to serverId, "computer_id" to there?.computerId, "host_key" to key.toBase64Url(), "epoch" to 1, "name" to name, "platform" to "windows")
@@ -85,7 +94,11 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 val before = belongs
                 check(before == null || before.first == account && (before.second == null || before.second == given.id) || accepted == account to given.id) { "This computer was used with another account or list. Accept the new one first." }
                 check(service.computers.any { it.id == word("computer_id") && it.credential == word("credential") }) { "not its credential" }
-                check(given.host(word("computer_id"))?.record?.hostKey == key.toHex()) { "The list does not have this computer." }
+                check(given.host(word("computer_id"))?.record?.hostKey.let { it == key.toHex() || it == anew?.toHex() }) { "The list does not have this computer." }
+                anew?.takeIf { given.host(word("computer_id"))?.record?.hostKey == it.toHex() }?.let {
+                    key = it
+                    anew = null
+                }
                 list = given
                 computerId = word("computer_id")
                 email = word("email")
@@ -99,13 +112,17 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 computerId = null
             }
             "account.withdraw_offer" -> {
+                if (params["anew"]?.jsonPrimitive?.boolean == true) {
+                    anew = null
+                    return JsonObject(emptyMap())
+                }
                 check(state == "none") { "It is in an account." }
                 key = newKey(++withdrawn + 1)
                 // Nothing about the account, as the real one answers.
                 return JsonObject(emptyMap())
             }
             "account.trust_new_list" -> {
-                if (service.list?.hosts?.any { it.record.hostKey == key.toHex() } != true) early++
+                if (service.list?.hosts?.any { it.record.hostKey == key.toHex() || it.record.hostKey == anew?.toHex() } != true) early++
                 accepted = word("account_id") to word("list_id")
             }
             "account.choose_branch" -> {

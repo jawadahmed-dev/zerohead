@@ -49,12 +49,13 @@ class AccountDataTest {
             computerId = null
             place = null
         }
-        override suspend fun offer(service: String, app: String?): HostOffer {
+        override suspend fun serverId() = server
+        override suspend fun offer(service: String, app: String?, anew: Boolean): HostOffer {
             val id = computerId
             if (id != null && app != null) this.service.vouched[id] = app
             return HostOffer(server, P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) }), epoch, "Office PC", "linux", id)
         }
-        override suspend fun withdraw(service: String): Unit = error("nothing here ends a request without an answer")
+        override suspend fun withdraw(service: String, anew: Boolean): Unit = error("nothing here ends a request without an answer")
         var trusted: Pair<String, String>? = null
         override suspend fun trust(accountId: String, listId: String) {
             trusted = accountId to listId

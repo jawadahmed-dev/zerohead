@@ -23,6 +23,12 @@ open class AccountProblem(message: String) : Exception(message)
 /** The list has something that the person did not see when they chose. Nothing was signed, and [list] is to be shown. */
 class ListChanged(val list: TrustList) : AccountProblem("The list of your devices changed while you looked at it, so nothing was changed. Look at it again. What is new is marked.")
 
+/**
+ * A way back in that was signed before goes out again first, and it takes more away than what is ticked now.
+ * Nothing was sent. The person says yes by ticking [devices], [computers] and [stopsAgents] again.
+ */
+class TakesMore(val devices: Set<Hex>, val computers: Boolean, val stopsAgents: Boolean, message: String) : AccountProblem(message)
+
 internal class FreshCode(val words: String, val key: Hex)
 
 /** A new code for the list that [firstDevice] began. It fits no other one. */

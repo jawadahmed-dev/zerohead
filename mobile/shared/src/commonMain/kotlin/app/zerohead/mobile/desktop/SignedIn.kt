@@ -74,8 +74,9 @@ private class WithServer(base: Platform) : Platform by base {
 /** The zerohead on this computer as it is found now, which can change while the app runs. */
 private class Beside(private val platform: Platform) : ServerBeside {
     private val now get() = platform.beside ?: throw LostError("zerohead on this computer does not answer.", mayBeSaved = false)
-    override suspend fun offer(service: String, app: String?) = now.offer(service, app)
-    override suspend fun withdraw(service: String) = now.withdraw(service)
+    override suspend fun serverId() = now.serverId()
+    override suspend fun offer(service: String, app: String?, anew: Boolean) = now.offer(service, app, anew)
+    override suspend fun withdraw(service: String, anew: Boolean) = now.withdraw(service, anew)
     override suspend fun linkCredential(service: String) = now.linkCredential(service)
     override suspend fun ownPlace(accountId: String, listId: Hex) = now.ownPlace(accountId, listId)
     override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
@@ -374,18 +375,19 @@ class SignedIn(
     // This computer in the account
 
     /**
-     * [accepted]: what is here was used with another account or list, and the person at this computer said yes to
+     * [yesFor]: what is on the zerohead with this ID was used with another account or list, and the person at this computer said yes to
      * this one. It is kept with the request, and the server hears of it only once the computer is in the list.
      */
-    internal fun add(accepted: Boolean = false) = go { addNow(accepted) }
+    internal fun add(yesFor: String? = null) = go { addNow(yesFor) }
 
     /**
      * Puts the zerohead on this computer into the account, and comes back when it is in. A device that
      * may not approve asks one that may, with a number on both screens. Fails when nobody said yes.
      */
-    private suspend fun addNow(accepted: Boolean = false) {
+    private suspend fun addNow(yesFor: String? = null) {
         val account = checkNotNull(account)
-        account.stay { account.addThisComputer(accepted) }?.let { joiner ->
+        if (yesFor != null && servers.value?.look()?.serverId != yesFor) throw AccountProblem("Another zerohead on this computer is open by now, so nothing was changed. Read what this page asks about that one.")
+        account.stay { account.addThisComputer(accepted = yesFor != null) }?.let { joiner ->
             adding = joiner
             account.goOn(joiner) { joiner.run() }
             val end = joiner.state.first { it.step == JoinStep.DONE || it.step == JoinStep.OVER }
@@ -421,7 +423,7 @@ class SignedIn(
     /** What the person has to decide about the zerohead here before the app is of use, if anything. */
     private fun needsAdding(said: ServerAccount?, member: MemberState): Boolean =
         // With two lists that question comes first.
-        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
+        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && !member.hearsLater(said.serverId) && later != said.serverId
 
     // Drawing
 

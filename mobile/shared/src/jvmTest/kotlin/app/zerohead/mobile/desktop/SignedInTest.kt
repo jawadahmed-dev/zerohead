@@ -945,14 +945,13 @@ class SignedInTest {
         does { platform.secrets.set(MEMBERSHIP, then) }
         opens(platform, found, table = pc.table) {
             waitFor("a page") { has("Tasks") || has("Add this computer to your account?") }
-            val asks = has("Add this computer to your account?")
-            if (!asks) {
-                press("Switch computer, now This computer")
-                press("Account and devices")
-                see("Runs agents")
-                picture("desk-cut-short")
-            }
-            assertTrue(asks, "it is in no list, nothing asks again, and the page says that the account has it: ${has("Your account has it, and it is told as soon as it answers.")}")
+            assertTrue(has("Add this computer to your account?"))
+            // Its place from before was given back, and it gets another one.
+            waitFor("the place to be free") { service.computers.isEmpty() }
+            press("Add this computer")
+            see("Order the parts")
+            waitFor("it to be in") { pc.state == "attached" }
+            assertEquals(1, service.list!!.hosts.size)
         }
     }
 
@@ -979,10 +978,15 @@ class SignedInTest {
         opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
             signUp()
             see("May this account use what is on this computer?")
-            press("Yes, add this computer")
-            waitFor("an answer") { pc.list?.id == service.list!!.id || has("belongs to another account") }
+            see("It leaves old@acme.example. Devices of that account can no longer open it.")
             picture("desk-still-in-another-account")
-            assertFalse(has("Say on this computer that yours may use it, then try again."), "the person has just said so, and there is nothing else to press")
+            check("in another account")
+            press("Yes, add this computer")
+            waitFor("it to be in") { pc.list?.id == service.list!!.id }
+            see("Order the parts")
+            assertEquals(listOf("account.trust_new_list", "account.attach"), pc.changes)
+            assertEquals(0, pc.early)
+            assertEquals(1, service.list!!.hosts.size)
         }
     }
 }

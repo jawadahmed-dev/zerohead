@@ -92,6 +92,10 @@ class Joiner internal constructor(
     private val now: () -> Long,
     saved: SavedJoin?,
     private val keep: suspend (SavedJoin?) -> Unit,
+    /** The person at this computer said that this account may use what is on it, also when it is in another one still. */
+    private val accepted: Boolean = false,
+    /** Somebody answered, and the keys are shown next. */
+    private val onAnswer: suspend () -> Unit = {},
     private val onJoined: suspend (Joined) -> Unit,
 ) {
     /** What was promised, and nobody has answered yet. */
@@ -252,8 +256,10 @@ class Joiner internal constructor(
         val id = keyId(device.signKey.fromHex())
         var computer: SavedAttach? = null
         val beside = platform.beside
-        var said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
-            beside?.offer(service.address, id)
+        // The other account's place of it does not hear of this app.
+        val app = id.takeIf { !accepted }
+        var said = if (withComputer) checkNotNull(beside).offer(service.address, app) else try {
+            beside?.offer(service.address, app)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -261,7 +267,12 @@ class Joiner internal constructor(
             null
         }
         val known = said?.let { joined(sound.list, it) }
+        val anew = accepted && known == null && said?.computerId != null
+        if (known != null && accepted) {
+            val _ = checkNotNull(beside).offer(service.address, id)
+        }
         if (withComputer && beside != null && said != null && known == null) {
+            if (anew) said = beside.offer(service.address, null, anew = true)
             if (said.computerId != null) {
                 over(NOT_THIS_ACCOUNT)
                 return null
@@ -270,14 +281,14 @@ class Joiner internal constructor(
             // that a number matched.
             val key = said.hostKey.toHex()
             if (platform.secrets.get(OFFERED) != null || sound.list.hosts.any { it.record.hostKey == key && it.record.app != id }) {
-                platform.takeBack(beside, service.address)
-                said = beside.offer(service.address, id)
+                platform.takeBack(beside, service.address, anew)
+                said = beside.offer(service.address, app, anew)
             }
         }
         val host = when {
             known != null -> known.copy(app = id)
             said != null && withComputer -> {
-                platform.secrets.set(OFFERED, service.address)
+                platform.secrets.set(OFFERED, if (anew) ANEW + service.address else service.address)
                 val made = service.registerComputer(token, said.serverId, said.hostKey, recordName(said.name))
                 computer = SavedAttach(made.id, made.credential)
                 HostRecord(said.serverId, said.hostKey.toHex(), made.id, said.epoch, recordName(said.name), said.platform, id)
@@ -329,6 +340,7 @@ class Joiner internal constructor(
      */
     private suspend fun compare(view: ApprovalView): SavedJoin {
         spent = true
+        onAnswer()
         val mine = checkNotNull(promise)
         // Nothing was shown yet, so nobody can be further than that.
         if (view.state != "opened") untrue()

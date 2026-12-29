@@ -47,6 +47,7 @@ import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.screens.account.ApprovalSteps
 import app.zerohead.mobile.screens.account.Head
 import app.zerohead.mobile.screens.start.Frame
+import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.trust.TrustList
 import kotlinx.coroutines.CancellationException
 
@@ -142,8 +143,11 @@ internal fun SettingUpScreen(gate: SignedIn, step: SetUpStep) = Frame("zerohead"
 }
 
 /** Whether the data here was used with another account, or another list of this one. */
-internal fun ServerAccount.isForeign(now: MemberState): Boolean =
+internal fun ServerAccount.isForeign(now: MemberState): Boolean = isInAnother(now) ||
     belongsTo?.let { it.accountId != now.saved.accountId || (it.listId != null && it.listId != now.list.id) } == true
+
+/** It is in another account at this moment, and would leave it. */
+private fun ServerAccount.isInAnother(now: MemberState): Boolean = (state == "attached" || state == "branch") && accountId != now.saved.accountId
 
 /** The zerohead on this computer is not in the account. What is on it is only used after a yes at this computer. */
 @Composable
@@ -172,6 +176,7 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
                     if (same) "The companies here were used with an earlier list of your devices. If you started that list again, say yes."
                     else "The companies here were used with another account${said.email?.takeIf { it != now.saved.email }?.let { ", ${shown(it)}" }.orEmpty()}. After a yes, every device of ${now.saved.email} can open them.",
                 )
+                if (said.isInAnother(now)) Note("It leaves ${said.email?.let(::shown) ?: "the other account"}. Devices of that account can no longer open it. It stays in that account’s list until you remove it there.", color = Zh.colors.textSecondary)
                 // Whoever took over the account made a list too. The person knows their own devices.
                 Alert("${listWords(now.list)} If you do not know one of them, say no.", tone = AlertTone.WARNING)
             }
@@ -182,7 +187,7 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
             gate.trouble?.let { Alert(it) }
             Button(if (foreign) "Yes, add this computer" else "Add this computer", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !pressed, busy = pressed) {
                 pressed = true
-                gate.add(accepted = foreign)
+                gate.add(yesFor = said.serverId.takeIf { foreign })
             }
             PlainButton("Not now", enabled = !pressed) { gate.putOff(said.serverId) }
         }
@@ -274,7 +279,7 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
             if (said.runsElsewhere) Note("Another computer runs these companies now, so the agents here are on hold.")
             if (said.linkProblem == "missing") Alert("It cannot reach your other devices, because its own sign-in is gone. Sign out this computer below, and sign in again.", tone = AlertTone.WARNING)
         }
-        now.saved.attach != null -> SettingRow("Runs agents", "Your account has it, and it is told as soon as it answers.")
+        now.hearsLater(said.serverId) -> SettingRow("Runs agents", "Your account has it, and it is told as soon as it answers.")
         else -> SettingRow("Runs agents", "It is not in your account, so only this app can open it.") {
             Button("Add it…", enabled = !busy) { gate.askAgain() }
         }
