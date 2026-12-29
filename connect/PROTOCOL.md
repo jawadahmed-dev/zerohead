@@ -1,6 +1,6 @@
-# zerohead Connect Protocol Specification (v1, revision 5)
+# zerohead Connect Protocol Specification (v1, revision 6)
 
-Revision 2 adds pairing by code (§10), revision 3 hook deliveries for Composio triggers (§12), revision 4 email about zerohead (§13), and revision 5 signing in to an app (§14). Each only adds: a client written for an earlier revision keeps working unchanged (§11).
+Revision 2 adds pairing by code (§10), revision 3 hook deliveries for Composio triggers (§12), revision 4 email about zerohead (§13), revision 5 signing in to an app (§14), and revision 6 codes by email for an account (§15) and signing in with Google (§16). Each only adds: a client written for an earlier revision keeps working unchanged (§11).
 
 This document specifies the complete wire protocol for **zerohead Connect**: the hosted account service, WebSocket relay, offline-verifiable access passes, end-to-end encryption (E2EE), and Web Push relay.
 
@@ -202,7 +202,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Response `200`:**
   ```json
   {
-    "user": { "id": "...", "email": "alice@example.com", "name": "Alice" },
+    "user": { "id": "...", "email": "alice@example.com", "name": "Alice", "email_confirmed": true },
     "plan": { "id": "free", "max_computers": 1, "max_devices": 1 },
     "usage": { "computers": 1, "devices": 1 }
   }
@@ -726,6 +726,7 @@ Before receiving Message 0, the computer has already received `OPEN(conn_id, UTF
 - **What a stolen computer private key `skR` allows:** Decrypting all past recorded sessions and all future sessions for that computer, and impersonating the computer to devices (if combined with relay or network control). Additionally, as a standard property of RFC 9180 `mode_auth`, `skR` does not provide third-party non-repudiation (the holder of `skR` can compute the same shared secret as the sender).
 - **Device impersonation after the computer's key leaks (key-compromise impersonation):** In `mode_auth` the sender-authentication term is `DH(skS, pkR)`, and the holder of the computer's private key can compute the same value as `DH(skR, pkS)`. An attacker who has stolen `skR` can therefore build a Message 0 that claims any registered device's `pkS` without knowing that device's `skS`. The access pass still limits this: the attacker also needs a currently valid pass bound to that device and this computer that the computer has not yet accepted, for example one taken from a Message 0 they intercepted and withheld (which `skR` lets them decrypt). So `mode_auth` proves possession of the device key only to a computer whose own key has not leaked. If `skR` may have leaked, unlink and re-link the computer to create a new key pair.
 - **What a stolen device private key `skS` allows:** Impersonating that registered device to the computer **if** the attacker also obtains a valid access pass (e.g., via a stolen account session or a stolen 60-second pass). On its own, `skS` does **not** decrypt past recorded sessions from that device (each session uses a fresh ephemeral key `skE`, and `skS` alone cannot compute `DH(skE, pkR)`), and does not bypass Connect account authentication required to mint new access passes.
+- **Whoever reads the account's email** can set a new password (§15.3) and then do what the next point says.
 - **Account compromise (registering a new device):** An attacker with the account's password/session cannot impersonate an *existing* registered device (no `skS`), but can register a *new* attacker-controlled device with their own key pair (if plan quota allows, or after deleting an existing device, which immediately disconnects it with `4004` and is visible in the device list).
 - **Owner settings from a device:** A lost paired device or a stolen account can change the computer's setup until access is revoked. Remove a lost device. After account theft, secure the account and remove devices you do not recognize.
 - **Trust in the Connect service for first-use key distribution and hosted PWA code:** The phone learns `computer_public_key` from the Connect API on first link (pinning detects later substitution, not initial MITM), and the hosted PWA JavaScript is served by zerohead.
@@ -1129,7 +1130,7 @@ The email service calls this when a contact changes there, which is how an unsub
 
 ### 13.5 The email service
 
-- Email is sent, and contacts kept, at Resend (`https://api.resend.com`). The service needs four settings, **all or none**: `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM` and `RESEND_SEGMENT_ID`. With any missing it is dormant: choices are stored, a tick stays `pending`, nothing is sent, the queue waits and the webhook is `404`.
+- Email is sent, and contacts kept, at Resend (`https://api.resend.com`). News needs four settings, **all or none** (the emails of §15 need only the key and the sender): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM` and `RESEND_SEGMENT_ID`. With any missing it is dormant: choices are stored, a tick stays `pending`, nothing is sent, the queue waits and the webhook is `404`.
 - **Only an account that is `on` is ever a contact.** A change that must reach Resend is a row in D1 `marketing_outbox`, one per address, which says only "sync this address". When it is tried the choice is read again: `on` → the contact is created with the account's name in the segment (or, when it is already there, set subscribed and added to the segment); anything else, a deleted account included → the contact is deleted (`404` is success). So a late try of an old opt-in can never undo a newer opt-out.
 - A row is tried at once and by a Cron Trigger every 5 minutes, with a wait that doubles from 1 minute to 6 hours. It is removed only when Resend took the call and the row did not change meanwhile. It is never dropped, so **an opt-out always arrives**.
 - Deleting a `user` row whose choice is `on` queues its address (a D1 trigger), so the contact goes with the account.
@@ -1170,6 +1171,84 @@ Who zerohead is, as a client ID metadata document. **In production its address i
 
 ---
 
+## 15. Codes by Email (revision 6)
+
+Two emails that an account needs and nobody has to ask for in advance: a code that confirms its address, and a code for a new password. Both are digits that a person types into an app, so no page and no link is needed.
+
+### 15.1 The codes
+
+- Confirming takes **6 digits** and an account session. A new password takes **8 digits** and nothing else, which is why they are more.
+- A code works **once**, for **10 minutes**, and ends after **5 wrong tries**. A newer code ends the one before. A code of one kind is worth nothing for the other. The service keeps only a keyed hash (Better Auth's `verification` table) and deletes old ones every 5 minutes.
+- **Limits**, for each kind and email address: 2 codes in 5 minutes and 6 in 24 hours. For one network address (§10.4's rule) 20 in 24 hours. An email that did not go does not count. `429 rate_limited` with `Retry-After` and `retry_after_s`.
+- Spaces and hyphens in a code are ignored. The email holds nothing a person typed.
+- `503 email_unavailable`: this service has no `RESEND_API_KEY` or `RESEND_FROM`.
+- The routes of the library that makes the codes (`/api/auth/email-otp/*`, `/api/auth/sign-in/email-otp`) are not there: `404`. A code never signs anyone in.
+
+### 15.2 Confirming the address (User Session)
+
+`GET /v1/me` says `user.email_confirmed`. An account that is not confirmed can do all that it could before this revision.
+
+#### `POST /v1/me/email/code`
+- Sends a code to the account's address. **Response `200`** (`Cache-Control: no-store`): `{"sent": true, "email_confirmed": false}`, or `{"sent": false, "email_confirmed": true}` when there is nothing to do.
+- **Errors:** `401`, `429`, `502 email_failed` (try again), `503`.
+
+#### `POST /v1/me/email/confirm`
+- **Request body:** `{"code": "123456"}`. **Response `200`:** `{"email_confirmed": true}`.
+- **Errors:** `400 invalid_code` for a wrong, used, old and missing code alike, `401`.
+
+### 15.3 A new password (public)
+
+#### `POST /v1/password/code`
+- **Request body:** `{"email": "..."}`. **Response `200`:** `{"accepted": true}`, **whether an account has the address or not**, and nothing is sent when none has. The email goes after the answer. The limits count both alike.
+- **Errors:** `400 invalid_request` / `invalid_email`, `429`, `503`.
+
+#### `POST /v1/password/reset`
+- **Request body:** `{"email": "...", "code": "1234 5678", "password": "..."}`. **Response `200`:** `{"reset": true}`. **Every session of the account ends**, so each app has to sign in again, and the address is confirmed. It signs nobody in. An account with no password gets one.
+- Devices, computers and device credentials are not touched.
+- **Errors:** `400 invalid_code` (also for an address without an account), `400 password_too_short` (under 8) / `password_too_long` (over 128), which use up no code.
+
+Changing a password that is known is `POST /api/auth/change-password` with `{"currentPassword", "newPassword", "revokeOtherSessions"}` and an account session.
+
+---
+
+## 16. Signing In With Google (revision 6)
+
+The app opens the person's browser at this service, Google asks them, and the browser goes back to the app with a code. The app swaps the code for a session. The service has the Google client, so an app holds no key and no library of Google's. **Never open these addresses inside an app's own web view**: Google refuses that.
+
+Off without `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+#### `GET /v1/sign-in-options` (public)
+- **Response `200`:** `{"password": true, "google": false, "email_codes": true}`. An app offers Google only when `google` is `true`.
+
+#### `GET /sign-in/google` (the browser)
+- **Query:** `to` is `desktop` (with `port`, 1024–65535), `android`, `iphone` or `device` (with `user_code`, for the page of §3.2). Except for `device`: `challenge`, the `base64url` SHA-256 of a secret `verifier`, and `state`, both 43 characters. The app makes `verifier` and `state` from 32 random bytes each, new for every sign-in.
+- Anything else is a page with `400`, and nothing is ever sent to an address from the query.
+- It leads to Google with the scopes `openid email profile` and PKCE of its own.
+
+**Back to the app**, with `code` and `state`, or `error` (`cancelled`, `not_linked`, `failed`) and `state`:
+
+| `to` | Address |
+|---|---|
+| `desktop` | `http://127.0.0.1:<port>/signed-in` |
+| `android` | `<CONNECT_URL>/app/signed-in`, which the app has verified as its own (`/.well-known/assetlinks.json`) |
+| `iphone` | `app.zerohead.mobile:/signed-in` |
+
+The app drops an answer whose `state` is not the one it made.
+
+#### `POST /v1/sign-in/exchange` (public)
+- **Request body:** `{"code": "...", "verifier": "..."}`. **Response `200`** (`Cache-Control: no-store`): `{"token": "<session token>", "user": {"id", "email", "name", "email_confirmed"}}`.
+- A code works for 2 minutes and is used up by the first try, right or wrong. `400 invalid_code` for everything else.
+
+**What holds:**
+- The code alone is worth nothing, so a browser history, a log or another program that sees the address gets no session.
+- Every way back leads to the device whose browser finished the sign-in. A link sent to someone else can therefore not bring their account to the sender.
+- The browser is not signed in to this service afterwards, except for `device`.
+- Google's tokens are never stored. The account keeps Google's user ID, the name and the address.
+- **Google opens an account that is there already only when both sides confirmed the address**: Google, and the account itself (§15). Otherwise `not_linked`. Without this, someone could make an account with your address first and wait for you to sign in to it.
+- `/api/auth/sign-in/social` is not there (`404`).
+
+---
+
 ## 11. Revisions
 
 - **Revision 1:** the protocol as of §1–§9: accounts, device-code linking, devices registered from an account session, access passes, the relay, end-to-end encryption, Web Push.
@@ -1177,3 +1256,4 @@ Who zerohead is, as a client ID metadata document. **In production its address i
 - **Revision 3:** hook deliveries (§12). Only additions: the routes of §12.1 and §12.2, the codes `hook_not_found`, `payload_too_large` and `queue_full`, the `X-Zerohead-Hooks` header and the frame types `HOOK` and `HOOK_ACK`, which only a computer that sent that header ever sees. A revision 1 or 2 computer sends no such header and sees nothing new.
 - **Revision 4:** email about zerohead (§13). Only additions: the optional `marketing_opt_in` on the sign-up, the routes of §13.2–§13.4, and the codes `not_pending` and `invalid_signature`. A client of an earlier revision sends no such field and calls no such route, and its accounts are `off`. The computer's `API_LEVEL` 15 (the server's own) tells an app that the computer passes the field on.
 - **Revision 5:** signing in to an app (§14). Only additions: the routes of §14 and the `kind` field in a sealed delivery's header, which is left out for a webhook. Only a computer that called §14.2 is ever sent a delivery with a `kind`. The computer's `API_LEVEL` 76 (the server's own) tells an app that the computer can sign in to apps.
+- **Revision 6:** codes by email (§15) and signing in with Google (§16). Only additions: the routes of §15 and §16, `user.email_confirmed` in `GET /v1/me`, and the codes `invalid_code`, `invalid_email`, `password_too_short`, `password_too_long`, `email_unavailable` and `email_failed`. A client finds out by calling the route (a service without it answers `404`).

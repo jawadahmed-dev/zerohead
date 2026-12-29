@@ -1,7 +1,8 @@
 import { betterAuth } from "better-auth";
-import { bearer, deviceAuthorization } from "better-auth/plugins";
+import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
+import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
-import { getIssuer } from "./env.js";
+import { getIssuer, googleClient } from "./env.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
   "zerohead-cli",
@@ -27,6 +28,40 @@ function parseTimeString(raw: string | undefined, fallback: TimeString): TimeStr
   return fallback;
 }
 
+/** A code for an account, on its way to the email address (PROTOCOL.md §15). */
+export interface AccountCode {
+  type: "email-verification" | "forget-password";
+  email: string;
+  code: string;
+}
+
+/**
+ * Confirming needs a session as well, so six digits do. A reset needs nothing else, so its code is
+ * longer: guessing at one account for years has no chance worth the name.
+ */
+export const CODE_DIGITS: Record<AccountCode["type"], number> = { "email-verification": 6, "forget-password": 8 };
+export const CODE_TRIES = 5;
+
+/** `length` random digits. Bytes from 250 on are skipped, so every digit is equally likely. */
+function randomDigits(length: number): string {
+  let code = "";
+  while (code.length < length) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(length * 2))) {
+      if (byte < 250 && code.length < length) code += byte % 10;
+    }
+  }
+  return code;
+}
+
+/** Google's tokens are of no use after the sign-in, so none is ever stored. */
+const NO_TOKENS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
+
 /** What a request may ask of the instance it makes. */
 export interface AuthHooks {
   /**
@@ -34,10 +69,19 @@ export interface AuthHooks {
    * logged and does not fail the sign-up: the account then has no choice stored, which is "off".
    */
   onUserCreated?: (user: { id: string; email: string; name: string }) => Promise<void>;
+  /**
+   * Turns on the routes that make and check codes, and gets each code to send. Only for an
+   * instance that is called from inside: those routes know no limits, and one of them signs in.
+   */
+  onCode?: (code: AccountCode) => void;
+  /** Turns on Better Auth's routes for Google. Also only for instances called from inside. */
+  google?: boolean;
 }
 
 export function createAuth(env: Env, hooks: AuthHooks = {}) {
   const baseURL = getIssuer(env);
+  const { onCode } = hooks;
+  const google = hooks.google ? googleClient(env) : null;
   const pollInterval = parseTimeString(env.DEVICE_AUTH_POLL_INTERVAL, "5s");
 
   return betterAuth({
@@ -47,10 +91,33 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     basePath: "/api/auth",
     emailAndPassword: {
       enabled: true,
+      revokeSessionsOnPasswordReset: true,
     },
+    // What calls these from inside has limits of its own, or needs none.
+    ...(onCode || google ? { rateLimit: { enabled: false } } : {}),
+    ...(google
+      ? {
+          socialProviders: {
+            google: {
+              ...google,
+              prompt: "select_account" as const,
+              includeGrantedScopes: false,
+              // The picture is not needed, so it is not kept.
+              mapProfileToUser: () => ({ image: undefined }),
+            },
+          },
+        }
+      : {}),
+    // Google opens an existing account only when that account's own address was confirmed.
+    // Otherwise someone could make an account with your address first and wait for you.
+    account: { accountLinking: { enabled: true, requireLocalEmailVerified: true } },
     disabledPaths: ["/token"],
     trustedOrigins: [baseURL],
     databaseHooks: {
+      account: {
+        create: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+        update: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+      },
       user: {
         create: {
           after: async (user) => {
@@ -71,6 +138,21 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
         interval: pollInterval,
         validateClient: (clientId: string) => ALLOWED_DEVICE_CLIENT_IDS.has(clientId),
       }),
+      ...(onCode
+        ? [
+            emailOTP({
+              expiresIn: 10 * 60,
+              allowedAttempts: CODE_TRIES,
+              disableSignUp: true,
+              // Only a keyed hash is kept: a copy of the database could try every code otherwise.
+              storeOTP: { hash: (code) => hmacSha256Hex(env.BETTER_AUTH_SECRET, `account-code:${code}`) },
+              generateOTP: ({ type }) => randomDigits(CODE_DIGITS[type as AccountCode["type"]] ?? 8),
+              sendVerificationOTP: async ({ email, otp, type }) => {
+                if (type === "email-verification" || type === "forget-password") onCode({ type, email, code: otp });
+              },
+            }),
+          ]
+        : []),
     ],
   });
 }

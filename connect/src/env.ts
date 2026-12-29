@@ -78,12 +78,27 @@ export interface Env {
    */
   RESEND_API_URL?: string;
 
+  /**
+   * The Google client for "Continue with Google" (PROTOCOL.md §16): one of the type "Web
+   * application" whose redirect address is `<BETTER_AUTH_URL>/api/auth/callback/google`. The
+   * secret is a secret (`wrangler secret put`). Without both, the button is off.
+   */
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+
   /** Optional upper bound on relay conn_id allocation (default 0xffffffff; for testing exhaustion). */
   RELAY_MAX_CONN_ID?: string;
 }
 
 export function getIssuer(env: Env): string {
   return env.BETTER_AUTH_URL.replace(/\/+$/g, "");
+}
+
+/** The Google client, or `null`: signing in with Google is off. */
+export function googleClient(env: Env): { clientId: string; clientSecret: string } | null {
+  const clientId = env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
 
 export function parsePositiveInt(raw: string | undefined, fallback: number): number {

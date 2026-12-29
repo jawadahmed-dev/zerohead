@@ -1,3 +1,4 @@
+import { START_PATH, type Problem } from "../account/google.js";
 import { HSTS } from "../hosted-app.js";
 
 /**
@@ -19,6 +20,7 @@ export const DEVICE_PAGE_STYLE = `
     .warning strong { display: block; margin-bottom: 0.25rem; }
     .row { display: flex; gap: 0.75rem; margin-top: 1rem; }
     button { flex: 1; padding: 0.65rem 1rem; border-radius: 8px; border: 1px solid #8886; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+    a.button { display: block; margin-top: 1rem; padding: 0.65rem 1rem; border-radius: 8px; border: 1px solid #8886; font-size: 0.95rem; font-weight: 600; text-align: center; text-decoration: none; color: inherit; }
     button.primary { background: #111; color: #fff; border-color: #111; }
     @media (prefers-color-scheme: dark) {
       p { color: #aaa; }
@@ -223,8 +225,22 @@ function escapeHtml(input: string): string {
  * - Claim + approve and claim + deny occur only on explicit user button clicks via
  *   same-origin POST /api/auth/device/approve and POST /api/auth/device/deny.
  */
-export function renderDeviceApprovalPage(initialUserCode = ""): string {
+const PROBLEMS: Record<Problem, string> = {
+  cancelled: "You did not finish signing in with Google.",
+  not_linked:
+    "There is already an account with this email address. Sign in with its password. Google works for it once the address is confirmed.",
+  failed: "Signing in with Google did not work. Try again.",
+};
+
+export function renderDeviceApprovalPage(
+  initialUserCode = "",
+  options: { google?: boolean; problem?: string } = {},
+): string {
   const safeCode = escapeHtml(initialUserCode);
+  const google = options.google
+    ? `<a class="button" href="${escapeHtml(`${START_PATH}?${new URLSearchParams({ to: "device", user_code: initialUserCode })}`)}">Continue with Google</a>`
+    : "";
+  const problem = Object.hasOwn(PROBLEMS, options.problem ?? "") ? PROBLEMS[options.problem as Problem] : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -255,6 +271,7 @@ export function renderDeviceApprovalPage(initialUserCode = ""): string {
           <button type="submit" class="primary">Sign in</button>
         </div>
       </form>
+      ${google}
     </section>
 
     <section id="verify-section" class="hidden">
@@ -277,7 +294,7 @@ export function renderDeviceApprovalPage(initialUserCode = ""): string {
       </div>
     </section>
 
-    <div id="status" class="box hidden" role="status"></div>
+    <div id="status" class="box ${problem ? "error" : "hidden"}" role="status">${problem}</div>
   </main>
 
   <script>${DEVICE_PAGE_SCRIPT}</script>

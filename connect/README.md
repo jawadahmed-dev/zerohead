@@ -54,6 +54,21 @@ A linked computer that turns Composio triggers on asks for a hook address (`POST
 
 A computer signs in to Linear, ClickUp, Notion and Granola itself (`plan/52`). The service has two small parts in it (PROTOCOL.md §14): it publishes who zerohead is (`src/app-sign-in/client.ts`, at a final address), and it takes the browser back when it is not on the computer (`src/app-sign-in/db.ts`, `src/pages/app-sign-in.ts`), sealing the answer to the computer as a hook delivery. The Cron Trigger removes sign-ins nobody finished. It never has a token and cannot use the answer. D1 migration `0008_app_sign_ins.sql`; tests in `test/app-sign-in.test.ts`.
 
+## Signing in with Google
+
+`src/account/google.ts`, PROTOCOL.md §16. Tests: `test/google.test.ts`, with a stand-in for Google. It is off until the client is set, and `/device` then shows no button.
+
+**Turning it on (the owner, once):**
+
+1. At [console.cloud.google.com](https://console.cloud.google.com), choose a project (the one of Firebase will do) and fill in **Google Auth Platform**: the app's name, a support email, `https://zerohead.app`, `https://zerohead.app/privacy` and the domain `zerohead.app`. Choose **External**.
+2. Under **Clients**, create one of the type **Web application** with the redirect address `https://connect.zerohead.app/api/auth/callback/google`.
+3. Upload both values. The button is there at once:
+   ```bash
+   pnpm --dir connect exec wrangler secret put GOOGLE_CLIENT_ID
+   pnpm --dir connect exec wrangler secret put GOOGLE_CLIENT_SECRET
+   ```
+4. Publish the app (**Audience**, **Publish app**), or only the test users named there can sign in.
+
 ## Email about zerohead
 
 An account can ask for news about zerohead by email, and nobody else is ever emailed (`plan/18`, PROTOCOL.md §13). The pieces here:
@@ -62,7 +77,8 @@ An account can ask for news about zerohead by email, and nobody else is ever ema
 - `src/marketing/record.ts`: the choice, the links and the limits. `src/marketing/resend.ts`: the settings, the confirmation email, the outbox and the webhook's check. `src/app.ts`: the routes, and the sign-up's `marketing_opt_in`. `src/index.ts`: `scheduled`, which the Cron Trigger in `wrangler.jsonc` runs every 5 minutes.
 - **Double opt-in.** A ticked box is `pending` and sends one email with a link (`/confirm-email#t=…`, a screen of the hosted app). Only the button on that screen makes the choice `on` and adds the contact at Resend. Opting out is immediate and is tried again until Resend takes it.
 - **Dormant without its settings.** With any of the four missing, choices are stored, nothing is sent, and `/webhooks/resend` answers `404`. Merging and deploying this changes nothing a person can see beyond the box.
-- **Settings** (all four): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM`, `RESEND_SEGMENT_ID`. `RESEND_API_URL` is only for a local run against a stand-in and takes a loopback `http` address; any other value is ignored.
+- **Codes for an account** (PROTOCOL.md §15, `src/account/codes.ts`) need only `RESEND_API_KEY` and `RESEND_FROM`. Tests: `test/account-codes.test.ts`.
+- **Settings for news** (all four): `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM`, `RESEND_SEGMENT_ID`. `RESEND_API_URL` is only for a local run against a stand-in and takes a loopback `http` address; any other value is ignored.
 - Tests: `test/marketing.test.ts` (the choice, dormant) and `test/marketing-resend.test.ts` (the email, the link, the limits, the outbox, the webhook), with a stand-in for Resend given as `fetch` and settings made up when they run. Nothing contacts Resend.
 
 ### Turning it on (the owner, once)

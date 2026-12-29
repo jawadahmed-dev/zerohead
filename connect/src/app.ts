@@ -35,7 +35,7 @@ import {
 } from "./db/pairing.js";
 import type { ComputerRecord, DeviceRecord } from "./db/repository.js";
 import type { Env } from "./env.js";
-import { getIssuer } from "./env.js";
+import { getIssuer, googleClient } from "./env.js";
 import { ConnectError, errorResponse } from "./errors.js";
 import { serveApp } from "./hosted-app.js";
 import { base64UrlDecode, constantTimeEqual, sha256Hex, utf8Encode } from "./crypto/encoding.js";
@@ -55,6 +55,17 @@ import {
   sealHook,
   type HookHeaders,
 } from "./hooks/seal.js";
+import { confirmEmail, prepareResetCode, resetPassword, sendConfirmCode } from "./account/codes.js";
+import {
+  ANDROID_PATH,
+  ASSET_LINKS,
+  CALLBACK_PATH,
+  exchangeCode,
+  finishGoogle,
+  START_PATH,
+  startGoogle,
+} from "./account/google.js";
+import { mailSettings, type ResendFetch } from "./email/send.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -64,7 +75,6 @@ import {
   verifyWebhook,
   WEBHOOK_MAX_BODY_BYTES,
   type Confirmation,
-  type ResendFetch,
 } from "./marketing/resend.js";
 import { renderReturnPage, returnPageHeaders, type ReturnPage } from "./pages/app-sign-in.js";
 import { devicePageHeaders, renderDeviceApprovalPage } from "./pages/device.js";
@@ -78,7 +88,7 @@ const APP_RETURN_MAX_QUERY = 8192;
 
 export interface AppOptions {
   pushFetch?: PushFetch;
-  /** Calls to Resend (plan/18). Tests give a stand-in; the service uses `fetch`. */
+  /** Calls to Resend (PROTOCOL.md §13, §15). Tests give a stand-in; the service uses `fetch`. */
   resendFetch?: ResendFetch;
 }
 
@@ -86,6 +96,7 @@ interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
+  email_confirmed: boolean;
 }
 
 function extractBearerToken(request: Request): string | null {
@@ -110,6 +121,7 @@ async function requireUserSession(
     id: session.user.id,
     email: session.user.email,
     name: session.user.name,
+    email_confirmed: session.user.emailVerified,
   };
 }
 
@@ -419,7 +431,7 @@ async function marketingView(env: Env, userId: string) {
 
 /** Work that goes on after the answer: the request does not wait for the email service. */
 function later(c: Context<{ Bindings: Env }>, work: Promise<unknown>): void {
-  const quiet = work.catch(() => console.error(JSON.stringify({ event: "marketing.later_failed" })));
+  const quiet = work.catch(() => console.error(JSON.stringify({ event: "later_failed" })));
   try {
     c.executionCtx.waitUntil(quiet);
   } catch {
@@ -494,7 +506,10 @@ export function createApp(options: AppOptions = {}) {
   app.get("/device", async (c) => {
     const userCode = c.req.query("user_code") ?? "";
     return c.html(
-      renderDeviceApprovalPage(userCode),
+      renderDeviceApprovalPage(userCode, {
+        google: googleClient(c.env) !== null,
+        problem: c.req.query("problem"),
+      }),
       200,
       await devicePageHeaders(new URL(getIssuer(c.env)).origin),
     );
@@ -567,6 +582,40 @@ export function createApp(options: AppOptions = {}) {
   app.post("/api/auth/device/approve", (c) => handleDeviceDecision(c, "approve"));
   app.post("/api/auth/device/deny", (c) => handleDeviceDecision(c, "deny"));
 
+  // --- Signing in with Google (PROTOCOL.md §16) ---
+
+  app.get("/v1/sign-in-options", (c) =>
+    c.json(
+      { password: true, google: googleClient(c.env) !== null, email_codes: mailSettings(c.env) !== null },
+      200,
+      { "Cache-Control": "no-store" },
+    ),
+  );
+
+  const signInPage = async (c: Context<{ Bindings: Env }>, page: ReturnPage, status: 200 | 400 | 404) =>
+    c.html(renderReturnPage(page), status, await returnPageHeaders(new URL(getIssuer(c.env)).origin));
+
+  app.get(START_PATH, async (c) => {
+    if (!googleClient(c.env)) return signInPage(c, "no_google", 404);
+    // A HEAD (a link check) starts nothing.
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await startGoogle(c.env, new URL(c.req.url).searchParams)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.get(CALLBACK_PATH, async (c) => {
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await finishGoogle(c.env, c.req.raw)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.post("/v1/sign-in/exchange", async (c) => {
+    const body = await parseJsonBody(c);
+    return c.json(await exchangeCode(c.env, body["code"], body["verifier"]), 200, { "Cache-Control": "no-store" });
+  });
+
+  // Android opens this address in the app. A browser shows it only when it did not.
+  app.get(ANDROID_PATH, (c) => signInPage(c, "open_app", 200));
+  app.get("/.well-known/assetlinks.json", (c) => c.json(ASSET_LINKS, 200, { "Cache-Control": "public, max-age=3600" }));
+
   // --- Better Auth routes ---
 
   app.all("/api/auth/*", async (c) => {
@@ -596,6 +645,38 @@ export function createApp(options: AppOptions = {}) {
       later(c, sendConfirmation(c.env, resendFetch, pending, clientAddress(c)));
     }
     return fromBrowser(c.req.raw) ? withoutSessionToken(answer) : answer;
+  });
+
+  // --- Codes by email: confirming the address, a new password (PROTOCOL.md §15) ---
+
+  app.post("/v1/me/email/code", async (c) => {
+    const user = await requireUserSession(c);
+    if (user.email_confirmed) return c.json({ sent: false, email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+    await sendConfirmCode(c.env, resendFetch, user.email, clientAddress(c));
+    return c.json({ sent: true, email_confirmed: false }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/me/email/confirm", async (c) => {
+    const user = await requireUserSession(c);
+    const body = await parseJsonBody(c);
+    if (!user.email_confirmed) await confirmEmail(c.env, user.email, body["code"]);
+    return c.json({ email_confirmed: true }, 200, { "Cache-Control": "no-store" });
+  });
+
+  // Public. The email goes after the answer, so neither its words nor its time say whether an
+  // account has the address.
+  app.post("/v1/password/code", async (c) => {
+    const email = (await parseJsonBody(c))["email"];
+    if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
+    const { send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c));
+    later(c, send());
+    return c.json({ accepted: true }, 200, { "Cache-Control": "no-store" });
+  });
+
+  app.post("/v1/password/reset", async (c) => {
+    const body = await parseJsonBody(c);
+    await resetPassword(c.env, body["email"], body["code"], body["password"]);
+    return c.json({ reset: true }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---
