@@ -54,6 +54,10 @@ on:
         description: The real Connect service, computer and browser together (pnpm --dir connect interop)
         type: boolean
         default: false
+      site:
+        description: The website's types, tests, export, links and policy
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -383,3 +387,33 @@ jobs:
             connect/interop-screenshots
           retention-days: 3
           if-no-files-found: ignore
+
+  site:
+    name: Website
+    if: inputs.site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm generate
+      - run: pnpm links
+      - run: node scripts/csp.mjs --verify out
