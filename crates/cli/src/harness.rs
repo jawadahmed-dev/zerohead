@@ -13,6 +13,8 @@ use zerohead_core::{AdapterKind, HarnessInfo, SignIn};
 use zerohead_server::harness::{HarnessOptions, Harnesses, state_words};
 use zerohead_store::Store;
 
+use crate::owner::{safe, safe_lines};
+
 /// `claude_code`, `claude-code` and `claude` all mean Claude Code.
 pub fn parse_name(name: &str) -> Result<AdapterKind, String> {
     match name.to_ascii_lowercase().replace('-', "_").as_str() {
@@ -85,10 +87,10 @@ pub fn status(home: &Path, only: Option<AdapterKind>) -> Result<()> {
 fn show(info: &HarnessInfo) {
     println!("{:<12} {}", info.label, state_words(info));
     if let Some(path) = &info.path {
-        println!("  where:   {path}");
+        println!("  where:   {}", safe(path));
     }
     if let Some(version) = &info.version {
-        println!("  version: {version}");
+        println!("  version: {}", safe(version));
     }
     if let Some(check) = &info.check {
         let sign_in = match check.sign_in {
@@ -98,14 +100,14 @@ fn show(info: &HarnessInfo) {
         };
         println!("  sign-in: {sign_in}");
         if let Some(problem) = &check.problem {
-            println!("  problem: {problem}");
+            println!("  problem: {}", safe_lines(problem));
         }
     }
     for note in &info.notes {
-        println!("  note:    {note}");
+        println!("  note:    {}", safe_lines(note));
     }
     if let Some(file) = &info.settings_file {
-        println!("  settings: zerohead's entry is in {file}");
+        println!("  settings: zerohead's entry is in {}", safe(file));
     }
 }
 
@@ -128,7 +130,7 @@ pub fn disconnect(home: &Path, kind: AdapterKind) -> Result<()> {
     let tools = harnesses(home)?;
     let (info, notice) = tools.disconnect(kind).or_else(fail)?;
     match notice {
-        Some(notice) => println!("{notice}"),
+        Some(notice) => println!("{}", safe_lines(&notice)),
         None => println!(
             "{} is disconnected. Agents that use it start no new run until you connect it again.",
             info.label
