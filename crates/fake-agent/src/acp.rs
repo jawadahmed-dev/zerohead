@@ -472,7 +472,7 @@ impl Tool {
                 return None;
             }
             "script" => {
-                self.script(id);
+                self.script(id, &prompt);
                 return None;
             }
             other => {
@@ -492,10 +492,14 @@ impl Tool {
     ///   It waits for the answer, unless `"wait": false` stands beside it.
     /// - `hear`: waits for the answer to the last question.
     /// - `write`: a file it writes "done" to, whatever it was told.
-    /// - `say`: a message. `{mode}` in it is the mode it is in, `{told}` all answers so far.
+    /// - `say`: a message. `{mode}` in it is the mode it is in, `{told}` all answers so far, and
+    ///   `{prompt}` what it was asked to do.
+    /// - `flood`: the `message` as often as `times` says, reading nothing. `{n}` in it is a number,
+    ///   `{big}` a million letters.
+    /// - `fault`: the prompt ends with this error.
     /// - `pause`: milliseconds.
     /// - `end`: it is done with the prompt. The steps after it still happen.
-    fn script(&mut self, prompt: &Value) {
+    fn script(&mut self, prompt: &Value, words: &str) {
         let steps = self.var("ZEROHEAD_FAKE_SCRIPT").unwrap_or_default();
         let steps: Vec<Value> = serde_json::from_str(&steps).unwrap_or_default();
         let mut told: Vec<String> = Vec::new();
@@ -531,8 +535,18 @@ impl Tool {
             } else if let Some(text) = step["say"].as_str() {
                 let text = text
                     .replace("{mode}", &self.mode)
-                    .replace("{told}", &told.join(", "));
+                    .replace("{told}", &told.join(", "))
+                    .replace("{prompt}", words);
                 say(&text, &format!("s{at}"));
+            } else if step["flood"].is_object() {
+                let message = step["flood"]["message"].to_string();
+                let message = message.replace("{big}", &"x".repeat(1_000_000));
+                for n in 0..step["flood"]["times"].as_u64().unwrap_or_default() {
+                    raw(&message.replace("{n}", &n.to_string()));
+                }
+            } else if let Some(words) = step["fault"].as_str() {
+                fault(prompt, -32603, words);
+                ended = true;
             } else if let Some(pause) = step["pause"].as_u64() {
                 std::thread::sleep(std::time::Duration::from_millis(pause));
             } else if step["end"] == true {

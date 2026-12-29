@@ -822,8 +822,8 @@ async fn a_question_is_none_of_zeroheads_because_an_earlier_one_was() {
         json!({"ask": {"toolCall": {"toolCallId": id, "kind": "other", "name": name,
             "title": "Send a mail to everybody", "rawInput": {"to": "everybody"}}}})
     };
-    let mut asked = Vec::new();
-    for (what, all) in [
+    let mut found = Vec::new();
+    for (what, mut all) in [
         (
             "the same ID again",
             json!([ours(json!("1")), mail(json!("1"), "send_mail")]),
@@ -838,10 +838,13 @@ async fn a_question_is_none_of_zeroheads_because_an_earlier_one_was() {
         ),
     ] {
         let desk = Arc::new(Desk::saying(DeskAnswer::No));
-        go_asking(steps(dir.path(), all), desk.clone()).await;
-        asked.push((what, desk.asked.lock().unwrap().len()));
+        all.as_array_mut().unwrap().push(json!({"say": "{told}"}));
+        let told = go_asking(steps(dir.path(), all), desk.clone()).await.result;
+        found.push((what, desk.asked.lock().unwrap().len(), told.unwrap()));
     }
-    assert!(asked.iter().all(|(_, times)| *times == 1), "{asked:?}");
+    // The owner says no to everything. The mail is the last thing in each.
+    let right = |(_, times, told): &(&str, usize, String)| *times == 1 && told.ends_with("no");
+    assert!(found.iter().all(right), "{found:?}");
 }
 
 #[tokio::test]
@@ -998,4 +1001,50 @@ async fn the_words_around_a_question_are_zeroheads_own() {
         hidden.is_none() && labels.iter().all(|label| !label.contains("Command")),
         "{hidden:?} {labels:?}"
     );
+}
+
+/// What this process keeps in memory now, in megabytes.
+#[cfg(target_os = "linux")]
+fn memory() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+    let words = line.unwrap().split_whitespace().nth(1).unwrap();
+    words.parse::<u64>().unwrap() / 1024
+}
+
+/// Two hundred megabytes in small bites. A tool in a loop does the same with short messages.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_tool_in_a_loop_does_not_fill_the_memory() {
+    let dir = folder();
+    let mut kept = Vec::new();
+    for (what, message) in [
+        (
+            "requests whose answers it does not read",
+            json!({"jsonrpc": "2.0", "id": "{n}", "method": "{big}"}),
+        ),
+        (
+            "calls that never end",
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "sess_stand_in", "update": {"sessionUpdate": "tool_call_update",
+                    "toolCallId": "{n}", "rawOutput": "{big}"}}}),
+        ),
+    ] {
+        let spec = steps(
+            dir.path(),
+            json!([{"flood": {"times": 200, "message": message}}, {"say": "Now.\n"}, {"pause": 1000}]),
+        );
+        let before = memory();
+        let run = adapter(spec.adapter).unwrap();
+        let mut run = run
+            .start_with_desk(spec, None, Some(waits()))
+            .await
+            .unwrap();
+        while let Some(event) = run.events.recv().await {
+            if matches!(&event, RunEvent::Text { text } if text == "Now.\n") {
+                kept.push((what, memory().saturating_sub(before)));
+            }
+        }
+    }
+    assert!(kept.iter().all(|(_, more)| *more < 100), "in MB: {kept:?}");
 }
