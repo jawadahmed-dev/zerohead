@@ -137,14 +137,18 @@ export class Change {
       .bind(...args, this.id));
   }
 
-  async commit(): Promise<boolean> {
-    const [claim] = await this.db.batch([
+  async commitWithResults() {
+    const [claim, ...results] = await this.db.batch([
       this.db.prepare(`INSERT INTO trust_claims SELECT ? WHERE ${this.conditions.join(" AND ")}`)
         .bind(this.id, ...this.values),
       ...this.writes,
       this.db.prepare(`DELETE FROM trust_claims WHERE mutation = ?`).bind(this.id),
     ]);
-    return claim!.meta.changes === 1;
+    return claim!.meta.changes === 1 ? results : null;
+  }
+
+  async commit(): Promise<boolean> {
+    return (await this.commitWithResults()) !== null;
   }
 
   async possible(): Promise<boolean> {
@@ -204,21 +208,24 @@ export class Change {
       AND (server_id IS NULL OR server_id = ?) AND ${allowed})`,
       this.user, host.computerId, base64UrlEncode(hexDecode(host.hostKey)), host.serverId, now - DAY,
       ...(itself ? [] : [requester, Number(direct), this.user]));
-    this.write(`UPDATE computers SET server_id = ?, state = 'active', reserved_by = NULL,
-      attached_device_id = (SELECT id FROM devices WHERE user_id = ? AND key_id = ?), updated_at = ?
-      WHERE user_id = ? AND id = ?`, host.serverId, this.user, host.app, now, this.user, host.computerId);
+    this.write(`UPDATE computers SET server_id = ?, state = 'active', reserved_by = NULL, reserved_session = NULL,
+      attached_device_id = (SELECT id FROM devices WHERE user_id = ? AND key_id = ?), updated_at = ?, name = ?
+      WHERE user_id = ? AND id = ?`, host.serverId, this.user, host.app, now, host.name, this.user, host.computerId);
   }
 }
 
 /** Only the computer can vouch for the app beside it. Consume the grant in the same
  * transaction as the entry, so a preflight cannot spend it. */
-export function join(change: Change, host: HostRecord, now: number) {
+export function updateHost(change: Change, host: HostRecord, now: number, joining: boolean) {
   const args = [change.user, host.computerId, base64UrlEncode(hexDecode(host.hostKey)), host.serverId];
   const same = `user_id = ? AND id = ? AND public_key = ? AND server_id = ? AND state = 'active'`;
-  change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same} AND local_app = ? AND local_app_until > ?)`,
-    ...args, host.app, now);
-  change.write(`UPDATE computers SET updated_at = ?, local_app = NULL, local_app_until = NULL, attached_device_id =
-    (SELECT id FROM devices WHERE user_id = ? AND key_id = ?) WHERE ${same}`, now, change.user, host.app, ...args);
+  if (joining) {
+    change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same} AND local_app = ? AND local_app_until > ?)`,
+      ...args, host.app, now);
+    change.write(`UPDATE computers SET local_app = NULL, local_app_until = NULL WHERE ${same}`, ...args);
+  } else change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same})`, ...args);
+  change.write(`UPDATE computers SET updated_at = ?, name = ?, attached_device_id =
+    (SELECT id FROM devices WHERE user_id = ? AND key_id = ?) WHERE ${same}`, now, host.name, change.user, host.app, ...args);
 }
 
 export function installations(list: Pick<TrustList, "devices" | "hosts">): number {

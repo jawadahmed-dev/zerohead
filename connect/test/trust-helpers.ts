@@ -42,6 +42,8 @@ export async function candidate(user: string) {
 }
 
 interface Answer {
+  request: string;
+  cleared: { computers: number; devices: number };
   error: { code: string; details: Record<string, unknown> };
   list: Head;
   entries: string[];
@@ -127,10 +129,10 @@ export async function fixture(confirmed = true) {
   }
   async function reset() {
     const email = owner.user.email;
-    await call(session, "password/code", { email });
+    const { request } = await call(session, "password/code", { email });
     const password = `new-${crypto.randomUUID()}`;
-    await call(session, "password/reset", { email, code: mail.at(-1)!.subject.slice(0, 9), password });
+    await call(session, "password/reset", { email, request, code: mail.at(-1)!.subject.slice(0, 9), password });
     return login(password);
   }
-  return { user, session, mail, first, recovery, input, list, begin, call, host, request, add, code, login, reset };
+  return { user, email: owner.user.email, session, mail, first, recovery, input, list, begin, call, host, request, add, code, login, reset };
 }
