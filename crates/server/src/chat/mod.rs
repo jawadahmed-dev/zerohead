@@ -62,6 +62,8 @@ struct BaseUrls {
 pub(crate) struct ChatRuntime {
     changes: broadcast::Sender<ChatBridgeStatus>,
     wake: Arc<Notify>,
+    /// A WhatsApp message was kept for later ([`run_kept_hooks`]).
+    kept: Notify,
     urls: StdMutex<BaseUrls>,
 }
 
@@ -70,6 +72,7 @@ impl ChatRuntime {
         Self {
             changes: broadcast::channel(32).0,
             wake: Arc::new(Notify::new()),
+            kept: Notify::new(),
             urls: StdMutex::new(BaseUrls::default()),
         }
     }
@@ -567,10 +570,10 @@ const MAX_WHATSAPP_HOOK_FUTURE_MS: i64 = 5 * 60 * 1000;
 pub(crate) enum WhatsappHook {
     /// For another consumer (e.g. Composio).
     NotOurs,
-    /// Handled, or refused for good.
+    /// Handled, refused for good, or kept here until nothing holds the agents any more.
     Done,
-    /// Something holds the agents. It has to be handed in again when that ends.
-    Held,
+    /// It could not be kept now. It has to be handed in again.
+    Later,
 }
 
 /// Entry point for Connect-relayed WhatsApp webhook payloads (`connect/PROTOCOL.md` §12.6).
@@ -583,10 +586,11 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
     if !is_whatsapp_webhook(raw_body) {
         return WhatsappHook::NotOurs;
     }
-    let _writing = state.backup.access.read().await;
-    if state.engine.agents_held() {
-        return WhatsappHook::Held;
-    }
+    // Nothing is written while a file with everything is made. That is no reason to let whatever
+    // came after this message wait too.
+    let Ok(_writing) = state.backup.access.try_read() else {
+        return WhatsappHook::Later;
+    };
     let now = now_ms();
     if now.saturating_sub(received_at_ms) > MAX_WHATSAPP_HOOK_AGE_MS
         || received_at_ms > now.saturating_add(MAX_WHATSAPP_HOOK_FUTURE_MS)
@@ -626,6 +630,95 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
         return WhatsappHook::Done;
     }
 
+    // Behind those that came before it, also when the hold is over already.
+    let store = &state.store;
+    if state.engine.agents_held() || !matches!(store.next_kept_chat_hook(), Ok(None)) {
+        if !is_for_the_owner(&bridge, raw_body, now) {
+            return WhatsappHook::Done;
+        }
+        let (store, body) = (state.store.clone(), raw_body.to_vec());
+        let kept =
+            tokio::task::spawn_blocking(move || store.keep_chat_hook(&body, received_at_ms, now));
+        return match kept.await {
+            Ok(Ok(true)) => {
+                state.chat.kept.notify_one();
+                WhatsappHook::Done
+            }
+            Ok(Ok(false)) => {
+                tracing::warn!("too many WhatsApp messages wait for the end of the hold");
+                WhatsappHook::Later
+            }
+            _ => {
+                tracing::error!("a WhatsApp message could not be kept");
+                WhatsappHook::Later
+            }
+        };
+    }
+    handle_whatsapp_messages(state, raw_body).await;
+    WhatsappHook::Done
+}
+
+/// Whether anything in it would be handled: a message of the paired person, or an answer to the
+/// pairing code that waits. Nobody else's words are kept.
+fn is_for_the_owner(bridge: &StoredChatBridge, raw_body: &[u8], now: i64) -> bool {
+    let pairing = bridge.pair_code_expires_at.is_some_and(|at| at > now);
+    parse_whatsapp_webhook(raw_body)
+        .iter()
+        .any(|inbound| match inbound {
+            WhatsappInbound::Text { wa_id, text, .. } => {
+                bridge.paired_chat_id.as_ref() == Some(wa_id)
+                    || (pairing
+                        && (text.trim_start().get(..5))
+                            .is_some_and(|word| word.eq_ignore_ascii_case("/pair")))
+            }
+            WhatsappInbound::ButtonReply { wa_id, .. } => {
+                bridge.paired_chat_id.as_ref() == Some(wa_id)
+            }
+        })
+}
+
+/// Handles the WhatsApp messages that came during a hold, one after the other, once it is over.
+async fn run_kept_hooks(state: AppState) {
+    loop {
+        if !wait_until_released(&state).await {
+            return;
+        }
+        let writing = state.backup.access.read().await;
+        if state.engine.agents_held() {
+            continue;
+        }
+        let next = match state.store.next_kept_chat_hook() {
+            Ok(Some(kept)) => {
+                let age = now_ms().saturating_sub(kept.received_at);
+                if age <= zerohead_store::CHAT_KEPT_HOOK_LIFETIME_MS {
+                    handle_whatsapp_messages(&state, &kept.body).await;
+                }
+                // Afterwards: each message is known by its ID, so one that was handled before
+                // the computer stopped is not handled twice.
+                state.store.drop_kept_chat_hook(kept.id).map(|()| true)
+            }
+            none => none.map(|_| false),
+        };
+        drop(writing);
+        let wait = async {
+            match &next {
+                Ok(true) => {}
+                Ok(false) => state.chat.kept.notified().await,
+                Err(error) => {
+                    tracing::error!(%error, "could not go through the kept WhatsApp messages");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
+        };
+        tokio::select! {
+            () = state.shutdown.cancelled() => return,
+            () = wait => {}
+        }
+    }
+}
+
+/// Handles what is in a webhook whose signature was checked.
+async fn handle_whatsapp_messages(state: &AppState, raw_body: &[u8]) {
     for inbound in parse_whatsapp_webhook(raw_body) {
         match inbound {
             WhatsappInbound::Text {
@@ -693,7 +786,6 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
             }
         }
     }
-    WhatsappHook::Done
 }
 
 async fn deliver_reply(
@@ -765,12 +857,14 @@ pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
         let mirror = tokio::spawn(run_event_mirror(state.clone()));
         let tg = tokio::spawn(run_telegram_poller(state.clone()));
         let slack = tokio::spawn(run_slack_socket(state.clone()));
+        let kept = tokio::spawn(run_kept_hooks(state.clone()));
         let prune = tokio::spawn(run_pruner(state.clone()));
 
         state.shutdown.cancelled().await;
         mirror.abort();
         tg.abort();
         slack.abort();
+        kept.abort();
         prune.abort();
     })
 }
@@ -795,8 +889,13 @@ async fn run_pruner(state: AppState) {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             _ = tick.tick() => {
-                let _writing=state.backup.access.read().await;
-                if state.engine.agents_held() {continue;}
+                let _writing = state.backup.access.read().await;
+                if let Err(error) = state.store.drop_late_chat_hooks(now_ms()) {
+                    tracing::warn!(%error, "could not let go of old WhatsApp messages");
+                }
+                if state.engine.agents_held() {
+                    continue;
+                }
                 let store = state.store.clone();
                 let _ = tokio::task::spawn_blocking(move || store.prune_chat_bridge_state(now_ms())).await;
             }
@@ -806,24 +905,22 @@ async fn run_pruner(state: AppState) {
 
 async fn run_event_mirror(state: AppState) {
     let mut events = state.engine.subscribe();
+    // Something may have happened that the chats do not show: during a hold, while too much
+    // happened at once, or before this server started.
+    let mut behind = true;
+    let mut look = tokio::time::interval(Duration::from_secs(1));
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let published = tokio::select! {
             () = state.shutdown.cancelled() => return,
+            _ = look.tick(), if behind => {
+                behind = !catch_up(&state).await;
+                continue;
+            }
             ev = events.recv() => match ev {
-                // The next event after a hold brings the Inbox up to date as a whole.
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_))
-                    if state.engine.agents_held() => continue,
                 Ok(p) => p,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let _writing = state.backup.access.read().await;
-                    if state.engine.agents_held() {
-                        continue;
-                    }
-                    if let Ok(companies) = state.store.list_companies() {
-                        for company in companies {
-                            sync_company_inbox(&state, &company.id).await;
-                        }
-                    }
+                    behind = true;
                     continue;
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
@@ -831,6 +928,7 @@ async fn run_event_mirror(state: AppState) {
         };
         let _writing = state.backup.access.read().await;
         if state.engine.agents_held() {
+            behind = true;
             continue;
         }
         match published.event {
@@ -855,6 +953,46 @@ async fn run_event_mirror(state: AppState) {
             }
         }
     }
+}
+
+/// Sends everything that is open and was not delivered, and changes what was delivered and is
+/// answered by now. `false` while something holds the agents: then it has to be done again.
+async fn catch_up(state: &AppState) -> bool {
+    let paired = |platform| {
+        (state.store.get_chat_bridge(platform))
+            .is_ok_and(|bridge| bridge.is_some_and(|bridge| bridge.paired_chat_id.is_some()))
+    };
+    if !ChatPlatform::ALL.into_iter().any(paired) {
+        return true;
+    }
+    let Ok(companies) = state.store.list_companies() else {
+        return false;
+    };
+    for company in companies {
+        // For each company anew, so that an export does not wait for all of them.
+        let _writing = state.backup.access.read().await;
+        if state.engine.agents_held() {
+            return false;
+        }
+        sync_company_inbox(state, &company.id).await;
+        let Ok(db) = state.store.company(&company.id) else {
+            continue;
+        };
+        let cards = db.list_ui_blocks(&zerohead_core::UiBlocksListParams {
+            company_id: company.id.clone(),
+            task_id: None,
+            assistant_thread_id: None,
+            status: None,
+        });
+        // What was delivered is remembered for so long. An older card would be sent again.
+        let since = now_ms().saturating_sub(zerohead_store::CHAT_DELIVERY_RETENTION_MS);
+        for card in cards.unwrap_or_default() {
+            if card.created_at > since {
+                handle_ui_block_event(state, &company.id, &card).await;
+            }
+        }
+    }
+    true
 }
 
 /// Reloads a company's live Inbox from SQLite (matching `live.rs`) so system-generated items

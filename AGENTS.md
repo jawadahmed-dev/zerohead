@@ -579,7 +579,7 @@ Needs stable Rust 1.89 or newer. Run from the repo root.
 | Build | `cargo build --workspace` |
 | Test | `cargo test --workspace` (one crate: `cargo test -p zerohead-server`) |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
-| Lint for macOS and Windows, from Linux | `scripts/cross-lint.sh` (once: `rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc`). Run it when a change has code that is only used on one system |
+| Lint for macOS and Windows, from Linux | On GitHub `-f cross=true` of `branch-tests.yml`, or `scripts/cross-lint.sh` (once: `rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc`). Run it when a change has code that is only used on one system |
 | Format | `cargo fmt --all` (CI runs `cargo fmt --all --check`) |
 | Regenerate TypeScript types | `cargo test -p zerohead-core`, then commit `contract/generated/` |
 | Run the server | `cargo run -p zerohead -- serve` (settings: `plan/05` §2). If an installed zerohead runs, add `--port` and `--home` |
