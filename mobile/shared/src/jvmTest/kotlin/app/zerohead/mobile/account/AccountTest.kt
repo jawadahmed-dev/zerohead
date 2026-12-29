@@ -173,6 +173,23 @@ class AccountTest {
         assertNull(again.newCode)
     }
 
+    /** The first entry says when the list began, so Connect takes none from a device with a wrong clock. */
+    @Test
+    fun aDeviceWithAWrongDateIsToldSo() = world {
+        val platform = MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")
+        var ahead = 2 * 86_400_000L
+        val account = Account(platform, scope, computers, 5.milliseconds, { service.now() + ahead })
+        account.signUp(EMAIL, PASSWORD)
+        account.entering().confirmEmail("123456")
+        assertTrue("The date on this device is wrong" in assertIs<EnterStep.Failed>(account.entering().step.value).words)
+        assertNull(service.list)
+        // Set right, and tried again with new keys.
+        ahead = 0
+        account.entering().begin()
+        assertEquals(service.list, assertNotNull(account.member).state.value.list)
+        assertNotNull(account.newCode)
+    }
+
     @Test
     fun anAnswerThatIsLostLosesNothing() = world {
         val (platform, account) = device("Pixel 9")

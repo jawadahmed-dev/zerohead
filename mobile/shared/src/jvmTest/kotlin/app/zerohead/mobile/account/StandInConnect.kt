@@ -196,6 +196,11 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         return held
     }
 
+    /** A list that is begun says when, and that has to be about now (PROTOCOL.md §18.4). */
+    private fun aboutNow(entry: String) {
+        if (readEntry(entry.fromBase64Url()).entry.at !in now() - 7 * 86_400_000L..now() + 86_400_000L) throw Refused(400, "entry_refused", of("reason" to "clock"))
+    }
+
     private fun begin(entry: String, made: TrustList, hash: String): Device {
         list = made
         entries = mutableListOf(entry)
@@ -402,6 +407,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                     if (entries.first() != entry) throw Refused(409, "list_exists")
                     return of("device" to null, "list" to head())
                 }
+                aboutNow(entry)
                 if (computers.any { !it.waiting } && computers.none { it.credential == (body["computer_credential"] as? JsonPrimitive)?.content }) throw Refused(403, "computer_credential_needed")
                 begin(entry, TrustList.start(entry.fromBase64Url()), hash)
                 of("device" to of("id" to devices.last().id), "list" to head())
@@ -421,6 +427,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                 session(token)
                 if (body.word("code") != "12345678") throw Refused(400, "invalid_code")
                 if (restart != null) throw Refused(409, "restart_waiting")
+                aboutNow(body.word("entry"))
                 val waits = Triple(now + 7 * 86_400_000L, body.word("entry"), body.word("credential_hash"))
                 if (devices.any { !it.gone && (it.seen ?: 0) > now - 30 * 86_400_000L }) {
                     restart = waits
