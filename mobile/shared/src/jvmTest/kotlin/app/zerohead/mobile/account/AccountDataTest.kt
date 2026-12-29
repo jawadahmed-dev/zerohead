@@ -164,6 +164,8 @@ class AccountDataTest {
         assertEquals("server-from-file", host.serverId)
         assertEquals(host.computerId, beside.computerId)
         assertEquals(false, service.list!!.removedHosts[before])
+        // It was registered once, or the credential of the one in the list would be lost.
+        assertEquals(listOf(host.computerId), service.computers.map { it.id })
     }
 
     @Test
