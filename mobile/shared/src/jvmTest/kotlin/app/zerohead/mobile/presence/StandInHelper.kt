@@ -1,9 +1,10 @@
 package app.zerohead.mobile.presence
 
 import java.nio.file.Path
-import kotlin.io.path.appendText
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.readLines
 import kotlin.io.path.writeLines
+import kotlin.io.path.writeText
 import kotlin.system.exitProcess
 
 /**
@@ -14,7 +15,7 @@ fun main(args: Array<String>) {
     val folder = Path.of(args.single())
     while (true) {
         val line = readlnOrNull() ?: return
-        folder.resolve("heard").appendText("$line\n")
+        folder.resolve("heard").writeText("$line\n", options = arrayOf(StandardOpenOption.CREATE, StandardOpenOption.APPEND))
         val script = folder.resolve("script")
         val lines = script.readLines()
         script.writeLines(lines.drop(1))
