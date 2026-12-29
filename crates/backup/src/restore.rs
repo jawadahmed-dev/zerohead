@@ -208,7 +208,15 @@ pub(crate) fn validate(next: &Path, info: &RestoreCheck, progress: &Progress<'_>
 fn sync_tree(root: &Path) -> Result<()> {
     #[cfg(target_os = "linux")]
     rustix::fs::syncfs(File::open(root)?).map_err(std::io::Error::from)?;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        // Large payloads used write-through handles. The marker is the last write.
+        File::options()
+            .write(true)
+            .open(root.join(Store::RESTORE_HOLD))?
+            .sync_all()?;
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
     {
         let mut dirs = vec![root.to_path_buf()];
         while let Some(dir) = dirs.pop() {
@@ -225,6 +233,9 @@ fn sync_tree(root: &Path) -> Result<()> {
 }
 
 pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
+    if folder.is_dir() {
+        zerohead_runner::git::check_tree(folder).map_err(|_| Error::Unsafe)?;
+    }
     let git = folder.join(".git");
     if !git.try_exists()? {
         return Ok(());
@@ -355,6 +366,17 @@ fn report_failure(home: &Path) -> Result<()> {
     Ok(())
 }
 
+fn retain_recovery(home: &Path, dir: &Path) -> Result<()> {
+    // Even if the undo was interrupted after the last old file came back, the other
+    // tree might contain newer work. It is never part of the temporary-file sweep.
+    let path = home.join(format!(
+        "{PREVIOUS}recovery-{}",
+        zerohead_core::DeviceId::new()
+    ));
+    fs::rename(dir, path)?;
+    crate::sync_folder(home)
+}
+
 /// Called after dropping every handle opened by a failed start, still under server.lock.
 pub fn failed_start(home: &Path) -> Result<()> {
     if !installed(home) {
@@ -389,7 +411,7 @@ pub fn apply_pending(home: &Path) -> Result<()> {
         && !dir.join("placing").try_exists()?
     {
         report_failure(home)?;
-        return discard(home, &dir);
+        return retain_recovery(home, &dir);
     }
     for folder in [&old, &next] {
         directory(folder)?;
@@ -442,16 +464,7 @@ pub fn apply_pending(home: &Path) -> Result<()> {
     report_failure(home)?;
     // An interrupted start may have written useful data. Never put that tree into the
     // disposable staging sweep. Keep both versions if anything was placed at all.
-    if next.join("instance.sqlite").exists() {
-        let path = home.join(format!(
-            "{PREVIOUS}recovery-{}",
-            zerohead_core::DeviceId::new()
-        ));
-        fs::rename(&dir, path)?;
-        crate::sync_folder(home)?;
-    } else {
-        discard(home, &dir)?;
-    }
+    retain_recovery(home, &dir)?;
     result
 }
 

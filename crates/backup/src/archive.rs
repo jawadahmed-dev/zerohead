@@ -430,7 +430,11 @@ fn unpack(
         let mut output = if let Some(root) = staging {
             let path = root.join(&name);
             fs::create_dir_all(path.parent().ok_or(Error::Unsafe)?)?;
-            let file = private::create_private(&path)?;
+            let file = if phase == BackupPhase::Restoring {
+                private::create_restored(&path)?
+            } else {
+                private::create_private(&path)?
+            };
             #[cfg(unix)]
             if h.mode().unwrap_or(0) & 0o100 != 0
                 && name.contains("/agents/")

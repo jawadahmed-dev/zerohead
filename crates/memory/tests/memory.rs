@@ -409,6 +409,33 @@ fn critical_conflicting_undo_keeps_dirty_user_edit() {
 }
 
 #[test]
+fn managed_git_refuses_program_settings_and_nested_repositories_before_sync() {
+    let (dir, repo) = setup();
+    let root = dir.path().join("memory");
+    let config = root.join(".git/config");
+    let original = fs::read_to_string(&config).unwrap();
+    for section in [
+        "[filter \"example\"]\nclean = disabled",
+        "[diff]\nexternal = disabled",
+        "[core]\nsshCommand = disabled",
+        "[include]\npath = other",
+        "[includeIf \"gitdir:*\"]\npath = other",
+        "[merge \"example\"]\ndriver = disabled",
+    ] {
+        fs::write(&config, format!("{original}\n{section}\n")).unwrap();
+        assert!(repo.sync_external().is_err(), "{section}");
+    }
+    fs::write(config, original).unwrap();
+    for name in [".GiT", "git~1"] {
+        let path = root.join("knowledge").join(name);
+        fs::write(&path, "ignored").unwrap();
+        assert!(repo.sync_external().is_err());
+        fs::remove_file(path).unwrap();
+    }
+    repo.sync_external().unwrap();
+}
+
+#[test]
 fn critical_git_commands_ignore_repository_local_hooks_and_excludes() {
     let (d, r) = setup();
     let repo = d.path().join("memory");

@@ -474,17 +474,21 @@ pub(crate) fn optional(name: &str) -> bool {
 }
 
 fn nested_git(name: &str) -> bool {
-    let components = name.split('/').collect::<Vec<_>>();
+    if !name.split('/').any(zerohead_runner::git::git_name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    let components = lower.split('/').collect::<Vec<_>>();
     let inner = match components.as_slice() {
         ["skills", rest @ ..]
         | ["companies", _, "memory", rest @ ..]
         | ["companies", _, "agents", _, "memory", rest @ ..] => rest,
         _ => return false,
     };
-    inner
-        .iter()
-        .enumerate()
-        .any(|(i, part)| zerohead_runner::git::git_name(part) && !(i == 0 && *part == ".git"))
+    inner.iter().enumerate().any(|(i, part)| {
+        zerohead_runner::git::git_name(part)
+            && !(i == 0 && name.split('/').nth(components.len() - inner.len()) == Some(".git"))
+    })
 }
 
 fn excluded(name: &str, directory: bool) -> bool {

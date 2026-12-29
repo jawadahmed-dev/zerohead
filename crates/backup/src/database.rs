@@ -47,7 +47,18 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
         [saved.to_str().ok_or(Error::Unsafe)?],
     )?;
     let tx = db.transaction()?;
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| r.get::<_,bool>(0))? && !(old.join(Store::RESTORE_HOLD).is_file() && tx.query_row("SELECT EXISTS(SELECT 1 FROM here.agent_holds WHERE reason='restored') AND EXISTS(SELECT 1 FROM here.settings WHERE key='restore_checklist') AND NOT EXISTS(SELECT 1 FROM here.settings WHERE key='restore_started')",[],|r|r.get::<_,bool>(0))?) {
+    let occupied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| {
+        r.get(0)
+    })?;
+    let never_started = old.join(Store::RESTORE_HOLD).is_file()
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM here.agent_holds WHERE reason='restored')
+         AND EXISTS(SELECT 1 FROM here.settings WHERE key='restore_checklist')
+         AND NOT EXISTS(SELECT 1 FROM here.settings WHERE key='restore_started')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if occupied && !never_started {
         return Err(Error::Companies);
     }
     for table in [
@@ -152,8 +163,8 @@ const PRIVATE: &str = "
 
 fn clear_local_data(db: &Connection) -> Result<()> {
     db.execute_batch(PRIVATE)?;
-    // A disputed list and the rejected heads are device data too. Older snapshots
-    // and the minimal account stand-in have neither table.
+    // Earlier installations can lack the queue. Never move a signed delivery, alternate
+    // list or rejected list head to the computer that is being set up.
     for table in ["trust_branch", "trust_rejected", "chat_kept_hooks"] {
         if db.table_exists(Some("main"), table)? {
             db.execute(&format!("DELETE FROM {table}"), [])?;
@@ -233,6 +244,18 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
         }
     })?;
     clear_local_data(&db)?;
+    // ANALYZE rows can hold samples of the data we just removed. They are optional,
+    // and SQLite will rebuild them locally when needed.
+    for table in [
+        "sqlite_stat1",
+        "sqlite_stat2",
+        "sqlite_stat3",
+        "sqlite_stat4",
+    ] {
+        if db.table_exists(Some("main"), table)? {
+            db.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+    }
     db.execute_batch("VACUUM")?;
     let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
     if ids.is_empty() {

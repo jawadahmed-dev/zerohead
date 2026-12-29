@@ -97,6 +97,12 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     fs::write(worktree.join("plan"), "Second\n").unwrap();
     fs::write(worktree.join("new"), "Another\n").unwrap();
     let company_db = Connection::open(company.join("company.sqlite")).unwrap();
+    company_db.execute_batch(r#"
+        INSERT INTO agents(id,name,title,adapter,adapter_config,heartbeat_interval_s,created_at,updated_at)
+         VALUES ('helper','Helper','Test','process','{"command":["program","--check","two words"],"env":{"TEST_NAME":"never-print-this"}}',3600,1,1);
+        UPDATE projects SET environment='ssh',environment_config='{"host":"remote.example.invalid","remote_path":"/work","identity_file":"/old/key"}';
+        INSERT INTO connectors(id,slug,name,url,auth,approval,created_at,updated_at) VALUES ('mcp','custom','Reports','https://reports.example.invalid/tools','none','always',1,1);
+    "#).unwrap();
     company_db.execute("INSERT INTO tasks(id,number,title,status,kind,priority,created_by,created_at,updated_at) VALUES ('task',1,'Design','todo','work','normal','owner',1,1)",[]).unwrap();
     company_db.execute("INSERT INTO task_worktrees(task_id,project_id,path,branch,base_branch,base_commit,created_at,updated_at) VALUES ('task',?1,?2,'topic','main','base',1,1)", [project.id.as_str(),worktree.to_str().unwrap()]).unwrap();
     company_db
@@ -182,6 +188,12 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     ));
     let home = temp.path().join("to");
     let empty = Store::open(&home).unwrap();
+    Connection::open(home.join("instance.sqlite")).unwrap().execute_batch(r#"
+        INSERT INTO harness_connections(harness,path,version,connected_at) VALUES ('acp_copilot','/here/copilot','1',1);
+        INSERT INTO harness_details(harness,args) VALUES ('acp_copilot','["--here"]');
+        INSERT INTO browser_config(id,binary_path,updated_at) VALUES(1,'/here/browser',1);
+        INSERT INTO voice_config(id,mode,whisper_path,updated_at) VALUES(1,'local','/here/voice',1);
+    "#).unwrap();
     empty.set_setting("existing", "here").unwrap();
     fs::write(home.join("connect-link.json"), "old host").unwrap();
     let damaged = temp.path().join("damaged");
@@ -230,6 +242,39 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     apply_pending(&home).unwrap();
     let restored = Store::open(&home).unwrap();
     let list = checklist(&restored).unwrap();
+    assert!(
+        list.programs
+            .iter()
+            .any(|s| s.contains("program") && s.contains("two words"))
+    );
+    assert!(
+        list.programs
+            .iter()
+            .any(|s| s.contains("/here/copilot") && s.contains("--acp") && s.contains("--here"))
+    );
+    assert!(list.programs.iter().any(|s| s == "/here/browser"));
+    assert!(list.programs.iter().any(|s| s == "/here/voice"));
+    assert!(
+        list.addresses
+            .iter()
+            .any(|s| s.contains("remote.example.invalid"))
+    );
+    assert!(
+        list.addresses
+            .iter()
+            .any(|s| s.contains("reports.example.invalid/tools"))
+    );
+    assert!(list.routines.iter().any(|s| s.contains("3600")));
+    assert!(
+        list.environment_names
+            .iter()
+            .any(|s| s.contains("TEST_NAME"))
+    );
+    assert!(
+        !serde_json::to_string(&list)
+            .unwrap()
+            .contains("never-print-this")
+    );
     assert!(list.held && list.whisper && list.ai_tools.contains(&"pi".to_owned()));
     assert_eq!(list.project_folders[0].path, "/another/folder");
     assert_eq!(restored.list_companies().unwrap().len(), 2);

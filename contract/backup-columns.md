@@ -7,6 +7,8 @@
 - **Work:** reset `projects.path`, remove host mounts and SSH identity paths from `environment_config`, list SSH destinations and external folders. Replace `task_worktrees` with separate patches and bundles. Clear `runs.pid`, `process_started_at` and `runtime_handle`; session, lane and folder metadata are history. Remove `personal_skill_sources` and `skill_sources` after listing their paths. `agents.adapter_config` loses AI tool command overrides; keep process commands and HTTP destinations, and list these, check-ins, enabled routines and environment names. Keep environment and header values private. Never start work on the strength of a pending approval, automation claim or saved session.
 - **Connections:** `connector.key` travels for sealed keys in `openrouter_config`, `composio_config`, `connectors`, `connector_sign_ins`, `tracker_integrations`, chat and voice. List custom connector addresses. Clear Composio hook settings and local CLI identity, pause `triggers`, disable tracker webhooks, and require a new direct sign-in (`needs_sign_in=1`, `renewing=0`). Historical links, invocation arguments, tool calls and event payloads remain data, not automatic requests.
 
+`chat_kept_hooks` belongs to this computer alone. A WhatsApp delivery waiting here is never part of the file or imported into a restored installation. An older copy without the table migrates to an empty queue.
+
 ```text
 instance.account: one state service account_id email computer_id list_id other_list created_at updated_at
 instance.account_last: one head chosen_head accepted_account accepted_list
