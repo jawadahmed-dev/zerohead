@@ -128,13 +128,19 @@ class Entering internal constructor(
         return if (mayMakeKeys()) platform.freshDevice(why).also { fresh = it } else null
     }
 
-    /** The first entry of a list, signed with new keys. Null when the page that says so comes first. */
-    private suspend fun first(why: String, accountId: String, recoveryKey: Hex): FirstEntry? {
+    private class FirstList(val signed: FirstEntry, val code: FreshCode)
+
+    /** The first entry of a list, signed with new keys, and its recovery code. Null when the page that says so comes first. */
+    private suspend fun first(why: String, accountId: String): FirstList? {
         if (!mayMakeKeys()) return null
         fresh = null
         platform.accountKeys.delete()
         val device = DeviceRecord("", platform.accountKeys.loadOrCreate().publicKey.toHex(), recordName(platform.deviceName), platform.system)
-        return platform.signingKeys.createFirst(why, now(), Body.Start(accountId, service.address, device, recoveryKey)).also { TrustList.start(it.entry) }
+        var made: FreshCode? = null
+        val signed = platform.signingKeys.createFirst(why, now(), Body.Start(accountId, service.address, device, "")) { firstDevice -> freshCode(accountId, firstDevice).also { made = it }.key }
+        val code = checkNotNull(made)
+        check(TrustList.start(signed.entry).recoveryKey == code.key)
+        return FirstList(signed, code)
     }
 
     private suspend fun mayMakeKeys(): Boolean {
@@ -197,10 +203,9 @@ class Entering internal constructor(
     // The first device
 
     private suspend fun start(accountId: String, proof: String?) {
-        val made = freshCode(accountId)
-        val first = first("Make this ${platform.noun} your first device", accountId, made.key) ?: return
-        code = made.words
-        goOn(Begun(Begun.Kind.START, listOf(first.entry.toBase64Url()), newCredential(), keyId(first.publicKey), made.key, proof = proof))
+        val first = first("Make this ${platform.noun} your first device", accountId) ?: return
+        code = first.code.words
+        goOn(Begun(Begun.Kind.START, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key, proof = proof))
     }
 
     // Another device
@@ -223,16 +228,15 @@ class Entering internal constructor(
 
     // With the recovery code
 
-    /** When the list that [checkCode] read began. */
-    var listSince: Long? = null
-        private set
-
-    /** The list of the account, when [typed] is its code. It is shown before anything is decided. */
+    /**
+     * The list of the account, when [typed] is its code. It is shown before anything is decided. A list that
+     * the service began itself is sound too, and it can have the person's public recovery key in it. The code
+     * does not fit it, because the device that began it is mixed into the key (PROTOCOL.md §17.4). So nothing
+     * of the list is shown or used before this comparison.
+     */
     suspend fun checkCode(typed: String): TrustList {
-        val sound = soundList(service, session.token)
-        val list = sound.list
-        listSince = sound.since()
-        val key = recoveryKey(typed, list.accountId) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
+        val list = soundList(service, session.token).list
+        val key = recoveryKey(typed, list.accountId, list.firstDevice) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
         if (key.publicKey.toHex() != list.recoveryKey) throw AccountProblem("That is not the recovery code of this account, or a newer one was made since.")
         return list
     }
@@ -248,8 +252,8 @@ class Entering internal constructor(
         var tries = 0
         while (true) {
             val list = checkCode(typed)
-            val key = checkNotNull(recoveryKey(typed, list.accountId))
-            val made = freshCode(list.accountId)
+            val key = checkNotNull(recoveryKey(typed, list.accountId, list.firstDevice))
+            val made = freshCode(list.accountId, list.firstDevice)
             val mine = keys("Get back into your account") ?: return
             val self = keyId(mine.key.publicKey)
             var planned = list
@@ -298,10 +302,9 @@ class Entering internal constructor(
         if (saved.begun != null) return begin()
         stopAsking()
         val accountId = service.list(session.token).accountId
-        val made = freshCode(accountId)
-        val first = first("Start your list of devices again", accountId, made.key) ?: return
-        code = made.words
-        sent { goOn(Begun(Begun.Kind.RESTART, listOf(first.entry.toBase64Url()), newCredential(), keyId(first.publicKey), made.key), emailCode) }
+        val first = first("Start your list of devices again", accountId) ?: return
+        code = first.code.words
+        sent { goOn(Begun(Begun.Kind.RESTART, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key), emailCode) }
     }
 
     suspend fun stopRestart() {

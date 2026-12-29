@@ -21,9 +21,10 @@ class AccountProblem(message: String) : Exception(message)
 
 internal class FreshCode(val words: String, val key: Hex)
 
-internal suspend fun freshCode(accountId: String): FreshCode {
+/** A new code for the list that [firstDevice] began. It fits no other one. */
+internal suspend fun freshCode(accountId: String, firstDevice: Hex): FreshCode {
     val words = recoveryCode(CryptographyRandom.nextBytes(30))
-    return FreshCode(words, checkNotNull(recoveryKey(words, accountId)).publicKey.toHex())
+    return FreshCode(words, checkNotNull(recoveryKey(words, accountId, firstDevice)).publicKey.toHex())
 }
 
 internal fun freshRandom(): ByteArray = CryptographyRandom.nextBytes(32)
@@ -53,6 +54,9 @@ fun shown(name: String): String =
 /** "Pixel 9", "Pixel 9 or Office PC", "Pixel 9, Office PC or iPad". */
 fun either(names: List<String>): String =
     if (names.size <= 1) names.firstOrNull() ?: "one of your devices" else names.dropLast(1).joinToString(", ") + " or " + names.last()
+
+/** A request before the other device has shown what it is. The name the service gives for it is not said, because it could be any. */
+const val NEW_DEVICE = "A new device wants to sign in"
 
 private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 

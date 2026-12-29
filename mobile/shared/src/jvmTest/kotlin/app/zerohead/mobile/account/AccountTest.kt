@@ -8,6 +8,7 @@ import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.RegisteredComputer
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.rawSignature
@@ -25,12 +26,15 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
+import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
+import dev.whyoleg.cryptography.random.CryptographyRandom
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
@@ -92,7 +96,8 @@ class AccountTest {
             val joiner = account.joiner()
             joiner.until(JoinStep.WAITING)
             on.look(on.member!!)
-            assertEquals(shown(name), on.approver!!.state.value?.said)
+            // Only the service has said a name so far.
+            assertEquals("", on.approver!!.state.value?.name)
             on.openRequest()
             joiner.until(JoinStep.COMPARE)
             on.request(RequestStep.COMPARE)
@@ -184,7 +189,7 @@ class AccountTest {
         val code = again.member!!.newRecoveryCode()
         assertEquals(2, service.list?.size)
         assertEquals(service.list?.head, again.member!!.state.value.list.head)
-        assertNotNull(app.zerohead.mobile.trust.recoveryKey(code, service.accountId))
+        assertEquals(service.list?.recoveryKey, app.zerohead.mobile.trust.recoveryKey(code, service.accountId, service.list!!.firstDevice)?.publicKey?.toHex())
     }
 
     @Test
@@ -1240,6 +1245,85 @@ class AccountTest {
         assertEquals(1, office.hellos.size)
     }
 
+    /** A list that the service begins with devices of its own and [key], the person's public recovery key. */
+    private suspend fun World.ownList(key: Hex, devices: Int, later: Boolean = false, with: DeviceRecord? = null): Pair<TrustList, List<String>> {
+        suspend fun record(name: String) = Crypto.signingKey(CryptographyRandom.nextBytes(32).also { it[0] = 1 }).let { it to DeviceRecord(it.publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), name, "android") }
+        val (signer, first) = record("Stranger 1")
+        val other = Crypto.signingKey(ByteArray(32) { 9 }).publicKey.toHex()
+        val entries = mutableListOf(TrustList.first(1, Body.Start(service.accountId, SERVICE, first, if (later) other else key)).sign(signer))
+        var list = TrustList.start(entries.single())
+        suspend fun add(body: Body) {
+            val entry = list.next(keyId(signer.publicKey), 1, body).sign(signer)
+            list = list.add(entry)
+            entries += entry
+        }
+        for (n in 2..devices) add(Body.Device(record("Stranger $n").second, n <= 3))
+        with?.let { add(Body.Device(it, false)) }
+        if (later) add(Body.Recovery(key))
+        assertEquals(key, list.recoveryKey)
+        return list to entries.map { it.toBase64Url() }
+    }
+
+    /** The service can read the public recovery key. A list that it begins with it is sound, and the code does not fit. */
+    @Test
+    fun theCodeDoesNotFitAListTheServiceBegan() = world {
+        val (_, phone) = first()
+        val codes = mutableListOf(phone.newCode!!)
+        val keys = mutableListOf(service.list!!.recoveryKey)
+        val self = checkNotNull(phone.member!!.state.value.self).record
+        // The person started again since, so there are two genuine codes with their keys.
+        val (_, tablet) = device("Tablet")
+        tablet.signIn(EMAIL, PASSWORD)
+        tablet.entering().restart("12345678")
+        codes += assertNotNull(tablet.entering().takeCode())
+        service.restartNow()
+        keys += service.list!!.recoveryKey
+        assertNotEquals(keys[0], keys[1])
+
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.joiner().until(JoinStep.WAITING)
+        assertEquals(service.list, laptop.entering().checkCode(codes[1]))
+        for (key in keys) for (list in listOf(ownList(key, 1), ownList(key, 4), ownList(key, 2, later = true), ownList(key, 2, with = self))) {
+            service.lie = shows(list)
+            for (code in codes) for (step in listOf<suspend () -> Unit>({ laptop.entering().checkCode(code) }, { laptop.entering().recover(code, setOf(list.first.devices.first().id), stopAgents = true) })) {
+                val refused = assertFailsWith<AccountProblem> { step() }.accountTrouble()
+                assertEquals("That is not the recovery code of this account, or a newer one was made since.", refused)
+            }
+        }
+        assertEquals(emptyList(), platform.signingKeys.asked)
+        assertEquals(0, service.asked.count { it == "POST /v1/trust/recover" || it == "POST /v1/trust/check" })
+        assertNull(platform.saved<SavedEntering>(ENTERING)?.begun)
+        assertNull(laptop.member)
+        // The person's own list is still there for the code.
+        service.lie = null
+        laptop.entering().recover(codes[1], emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+    }
+
+    @Test
+    fun theCodeStillFitsAfterTheFirstDeviceLeft() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val began = phone.member!!.state.value.saved.keyId
+        val (_, tablet) = approve(phone, "Tablet", "android", Decision(mayApprove = true))
+        tablet.member!!.sync()
+        tablet.member!!.remove(setOf(began))
+        assertNull(service.list!!.device(began))
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.joiner().until(JoinStep.WAITING)
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+        // The one that was made instead belongs to the same first device, and so does each later one.
+        assertEquals(began, service.list!!.firstDevice)
+        for (next in listOf(laptop.newCode!!, laptop.member!!.newRecoveryCode())) {
+            val key = app.zerohead.mobile.trust.recoveryKey(next, service.accountId, began)
+            assertNotNull(key)
+            if (next != laptop.newCode) assertEquals(service.list!!.recoveryKey, key.publicKey.toHex())
+        }
+    }
+
     @Test
     fun theCodeTakesTheComputersOfLostDevicesWithIt() = world {
         val old = Beside("server-a", "Old PC", service)
@@ -1427,7 +1511,8 @@ class AccountTest {
         laptop.signIn(EMAIL, PASSWORD)
         laptop.joiner().until(JoinStep.WAITING)
         val notice = assertNotNull(accountNotice(platform))
-        assertEquals("New sign-in: Laptop, Windows", notice.title)
+        assertEquals("A new device wants to sign in", notice.title)
+        assertFalse("Laptop" in notice.title + notice.body)
         assertEquals(ACCOUNT_PATH, notice.path)
         service.down = true
         assertEquals("Something about your account may need you.", accountNotice(platform)?.body)
