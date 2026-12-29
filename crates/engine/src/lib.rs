@@ -34,6 +34,7 @@ mod scheduler;
 pub mod skills;
 mod tasks;
 pub mod templates;
+mod tool_desk;
 pub mod trackers;
 pub mod tree;
 mod triggers;
@@ -139,6 +140,8 @@ pub struct EngineConfig {
     /// The zerohead program a run is given as `ZEROHEAD_BIN`, for the zerohead CLI. `None` (the
     /// default) is the running program; a test names the built `zerohead`.
     pub zerohead_bin: Option<std::path::PathBuf>,
+    /// How long a run waits for the owner's answer to a question of its tool (`tool_desk.rs`).
+    pub tool_question_wait: Duration,
 }
 
 impl Default for EngineConfig {
@@ -157,6 +160,7 @@ impl Default for EngineConfig {
             harness_command_prompt: None,
             openrouter_key: Arc::new(|| Ok(None)),
             zerohead_bin: None,
+            tool_question_wait: tool_desk::WAIT,
         }
     }
 }
@@ -252,6 +256,8 @@ struct Inner {
     continue_after_time_limit: AtomicBool,
     /// Wakes the scheduler loop early when a run limit is raised so waiting work starts right away.
     wake_scheduler: Notify,
+    /// A question of a tool was answered.
+    tool_answers: Notify,
     events: broadcast::Sender<Published>,
     /// Memory repositories, opened lazily on first use: each company's (`None`), and each
     /// agent's own.
@@ -331,6 +337,7 @@ impl Engine {
                 run_timeout_ms,
                 continue_after_time_limit,
                 wake_scheduler: Notify::new(),
+                tool_answers: Notify::new(),
                 events,
                 memory: Mutex::default(),
                 bot_locks: Mutex::default(),

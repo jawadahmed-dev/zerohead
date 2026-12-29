@@ -246,6 +246,7 @@ pub fn wait_hold(wait: &BotWait, bot: &str, clock: Clock<'_>) -> Hold {
         }
         BotWait::OnHold => Hold::new("The agents of this computer are on hold."),
         BotWait::Paused => Hold::paused(bot),
+        BotWait::ProjectFolder { project } => Hold::new(format!("Choose the folder of {project} in Projects.")),
         BotWait::LaneBusy { .. } => Hold::new(format!(
             "Waiting for what {bot} does before it. It starts by itself."
         )),
@@ -337,6 +338,7 @@ pub fn wait_line(wait: &BotWait, clock: Clock<'_>) -> String {
         BotWait::Updating => "Waits for the update".into(),
         BotWait::OnHold => "On hold".into(),
         BotWait::Paused => "Paused".into(),
+        BotWait::ProjectFolder { project } => format!("Choose the folder of {project}"),
         BotWait::LaneBusy { .. } => "Waits for its turn".into(),
         BotWait::ThreadsBusy { .. } | BotWait::ComputerFull { .. } => "Waits for room".into(),
         BotWait::FolderInUse { .. } => "Waits for the project folder".into(),
@@ -368,6 +370,7 @@ pub fn wait_needs_you(wait: &BotWait) -> bool {
     match wait {
         BotWait::RunLimit { .. }
         | BotWait::UnknownStart
+        | BotWait::ProjectFolder { .. }
         | BotWait::SpendFault
         | BotWait::SandboxRequired
         | BotWait::NotConnected { .. }

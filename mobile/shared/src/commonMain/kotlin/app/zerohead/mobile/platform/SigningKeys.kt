@@ -2,7 +2,9 @@ package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.CompletableDeferred
@@ -41,12 +43,15 @@ interface SigningKeyStore {
 
     /**
      * Makes a key and signs the first entry of a list with it, with one question where that is possible, and
-     * leaves no key when nothing was signed. What [start] says about the signing key does not matter.
+     * leaves no key when nothing was signed. [start] is that entry without the two keys that cannot be known
+     * before: the new one, and the recovery key, which [recoveryKey] makes for the ID of the new one
+     * (PROTOCOL.md §17.4). What stands in their places does not matter.
      */
-    suspend fun createFirst(why: String, at: Long, start: Body.Start): FirstEntry {
+    suspend fun createFirst(why: String, at: Long, start: Body.Start, recoveryKey: suspend (firstDevice: Hex) -> Hex): FirstEntry {
         val key = createNew(why)
         try {
-            return FirstEntry(key.publicKey, TrustList.first(at, start.copy(device = start.device.copy(signKey = key.publicKey.toHex()))).sign(key))
+            val whole = start.copy(device = start.device.copy(signKey = key.publicKey.toHex()), recoveryKey = recoveryKey(keyId(key.publicKey)))
+            return FirstEntry(key.publicKey, TrustList.first(at, whole).sign(key))
         } catch (error: Throwable) {
             withContext(NonCancellable) { delete() }
             throw error

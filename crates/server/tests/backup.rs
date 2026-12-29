@@ -5,6 +5,122 @@ use serde_json::json;
 use std::time::Duration;
 
 #[tokio::test]
+async fn shutdown_releases_the_installation_before_the_next_restore() {
+    let TestServer { server, dir } = TestServer::start_unconnected().await;
+    let store = std::sync::Arc::downgrade(server.store());
+    server.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while store.strong_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old server still owns its database");
+    let instance = dir.path().join("data/instance.sqlite");
+    std::fs::rename(&instance, instance.with_extension("previous")).unwrap();
+}
+
+#[tokio::test]
+async fn restore_marker_alone_holds_chat_check_in_and_manual_work() {
+    let server = TestServer::start().await;
+    let store = server.server.store();
+    std::fs::write(store.root().join(zerohead_store::Store::RESTORE_HOLD), []).unwrap();
+    let mut client = server.client().await;
+    let company =
+        client.ok("companies.create", json!({"name":"Held"})).await["company"]["id"].clone();
+    let agent=client.ok("agents.create",json!({"company_id":company,"name":"Ada","title":"Helper","adapter":"claude_code","adapter_config":fake_agent("hang")})).await["agent"]["id"].clone();
+    let params = json!({"company_id":company,"agent_id":agent});
+    assert!(client.call("agents.run_now", params.clone()).await.is_err());
+    let chat = client.ok("bot_chats.open", params).await["chat"].clone();
+    client.ok("bot_chats.send",json!({"company_id":company,"task_id":chat["task_id"],"body":"Wait","generation":chat["generation"],"key":"test-1"})).await;
+    server.server.engine().tick().await.unwrap();
+    assert_eq!(
+        client.ok("runs.list", json!({"company_id":company})).await["runs"],
+        json!([])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_failed_start_restores_the_old_install_and_reports_why() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let old = home.join(".restore-installed/old");
+    std::fs::create_dir_all(home.join(".restore-installed/next")).unwrap();
+    std::fs::write(home.join(".restore-installed/placing"), []).unwrap();
+    std::fs::write(home.join("instance.sqlite"), "not a database").unwrap();
+    zerohead_store::Store::open(&old)
+        .unwrap()
+        .set_setting("old", "yes")
+        .unwrap();
+    std::fs::create_dir(home.join(".saving-abandoned")).unwrap();
+    let server = TestServer::start_unconnected_with(|c| c.home = home.into()).await;
+    assert_eq!(
+        server.server.store().get_setting("old").unwrap().as_deref(),
+        Some("yes")
+    );
+    assert!(
+        zerohead_backup::checklist(server.server.store())
+            .unwrap()
+            .problem
+            .is_some()
+    );
+    assert!(!home.join(".saving-abandoned").exists());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn changed_database_schemas_never_reach_server_start() {
+    use zerohead_backup::{Error, ExportHold, Progress, export, prepare};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("to");
+    let target = zerohead_store::Store::open(&home).unwrap();
+    for (index, company) in [false, true].into_iter().enumerate() {
+        let source = std::sync::Arc::new(
+            zerohead_store::Store::open(dir.path().join(index.to_string())).unwrap(),
+        );
+        let id = source.create_company("Rejected").unwrap().id;
+        let (db, change) = if company {
+            (
+                source.company_dir(&id).join("company.sqlite"),
+                "ALTER TABLE agents ADD COLUMN unexpected TEXT",
+            )
+        } else {
+            (
+                source.root().join("instance.sqlite"),
+                "CREATE TRIGGER foreign_insert AFTER INSERT ON agent_holds BEGIN SELECT 1; END",
+            )
+        };
+        rusqlite::Connection::open(db)
+            .unwrap()
+            .execute_batch(change)
+            .unwrap();
+        let password = zerohead_store::new_token().into();
+        let file = dir.path().join(format!("{index}.age"));
+        let progress = Progress {
+            cancelled: &std::sync::atomic::AtomicBool::new(false),
+            report: &|_| {},
+        };
+        export(
+            &ExportHold::take(source).unwrap(),
+            &file,
+            &password,
+            &progress,
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare(&target, &file, &password, &progress),
+            Err(Error::Schema(_))
+        ));
+        assert!(!zerohead_backup::pending(&home));
+    }
+    drop(target);
+    let server = TestServer::start_unconnected_with(|c| c.home = home.clone()).await;
+    assert!(server.server.store().list_companies().unwrap().is_empty());
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn export_waits_cancels_and_can_stop_the_running_agent() {
     let server = TestServer::start().await;
     // A paired browser on the same computer may neither save nor replace the data.

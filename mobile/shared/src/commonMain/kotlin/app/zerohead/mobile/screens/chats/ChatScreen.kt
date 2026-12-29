@@ -357,7 +357,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                             Dot(Tone.ALIVE)
                             Note("$name is working on an answer.")
                         }
-                        chat.wait != null -> Note(waitWords(chat.wait.why, name))
+                        chat.wait != null -> Note(waitWords(chat.wait.why, name, chat.wait.project))
                         row?.state != "paused" -> stillAtWork(entries).takeIf { it.isNotEmpty() }?.let { StillWorking(here, it) { dialog = "stop" } }
                     }
                     val requests = entries.mapNotNull { it.approvalId }.toSet()

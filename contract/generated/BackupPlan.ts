@@ -4,4 +4,4 @@ import type { BackupRename } from "./BackupRename";
 import type { OutsideFolder } from "./OutsideFolder";
 import type { TaskPatchFile } from "./TaskPatchFile";
 
-export type BackupPlan = { bytes: number, parts: Array<BackupPart>, excluded: Array<string>, folders_outside: Array<OutsideFolder>, renamed: Array<BackupRename>, uncommitted: Array<TaskPatchFile>, };
+export type BackupPlan = { companies: Array<string>, linked_skills: Array<string>, bytes: number, parts: Array<BackupPart>, excluded: Array<string>, folders_outside: Array<OutsideFolder>, renamed: Array<BackupRename>, uncommitted: Array<TaskPatchFile>, };

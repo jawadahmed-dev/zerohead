@@ -13,10 +13,17 @@ import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.request
 import app.zerohead.mobile.account.until
+import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningRefused
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.sign
+import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -129,9 +136,11 @@ class AccountScreensTest {
         shows("account-approve", width, phone, platform, scale) {
             see("Install zerohead on a computer next")
             val (_, joiner) = asks(phone, "Laptop")
-            see("New sign-in: Laptop, Windows. Is this you?")
+            see("A new device wants to sign in. Is this you?")
+            assertFalse(has("Laptop"))
             check("line")
             press("Look at it")
+            see("New sign-in: Laptop, Windows")
             see("If it shows another one")
             see(checkNotNull(phone.approver!!.state.value?.number).chunked(3).joinToString(" "))
             see("This device may approve others")
@@ -268,6 +277,36 @@ class AccountScreensTest {
             press("Close")
             waitFor("the end of the key") { answers.last() == "GONE" }
         }
+    }
+
+    /** The list is the service's own, with the person's public recovery key in it. */
+    @Test
+    fun theCodeInAListOfTheService() = world { width, scale ->
+        val old = account(device("Old phone"))
+        does {
+            old.signUp(EMAIL, PASSWORD)
+            old.entering().confirmEmail("123456")
+            val signer = Crypto.signingKey(ByteArray(32) { 5 })
+            val stranger = DeviceRecord(signer.publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Stranger", "android")
+            val entry = TrustList.first(1, Body.Start(service.accountId, SERVICE, stranger, checkNotNull(service.list).recoveryKey)).sign(signer)
+            service.entries = mutableListOf(entry.toBase64Url())
+            service.list = TrustList.start(entry)
+        }
+        val platform = device("Pixel 9")
+        shows("account-false-list", width, account(platform), platform, scale) {
+            press("I have one")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Sign in")
+            press("I cannot use any of my other devices")
+            type("Recovery code", checkNotNull(old.newCode))
+            press("Go on")
+            see("That is not the recovery code of this account, or a newer one was made since.")
+            assertFalse(has("Stranger"))
+            assertFalse(has("Which devices did you lose?"))
+            check("refused")
+        }
+        assertEquals(0, platform.signingKeys.asked.size)
     }
 
     @Test

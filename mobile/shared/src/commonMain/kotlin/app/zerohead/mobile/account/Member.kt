@@ -198,7 +198,7 @@ class Member internal constructor(
 
     /** Makes a new recovery code. The one before stops working. Gives the new one, which is kept nowhere. */
     suspend fun newRecoveryCode(): String {
-        val code = freshCode(state.value.saved.accountId)
+        val code = freshCode(state.value.saved.accountId, state.value.list.firstDevice)
         // When the answer is lost for long, nobody sees this code. So it is asked for again at once then.
         change("Make a new recovery code", recovery = SavedRecovery(code.key, now(), remindAt = now())) { if (it.recoveryKey == code.key) emptyList() else listOf(Body.Recovery(code.key)) }
         remindOfRecoveryLater()

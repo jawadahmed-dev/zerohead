@@ -146,7 +146,7 @@ impl CommandDirs<'_> {
                 (cwd.join(".cursor/commands"), Flat),
                 (home.join(".cursor/commands"), Flat),
             ],
-            Pi | Process | Http => vec![],
+            Pi | Process | Http | Acp(_) => vec![],
         }
     }
 

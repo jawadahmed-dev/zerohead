@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { siteRoot } from '../lib/build-config.ts'
 import { conciseFeed, fullFeed, robots, sitemap } from '../lib/content/feeds.ts'
-import { expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage, selectParts } from '../lib/content/load.ts'
+import { dropMissingPictures, expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage, selectParts } from '../lib/content/load.ts'
 import { compileMarkdown, formatFeedMarkdown, textOf } from '../lib/content/markdown.ts'
 import { searchIndex } from '../lib/content/search.ts'
 
@@ -22,8 +22,8 @@ for (const [ready, everywhere, desktop, file, word, scripts] of [
     await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
     for (const repo of ['', 'https://example.com/org/repo']) {
       const manifest = loadManifest(fixture, { NUXT_PUBLIC_REPO_URL: repo })
-      assert.equal(manifest.paths.length, 58)
-      assert.equal(manifest.docs.length, 47)
+      assert.equal(manifest.paths.length, 62)
+      assert.equal(manifest.docs.length, 51)
       assert.equal(manifest.pages.get('/docs/using-zerohead/library').title, 'Library')
       assert.equal(manifest.pages.get('/docs/get-started/install').file, 'docs/1.get-started/' + file)
       assert.equal(manifest.installer.words, word)
@@ -73,13 +73,13 @@ test('sorts numbered paths and rejects duplicate or reserved canonical routes', 
 
 test('keeps one side of a part that depends on the desktop switch', () => {
   const raw = 'Before\n::if-desktop\nOn\n::end-if\n::unless-desktop\nOff\n::end-if\nAfter'
-  assert.equal(selectParts(raw, 'test.md', { desktop: true, analytics: false }), 'Before\nOn\nAfter')
-  assert.equal(selectParts(raw, 'test.md', { desktop: false, analytics: true }), 'Before\nOff\nAfter')
+  assert.equal(selectParts(raw, 'test.md', { desktop: true, google: false, analytics: false }), 'Before\nOn\nAfter')
+  assert.equal(selectParts(raw, 'test.md', { desktop: false, google: false, analytics: true }), 'Before\nOff\nAfter')
   for (const [bad, message] of [
     ['::if-desktop\nOn', /test.md:1: Missing ::end-if/],
     ['On\n::end-if', /test.md:2: Unexpected ::end-if/],
     ['::if-desktop\n::unless-desktop\n::end-if', /test.md:2: Unexpected ::unless-desktop/],
-  ]) assert.throws(() => selectParts(bad, 'test.md', { desktop: true, analytics: false }), message)
+  ]) assert.throws(() => selectParts(bad, 'test.md', { desktop: true, google: false, analytics: false }), message)
 })
 
 test('rejects malformed MDC with the source and line', () => {
@@ -143,7 +143,7 @@ test('emits seven ordered sections and uses a custom canonical site in every fee
   assert.doesNotMatch(complete, /^Source: https:\/\/zerohead\.app/m)
   assert.match(complete, /Source: https:\/\/example\.test\/docs\//)
   assert.match(conciseFeed(manifest), /\(https:\/\/example\.test\/docs\//)
-  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 58)
+  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 62)
   assert.match(robots(manifest), /Sitemap: https:\/\/example\.test\/sitemap\.xml/)
 })
 
@@ -156,4 +156,22 @@ test('names Google Analytics on the privacy page only when the build has it', ()
   assert.doesNotMatch(having, /sets no cookies\.|^::/m)
   assert.match(having, /Until you press \*\*Allow\*\*, nothing is loaded from Google/)
   assert.throws(() => loadManifest(undefined, { GA_MEASUREMENT_ID: 'GTM-ABC123' }), /not a measurement ID/)
+})
+
+test('names signing in with Google only when content/connect.yml says that Connect has it', async t => {
+  const fixture = await mkdtemp(join(tmpdir(), 'zh-content-'))
+  t.after(() => rm(fixture, { recursive: true, force: true }))
+  await cp(join(siteRoot, 'content'), fixture, { recursive: true })
+  for (const google of [false, true]) {
+    await writeFile(join(fixture, 'connect.yml'), `google: ${google}\n`)
+    const { pages } = loadManifest(fixture, {})
+    assert.equal(pages.get('/docs/get-started/sign-in').body.includes('Continue with Google'), google)
+    assert.equal(/sign in with Google/i.test(pages.get('/privacy').body), google)
+  }
+})
+
+test('leaves the place of a picture out until the picture is there', () => {
+  const raw = 'Before\n\n![Two screens](/pictures/two-screens.png)\n\nAfter\n'
+  assert.equal(dropMissingPictures(raw, () => false), 'Before\n\nAfter\n')
+  assert.equal(dropMissingPictures(raw, path => path === '/pictures/two-screens.png'), raw)
 })

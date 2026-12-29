@@ -122,6 +122,8 @@ data class HarnessSignIn(
     val url: String? = null,
     val code: String? = null,
     @SerialName("takes_code") val takesCode: Boolean,
+    /** Its page opens in the browser of the computer, and there is no address to give. */
+    @SerialName("on_computer") val onComputer: Boolean = false,
     val error: String? = null,
 )
 

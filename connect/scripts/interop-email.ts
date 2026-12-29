@@ -241,15 +241,15 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
         const issues: string[] = [];
         if (document.documentElement.scrollWidth > window.innerWidth) issues.push("the page scrolls sideways");
         for (const found of Array.from(document.querySelectorAll("button, input, select, [role=tab]")) as HTMLElement[]) {
-          // A checkbox is pressed through its label, which is the target that is measured.
+          // A field inside a label is pressed anywhere on it, so the label is the target that is measured.
           const isBox = found.tagName === "INPUT" && (found as HTMLInputElement).type === "checkbox";
-          const el = isBox ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
+          const el = found.tagName === "INPUT" ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
           const box = el.getBoundingClientRect();
           if (box.width === 0 || box.height === 0) continue;
-          const label = (el.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
+          const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
           if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
           if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (el.tagName === "INPUT" && parseFloat(getComputedStyle(el).fontSize) < 16) issues.push(`${label} text is under 16 px`);
+          if (found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
         }
         return issues;
       }, viewport.name === "phone");
@@ -272,7 +272,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await firstCompany.fill("Acme Robotics");
       await computerPage.getByRole("button", { name: "Create company" }).click();
     }
-    await computerPage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 30_000 });
+    await computerPage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 30_000 });
     await computerPage.goto("/settings/devices");
     const card = computerPage.getByTestId("pair-device");
     const sentBefore = resend.calls.length;
@@ -353,7 +353,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await page.getByLabel("Password").fill(owner.password);
       await page.getByRole("button", { name: "Sign in" }).last().click();
       await page.getByRole("button", { name: /Register this device/ }).click({ timeout: 30_000 });
-      await page.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await page.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await page.goto("/settings");
       await news.getByText("Check your email to confirm.").waitFor({ timeout: 60_000 });
       assert(await newsBox.isChecked(), "a waiting choice is not shown ticked");

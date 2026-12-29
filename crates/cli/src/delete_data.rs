@@ -149,7 +149,9 @@ const FOLDERS: [&str; 13] = [
     ".restore-installed",
     "companies",
 ];
-const FILES: [&str; 8] = [
+const FILES: [&str; 10] = [
+    Store::RESTORE_HOLD,
+    ".restore-failed",
     "connector.key",
     "connect-link.json",
     "connect-remotes.json",
@@ -186,13 +188,25 @@ fn ours(name: &str) -> Option<Kind> {
         name.strip_suffix(".tmp")
             .is_some_and(|whole| FILES.contains(&whole) || whole.starts_with(".connect-remotes."))
     };
-    if FOLDERS.contains(&name) || name.starts_with(".saving-") {
+    if FOLDERS.contains(&name) || name.starts_with(".saving-") || is_replaced_data(name) {
         Some(Kind::Folder)
     } else if FILES.contains(&name) || half_written(name) || is_database(name, &DATABASES) {
         Some(Kind::File)
     } else {
         None
     }
+}
+
+/// The companies that a restore replaced: `before-restore-<date>-<time>`, and a number after it
+/// when there were two in one second.
+fn is_replaced_data(name: &str) -> bool {
+    let Some(when) = name.strip_prefix("before-restore-") else {
+        return false;
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let parts: Vec<&str> = when.split('-').collect();
+    let lengths: Vec<usize> = parts.iter().take(4).map(|part| part.len()).collect();
+    lengths == [4, 2, 2, 6] && parts.len() <= 5 && parts.iter().all(|part| digits(part))
 }
 
 fn ours_of_company(name: &str) -> Option<Kind> {
@@ -540,31 +554,49 @@ mod tests {
         assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
     }
 
-    /// What an export copies or leaves out by name is known here as well, or it would be left.
+    /// Every name an export takes and a restore puts back is known here as well, or it would be
+    /// left.
     #[test]
     fn every_name_in_the_catalog_of_an_export_is_known_here() {
-        let catalog = include_str!("../../backup/src/catalog.rs");
-        let collect = &catalog[catalog.find("fn collect").unwrap()..];
-        let collect = &collect[..collect.find("\nimpl Catalog").unwrap()];
-        let lists: Vec<Vec<&str>> = collect
-            .split("for name in [")
-            .skip(1)
-            .map(|list| {
-                let list = &list[..list.find(']').unwrap()];
-                list.split('"').skip(1).step_by(2).collect()
-            })
-            .collect();
-        let [left_out, copied, company, company_left_out] = lists.as_slice() else {
-            panic!("the catalog has other lists now: {lists:?}");
+        let quoted = |source: &'static str, from: &str, to: &str| -> Vec<&'static str> {
+            let list = &source[source.find(from).unwrap()..];
+            let list = &list[..list.find(to).unwrap()];
+            list.split('"').skip(1).step_by(2).collect()
         };
-        for name in left_out.iter().chain(copied) {
+        let mut names = quoted(
+            include_str!("../../backup/src/catalog.rs"),
+            "let parts: Vec<_> = name.split",
+            "\n}",
+        );
+        // The slash that the name is split at.
+        names.retain(|name| *name != "/");
+        let mut restored = quoted(
+            include_str!("../../backup/src/restore.rs"),
+            "const ITEMS",
+            "];",
+        );
+        restored.push(Store::RESTORE_HOLD);
+        assert!(names.len() > 8 && restored.len() > 8, "{names:?}");
+        for name in &names {
+            let known = ours(name).or(ours_of_company(name));
+            assert!(known.is_some(), "{name}");
+        }
+        for name in restored {
             assert!(ours(name).is_some(), "{name}");
         }
-        for name in company.iter().chain(company_left_out) {
-            assert!(ours_of_company(name).is_some(), "{name}");
-        }
-        for name in ["app.json", "app-seen.json"] {
-            assert!(left_out.contains(&name), "an export leaves out {name}");
+    }
+
+    #[test]
+    fn only_the_exact_name_of_replaced_data_is_ours() {
+        for (name, known) in [
+            ("before-restore-2026-12-29-101500", true),
+            ("before-restore-2026-12-29-101500-1798538100000", true),
+            ("before-restore-2026-12-29-101500-", false),
+            ("before-restore-2026-12-29", false),
+            ("before-restore-photos", false),
+            ("before-restore-", false),
+        ] {
+            assert_eq!(ours(name) == Some(Kind::Folder), known, "{name}");
         }
     }
 

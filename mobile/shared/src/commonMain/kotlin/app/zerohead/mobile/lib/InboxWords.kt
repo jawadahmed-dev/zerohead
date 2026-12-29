@@ -30,7 +30,8 @@ fun botState(state: String): String? = when (state) {
 fun threadState(state: String): String = if (state == "needs") "Needs you" else plain(state)
 
 /** Why a message has no answer yet. */
-fun waitWords(why: String, bot: String): String = when (why) {
+fun waitWords(why: String, bot: String, project: String? = null): String = when (why) {
+    "project_folder" -> "Choose the folder of ${project ?: "this project"} in Projects."
     "next_pass" -> "$bot starts in a moment."
     "run_limit" -> "$bot reached its limit of runs for this. Continue it from the Inbox."
     "unknown_start" -> "zerohead can’t tell what started this, so it does not begin. Write to $bot again."

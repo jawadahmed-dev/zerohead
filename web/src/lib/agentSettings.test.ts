@@ -9,6 +9,7 @@ import {
   ruleProblem,
   settingProblem,
   shownFields,
+  specFor,
   splitTicks,
 } from "./agentSettings";
 
@@ -68,7 +69,7 @@ describe("ruleProblem", () => {
 
 /** The setting of a tool by its key. */
 const fieldOf = (kind: AdapterKind, key: string) => {
-  const field = KIND_SPECS[kind].fields.find((candidate) => candidate.key === key);
+  const field = specFor(kind)?.fields.find((candidate) => candidate.key === key);
   if (!field) throw new Error(`${kind} has no ${key}`);
   return field;
 };

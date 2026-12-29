@@ -108,9 +108,12 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         ) { submit(pending) }
         return
     }
-    val available = toolSpecs.keys.filterNot { it == "http" || it == "process" }
+    val asks = canAskFirst(agent.adapter) && (agent.adapterConfig as? JsonObject)?.setting("permission") == "ask"
+    // An agent that asks first never goes on with a tool that cannot ask.
+    val available = (toolsToOffer(here.all.tools.value, agent.adapter) + agent.fallbackChain.map { it.adapter }).distinct()
+        .filter { isAgentTool(it) && (!asks || canAskFirst(it)) }
     val routerTool = listOf("pi", "opencode").firstOrNull { kind -> here.all.tools.value.orEmpty().any { it.harness == kind && it.state == "connected" } }
-    val choices = available.map { Option(it, adapterLabel(it)) } + listOfNotNull(routerTool?.let { Option("openrouter", "OpenRouter") })
+    val choices = available.map { Option(it, toolName(it, here.all.tools.value)) } + listOfNotNull(routerTool?.let { Option("openrouter", "OpenRouter") })
     Sheet("Fallback models", close, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
         main = {
@@ -140,6 +143,7 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         PickRow("Fallback models", listOf(Option("inherit", "Follow company default"), Option("custom", "Use a custom chain"), Option("off", "Off")),
             mode, { mode = it }, enabled = !work.busy)
         Note("If its tool is signed out, rate-limited or reaches its usage window, the next available model is tried.")
+        if (asks) Note("${agent.name} asks you before it does something. Only tools that can ask are tried in its place.")
         if (chain.any(::paidFallback)) TextLink("Set a monthly budget") { close(); here.go(SpendingRoute) }
         if (mode == "custom") {
             chain.forEachIndexed { index, target ->

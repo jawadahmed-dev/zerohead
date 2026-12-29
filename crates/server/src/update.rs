@@ -60,7 +60,7 @@ const A_WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What the server needs to check for and fetch updates. The default is no updater: a build from
 /// source, or a test that does not update.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct UpdateOptions {
     /// The updater of a release build (`Updater::new`); a test's has its own key and address.
     /// `None`: this program does not update itself and never asks.

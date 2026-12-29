@@ -64,6 +64,8 @@ mod steps;
 pub use steps::ChangedOccasion;
 mod tasks;
 mod teams;
+mod tool_questions;
+pub use tool_questions::{TOOL_ACTION, ToolAnswer};
 mod trackers;
 pub use trackers::*;
 mod telemetry;
@@ -171,6 +173,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0057_agent_order.sql"),
     include_str!("../../migrations/company/0058_document_attachments.sql"),
     include_str!("../../migrations/company/0059_steps.sql"),
+    include_str!("../../migrations/company/0060_tool_questions.sql"),
 ];
 
 pub struct CompanyDb {

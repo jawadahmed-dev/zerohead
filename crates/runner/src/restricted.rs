@@ -124,6 +124,7 @@ pub fn adapter_label(adapter: AdapterKind) -> &'static str {
         AdapterKind::Cursor => "Cursor",
         AdapterKind::Pi => "Pi",
         AdapterKind::Antigravity => "Antigravity",
+        AdapterKind::Acp(tool) => tool.label(),
         AdapterKind::Http => "This web service",
         AdapterKind::Process => "This custom program",
     }
@@ -145,11 +146,14 @@ pub fn policy_support(adapter: AdapterKind, policy: RunPolicy) -> Result<(), Run
             | AdapterKind::Cursor
             | AdapterKind::Pi
             | AdapterKind::Antigravity => Ok(()),
-            AdapterKind::Http | AdapterKind::Process => Err(RunnerError::PolicyUnsupported {
-                adapter,
-                policy,
-                reason: unsupported_reason(adapter, policy),
-            }),
+            // The standard has no way to keep a tool's own tools off.
+            AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => {
+                Err(RunnerError::PolicyUnsupported {
+                    adapter,
+                    policy,
+                    reason: unsupported_reason(adapter, policy),
+                })
+            }
         },
         RunPolicy::BotAnswerOnly | RunPolicy::Summary => match adapter {
             AdapterKind::ClaudeCode
@@ -159,7 +163,8 @@ pub fn policy_support(adapter: AdapterKind, policy: RunPolicy) -> Result<(), Run
             AdapterKind::Cursor
             | AdapterKind::Antigravity
             | AdapterKind::Http
-            | AdapterKind::Process => Err(RunnerError::PolicyUnsupported {
+            | AdapterKind::Process
+            | AdapterKind::Acp(_) => Err(RunnerError::PolicyUnsupported {
                 adapter,
                 policy,
                 reason: unsupported_reason(adapter, policy),
@@ -956,7 +961,7 @@ fn estimated_command_line_bytes(
                 "stream-json".to_owned(),
             ]);
         }
-        AdapterKind::Http | AdapterKind::Process => {}
+        AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => {}
     }
     serialized_command_line_bytes(&argv, platform)
 }

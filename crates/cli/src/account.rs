@@ -702,7 +702,6 @@ fn sign_start(
             bail!("nothing changed");
         }
     }
-    let recovery = RecoveryKey::from_code(&code, &me.id).context("the code cannot be used")?;
 
     let mut device = device.unwrap_or_else(|| CommandDevice {
         service: cfg.base_url.as_str().trim_end_matches('/').to_owned(),
@@ -719,6 +718,8 @@ fn sign_start(
         .keys
         .record(&format!("{name} (commands)"), std::env::consts::OS)
         .context("the keys cannot be used")?;
+    let recovery = RecoveryKey::from_code(&code, &me.id, &record.id());
+    let recovery = recovery.context("the code cannot be used")?;
     let start = Entry {
         number: 0,
         previous: [0; 32],

@@ -127,8 +127,7 @@ export function fallbackHarnessCatalog(harness: AdapterKind): HarnessModels {
         fallbackModel("claude-sonnet-5-5", "Claude Sonnet 5.5", "Balanced speed and quality for everyday tasks", ["low", "medium", "high"], "medium", false),
       ];
       break;
-    case "http":
-    case "process":
+    default:
       models = [];
       break;
   }
@@ -198,6 +197,14 @@ export const HARNESS_SHORT_NAMES: Record<AdapterKind, string> = {
   opencode: "OpenCode",
   pi: "Pi",
   antigravity: "Antigravity",
+  acp_gemini: "Gemini",
+  acp_grok: "Grok",
+  acp_copilot: "Copilot",
+  acp_goose: "goose",
+  acp_qwen: "Qwen",
+  acp_kimi: "Kimi",
+  acp_vibe: "Vibe",
+  acp_other: "Another program",
   http: "HTTP",
   process: "Process",
 };

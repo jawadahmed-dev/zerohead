@@ -105,7 +105,7 @@ class TrustVectorTest {
     /** What this app signs is, byte for byte, what the computer would have. */
     @Test
     fun entriesAreWrittenAsTheyAreRead() = runTest {
-        val key = assertNotNull(recoveryKey("0123456789ABCDEFGHJKMNPQRSTVWX", "acct_vector"))
+        val key = assertNotNull(recoveryKey("0123456789ABCDEFGHJKMNPQRSTVWX", "acct_vector", "0".repeat(64)))
         val kinds = mutableSetOf<String>()
         for (case in vectors.getValue("cases").jsonArray.map { it.jsonObject }) {
             if (case.getValue("refused") !is JsonNull) continue
@@ -134,9 +134,9 @@ class TrustVectorTest {
     fun aRecoveryCodeMakesTheSameKey() = runTest {
         val recovery = vectors.getValue("recovery").jsonObject
         for (case in recovery.getValue("keys").jsonArray.map { it.jsonObject }) {
-            assertEquals(case.text("public_key"), recoveryKey(case.text("typed"), case.text("account_id"))?.publicKey?.toHex())
+            assertEquals(case.text("public_key"), recoveryKey(case.text("typed"), case.text("account_id"), case.text("first_device"))?.publicKey?.toHex())
         }
-        for (typed in recovery.getValue("refused").jsonArray) assertNull(recoveryKey(typed.jsonPrimitive.content, "acct_vector"))
+        for (typed in recovery.getValue("refused").jsonArray) assertNull(recoveryKey(typed.jsonPrimitive.content, "acct_vector", "0".repeat(64)))
         assertEquals("01234-56789-ABCDE-FGHJK-MNPQR-STVWX", recoveryCode(ByteArray(30) { (it + 32).toByte() }))
     }
 
@@ -145,8 +145,8 @@ class TrustVectorTest {
     fun aListMadeHereIsAList() = runTest {
         val first = Crypto.signingKey(ByteArray(32) { 1 })
         val second = Crypto.signingKey(ByteArray(32) { 2 })
-        val code = assertNotNull(recoveryKey("0".repeat(30), "acct_1"))
-        val next = assertNotNull(recoveryKey("1".repeat(30), "acct_1"))
+        val code = assertNotNull(recoveryKey("0".repeat(30), "acct_1", "0".repeat(64)))
+        val next = assertNotNull(recoveryKey("1".repeat(30), "acct_1", "0".repeat(64)))
         fun device(key: ByteArray, agree: Byte) =
             DeviceRecord(key.toHex(), P256.publicKey(ByteArray(32) { agree }).toHex(), "Phone", "android")
 
