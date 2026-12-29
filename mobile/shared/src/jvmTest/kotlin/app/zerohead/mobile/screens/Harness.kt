@@ -125,13 +125,9 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     }
 
     /** Something that happens on the computer by itself. */
-<<<<<<< HEAD
-    fun event(name: String, data: String = "{}", company: String = "c1") = (others + out).forEach { val _ = it.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""") }
-=======
     fun event(name: String, data: String = "{}", company: String = "c1") {
         for (to in others + out) to.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
     }
->>>>>>> feature/compose-desktop-app
 
     /** What was sent with every call of a method, in order. */
     fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }
