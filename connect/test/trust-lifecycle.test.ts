@@ -208,6 +208,30 @@ it("keeps only the remaining devices' sessions on removal and only the asking se
   expect((await apiFetch("/api/auth/list-sessions", { headers: { Authorization: `Bearer ${fresh}` } })).status).toBe(404);
 });
 
+it("signs out a phone from before when another device is removed, and keeps a browser with its own credential", async () => {
+  const f = await fixture();
+  const key = async () => (await generateP256PublicKey()).base64url;
+  const pc = await f.host(f.session);
+  const session = await f.login();
+  const phone = (await f.call(session, "devices", { name: "Old phone", public_key: await key() }, 201)).device;
+  const { pairing } = await f.call(pc.credential, "computers/me/pairing-codes", {}, 201);
+  const { device: browser, credential } = await f.call("", "pairing/redeem", { code: pairing.code, name: "Old browser", public_key: await key() }, 201);
+  const opens = (token: string, device_id: string, status = 200) => f.call(token, `computers/${pc.id}/access-pass`, { device_id }, status);
+  await f.begin(pc.credential);
+  const laptop = await identity();
+  const added = await f.add(f.list, laptop);
+  await opens(session, phone.id);
+  await opens(credential, browser.id);
+
+  const removed = await f.first.sign(5, join(1, hexDecode(laptop.id)), added.list);
+  await f.call(f.first.token, "trust/entries", { entries: [removed.entry] });
+  expect((await opens(session, phone.id, 401)).error.code).toBe("unauthenticated");
+  await opens(credential, browser.id);
+  // Both are still devices from before, and the phone only has to sign in again.
+  expect((await f.call(f.first.token, "devices")).devices.filter(d => d.from_before).map(d => d.id).sort()).toEqual([phone.id, browser.id].sort());
+  await opens(await f.login(), phone.id);
+});
+
 it.each([true, false])("only provisional registrations from after migration go on first reset, existing=%s", async existing => {
   const f = await fixture(false);
   if (existing) await db.prepare(`INSERT INTO trust_before VALUES (?)`).bind(f.user).run();

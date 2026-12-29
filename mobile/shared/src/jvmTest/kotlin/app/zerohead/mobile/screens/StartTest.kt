@@ -10,14 +10,16 @@ import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
-import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.screens.start.PairScreen
+import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlinx.coroutines.runBlocking
 
 /** What stands before an open computer. */
 class StartTest {
@@ -51,6 +53,23 @@ class StartTest {
     fun refused() = everyLook("blocked", { ReachScreen(phone(false), ConnectionState.Blocked(Problem.REFUSED)) }) {
         see("The computer refused this phone")
         see("Choose another computer")
+    }
+
+    /** Signing in again forgets nothing, so nobody is asked whether to sign out. */
+    @Test
+    fun signedOutFromBefore() {
+        val blocked = ConnectionState.Blocked(Problem.SIGNED_OUT)
+        everyLook("signed-out", { ReachScreen(phone(false), blocked) }) {
+            see("Older sign-ins end when a device is removed from your account")
+            see("Nothing on this phone was deleted.")
+        }
+        runBlocking { platform.secrets.set(Account.SIGN_IN, "what it had") }
+        onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(false), blocked) } }) {
+            press("Sign in again")
+            waitFor("the sign-in") { account.stage == Stage.SignedOut }
+            assertFalse(has("Sign out?"))
+            assertEquals("what it had", runBlocking { platform.secrets.get(Account.SIGN_IN) })
+        }
     }
 
     @Test
