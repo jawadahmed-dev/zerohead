@@ -461,7 +461,12 @@ fn a_question_of_a_tool_is_approved_only_with_all_of_it_on_the_screen() {
     assert_eq!(hand(&mut app, KeyCode::Enter), []);
     answer(&mut app, words(parts, false, 11));
     let seen = see(&app);
-    for words in ["Gemini CLI", "New text:", "poster,0.00", "This is everything"] {
+    for words in [
+        "Gemini CLI",
+        "New text:",
+        "poster,0.00",
+        "This is everything",
+    ] {
         assert!(seen.contains(words), "{words}\n{seen}");
     }
     let sent = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

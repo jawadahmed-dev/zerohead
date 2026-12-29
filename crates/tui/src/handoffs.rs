@@ -427,9 +427,7 @@ impl Exact {
         let of_tool = self.tool.as_ref().map(|tool| {
             let words = match &self.payload {
                 None if self.loading => "Loading what {} wants to do…",
-                None => {
-                    "What {} wants to do could not be loaded, so you can’t approve it yet."
-                }
+                None => "What {} wants to do could not be loaded, so you can’t approve it yet.",
                 Some(_) => "This is everything {} said about it.",
             };
             words.replace("{}", tool)
