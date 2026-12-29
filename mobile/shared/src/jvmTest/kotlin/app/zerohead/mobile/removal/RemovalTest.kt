@@ -195,7 +195,7 @@ class RemovalTest {
         DesktopPlatform(privateFolder(folder.resolve("app")), "0.42.0").use { platform ->
             val shown = mutableListOf<Path>()
             var shows = true
-            val computer = DesktopComputer(platform, answers(0, ""), Os.LINUX, { shown += it; shows }) {}
+            val computer = DesktopComputer(platform, answers(0, ""), Os.LINUX, { shown.add(it) && shows }) {}
             val home = Files.createDirectories(folder.resolve("data"))
             Files.createDirectories(home.resolve("companies/c1"))
             for (name in listOf("chats", "companies/c1/mine.txt")) Files.writeString(home.resolve(name), "x")
