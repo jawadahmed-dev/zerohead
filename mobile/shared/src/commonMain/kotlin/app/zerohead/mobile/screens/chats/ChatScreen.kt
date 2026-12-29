@@ -287,7 +287,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     ChatFrame(here, desk, chat?.agentId, name) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
         if (!reading || desk != null) Column {
-            Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(start = if (desk != null && chat?.isMain != false) 20.dp else 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(start = if (desk != null && chat?.isMain != false) 20.dp else 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(if (desk != null) 10.dp else 4.dp), Alignment.CenterVertically) {
                 if (desk == null) IconButton(Lucide.ArrowLeft, "Back", onClick = here::back)
                 else if (chat?.isMain == false) IconButton(Lucide.ArrowLeft, "Back to $name", key = Shortcut.CLOSE) {
                     // Also from a link, where the main chat is not under it.

@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalTestApi::class)
+@file:OptIn(ExperimentalTestApi::class, androidx.compose.ui.InternalComposeUiApi::class)
 
 package app.zerohead.mobile.desktop
 
@@ -7,7 +7,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.test.KeyInjectionScope
+import androidx.compose.ui.test.isFocused
+import app.zerohead.mobile.screens.word
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.test.pressKey
@@ -20,12 +24,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** A key as the keyboard sends it, to what has the focus. */
-internal fun TestPhone.key(key: Key, control: Boolean = false, shift: Boolean = false, alt: Boolean = false) {
-    fun held(on: Boolean, which: Key, scope: androidx.compose.ui.test.KeyInjectionScope, block: () -> Unit) = if (on) with(scope) { withKeyDown(which) { block() } } else block()
-    ui.onAllNodes(isRoot()).onFirst().performKeyInput {
-        held(control, Key.CtrlLeft, this) { held(shift, Key.ShiftLeft, this) { held(alt, Key.AltLeft, this) { pressKey(key) } } }
-    }
+/** A key as the window gets it: what has the focus is asked first, and the window itself when nothing has it. */
+internal fun TestPhone.key(at: TestDesk, key: Key, control: Boolean = false, shift: Boolean = false, alt: Boolean = false) {
+    fun KeyInjectionScope.held(on: Boolean, which: Key, block: () -> Unit) = if (on) withKeyDown(which) { block() } else block()
+    val focused = ui.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty()
+    if (focused) ui.onAllNodes(isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }.performKeyInput {
+        held(control, Key.CtrlLeft) { held(shift, Key.ShiftLeft) { held(alt, Key.AltLeft) { pressKey(key) } } }
+    } else main { at.desk.keys.after(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = control, isShiftPressed = shift, isAltPressed = alt)) }
     ui.waitForIdle()
 }
 
@@ -33,7 +38,7 @@ class LayoutTest {
     @Test
     fun theSidebarHasThePlacesAndTheTeam() = openDesk {
         see("need you")
-        for (name in listOf("Today, 3 things need you", "Tasks", "Library", "Teams and settings", "Settings", "More")) assertTrue(count(name) > 0, name)
+        for (name in listOf("Today, 3 things need you", "Tasks", "Library", "Team", "Settings", "More")) assertTrue(count(name) > 0, name)
         see("Ada, Writes and answers")
         // What the month cost stands at its foot.
         see("Spent this month")
@@ -51,7 +56,14 @@ class LayoutTest {
         picture("desk-task")
         // Another one takes its place, and Back has nothing of the first one.
         press("Order the parts")
-        see("Task 1")
+        waitFor("the other task to be asked for") { computer.params("tasks.get").last().word("id") == "t1" || computer.params("tasks.get").last().word("task_id") == "t1" }
+        assertEquals(1, count("Hide the list"))
+        press("Hide the list")
+        gone("Working now")
+        press("Show the list")
+        press("Close")
+        gone("Hide the list")
+        assertTrue(has("Working now"))
     }
 
     @Test
@@ -91,7 +103,7 @@ class LayoutTest {
         picture("desk-chat")
         press(labels().first { it.startsWith("Kit, ") })
         see("Kit")
-        press("Teams and settings")
+        press("Team")
         see("Team")
     }
 
@@ -100,16 +112,16 @@ class LayoutTest {
         see("need you")
         press("Tasks")
         see("Order the parts")
-        key(Key.K, control = true)
-        see("Search workspace")
+        key(at, Key.K, control = true)
+        see("Type to find a screen")
         picture("desk-search")
         // Under a dialog no other key of the app does anything.
-        key(Key.N, control = true)
+        key(at, Key.N, control = true)
         assertFalse(has("Give it to"))
-        key(Key.Escape)
-        gone("Close")
+        key(at, Key.Escape)
+        gone("Type to find a screen")
         assertTrue(has("Order the parts"))
-        key(Key.Slash, control = true)
+        key(at, Key.Slash, control = true)
         see("Find in this chat")
         picture("desk-keys")
         assertEquals(1, at.desk.keys.dialogs)
@@ -133,10 +145,18 @@ class LayoutTest {
             picture("desk-which")
             press("This computer")
             see("Acme Robotics")
+            press("Tasks")
+            press("Compare the prices of three suppliers")
+            see("And with shipping?")
             press("Switch computer, now This computer")
             press("Ubuntu")
             see("Night shift")
             assertEquals("wsl/Ubuntu", at.platform.settings.get("zerohead.computer"))
+            assertFalse(has("And with shipping?"))
+            // Each is as it was left.
+            press("Switch computer, now Ubuntu")
+            press("This computer")
+            see("And with shipping?")
         }
     }
 

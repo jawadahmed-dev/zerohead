@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,11 +127,15 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
 private fun Opened(platform: Platform, appearance: Appearance, state: DesktopState, gate: AccountGate) {
     val all = state.local + gate.others
     val now = state.now(all)
+    val kept = rememberSaveableStateHolder()
     if (now == null) return Nowhere(all, state)
-    // Another computer is another one of these: nothing of the one before stays.
+    // Another computer is another one of these. Its company, what is open and what is half written
+    // are kept until it is opened again, and nothing of one is ever seen in another.
     key(now.id) {
-        val phone = rememberLocalPhone(platform, now, appearance)
-        CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, state::show)) { Shell(phone) }
+        kept.SaveableStateProvider(now.id) {
+            val phone = rememberLocalPhone(platform, now, appearance)
+            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, state::show)) { Shell(phone) }
+        }
     }
 }
 

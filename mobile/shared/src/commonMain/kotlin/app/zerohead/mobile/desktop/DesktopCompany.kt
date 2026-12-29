@@ -83,6 +83,10 @@ internal class Pane(
     val whole: Boolean,
     /** Gives it all the room, or the list back. Null where there is room for one of them only. */
     val turn: (() -> Unit)?,
+    /** Nothing is under what it shows, so the way back closes the pane. */
+    val first: Boolean,
+    /** Back to the list alone. */
+    val close: () -> Unit,
 )
 
 internal val LocalPane = staticCompositionLocalOf<Pane?> { null }
@@ -168,9 +172,11 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val both = room >= LIST_PANE.least + LIST_PANE.rest
     var whole by rememberSaveable { mutableStateOf(false) }
     val width = rememberWidth(LIST_PANE)
-    val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null)
+    val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
+    val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
+    val beside = remember(here) { here.beside(NothingRoute) }
     Row(Modifier.fillMaxSize()) {
-        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { list(here) }
+        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { list(beside) }
         if (open && both && !whole) Edge(LIST_PANE, width, room, line = true)
         // Always there, because it is what a press in the list opens something in.
         Box(if (open) Modifier.weight(1f).fillMaxHeight() else Modifier.width(0.dp)) {

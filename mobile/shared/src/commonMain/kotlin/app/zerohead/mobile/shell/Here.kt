@@ -123,6 +123,8 @@ class Here(
     internal val over: Over? = null,
     /** This is for what stands over it, whose way back is to close. */
     private val inside: Boolean = false,
+    /** Set for a list that stays beside what it opens: the next one takes the place of the last. */
+    private val under: Any? = null,
     /** Shows another company. Nothing of this one stays. */
     val choose: (String) -> Unit,
 ) {
@@ -138,10 +140,14 @@ class Here(
             return
         }
         if (inside) over?.route = null
-        if (settled) nav.navigate(route)
+        if (!settled) return
+        if (under != null) nav.popBackStack(under, inclusive = false)
+        nav.navigate(route)
     }
 
-    internal fun inside() = Here(phone, company, companies, api, levels, all, sections, nav, over, inside = true, choose)
+    internal fun inside() = Here(phone, company, companies, api, levels, all, sections, nav, over, inside = true, choose = choose)
+
+    internal fun beside(under: Any) = Here(phone, company, companies, api, levels, all, sections, nav, over, under = under, choose = choose)
 
     /** Opens [route] in place of this screen, such as a new task after it was written. */
     fun replace(route: Any) {

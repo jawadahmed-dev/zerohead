@@ -158,7 +158,7 @@ private fun CompanyShell(
         kept.SaveableStateProvider(section.name) {
             // Each section has a way back of its own, which is still there when it is opened again.
             val nav = rememberNavController()
-            val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, onCompany) }
+            val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, choose = onCompany) }
             val at by nav.currentBackStackEntryAsState()
             val first = at != null && nav.previousBackStackEntry == null
             val notice = rememberNotice(connection)

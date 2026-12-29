@@ -201,7 +201,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     var adding by rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 14.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(
-            "Team", Modifier.press(label = "Teams and settings") { here.sections.start(Section.TEAM, TeamRoute) }.semantics { heading() },
+            "Team", Modifier.press(label = "Teams and settings") { here.sections.start(Section.TEAM, TeamRoute) }.semantics { heading() }.padding(vertical = 5.dp),
             Zh.type.cardTitle.copy(fontSize = 15.sp), Zh.colors.textSecondary,
         )
         IconButton(Lucide.Plus, "Add a teammate", size = 18.dp) { adding = true }

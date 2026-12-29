@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,10 +15,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.desktop.Bar
+import app.zerohead.mobile.desktop.LocalPane
+import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.theme.Zh
@@ -68,13 +72,24 @@ private fun DeskScreen(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(sides, if (onBack != null) 14.dp else 26.dp, sides, if (dock != null) 14.dp else 40.dp)) {
-                    if (onBack != null) item(key = "back") { BackLink(backTo, onBack) }
+                    if (onBack != null) item(key = "back") { DeskBack(backTo, onBack) }
                     content()
                 }
                 Bar(state)
             }
             dock?.invoke(this)
         }
+    }
+}
+
+/** The way back, and in a pane beside its list the buttons that close it or give it all the room. */
+@Composable
+private fun DeskBack(text: String, onBack: () -> Unit) {
+    val pane = LocalPane.current ?: return BackLink(text, onBack)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { if (pane.whole || !pane.first) BackLink(text, onBack) }
+        pane.turn?.let { turn -> IconButton(if (pane.whole) Lucide.Minimize2 else Lucide.Maximize2, if (pane.whole) "Show the list" else "Hide the list", onClick = turn) }
+        if (!pane.whole) IconButton(Lucide.X, "Close", key = Shortcut.CLOSE, onClick = pane.close)
     }
 }
 

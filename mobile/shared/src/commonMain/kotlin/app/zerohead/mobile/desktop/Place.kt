@@ -27,7 +27,10 @@ class Place(
  */
 @Stable
 interface AccountGate {
-    /** The account's other computers, for the switcher. State of Compose, so a change is drawn. */
+    /**
+     * The account's other computers, for the switcher, where they stand under this one. The computer
+     * the app runs on is not among them. State of Compose, so a change is drawn.
+     */
     val others: List<Place>
 
     /**
