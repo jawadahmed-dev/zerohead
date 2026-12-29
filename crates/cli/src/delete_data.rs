@@ -294,7 +294,7 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
 }
 
 struct Job {
-    disk: u64,
+    disk: Disk,
     /// What zerohead does not know, what is a link where a folder or a file of its own should be,
     /// and other disks.
     left: Vec<String>,
@@ -406,7 +406,14 @@ impl Job {
             let done = unlink(parent, name, &meta);
             return self.note(shown, done);
         }
-        make_writable(parent, name, &meta);
+        // Not on a folder that is only mounted here.
+        let elsewhere = parent
+            .open_dir(name)
+            .and_then(|dir| disk(&dir))
+            .is_ok_and(|disk| disk != self.disk);
+        if !elsewhere {
+            make_writable(parent, name, &meta);
+        }
         let Some((dir, inside)) = self.folder(parent, name, shown) else {
             return;
         };
@@ -435,17 +442,52 @@ fn names(dir: &Dir) -> std::io::Result<Vec<OsString>> {
     dir.entries()?.map(|entry| Ok(entry?.file_name())).collect()
 }
 
-/// The number of the disk. Windows shows a disk that is mounted in a folder as a link.
-fn disk(dir: &Dir) -> std::io::Result<u64> {
+/// The disk that a folder is on, and where it was mounted: a folder can be mounted inside another
+/// one of the same disk, and then only the second tells them apart. Windows shows what is mounted
+/// in a folder as a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Disk {
+    number: u64,
+    mount: Vec<u8>,
+}
+
+fn disk(dir: &Dir) -> std::io::Result<Disk> {
     #[cfg(unix)]
-    {
-        use cap_std::fs::MetadataExt as _;
-        Ok(dir.dir_metadata()?.dev())
-    }
+    let number = cap_std::fs::MetadataExt::dev(&dir.dir_metadata()?);
     #[cfg(not(unix))]
-    {
-        dir.dir_metadata().map(|_| 0)
-    }
+    let number = dir.dir_metadata().map(|_| 0)?;
+    Ok(Disk {
+        number,
+        mount: mount(dir)?,
+    })
+}
+
+/// The kernel's number of the mount. `statx` has the same one, but only since Linux 5.8.
+#[cfg(target_os = "linux")]
+fn mount(dir: &Dir) -> std::io::Result<Vec<u8>> {
+    use std::os::fd::AsRawFd as _;
+    let about = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", dir.as_raw_fd()))?;
+    about
+        .lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))
+        .map(|id| id.trim().as_bytes().to_vec())
+        .ok_or_else(|| std::io::Error::other("this system does not say what is mounted where"))
+}
+
+/// The folder it is mounted on. A mount of macOS may show the disk number of what is below it.
+#[cfg(target_os = "macos")]
+fn mount(dir: &Dir) -> std::io::Result<Vec<u8>> {
+    let on = rustix::fs::fstatfs(dir)?.f_mntonname;
+    Ok(on
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| c.cast_unsigned())
+        .collect())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn mount(_: &Dir) -> std::io::Result<Vec<u8>> {
+    Ok(Vec::new())
 }
 
 /// Some tools make their folders read-only, and then nothing in them can be deleted.
@@ -745,7 +787,10 @@ mod tests {
         let company = company.unwrap();
         let mut job = Job {
             // As if everything in the folder were on another one.
-            disk: disk(&company).unwrap() + 1,
+            disk: Disk {
+                number: disk(&company).unwrap().number + 1,
+                ..disk(&company).unwrap()
+            },
             left: Vec::new(),
             failed: None,
         };
@@ -756,6 +801,78 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn ran(program: &str, words: &[&OsStr]) -> bool {
+        let done = std::process::Command::new(program).args(words).output();
+        eprintln!("{program} {words:?}: {done:?}");
+        done.is_ok_and(|done| done.status.success())
+    }
+
+    /// Not another disk, and so the same number. Only root can make one, so this passes where the
+    /// person who runs the tests cannot become root without a password.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_is_mounted_inside_is_left_with_all_that_is_in_it() {
+        let place = Place::new();
+        let mine = place.path("mine");
+        let at = place.data().join(COMPANY).join("agents/a/photos");
+        fs::create_dir(&at).unwrap();
+        let mount = ["-n", "mount", "--bind"].map(OsStr::new);
+        if !ran(
+            "sudo",
+            &[&mount[..], &[mine.as_ref(), at.as_ref()]].concat(),
+        ) {
+            return;
+        }
+        let left = delete(&place.data());
+        assert!(ran(
+            "sudo",
+            &["-n".as_ref(), "umount".as_ref(), at.as_ref()]
+        ));
+        assert_eq!(left.unwrap(), [format!("{COMPANY}/agents/a/photos")]);
+        place.untouched();
+    }
+
+    /// A disk image, which anybody can mount.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_disk_that_is_mounted_inside_is_left_with_all_that_is_on_it() {
+        let place = Place::new();
+        let (image, at) = (
+            place.path("disk.dmg"),
+            place.data().join(COMPANY).join("agents/a/photos"),
+        );
+        fs::create_dir(&at).unwrap();
+        let create = [
+            "create",
+            "-size",
+            "10m",
+            "-fs",
+            "HFS+",
+            "-volname",
+            "zerohead-test",
+        ];
+        let create = create.map(OsStr::new);
+        assert!(ran("hdiutil", &[&create[..], &[image.as_ref()]].concat()));
+        let attach = ["attach", "-nobrowse", "-mountpoint"].map(OsStr::new);
+        let attach = [&attach[..], &[at.as_ref(), image.as_ref()]].concat();
+        assert!(ran("hdiutil", &attach));
+        fs::write(at.join("cat.jpg"), "cat").unwrap();
+        let open = |path: &Path| disk(&Dir::open_ambient_dir(path, ambient_authority()).unwrap());
+        let (inside, outside) = (open(&at).unwrap(), open(&place.data()).unwrap());
+        let left = delete(&place.data());
+        let there = fs::read(at.join("cat.jpg"));
+        assert!(ran(
+            "hdiutil",
+            &["detach".as_ref(), at.as_ref(), "-force".as_ref()]
+        ));
+        assert_eq!(left.unwrap(), [format!("{COMPANY}/agents/a/photos")]);
+        assert_eq!(there.unwrap(), b"cat");
+        // Told apart by the place too, and not by the number alone.
+        assert_ne!(inside.mount, outside.mount);
+        assert!(outside.mount.starts_with(b"/"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn read_only_folders_go_and_a_failure_keeps_the_database_for_another_try() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -763,7 +880,10 @@ mod tests {
         let project = place.data().join(COMPANY).join("agents/a/project");
         fs::set_permissions(&project, fs::Permissions::from_mode(0o555)).unwrap();
         let mut job = Job {
-            disk: 0,
+            disk: Disk {
+                number: 0,
+                mount: Vec::new(),
+            },
             left: Vec::new(),
             failed: None,
         };
