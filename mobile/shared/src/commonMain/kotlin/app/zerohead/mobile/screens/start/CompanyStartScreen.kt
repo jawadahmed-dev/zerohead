@@ -10,6 +10,7 @@ import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -38,7 +39,7 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
             PlainButton("Start with a bot") { mode = null }
         }
         if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
-        else if (paired) PlainButton("Forget this computer") { leaving = true }
+        else if (paired && !Zh.desk) PlainButton("Forget this computer") { leaving = true }
     }
     if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
 }

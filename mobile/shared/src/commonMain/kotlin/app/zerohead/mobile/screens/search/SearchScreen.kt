@@ -1,9 +1,12 @@
 package app.zerohead.mobile.screens.search
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.arrowsThrough
 import app.zerohead.mobile.lib.asksOperator
 import app.zerohead.mobile.lib.workspaceRank
 import app.zerohead.mobile.model.BotSearchHit
@@ -37,6 +40,7 @@ internal fun SearchScreen(here: Here) {
     val connection by here.computer.rpc.state.collectAsStateWithLifecycle()
     val online = connection is ConnectionState.Connected
     val dark = Zh.look.dark
+    val desk = Zh.desk
     var input by rememberSaveable { mutableStateOf("") }
     var query by remember { mutableStateOf(input.trim()) }
     var confirmPause by remember { mutableStateOf(false) }
@@ -142,16 +146,20 @@ internal fun SearchScreen(here: Here) {
     val sources = listOf(views, routines, here.all.agents, here.all.tasks, here.all.pages, here.all.bots, here.all.connectors, recall, messages)
     fun enter() {
         if (words.isBlank()) return
+        // In a window Enter takes what stands first. The arrow keys go on to the others.
+        val first = if (desk) local.firstNotNullOfOrNull { it.rows.firstOrNull() } else null
         if (exact != null) exact.route()
+        else if (first != null) first.route()
         else if (configured && online && query == words && total == 0 &&
             sources.all { it.value != null && it.error == null } && asksOperator(words)) {
             here.go(OperatorRoute(words, submit = true))
         }
     }
-    Sheet("Search workspace", here::back,
+    Sheet("Search workspace", here::back, tone = if (desk) SheetTone.PICKER else SheetTone.NORMAL,
         out = { PlainButton("Close", onClick = here::back) },
         main = {},
     ) {
+        Column(Modifier.arrowsThrough()) {
         Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
         OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
@@ -201,6 +209,7 @@ internal fun SearchScreen(here: Here) {
         if (words.isNotBlank() && messages.error != null) Failed("Messages could not be searched.", onRetry = messages::refresh)
         Trouble(loadMore.error)
         if (!configured && operator.settled) Note(OPERATOR_UNAVAILABLE)
+        }
     }
     if (confirmPause) {
         val shown = routines.value.orEmpty().filterNot { it.paused }
