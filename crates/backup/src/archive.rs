@@ -430,7 +430,11 @@ fn unpack(
         let mut output = if let Some(root) = staging {
             let path = root.join(&name);
             fs::create_dir_all(path.parent().ok_or(Error::Unsafe)?)?;
-            let file = private::create_private(&path)?;
+            let file = if phase == BackupPhase::Restoring {
+                private::create_restored(&path)?
+            } else {
+                private::create_private(&path)?
+            };
             #[cfg(unix)]
             if h.mode().unwrap_or(0) & 0o100 != 0
                 && name.contains("/agents/")
@@ -558,6 +562,9 @@ mod tests {
             ("skills/../file", b'0', 0),
             ("skills/C:\\file", b'0', 0),
             ("skills/NUL.txt", b'0', 0),
+            ("skills/one/.GiT/config", b'0', 0),
+            ("companies/a/memory/files/git~1", b'5', 0),
+            ("companies/a/agents/ada/memory/note/.git", b'0', 0),
             ("access.json", b'0', 0),
             ("skills/file", b'1', 0),
             ("skills/file", b'2', 0),

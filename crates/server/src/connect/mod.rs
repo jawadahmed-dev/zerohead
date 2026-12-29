@@ -999,11 +999,11 @@ async fn look_up_names(connect: Arc<Connect>, active: Arc<Active>) {
 // Methods. They run on a blocking thread, like every method in `rpc`.
 
 fn connect_device_id(raw: &str) -> Outcome<String> {
-    let id = raw.trim();
-    if id.is_empty() || id.len() > 64 {
+    // As it is: an ID that is known here with a space in front has to be found with it.
+    if raw.is_empty() || raw.len() > 64 {
         return Err(RpcError::invalid("connect_device_id must be 1 to 64 characters").into());
     }
-    Ok(id.to_owned())
+    Ok(raw.to_owned())
 }
 
 pub(crate) fn status(state: &AppState) -> Outcome<ConnectStatusResult> {

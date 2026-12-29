@@ -321,7 +321,7 @@ private fun GraphDetails(
                 "agent" -> OutlineButton("Open agent") { here.go(AgentRoute(node.id)) }
                 "task" -> OutlineButton("Open task") { here.go(TaskRoute(node.id)) }
                 "memory" -> OutlineButton("Open page") { here.go(MemoryPageRoute(node.id)) }
-                "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute) }
+                "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute(node.id)) }
             }
             if (fold != null) PlainButton(if (folded) "Unfold branch" else "Fold branch", onClick = fold)
             PlainButton("Close details") { pick(null) }
