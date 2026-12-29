@@ -213,9 +213,8 @@ async fn the_owner_reads_every_word_and_no_agent_may_change_that_it_asks() {
             json!({"harness": "acp_gemini", "path": fake()}),
         )
         .await;
-    let long = "x".repeat(3_000);
     let config = json!({"permission": "ask", "env": {"ZEROHEAD_FAKE_SCENARIO": "ask",
-        "ZEROHEAD_FAKE_ASK_FILE": format!("/nowhere/{long}/end-of-it")}});
+        "ZEROHEAD_FAKE_ASK_LONG": "1"}});
     let (company, agent) = agent(&mut client, "acp_gemini", config).await;
     assert_eq!(agent["adapter_config"]["permission"], "ask");
     client
@@ -247,7 +246,8 @@ async fn the_owner_reads_every_word_and_no_agent_may_change_that_it_asks() {
     assert_eq!(payload["more"], false);
     assert_eq!(payload["parts"][0]["label"], "Command");
     let command = payload["parts"][0]["text"].as_str().unwrap();
-    assert!(command.starts_with("write done to /nowhere/x") && command.ends_with("/end-of-it"));
+    assert!(command.starts_with("write xx") && command.ends_with("x end-of-it"));
+    assert!(command.len() > 30_000);
     client
         .ok(
             "approvals.decide",

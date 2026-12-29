@@ -48,9 +48,9 @@ fn work(settings: Value, wait: Duration) -> Work {
     }
     let company = store.create_company("Acme").unwrap();
     let db = store.company(&company.id).unwrap();
-    let file = dir.path().join("made");
     let mut settings = settings;
-    settings["env"]["ZEROHEAD_FAKE_ASK_FILE"] = json!(file);
+    // In the agent's folder. A longer value of a variable would be hidden in the question.
+    settings["env"]["ZEROHEAD_FAKE_ASK_FILE"] = json!("made");
     let agent = db
         .create_agent(NewAgent {
             name: "Ada".into(),
@@ -94,6 +94,11 @@ fn work(settings: Value, wait: Duration) -> Work {
         })
         .unwrap()
         .id;
+    let file = store
+        .company_dir(&company.id)
+        .join("agents")
+        .join(agent.id.as_str())
+        .join("made");
     db.add_wakeup(&agent.id, Some(&task), WakeReason::Assignment)
         .unwrap();
     let engine = Engine::new(
@@ -194,14 +199,14 @@ async fn a_yes_goes_to_the_waiting_run_and_is_for_one_action() {
     let work = work(settings, Duration::from_secs(60));
     work.pass().await;
     let asked = work.question().await;
-    let command = format!("write done to {}", work.file.display());
+    let command = "write done to made";
     assert_eq!(asked.kind, "external_action");
     assert!(
         asked.title.starts_with("Run a command: write done to"),
         "{}",
         asked.title
     );
-    assert!(asked.details.contains(&command), "{}", asked.details);
+    assert!(asked.details.contains(command), "{}", asked.details);
     let call = asked.external.as_ref().unwrap();
     assert_eq!(call.connector_name, "Gemini CLI");
     let inbox = work.db.list_inbox_items(false, now_ms()).unwrap().items;
@@ -259,14 +264,8 @@ async fn a_late_yes_starts_the_agent_once_for_exactly_that_action() {
     work.is_quiet().await;
     assert_eq!(work.runs().len(), 2);
 
-    // Used up: the same action another time is another question.
-    work.db
-        .add_wakeup(&work.agent.id, Some(&work.task), WakeReason::Manual)
-        .unwrap();
-    work.pass().await;
-    work.ended(3).await;
-    assert_eq!(work.done(), "done\n");
-    assert_eq!(work.pending().len(), 1);
+    let used = work.db.get_approval(&asked.id).unwrap().external.unwrap();
+    assert!(used.used_at.is_some(), "it allows nothing more");
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@
 //! - `complete_task`: comments on the task of the prompt and marks it done, with the tools it was
 //!   given at an address or through the bridge.
 //! - `ask`: asks before it writes "done" to the file `ZEROHEAD_FAKE_ASK_FILE`, and writes it only
-//!   when told to. `ZEROHEAD_FAKE_ASK_TIMES` asks for that many different commands in one turn.
+//!   when told to. With `ZEROHEAD_FAKE_ASK_LONG=1` the command is very long. `ZEROHEAD_FAKE_ASK_TIMES` asks for that many different commands in one turn.
 //! - `ask_ours`: asks before it calls one of zerohead's own tools, and says who answered.
 //! - `works`: starts a child process and works until it is told to stop, then says so.
 //! - `ignores_stop`: the same, and does not listen.
@@ -468,7 +468,9 @@ impl Tool {
             .unwrap_or(1);
         for turn in 1..=times {
             let call = format!("c{turn}");
-            let command = if turn == 1 {
+            let command = if self.on("ZEROHEAD_FAKE_ASK_LONG") {
+                format!("write {} end-of-it", "x".repeat(30_000))
+            } else if turn == 1 {
                 format!("write done to {file}")
             } else {
                 format!("write done to {file} number {turn}")

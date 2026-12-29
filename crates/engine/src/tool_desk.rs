@@ -31,6 +31,7 @@ pub(crate) struct ToolDesk {
 /// reads, the folder among them.
 fn digest(ask: &ToolAsk) -> String {
     let mut hash = Sha256::new();
+    hash.update(ask.exact.to_be_bytes());
     for text in ask.parts.iter().flat_map(|(label, text)| [label, text]) {
         hash.update((text.len() as u64).to_be_bytes());
         hash.update(text.as_bytes());
@@ -261,6 +262,7 @@ mod tests {
     fn ask(parts: &[(&str, &str)]) -> ToolAsk {
         ToolAsk {
             title: "Run a command: make".into(),
+            exact: 1,
             parts: parts
                 .iter()
                 .map(|(label, text)| ((*label).to_owned(), (*text).to_owned()))

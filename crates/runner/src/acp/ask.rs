@@ -17,6 +17,8 @@ pub struct ToolAsk {
     pub title: String,
     /// What it is called, and the words, in the order they are read.
     pub parts: Vec<(String, String)>,
+    /// Tells two actions apart that read the same because a secret in them is hidden.
+    pub exact: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +125,12 @@ pub(super) fn ask_about(call: &Call, folder: &str, secrets: &[String]) -> Result
         return Err("It did not say what it wants to do.".to_owned());
     }
     add_to(&mut parts, "Folder", folder);
+    let exact = {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        parts.hash(&mut hash);
+        hash.finish()
+    };
     for (label, text) in &mut parts {
         *label = redact(label, secrets);
         *text = redact(text, secrets);
@@ -143,7 +151,11 @@ pub(super) fn ask_about(call: &Call, folder: &str, secrets: &[String]) -> Result
     if title.chars().count() > 160 {
         title = title.chars().take(159).chain(['…']).collect();
     }
-    Ok(ToolAsk { title, parts })
+    Ok(ToolAsk {
+        title,
+        parts,
+        exact,
+    })
 }
 
 /// Which of the offered answers is meant. Never one that is remembered: that would answer
@@ -236,6 +248,17 @@ mod tests {
         )
         .unwrap();
         assert!(!format!("{ask:?}").contains(&secret), "{ask:?}");
+        let other = ["another", "made", "up", "one"].join("-");
+        let again = ask_about(
+            &call(
+                json!({"kind": "execute", "title": format!("say {other}"), "rawInput": {"command": format!("echo {other}")}}),
+            ),
+            "/w",
+            std::slice::from_ref(&other),
+        )
+        .unwrap();
+        assert_eq!(again.parts, ask.parts, "they read the same");
+        assert_ne!(again.exact, ask.exact);
     }
 
     #[test]
