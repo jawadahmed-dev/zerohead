@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import type { Env } from "../src/env.js";
 import { BASE_URL, extractSessionCookie } from "./helpers.js";
+import { fixture } from "./trust-helpers.js";
 
 // Signing in with Google (PROTOCOL.md §16). Google is a stand-in for `fetch`: no test contacts it.
 const live = { ...env, GOOGLE_CLIENT_ID: "made-up.apps.example", GOOGLE_CLIENT_SECRET: randomBytes(9).toString("hex") } as Env;
@@ -90,6 +91,24 @@ async function withPassword(email: string, isConfirmed: boolean): Promise<string
 }
 
 describe("signing in with Google", () => {
+  it("rejects a Google return or exchange that straddles a password reset", async () => {
+    const f = await fixture();
+    asGoogle(person({ email: f.email }));
+    const app = newApp();
+    const ready = await through(desktop(app));
+    const first = await call(`${desktop(app)}&reset_clock=999999`);
+    const state = new URL(first.headers.get("location")!).searchParams.get("state")!;
+    const fresh = await f.reset();
+    const back = await call(`/api/auth/callback/google?${new URLSearchParams({ state, code: "from-google" })}`, {
+      headers: { Cookie: extractSessionCookie(first.headers) },
+    });
+    expect(new URL(back.headers.get("location")!).searchParams.get("error")).toBe("failed");
+    const exchange = await post("/v1/sign-in/exchange", { code: ready.location!.searchParams.get("code"), verifier: app.verifier });
+    expect(exchange.status).toBe(400);
+    expect(await exchange.json()).toMatchObject({ error: { code: "invalid_code" } });
+    await f.call(fresh, "me");
+    expect(await env.DB.prepare(`SELECT count(*) AS n FROM session WHERE userId = ?`).bind(f.user).first("n")).toBe(1);
+  });
   it("is off without a client, and says so", async () => {
     expect(await (await call("/v1/sign-in-options", {}, env as Env)).json()).toEqual({ password: true, google: false, email_codes: false });
     const page = await call(desktop(newApp()), {}, env as Env);

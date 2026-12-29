@@ -21,6 +21,9 @@ it("does not charge malformed or foreign requests and reclaims abandoned reserva
     body: JSON.stringify({ email, password: crypto.randomUUID() }),
   });
   expect((await login(f.email, { Origin: "https://other.example" })).status).toBe(403);
+  expect((await login(f.email, { Origin: "null" })).status).toBe(403);
+  expect((await login(f.email, { Origin: "https://sibling.connect.test" })).status).toBe(403);
+  expect((await login(f.email, { Referer: "https://other.example/page" })).status).toBe(403);
   expect((await login(f.email, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
   expect((await login("invalid", {})).status).toBe(400);
   expect(await db.prepare("SELECT 1 FROM password_attempts WHERE network = ?").bind(network).first()).toBeNull();
@@ -30,6 +33,32 @@ it("does not charge malformed or foreign requests and reclaims abandoned reserva
   expect(Number(full.headers.get("retry-after"))).toBeLessThanOrEqual(60);
   await db.prepare(`UPDATE password_attempts SET at = ? WHERE network = ?`).bind(Date.now() - 60_001, network).run();
   await f.login();
+});
+
+it("admits only ten simultaneous reservations for an email/network pair", async () => {
+  const f = await fixture();
+  const results = await Promise.allSettled(Array.from({ length: 40 }, () => reserveLogin(env, f.user, f.email)));
+  expect(results.filter(result => result.status === "fulfilled")).toHaveLength(10);
+  expect(results.filter(result => result.status === "rejected" && result.reason.status === "TOO_MANY_REQUESTS")).toHaveLength(30);
+});
+
+it("a settlement error leaves only a one-minute reservation, never a daily failure", async () => {
+  const f = await fixture();
+  await db.prepare(`CREATE TRIGGER settlement_fault BEFORE UPDATE OF pending ON password_attempts
+    BEGIN SELECT RAISE(ABORT, 'fixture'); END`).run();
+  try {
+    const res = await apiFetch("/api/auth/sign-in/email", { method: "POST", headers: {
+      "Content-Type": "application/json", "CF-Connecting-IP": f.user,
+    }, body: JSON.stringify({ email: f.email, password: crypto.randomUUID() }) });
+    expect(res.status).toBe(500);
+  } finally {
+    await db.prepare(`DROP TRIGGER settlement_fault`).run();
+  }
+  const left = () => db.prepare(`SELECT pending FROM password_attempts WHERE network = ?`);
+  const network = await networkOf(env, f.user);
+  expect(await left().bind(network).first("pending")).toBe(1);
+  await dropOldCodes(db, Date.now() + 60_001);
+  expect(await left().bind(network).first()).toBeNull();
 });
 
 it("releases a pending place when storing the session fails", async () => {
@@ -47,7 +76,7 @@ it("releases a pending place when storing the session fails", async () => {
   }
 });
 
-it("resets a Google-only account by normalized address and forgets all its old networks", async () => {
+it("resets a Google-only account by normalized address and remembers just the reset network", async () => {
   const f = await fixture();
   await f.login();
   await db.prepare(`UPDATE account SET providerId = 'google', password = NULL WHERE userId = ?`).bind(f.user).run();
@@ -55,7 +84,8 @@ it("resets a Google-only account by normalized address and forgets all its old n
   const { request } = await f.call(f.session, "password/code", { email });
   const password = crypto.randomUUID();
   await f.call("", "password/reset", { email, request, password, code: f.mail.at(-1)!.subject.slice(0, 9) });
-  expect(await db.prepare(`SELECT 1 FROM sign_in_networks WHERE user_id = ?`).bind(f.user).first()).toBeNull();
+  expect((await db.prepare(`SELECT network FROM sign_in_networks WHERE user_id = ?`).bind(f.user).all()).results)
+    .toEqual([{ network: await networkOf(env, f.user) }]);
   await f.login(password);
 });
 
@@ -182,14 +212,63 @@ it("caps daily reset mail from a network at 20 or 60 without changing the answer
   expect(f.mail).toHaveLength(2);
 });
 
-it("shares a trust ceiling across sessions and device credentials of one account", async () => {
+it("shares a trust ceiling across sessions but lets listed devices act independently", async () => {
   const f = await fixture();
   await f.begin();
   const bucket = `account:trust:user:${await sha256Hex(f.user)}`;
   await db.prepare(`UPDATE pairing_attempts SET count = 599 WHERE bucket = ?`).bind(bucket).run();
   await f.call(f.session, "account/changes", undefined, 401);
-  await f.call(f.first.token, "account/changes", undefined, 429);
+  await f.call(f.first.token, "account/changes");
   await f.call(await f.login(), "account/changes", undefined, 429);
+});
+
+it("counts the trust and approval roots once and isolates reservations from removal and recovery", async () => {
+  const f = await fixture();
+  const { device } = await f.begin();
+  const count = async (bucket: string) => await db.prepare(`SELECT count FROM pairing_attempts WHERE bucket = ?`)
+    .bind(`account:trust:${bucket}`).first<number>("count") ?? 0;
+  const root = `credential:${await sha256Hex(`quota:${f.first.hash}`)}`;
+  const sessions = `user:${await sha256Hex(f.user)}`;
+  const before = await count(sessions);
+  await f.call(f.first.token, "trust");
+  await f.call(f.first.token, "approvals");
+  expect(await count(root)).toBe(2);
+  const spare = await identity(), added = await f.add(f.list, spare);
+  const newSessionCount = await count(sessions);
+  expect(newSessionCount).toBeGreaterThan(before);
+  const [a, b] = await Promise.all([f.host(spare.token), f.host(spare.token)]);
+  const req = await f.request(added.list, undefined, a.record, a.credential);
+  await f.call(req.ticket, "approvals/mine");
+  await f.call(b.credential, "trust");
+  expect(await count(sessions)).toBe(newSessionCount);
+  const id = (await f.call(spare.token, "devices")).devices.find(d => d.key_id === spare.id)!.id;
+  expect(id).not.toBe(device.id);
+  const via = `via:${await sha256Hex(`device:${id}`)}`;
+  expect(await count(via)).toBe(3);
+  await db.prepare(`UPDATE pairing_attempts SET count = 240 WHERE bucket = ?`).bind(`account:trust:${via}`).run();
+  await f.call(a.credential, "trust", undefined, 429);
+  await f.call(b.credential, "trust", undefined, 429);
+  await f.call(req.ticket, "approvals/mine", undefined, 429);
+  await f.call(f.session, "trust");
+  const removed = await f.first.sign(5, join(1, hexDecode(spare.id)), added.list);
+  await f.call(f.first.token, "trust/entries", { entries: [removed.entry] });
+  const recovery = await identity();
+  const entry = await f.recovery.sign(7, join(recovery.device, 0, (await identity()).point), removed.list);
+  await f.call(await f.login(), "trust/recover", { entries: [entry.entry], credential_hash: recovery.hash });
+});
+
+it("remembers only the reset network even when the shared sign-in limit is already full", async () => {
+  const f = await fixture();
+  const old = await networkOf(env, "192.0.2.45");
+  await rememberNetwork(db, f.user, old);
+  const address = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${f.email}`);
+  await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 100)
+    INSERT INTO password_attempts (id,network,address,unknown_network,at)
+    SELECT lower(hex(randomblob(16))), 'net-' || i, ?, 1, ? FROM seq`).bind(address, Date.now()).run();
+  const fresh = await f.reset();
+  await f.call(fresh, "me");
+  expect((await db.prepare(`SELECT network FROM sign_in_networks WHERE user_id = ?`).bind(f.user).all()).results)
+    .toEqual([{ network: await networkOf(env, f.user) }]);
 });
 
 it("keeps three independent requests; a fourth cannot invalidate an earlier code", async () => {
@@ -211,6 +290,24 @@ it("keeps three independent requests; a fourth cannot invalidate an earlier code
   const answers = await Promise.allSettled([resetPassword(env, first), resetPassword(env, first)]);
   expect(answers.filter(a => a.status === "fulfilled")).toHaveLength(1);
   await f.login(first.password);
+});
+
+it("an earlier reset cannot finish after another request has changed the password", async () => {
+  const f = await fixture();
+  const { request } = await f.call("", "password/code", { email: f.email });
+  const input = { request, code: f.mail.at(-1)!.subject.slice(0, 9), email: f.email, password: crypto.randomUUID() };
+  let fresh = "";
+  const service = { ...env, DB: new Proxy(db, { get(target, key) {
+    if (key === "batch") return async (jobs: D1PreparedStatement[]) => {
+      fresh = await f.reset();
+      return target.batch(jobs);
+    };
+    if (key === "prepare") return target.prepare.bind(target);
+    return Reflect.get(target, key);
+  } }) };
+  await expect(resetPassword(service, input)).rejects.toMatchObject({ code: "invalid_code" });
+  expect(fresh).not.toBe("");
+  await f.call(fresh, "me");
 });
 
 it("allows four reset emails per four hours separately for known and new networks", async () => {

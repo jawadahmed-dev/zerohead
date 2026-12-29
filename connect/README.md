@@ -97,13 +97,49 @@ An account can ask for news about zerohead by email, and nobody else is ever ema
 6. **Try it with your own account:** tick the box in Settings, press the link in the email, and see the contact in the segment. Then untick it and see the contact go.
 7. **Every broadcast** is sent to that segment and carries Resend's unsubscribe link, so an unsubscribe comes back through the webhook and unticks the box.
 
+## Public account routes
+
+`PUBLIC_AUTH` in `src/app.ts` checks the exact HTTP method and path before dispatch. Everything else under `/api/auth/` is `404`, including `verify-password`, `list-sessions`, the library's `GET /device` and its OTP and social sign-in routes. `test/auth-boundary.test.ts` enumerates the library's endpoints, including the plugins used only internally, and checks the negative cases. When adding a route, change the independent list in that test and both tables here.
+
+| Method and path | Caller |
+|---|---|
+| `GET /api/auth/get-session` | Hosted web app, `/device` page and browser interop |
+| `POST /api/auth/sign-up/email` | Hosted web app, computer (`crates/link`) and interop |
+| `POST /api/auth/sign-in/email` | Hosted web app, phone, computer, `/device` page and interop |
+| `POST /api/auth/sign-out` | Hosted web app, phone and computer |
+| `POST /api/auth/change-password` | Signed-in account settings (protocol §15.3) |
+| `POST /api/auth/device/code` | Computer requesting a browser sign-in |
+| `POST /api/auth/device/token` | Computer polling for the result |
+| `POST /api/auth/device/verify` | `/device` page and interop; Connect's read-only inspection |
+| `POST /api/auth/device/approve` | `/device` page and interop; Connect checks the session and origin before claiming the code |
+| `POST /api/auth/device/deny` | `/device` page; same checks as approval |
+| `GET /api/auth/callback/google` | Browser returning from Google; Connect finishes the flow of §16 |
+
+The device library uses the session supplied by its caller. It has no separate sign-in route. The internal `GET /device`, Google start and email confirmation calls use a new request made inside the Worker. They are not public handler fallbacks.
+
+### Which operation wins when a password is reset
+
+Migration 0009 increments `user.password_version` when a password is inserted or changed. A reset also advances `reset_clock` and writes that number to the account's `last_reset` in the same D1 batch. This ordering works when requests happen in the same millisecond. Tests below use the local Workers runtime. `boundary` means `test/auth-boundary.test.ts`, `password` means `test/password-safety.test.ts` and `Google` means `test/google.test.ts`.
+
+| Operation | What it checks first | If a reset commits in between | Regression test |
+|---|---|---|---|
+| Email sign-up | Better Auth creates a new user and its first credential. `one_password` prevents a second credential. | Only password version 1 and no reset can finish this session. Otherwise it is discarded. | boundary: `sign-up cannot finish` |
+| Email sign-in | Reserve an attempt and read the account ID and password version before password verification. | Session admission checks both again and removes the stale session. A late network record also needs that version. | boundary: `rejects an email sign-in`; password: `rejects an in-flight sign-in` |
+| Device-code approval and exchange | A same-origin approval needs a session; a poll snapshots the claimed account and version. An unclaimed code stays pending. | Reset deletes the claimed codes and sessions. A late exchange loses its new session and returns `invalid_grant`. A device-code session never counts as fresh. | boundary: `rejects a claimed device code`, `a poll that first sees`; password: `rejects a device grant` |
+| Google start and callback | Before the account is known, put the current reset sequence in the stored callback URL. Better Auth verifies Google's answer and the sign-in state. | A later reset of this account invalidates the callback. The browser receives neither a new session nor an app code. A different account's reset has no effect. | Google: `rejects a Google return or exchange` |
+| Google app exchange | Consume the short-lived code, check its verifier and use the account and password version saved with the code. | A late session must still match the saved account and version, otherwise `invalid_code`. | Google: `rejects a Google return or exchange` |
+| Change password | Check the session, reserve an attempt, read the version and verify the current password. | The guarded batch needs the original session and version for both the write and optional revocation. A replacement session must match the version **after** that write. | boundary: `password changes lose`, `rejects a replacement session`, `rotates a session` |
+| Reset password | Look up the random request, reserve one of five tries and check the email code. | An earlier reset loses its request. Password, confirmation, clearing and ending sessions commit together. A lost result gives `reset_incomplete`. Reset creates no session. | password: `an earlier reset`, `does not report invalid_code`, `reports an incomplete reset` |
+| Confirm address | The account session and its confirmation code. Automatic sign-in is off. | Reset invalidates the session and confirmation code and already confirms the address. A confirmation that passed its checks can only confirm the same address, never set a password or make a session. | boundary: `an address confirmation issued before reset` |
+| Session lookup, refresh and sign-out | An existing session row. | These update or delete existing rows only. They cannot re-create a session removed by reset. | `test/account-codes.test.ts`: `is set with eight digits`; boundary: `rotates a session` |
+
 ## Trust lists
 
 **Never deploy the Worker by hand without applying `migrations/0009_trust.sql` first.** Sign-up and sign-in depend on its columns and triggers. Accounts with a list use the signed entries and two-device approval in `PROTOCOL.md` §§17–18. Keep `BETTER_AUTH_URL` stable: a list is signed for that exact address, without the trailing slash. The free plan allows three installations. Accounts without a list still have a separate one-computer limit and can pair by code.
 
 The account emails use the same `RESEND_API_KEY` and `RESEND_FROM` as §15. A self-hosted service without mail can set `ALLOW_UNCONFIRMED_EMAIL=1` for first trust. This does not enable email recovery, or work on `zerohead.app` or its subdomains. Keep the five-minute Cron Trigger enabled: it applies pending restarts and deletions, retries disconnects and expires reservations, requests, codes and old credential hashes. Tests: `pnpm --dir connect exec vitest run test/trust.test.ts test/trust-account.test.ts`.
 
-The Worker counts wrong passwords in D1 independently of `NODE_ENV` (limits in `PROTOCOL.md` §3.1). Use the platform's `CF-Connecting-IP`. The 10 most recent successful sign-in networks per account are keyed hashes, kept for 90 days or until a password reset. Known networks still have a limit per email and network pair. Password reset emails have separate allowances for known networks, unknown networks and requests with a matching account session or device credential. Keep the reset `request` alongside the email address until the owner enters the digits. A successful reset reports how many provisional computers and devices it cleared (§15.3). The password write uses Better Auth's configured password hasher and its `credential` account schema; check both when updating Better Auth. Tests: `test/password-safety.test.ts`.
+The Worker counts wrong passwords in D1 independently of `NODE_ENV` (limits in `PROTOCOL.md` §3.1). Use the platform's `CF-Connecting-IP`. The 10 most recent networks used to sign in or reset the password are keyed hashes, kept for 90 days. Reset forgets earlier networks and remembers the network that completed it. Known networks still have a limit per email and network pair. Password reset emails have separate allowances for known networks, unknown networks and requests with a matching account session or device credential. Keep the reset `request` alongside the email address until the owner enters the digits. A successful reset reports how many provisional computers and devices it cleared (§15.3). The password write uses Better Auth's configured password hasher and its `credential` account schema; check both when updating Better Auth. Tests: `test/password-safety.test.ts`.
 
 A direct sign-in is required to close the account immediately. A new password cancels waiting restarts, deletions, approvals and session reservations. On an older account, check the linked computers before first trust. After migration, fix forward: earlier Workers do not enforce the waiting and rejoining states.
 

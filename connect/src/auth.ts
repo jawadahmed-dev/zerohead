@@ -5,6 +5,7 @@ import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
 import { finishLogin, networkOf, rememberNetwork, reserveChange, reserveLogin, settleAttempt } from "./account/attempts.js";
+import { Change } from "./trust/store.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
   "zerohead-cli",
@@ -79,7 +80,7 @@ export interface AuthHooks {
   /** Turns on Better Auth's routes for Google. Also only for instances called from inside. */
   google?: boolean;
   /** Only the one-time Google exchange, which creates a session without an HTTP endpoint. */
-  googleExchange?: boolean;
+  googleExchange?: { id: string; version: number };
 }
 
 export function createAuth(env: Env, hooks: AuthHooks = {}) {
@@ -92,6 +93,7 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
   let login: Awaited<ReturnType<typeof reserveLogin>> | undefined;
   let changing: string | undefined;
   let deviceGrant: { id: string; version: number } | null = null;
+  let owner: { id: string; version: number; session: string; revoke: boolean } | undefined;
   let wrong = false;
 
   const auth = betterAuth({
@@ -106,9 +108,16 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     hooks: {
       before: createAuthMiddleware(async ctx => {
         if (ctx.path === "/device/token") {
-          deviceGrant = await env.DB.prepare(`SELECT u.id, u.password_version AS version FROM deviceCode d
-            JOIN user u ON u.id = d.userId WHERE d.deviceCode = ?`)
-            .bind(typeof ctx.body?.device_code === "string" ? ctx.body.device_code : "").first<{ id: string; version: number }>();
+          const grant = await env.DB.prepare(`SELECT u.id, u.password_version AS version, d.expiresAt, d.clientId, d.status
+            FROM deviceCode d LEFT JOIN user u ON u.id = d.userId WHERE d.deviceCode = ?`)
+            .bind(typeof ctx.body?.device_code === "string" ? ctx.body.device_code : "")
+            .first<{ id: string | null; version: number; expiresAt: string; clientId: string; status: string }>();
+          if (grant?.id) deviceGrant = { id: grant.id, version: grant.version };
+          else if (grant?.status === "pending" && grant.clientId === ctx.body?.client_id && Date.parse(grant.expiresAt) > Date.now()) {
+            // Do not let a poll consume a code that was unclaimed when the poll began.
+            const pending = { error: "authorization_pending", error_description: "Authorization pending", message: "Authorization pending" };
+            throw new APIError("BAD_REQUEST", pending);
+          }
         }
         if (ctx.path !== "/sign-in/email" && ctx.path !== "/change-password") return;
         const origin = ctx.headers?.get("origin");
@@ -121,7 +130,13 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
           login = await reserveLogin(env, ctx.headers?.get("cf-connecting-ip") ?? undefined, ctx.body?.email);
         } else if (ctx.path === "/change-password" && ctx.headers) {
           const active = await createAuth(env).api.getSession({ headers: ctx.headers });
-          if (active) changing = await reserveChange(env, active.user.id);
+          if (active) {
+            changing = await reserveChange(env, active.user.id);
+            const version = await env.DB.prepare(`SELECT password_version FROM user u JOIN session s ON s.userId = u.id
+              WHERE u.id = ? AND s.id = ?`).bind(active.user.id, active.session.id).first<number>("password_version");
+            if (version === null) throw new APIError("UNAUTHORIZED", { message: "Sign in again" });
+            owner = { id: active.user.id, session: active.session.id, version, revoke: ctx.body?.revokeOtherSessions === true };
+          }
         }
       }),
       after: createAuthMiddleware(async ctx => {
@@ -150,34 +165,58 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     // Google opens an existing account only when that account's own address was confirmed.
     // Otherwise someone could make an account with your address first and wait for you.
     account: { accountLinking: { enabled: true, requireLocalEmailVerified: true } },
-    disabledPaths: ["/token", "/list-sessions"],
     trustedOrigins: [baseURL],
     databaseHooks: {
       session: {
+        // Better Auth normally deletes the sessions BEFORE updating the password.
+        // Defer this deletion to the guarded update below, so a stale change cannot
+        // sign out a person who has just reset the password and signed back in.
+        delete: { before: async (_, ctx) => ctx?.path === "/change-password" ? false : undefined },
         create: {
           before: async session => ({ data: { ...session, ipAddress: null } }),
           after: async (session, ctx) => {
-            if (ctx?.path === "/device/token") {
-              const stale = await env.DB.prepare(`DELETE FROM session WHERE id = ? AND NOT EXISTS (
-                SELECT 1 FROM user WHERE id = session.userId AND id = ? AND password_version = ?)`)
-                .bind(session.id, deviceGrant?.id ?? null, deviceGrant?.version ?? -1).run();
-              if (stale.meta.changes) {
+            if (ctx?.path === "/sign-in/email" && login) return finishLogin(env.DB, login, session);
+            const signup = ctx?.path === "/sign-up/email";
+            const device = ctx?.path === "/device/token";
+            const changingPassword = ctx?.path === "/change-password";
+            if (!signup && !device && !changingPassword && !hooks.googleExchange) return;
+            const expected = signup ? { id: session.userId, version: 1 }
+              : device ? deviceGrant : changingPassword && owner ? { id: owner.id, version: owner.version + 1 } : hooks.googleExchange;
+            const [marked] = await env.DB.batch([
+              env.DB.prepare(`UPDATE session SET direct_sign_in = ? WHERE id = ? AND userId = ? AND EXISTS (
+                SELECT 1 FROM user WHERE id = session.userId AND password_version = ? AND (? = 0 OR last_reset = 0)) RETURNING id`)
+                .bind(Number(signup || !!hooks.googleExchange), session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup)),
+              env.DB.prepare(`DELETE FROM session WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user
+                WHERE id = session.userId AND id = ? AND password_version = ? AND (? = 0 OR last_reset = 0))`)
+                .bind(session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup)),
+            ]);
+            if (!marked!.results.length) {
+              if (device) {
                 const failure = { error: "invalid_grant", error_description: "Sign in again", message: "Sign in again" };
                 throw new APIError("BAD_REQUEST", failure);
               }
-            } else if (ctx?.path === "/sign-in/email" && login) {
-              await finishLogin(env.DB, login, session);
-            } else if (hooks.googleExchange || ctx?.path === "/sign-up/email") {
-              await env.DB.prepare(`UPDATE session SET direct_sign_in = 1 WHERE id = ?`).bind(session.id).run();
-              if (!hooks.googleExchange) await rememberNetwork(env.DB, session.userId,
-                await networkOf(env, ctx?.headers?.get("cf-connecting-ip") ?? undefined));
+              throw new APIError("UNAUTHORIZED", { message: "Sign in again" });
             }
+            if (signup) await rememberNetwork(env.DB, session.userId,
+              await networkOf(env, ctx?.headers?.get("cf-connecting-ip") ?? undefined), Date.now(), 1);
           },
         },
       },
       account: {
         create: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
-        update: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+        update: { before: async (account, ctx) => {
+          if (ctx?.path !== "/change-password" || !account.password) return { data: { ...account, ...NO_TOKENS } };
+          if (!owner) throw new APIError("UNAUTHORIZED", { message: "Sign in again" });
+          const change = new Change(env.DB, owner.id);
+          change.require(`EXISTS (SELECT 1 FROM user u JOIN session s ON u.id = s.userId JOIN account a ON a.userId = u.id
+            WHERE u.id = ? AND s.id = ? AND u.password_version = ? AND a.providerId = 'credential')`,
+            owner.id, owner.session, owner.version);
+          change.write(`UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'`,
+            account.password, new Date().toISOString(), owner.id);
+          if (owner.revoke) change.write(`DELETE FROM session WHERE userId = ?`, owner.id);
+          if (!await change.commit()) throw new APIError("UNAUTHORIZED", { message: "Sign in again" });
+          return false; // The guarded write replaces Better Auth's unconditional one.
+        } },
       },
       user: {
         create: {

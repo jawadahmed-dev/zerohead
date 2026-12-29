@@ -9,7 +9,7 @@
  */
 import { createAuth, type AuthInstance } from "../auth.js";
 import { networkOf, rememberNetwork } from "./attempts.js";
-import { base64UrlEncode, generateRandomToken, sha256, sha256Hex, utf8Encode } from "../crypto/encoding.js";
+import { base64UrlEncode, constantTimeEqual, generateRandomToken, sha256, sha256Hex, utf8Encode } from "../crypto/encoding.js";
 import type { Env } from "../env.js";
 import { getIssuer, googleClient } from "../env.js";
 import { ConnectError } from "../errors.js";
@@ -64,7 +64,13 @@ function redirect(location: string, cookies: string[] = []): Response {
 export async function startGoogle(env: Env, query: URLSearchParams): Promise<Response | null> {
   if (!googleClient(env) || !readFlow(query)) return null;
   const issuer = getIssuer(env);
-  const done = `${issuer}${DONE_PATH}?${query}`;
+  // We don't know the account yet. Carry the reset sequence in Better Auth's
+  // own stored callback URL, replacing any value a caller supplied.
+  const saved = new URLSearchParams(query);
+  const clock = await env.DB.prepare(`SELECT n FROM reset_clock WHERE id = 1`).first<number>("n");
+  if (clock === null) throw new Error("Missing reset clock");
+  saved.set("reset_clock", String(clock));
+  const done = `${issuer}${DONE_PATH}?${saved}`;
   const answer = await createAuth(env, { google: true }).handler(
     new Request(`${issuer}/api/auth/sign-in/social`, {
       method: "POST",
@@ -79,13 +85,17 @@ export async function startGoogle(env: Env, query: URLSearchParams): Promise<Res
 
 const isSession = (cookie: string) => /session_token|session_data|dont_remember/.test(cookie.split("=")[0]!);
 
-/** The session the callback just made: who it is for. It is ended, because an app gets its own. */
-async function takeSession(auth: AuthInstance, cookies: string[]): Promise<string | null> {
+/** An app gets its own session, while the device page keeps the browser session.
+ * Neither may use a callback started before this account's latest reset. */
+async function takeSession(env: Env, auth: AuthInstance, cookies: string[], clock: string | null, keep: boolean) {
   const cookie = cookies.map((one) => one.split(";")[0]).join("; ");
   const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
   if (!session) return null;
-  await (await auth.$context).internalAdapter.deleteSession(session.session.token);
-  return session.user.id;
+  const allowed = clock && /^\d+$/.test(clock) ? await env.DB.prepare(`SELECT u.id, u.password_version AS version FROM user u
+    JOIN session s ON s.userId = u.id WHERE u.id = ? AND s.id = ? AND u.last_reset <= ?`)
+    .bind(session.user.id, session.session.id, Number(clock)).first<{ id: string; version: number }>() : null;
+  if (!keep || !allowed) await (await auth.$context).internalAdapter.deleteSession(session.session.token);
+  return allowed;
 }
 
 function problemOf(error: string): Problem {
@@ -106,29 +116,31 @@ export async function finishGoogle(env: Env, request: Request): Promise<Response
   if (!flow) return null;
   const error = query.get("error");
   const { where } = flow;
+  const issued = error ? null : await takeSession(env, auth, cookies, query.get("reset_clock"), where.to === "device");
+  const kept = cookies.filter((cookie) => !isSession(cookie));
   if (where.to === "device") {
     // The page is the browser's own, so its session stays.
-    const page = new URLSearchParams({ user_code: where.userCode, ...(error ? { problem: problemOf(error) } : {}) });
-    return redirect(`${getIssuer(env)}/device?${page}`, cookies);
+    const page = new URLSearchParams({ user_code: where.userCode, ...(issued ? {} : { problem: problemOf(error ?? "") }) });
+    return redirect(`${getIssuer(env)}/device?${page}`, issued ? cookies : kept);
   }
   // A browser that was signed in here already stays as it was.
-  const kept = cookies.filter((cookie) => !isSession(cookie));
-  const userId = error ? null : await takeSession(auth, cookies);
-  if (!userId) {
+  if (!issued) {
     return redirect(backTo(env, where, { error: problemOf(error ?? ""), state: flow.state }), kept);
   }
   const code = generateRandomToken("", 32);
   const now = Date.now();
   await env.DB.prepare(
-    `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt) SELECT ?, ?, ?, ?, ?, ?
+     WHERE EXISTS (SELECT 1 FROM user WHERE id = ? AND password_version = ?)`,
   )
     .bind(
       crypto.randomUUID(),
       `app-sign-in:${await sha256Hex(code)}`,
-      JSON.stringify({ userId, challenge: flow.challenge }),
+      JSON.stringify({ userId: issued.id, version: issued.version, challenge: flow.challenge }),
       new Date(now + CODE_TTL_MS).toISOString(),
       new Date(now).toISOString(),
       new Date(now).toISOString(),
+      issued.id, issued.version,
     )
     .run();
   return redirect(backTo(env, where, { code, state: flow.state }), kept);
@@ -145,13 +157,13 @@ export async function exchangeCode(env: Env, code: unknown, verifier: unknown, n
     .bind(`app-sign-in:${await sha256Hex(code)}`)
     .first<{ value: string; expiresAt: string }>();
   if (!row || Date.parse(row.expiresAt) <= now) throw refused();
-  const { userId, challenge } = JSON.parse(row.value) as { userId: string; challenge: string };
-  if (base64UrlEncode(await sha256(utf8Encode(verifier))) !== challenge) throw refused();
-  const { internalAdapter } = await createAuth(env, { googleExchange: true }).$context;
+  const { userId, challenge, version } = JSON.parse(row.value) as { userId: string; challenge: string; version: number };
+  if (!Number.isSafeInteger(version) || !constantTimeEqual(utf8Encode(base64UrlEncode(await sha256(utf8Encode(verifier)))), utf8Encode(challenge))) throw refused();
+  const { internalAdapter } = await createAuth(env, { googleExchange: { id: userId, version } }).$context;
   const user = await internalAdapter.findUserById(userId);
-  const session = user && (await internalAdapter.createSession(userId));
+  const session = user && (await internalAdapter.createSession(userId).catch(() => null));
   if (!user || !session) throw refused();
-  await rememberNetwork(env.DB, userId, await networkOf(env, network));
+  await rememberNetwork(env.DB, userId, await networkOf(env, network), now, version);
   return {
     token: session.token,
     user: { id: user.id, email: user.email, name: user.name, email_confirmed: user.emailVerified },

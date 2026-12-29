@@ -54,7 +54,7 @@ It is the single contract for:
 
 ## 3. Accounts and Device-Code Flow
 
-Better Auth is mounted at `/api/auth/*`, with Connect-owned CSRF-hardened handlers guarding the browser device-authorization steps (§3.2).
+Connect accepts only the exact `/api/auth/` methods and paths in §3.1, the computer and browser calls of §3.2, `POST /api/auth/change-password` (§15.3) and `GET /api/auth/callback/google` (§16). All others, including `POST /api/auth/verify-password`, return `404`. The complete list is in `README.md`. Connect handles the browser device-authorization steps itself.
 
 ### 3.1 Email/Password Sign-Up and Sign-In
 
@@ -71,7 +71,7 @@ Non-browser clients may store the opaque `token` from the JSON response (or `set
 
 - Every network and email address pair: 10 failures in 15 minutes and 30 in a day. Email addresses are trimmed and lowercased.
 - On an unknown network only: 20 failures in 10 minutes and 100 in a day for the network (§10.4), and 100 in a day for the email address across unknown networks. **Known networks skip all three shared limits**, never the pair limits.
-- Connect remembers each account's 10 most recent successful sign-in networks for 90 days as keyed hashes. A password reset clears them. A full window answers `429` with `Retry-After` in seconds until all blocking limits have room, based on the current attempts. `/api/auth/list-sessions` is disabled (`404`).
+- Connect remembers each account's 10 most recent networks used to sign in or reset its password for 90 days as keyed hashes. A successful reset forgets earlier networks and remembers only the network that completed the reset, so the owner can sign in immediately under the pair limits. A full window answers `429` with `Retry-After` in seconds until all blocking limits have room, based on the current attempts. `/api/auth/list-sessions` is disabled (`404`).
 
 **Where a request comes from.** The service refuses a browser request that does not come from `<CONNECT_URL>`. It decides this on the server, from the request's own headers, and does not rely on cookie attributes such as `SameSite`. Three rules apply:
 
@@ -87,7 +87,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 
 **CSRF & phishing invariants:**
 - `GET /device` (with or without `?user_code=`) NEVER mutates server state—it never claims, approves, or denies a code on page load.
-- Better Auth's state-changing `GET /api/auth/device` endpoint is **blocked at the router** (`405 method_not_allowed`).
+- Better Auth's state-changing `GET /api/auth/device` endpoint is **blocked at the router** (`404 not_found`). A poll that sees a live unclaimed code returns `400 authorization_pending` without consuming it, even if approval arrives during that poll.
 - All browser device-code inspection, approval, and denial endpoints are `POST` handlers that require BOTH a valid Account Session AND an `Origin` header strictly matching `<CONNECT_URL>`'s origin (and `Sec-Fetch-Site: same-origin` if that header is present). Cross-origin or missing-`Origin` requests are rejected with `403 invalid_origin`.
 - Claiming a pending code to the signed-in account happens **only** inside `POST /api/auth/device/approve` and `POST /api/auth/device/deny` upon explicit user action.
 
@@ -1222,12 +1222,12 @@ The code request itself does not say whether an account exists. This is not a pr
 - **Errors:** `400 invalid_request` / `invalid_email`, `503 email_unavailable`.
 
 #### `POST /v1/password/reset`
-- **Request body:** `{"email": "...", "request": "...", "code": "1234 5678", "password": "..."}`. **Response `200`:** `{"reset": true, "cleared": {"computers": 0, "devices": 0}}`. **Every session of the account ends**, known networks are forgotten and the address is confirmed. It signs nobody in. An account with no password gets one. A sign-in begun with an earlier password or a device-code exchange from before the reset cannot establish a session afterwards. A stale device-code exchange returns `400 invalid_grant`.
+- **Request body:** `{"email": "...", "request": "...", "code": "1234 5678", "password": "..."}`. **Response `200`:** `{"reset": true, "cleared": {"computers": 0, "devices": 0}}`. **Every session of the account ends**, earlier known networks are replaced by the network that completed the reset, and the address is confirmed. It signs nobody in. An account with no password gets one. An earlier sign-up, password sign-in, device-code exchange or Google flow cannot establish a session after reset. A stale device-code exchange returns `400 invalid_grant`; a stale Google app exchange returns `400 invalid_code`.
 - Both resetting and changing a password cancel waiting restarts, deletions and pending approvals. They end session reservations, clear the session request count and invalidate the other reset requests. A reset also invalidates outstanding authorizations for the device-code flow. Signed lists and their device credentials stay. When a reset first confirms the email of an account created after migration 0009 that has no signed list, provisional computers, devices and the legacy mark are cleared. The counts in `cleared` are those provisional registrations, paired devices included. When nonzero tell the owner to link again. Older accounts keep those records (§18.3). The new app confirms before linking; older apps may still link while unconfirmed.
-- **Limit:** 4 attempts per minute per network address (§10.4). `429 rate_limited` includes `Retry-After` and `details.retry_after_s`.
+- **Limit:** A live `request` has its own five tries, independent of the network. Missing, unknown, used, expired or exhausted requests share 30 per minute per network (§10.4). They answer `400 invalid_code`, then `429 invalid_code` with `Retry-After` and `details.retry_after_s`.
 - **Errors:** `400 invalid_code` (also for an unknown or missing request, or an address without an account), `400 password_too_short` (under 8) / `password_too_long` (over 128), which use up no code. If the transaction cannot be confirmed after up to three tries, including when a retry finds the request gone after a lost answer, `500 reset_incomplete`: “Ask for a new code and set the password again.” The password might already have changed.
 
-Changing a password that is known is `POST /api/auth/change-password` with `{"currentPassword", "newPassword", "revokeOtherSessions"}` and an account session. Limit: 5 failures per account in 15 minutes (`429`).
+Changing a password that is known is `POST /api/auth/change-password` with `{"currentPassword", "newPassword", "revokeOtherSessions"}` and an account session. Limit: 5 failures per account in 15 minutes (`429`). A reset that wins before the change is written prevents that write and any session revocation. A reset after the change also invalidates its replacement session. On `401`, sign in again.
 
 ---
 
@@ -1417,7 +1417,9 @@ The app then wipes its own keys. Signing out alone does not withdraw a key's rig
 
 ### 18.5 Being let in
 
-**`POST /v1/computers`** also takes a device credential. For an account with a list, include `server_id` (visible ASCII, 1–128 bytes). The response is §4.3 with `computer.server_id`, `computer.attached_device_id` and `computer.state` (`waiting`, `active` or `rejoin`). A new computer waits: it opens no relay socket (`403 approval_needed`) until a `host` entry names it, and goes after 24 hours. At most 5 wait per requester and 20 across all sessions of the account (`409 too_many_waiting_computers`). Each device has its own five outside the 20. Session reservations and their requests end as in §18.1. A reserved computer's credential can read the list, ask for host approval or discard the reservation, but cannot use the relay, push, hooks or app sign-in until approved. Computers left by a restart have `state: "rejoin"` and do not expire. Lists of reachable computers omit both states. Registration and trust routes share limits of 240 requests a minute per valid credential, session or ticket, otherwise per network, and 600 a minute across an account (`429 rate_limited`).
+**`POST /v1/computers`** also takes a device credential. For an account with a list, include `server_id` (visible ASCII, 1–128 bytes). The response is §4.3 with `computer.server_id`, `computer.attached_device_id` and `computer.state` (`waiting`, `active` or `rejoin`). A new computer waits: it opens no relay socket (`403 approval_needed`) until a `host` entry names it, and goes after 24 hours. At most 5 wait per requester and 20 across all sessions of the account (`409 too_many_waiting_computers`). Each device has its own five outside the 20. Session reservations and their requests end as in §18.1. A reserved computer's credential can read the list, ask for host approval or discard the reservation, but cannot use the relay, push, hooks or app sign-in until approved. Computers left by a restart have `state: "rejoin"` and do not expire. Lists of reachable computers omit both states.
+
+Registration and trust routes count each request once against each applicable limit (`429 rate_limited`). Each credential, session or ticket has 240 a minute; callers without one share 240 per network. A listed device or computer spends only its own allowance. Its reservations and tickets share a further 240 per minute for that requester, including tickets requested through a waiting computer. Only sessions and the reservations and tickets made through them share the account's 600 a minute. This keeps recovery and removal available from another device.
 
 **`GET /v1/computers?waiting=1`** (device that may approve) → `200 { "computers": [ … ] }`, both `waiting` and `rejoin`. **`DELETE /v1/computers/:id`** (device that may approve) → `200 { "unlinked": true, "computer_id": "…" }` discards either, including its hook addresses. `404 computer_not_found` for any other target.
 
