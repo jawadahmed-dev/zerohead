@@ -42,8 +42,11 @@ interface ThisComputer {
     /** The folder with the companies, as this system shows it. Null when nobody knows it. */
     suspend fun home(place: String): String?
 
-    /** Removes the service and its program, and with [data] the companies too. Fails with [RemoveFailed]. */
-    suspend fun remove(place: String, data: Boolean): Removed
+    /**
+     * Removes the service and its program, and with [data] the companies too. [home] is the folder that the
+     * person was shown: with [data] nothing is removed when zerohead uses another one. Fails with [RemoveFailed].
+     */
+    suspend fun remove(place: String, data: Boolean, home: String?): Removed
 
     /**
      * What this app kept about it. With [data] also what the person wrote and chose. [keys] are those of
@@ -61,7 +64,7 @@ interface ThisComputer {
         override suspend fun target(place: String, name: String): ChosenFile? = null
         override suspend fun source(place: String): ChosenFile? = null
         override suspend fun home(place: String): String? = null
-        override suspend fun remove(place: String, data: Boolean): Removed = throw RemoveFailed("This window cannot remove zerohead.")
+        override suspend fun remove(place: String, data: Boolean, home: String?): Removed = throw RemoveFailed("This window cannot remove zerohead.")
         override fun forget(place: String, data: Boolean, keys: Boolean) = Unit
         override val lastStep: String? = null
         override fun quit() = Unit

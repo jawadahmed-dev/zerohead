@@ -33,18 +33,18 @@ class RemovalTest {
 
     @Test
     fun theAnswerIsTheLastLine() = runBlocking {
-        val removed = Service(listOf("/app/zerohead"), null, answers(0, "Removed the service.\n{\"ok\":true,\"home\":\"/data\",\"left\":[\"mine.txt\"]}\n")).uninstall(true, 1.seconds)
+        val removed = Service(listOf("/app/zerohead"), null, answers(0, "Removed the service.\n{\"ok\":true,\"home\":\"/data\",\"left\":[\"mine.txt\"]}\n")).uninstall(true, "/data", 1.seconds)
         assertEquals("/data", removed.home)
         assertEquals(listOf("mine.txt"), removed.left)
-        assertEquals(listOf("/app/zerohead", "service", "uninstall", "--from-app", "--delete-data", "--json"), asked.single())
+        assertEquals(listOf("/app/zerohead", "service", "uninstall", "--from-app", "--delete-data", "--json", "--home", "/data"), asked.single())
         asked.clear()
-        assertTrue(Service(listOf("/app/zerohead"), null, answers(0, "{\"ok\":true,\"home\":\"/data\"}")).uninstall(false, 1.seconds).left.isEmpty())
-        assertFalse("--delete-data" in asked.single())
+        assertTrue(Service(listOf("/app/zerohead"), null, answers(0, "{\"ok\":true,\"home\":\"/data\"}")).uninstall(false, null, 1.seconds).left.isEmpty())
+        assertFalse("--delete-data" in asked.single() || "--home" in asked.single())
     }
 
     @Test
     fun onlyAYesIsAYes() = runBlocking {
-        suspend fun why(data: Boolean, code: Int, out: String?) = assertFailsWith<RemoveFailed> { Service(listOf("zerohead"), null, answers(code, out)).uninstall(data, 1.seconds) }.message
+        suspend fun why(data: Boolean, code: Int, out: String?) = assertFailsWith<RemoveFailed> { Service(listOf("zerohead"), null, answers(code, out)).uninstall(data, "/data", 1.seconds) }.message
         assertEquals("The service could not be stopped.", why(false, 1, "{\"ok\":false,\"error\":\"The service could not be stopped.\"}"))
         assertEquals("zerohead could not be removed. Try again.", why(false, 0, "Something else"))
         assertEquals("zerohead could not be removed. Try again.", why(false, 1, "{\"ok\":true,\"home\":\"/data\"}"))
@@ -55,11 +55,27 @@ class RemovalTest {
 
     @Test
     fun oneInLinuxIsRemovedByItsOwnProgram() = runBlocking {
-        val _ = Service(emptyList(), "Ubuntu", answers(0, "{\"ok\":true,\"home\":\"/home/jo/.local/share/zerohead\"}")).uninstall(false, 1.seconds)
+        val _ = Service(emptyList(), "Ubuntu", answers(0, "{\"ok\":true,\"home\":\"/home/jo/.local/share/zerohead\"}")).uninstall(false, "/home/jo/.local/share/zerohead", 1.seconds)
         val command = asked.single()
         assertEquals(listOf("wsl.exe", "-d", "Ubuntu", "-e", "sh", "-lc"), command.dropLast(1))
-        assertTrue(command.last().endsWith("exec ~/.local/bin/zerohead service uninstall --from-app --json"))
+        assertTrue(command.last().endsWith("exec ~/.local/bin/zerohead service uninstall --from-app --json --home /home/jo/.local/share/zerohead"))
         assertFalse('$' in command.last() || '"' in command.last() || '\'' in command.last())
+    }
+
+    /** The companies go only from the folder that was shown, and never when that cannot be said. */
+    @Test
+    fun theFolderThatWasShownIsPassedOn() = runBlocking {
+        suspend fun why(wsl: String?, home: String?) = assertFailsWith<RemoveFailed> { Service(listOf("zerohead"), wsl, answers(0, "{\"ok\":true}")).uninstall(true, home, 1.seconds) }.message.orEmpty()
+        assertTrue("did not say in which folder" in why(null, null))
+        for (name in listOf("/home/jo/my data", "/home/jo/$(id)", "/home/jo/a;b", "/home/jo/it's")) assertTrue("cannot pass on to Linux" in why("Ubuntu", name), name)
+        assertTrue(asked.isEmpty(), "nothing was started")
+        // Without them nothing is lost, so it goes without the name.
+        val _ = Service(emptyList(), "Ubuntu", answers(0, "{\"ok\":true,\"home\":\"/data\"}")).uninstall(false, "/home/jo/my data", 1.seconds)
+        assertTrue(asked.single().last().endsWith("uninstall --from-app --json"))
+        asked.clear()
+        // This system has no shell in between.
+        val _ = Service(listOf("zerohead"), null, answers(0, "{\"ok\":true,\"home\":\"/data\"}")).uninstall(true, "/home/jo/my data", 1.seconds)
+        assertEquals(listOf("--home", "/home/jo/my data"), asked.single().takeLast(2))
     }
 
     @Test
@@ -91,7 +107,10 @@ class RemovalTest {
             assertFalse(computer.chosenFile("here", folder.resolve("b.zerohead")).there)
             val windows = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/home/jo/data\"}"), Os.WINDOWS) {}
             assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.home("wsl/Ubuntu"))
-            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.remove("wsl/Ubuntu", false).home)
+            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.remove("wsl/Ubuntu", false, null).home)
+            asked.clear()
+            val _ = windows.remove("wsl/Ubuntu", true, windows.home("wsl/Ubuntu"))
+            assertTrue(asked.last().last().endsWith("--delete-data --json --home /home/jo/data"), "it is named as that Linux knows it")
         }
     }
 
@@ -101,7 +120,7 @@ class RemovalTest {
             platform.settings.set("kept", "yes")
             val computer = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/data\"}"), Os.LINUX) {}
             for (away in listOf("computer-of-the-account", "", "Here")) {
-                assertFailsWith<IllegalArgumentException> { computer.remove(away, true) }
+                assertFailsWith<IllegalArgumentException> { computer.remove(away, true, "/data") }
                 assertFailsWith<IllegalArgumentException> { computer.home(away) }
                 assertFailsWith<IllegalArgumentException> { computer.target(away, "a.zerohead") }
                 assertFailsWith<IllegalArgumentException> { computer.source(away) }

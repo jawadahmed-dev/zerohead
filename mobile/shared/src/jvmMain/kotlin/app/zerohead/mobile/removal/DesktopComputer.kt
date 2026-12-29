@@ -65,7 +65,7 @@ class DesktopComputer internal constructor(
         return program()?.let { Service(listOf(it.toString()), null, runner).home(30.seconds) } ?: dataFolder(os = os)?.toString()
     }
 
-    override suspend fun remove(place: String, data: Boolean): Removed {
+    override suspend fun remove(place: String, data: Boolean, home: String?): Removed {
         val distribution = distribution(place)
         // The program of Windows knows nothing of a service in Linux, so there its own is used.
         val service = if (distribution != null) Service(emptyList(), distribution, runner) else {
@@ -73,7 +73,8 @@ class DesktopComputer internal constructor(
             Service(listOf(program.toString()), null, runner)
         }
         // It waits for agents to stop, and a large folder takes a while to delete.
-        val removed = service.uninstall(data, 10.minutes)
+        val folder = if (distribution == null || home == null) home else WslPaths(distribution, runner).inside(home)
+        val removed = service.uninstall(data, folder, 10.minutes)
         return if (distribution == null) removed else Removed(removed.home?.let { WslPaths.outside(distribution, it) }, removed.left)
     }
 

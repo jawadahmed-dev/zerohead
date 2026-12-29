@@ -3,10 +3,17 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.model.AgentsHold
+import app.zerohead.mobile.model.BackupStatus
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.NOW
 import app.zerohead.mobile.screens.SETTINGS_ANSWERS
@@ -18,10 +25,12 @@ import app.zerohead.mobile.screens.data.NotReached
 import app.zerohead.mobile.screens.data.Removal
 import app.zerohead.mobile.screens.data.RemoveFailed
 import app.zerohead.mobile.screens.data.Removed
+import app.zerohead.mobile.screens.data.Saving
 import app.zerohead.mobile.screens.data.ThisComputer
 import app.zerohead.mobile.screens.data.askToRemove
 import app.zerohead.mobile.screens.data.dateWords
 import app.zerohead.mobile.screens.data.holdWords
+import app.zerohead.mobile.screens.data.isStillEverything
 import app.zerohead.mobile.screens.data.leftOut
 import app.zerohead.mobile.screens.data.leftWords
 import app.zerohead.mobile.screens.data.sizeWords
@@ -32,8 +41,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /** The system's dialogs and the removal, as a test says. Nothing real is asked or removed. */
 internal class GivenComputer : ThisComputer {
@@ -43,17 +54,22 @@ internal class GivenComputer : ThisComputer {
     var left: List<String> = emptyList()
     val removed = mutableListOf<Boolean>()
     val places = mutableListOf<String>()
+
+    /** The folder each removal was for. */
+    val folders = mutableListOf<String?>()
+    var home = "/home/jo/.local/share/zerohead"
     val forgot = mutableListOf<Boolean>()
     var quits = 0
     var keysGone: Boolean? = null
     override suspend fun target(place: String, name: String) = target
     override suspend fun source(place: String) = source
-    override suspend fun home(place: String) = "/home/jo/.local/share/zerohead"
-    override suspend fun remove(place: String, data: Boolean): Removed {
+    override suspend fun home(place: String) = home
+    override suspend fun remove(place: String, data: Boolean, home: String?): Removed {
+        folders += home
         fails?.let { throw RemoveFailed(it) }
         removed += data
         places += place
-        return Removed("/home/jo/.local/share/zerohead", left)
+        return Removed(home, left)
     }
     override fun forget(place: String, data: Boolean, keys: Boolean) {
         forgot += data
@@ -89,13 +105,15 @@ private class GateWith(override val data: DataAccount) : AccountGate {
 private const val LEVEL_90 = """{"server":{"version":"0.42.0","api_level":90,"min_app_level":1}}"""
 private const val NO_LIST = """{"previous":[],"computer":"","held":false}"""
 
-private fun report(date: String = "2026-12-29T13:05:00Z", more: String = "") = """{"companies":["Acme Robotics"],"computer":"Office PC","date":"$date",
+private fun report(date: String = Clock.System.now().toString(), more: String = "") = """{"companies":["Acme Robotics"],"computer":"Office PC","date":"$date",
     "folders_outside":[{"project":"Workshop site","path":"/home/jo/code/workshop"}],"linked_skills":["/home/jo/skills"],"replaces":[],"server_id":"s1","epoch":1,
     "version":"0.42.0","system":"linux","bytes":3802355206,"excluded":["access.json","logs","companies/c1/browser","companies/c1/agents/a1/site/node_modules","companies/c1/agents/a1/notes/locked.txt"],
     "renamed":[{"original":"aux.md","saved_as":"aux_.md"}],"uncommitted":[{"task_id":"t2","title":"Compare the prices","project":"Workshop site","patch":"patches/c1/t2.patch","bundle":null}]$more}"""
 
 private fun status(phase: String, bytes: Long = 0, total: Long = 0, message: String = "", report: String? = null) =
     """{"phase":"$phase","bytes":$bytes,"total_bytes":$total,"message":"$message"${report?.let { ",\"report\":$it" }.orEmpty()}}"""
+
+private fun readStatus(text: String): BackupStatus = WireJson.decodeFromString(text)
 
 private val CHECKLIST = """{"previous":[{"name":"before-restore-2026-12-29","bytes":12000000,"files":40}],"problem":null,"programs":["Kit: /usr/local/bin/label"],"addresses":[],"environment_names":[],
     "waiting_tasks":2,"routines":["Weekly prices"],"chat_bridges":["telegram"],"linked_skills":[],"computer":"Office PC","held":true,"server_id":"s1","epoch":1,"ai_tools":["claude_code","codex"],
@@ -111,7 +129,9 @@ private val DATA = SETTINGS_ANSWERS + mapOf(
     "backup.plan" to """{"companies":["Acme Robotics"],"linked_skills":[],"bytes":3500000000,"parts":[],"excluded":[],"folders_outside":[],"renamed":[],"uncommitted":[]}""",
     "backup.suggest_password" to """{"password":"abcd-efgh-jkmn-pqrs-tuvw-xyz2"}""",
     "backup.start" to status("waiting_for_runs", message = "Waiting for running work to finish…"),
+    "activity.list" to """{"activity":[]}""",
 )
+private const val NOBODY = """{"runs":[]}"""
 private const val PASSWORD = "a long password"
 
 class DataScreensTest {
@@ -151,9 +171,23 @@ class DataScreensTest {
         type("Password again", PASSWORD)
     }
 
+    /** Presses what can only be pressed a moment after its dialog came. */
+    private fun TestPhone.pressReady(name: String) {
+        waitFor("“$name” to be ready") { presses(name) && enabled(name) }
+        press(name)
+    }
+
+    /** The second question, once its first moment is over. */
+    private fun TestPhone.second() {
+        see("for good?")
+        waitFor("the second question to be ready") { enabled("Delete and remove") }
+    }
+
     /** What the computer says about the file from now on, with the event that says so. */
     private fun TestPhone.now(status: String) {
         computer.answers["backup.status"] = status
+        // It waited for whoever was at work, and new work waits.
+        if ("\"done\"" in status) computer.answers["runs.list"] = NOBODY
         computer.event("backup.changed", """{"status":$status}""")
         ui.waitForIdle()
     }
@@ -186,7 +220,7 @@ class DataScreensTest {
         show("save-done")
         press("Done")
         gone("Everything is saved")
-        see("Saved to /media/usb/zerohead 2026-12-29.zerohead.")
+        see(" to /media/usb/zerohead 2026-12-29.zerohead. Work since then is not in it.")
         show("your-data")
     }
 
@@ -386,13 +420,17 @@ class DataScreensTest {
         gone("That password did not open this file.")
     }
 
+    private val replaced = empty + ("restore.check" to report().replace("\"replaces\":[]", """"replaces":[{"name":"Settings, saved connections and chat history","bytes":9000000,"files":1},{"name":"Personal skills","bytes":3000000,"files":4},{"name":"Something newer","bytes":1000,"files":1}]"""))
+
     @Test
-    fun whatIsHereMakesRoomOnlyWithAYes() = openDesk(empty + ("restore.check" to report().replace("\"replaces\":[]", "\"replaces\":[{\"name\":\"skills\",\"bytes\":12000000,\"files\":4}]")), local = GivenComputer()) {
+    fun whatIsHereMakesRoomOnlyWithAYes() = inEveryLook(replaced) { _, _, show ->
         openFile()
         see("(12 MB)")
+        see("Personal skills, 3 MB")
+        see("Something newer, 1 kB")
         assertFalse(enabled("Set up this computer"))
         press("Make room for the file")
-        picture("set-up-makes-room")
+        show("set-up-makes-room")
         computer.answers["backup.status"] = status("restoring")
         press("Set up this computer")
         assertEquals("true", sent("restore.start").word("replace"))
@@ -433,6 +471,8 @@ class DataScreensTest {
     fun aHoldIsOverEveryScreenAndAPersonMayEndSome() = inEveryLook(DATA + ("agents.hold_status" to """{"holds":[{"reason":"signed_out","since":1,"detail":null},{"reason":"elsewhere","since":1,"detail":"New laptop"}]}""")) { _, _, show ->
         see("this computer was signed out of your account")
         see("your companies now run on New laptop")
+        see("If New laptop is gone for good, sign in here again to run them on this computer.")
+        assertFalse(presses("Run them here again…"), "nobody is signed in who could")
         assertEquals(1, count("Let them work…"))
         show("hold")
         press("Let them work…")
@@ -445,6 +485,34 @@ class DataScreensTest {
         assertEquals("signed_out", sent("agents.release_hold").word("reason"))
     }
 
+    private val elsewhere = """{"holds":[{"reason":"elsewhere","since":1,"detail":"New laptop"}]}"""
+
+    /** The computer that has the agents now can break too. */
+    @Test
+    fun theAgentsAreTakenBackFromAComputerThatIsGone() = inEveryLook(DATA + ("agents.hold_status" to elsewhere), gate = { GateWith(GivenAccount()) }) { at, _, show ->
+        val account = at.desk.data.account as GivenAccount
+        see("If New laptop is gone for good, you can run them here again.")
+        show("hold-elsewhere")
+        press("Run them here again…")
+        see("Is zerohead still running on New laptop? Then the same work would be done, and paid for, twice.")
+        see("What was done on New laptop since then is not here.")
+        show("take-back")
+        press("Not yet")
+        assertEquals(0, account.let)
+        press("Run them here again…")
+        account.fails = NotReached()
+        press("It is off there. Run them here")
+        see("Your account could not be reached.")
+        see("your companies now run on New laptop")
+        account.fails = null
+        computer.answers["agents.hold_status"] = """{"holds":[]}"""
+        press("It is off there. Run them here")
+        gone("your companies now run on New laptop")
+        gone("Run your agents here again?")
+        assertEquals(1, account.let)
+        assertTrue(computer.params("agents.release_hold").isEmpty(), "only the account ends this one")
+    }
+
     @Test
     fun aPhoneOnlySaysIt() {
         for (look in TestLook.entries) openApp(DATA + ("agents.hold_status" to """{"holds":[{"reason":"restored","since":1,"detail":null}]}"""), look) {
@@ -453,6 +521,12 @@ class DataScreensTest {
             assertFalse(presses("What is left to do"))
             picture("hold-phone-${look.file}")
             check("the hold on a phone")
+            computer.answers["agents.hold_status"] = elsewhere
+            computer.event("account.changed")
+            see("If New laptop is gone for good, open zerohead on this computer itself to run them here again.")
+            assertFalse(presses("Run them here again…"))
+            picture("hold-elsewhere-phone-${look.file}")
+            check("the other hold on a phone")
         }
     }
 
@@ -466,8 +540,9 @@ class DataScreensTest {
     fun removingKeepsTheCompanies() = inEveryLook(DATA) { _, local, show ->
         openRemove()
         see("Save everything to a file first?")
+        waitFor("the button") { enabled("Remove") }
         show("remove-ask")
-        press("Remove")
+        pressReady("Remove")
         see("zerohead is removed")
         see("Your companies are still in /home/jo/.local/share/zerohead.")
         show("remove-done")
@@ -481,9 +556,11 @@ class DataScreensTest {
     fun nothingIsDeletedWithoutTheSecondYes() = inEveryLook(DATA, { GivenComputer().apply { left = listOf("my notes.txt") } }) { _, local, show ->
         openRemove()
         press("Also delete my companies from this computer")
-        press("Go on…")
+        pressReady("Go on…")
         see("Delete Acme Robotics for good?")
         see("You did not save everything to a file.")
+        see("They are in /home/jo/.local/share/zerohead.")
+        second()
         show("remove-sure")
         assertTrue(local.removed.isEmpty())
         press("Go back")
@@ -495,12 +572,13 @@ class DataScreensTest {
         see("Save everything to a file first?")
         assertTrue(presses("Remove"), "it is not ticked again by itself")
         press("Also delete my companies from this computer")
-        press("Go on…")
-        press("Delete and remove")
+        pressReady("Go on…")
+        pressReady("Delete and remove")
         see("Your companies were deleted from this computer.")
         see("my notes.txt")
         show("remove-deleted")
         assertEquals(listOf(true), local.removed)
+        assertEquals(listOf<String?>("/home/jo/.local/share/zerohead"), local.folders, "it is told which folder the person saw")
         assertEquals(listOf(true), local.forgot)
     }
 
@@ -509,13 +587,13 @@ class DataScreensTest {
         val local = GivenComputer().apply { fails = "The service could not be stopped." }
         openDesk(DATA, local = local) {
             openRemove()
-            press("Remove")
+            pressReady("Remove")
             see("The service could not be stopped.")
             assertFalse(has("zerohead is removed"))
             assertTrue(local.forgot.isEmpty())
             picture("remove-failed")
             local.fails = null
-            press("Remove")
+            pressReady("Remove")
             see("zerohead is removed")
         }
     }
@@ -527,10 +605,10 @@ class DataScreensTest {
         openDesk(DATA, local = local, gate = GateWith(account)) {
             openRemove()
             see("taken off your account, jo@acme.example")
-            press("Remove")
+            pressReady("Remove")
             see("The service could not be stopped.")
             local.fails = null
-            press("Remove")
+            pressReady("Remove")
             see("zerohead is removed")
             assertEquals(1, account.left)
         }
@@ -542,7 +620,7 @@ class DataScreensTest {
         val offline = GivenComputer()
         openDesk(DATA, local = offline, gate = GateWith(account)) {
             openRemove()
-            press("Remove")
+            pressReady("Remove")
             see("Your account jo@acme.example still names this computer")
             assertEquals(false, offline.keysGone, "the account still knows this app by them")
         }
@@ -550,11 +628,11 @@ class DataScreensTest {
         val local = GivenComputer()
         openDesk(DATA, local = local, gate = GateWith(account)) {
             openRemove()
-            press("Remove")
+            pressReady("Remove")
             see("Someone may be interfering.")
             picture("remove-account")
             assertTrue(local.removed.isEmpty())
-            press("Remove it anyway")
+            pressReady("Remove it anyway")
             see("zerohead is removed")
         }
     }
@@ -570,7 +648,7 @@ class DataScreensTest {
             see("Remove zerohead from this computer?")
             assertFalse(has("taken off your account"), "this app cannot do that for it")
             waitFor("the button") { presses("Remove") && enabled("Remove") }
-            press("Remove")
+            pressReady("Remove")
             see("zerohead is removed")
             see("If your account jo@acme.example names this one too")
             picture("remove-linux")
@@ -608,7 +686,7 @@ class DataScreensTest {
             assertEquals(listOf(false), said)
             main { at.desk.askToRemove { said += it } }
             see("Save everything to a file first?")
-            press("Remove")
+            pressReady("Remove")
             see("The app itself goes next.")
             assertEquals(listOf(false, true), said)
         }
@@ -622,7 +700,7 @@ class DataScreensTest {
             computer.stop()
             main { at.desk.askToRemove {} }
             see("zerohead does not run, so nothing can be saved to a file now.")
-            press("Remove")
+            pressReady("Remove")
             see("zerohead is removed")
             assertEquals(listOf(false), local.removed)
         }
@@ -644,9 +722,248 @@ class DataScreensTest {
         see("/media/usb/zerohead 2026-12-29.zerohead")
         waitFor("the button") { enabled("Remove") }
         press("Also delete my companies from this computer")
-        press("Go on…")
+        pressReady("Go on…")
         see("except from the file you saved")
         assertFalse(has("You did not save everything to a file."))
+    }
+
+    /** The app stays open in the tray for weeks, and the agents went on after that file was written. */
+    @Test
+    fun aFileFromWeeksAgoIsNotCalledEverything() {
+        val local = GivenComputer().apply { target = ChosenFile("/media/usb/office.zerohead", "/media/usb/office.zerohead", free = 64_000_000_000) }
+        openDesk(DATA, local = local) {
+            openSave()
+            press("Choose a place…")
+            see("/media/usb/office.zerohead")
+            type("Password", PASSWORD)
+            type("Password again", PASSWORD)
+            computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+            press("Save")
+            see("1 GB of 3.5 GB")
+            now(status("done", report = report(date = "2026-11-20T12:00:00Z")))
+            see("Everything is saved")
+            press("Done")
+            gone("Everything is saved")
+            // Weeks later, in the same window.
+            press("Remove zerohead from this computer…")
+            see("Also delete my companies from this computer")
+            waitFor("the button") { enabled("Remove") }
+            see("Saved on 20 November 2026")
+            see("Work since then is not in it.")
+            assertFalse(has("Everything is saved"))
+            assertTrue(presses("Save everything again…"))
+            press("Also delete my companies from this computer")
+            pressReady("Go on…")
+            second()
+            see("Saved on 20 November 2026")
+            see("What was done here since then is deleted too, and is in no file.")
+            assertFalse(has("Everything is saved"))
+            // From here too, and then the first question is asked again.
+            press("Save everything again…")
+            see("3.5 GB")
+            assertTrue(enabled("Choose a place…"), "it is a new file and not the old one again")
+            fill()
+            computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+            press("Save")
+            see("1 GB of 3.5 GB")
+            now(status("done", report = report()))
+            see("Everything is saved")
+            press("Done")
+            see("Remove zerohead from this computer?")
+            see("Everything is saved")
+            assertFalse(has("20 November 2026"))
+            assertTrue(local.removed.isEmpty())
+        }
+    }
+
+    /** The dialog of the save was closed while it went on, as it says one may. */
+    @Test
+    fun whatTheFileDoesNotHaveIsReadBeforeItIsDeleted() = openDesk(DATA, local = GivenComputer()) {
+        openRemove()
+        press("Save everything first…")
+        see("3.5 GB")
+        fill()
+        computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+        press("Save")
+        see("1 GB of 3.5 GB")
+        press("Close")
+        see("You can remove zerohead as soon as the file is finished.")
+        now(status("done", report = report()))
+        see("Everything is saved")
+        var said = has("notes/locked.txt")
+        waitFor("the button") { enabled("Remove") }
+        press("Also delete my companies from this computer")
+        pressReady("Go on…")
+        see("except from the file you saved")
+        said = said || has("notes/locked.txt")
+        assertTrue(said, "notes/locked.txt is not in the file, is deleted now, and nobody was told")
+    }
+
+    /** Many people press everything twice, and the second dialog is as high as the names of the companies make it. */
+    @Test
+    fun aDoubleClickIsNotTheSecondYes() {
+        val wrong = mutableListOf<String>()
+        val names = listOf("Acme Robotics", "Workshop and Repair", "Sunday Bakery", "Novak Translations", "Hill Street Books", "Garden Rooms by Jo")
+        val files = mapOf(
+            "no file" to null, "a file" to report(), "an old file" to report("2026-11-20T12:00:00Z"),
+            "nothing missing" to report().replace(Regex("\"excluded\":\\[[^\\]]*\\]"), "\"excluded\":[]"),
+        )
+        for ((width, height) in listOf(1280 to 800, 640 to 480)) for (many in 1..6) for ((file, report) in files) {
+            if (height == 480 && many !in setOf(1, 6)) continue
+            val at = "$many companies, $file, $width by $height"
+            val companies = names.take(many).mapIndexed { index, name -> """{"id":"c${index + 1}","name":"$name","created_at":1,"updated_at":1}""" }.joinToString(",")
+            val local = GivenComputer()
+            openDesk(DATA + ("companies.list" to """{"companies":[$companies]}"""), TestLook.LIGHT, width, height, local = local, chosen = mapOf("zerohead.company.here" to "c1")) { window ->
+                waitFor("a window") { window.state.local.isNotEmpty() && !has("Opening zerohead") }
+                main {
+                    window.desk.data.removal = Removal("here", bySystem = false)
+                    if (report != null) window.desk.data.of("here").saving = Saving(ChosenFile("/media/usb/a.zerohead", "/media/usb/a.zerohead"), first = readStatus(status("done", report = report)))
+                    computer.answers["runs.list"] = NOBODY
+                }
+                waitFor("the first question to be ready") { presses("Remove") && enabled("Remove") }
+                press("Also delete my companies from this computer")
+                val first = button("Go on…").fetchSemanticsNode().boundsInRoot
+                pressReady("Go on…")
+                see("for good?")
+                // The second press comes at once, where the first one was.
+                for (place in listOf(first.center, Offset(first.center.x, first.top + 2), Offset(first.center.x, first.bottom - 2))) ui.onAllNodes(isRoot()).onLast().performMouseInput { click(place) }
+                ui.waitForIdle()
+                if (local.removed.isNotEmpty()) wrong += "$at: it deleted the companies"
+                if (!has("for good?")) wrong += "$at: it went back"
+                second()
+                if (button("Delete and remove").fetchSemanticsNode().boundsInRoot.overlaps(first)) wrong += "$at: one lies over the other"
+                // Nor when somebody waits for it, or holds the keys.
+                key(window, Key.Enter, control = true)
+                if (local.removed.isNotEmpty()) wrong += "$at: the keys deleted the companies"
+            }
+        }
+        assertEquals(emptyList(), wrong)
+    }
+
+    /** Closing the app leaves its agents at work, and its own menu says so. */
+    @Test
+    fun theOtherComputerIsNotStoppedByClosingTheApp() {
+        val held = DATA + mapOf("restore.checklist" to CHECKLIST, "agents.hold_status" to """{"holds":[{"reason":"restored","since":1,"detail":null}]}""")
+        openDesk(held, local = GivenComputer()) {
+            press("What is left to do")
+            press("Start my agents here…")
+            see("Is zerohead still running on Office PC?")
+            see("Remove zerohead there, or switch that computer off.")
+            assertFalse(has("Close it there first"), "“Quit (your agents keep working)”: then both work, and both are paid for")
+        }
+    }
+
+    /** The computer names each part, and afterwards none of it is in the app any more: skills, old chats, keys of apps. */
+    @Test
+    fun whatMakesRoomIsNamedBeforeTheYes() {
+        val replaces = """"replaces":[{"name":"Settings, saved connections and chat history","bytes":9000000,"files":1},{"name":"Personal skills","bytes":3000000,"files":4}]"""
+        openDesk(empty + ("restore.check" to report().replace("\"replaces\":[]", replaces)), local = GivenComputer()) {
+            openFile()
+            see("(12 MB)")
+            assertTrue(has("Personal skills") && has("chat history"), "only a size is said")
+        }
+    }
+
+    /** The server writes it where the app is (`app_place`), so every save on a Mac or Linux has it on its list. */
+    @Test
+    fun whatIsOnlyAboutThisComputerIsNoLoss() {
+        assertEquals(emptyList(), leftOut(listOf("app.json", "app-seen.json"), emptyMap()).unexpected)
+    }
+
+    /** Both questions, with a file that is new and one that is not, and with names that this app does not know. */
+    @Test
+    fun whatIsReadBeforeEverythingGoes() {
+        val more = """"companies/c1/agents/a1/notes/locked.txt","Previous data: before-restore-2026-12-01-101500 (12000000 bytes)","Workshop site / Compare the prices (/home/jo/task): .env is ignored by Git""""
+        val written = { date: String -> report(date).replace("\"companies/c1/agents/a1/notes/locked.txt\"", more) }
+        inEveryLook(DATA) { at, local, show ->
+            see("need you")
+            main {
+                at.desk.data.of("here").saving = Saving(ChosenFile("/media/usb/office.zerohead", "/media/usb/office.zerohead"), first = readStatus(status("done", report = written("2026-11-20T12:00:00Z"))))
+                at.desk.data.removal = Removal("here", bySystem = false)
+            }
+            waitFor("the button") { presses("Remove") && enabled("Remove") }
+            see("Saved on 20 November 2026")
+            show("remove-ask-old")
+            press("Also delete my companies from this computer")
+            pressReady("Go on…")
+            second()
+            for (words in listOf("/media/usb/office.zerohead", "Acme Robotics/agents/a1/notes/locked.txt", "(before-restore-2026-12-01-101500, 12 MB)", ".env is ignored by Git")) see(words)
+            show("remove-sure-old")
+            press("Go back")
+            // Another file, and nothing was done since.
+            computer.answers["runs.list"] = NOBODY
+            main { at.desk.data.of("here").saving = Saving(ChosenFile("/media/usb/new.zerohead", "/media/usb/new.zerohead"), first = readStatus(status("done", report = written(Clock.System.now().toString())))) }
+            see("Everything is saved")
+            show("remove-ask-new")
+            pressReady("Go on…")
+            second()
+            see("Everything is saved")
+            see("Acme Robotics/agents/a1/notes/locked.txt")
+            assertFalse(has("is in no file"))
+            show("remove-sure-new")
+            assertTrue(local.removed.isEmpty())
+        }
+    }
+
+    /** A minute after the save an agent does something, or the person does. */
+    @Test
+    fun workAfterTheSaveIsNotInTheFile() {
+        for ((what, answer) in listOf(
+            "runs.list" to """{"runs":[{"id":"r8","agent_id":"a1","task_id":"t2","status":"succeeded","started_at":${NOW + 3_600_000},"finished_at":${NOW + 3_600_000},"created_at":${NOW + 3_600_000}}]}""",
+            "runs.list" to ANSWERS.getValue("runs.list"),
+            "activity.list" to """{"activity":[{"id":"ac1","actor":"user","action":"task.created","entity_type":"task","entity_id":"t2","details":{},"created_at":${NOW + 3_600_000}}]}""",
+            // Nobody knows.
+            "activity.list" to "!It is busy.",
+        )) openDesk(DATA + ("runs.list" to NOBODY), local = GivenComputer()) { at ->
+            see("need you")
+            main {
+                at.desk.data.of("here").saving = Saving(ChosenFile("/media/usb/a.zerohead", "/media/usb/a.zerohead"), first = readStatus(status("done", report = report())))
+                at.desk.data.removal = Removal("here", bySystem = false)
+            }
+            see("Everything is saved")
+            computer.answers[what] = answer
+            computer.event("run.finished", """{"run_id":"r8"}""")
+            gone("Everything is saved")
+            see("Work since then is not in it.")
+            assertTrue(presses("Save everything again…"))
+        }
+    }
+
+    /** A second save that fails takes nothing from the first, and both are said. */
+    @Test
+    fun aSaveThatFailedIsSaidBesideTheOneBefore() = openDesk(DATA, local = GivenComputer()) { at ->
+        see("need you")
+        main {
+            val mine = at.desk.data.of("here")
+            mine.saving = Saving(ChosenFile("/media/usb/a.zerohead", "/media/usb/a.zerohead"), first = readStatus(status("done", report = report("2026-11-20T12:00:00Z"))))
+            mine.saving = Saving(ChosenFile("/media/usb/b.zerohead", "/media/usb/b.zerohead"), first = readStatus(status("failed", message = "The disk is full.")))
+            at.desk.data.removal = Removal("here", bySystem = false)
+        }
+        see("The disk is full. Nothing was saved.")
+        see("Saved on 20 November 2026")
+        see("/media/usb/a.zerohead")
+        assertFalse(has("/media/usb/b.zerohead"))
+    }
+
+    /** The service was set up with another folder after the dialog came. */
+    @Test
+    fun anotherFolderIsRefusedAndThenShown() {
+        val local = GivenComputer().apply { fails = "The service zerohead keeps its data in /srv/zerohead, not in /home/jo/.local/share/zerohead. Nothing was changed." }
+        openDesk(DATA, local = local) {
+            openRemove()
+            press("Also delete my companies from this computer")
+            pressReady("Go on…")
+            see("They are in /home/jo/.local/share/zerohead.")
+            local.home = "/srv/zerohead"
+            pressReady("Delete and remove")
+            see("Nothing was changed.")
+            pressReady("Go on…")
+            see("They are in /srv/zerohead.")
+            local.fails = null
+            pressReady("Delete and remove")
+            see("Your companies were deleted from this computer.")
+            assertEquals(listOf<String?>("/home/jo/.local/share/zerohead", "/srv/zerohead"), local.folders)
+        }
     }
 
     @Test
@@ -658,12 +975,14 @@ class DataScreensTest {
         assertEquals(listOf("Less than a minute left", "About a minute left", "About 4 minutes left", "About 2 hours left"), listOf(20.seconds, 70.seconds, 4.minutes, 118.minutes).map(::leftWords))
         assertEquals("Your agents are on hold. Update this app to see why.", holdWords(AgentsHold("something_new", NOW)))
         val out = leftOut(
-            listOf("server.lock", "instance.sqlite-wal", "before-restore-2026-12-01", "mine.txt", "companies/c1/memory-index.sqlite", "companies/c1/agents/a1/target", "companies/c1/agents/a1/x/locked"),
+            listOf("server.lock", "instance.sqlite-wal", "before-restore-2026-12-01", "mine.txt", "index of prices.sqlite", "companies/c1/memory-index.sqlite", "companies/c1/agents/a1/target", "companies/c1/agents/a1/x/locked"),
             mapOf("c1" to "Acme"),
         )
-        assertEquals(listOf("mine.txt", "Acme/agents/a1/x/locked"), out.unexpected)
+        assertEquals(listOf("What was here before you set up from a file (before-restore-2026-12-01)", "mine.txt", "index of prices.sqlite", "Acme/agents/a1/x/locked"), out.unexpected)
         assertEquals(1, out.madeAgain)
         assertTrue(out.ofThisComputer)
-        assertEquals(7, out.all.size)
+        assertEquals(8, out.all.size)
+        val saved = Instant.parse("2026-12-29T13:05:00Z")
+        assertEquals(listOf(true, true, false, false), listOf(0.minutes, 60.minutes, 61.minutes, (-1).minutes).map { isStillEverything(saved, saved + it) })
     }
 }
