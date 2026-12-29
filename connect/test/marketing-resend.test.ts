@@ -253,7 +253,7 @@ describe("Email about zerohead: a device in the account's list", () => {
   });
 
   it("refuses a removed device, a computer, a ticket and a stranger, and changes nothing for them", async () => {
-    const { user, session, first, begin, list, add, host, call: ask } = await fixture();
+    const { user, first, begin, list, add, host, call: ask } = await fixture();
     await begin();
     const phone = await identity("Phone");
     const added = await add(list, phone);
@@ -266,7 +266,7 @@ describe("Email about zerohead: a device in the account's list", () => {
     const waiting = await host(first.token);
     await refusedAll(call, waiting.credential, "unauthenticated");
     await refusedAll(call, (await identity()).token, "unauthenticated");
-    const { ticket } = await ask(session, "approvals", { commitment: first.hash, kind: "host", name: "Host", platform: "test" }, 201);
+    const { ticket } = await ask(first.token, "approvals", { commitment: first.hash, kind: "host", name: "Host", platform: "test" }, 201);
     await refusedAll(call, ticket, "unauthenticated");
     expect(await status(user)).not.toBe("pending");
     expect(resend.calls).toEqual([]);

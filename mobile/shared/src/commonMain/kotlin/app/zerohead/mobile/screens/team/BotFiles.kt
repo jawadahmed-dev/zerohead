@@ -109,7 +109,7 @@ internal fun AgentFileSheet(
                 }
                 use -> {
                     if (restore) PlainButton("Put it back", enabled = !work.busy) { decide("restore") }
-                    MainButton("Use it", enabled = !work.busy && read?.done == true) { decide("use") }
+                    MainButton("Use it", enabled = !work.busy && read.done) { decide("use") }
                 }
                 restore -> OutlineButton("Put it back", enabled = !work.busy) { decide("restore") }
                 else -> OutlineButton("Look again", enabled = !work.busy) { work.run { lookAgain() } }
