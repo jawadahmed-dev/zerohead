@@ -55,12 +55,14 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
@@ -127,10 +129,14 @@ class AccountTest {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(coroutineContext + Job())
             val world = World(scope)
-            world.test()
-            // Whatever was signed, the service had been asked about it first.
-            assertEquals(emptyList(), world.service.unchecked)
-            scope.coroutineContext[Job]!!.cancelAndJoin()
+            // Also after a failure, or what still asks every few milliseconds keeps the test from ending.
+            try {
+                world.test()
+                // Whatever was signed, the service had been asked about it first.
+                assertEquals(emptyList(), world.service.unchecked)
+            } finally {
+                withContext(NonCancellable) { scope.coroutineContext[Job]!!.cancelAndJoin() }
+            }
         }
     }
 

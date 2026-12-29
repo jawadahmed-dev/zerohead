@@ -28,10 +28,12 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -79,8 +81,12 @@ class AccountEdgesTest {
     private fun world(test: suspend World.() -> Unit) = runBlocking {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(coroutineContext + Job())
-            World(scope).test()
-            scope.coroutineContext[Job]!!.cancelAndJoin()
+            // Also after a failure, or what still asks every few milliseconds keeps the test from ending.
+            try {
+                World(scope).test()
+            } finally {
+                withContext(NonCancellable) { scope.coroutineContext[Job]!!.cancelAndJoin() }
+            }
         }
     }
 
@@ -373,11 +379,10 @@ class AccountEdgesTest {
         val (_, phone) = first()
         val (_, laptop, joiner) = ask(phone, "Laptop")
         joiner.theyMatch()
-        val request = service.approval
-        service.approval = nobodys()
+        service.ticketUnknown = true
         unless { joiner.state.value.step == JoinStep.OVER }
         val step = joiner.state.value
-        service.approval = request
+        service.ticketUnknown = false
         phone.approver!!.theyMatch(Decision())
         unless { phone.approver!!.state.value?.step == RequestStep.DONE }
         unless { laptop.member != null }
