@@ -358,12 +358,12 @@ fn discard(home: &Path, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn report_failure(home: &Path) -> Result<()> {
-    fs::write(
+fn report_failure(home: &Path) {
+    // The data is already back. A full disk must not leave the undo pending.
+    let _ = fs::write(
         home.join(FAILED),
         b"Restore did not finish. Your previous data is back in place.",
-    )?;
-    Ok(())
+    );
 }
 
 fn retain_recovery(home: &Path, dir: &Path) -> Result<()> {
@@ -410,7 +410,7 @@ pub fn apply_pending(home: &Path) -> Result<()> {
         && !dir.join("taking").try_exists()?
         && !dir.join("placing").try_exists()?
     {
-        report_failure(home)?;
+        report_failure(home);
         return retain_recovery(home, &dir);
     }
     for folder in [&old, &next] {
@@ -461,7 +461,7 @@ pub fn apply_pending(home: &Path) -> Result<()> {
         return Err(Error::Damaged);
     }
     move_items(&old, home)?;
-    report_failure(home)?;
+    report_failure(home);
     // An interrupted start may have written useful data. Never put that tree into the
     // disposable staging sweep. Keep both versions if anything was placed at all.
     retain_recovery(home, &dir)?;
