@@ -6,6 +6,19 @@ plugins {
     alias(libs.plugins.android.kmp.library)
 }
 
+// Read the same catalog that the computer uses for saving and removing data.
+val dataNames = tasks.register("generateDataNames") {
+    val source = rootDir.parentFile.resolve("contract/data-names.txt")
+    val output = layout.buildDirectory.dir("generated/zerohead/dataNames")
+    inputs.file(source)
+    outputs.dir(output)
+    doLast {
+        val target = output.get().file("DataNames.kt").asFile
+        target.parentFile.mkdirs()
+        target.writeText("package app.zerohead.mobile.screens.data\ninternal const val DATA_NAMES = \"\"\"${source.readText()}\"\"\"\n")
+    }
+}
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -33,6 +46,7 @@ kotlin {
     jvm()
 
     sourceSets {
+        commonMain { kotlin.srcDir(dataNames) }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

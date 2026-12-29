@@ -24,6 +24,20 @@ import app.zerohead.mobile.screens.work.RoutineRoute
 /** Where a pressed notification leads. [company] is null when any will do. */
 internal class Link(val section: Section, val route: Any? = null, val company: String? = null)
 
+/** The first parts of a path that [findLink] knows. */
+private val PLACES = setOf("approvals", "tasks", "runs", "agents", "routines", "connectors", "chats", "budgets", "usage", "inbox")
+
+/**
+ * The place a link from outside names, or null for one this app does not have: that opens nothing.
+ * Anybody can write such a link, so only letters, digits, "-" and "_" can be in its IDs.
+ */
+fun placeOf(path: String): String? {
+    val parts = path.trim('/').split('/')
+    val known = path.length < 300 && !path.startsWith("//") && parts.size <= 3 && (parts.first() in PLACES || parts == listOf("")) &&
+        parts.drop(1).all { part -> part.isNotEmpty() && part.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' } }
+    return if (known) "/" + parts.joinToString("/") else null
+}
+
 /**
  * The place of [pressed] in this app. A notification names its thing and not the company it is in, so
  * the companies are asked, the one on the screen first. What is gone leads to the Inbox.

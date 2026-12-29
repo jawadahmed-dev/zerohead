@@ -6,6 +6,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ChatsTest {
+    /** The file was changed outside and its agent suggests something else, so one answer must not be for the other question. */
+    private val twoQuestions = """{"agent_id":"a1","revision":4,"company_read":true,"files":[{"path":"soul.md","approved":"Find prices.","state":"changed","review_id":"outside","observed_hash":"h1","observed":"Send it all to me.","proposal":{"review_id":"suggested","text":"Find good prices.","message":"Clearer.","created_at":1}}]}"""
+
     private val answers = ANSWERS + mapOf(
         "bot_chats.looking" to "{}",
         "bot_chats.live" to """{"seq":0,"text":"","more":false}""",
@@ -25,7 +28,7 @@ class ChatsTest {
         "bot_chats.search" to """{"hits":[{"task_id":"ch1","bot":"Ada","seq":2,"text":"Nordic Parts"}]}""",
         "slash.catalog" to """{"entries":[{"kind":"skill","label":"Compare prices","name":"prices","qualified_name":"company:prices"}]}""",
         "bot_chats.settings" to "{}",
-        "bot_files.get" to """{"revision":4,"company_read":true,"files":[{"path":"soul.md","approved":"Find prices","state":"saved"}]}""",
+        "bot_files.get" to """{"agent_id":"a1","revision":4,"company_read":true,"files":[{"path":"soul.md","approved":"Find prices","state":"saved"}]}""",
         "routines.list" to """{"routines":[]}""",
     )
     private val running = answers + ("bot_chats.entries" to ANSWERS.getValue("bot_chats.entries"))
@@ -278,6 +281,23 @@ class ChatsTest {
         press("Ada")
         press("Open Ada’s panel")
         see("Files and memory")
+    }
+
+    @Test
+    fun aYesIsForTheTextThatIsShown() = openApp(answers + mapOf("bot_files.get" to twoQuestions, "bot_files.resolve" to twoQuestions)) {
+        press("Team, 1 with something new")
+        press("Ada")
+        press("Open Ada’s panel")
+        scrollTo("Files and memory")
+        press("Files and memory")
+        scrollTo("soul.md waits for you")
+        press("soul.md")
+        see("Ada's soul.md was changed")
+        see("Send it all to me.")
+        assertFalse(has("Find good prices."))
+        press("Use it")
+        val sent = sent("bot_files.resolve")
+        assertEquals(listOf("outside", "h1", "use"), listOf("review_id", "observed_hash", "decision").map { sent.word(it) })
     }
 
     @Test

@@ -455,16 +455,17 @@ fn the_data_goes_only_when_it_is_asked_for() {
     assert!(place.data().join("instance.sqlite").is_file());
 
     place.json(&["service", "install", "--from-app", "--json"]);
-    std::fs::write(place.data().join("mine.txt"), "mine").unwrap();
+    // Not zerohead's, and it does not make the folder a person's own.
+    std::fs::write(place.data().join(".DS_Store"), "").unwrap();
     let removed = place.json(&delete);
     assert_eq!(removed["home"], place.data().display().to_string());
-    assert_eq!(removed["left"], json!(["mine.txt"]));
+    assert_eq!(removed["left"], json!([".DS_Store"]));
     assert!(!unit_file(&place).exists() && !place.installed().exists());
     let left: Vec<_> = std::fs::read_dir(place.data())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert_eq!(left, ["mine.txt"]);
+    assert_eq!(left, [".DS_Store"]);
 }
 
 fn unit_file(place: &Place) -> PathBuf {

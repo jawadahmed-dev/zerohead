@@ -19,7 +19,9 @@ import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ApiError
-import app.zerohead.mobile.screens.memory.DiffText
+import app.zerohead.mobile.shared.Reading
+import app.zerohead.mobile.shared.RestOfFile
+import app.zerohead.mobile.shared.WholeChange
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -36,7 +38,10 @@ internal fun InboxBotFile(here: Here, item: InboxItem) {
     val work = rememberWork()
     if (saved != null) {
         Note(checkNotNull(saved))
-    } else Loaded(live, "Loading agent file…") { view ->
+    } else Loaded(live, "Loading agent file…") { first ->
+        // The file alone with all it holds, when it was too long to come with the other one.
+        var alone by remember(first) { mutableStateOf<JsonObject?>(null) }
+        val view = alone ?: first
         val file = (view["files"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().firstOrNull { it.text("path") == path }
         val proposal = file?.get("proposal") as? JsonObject
         val suggested = question.kind == FileQuestionKind.SUGGESTED
@@ -52,17 +57,20 @@ internal fun InboxBotFile(here: Here, item: InboxItem) {
             val incoming = if (suggested) proposal?.text("text") else file.text("observed")
             val deleted = !suggested && state == "deleted"
             val unreadable = !suggested && state in listOf("unusable", "too_large", "unavailable")
-            val complete = incoming != null && file.text("shortened") != "true"
+            val change = remember(file, suggested) {
+                if (deleted || unreadable) null else file.text("diff")?.takeUnless { suggested } ?: incoming?.let { textDiff(before, it) }
+            }
+            val read = remember(change) { change?.let { Reading(it) } }
             when {
                 suggested -> proposal?.text("message")?.takeIf(String::isNotBlank)?.let { Note(it) }
                 deleted -> Note("The file is gone from the computer. $name keeps using the saved text until you decide.")
                 unreadable -> file.text("problem")?.let { Note(it) }
             }
-            if (complete && !deleted && !unreadable) {
-                DiffText(file.text("diff")?.takeUnless { suggested } ?: textDiff(before, incoming.orEmpty()))
+            if (read != null) {
+                WholeChange(read)
                 Note(if (suggested) "− is taken out, + is added. $name uses the new text only after you say so."
                     else "− is what $name uses now, + is what the file holds. Put it back writes the saved text over the file.")
-            } else if (!deleted && !unreadable) Note("The change is too long to show here. Open $path on the computer before you decide.")
+            } else if (!deleted && !unreadable) RestOfFile(observed) { alone = here.api.inbox.botFiles(agent, path) }
             if (deleted) Note("Put it back writes the saved text again. Leave it empty means $name has no saved text from its next run on.")
             if (unreadable && observed == null) Note("zerohead cannot replace it. Move it away on the computer, then look again.")
             fun decide(choice: String) = work.run {
@@ -82,7 +90,7 @@ internal fun InboxBotFile(here: Here, item: InboxItem) {
                 }
             }
             Actions {
-                if (complete || deleted) OutlineButton(if (deleted) "Leave it empty" else "Use it", enabled = !work.busy) { decide("use") }
+                if (read != null || deleted) OutlineButton(if (deleted) "Leave it empty" else "Use it", enabled = !work.busy && (deleted || read?.done == true)) { decide("use") }
                 if (suggested) OutlineButton("Ignore", enabled = !work.busy) { decide("ignore") }
                 else if (observed != null || deleted) OutlineButton("Put it back", enabled = !work.busy) { decide("restore") }
                 else OutlineButton("Look again", enabled = !work.busy) { live.refresh() }

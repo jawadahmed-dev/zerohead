@@ -40,6 +40,9 @@ object DesktopProduct {
     val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")
     val NAME = if (shipping) "zerohead" else "zerohead trial"
     val ID = if (shipping) "app.zerohead.desktop" else "app.zerohead.trial"
+
+    /** What a link into the app starts with. */
+    val SCHEME = if (shipping) "zerohead" else "zerohead-trial"
     internal val FOLDER = if (shipping) "zerohead-desktop" else "zerohead-trial"
 
     /** Where the app keeps its own choices. zerohead's data is somewhere else and is never opened. */

@@ -2,4 +2,9 @@
 import type { AgentId } from "./AgentId";
 import type { CompanyId } from "./CompanyId";
 
-export type BotFilesGetParams = { company_id: CompanyId, agent_id: AgentId, };
+export type BotFilesGetParams = { company_id: CompanyId, agent_id: AgentId, 
+/**
+ * Only this file, `soul.md` or `memory.md`, and then with all that it holds (API level 90).
+ * Ask for it when a text was too long to send with the other one.
+ */
+path?: string, };

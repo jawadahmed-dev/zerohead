@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.coroutines.swing)
+    testImplementation(kotlin("test"))
 }
 
 // The app and zerohead itself are one version, which stands in Cargo.toml.
@@ -29,6 +30,8 @@ val production = providers.gradleProperty("desktopShipping").orNull == "true"
 val windowsHost = System.getProperty("os.name").startsWith("Windows")
 val identity = if (production) "app.zerohead.desktop" else "app.zerohead.trial"
 val scheme = if (production) "zerohead" else "zerohead-trial"
+
+if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
 
 tasks.processResources { from(icons.file("icon.png")) }
 

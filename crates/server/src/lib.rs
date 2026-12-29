@@ -186,6 +186,8 @@ pub(crate) struct AppState {
     pub looking: Arc<StdMutex<bot_chats::Looking>>,
     /// zerohead Connect: the link, its sessions and its devices.
     pub connect: Arc<connect::Connect>,
+    /// The programs of this computer that are connected now (`app_gone`).
+    pub open_apps: app_gone::OpenApps,
     /// The account this server belongs to, its list, and the token of the access file.
     pub account: Arc<account::Account>,
     /// The agent harnesses on this computer.
@@ -644,6 +646,7 @@ impl Server {
                     .clone()
                     .unwrap_or_else(|| DEFAULT_CONNECT_URL.to_owned()),
             )),
+            open_apps: Default::default(),
             account,
             harnesses,
             updates: updates.clone(),
