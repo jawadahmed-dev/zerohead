@@ -8,7 +8,7 @@ export function TicketPage({ title, lead, children }: { title: string; lead: Rea
   return (
     <div className="tk tk-page" data-paper="ticket" data-tone="big">
       <div className="tk-top">
-        <div className="tk-sky" aria-hidden="true" />
+        <div className="tk-sky land-small" aria-hidden="true" />
         <div className="tk-body">
           <h1 className="tk-title">{title}</h1>
           <div className="tk-lead">{lead}</div>

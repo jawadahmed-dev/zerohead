@@ -180,7 +180,7 @@
 .handoff-open h2 {
   margin: 8px 0 8px;
   font: 500 26px/1.16 var(--font-title);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--title-spacing);
   text-wrap: balance;
 }
 .handoff-open-body > .chat-acts {

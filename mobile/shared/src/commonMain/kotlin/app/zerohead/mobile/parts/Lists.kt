@@ -290,7 +290,7 @@ fun Facts(facts: List<Fact>, modifier: Modifier = Modifier) {
 @Composable
 fun Badge(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, tone: Tone = Tone.NONE, strong: Boolean = false) {
     val colors = Zh.colors
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+    val shape = corner(6.dp)
     Row(
         modifier.background(colors.hover, shape).border(1.dp, if (strong) colors.fieldLine else colors.line, shape).padding(horizontal = 8.dp, vertical = 2.dp),
         Arrangement.spacedBy(6.dp),

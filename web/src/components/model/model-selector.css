@@ -120,7 +120,7 @@
   font-size: 10.5px;
   color: var(--text-muted);
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   padding: 1px 5px;
 }
 
@@ -495,7 +495,7 @@
   gap: 4px;
   min-height: 24px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-secondary);
@@ -578,7 +578,7 @@
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -623,7 +623,7 @@
   min-height: 26px;
   padding: 0 6px 0 2px;
   border: 0;
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   background: transparent;
   color: var(--text);
   font-family: var(--font-body);
@@ -751,7 +751,7 @@
   display: inline-flex;
   align-items: center;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   border: 1px solid var(--line);
   color: var(--text-muted);
   font-family: var(--font-code);
@@ -781,7 +781,7 @@
   display: inline-flex;
   align-items: center;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   border: 1px solid var(--line);
   background: var(--side);
   color: var(--text-muted);
@@ -799,7 +799,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   background: transparent;
   color: var(--text-muted);
   opacity: 0.45;
@@ -851,7 +851,7 @@
   min-height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-body);
@@ -898,7 +898,7 @@
   gap: 4px;
   padding: 2px 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-body);
@@ -967,7 +967,7 @@
   gap: 3px;
   min-height: 28px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   border: 1px solid var(--line);
   background: transparent;
   color: var(--text-secondary);
@@ -1049,7 +1049,7 @@
 
 .ems-console-tag {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   border: 1px solid var(--line);
   color: var(--text-muted);
   font-family: var(--font-code);
@@ -1059,7 +1059,7 @@
 .ems-console-reset {
   padding: 2px 5px;
   border: 0;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-body);
@@ -1099,7 +1099,7 @@
   gap: 4px;
   touch-action: none;
   user-select: none;
-  border-radius: 6px;
+  border-radius: min(var(--rounded-control), 6px);
 }
 
 .ems-segbar:focus-visible {
@@ -1133,7 +1133,7 @@
   display: block;
   width: 100%;
   height: 22px;
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   border: 1px solid var(--line);
   background: var(--raised);
   transition: background var(--motion-fast), border-color var(--motion-fast);
@@ -1230,7 +1230,7 @@ dialog.ems-sheet::backdrop {
   width: 36px;
   height: 3px;
   margin: 8px auto 2px;
-  border-radius: 2px;
+  border-radius: min(var(--rounded-control), 2px);
   background: var(--line);
   flex-shrink: 0;
 }

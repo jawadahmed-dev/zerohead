@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
 <style>
-.tile{fill:#0f211d}.peaks{stroke:#eaf2ec}.dot{fill:#7fcdb9}
-@media (prefers-color-scheme: light){.tile{fill:#f6f9f5}.peaks{stroke:#14322a}.dot{fill:#1c7365}}
+.tile{fill:#151413}.peaks{stroke:#ebe6df}.dot{fill:#8fb3b0}
+@media (prefers-color-scheme: light){.tile{fill:#f3f0ec}.peaks{stroke:#211d1a}.dot{fill:#3a6b67}}
 </style>
 <rect class="tile" width="24" height="24" rx="5"/>
 <g transform="translate(2.4 2.6) scale(.8)"><path class="peaks" d="M2 19 8.5 7.5l3.5 6 3.5-7.5L22 19" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle class="dot" cx="12" cy="7.2" r="2"/></g>

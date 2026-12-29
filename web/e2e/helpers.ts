@@ -125,11 +125,11 @@ export async function setAppearance(page: Page, { theme }: (typeof APPEARANCES)[
   await page.evaluate((choice) => localStorage.setItem("zerohead.theme", choice), theme);
 }
 
-/** The page and raised colours of each theme (@zerohead/design/tokens.css, `[data-design="camp"]`). */
-export const DARK_PAGES = /^rgb\(15, 33, 29\)$/;
-export const LIGHT_PAGES = /^rgb\(246, 249, 245\)$/;
-export const DARK_RAISED = /^rgb\(24, 48, 42\)$/;
-export const LIGHT_RAISED = /^rgb\(255, 255, 255\)$/;
+/** The page and raised colours of each theme of Ashfall, the first look (@zerohead/design/tokens.css). */
+export const DARK_PAGES = /^rgb\(21, 20, 19\)$/;
+export const LIGHT_PAGES = /^rgb\(243, 240, 236\)$/;
+export const DARK_RAISED = /^rgb\(34, 32, 30\)$/;
+export const LIGHT_RAISED = /^rgb\(253, 251, 248\)$/;
 
 /** Takes a dark-theme screenshot and puts the page back to the light theme. */
 export async function saveDarkScreenshot(page: Page, filename: string): Promise<void> {

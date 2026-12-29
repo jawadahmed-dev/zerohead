@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Two new looks, Ashfall and Photocopy**, each in light and dark. Ashfall is charcoal, ash and an ember for a sun. Photocopy is black, bone and one red, with your team in black and white until somebody needs you. Choose in **Settings → General → Appearance**, in the web app and on your phone. The website has both too.
+
+### Changed
+
+- The green look is gone. Everybody starts with Ashfall. The terminal app has its colours too.
+
 ## [0.40.0] - 2026-12-29
 
 ### Added

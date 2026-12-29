@@ -54,4 +54,4 @@ An emulator needs a system image with Google Play. `pnpm --dir connect interop:m
 - **The website's download** (`https://zerohead.app/download/android`): `.github/workflows/release-android.yml` builds, signs and publishes the app when `gradle.properties` changes on `main`. A published version is never replaced, so raise both numbers for a new one. Its key is in the GitHub environment `release` and, with its password, on the owner's computer in `~/.zerohead-android/`. Without that key no phone can be updated. The app does not update itself yet: people download the new one.
 - **iPhone:** Product → Archive in Xcode.
 
-The fonts are Gabarito, Figtree and IBM Plex Mono under the SIL Open Font License (`design/fonts/LICENSES/`). The icons are Lucide (ISC).
+The fonts are Bricolage Grotesque, Anton, Figtree and IBM Plex Mono under the SIL Open Font License (`design/fonts/LICENSES/`). The icons are Lucide (ISC).

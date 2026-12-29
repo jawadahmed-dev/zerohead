@@ -81,7 +81,7 @@ The server requires the first message on `/ws` to be `auth.login {token}` within
 
 ## 5. Look (`DESIGN.md` in a terminal)
 
-Stone, water and light — quiet, dark, flat, with no red, green or blue.
+The dark colours of Ashfall (`DESIGN.md`, since 2026-12-29): quiet, dark, flat.
 
 ### Colour mapping
 
@@ -145,7 +145,7 @@ Each milestone lands as one commit with unit, `TestBackend` rendering, and (wher
 1. **Auto-pair via `Store` + `POST /api/pair`:** Rather than calling `Store::add_device` directly, `zerohead tui` creates a 60-second pairing code in `instance.sqlite` and redeems it over `POST http://<addr>/api/pair`. This proves `<addr>` and `<data dir>` belong to the same install and uses the server's normal pairing path.
 2. **Credential file `<data dir>/tui-device.json` (mode `0600`):** Stored beside `connect-link.json` in `<data dir>` using the same atomic temporary-file pattern, so each `--home` keeps its own credential and tests never touch the owner's real data directory.
 3. **Local day and pause clocks:** "Finished today" cuts the day at this device's local midnight, and pause clocks ("Paused until 15:20") are local and unlabeled, matching `agentsState.ts`. The offset comes from `jiff` (`TimeZone::system()` when the UI starts; tests pass a fixed offset and do not depend on the machine's zone). The month name in the stopped sentence, and "Months start at 00:00 UTC" on the budget form, stay UTC via the civil-date arithmetic.
-4. **Dark palette only in the terminal:** `DESIGN.md`'s dark stone/water/light palette is used in TrueColor and 256-colour modes, with `NO_COLOR` / `TERM=dumb` falling back to `Color::Reset` + text weight and glyphs. A light terminal theme is deferred unless requested.
+4. **Dark palette only in the terminal:** the dark colours of Ashfall are used in TrueColor and 256-colour modes, with `NO_COLOR` / `TERM=dumb` falling back to `Color::Reset` + text weight and glyphs. A light terminal theme is deferred unless requested.
 5. **Read-only Home in M1:** All four agents' states, needs cards (with `e` to expand beyond 3), Running now with plain-language latest step, and Finished today render live; interactive actions on Home wait for M2 so M1 stays small and focused.
 6. **Direct key shortcuts + `m` More menu:** `1`–`4` match the four main sidebar sections (`Home`, `Tasks`, `Team`, `Memory`), and `m` opens the More menu (`5`–`0`, `,`) while those keys also work directly for fast SSH navigation.
 

@@ -1149,14 +1149,14 @@
   appearance: none;
   overflow: hidden;
   border: 0;
-  border-radius: 3px;
+  border-radius: min(var(--rounded-control), 3px);
   background: var(--current);
 }
 .subscription progress::-webkit-progress-bar {
   background: transparent;
 }
 .subscription progress::-webkit-progress-value {
-  border-radius: 3px;
+  border-radius: min(var(--rounded-control), 3px);
   background: var(--action);
 }
 .subscription progress::-moz-progress-bar {
@@ -1219,4 +1219,56 @@
   border-color: transparent;
   border-radius: var(--rounded-card);
   background: var(--raised);
+}
+
+/* ---------- Appearance: the two looks, each in the theme that is on ---------- */
+.looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 480px;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+.look-choice {
+  display: grid;
+  padding: 6px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rounded-card);
+  cursor: pointer;
+}
+.look-choice:hover {
+  background: var(--hover);
+}
+.look-choice:has(:checked) {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+.look-choice:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+.look-picture {
+  height: 76px;
+  border-radius: var(--rounded-control);
+  background: var(--sky) url("@zerohead/design/art/ashfall-dark-small.webp") 0 60% / cover no-repeat;
+}
+.look-picture[data-light] {
+  background-image: url("@zerohead/design/art/ashfall-light-small.webp");
+}
+.look-picture[data-look="photocopy"] {
+  background-image: url("@zerohead/design/art/photocopy-dark-small.webp");
+}
+.look-picture[data-look="photocopy"][data-light] {
+  background-image: url("@zerohead/design/art/photocopy-light-small.webp");
+}
+.look-name {
+  margin: 8px 6px 0;
+  font-weight: 650;
+}
+.look-says {
+  margin: 0 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }

@@ -11,6 +11,10 @@
   max-width: 140px;
   margin-inline: auto;
 }
+/* Here the colour is chosen, so it is shown as it is in every look. */
+.look .character {
+  filter: none;
+}
 .look-wide {
   grid-column: 1 / -1;
 }

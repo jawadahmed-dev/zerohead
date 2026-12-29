@@ -491,14 +491,14 @@ button.chat-reaction:hover {
   appearance: none;
   overflow: hidden;
   border: 0;
-  border-radius: 3px;
+  border-radius: min(var(--rounded-control), 3px);
   background: var(--current);
 }
 .parts-head progress::-webkit-progress-bar {
   background: transparent;
 }
 .parts-head progress::-webkit-progress-value {
-  border-radius: 3px;
+  border-radius: min(var(--rounded-control), 3px);
   background: var(--action);
 }
 .parts-head progress::-moz-progress-bar {
@@ -973,7 +973,7 @@ button.chat-reaction:hover {
 .chat-results h1 {
   margin: 0 0 6px;
   font: 500 30px/1.15 var(--font-title);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--title-spacing);
   text-wrap: balance;
   overflow-wrap: anywhere;
 }

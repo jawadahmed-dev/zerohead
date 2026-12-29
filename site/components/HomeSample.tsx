@@ -111,7 +111,7 @@ export function HomeSample() {
     </div>
     <div className="sample-main">
       {screen === 'Today' && <>
-        <div className="scene">
+        <div className="scene land-sky">
           <Ridge sun={needs > 0} />
           <h3>{['Two agents are at work.', 'One thing needs you.', 'Two things need you.'][needs]}</h3>
           <p>{needs ? 'Ada and Bo keep working in the meantime.' : 'Nothing needs you right now.'}</p>

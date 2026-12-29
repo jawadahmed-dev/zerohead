@@ -6,9 +6,9 @@ export type Actor = [who: Who, mood: Mood, doing: string]
 /** The ridge. The sun is up only where somebody waits for an answer, and words beside it say so. */
 export function Ridge({ sun = false }: { sun?: boolean }) {
   return <div className="ridge" aria-hidden="true">
-    <span className="ridge-sun" data-up={sun || undefined} />
-    <span className="ridge-art" />
-    <span className="ridge-art ridge-left" />
+    <span className="ridge-sun land-sun" data-up={sun || undefined} />
+    <span className="ridge-art land-art" />
+    <span className="ridge-art ridge-left land-art" />
   </div>
 }
 

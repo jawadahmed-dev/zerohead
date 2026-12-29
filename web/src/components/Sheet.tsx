@@ -96,7 +96,7 @@ export function Sheet({
           data-size={size}
         >
           <div className="tk-top">
-            <div className="tk-sky" aria-hidden="true" />
+            <div className="tk-sky land-small" aria-hidden="true" />
             <div className="tk-body">
               <Dialog.Title className="tk-title" data-long={title.length > LONG_TITLE_CHARS || undefined}>
                 {title}

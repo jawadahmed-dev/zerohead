@@ -23,10 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -40,14 +50,13 @@ import app.zerohead.mobile.lib.AgentLine
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.parts.Finger
-import app.zerohead.mobile.parts.NightTone
+import app.zerohead.mobile.parts.mountains
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.resources.Res
-import app.zerohead.mobile.resources.ridge_quiet
+import app.zerohead.mobile.resources.grain
 import app.zerohead.mobile.theme.Ease
 import app.zerohead.mobile.theme.Ink
-import app.zerohead.mobile.theme.Pine
 import app.zerohead.mobile.theme.Zh
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.roundToInt
@@ -74,14 +83,17 @@ internal fun onStage(agents: List<Agent>, lines: Map<String, AgentLine>): List<A
 internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine>, onAgent: (Agent) -> Unit, onMore: () -> Unit, words: @Composable ColumnScope.() -> Unit) {
     val cast = onStage(team, lines)
     val colors = Zh.colors
-    val night = Zh.look.dark
-    val art = imageResource(Res.drawable.ridge_quiet)
-    val tone = remember(night) { if (night) ColorFilter.colorMatrix(NightTone) else null }
+    val printed = Zh.look.printed
+    val art = imageResource(mountains(Zh.look))
+    val noise = imageResource(Res.drawable.grain)
+    val grain = remember(noise) { ShaderBrush(ImageShader(noise, TileMode.Repeated, TileMode.Repeated)) }
     val up by animateFloatAsState(if (sun) 0f else 1.3f, if (Zh.still) snap() else tween(900, easing = Ease), label = "sun")
     val groundHeight = groundHeight()
     Box(Modifier.fillMaxWidth()) {
         Canvas(Modifier.matchParentSize().clipToBounds()) {
-            drawRect(colors.sky)
+            drawRect(if (printed) SolidColor(colors.sky) else Brush.verticalGradient(listOf(lerp(colors.sky, colors.page, 0.78f), colors.sky)))
+            drawRect(grain, alpha = 0.55f)
+            if (printed) dots(lerp(colors.sky, colors.text, 0.17f), Rect(Offset.Zero, size), 5.dp.toPx(), 0.8.dp.toPx())
             val ground = groundHeight.toPx()
             val bottom = size.height - ground + 26.dp.toPx()
             // The hills keep their height however many words stand over them.
@@ -90,12 +102,20 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
             val left = size.width + 64.dp.toPx() - width
             val top = bottom - height
             val radius = width * 0.072f
-            drawCircle(Pine.sun, radius, Offset(left + width * 0.722f + radius, top + height * 0.134f + radius + 2 * radius * up))
+            val middle = Offset(left + width * 0.722f + radius, top + height * 0.134f + radius + 2 * radius * up)
+            // Printed it is dots that touch. In the ash it glows while it is up.
+            if (printed) clipPath(Path().apply { addOval(Rect(middle, radius)) }) {
+                dots(colors.needsDisc, Rect(middle, radius), 4.dp.toPx(), 2.3.dp.toPx())
+            } else {
+                val glow = Brush.radialGradient(listOf(colors.needsDisc.copy(alpha = 0.34f * (1 - up / 1.3f)), Color.Transparent), middle, radius * 4.5f)
+                drawCircle(glow, radius * 4.5f, middle)
+                drawCircle(colors.needsDisc, radius, middle)
+            }
             val to = IntSize(width.roundToInt(), height.roundToInt())
-            drawImage(art, dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = to, colorFilter = tone, filterQuality = FilterQuality.Medium)
+            drawImage(art, dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = to, filterQuality = FilterQuality.Medium)
             // The same ridge the other way round, so that the valley is as wide as the phone.
             scale(-1f, 1f, Offset(left + 0.5f, 0f)) {
-                drawImage(art, dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = to, colorFilter = tone, filterQuality = FilterQuality.Medium)
+                drawImage(art, dstOffset = IntOffset(left.roundToInt(), top.roundToInt()), dstSize = to, filterQuality = FilterQuality.Medium)
             }
             drawRect(colors.sceneGround, Offset(0f, size.height - ground), Size(size.width, ground))
         }
@@ -108,15 +128,27 @@ internal fun Scene(sun: Boolean, team: List<Agent>, lines: Map<String, AgentLine
             ) {
                 for (agent in cast.take(SHOWN)) Actor(agent, lines[agent.id]) { onAgent(agent) }
                 if (cast.size > SHOWN) Box(Modifier.press(onClick = onMore).widthIn(min = Finger).heightIn(min = 60.dp).padding(horizontal = 10.dp), Alignment.Center) {
-                    Text("${cast.size - SHOWN} more", style = Zh.type.button, color = Pine.pineText)
+                    Text("${cast.size - SHOWN} more", style = Zh.type.button, color = Zh.colors.groundText)
                 }
             }
         }
     }
 }
 
+private fun DrawScope.dots(color: Color, within: Rect, apart: Float, radius: Float) {
+    var y = within.top
+    while (y <= within.bottom) {
+        var x = within.left
+        while (x <= within.right) {
+            drawCircle(color, radius, Offset(x, y))
+            x += apart
+        }
+        y += apart
+    }
+}
+
 @Composable
-private fun Actor(agent: Agent, line: AgentLine?, onClick: () -> Unit) = Ink(Pine.pineText) {
+private fun Actor(agent: Agent, line: AgentLine?, onClick: () -> Unit) = Ink(Zh.colors.groundText) {
     Column(
         Modifier.press(onClick = onClick).widthIn(min = 88.dp, max = 118.dp).semantics(mergeDescendants = true) { contentDescription = "${agent.name}: ${line?.text.orEmpty()}" }
             // Ears and what it holds go over its place, and a press cuts at the edge.
@@ -127,7 +159,7 @@ private fun Actor(agent: Agent, line: AgentLine?, onClick: () -> Unit) = Ink(Pin
         // As high as the ground, so that both lines stand on it.
         Column(Modifier.height(groundHeight()).padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(agent.name, style = Zh.type.cardTitle.copy(lineHeight = 20.sp), align = TextAlign.Center, maxLines = 1)
-            Text(line?.short.orEmpty(), style = Zh.type.small.copy(lineHeight = 18.sp), color = Pine.pineMuted, align = TextAlign.Center, maxLines = 1)
+            Text(line?.short.orEmpty(), style = Zh.type.small.copy(lineHeight = 18.sp), color = Zh.colors.groundMuted, align = TextAlign.Center, maxLines = 1)
         }
     }
 }

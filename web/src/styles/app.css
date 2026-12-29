@@ -2,6 +2,7 @@
 /* Colours, fonts, corners and spacing come from the design package (DESIGN.md as CSS). */
 @import "@zerohead/design/tokens.css";
 @import "@zerohead/design/fonts.css";
+@import "@zerohead/design/landscape.css";
 @import "@zerohead/design/tailwind.css";
 @import "./shell.css";
 @import "./tasks.css";
@@ -18,6 +19,11 @@
 @import "./graph.css";
 @import "./operator.css";
 @import "../components/model/model-selector.css";
+
+/* Tailwind's smallest corner has no name to set in the tokens. */
+:root[data-design="photocopy"] .rounded {
+  border-radius: 0;
+}
 
 * {
   box-sizing: border-box;

@@ -13,7 +13,7 @@
 | The device key | Made in the phone's key hardware (Android Keystore, Secure Enclave), for key agreement only. It cannot be read out, also not by the app. The sign-in and the remembered computer keys are encrypted on the phone, and are in no backup. |
 | Oldest systems | Android 12 (API 31, the first whose Keystore does key agreement) and iOS 17. |
 | Oldest computer | API level 78. An older one is told to update. |
-| Look | The web app's ("Base camp", `plan/56`), light and dark with the system. The colours are held to `design/tokens.css` by a test. |
+| Look | The web app's two looks (`plan/60`), light and dark with the system or as chosen. The colours are held to `design/tokens.css` by a test. |
 
 ## 2. What is built
 

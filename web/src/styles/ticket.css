@@ -2,8 +2,7 @@
  * The ticket: the app's one dialog (DESIGN.md, "Dialogs"). Tokens only. The ridge is a file and
  * nothing here is an inline style, for the hosted app's policy.
  *
- * `[data-paper="ticket"]` in design/tokens.css sets the paper: the theme's raised surface in
- * Classic, pine in Alpine. The New agent steps are not a ticket and use the fields (`.tk-line`) too.
+ * The paper is the raised surface of the look. The New agent steps are not a ticket and use the fields (`.tk-line`) too.
  */
 
 .tk-shade {
@@ -88,8 +87,9 @@
   content: "";
   display: block;
   height: 100%;
-  background: url("@zerohead/design/ridge-small.webp") 0 34% / 100% auto no-repeat;
-  filter: var(--ridge-filter, none);
+  background-position: 0 34%;
+  background-size: 100% auto;
+  background-repeat: no-repeat;
 }
 .tk[data-size="lg"] .tk-sky {
   aspect-ratio: 560 / 130;
@@ -140,13 +140,13 @@
 .tk-title {
   margin: 0;
   font: 500 27px/1.14 var(--font-title);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--title-spacing);
   text-wrap: balance;
 }
 .tk-title[data-long] {
   font-size: 20px;
   line-height: 1.2;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--title-spacing);
 }
 .tk-lead {
   margin: 8px 0 0;
@@ -381,7 +381,7 @@ pre.tk-quote {
   min-height: 32px;
   padding: 0 21px 0 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: min(var(--rounded-control), 6px);
   background: none;
   color: var(--text);
   font: inherit;
@@ -576,7 +576,7 @@ textarea.tk-line:focus-visible {
   height: 18px;
   margin: 2px 0 0;
   border: 1.5px solid var(--field-line);
-  border-radius: 5px;
+  border-radius: min(var(--rounded-control), 5px);
   background: none;
   cursor: inherit;
 }

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTheme, setTheme, storedTheme, THEME_KEY, THEME_PAGE } from "./theme";
+import { LOOK_KEY, setLook, setTheme, storedLook, storedTheme, THEME_KEY, THEME_PAGE } from "./theme";
 
 const root = document.documentElement;
 
 afterEach(() => {
   window.localStorage.clear();
   root.removeAttribute("data-theme");
+  root.removeAttribute("data-design");
   document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
   vi.restoreAllMocks();
 });
@@ -27,7 +28,7 @@ function addThemeColorMetas(): [HTMLMetaElement, HTMLMetaElement] {
     document.head.append(meta);
     return meta;
   };
-  return [make("light", THEME_PAGE.light), make("dark", THEME_PAGE.dark)];
+  return [make("light", THEME_PAGE.ashfall.light), make("dark", THEME_PAGE.ashfall.dark)];
 }
 
 /** Runs public/theme-boot.js as the browser would, before the app. */
@@ -74,18 +75,40 @@ describe("theme", () => {
     });
     setTheme("dark");
     expect(root.getAttribute("data-theme")).toBe("dark");
-    applyTheme("system");
+    setTheme("system");
     expect(root.hasAttribute("data-theme")).toBe(false);
   });
 
   it("sets the browser's bar to the page colour of the theme in force", () => {
     const [lightMeta, darkMeta] = addThemeColorMetas();
     setTheme("dark");
-    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.dark, THEME_PAGE.dark]);
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.ashfall.dark, THEME_PAGE.ashfall.dark]);
     setTheme("light");
-    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.light, THEME_PAGE.light]);
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.ashfall.light, THEME_PAGE.ashfall.light]);
     setTheme("system");
-    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.light, THEME_PAGE.dark]);
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.ashfall.light, THEME_PAGE.ashfall.dark]);
+  });
+});
+
+describe("look", () => {
+  it("starts with Ashfall, also for whoever had a look that is gone", () => {
+    expect(storedLook()).toBe("ashfall");
+    window.localStorage.setItem(LOOK_KEY, "alpine");
+    expect(storedLook()).toBe("ashfall");
+  });
+
+  it("keeps Photocopy in this browser, and leaves the theme alone", () => {
+    const [lightMeta, darkMeta] = addThemeColorMetas();
+    setTheme("light");
+    setLook("photocopy");
+    expect(window.localStorage.getItem(LOOK_KEY)).toBe("photocopy");
+    expect([root.dataset.design, root.dataset.theme]).toEqual(["photocopy", "light"]);
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.photocopy.light, THEME_PAGE.photocopy.light]);
+    setTheme("system");
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.photocopy.light, THEME_PAGE.photocopy.dark]);
+    setLook("ashfall");
+    expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
+    expect(root.hasAttribute("data-design")).toBe(false);
   });
 });
 
@@ -94,14 +117,16 @@ describe("theme-boot.js (before the first paint)", () => {
     const boot = await readText("public/theme-boot.js");
     const tokens = await readText("node_modules/@zerohead/design/tokens.css");
     expect(boot).toContain(`var KEY = "${THEME_KEY}";`);
-    expect(boot).toContain(`var PAGE = { dark: "${THEME_PAGE.dark}", light: "${THEME_PAGE.light}" };`);
-    // The app's own look, and not the two that the website and the phone apps use.
-    expect(await readText("index.html")).toContain('<html lang="en" data-design="camp">');
-    const page = (selector: string) =>
-      tokens.slice(tokens.indexOf(`${selector} {`)).match(/--working-page:\s*(#[0-9a-f]{6});/)?.[1];
-    expect(page('\n:root[data-design="camp"]')).toBe(THEME_PAGE.dark);
-    expect(page(':root[data-design="camp"]:not([data-theme="dark"])')).toBe(THEME_PAGE.light);
-    expect(page('\n:root[data-design="camp"][data-theme="light"]')).toBe(THEME_PAGE.light);
+    expect(boot).toContain(`var LOOK_KEY = "${LOOK_KEY}";`);
+    for (const [look, { dark, light }] of Object.entries(THEME_PAGE)) {
+      expect(boot).toContain(`${look}: { dark: "${dark}", light: "${light}" }`);
+      const base = look === "ashfall" ? ":root" : `:root[data-design="${look}"]`;
+      const page = (selector: string) =>
+        tokens.slice(tokens.indexOf(`${selector} {`)).match(/--page:\s*(#[0-9a-f]{6});/)?.[1];
+      expect(page(`\n${base}`)).toBe(dark);
+      expect(page(`${base}:not([data-theme="dark"])`)).toBe(light);
+      expect(page(`\n${base}[data-theme="light"]`)).toBe(light);
+    }
   });
 
   it("is a plain script in <head>, before the stylesheet and the app", async () => {
@@ -113,12 +138,24 @@ describe("theme-boot.js (before the first paint)", () => {
     expect(html.indexOf(tag)).toBeGreaterThan(html.lastIndexOf('name="theme-color"'));
   });
 
+  it("applies the stored look, and none that is gone", async () => {
+    const [lightMeta, darkMeta] = addThemeColorMetas();
+    window.localStorage.setItem(LOOK_KEY, "photocopy");
+    await runBootScript();
+    expect(root.dataset.design).toBe("photocopy");
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.photocopy.light, THEME_PAGE.photocopy.dark]);
+    root.removeAttribute("data-design");
+    window.localStorage.setItem(LOOK_KEY, "alpine");
+    await runBootScript();
+    expect(root.hasAttribute("data-design")).toBe(false);
+  });
+
   it("applies the stored choice and the bar colour", async () => {
     const [lightMeta, darkMeta] = addThemeColorMetas();
     window.localStorage.setItem(THEME_KEY, "dark");
     await runBootScript();
     expect(root.getAttribute("data-theme")).toBe("dark");
-    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.dark, THEME_PAGE.dark]);
+    expect([lightMeta.content, darkMeta.content]).toEqual([THEME_PAGE.ashfall.dark, THEME_PAGE.ashfall.dark]);
   });
 
   it("leaves the system's theme when nothing valid is stored or storage fails", async () => {

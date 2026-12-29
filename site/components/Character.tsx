@@ -22,5 +22,5 @@ export function Character({ who, mood = 'idle', small = false }: { who: Who; moo
     // The next effect keeps it in step.
   }, [who]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => playing.current?.change({ look: looks[who], mood, small }), [who, mood, small])
-  return <canvas ref={canvas} className="character" aria-hidden="true" />
+  return <canvas ref={canvas} className="character" data-mood={mood} aria-hidden="true" />
 }

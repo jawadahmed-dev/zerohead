@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -41,6 +40,7 @@ import app.zerohead.mobile.lib.insertDictation
 import app.zerohead.mobile.lib.insertSlash
 import app.zerohead.mobile.lib.slashToken
 import app.zerohead.mobile.model.BotConversation
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Note
@@ -94,7 +94,7 @@ internal fun ChatComposer(
     }.filter { "${it.label} ${it.value}".contains(text.substringAfter(' ', ""), ignoreCase = true) }
     val length = text.count { !it.isLowSurrogate() }
     val ready = enabled && !files.busy && !files.failed && length <= 64_000 && (text.isNotBlank() || !files.empty)
-    val shape = RoundedCornerShape(10.dp)
+    val shape = corner(10.dp)
     val colors = Zh.colors
     Column(Modifier.fillMaxWidth().background(colors.page).navigationBarsPadding().imePadding().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -158,7 +158,7 @@ internal fun ChatComposer(
                 draft.edit { replace(0, this.length, updated); selection = TextRange(caret) }
                 val _ = runCatching { focus.requestFocus() }
             }
-            IconButton(Lucide.ArrowUp, "Send", Modifier.background(colors.action, RoundedCornerShape(7.dp)),
+            IconButton(Lucide.ArrowUp, "Send", Modifier.background(colors.action, corner(7.dp)),
                 enabled = ready, color = colors.actionText) { send(draft.text.toString()) }
         }
     }

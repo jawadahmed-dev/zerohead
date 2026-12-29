@@ -7,6 +7,14 @@ import kotlin.test.assertTrue
 
 class HomeTest {
     @Test
+    fun todayInPhotocopy() {
+        for (look in TestLook.entries) openApp(look = look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            picture("today-photocopy-${look.file}")
+            check("Today in Photocopy, ${look.file}")
+        }
+    }
+
+    @Test
     fun whatNeedsTheOwner() = everyLook("home-needs") {
         see("Three things need you.")
         see("Ada keeps working in the meantime.")

@@ -78,7 +78,7 @@ const library: [title: string, says: string, who: Who, when: string][] = [
 export function LibraryPicture() {
   return <Picture className="picture-library" says="A library with pages about customers, prices and returns, and the picture of a cover, each with who made it.">
     {library.map(([title, says, who, when]) => <div key={title} className="card">
-      {!says && <div className="cover"><span className="ridge-art" /></div>}
+      {!says && <div className="cover"><span className="ridge-art land-art" /></div>}
       <p className="card-title">{title}</p>
       {says && <p>{says}</p>}
       <small><Character who={who} small />{who}, {when}</small>
@@ -88,7 +88,7 @@ export function LibraryPicture() {
 
 export function PhonePicture() {
   return <Picture className="picture-phone" says="On a phone, Today says that one thing needs you, and shows the reply Dee wants to send with a button to approve it.">
-    <div className="scene">
+    <div className="scene land-sky">
       <Ridge sun />
       <p className="scene-title">One thing needs you.</p>
       <Cast label="Team" actors={[['Dee', 'needs', 'Waiting on you'], ['Ada', 'write', 'Writing']]} />

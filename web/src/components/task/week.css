@@ -31,7 +31,7 @@
 }
 .week-day[data-today] {
   background: var(--raised);
-  box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--pine) 22%, transparent);
+  box-shadow: var(--shadow);
 }
 .week-day h2 {
   display: flex;

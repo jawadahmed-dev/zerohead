@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +34,7 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.model.BotLook
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.BotVoice
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
 import app.zerohead.mobile.parts.Loading
@@ -194,12 +194,12 @@ private fun JsonObjectBuilder.lookAndVoice(shape: String, color: String, voice: 
 private fun LookFields(shape: String, color: String, onShape: (String) -> Unit, onColor: (String) -> Unit, enabled: Boolean) {
     val look = CharacterLook.of(BotLook(shape, color), "")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f), Alignment.Center) { Character(look, Modifier.size(116.dp)) }
+        Box(Modifier.weight(1f), Alignment.Center) { Character(look, Modifier.size(116.dp), asItIs = true) }
         Column(Modifier.width(184.dp)) {
             Note("Shape")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), maxItemsInEachRow = 4) {
                 for (one in Shape.entries) LookOption(one.label, one.id == shape, enabled, { onShape(one.id) }) {
-                    Character(CharacterLook(one, look.fur), Modifier.size(36.dp), small = true)
+                    Character(CharacterLook(one, look.fur), Modifier.size(36.dp), small = true, asItIs = true)
                 }
             }
         }
@@ -216,5 +216,5 @@ private fun LookFields(shape: String, color: String, onShape: (String) -> Unit, 
 private fun LookOption(label: String, on: Boolean, enabled: Boolean, choose: () -> Unit, size: Modifier = Modifier, content: @Composable () -> Unit) {
     val modifier = size.size(44.dp).press(enabled = enabled, onClick = choose)
         .semantics { contentDescription = label; selected = on }
-    Box(if (on) modifier.border(2.dp, Zh.ink, RoundedCornerShape(7.dp)) else modifier, Alignment.Center) { content() }
+    Box(if (on) modifier.border(2.dp, Zh.ink, corner(7.dp)) else modifier, Alignment.Center) { content() }
 }

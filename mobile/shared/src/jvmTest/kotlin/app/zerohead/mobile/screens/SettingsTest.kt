@@ -42,6 +42,9 @@ class SettingsTest {
         press("Use light theme")
         see("Use dark theme")
         picture("settings-appearance-changed")
+        press("Photocopy")
+        picture("settings-photocopy")
+        check("Settings in Photocopy")
     }
 
     @Test
@@ -74,7 +77,7 @@ class SettingsTest {
     @Test
     fun cardsFollowTheWebOrder() = openApp(SETTINGS_ANSWERS) {
         openSettings()
-        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Update now")) scrollTo(label)
+        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Updates")) scrollTo(label)
         scrollTo("Runs per agent per hour")
         press("Change Runs per agent per hour")
         scrollTo("Ada")

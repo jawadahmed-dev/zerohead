@@ -2,21 +2,15 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { Contrast, Moon, Sun } from "lucide-react";
 import { revealAppearance } from "@zerohead/design/appearance";
-import {
-  setTheme,
-  subscribeTheme,
-  type ThemeChoice,
-} from "../lib/theme";
+import { LOOKS, setLook, setTheme, shownLook, shownTheme, subscribeTheme, type LookId, type ThemeChoice } from "../lib/theme";
 import { Button, Card } from "./ui";
 
 const LIGHT = "(prefers-color-scheme: light)";
 
-/** Reads the theme in force on entry, even if browser storage rejected the last write. */
+/** Reads what is in force on entry, even if browser storage rejected the last write. */
 export function ThemeCard() {
-  const [choice, setChoice] = useState<ThemeChoice>(() => {
-    const mode = document.documentElement.dataset.theme;
-    return mode === "light" || mode === "dark" ? mode : "system";
-  });
+  const [choice, setChoice] = useState(shownTheme);
+  const [look, setShown] = useState(shownLook);
   const [lightSystem, setLightSystem] = useState(() => window.matchMedia?.(LIGHT).matches ?? false);
   useEffect(() => {
     const media = window.matchMedia?.(LIGHT);
@@ -25,14 +19,12 @@ export function ThemeCard() {
     return () => media?.removeEventListener?.("change", update);
   }, []);
 
-  // Stay in sync when the theme changes outside this card (e.g. WorkspaceBar's Switch theme).
+  // Stay in sync when it changes outside this card (e.g. WorkspaceBar's Switch theme).
   useEffect(
     () =>
       subscribeTheme(() => {
-        const mode = document.documentElement.dataset.theme;
-        const nextChoice: ThemeChoice =
-          mode === "light" || mode === "dark" ? mode : "system";
-        setChoice(nextChoice);
+        setChoice(shownTheme());
+        setShown(shownLook());
       }),
     [],
   );
@@ -41,10 +33,11 @@ export function ThemeCard() {
   const ModeIcon = light ? Moon : Sun;
 
   function chooseMode(button: HTMLElement, mode: ThemeChoice) {
-    revealAppearance(button, () => {
-      setTheme(mode);
-      flushSync(() => setChoice(mode));
-    });
+    revealAppearance(button, () => flushSync(() => setTheme(mode)));
+  }
+
+  function chooseLook(control: HTMLElement, id: LookId) {
+    revealAppearance(control, () => flushSync(() => setLook(id)));
   }
 
   return (
@@ -53,6 +46,23 @@ export function ThemeCard() {
         <Contrast className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
         Appearance
       </h2>
+      <fieldset className="looks">
+        <legend className="sr-only">Look</legend>
+        {LOOKS.map(({ id, label, says }) => (
+          <label key={id} className="look-choice">
+            <input
+              type="radio"
+              name="look"
+              className="sr-only"
+              checked={look === id}
+              onChange={(event) => chooseLook(event.currentTarget.parentElement!, id)}
+            />
+            <span className="look-picture" data-look={id} data-light={light || undefined} aria-hidden="true" />
+            <span className="look-name">{label}</span>
+            <span className="look-says">{says}</span>
+          </label>
+        ))}
+      </fieldset>
       <div role="group" aria-label="Theme" className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div>
           Theme

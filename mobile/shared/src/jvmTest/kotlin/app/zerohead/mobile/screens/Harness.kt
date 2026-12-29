@@ -294,7 +294,7 @@ fun openApp(
     val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
     try {
         onPhone(look, width, height, fontScale, computer = computer, content = {
-            ZeroheadTheme(appearance.dark(look.dark), still) {
+            ZeroheadTheme(appearance.dark(look.dark), appearance.look, still) {
                 CharacterStage(Dispatchers.Unconfined) { Box(Modifier.fillMaxSize().background(Zh.colors.page)) { Shell(phone) } }
             }
         }, test = test)

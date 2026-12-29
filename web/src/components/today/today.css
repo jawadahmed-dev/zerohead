@@ -17,7 +17,6 @@
   min-height: 330px;
   overflow: hidden;
   border-radius: var(--rounded-scene);
-  background: var(--sky);
   isolation: isolate;
 }
 /* The ground under the team, and the paper for its names: they are never on the hills. */
@@ -40,7 +39,7 @@
 .scene-art {
   position: absolute;
   inset: 0;
-  background: url("@zerohead/design/ridge-quiet.webp") center / 100% 100% no-repeat;
+  background-size: 100% 100%;
 }
 /* The same ridge the other way round, so that the valley is as wide as the window. */
 .scene-art-left {
@@ -53,8 +52,6 @@
   top: 13.4%;
   width: 14.4%;
   aspect-ratio: 1;
-  border-radius: 50%;
-  background: var(--sun);
   translate: 0 130%;
   transition: translate 900ms cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -88,14 +85,14 @@
   justify-items: center;
   border-radius: var(--rounded-card);
   text-align: center;
-  color: var(--pine-text);
+  color: var(--ground-text);
 }
 .scene-cast a:hover .scene-name {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .scene-cast a:focus-visible {
-  outline-color: var(--pine-text);
+  outline-color: var(--ground-text);
 }
 .scene-name {
   margin-top: 13px;
@@ -108,21 +105,12 @@
   white-space: nowrap;
   font-size: 13px;
   line-height: 1.4;
-  color: var(--pine-muted);
+  color: var(--ground-muted);
 }
 .scene-more {
   align-self: end;
   padding-bottom: 10px;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .scene-art {
-    filter: brightness(0.72) saturate(0.85);
-  }
-}
-:root[data-theme="dark"] .scene-art {
-  filter: brightness(0.72) saturate(0.85);
-}
-
 /* ---------- what needs the owner ---------- */
 .today .slips {
   margin-top: 18px;
@@ -133,7 +121,7 @@
   height: 100%;
   padding: 18px 20px;
   border-radius: var(--rounded-scene);
-  box-shadow: 0 14px 34px -14px color-mix(in srgb, var(--pine) 22%, transparent);
+  box-shadow: var(--shadow);
 }
 .today .slip-body {
   flex: 1 1 260px;
@@ -290,10 +278,11 @@
     margin: 0 -12px;
     border-radius: 0;
   }
-  /* The headline is as wide as the window, so the sun stands further out. */
+  /* The headline is as wide as the window, so the hills are lower and end below it. */
   .scene-ridge {
-    right: -64px;
+    right: -34px;
     bottom: 34px;
+    height: 64%;
   }
   .scene-words {
     padding: 16px 20px 0;

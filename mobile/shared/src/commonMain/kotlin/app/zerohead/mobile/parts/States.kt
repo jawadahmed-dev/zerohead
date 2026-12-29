@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +47,7 @@ fun Loading(label: String = "Loading…", modifier: Modifier = Modifier) = Row(
 private fun Dashed(icon: ImageVector?, title: String, text: String, action: (@Composable () -> Unit)?) {
     val colors = Zh.colors
     Column(
-        Modifier.fillMaxWidth().background(colors.raised, RoundedCornerShape(12.dp)).drawBehind {
+        Modifier.fillMaxWidth().background(colors.raised, corner(12.dp)).drawBehind {
             val wide = 1.dp.toPx()
             drawRoundRect(
                 colors.fieldLine, cornerRadius = CornerRadius(12.dp.toPx()),
@@ -80,7 +79,7 @@ fun Offline(resource: String, onReconnect: () -> Unit) = Dashed(
 @Composable
 fun Failed(message: String, title: String = "Something went wrong", modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
     val colors = Zh.colors
-    val shape = RoundedCornerShape(12.dp)
+    val shape = corner(12.dp)
     Row(
         modifier.fillMaxWidth().background(colors.current, shape).border(1.dp, colors.text.copy(alpha = 0.35f), shape).padding(16.dp)
             .semantics { liveRegion = LiveRegionMode.Assertive },

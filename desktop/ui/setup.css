@@ -43,8 +43,9 @@ body {
   content: "";
   display: block;
   height: 100%;
-  background: url("design/ridge-small.webp") 0 60% / 100% auto no-repeat;
-  filter: var(--ridge-filter, none);
+  background-position: 0 60%;
+  background-size: 100% auto;
+  background-repeat: no-repeat;
 }
 
 body.calm .sky {
@@ -73,7 +74,7 @@ main {
 h1 {
   margin: 0;
   font: 500 27px/1.14 var(--font-title);
-  letter-spacing: -0.02em;
+  letter-spacing: var(--title-spacing);
   outline: 0;
   text-wrap: balance;
 }

@@ -22,8 +22,9 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.parts.PressIndication
 import app.zerohead.mobile.resources.Res
+import app.zerohead.mobile.resources.anton
+import app.zerohead.mobile.resources.bricolage
 import app.zerohead.mobile.resources.figtree
-import app.zerohead.mobile.resources.gabarito
 import app.zerohead.mobile.resources.plex_mono
 import org.jetbrains.compose.resources.Font
 
@@ -54,7 +55,10 @@ class Type(
 )
 
 @Immutable
-class Look(val dark: Boolean)
+class Look(val dark: Boolean, val choice: LookChoice) {
+    /** Photocopy: no round corner but the characters' own, and everybody is a copy. */
+    val printed: Boolean get() = choice == LookChoice.PHOTOCOPY
+}
 
 private val LocalColors = staticCompositionLocalOf<Colors> { error("no theme") }
 private val LocalType = staticCompositionLocalOf<Type> { error("no theme") }
@@ -78,11 +82,12 @@ object Zh {
 val Ease = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
-fun ZeroheadTheme(dark: Boolean = isSystemInDarkTheme(), still: Boolean = false, content: @Composable () -> Unit) {
-    val look = remember(dark) { Look(dark) }
-    val type = rememberType()
+fun ZeroheadTheme(dark: Boolean = isSystemInDarkTheme(), choice: LookChoice = LookChoice.ASHFALL, still: Boolean = false, content: @Composable () -> Unit) {
+    val look = remember(dark, choice) { Look(dark, choice) }
+    val type = rememberType(look.printed)
+    val colors = if (look.printed) if (dark) PhotocopyDark else PhotocopyLight else if (dark) AshfallDark else AshfallLight
     CompositionLocalProvider(LocalLook provides look, LocalType provides type, LocalStill provides still) {
-        Painted(if (dark) CampDark else CampLight, content)
+        Painted(colors, content)
     }
 }
 
@@ -104,26 +109,23 @@ private fun Painted(colors: Colors, content: @Composable () -> Unit) {
 fun Ink(color: Color, content: @Composable () -> Unit) = CompositionLocalProvider(LocalInk provides color, content = content)
 
 @Composable
-private fun rememberType(): Type {
+private fun rememberType(printed: Boolean): Type {
     val figtree = FontFamily(
         listOf(400, 500, 600, 650, 700).map {
             Font(Res.font.figtree, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
         },
     )
-    val gabarito = FontFamily(
-        listOf(600).map {
-            Font(Res.font.gabarito, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it)))
-        },
-    )
+    // Each has one weight, given as the one that is asked for, so that nothing thickens it.
+    val titles = FontFamily(Font(if (printed) Res.font.anton else Res.font.bricolage, FontWeight(600)))
     val mono = FontFamily(Font(Res.font.plex_mono))
-    return remember(figtree, gabarito, mono) {
+    return remember(figtree, titles, mono) {
         // A line keeps its whole height at the top and the bottom of a text too, as on the web.
         val whole = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
         // Figures all have one width, so times and costs line up and do not jump.
         val body = TextStyle(fontFamily = figtree, fontSize = 15.sp, lineHeight = 1.5.em, fontFeatureSettings = "tnum", lineHeightStyle = whole)
-        val title = TextStyle(fontFamily = gabarito, fontWeight = FontWeight(600), lineHeightStyle = whole)
+        val title = TextStyle(fontFamily = titles, fontWeight = FontWeight(600), letterSpacing = if (printed) 0.005.em else (-0.012).em, lineHeightStyle = whole)
         Type(
-            say = title.copy(fontSize = 28.sp, lineHeight = 1.12.em, letterSpacing = (-0.02).em),
+            say = title.copy(fontSize = 28.sp, lineHeight = 1.12.em),
             sub = body.copy(fontSize = 15.5.sp),
             label = title.copy(fontSize = 19.sp, lineHeight = 1.3.em),
             body = body,
@@ -132,11 +134,11 @@ private fun rememberType(): Type {
             button = body.copy(fontSize = 13.5.sp, fontWeight = FontWeight(600), lineHeight = 1.25.em),
             field = body.copy(fontSize = 16.sp, lineHeight = 1.4.em),
             code = body.copy(fontFamily = mono, fontSize = 13.sp, lineHeight = 1.5.em),
-            ticketTitle = title.copy(fontSize = 25.sp, lineHeight = 1.16.em, letterSpacing = (-0.015).em),
-            ticketTitleLong = title.copy(fontSize = 20.sp, lineHeight = 1.2.em, letterSpacing = (-0.01).em),
+            ticketTitle = title.copy(fontSize = 25.sp, lineHeight = 1.16.em),
+            ticketTitleLong = title.copy(fontSize = 20.sp, lineHeight = 1.2.em),
             cardTitle = title.copy(fontSize = 16.sp, lineHeight = 1.35.em),
             slip = title.copy(fontSize = 19.sp, lineHeight = 1.3.em),
-            figure = title.copy(fontSize = 34.sp, lineHeight = 1.15.em, letterSpacing = (-0.03).em, fontFeatureSettings = "tnum"),
+            figure = title.copy(fontSize = 34.sp, lineHeight = 1.15.em, fontFeatureSettings = "tnum"),
         )
     }
 }

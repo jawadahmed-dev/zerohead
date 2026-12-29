@@ -1,7 +1,7 @@
-//! `DESIGN.md` stone, water and light palette mapped to terminal colours.
+//! The dark colours of Ashfall (`DESIGN.md`) as terminal colours.
 //!
 //! Rules from `DESIGN.md`:
-//! - Amber (`light`) is ONLY for what needs the owner.
+//! - The ember (`light`) is ONLY for what needs the owner.
 //! - Water (`water`) is ONLY for what is running, NEVER as text.
 //! - No red, green or blue, except `done` for a finished thread in Chats.
 //! - `NO_COLOR` / `TERM=dumb` falls back to `Color::Reset` with text weight and glyphs.
@@ -59,7 +59,7 @@ pub struct Palette {
     pub text_muted: Color,
     /// Water: running indicator ONLY, never used as text colour.
     pub water: Color,
-    /// Light (amber): ONLY for what needs the owner.
+    /// The ember: ONLY for what needs the owner.
     pub light: Color,
     /// Only for a finished thread in Chats.
     pub done: Color,
@@ -83,44 +83,20 @@ impl Palette {
                 done: Color::Reset,
                 is_plain: true,
             },
-            ColorMode::TrueColor => {
-                let (page_bg, side_bg, raised_bg) = match state {
-                    Some(AgentsState::Quiet) => (
-                        Color::Rgb(0x16, 0x17, 0x1a),
-                        Color::Rgb(0x11, 0x12, 0x15),
-                        Color::Rgb(0x24, 0x25, 0x29),
-                    ),
-                    Some(AgentsState::Needs) => (
-                        Color::Rgb(0x1b, 0x1a, 0x17),
-                        Color::Rgb(0x15, 0x14, 0x12),
-                        Color::Rgb(0x29, 0x27, 0x23),
-                    ),
-                    Some(AgentsState::Stopped) => (
-                        Color::Rgb(0x11, 0x12, 0x14),
-                        Color::Rgb(0x0c, 0x0d, 0x0f),
-                        Color::Rgb(0x1f, 0x20, 0x23),
-                    ),
-                    Some(AgentsState::Working) | None => (
-                        Color::Rgb(0x19, 0x19, 0x17),
-                        Color::Rgb(0x14, 0x14, 0x12),
-                        Color::Rgb(0x27, 0x26, 0x23),
-                    ),
-                };
-                Self {
-                    page_bg,
-                    side_bg,
-                    raised_bg,
-                    current_bg: Color::Rgb(0x2c, 0x2b, 0x28),
-                    line: Color::Rgb(0x3d, 0x3b, 0x37),
-                    text: Color::Rgb(0xec, 0xe7, 0xdc),
-                    text_secondary: Color::Rgb(0xc2, 0xbc, 0xaf),
-                    text_muted: Color::Rgb(0xa8, 0xa2, 0x95),
-                    water: Color::Rgb(0x9f, 0xcd, 0xc4),
-                    light: Color::Rgb(0xe9, 0xa4, 0x3e),
-                    done: Color::Rgb(0x8f, 0xce, 0x5c),
-                    is_plain: false,
-                }
-            }
+            ColorMode::TrueColor => Self {
+                page_bg: Color::Rgb(0x15, 0x14, 0x13),
+                side_bg: Color::Rgb(0x0e, 0x0d, 0x0d),
+                raised_bg: Color::Rgb(0x22, 0x20, 0x1e),
+                current_bg: Color::Rgb(0x35, 0x32, 0x30),
+                line: Color::Rgb(0x30, 0x2e, 0x2d),
+                text: Color::Rgb(0xeb, 0xe6, 0xdf),
+                text_secondary: Color::Rgb(0xb0, 0xa9, 0x9f),
+                text_muted: Color::Rgb(0xaa, 0xa3, 0x9a),
+                water: Color::Rgb(0x8f, 0xb3, 0xb0),
+                light: Color::Rgb(0xff, 0x8a, 0x55),
+                done: Color::Rgb(0xa3, 0xb8, 0x6c),
+                is_plain: false,
+            },
             ColorMode::Ansi256 => {
                 let (page_bg, side_bg, raised_bg) = match state {
                     Some(AgentsState::Stopped) => (
@@ -143,9 +119,9 @@ impl Palette {
                     text: Color::Indexed(254),
                     text_secondary: Color::Indexed(250),
                     text_muted: Color::Indexed(247),
-                    water: Color::Indexed(116),
-                    light: Color::Indexed(214),
-                    done: Color::Indexed(113),
+                    water: Color::Indexed(109),
+                    light: Color::Indexed(209),
+                    done: Color::Indexed(143),
                     is_plain: false,
                 }
             }
@@ -201,17 +177,33 @@ mod tests {
     }
 
     #[test]
-    fn truecolor_surfaces_match_design_tokens_and_states_differ() {
-        let working = Palette::for_state(ColorMode::TrueColor, Some(AgentsState::Working));
-        let quiet = Palette::for_state(ColorMode::TrueColor, Some(AgentsState::Quiet));
-        let needs = Palette::for_state(ColorMode::TrueColor, Some(AgentsState::Needs));
-        let stopped = Palette::for_state(ColorMode::TrueColor, Some(AgentsState::Stopped));
-
-        assert_eq!(working.page_bg, Color::Rgb(0x19, 0x19, 0x17));
-        assert_eq!(quiet.page_bg, Color::Rgb(0x16, 0x17, 0x1a));
-        assert_eq!(needs.page_bg, Color::Rgb(0x1b, 0x1a, 0x17));
-        assert_eq!(stopped.page_bg, Color::Rgb(0x11, 0x12, 0x14));
-        assert_eq!(working.water, Color::Rgb(0x9f, 0xcd, 0xc4));
-        assert_eq!(working.light, Color::Rgb(0xe9, 0xa4, 0x3e));
+    fn truecolor_is_ashfall_whatever_the_agents_do() {
+        let tokens = include_str!("../../../design/tokens.css");
+        let dark = tokens.split("\n:root {").nth(1).unwrap();
+        let token = |name: &str| {
+            let hex = dark.split(&format!("  --{name}: #")).nth(1).unwrap();
+            let part = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).unwrap();
+            Color::Rgb(part(0), part(2), part(4))
+        };
+        let palette = Palette::for_state(ColorMode::TrueColor, Some(AgentsState::Working));
+        for (name, colour) in [
+            ("page", palette.page_bg),
+            ("side", palette.side_bg),
+            ("raised", palette.raised_bg),
+            ("text", palette.text),
+            ("text-secondary", palette.text_secondary),
+            ("text-muted", palette.text_muted),
+            ("water", palette.water),
+            ("light", palette.light),
+            ("done", palette.done),
+        ] {
+            assert_eq!(colour, token(name), "{name}");
+        }
+        for state in [AgentsState::Quiet, AgentsState::Needs, AgentsState::Stopped] {
+            assert_eq!(
+                Palette::for_state(ColorMode::TrueColor, Some(state)),
+                palette
+            );
+        }
     }
 }

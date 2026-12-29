@@ -120,7 +120,7 @@ export const SETTINGS_HASH_SECTIONS: Readonly<Record<string, SettingsSection>> =
  * may look for. Its `hash` is the anchor, so the section and the place follow from it.
  */
 export const SETTINGS_INDEX: readonly { hash: string; label: string; words: string }[] = [
-  { hash: "appearance", label: "Appearance", words: "theme dark light colour color night" },
+  { hash: "appearance", label: "Appearance", words: "theme look dark light colour color night ashfall photocopy" },
   { hash: "concurrency", label: "Runs at once", words: "same time parallel limit speed faster" },
   { hash: "runs-per-hour", label: "Runs per agent per hour", words: "limit hourly speed" },
   { hash: "time-limit", label: "Time limit of one run", words: "minutes long timeout stop" },
