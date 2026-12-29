@@ -57,7 +57,7 @@ These variables are read at build time and retain their existing names.
 `components/CookieChoice.tsx` asks, and `lib/analytics.ts` loads Google's `gtag.js` only after **Allow**. The
 answer is kept in `localStorage` (`zerohead.analytics`), and **Cookie settings** in the footer changes it. A no
 deletes the cookies. A browser that sends Do Not Track or Global Privacy Control is not asked. The
-cookies are for `zerohead.app` alone, so Connect never receives them. `/stats` is left out.
+cookies are for all of `zerohead.app` (Google allows no less), so a browser also sends them to Connect, which does not read them. `/stats` is left out.
 
 Google Analytics counts pages by itself, with Enhanced measurement on in the property. The site adds these events: `app_download` (with `file`: `windows`,
 `macos`, `linux-deb`, `linux-rpm`, `linux-appimage` or `android`), `copy_install_unix`, `copy_install_windows`,

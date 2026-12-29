@@ -46,8 +46,6 @@ export function startAnalytics(id: string) {
   gtag('config', id, {
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
-    // For this host alone, so connect.zerohead.app never receives them.
-    cookie_domain: 'none',
     cookie_expires: THIRTEEN_MONTHS,
     cookie_update: false,
     cookie_flags: 'SameSite=Lax;Secure',
@@ -62,7 +60,9 @@ export function stopAnalytics(id: string) {
   page()[`ga-disable-${id}`] = true
   for (const cookie of document.cookie.split('; ')) {
     const name = cookie.split('=')[0]
-    if (name === '_ga' || name.startsWith('_ga_')) document.cookie = `${name}=; Max-Age=0; Path=/; SameSite=Lax; Secure`
+    if (name !== '_ga' && !name.startsWith('_ga_')) continue
+    // Google sets them for the whole domain, whatever cookie_domain says, and only the same domain deletes them.
+    for (const domain of ['', `; Domain=${location.hostname}`]) document.cookie = `${name}=; Max-Age=0; Path=/; SameSite=Lax; Secure${domain}`
   }
 }
 

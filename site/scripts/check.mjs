@@ -895,7 +895,6 @@ async function checkAnalytics() {
       assert.deepEqual(google, [`https://www.googletagmanager.com/gtag/js?id=${analyticsId}`])
       const config = (await sent()).find(([name]) => name === 'config')
       assert.equal(config[1], analyticsId)
-      assert.equal(config[2].cookie_domain, 'none')
       if (desktop) {
         await page.evaluate(() => addEventListener('click', event => event.preventDefault()))
         await page.locator('.closing a[href="/download/desktop/windows"]').first().evaluate(link => link.click())
@@ -912,6 +911,26 @@ async function checkAnalytics() {
       assert.deepEqual(broken, [])
       await context.close()
     }
+  }
+
+  // Under the site's own address, where Google sets the cookies for the whole domain.
+  {
+    const { context, page, ask, names } = await visit()
+    const live = 'https://zerohead.app'
+    await context.route(live + '/**', async route => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(live, url) }) }))
+    await context.route('https://www.googletagmanager.com/**', route => route.fulfill({ contentType: 'text/javascript',
+      body: `for (const name of ['_ga', '_ga_TEST']) document.cookie = name + '=1; Path=/; Domain=zerohead.app'` }))
+    await page.goto(live + '/', { waitUntil: 'networkidle' })
+    await ask.getByRole('button', { name: 'Allow' }).click()
+    await page.waitForFunction(() => document.cookie.includes('_ga_TEST'))
+    await page.getByRole('button', { name: 'Cookie settings' }).click()
+    await ask.getByRole('button', { name: 'No thanks' }).click()
+    assert.deepEqual(await names(), [], 'a no left cookies of the whole domain')
+    // Left over from before: the next visit takes them away.
+    await context.addCookies([{ name: '_ga', value: '1', domain: '.zerohead.app', path: '/' }])
+    await page.reload({ waitUntil: 'networkidle' })
+    assert.deepEqual(await names(), [])
+    await context.close()
   }
 
   const { context, page, google, ask } = await visit()

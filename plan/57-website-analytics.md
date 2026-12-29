@@ -19,8 +19,8 @@ instead of building more of our own (2026-12-29).
 - **Asked first, everywhere.** Nothing is loaded from Google and no cookie is set before **Allow**.
   Both answers look the same. **Cookie settings** in the footer changes the answer, and a no deletes
   the cookies. Do Not Track and Global Privacy Control count as a no.
-- **The website only.** The app, the phone apps and Connect have none. The cookies are for
-  `zerohead.app` alone, so Connect does not receive them. Advertising features are off.
+- **The website only.** The app, the phone apps and Connect have none. Google sets the
+  cookies for the whole domain, so a browser also sends them to Connect, which does not read them. Advertising features are off.
 - **Off without an ID.** Then there is no question and no cookie, Google is not in the policy, and
   the privacy page says so.
 
