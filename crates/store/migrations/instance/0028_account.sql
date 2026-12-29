@@ -24,13 +24,22 @@ CREATE TABLE account (
     updated_at     INTEGER NOT NULL
 );
 
--- The account and list the data was used with last, kept after signing out. Another one needs a
--- person at the computer (`accepted_*`).
+-- This server had a list, and which one. Written when it takes one, and never deleted: not by
+-- signing out, a removal or the end of the account, and it goes with the data to another computer.
+-- With a row here a valid pass alone never opens anything again.
+CREATE TABLE had_list (
+    one        INTEGER PRIMARY KEY CHECK (one = 1),
+    account_id TEXT NOT NULL,
+    list_id    TEXT NOT NULL
+);
+
+-- The newest entry of that list seen here, the newest one of the version a person chose last
+-- (whoever could not approve in that one begins no further version), and the other account and list
+-- that a person at the computer accepted in place of this one (`accepted_*`).
 CREATE TABLE account_last (
     one              INTEGER PRIMARY KEY CHECK (one = 1),
-    account_id       TEXT,
-    list_id          TEXT,
     head             TEXT,
+    chosen_head      TEXT,
     accepted_account TEXT,
     accepted_list    TEXT
 );

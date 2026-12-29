@@ -42,7 +42,7 @@ use zerohead_core::{
     MediaLibraryItem, MediaSourceKind, RpcError, StandaloneChatAttachmentsParams,
     StandaloneChatAttachmentsResult, StandaloneChatId, TaskKind, now_ms,
 };
-use zerohead_store::{MediaLibraryQuery, OwnerUpload, StoredAttachment};
+use zerohead_store::{MediaLibraryQuery, OwnerUpload, StoredAttachment, hmac_sha256};
 
 use crate::AppState;
 use crate::composio::blocking;
@@ -938,27 +938,6 @@ pub fn hydrate_attachment(
 // ---------------------------------------------------------------------------
 // HMAC-SHA256 media session cookie (`zh_media`) & local HTTP delivery
 // ---------------------------------------------------------------------------
-
-fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for i in 0..32 {
-        ipad[i] ^= key[i];
-        opad[i] ^= key[i];
-    }
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(message);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    let out = outer.finalize();
-    let mut mac = [0u8; 32];
-    mac.copy_from_slice(&out);
-    mac
-}
 
 fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {

@@ -1354,7 +1354,7 @@ What asks to be let in (N) makes an **offer**: `1 (u8) | flag, device | flag, ho
 
 ### 17.6 What a computer checks
 
-Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back:
+Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back, also not after it left the account:
 
 - `pkS` MUST be the agreement key of a device in **its own copy** of the list. A valid pass alone opens nothing.
 - Message 0 may carry more than the pass: `"trust_head"` (the hex hash of the newest entry the app has) and `"trust_entries"` (a list of entries, base64url, from the start).
@@ -1362,6 +1362,8 @@ Once a computer has a list, step 4 of §7.3 is replaced, and the computer never 
 - An app gives every computer it can reach each new entry over the open channel (`trust.follow`), at once when it signed a removal.
 - After each new entry the computer ends the open sessions of every device that is no longer in the list, before it does anything else.
 - **From before.** When a computer takes its first list, it notes the devices it knew then, by their ID and agreement key as it had pinned them. Exactly those keep working. They are removed at the computer or by a device in the list, and the note only gets shorter. The service cannot add to it.
+- A device that was turned away at the computer is known by its key, not only by the ID the service gives it, and no answer of the service lifts that.
+- After a person chose between two versions (§17.3), another version counts only when its first entry is signed by a key that may approve in the chosen one, at that moment or now, or by the recovery key.
 - An app takes the host key from the list, never from the answer of §4.5, and refuses a computer that is not in its list. A computer that is ahead gives the app its entries over the open channel (`trust.entries`).
 
 ---

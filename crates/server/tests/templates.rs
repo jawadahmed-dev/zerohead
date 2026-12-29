@@ -344,6 +344,7 @@ async fn remote_connect_session_refuses_filesystem_paths_but_allows_templates_an
         keys,
         account,
         linked_at: 1,
+        list_id: None,
     };
 
     let server = TestServer::start_with(|config| {

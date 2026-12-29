@@ -8,4 +8,20 @@ export type AccountBranch = { head: string, count: number, devices: Array<Accoun
 /**
  * The names of its computers. Whoever signed them chose them, so show them as plain text.
  */
-computers: Array<string>, };
+computers: Array<string>, 
+/**
+ * In this version the account was deleted.
+ */
+account_closed: boolean, 
+/**
+ * In this version this computer was taken out of the account.
+ */
+computer_removed: boolean, 
+/**
+ * In this version another computer runs this data.
+ */
+runs_elsewhere: boolean, 
+/**
+ * Choosing this version ends what the agents here do.
+ */
+stops_agents: boolean, };
