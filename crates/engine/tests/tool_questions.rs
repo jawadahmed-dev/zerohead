@@ -409,3 +409,182 @@ async fn an_agent_that_asks_never_goes_on_with_a_tool_that_does_not() {
         "it went on with a tool that asks nothing"
     );
 }
+
+// ---- What the review of 2026-12-29 found ---------------------------------------------------------
+
+/// The time limit of a run is over while the owner has not answered. In a chat that is always so:
+/// a reply has ten minutes, and a question waits for ten.
+#[tokio::test]
+async fn a_question_outlives_the_time_limit_of_its_run_and_nothing_starts_by_itself() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.engine.set_run_timeout(Duration::from_secs(3));
+    work.pass().await;
+    let asked = work.question().await;
+    work.ended(1).await;
+    let runs = work.runs().len();
+    work.pass().await;
+    let started = work.runs().len() - runs;
+    assert_eq!(
+        (work.db.get_approval(&asked.id).unwrap().status, started),
+        (ApprovalStatus::Pending, 0),
+        "the question, and the runs that started by themselves"
+    );
+}
+
+#[test]
+fn a_question_waits_less_long_than_a_reply_in_a_chat_may_take() {
+    let wait = EngineConfig::default().tool_question_wait.as_millis();
+    let limit = u128::try_from(zerohead_store::TALK_LIMIT_MS).unwrap();
+    assert!(
+        wait < limit,
+        "it waits {wait} ms and the reply ends after {limit} ms"
+    );
+}
+
+#[tokio::test]
+async fn a_no_does_not_finish_the_task() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    work.decide(&asked, ApprovalDecision::Rejected);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was not allowed to."));
+    assert_ne!(
+        work.db.get_task(&work.task).unwrap().status,
+        TaskStatus::Done
+    );
+}
+
+/// Grok Build, GitHub Copilot and an unknown program have no mode in which they ask.
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question() {
+    const GROK: AdapterKind = AdapterKind::Acp(AcpTool::Grok);
+    let mut settings = asking("error");
+    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
+    let work = work(settings, Duration::from_secs(5));
+    work.store
+        .set_harness_connection(&HarnessConnection {
+            harness: GROK,
+            path: zerohead_fake_agent::binary_path()
+                .to_string_lossy()
+                .into_owned(),
+            version: "1.0.0".into(),
+            connected_at: 1,
+            settings_file: None,
+        })
+        .unwrap();
+    let mut agent = work.agent.clone();
+    agent.fallback_mode = Some(FallbackMode::Custom);
+    agent.fallback_chain = vec![FallbackTarget {
+        adapter: GROK,
+        model: None,
+        provider: None,
+        effort: None,
+    }];
+    work.db.save_agent(&agent).unwrap();
+    work.pass().await;
+    work.ended(1).await;
+    for _ in 0..3 {
+        work.pass().await;
+    }
+    let went_on = work
+        .runs()
+        .iter()
+        .any(|run| run.effective_adapter == Some(GROK));
+    assert!(
+        !went_on,
+        "it went on with a tool that asks only what it likes"
+    );
+}
+
+#[tokio::test]
+async fn a_late_yes_for_one_task_is_not_for_another_one() {
+    let work = work(asking("ask"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().expect("the question stays");
+    let digest = asked.external.as_ref().unwrap().arguments_digest.clone();
+    work.decide(&asked, ApprovalDecision::Approved);
+    for waiting in work.db.pending_wakeups().unwrap() {
+        work.db.drop_wakeup(&waiting.id).unwrap();
+    }
+    let other = work
+        .db
+        .create_task(NewTask {
+            title: "Something else".into(),
+            description: String::new(),
+            status: TaskStatus::Todo,
+            kind: zerohead_core::TaskKind::Work,
+            priority: zerohead_core::TaskPriority::Medium,
+            project_id: None,
+            inherit_default_project: false,
+            assignee_agent_id: Some(work.agent.id.clone()),
+            assignee_team_id: None,
+            parent_task_id: None,
+            created_by: zerohead_core::Actor::User,
+            blocked_by: Vec::new(),
+            workspace_mode: None,
+            model_override: None,
+            effort_override: None,
+            model_override_set_by: None,
+            invoked_skill_path: None,
+            invocation: None,
+        })
+        .unwrap();
+    work.db
+        .add_wakeup(&work.agent.id, Some(&other.id), WakeReason::Assignment)
+        .unwrap();
+    let wakeup = work.db.pending_wakeups().unwrap().remove(0);
+    let run = work.db.claim_wakeup(&wakeup).unwrap().unwrap();
+    assert_eq!(run.task_id.as_ref(), Some(&other.id));
+    let usable = work
+        .db
+        .usable_external_approval(
+            &work.agent.id,
+            &run.id,
+            zerohead_store::TOOL_ACTION,
+            "action",
+            &digest,
+            None,
+        )
+        .unwrap();
+    assert!(usable.is_none(), "the owner said yes to it for \"Tidy up\"");
+}
+
+/// A question can be on its way to the database when its run ends. Nobody would ever hear the
+/// answer to it, and nobody is woken by it.
+#[tokio::test]
+async fn a_run_that_is_over_asks_nothing_more() {
+    let work = work(
+        json!({"env": {"ZEROHEAD_FAKE_SCENARIO": "text_only"}}),
+        Duration::from_secs(5),
+    );
+    work.pass().await;
+    let run = work.ended(1).await;
+    let asked = work.db.hold_tool_question(
+        &zerohead_store::ApprovalRequest {
+            kind: "external_action".into(),
+            title: "Run a command: make".into(),
+            details: "make".into(),
+            agent_id: work.agent.id.clone(),
+            run_id: run.id.clone(),
+            task_id: Some(work.task.clone()),
+            actor: zerohead_core::Actor::Agent(work.agent.id.clone()).to_string(),
+        },
+        &zerohead_store::ExternalRequest {
+            source_note_path: None,
+            agent_id: work.agent.id.to_string(),
+            connector_id: zerohead_store::TOOL_ACTION.into(),
+            connector_name: "Gemini CLI".into(),
+            tool: "action".into(),
+            exposed_name: "Gemini CLI".into(),
+            arguments: json!([{"label": "Command", "text": "make"}]),
+            arguments_digest: "d".into(),
+            arguments_summary: "make".into(),
+        },
+    );
+    assert!(
+        asked.is_err() && work.pending().is_empty(),
+        "it waits for ever"
+    );
+}
