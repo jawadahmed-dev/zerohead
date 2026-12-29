@@ -11,6 +11,7 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.account.Computers
 import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.MEMBERSHIP
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
@@ -22,6 +23,7 @@ import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestLook
@@ -915,6 +917,72 @@ class SignedInTest {
             press("Change it")
             see("It is changed")
             assertEquals("the first one" to "the second one", platform.signingKeys.changed)
+        }
+    }
+
+    // The fourth review
+
+    /** The app was closed while Windows asked. Nothing was signed, so this computer is in no list. */
+    @Test
+    fun addingThisComputerBeginsAgainAfterTheAppWasClosedInBetween() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        var then: String? = null
+        opens(platform, found, table = pc.table) {
+            signUp()
+            see("Add this computer to your account?")
+            // What is kept at the moment of the question.
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") then = runBlocking { platform.secrets.get(MEMBERSHIP) } } }
+            platform.signingKeys.refuse = SigningRefused.saidNo()
+            press("Add this computer")
+            waitFor("the question") { platform.signingKeys.asked.contains("Add this computer") }
+        }
+        service.lie = null
+        platform.signingKeys.refuse = null
+        assertNotNull(then)
+        assertTrue(service.list!!.hosts.isEmpty())
+        does { platform.secrets.set(MEMBERSHIP, then) }
+        opens(platform, found, table = pc.table) {
+            waitFor("a page") { has("Tasks") || has("Add this computer to your account?") }
+            val asks = has("Add this computer to your account?")
+            if (!asks) {
+                press("Switch computer, now This computer")
+                press("Account and devices")
+                see("Runs agents")
+                picture("desk-cut-short")
+            }
+            assertTrue(asks, "it is in no list, nothing asks again, and the page says that the account has it: ${has("Your account has it, and it is told as soon as it answers.")}")
+        }
+    }
+
+    /** Whoever used this computer before did not sign it out. It is in their account, and the person here says yes to this one. */
+    @Test
+    fun aComputerThatIsStillInAnotherAccountCanBeAddedAfterAYes() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val before = World()
+        try {
+            val owner = before.phone()
+            before.does {
+                val key = pc.key
+                val made = before.service.register("Laptop", key.toBase64Url(), "server-a")
+                owner.member!!.change("Add") { list -> if (list.host(made.id) == null) listOf(Body.Host(HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "windows", null))) else emptyList() }
+                pc.computerId = made.id
+            }
+            pc.list = before.service.list
+        } finally {
+            before.scope.cancel()
+        }
+        pc.state = "attached"
+        pc.email = "old@acme.example"
+        pc.belongs = "somebody-else" to pc.list!!.id
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signUp()
+            see("May this account use what is on this computer?")
+            press("Yes, add this computer")
+            waitFor("an answer") { pc.list?.id == service.list!!.id || has("belongs to another account") }
+            picture("desk-still-in-another-account")
+            assertFalse(has("Say on this computer that yours may use it, then try again."), "the person has just said so, and there is nothing else to press")
         }
     }
 }
