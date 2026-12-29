@@ -236,7 +236,7 @@ class SignedIn(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                trouble = (error as? SetUpFailed)?.message ?: error.accountTrouble()
+                trouble = error.accountTrouble()
             }
         }
     }

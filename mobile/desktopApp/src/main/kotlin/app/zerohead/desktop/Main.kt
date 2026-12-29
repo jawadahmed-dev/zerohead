@@ -27,6 +27,7 @@ import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.SignedIn
 import app.zerohead.mobile.desktop.desktopDesk
 import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.platform.clearCopied
 import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.RemoveCall
@@ -90,7 +91,8 @@ fun main(args: Array<String>) {
     val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
-    application {
+    // Without this it ends the process by itself, with "removed" as its answer, and nothing below is ever done.
+    application(exitProcessOnExit = false) {
         val place = remember { readPlace(platform.settings) }
         DesktopBackground(desk, state, gate)
         LaunchedEffect(over) { if (over) exitApplication() }
@@ -118,10 +120,12 @@ fun main(args: Array<String>) {
             DesktopApp(platform, desk, state, gate)
         }
     }
+    clearCopied()
     system.close()
     if (removed) RemoveCall.answer(folder, true)
     only.close()
-    if (removes) exitProcess(if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
+    platform.close()
+    exitProcess(if (removes && !removed) RemoveCall.KEPT else 0)
 }
 
 private const val TOLD = "zerohead.tray_told"

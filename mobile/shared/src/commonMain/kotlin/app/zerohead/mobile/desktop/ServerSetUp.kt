@@ -1,5 +1,7 @@
 package app.zerohead.mobile.desktop
 
+import app.zerohead.mobile.account.AccountProblem
+
 /**
  * Sets zerohead up on this computer with the program that is packed with the app. `CarriedServer` is the
  * real one, and a test gives its own, so that nothing real is ever installed.
@@ -26,4 +28,4 @@ interface ServerSetUp {
 class SetUp(val hasGit: Boolean)
 
 /** In words for a person. */
-class SetUpFailed(message: String) : Exception(message)
+class SetUpFailed(message: String) : AccountProblem(message)

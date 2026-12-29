@@ -41,7 +41,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +69,11 @@ class AccountScreensTest {
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
-        fun does(work: suspend () -> Unit) = runBlocking { scope.launch { work() }.join() }
+        fun does(work: suspend () -> Unit) = runBlocking {
+            val done = CompletableDeferred<Result<Unit>>()
+            scope.launch { done.complete(runCatching { work() }) }
+            done.await().getOrThrow()
+        }
 
         /** A device of the account whose recovery code was put away. */
         fun first(account: Account): Account = account.also {
@@ -490,6 +496,8 @@ class AccountScreensTest {
     /** The first list was sent, its answer was lost, and then the session ended. */
     @Test
     fun anUnfinishedSignInGoesOnWithTheNextOne() = world { width, scale ->
+        // The page goes by the real clock.
+        service.now = { Clock.System.now().toEpochMilliseconds() }
         val platform = device("Pixel 9")
         val phone = account(platform)
         does {
@@ -668,9 +676,9 @@ class AccountScreensTest {
             press("Go on")
             see("Which devices did you lose?")
             assertFalse(has("new since you looked"))
-            service.maxDevices = 4
-            val (cellar, last) = asks(phone, "Cellar")
-            lets(phone, last, cellar)
+            // This laptop's own request waits, so the lost phone puts one in with an entry of its own.
+            val other = DeviceRecord(Crypto.ephemeralKey().publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Cellar", "linux")
+            does { service.put(checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(other, true)).sign(checkNotNull(theirs.signingKeys.load("test")))) }
             press("Tablet")
             press("Get back in")
             see("What is new is marked.")
