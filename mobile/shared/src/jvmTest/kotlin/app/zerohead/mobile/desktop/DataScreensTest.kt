@@ -3,6 +3,7 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
@@ -706,14 +707,18 @@ class DataScreensTest {
         assertTrue(said, "notes/locked.txt is not in the file, is deleted now, and nobody was told")
     }
 
-    /** Many people press everything twice. */
+    /** Many people press everything twice, and the second dialog is as high as the names of the companies make it. */
     @Test
     fun aDoubleClickIsNotTheSecondYes() {
         val deleted = mutableListOf<String>()
-        for ((width, height) in listOf(1280 to 800, 1000 to 700, 1000 to 560, 1920 to 1080)) for (saved in listOf(false, true)) for (account in listOf(false, true)) {
+        val names = listOf("Acme Robotics", "Workshop and Repair", "Sunday Bakery", "Novak Translations", "Hill Street Books", "Garden Rooms by Jo")
+        for (many in 1..6) for (saved in listOf(false, true)) {
+            val companies = names.take(many).mapIndexed { at, name -> """{"id":"c${at + 1}","name":"$name","created_at":1,"updated_at":1}""" }.joinToString(",")
             val local = GivenComputer()
-            openDesk(DATA, TestLook.LIGHT, width, height, local = local, gate = if (account) GateWith(GivenAccount()) else NoAccountYet) {
-                openRemove()
+            openDesk(DATA + ("companies.list" to """{"companies":[$companies]}"""), TestLook.LIGHT, local = local, chosen = mapOf("zerohead.company.here" to "c1")) { at ->
+                waitFor("a window") { presses("Settings") || has(names.first()) }
+                main { at.desk.data.removal = Removal("here", bySystem = false) }
+                see("Save everything to a file first?")
                 if (saved) {
                     press("Save everything first…")
                     see("3.5 GB")
@@ -727,17 +732,17 @@ class DataScreensTest {
                 }
                 press("Also delete my companies from this computer")
                 val first = button("Go on…").fetchSemanticsNode().boundsInRoot
-                // The main thread presses, as the system does. The second press comes at once.
                 press("Go on…")
                 see("for good?")
                 val second = button("Delete and remove").fetchSemanticsNode().boundsInRoot
-                println("$width x $height, saved: $saved, account: $account: $first, then $second")
-                val at = first.center
-                if (second.contains(at)) {
-                    ui.onAllNodes(isRoot()).onLast().performMouseInput { click(at) }
+                val apart = first.top - second.bottom
+                println("$many companies, saved: $saved: $apart apart")
+                // The second press comes at once, where the first one was.
+                val here = Offset(first.center.x, first.top + 2)
+                if (second.contains(here)) {
+                    ui.onAllNodes(isRoot()).onLast().performMouseInput { click(here) }
                     ui.waitForIdle()
-                    ui.waitUntil("it to end", 5_000) { local.removed.isNotEmpty() || !has("Delete and remove") }
-                    if (local.removed.isNotEmpty()) deleted += "$width x $height, saved: $saved, account: $account"
+                    if (local.removed.isNotEmpty()) deleted += "$many companies, saved: $saved"
                 }
             }
         }
