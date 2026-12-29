@@ -5,6 +5,7 @@
 //! zerohead-core` into `contract/generated/`.
 
 pub mod account;
+pub mod agent_tools;
 pub mod app_sign_in;
 pub mod assistants;
 pub mod attachments;
@@ -52,6 +53,7 @@ pub mod update;
 pub mod worktrees;
 
 pub use account::*;
+pub use agent_tools::*;
 pub use app_sign_in::*;
 pub use assistants::*;
 pub use attachments::*;

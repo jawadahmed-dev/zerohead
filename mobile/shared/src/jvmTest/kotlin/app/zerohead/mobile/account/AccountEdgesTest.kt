@@ -11,6 +11,7 @@ import app.zerohead.mobile.platform.HostOffer
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.keyId
@@ -98,6 +99,10 @@ class AccountEdgesTest {
             val id = computerId
             if (id != null && app != null) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
+        }
+        var trusted: Pair<String, String>? = null
+        override suspend fun trust(accountId: String, listId: String) {
+            trusted = accountId to listId
         }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             this.computerId = computerId
@@ -534,5 +539,161 @@ class AccountEdgesTest {
         val error = runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull()
         assertNotNull(laptop.member, "the code gave ${error?.accountTrouble()}")
         assertNotEquals(shown.signKey, laptop.member!!.state.value.self?.record?.signKey)
+    }
+
+    /** Whoever has the lost phone lets another one in while the person looks at the list and ticks. */
+    @Test
+    fun theRecoveryCodeLeavesNobodyInWhomThePersonDidNotSee() = world {
+        val (platform, phone) = first()
+        val code = phone.newCode!!
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        val seen = laptop.entering().checkCode(code).devices.mapTo(mutableSetOf()) { it.id }
+        val other = DeviceRecord(P256.publicKey(ByteArray(32) { 3 }).toHex(), P256.publicKey(ByteArray(32) { 4 }).toHex(), "Another", "android")
+        service.put(checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(other, true)).sign(checkNotNull(platform.signingKeys.load("test"))))
+        // Everything on the page was ticked.
+        val error = runCatching { laptop.entering().recover(code, seen, stopAgents = true) }.exceptionOrNull()
+        val left = service.list!!.devices.map { it.record.name + if (it.mayApprove) " (may approve)" else "" }
+        assertTrue(laptop.member == null || left.none { "Another" in it }, "the code gave ${error?.accountTrouble()}, and in the account are $left")
+    }
+
+    /** What was signed with the code and refused is still good at its place, also after the sign-in that asked is over. */
+    @Test
+    fun aWayBackInThatWasRefusedIsNotForgottenWithTheSignIn() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        val began = checkNotNull(service.list)
+        // A plain 401 for the session, and the person signs in once more.
+        service.sessions.clear()
+        laptop.entering().begin()
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertNotNull(laptop.member)
+        val one = began.add(signed.first().fromBase64Url())
+        val other = began.add(service.entries[began.size].fromBase64Url())
+        val kept = laptop.member!!.state.value.saved.refused.any { it.entries == signed }
+        assertTrue(one.head == other.head || kept, "both are good at place ${began.size}, and nothing here knows of the first one")
+    }
+
+    /** The person said no after it was signed. It turns up, and this phone was signed out in between. */
+    @Test
+    fun whatWasSignedAndRefusedIsStillSaidAfterSigningInAgain() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (_, _, joiner) = ask(phone, "Laptop")
+        val approver = phone.approver!!
+        var signed: List<String>? = null
+        service.lie = { path, answer ->
+            if (path == "POST /v1/trust/check") service.refuseWith = "somehow"
+            if (path.endsWith("/approve")) signed = phone.member!!.state.value.saved.sent?.entries
+            answer
+        }
+        joiner.theyMatch()
+        approver.theyMatch(Decision())
+        eventually("the answer") { approver.state.value?.words != null }
+        approver.refuse()
+        assertTrue("You are told when it is." in approver.state.value?.words.orEmpty())
+        service.lie = null
+        service.refuseWith = null
+        val before = phone.member!!.state.value.saved.keyId
+        service.force(checkNotNull(signed).single().fromBase64Url(), "Laptop")
+        service.unknown = true
+        val _ = runCatching { phone.look(phone.member!!) }
+        service.unknown = false
+        phone.signInAgain()
+        phone.signIn(EMAIL, PASSWORD)
+        phone.entering().recover(code, setOf(before), stopAgents = true)
+        assertTrue("Laptop" in service.list!!.devices.map { it.record.name })
+        assertEquals("Laptop", phone.member!!.state.value.saved.turnedUp.singleOrNull()?.letIn(), "nobody says that it is in")
+    }
+
+    /** The same bytes go first, and what the person ticked since then goes right after them. */
+    @Test
+    fun aRefusedWayBackInGoesOutAgainWithWhatWasTickedSince() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val lost = phone.member!!.state.value.saved.keyId
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        laptop.entering().checkCode(code)
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val signed = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused).entries
+        laptop.entering().recover(code, setOf(lost), stopAgents = true)
+        assertNotNull(laptop.member)
+        assertEquals(signed, service.entries.drop(1).take(signed.size))
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
+        assertEquals(emptyList(), laptop.member!!.state.value.saved.refused)
+        assertNull(laptop.notice)
+    }
+
+    /** It was refused, and is in the list all the same when the person looks again. */
+    @Test
+    fun aRefusedWayBackInThatCountsAfterAllLetsTheDeviceIn() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") service.refuseWith = "somehow" } }
+        assertNotNull(runCatching { laptop.entering().recover(code, emptySet(), stopAgents = true) }.exceptionOrNull())
+        service.lie = null
+        service.refuseWith = null
+        val refused = checkNotNull(platform.saved<SavedEntering>(ENTERING)?.refused)
+        service.put(refused.entries.single().fromBase64Url())
+        service.devices += StandInConnect.Device("device-late", refused.keyId, "Laptop", app.zerohead.mobile.connect.credentialHash(refused.credential), seen = service.now())
+        laptop.entering().begin()
+        assertEquals(refused.keyId, laptop.member?.state?.value?.saved?.keyId)
+    }
+
+    /** Signing out while the answer to the code is missing: it had worked, so the person is in and is told. */
+    @Test
+    fun signingOutWhileAWayBackInIsOnItsWay() = world {
+        val (_, phone) = first()
+        val code = phone.newCode!!
+        val (platform, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        service.lose = "POST /v1/trust/recover"
+        laptop.entering().recover(code, emptySet(), stopAgents = true)
+        assertIs<EnterStep.Failed>(laptop.entering().step.value)
+        val before = platform.secrets.get(ENTERING)
+        service.down = true
+        assertFailsWith<AccountProblem> { laptop.stopEntering() }
+        assertEquals(before, platform.secrets.get(ENTERING))
+        service.down = false
+        laptop.stopEntering()
+        assertNotNull(laptop.member)
+        assertTrue("was let in before that could be stopped" in laptop.notice.orEmpty())
+        assertNotNull(platform.signingKeys.load("test"))
+    }
+
+    /** The stolen phone lets another one in while its owner looks at the page that removes it. */
+    @Test
+    fun removingADeviceStopsWhenItLetInAnother() = world {
+        val (_, phone) = first()
+        val (_, stolen, joiner) = ask(phone, "Stolen")
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("it to be in") { stolen.member != null }
+        phone.approver!!.close()
+        phone.member!!.sync()
+        val seen = phone.member!!.state.value.list
+        val id = stolen.member!!.state.value.saved.keyId
+        val (_, other, next) = ask(stolen, "Another")
+        next.theyMatch()
+        stolen.approver!!.theyMatch(Decision())
+        eventually("the other one to be in") { other.member != null }
+        val changed = assertFailsWith<ListChanged> { phone.member!!.remove(setOf(id), seen = seen) }.list
+        assertEquals(3, service.list!!.devices.size)
+        phone.member!!.remove(setOf(id) + changed.letInBy(setOf(id)), seen = changed)
+        assertEquals(listOf("Pixel 9"), service.list!!.devices.map { it.record.name })
     }
 }

@@ -50,6 +50,13 @@ private const val PAIR = "pair"
 fun WelcomeScreen(account: Account, platform: Platform) {
     var place by rememberSaveable { mutableStateOf(NEW) }
     var email by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(account) {
+        val known = account.knownEmail()
+        if (known != null && email.isEmpty()) {
+            email = known
+            place = KNOWN
+        }
+    }
     Back(place == FORGOT || place == PAIR) { place = KNOWN }
     when (place) {
         FORGOT -> Frame("zerohead", "A new password") {

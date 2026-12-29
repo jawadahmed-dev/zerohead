@@ -50,6 +50,8 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+    internal val holds = androidx.compose.runtime.mutableStateListOf<() -> Boolean>()
+    internal val canRestart: Boolean get() = keys.dialogs == 0 && !data.busy && holds.none { it() }
 
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
     val seen = WindowSeen()

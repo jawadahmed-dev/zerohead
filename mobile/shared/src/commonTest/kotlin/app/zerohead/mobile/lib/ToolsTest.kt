@@ -18,6 +18,12 @@ class ToolsTest {
     }
 
     @Test
+    fun onlySomeToolsPromiseToAsk() {
+        assertEquals(setOf("acp_grok", "acp_copilot", OTHER_PROGRAM), ADAPTER_LABELS.keys.filter { canAskFirst(it) && !promisesToAsk(it) }.toSet())
+        assertFalse(ADAPTER_LABELS.keys.any { !canAskFirst(it) && promisesToAsk(it) })
+    }
+
+    @Test
     fun aProgramByItsPathGoesByItsOwnName() {
         assertEquals("Another program", toolName("acp_other", null))
         assertEquals("My agent", toolName("acp_other", listOf(tool("acp_other", label = "My agent"))))

@@ -1234,8 +1234,9 @@ async fn answers(service: &FakeService, device: &FakeDevice) -> bool {
     let mut channel = service.connect(device);
     let ask = json!({"id": "1", "method": "companies.create", "params": {"name": "Owned"}});
     channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
-    // Closed, or nothing at all when the computer is gone.
-    channel.recv(Duration::from_millis(500)).await.is_ok()
+    // Closed, or nothing at all when the computer is gone. The first company of a process takes a
+    // while when many tests run at once.
+    channel.recv(Duration::from_secs(3)).await.is_ok()
 }
 
 async fn companies(client: &mut Client) -> usize {
@@ -1870,4 +1871,128 @@ async fn restored_data_does_not_forget_that_there_was_a_list() {
         had.is_some() && !got_in,
         "the list it had: {had:?}, a valid pass alone opened it: {got_in}"
     );
+}
+
+/// A list that somebody else began, behind an entry that is true here. As a version of this list it
+/// has none of the person's devices, so it would keep every one of them out.
+#[tokio::test]
+async fn another_list_is_no_version_of_this_one_wherever_it_begins() {
+    let mut a = Account::new().await;
+    let known = a.service.trust_entries()[1].clone();
+    let stranger = TestApp::new("Stranger");
+    let start = stranger.start_entry(a.service.user_id(), &a.service.service());
+    // Alone it is refused, and so it has to be after an entry that this computer has.
+    refusal(&a.service, &stranger, std::slice::from_ref(&start)).await;
+    assert_eq!(status(&mut a.client).await["state"], "attached");
+    refusal(&a.service, &stranger, &[known, start]).await;
+    let now = status(&mut a.client).await;
+    let comes_in = answers(&a.service, &a.phone.device).await;
+    // Whoever takes it for the right one then opens this computer for the stranger, without a number.
+    let mut chosen = Value::Null;
+    if let Some(other) = now["branches"].get(1) {
+        let head = json!({ "head": other["head"] });
+        let _ = a.client.call("account.choose_branch", head).await;
+        chosen = json!(answers(&a.service, &stranger.device).await);
+    }
+    a.server.stop().await;
+    assert!(
+        now["state"] == "attached" && comes_in,
+        "state: {}, the phone comes in: {comes_in}, after choosing the other one the stranger does: {chosen}",
+        now["state"]
+    );
+}
+
+/// The service gives out the IDs. It hands over the person's own phone under the one that a device
+/// from before has.
+#[tokio::test]
+async fn a_device_from_before_never_gets_the_name_or_key_of_another_one() {
+    let service = FakeService::start().await;
+    let (server, mut client, link) = linked_before(&service).await;
+    let laptop = service.add_device("Old laptop");
+    drop(open_old(&service, &laptop).await);
+    pinned(&server, 1).await;
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let offer = host_offer(&service, &mut client).await;
+    let id = &link.computer.computer_id;
+    service.sign(&phone, Body::Host(record(&offer, id)));
+    let params = attach_params(&service, id, &link.computer.credential);
+    client.ok("account.attach", params).await;
+    until_online(&service, &mut client).await;
+    let disguised = FakeDevice {
+        id: laptop.id.clone(),
+        name: "Phone".into(),
+        key: phone.device.key.clone(),
+    };
+    drop(open_old(&service, &disguised).await);
+    let shown = status(&mut client).await["devices_from_before"][0]["name"].clone();
+    let away = json!({ "connect_device_id": laptop.id });
+    client.ok("connect.refuse", away).await;
+    let laptop_in = answers(&service, &laptop).await;
+    let phone_in = answers(&service, &phone.device).await;
+    server.stop().await;
+    assert!(
+        shown != "Phone" && !laptop_in && phone_in,
+        "the old laptop is shown as {shown}. After it was turned away it comes in: {laptop_in}, and the phone does: {phone_in}"
+    );
+}
+
+/// `zerohead connect refuse` and `allow` write to the database, and the server reads it later.
+#[tokio::test]
+async fn a_device_that_is_allowed_again_is_not_in_unseen() {
+    let service = FakeService::start().await;
+    let (server, mut client, link) = linked_before(&service).await;
+    let laptop = service.add_device("Old laptop");
+    drop(open_old(&service, &laptop).await);
+    pinned(&server, 1).await;
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let offer = host_offer(&service, &mut client).await;
+    let id = &link.computer.computer_id;
+    service.sign(&phone, Body::Host(record(&offer, id)));
+    let params = attach_params(&service, id, &link.computer.credential);
+    client.ok("account.attach", params).await;
+    until_online(&service, &mut client).await;
+    let store = server.server.store();
+    store.refuse_connect_device(&laptop.id).unwrap();
+    store.allow_connect_device(&laptop.id).unwrap();
+    let shown = status(&mut client).await["devices_from_before"].clone();
+    let comes_in = answers(&service, &laptop).await;
+    server.stop().await;
+    assert!(
+        shown != json!([]) || !comes_in,
+        "nobody is shown it, and it comes in"
+    );
+}
+
+/// "The other list is then never taken again", as the app says when a person chooses.
+#[tokio::test]
+async fn a_choice_outlives_signing_out_and_in() {
+    let mut a = Account::new().await;
+    let old = TestApp::new("Old phone");
+    a.service.let_in(&a.phone, &old, true);
+    a.catches_up().await;
+    let common = a.service.trust_entries();
+    let ours = grown(&common, &a.phone, remove(&old));
+    let theirs = grown(&common, &old, device(&TestApp::new("Helper"), true));
+    a.service.show_list(ours.clone());
+    a.service.tell_account();
+    a.is("head", head_of(&ours)).await;
+    let bring = json!({ "entries": texts(&theirs[common.len()..]) });
+    let mut phone = open(&a.service, &a.phone).await;
+    let branch = phone.call("trust.follow", bring.clone()).await;
+    assert_eq!(branch.unwrap_err().message, "branch");
+    let choice = json!({ "head": head_of(&ours) });
+    a.client.ok("account.choose_branch", choice).await;
+    let _ = phone.call("trust.follow", bring.clone()).await;
+    assert_eq!(status(&mut a.client).await["state"], "attached");
+
+    let keep = json!({ "stop_agents": false });
+    a.client.ok("account.detach", keep).await;
+    attach_again(&a.service, &mut a.client, &a.phone).await;
+    let mut phone = open(&a.service, &a.phone).await;
+    let _ = phone.call("trust.follow", bring).await;
+    let now = status(&mut a.client).await;
+    a.server.stop().await;
+    assert_eq!(now["state"], "attached", "the person has to choose again");
 }

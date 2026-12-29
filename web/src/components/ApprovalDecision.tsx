@@ -3,6 +3,7 @@ import { CheckCircle2, XCircle } from "lucide-react";
 import { useDecideApproval } from "../api/hooks";
 import type { Approval, ApprovalDecision as Decision, CompanyId } from "../api/types";
 import { describeDecideError } from "../lib/approvals";
+import { isToolQuestion } from "../lib/connectors";
 import { decidedWords } from "../lib/hiring";
 import { TRACKER_WRITE_KIND, trackerProviderLabel, trackerWriteFromApproval } from "../lib/trackers";
 import { useUnsavedGuard } from "./UnsavedGuard";
@@ -130,6 +131,10 @@ export function ApprovalDecision({
     ? choice === "approved"
       ? `Approve this request? Zerohead will send this update to ${trackerTarget}.`
       : `Reject this request? Nothing will be sent to ${trackerTarget}.`
+    : isToolQuestion(approval.external)
+      ? choice === "approved"
+        ? `Allow this, for this one time? ${agentName} goes on with your answer.`
+        : `Say no to this? ${agentName} goes on without it.`
     : `${choice === "approved" ? "Approve" : "Reject"} this request? ${agentName} will be woken once and told your decision.`;
   const confirmWords = decide.isPending
     ? "Saving…"
