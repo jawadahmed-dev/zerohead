@@ -666,7 +666,10 @@ async fn agree(
     }
     let app = body["app"].as_str().and_then(hash_from_hex);
     let app = app.expect("the key ID of an app");
-    inner.trust.lock().unwrap().agreed.push((computer_id, app));
+    let mut trust = inner.trust.lock().unwrap();
+    // The newest one counts.
+    trust.agreed.retain(|(known, _)| *known != computer_id);
+    trust.agreed.push((computer_id, app));
     StatusCode::NO_CONTENT.into_response()
 }
 

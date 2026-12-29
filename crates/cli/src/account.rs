@@ -316,12 +316,19 @@ fn spaced(number: &str) -> String {
 }
 
 fn refused(error: AccountError) -> anyhow::Error {
-    if let AccountError::Refused { details, .. } = &error
-        && details["reason"] == "computer_did_not_agree"
-    {
-        return anyhow::anyhow!(
-            "the computer did not say that this app is on it. Start again in the app on that computer"
-        );
+    if let AccountError::Refused { details, .. } = &error {
+        let words = match details["reason"].as_str() {
+            Some("computer_did_not_agree") => {
+                "the computer did not say that this app is on it. Start again in the app on that computer"
+            }
+            Some("list_full") => {
+                "the list of this account's devices is full. Devices can still be removed, but none can be added"
+            }
+            _ => "",
+        };
+        if !words.is_empty() {
+            return anyhow::anyhow!("{words}");
+        }
     }
     let words = match error.code() {
         Some("approval_waiting") => {
