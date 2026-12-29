@@ -203,6 +203,8 @@ pub(crate) struct Session {
     /// Signed in with the access file of this computer, so it may change the account, and save
     /// or bring back all of its data. A paired browser on this computer may not.
     local: bool,
+    /// Kept for as long as such a session is open: its program is on this computer (`app_gone`).
+    open_app: Option<crate::app_gone::OpenApp>,
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
     here: Option<&'static str>,
@@ -1339,6 +1341,7 @@ async fn handle(
             return Err(RpcError::unauthenticated("log in first with auth.login").into());
         }
         let AuthLoginParams { token, remote_id } = params(raw)?;
+        let open_apps = state.open_apps.clone();
         let signed_in =
             blocking(move || Ok(state.account.access.sign_in(&state.store, &token)?)).await?;
         let Some((device, local)) = signed_in else {
@@ -1351,6 +1354,7 @@ async fn handle(
         }
         session.device = Some(device.id.clone());
         session.local = local;
+        session.open_app = local.then(|| open_apps.enter());
         return rpc::result(AuthLoginResult {
             device,
             server: Some(crate::server_info()),
