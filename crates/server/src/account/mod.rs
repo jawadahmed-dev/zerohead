@@ -173,7 +173,17 @@ impl Account {
             let list = TrustList::verify(entries.iter().map(Vec::as_slice))
                 .ok()
                 .filter(|list| hex(&list.id()) == row.list_id);
-            let branch = store.trust_branch()?;
+            let mut branch = store.trust_branch()?;
+            if let Some(list) = &list
+                && versions::of_this_list(list, &branch).is_err()
+            {
+                // Stored before `versions.rs` refused it. The list here is as true as it was.
+                tracing::warn!(
+                    "another list was stored as a version of this account's; it is dropped"
+                );
+                store.keep_branch(0, &[])?;
+                branch.clear();
+            }
             let other = if branch.is_empty() {
                 None
             } else {
