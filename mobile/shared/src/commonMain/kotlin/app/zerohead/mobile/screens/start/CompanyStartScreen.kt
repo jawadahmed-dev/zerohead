@@ -3,9 +3,7 @@ package app.zerohead.mobile.screens.start
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.lib.ADAPTER_LABELS
 import app.zerohead.mobile.lib.firstTool
-import app.zerohead.mobile.lib.isAgentTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.ChatRoute
@@ -111,7 +109,10 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     }
 }
 
-private val importAdapters = ADAPTER_LABELS.filterKeys(::isAgentTool)
+private val importAdapters = mapOf(
+    "claude_code" to "Claude Code", "codex" to "Codex", "cursor" to "Cursor",
+    "opencode" to "OpenCode", "pi" to "Pi", "antigravity" to "Antigravity",
+)
 
 @Composable
 private fun CompanyStart(computer: Computer, initial: String, created: (Company) -> Unit) {

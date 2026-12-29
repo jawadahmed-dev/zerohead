@@ -123,6 +123,10 @@ internal class LocalServer(val place: Place) : ServerBeside {
         @SerialName("computer_id") val computerId: String? = null,
     )
 
+    override suspend fun withdraw(service: String) {
+        val _ = take(change("account.withdraw_offer") { put("service", service) })
+    }
+
     override suspend fun linkCredential(service: String): String? {
         if (_old.value) return null
         val now = look()
