@@ -42,6 +42,10 @@ on:
         description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64)'
         type: string
         default: ""
+      update:
+        description: Write the test vectors and event fixtures again (the result is the artifact changed-files)
+        type: boolean
+        default: false
       connect:
         description: 'The Connect service: arguments of vitest, or "all" (its types are checked too)'
         type: string
@@ -123,7 +127,9 @@ jobs:
         shell: bash
         env:
           LISTS: ${{ inputs.rust }}
+          UPDATE: ${{ inputs.update }}
         run: |
+          [ "$UPDATE" != true ] || export ZEROHEAD_UPDATE_VECTORS=1 ZEROHEAD_UPDATE_FIXTURES=1
           failed=0
           while IFS= read -r list; do
             read -ra words <<<"$list"
@@ -138,7 +144,7 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          git add -A -- contract/generated
+          git add -A -- contract connect/protocol
           git diff --cached > "$RUNNER_TEMP/changed.patch"
 
       - uses: actions/upload-artifact@v4

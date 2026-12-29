@@ -1329,7 +1329,9 @@ Nothing follows a `close`. A verifier keeps the ID and the newest entry it has s
 
 ### 17.4 The recovery key
 
-The code is 30 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, from 150 random bits, shown in groups of five. When it is typed, case, white space and dashes of any kind do not matter, `O` is `0`, and `I` and `L` are `1`. The private key is the first valid P-256 scalar of `HKDF-SHA256(salt = "zerohead-recovery-v1", ikm = the 30 characters, info = account_id || 0x00 || n)` for `n = 0, 1, …`. The code and the private key never leave the device.
+The code is 30 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, from 150 random bits, shown in groups of five. When it is typed, case, white space and dashes of any kind do not matter, `O` is `0`, and `I` and `L` are `1`. The private key is the first valid P-256 scalar of `HKDF-SHA256(salt = "zerohead-recovery-v1", ikm = the 30 characters, info = account_id || 0x00 || first || n)` for the bytes `n = 0, 1, …`. `first` is the 32-byte ID of the device that signed `start`, also after that device has left. The code and the private key never leave the device.
+
+**Why `first`.** The public recovery key is in the list, so the service knows it and could begin a list of its own with it. That list is sound to every verifier. The code of the person must not fit it, or a new device would join the service's list, with the service's devices in it. A `start` with the same `first` can only be signed by the person's own first device. So an app compares the key it makes from the typed code with the one in the list before it shows or signs anything, and says that the code is not the one of this account when they differ. The recovery key can only be made once the signing key of the first device exists.
 
 ### 17.5 The number
 
