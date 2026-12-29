@@ -73,12 +73,12 @@ jobs:
       # nothing must give exactly what is committed.
       - name: Generated TypeScript types are up to date
         run: |
-          rm -rf web/src/api/generated
+          rm -rf contract/generated
           cargo test -p zerohead-core
-          if [ -n "$(git status --porcelain -- web/src/api/generated)" ]; then
-            git status --short -- web/src/api/generated
-            git diff -- web/src/api/generated
-            echo "::error::web/src/api/generated is stale. Run 'cargo test -p zerohead-core' and commit the result."
+          if [ -n "$(git status --porcelain -- contract/generated)" ]; then
+            git status --short -- contract/generated
+            git diff -- contract/generated
+            echo "::error::contract/generated is stale. Run 'cargo test -p zerohead-core' and commit the result."
             exit 1
           fi
 

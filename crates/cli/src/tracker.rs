@@ -3,11 +3,11 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use serde_json::json;
 use std::{net::SocketAddr, path::Path};
+use zerohead_client::RpcClient;
 use zerohead_core::{
     TRACKERS_API_LEVEL, TrackerSyncReport, TrackerWorkspaceInfo, TrackersListResult, enum_str,
     rpc::CompaniesListResult,
 };
-use zerohead_tui::client::RpcClient;
 
 #[derive(Args)]
 pub struct Options {

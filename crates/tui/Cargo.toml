@@ -11,25 +11,17 @@ description = "Terminal user interface for zerohead"
 workspace = true
 
 [dependencies]
+zerohead-client.workspace = true
 zerohead-core.workspace = true
-zerohead-store.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
-tokio-tungstenite.workspace = true
-tracing.workspace = true
 zeroize = "1"
-ureq.workspace = true
 # Local offset only. Rust std has no time zone. Fixed offsets in tests; the system zone in `run`.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-
-# Windows: the access list that keeps a key file this user's alone.
-[target.'cfg(windows)'.dependencies]
-zerohead-runner.workspace = true
 
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }

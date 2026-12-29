@@ -8,6 +8,7 @@ export interface Env {
 
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
+  ALLOW_UNCONFIRMED_EMAIL?: string;
 
   ACCESS_PASS_PRIVATE_KEY_JWK: string;
   ACCESS_PASS_EXTRA_PUBLIC_JWKS?: string;

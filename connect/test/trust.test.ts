@@ -44,6 +44,20 @@ function summary(list: TrustList) {
 }
 
 describe("the trust list says what crates/trust says", () => {
+  it("checks unsigned proposals in order without accepting them into the verified list", async () => {
+    const vector = vectors.cases.find(v => v.held.length >= 3)!;
+    const [first, second, third] = bytes(vector.held);
+    const list = await TrustList.start(first!);
+    const before = summary(list);
+    const preview = await list.checkUnsigned([second!.slice(0, -64), third!.slice(0, -64)]);
+    expect(preview.entries.map(entry => entry.number)).toEqual([1, 2]);
+    await expect(list.checkUnsigned([third!.slice(0, -64)])).rejects.toThrow("not_next");
+    await expect(list.add(second!.slice().fill(0, -64))).rejects.toThrow("bad_signature");
+    expect(summary(list)).toEqual(before);
+    await list.add(second!);
+    expect(list.head).toBe(preview.entries[0]!.hash);
+  });
+
   it.each(vectors.cases)("$name", async ({ held, given, refused, after }) => {
     let list: TrustList | null = null;
     let got: string | null = null;
@@ -67,6 +81,8 @@ describe("the trust list says what crates/trust says", () => {
     const { device, host } = await parseOffer(offer);
     expect((device ?? host)!.platform).toMatch(/^(android|windows)$/);
     await expect(parseOffer(new Uint8Array([1, 0, 0]))).rejects.toThrow("malformed");
+    await expect(parseOffer(new Uint8Array(2049).fill(2))).rejects.toThrow("malformed");
+    await expect(commitment(offer, new Uint8Array(31))).rejects.toThrow("malformed");
     await expect(parseOffer(new Uint8Array([...offer, 0]))).rejects.toThrow("malformed");
     await expect(parseOffer(new Uint8Array([2, ...offer.slice(1)]))).rejects.toThrow("newer");
   });

@@ -1,8 +1,8 @@
 # Deploys zerohead Connect (connect/, Cloudflare Workers, https://connect.zerohead.app): the
 # accounts, the relay, and the hosted web app it serves (web/ built in hosted mode).
 #
-# It runs by itself on every push to main that changes connect/, web/ (the hosted app) or design/
-# (which web/ uses), and only then, and by its "Run workflow" button. It applies the database's
+# It runs by itself on every push to main that changes connect/, web/ (the hosted app), contract/ or
+# design/ (which web/ uses), and only then, and by its "Run workflow" button. It applies the database's
 # new migrations, then deploys. The service's keys are Cloudflare secrets set when it was first
 # deployed (connect/README.md); a deploy keeps them.
 #
@@ -21,6 +21,7 @@ on:
     paths:
       - "connect/**"
       - "web/**"
+      - "contract/**"
       - "design/**"
 
 # A newer change waits for the deploy in progress, then deploys after it.

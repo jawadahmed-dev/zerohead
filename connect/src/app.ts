@@ -4,6 +4,7 @@ import { createAuth } from "./auth.js";
 import { buildJwks, signAccessPass } from "./crypto/access-pass.js";
 import { getVapidPublicKeyBase64Url } from "./crypto/vapid.js";
 import {
+  approvalNeeded,
   authenticateComputer,
   deleteComputer,
   deleteDevice,
@@ -13,6 +14,7 @@ import {
   getAccountUsage,
   getComputerForUser,
   getDeviceForUser,
+  hasList,
   listComputers,
   listDevices,
   listDevicesVisibleToComputer,
@@ -82,6 +84,10 @@ import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, session, unauthenticated } from "./trust/access.js";
+import { trustRoutes, signOut } from "./trust/routes.js";
+import { display } from "./trust/store.js";
+import { MAX_TRUSTED } from "./trust/list.js";
 
 /** Longest answer of an app's sign-in page that is passed on. */
 const APP_RETURN_MAX_QUERY = 8192;
@@ -92,41 +98,13 @@ export interface AppOptions {
   resendFetch?: ResendFetch;
 }
 
-interface AuthenticatedUser {
-  id: string;
-  email: string;
-  name: string;
-  email_confirmed: boolean;
-}
-
-function extractBearerToken(request: Request): string | null {
-  const header = request.headers.get("authorization");
-  if (!header) return null;
-  if (header.slice(0, 7).toLowerCase() !== "bearer ") return null;
-  const token = header.slice(7).trim();
-  return token.length > 0 ? token : null;
-}
-
-async function requireUserSession(
-  c: Context<{ Bindings: Env }>,
-): Promise<AuthenticatedUser> {
-  const auth = createAuth(c.env);
-  const session = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-  if (!session?.user) {
-    throw new ConnectError(401, "unauthenticated", "Valid account session required");
-  }
-  return {
-    id: session.user.id,
-    email: session.user.email,
-    name: session.user.name,
-    email_confirmed: session.user.emailVerified,
-  };
+async function requireUserSession(c: Context<{ Bindings: Env }>) {
+  return (await session(c)).user;
 }
 
 async function requireComputerAuth(
   c: Context<{ Bindings: Env }>,
+  allowWaiting = false,
 ): Promise<ComputerRecord> {
   const token = extractBearerToken(c.req.raw);
   if (!token) {
@@ -136,6 +114,7 @@ async function requireComputerAuth(
   if (!computer) {
     throw new ConnectError(401, "unauthenticated", "Invalid computer credential");
   }
+  if (!allowWaiting && computer.state !== "active") throw approvalNeeded(403);
   return computer;
 }
 
@@ -268,7 +247,8 @@ function readDeviceCredential(c: Context<{ Bindings: Env }>): string | null {
 
 async function pairedDeviceOf(c: Context<{ Bindings: Env }>): Promise<PairedDevice | null> {
   const credential = readDeviceCredential(c);
-  return credential ? authenticateDeviceCredential(c.env.DB, credential) : null;
+  const device = credential ? await authenticateDeviceCredential(c.env.DB, credential) : null;
+  return device?.computer_id ? device as PairedDevice : null;
 }
 
 async function requirePairedDevice(c: Context<{ Bindings: Env }>): Promise<PairedDevice> {
@@ -288,7 +268,8 @@ async function requireDeviceActor(
   c: Context<{ Bindings: Env }>,
   deviceId: string,
 ): Promise<{ userId: string; scopedTo: string | null }> {
-  const paired = await pairedDeviceOf(c);
+  const paired = extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)
+    ? await credentialDevice(c) : await pairedDeviceOf(c);
   if (paired && paired.id === deviceId) {
     return { userId: paired.user_id, scopedTo: paired.computer_id };
   }
@@ -296,6 +277,7 @@ async function requireDeviceActor(
     throw new ConnectError(404, "device_not_found", "Device not found");
   }
   const user = await requireUserSession(c);
+  if ((await getDeviceForUser(c.env.DB, user.id, deviceId))?.key_id) unauthenticated();
   return { userId: user.id, scopedTo: null };
 }
 
@@ -477,6 +459,8 @@ export function createApp(options: AppOptions = {}) {
     }
     await next();
   });
+
+  app.route("/v1", trustRoutes(options));
 
   // --- Health & discovery ---
 
@@ -769,29 +753,37 @@ export function createApp(options: AppOptions = {}) {
   // --- Account & plan info ---
 
   app.get("/v1/me", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     const [plan, usage] = await Promise.all([
       getAccountPlan(c.env.DB, user.id),
       getAccountUsage(c.env.DB, user.id),
     ]);
-    return c.json({ user, plan, usage });
+    return c.json({ user, plan: { ...plan, max_trusted: MAX_TRUSTED }, usage }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Computers (linking, listing, renaming, unlinking) ---
 
   app.post("/v1/computers", async (c) => {
-    const user = await requireUserSession(c);
+    const { user, requester } = await account(c);
     const body = await parseJsonBody(c);
     const { computer, credential } = await registerComputer(c.env.DB, {
       userId: user.id,
       name: body["name"],
       publicKey: body["public_key"],
+      serverId: body["server_id"], requester,
     });
-    return c.json({ computer, credential }, 201);
+    return c.json({ computer, credential }, 201, { "Cache-Control": "no-store" });
   });
 
   app.get("/v1/computers", async (c) => {
-    const user = await requireUserSession(c);
+    if (c.req.query("waiting") === "1") {
+      const device = await accountDevice(c, true);
+      const rows = await c.env.DB.prepare(`SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at,
+        state, server_id, attached_device_id FROM computers WHERE user_id = ? AND state = 'waiting' AND created_at > ?
+        ORDER BY created_at`).bind(device.user_id, Date.now() - 86_400_000).all();
+      return c.json({ computers: rows.results }, 200, { "Cache-Control": "no-store" });
+    }
+    const { user } = await account(c);
     const computers = await listComputers(c.env.DB, user.id);
     const enriched = await Promise.all(
       computers.map(async (comp) => {
@@ -800,7 +792,7 @@ export function createApp(options: AppOptions = {}) {
         return { ...comp, online };
       }),
     );
-    return c.json({ computers: enriched });
+    return c.json({ computers: enriched }, 200, { "Cache-Control": "no-store" });
   });
 
   app.get("/v1/computers/me", async (c) => {
@@ -812,8 +804,8 @@ export function createApp(options: AppOptions = {}) {
   // computer alone, without an account session (PROTOCOL.md §4.3). Registered before
   // `/v1/computers/:computerId`, which takes only an account session.
   app.delete("/v1/computers/me", async (c) => {
-    const computer = await requireComputerAuth(c);
-    await deleteComputer(c.env.DB, computer.user_id, computer.id);
+    const computer = await requireComputerAuth(c, true);
+    if (!(await deleteComputer(c.env.DB, computer.user_id, computer.id, true))) throw approvalNeeded();
     await c.env.COMPUTER_RELAY.getByName(computer.id).unlink();
     return c.json({ unlinked: true, computer_id: computer.id });
   });
@@ -978,6 +970,10 @@ export function createApp(options: AppOptions = {}) {
 
   // A paired device removes itself. Registered before `/v1/devices/:deviceId`.
   app.delete("/v1/devices/me", async (c) => {
+    if (extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)) {
+      const own = await credentialDevice(c);
+      if (own.key_id) return signOut(c, options);
+    }
     const device = await requirePairedDevice(c);
     await deleteDevice(c.env.DB, device.user_id, device.id);
     await c.env.COMPUTER_RELAY.getByName(device.computer_id).disconnectDevice(device.id);
@@ -1010,7 +1006,17 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.delete("/v1/computers/:computerId", async (c) => {
+    if (extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)) {
+      const device = await accountDevice(c, true);
+      const id = c.req.param("computerId");
+      const deleted = await c.env.DB.prepare(`DELETE FROM computers WHERE id = ? AND user_id = ? AND state = 'waiting'
+        AND EXISTS (SELECT 1 FROM devices WHERE id = ? AND may_approve = 1 AND credential_hash IS NOT NULL)`)
+        .bind(id, device.user_id, device.id).run();
+      if (!deleted.meta.changes) throw new ConnectError(404, "computer_not_found", "Waiting computer not found");
+      return c.json({ unlinked: true, computer_id: id }, 200, { "Cache-Control": "no-store" });
+    }
     const user = await requireUserSession(c);
+    if (await hasList(c.env.DB, user.id)) throw approvalNeeded();
     const computerId = c.req.param("computerId");
     const deleted = await deleteComputer(c.env.DB, user.id, computerId);
     if (!deleted) {
@@ -1043,6 +1049,7 @@ export function createApp(options: AppOptions = {}) {
       throw new ConnectError(404, "computer_not_found", "Computer not found");
     }
     // A device paired to one computer has no pass for another.
+    if (computer.state !== "active") throw approvalNeeded(403);
     if (!device || (device.computer_id !== null && device.computer_id !== computer.id)) {
       throw new ConnectError(404, "device_not_found", "Device not found");
     }
@@ -1073,6 +1080,7 @@ export function createApp(options: AppOptions = {}) {
 
   app.post("/v1/devices", async (c) => {
     const user = await requireUserSession(c);
+    if (await hasList(c.env.DB, user.id)) throw approvalNeeded();
     const body = await parseJsonBody(c);
     const device = await registerDevice(c.env.DB, {
       userId: user.id,
@@ -1083,9 +1091,9 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.get("/v1/devices", async (c) => {
-    const user = await requireUserSession(c);
-    const devices = await listDevices(c.env.DB, user.id);
-    return c.json({ devices });
+    const { user, requester } = await account(c);
+    const devices = await listDevices(c.env.DB, user.id, requester.startsWith("device:"));
+    return c.json({ devices: devices.map(display) }, 200, { "Cache-Control": "no-store" });
   });
 
   app.delete("/v1/devices/:deviceId", async (c) => {
@@ -1209,6 +1217,7 @@ export function createApp(options: AppOptions = {}) {
       throw new ConnectError(403, "device_not_registered", "Device is not registered to this account");
     }
 
+    if (computer.state !== "active") throw approvalNeeded(403);
     const stub = c.env.COMPUTER_RELAY.getByName(computer.id);
     const headers = new Headers(c.req.raw.headers);
     headers.set("x-relay-role", "device");

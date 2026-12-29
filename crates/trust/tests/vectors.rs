@@ -381,6 +381,20 @@ fn cases() -> Vec<Value> {
         ),
         Refusal::UsedBefore,
     );
+    let mut at_zero = device(3);
+    at_zero.agree_key = point_at_zero();
+    all.ok(
+        "a device whose key is the point with x = 0",
+        &two,
+        two.signed(
+            1,
+            Body::Device {
+                device: at_zero,
+                may_approve: false,
+                replaces: None,
+            },
+        ),
+    );
     let removed = two.clone().with(1, Body::Remove(Target::Device(id(2))));
     all.refused(
         "a removed device comes back",
@@ -763,6 +777,87 @@ fn cases() -> Vec<Value> {
         Refusal::NotNext,
     );
 
+    // Someone who signed for a place that is taken now. It only works where that place is still
+    // free, and is a branch everywhere else.
+    let late_device = three.signed(3, add_device(4, false, None));
+    all.case(
+        "a device removed since, given to a list that is behind",
+        &three.entries,
+        std::slice::from_ref(&late_device),
+        Ok(()),
+    );
+    all.refused(
+        "a device removed since, given to a list that knows",
+        &was_trusted,
+        late_device,
+        Refusal::Branch,
+    );
+    let late_code = start.recovered(CODE, recover(5, &[], "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"));
+    all.case(
+        "a code replaced since, given to a list that is behind",
+        &start.entries,
+        std::slice::from_ref(&late_code),
+        Ok(()),
+    );
+    all.refused(
+        "a code replaced since, given to a list that knows",
+        &renewed,
+        late_code,
+        Refusal::Branch,
+    );
+    all.refused(
+        "the end of an account, given to a list that is behind",
+        &start,
+        two.signed(1, Body::Close { stop_agents: true }),
+        Refusal::NotNext,
+    );
+    let mut last_number = start.entry(1, add_device(2, false, None));
+    last_number.number = u32::MAX;
+    all.refused(
+        "the highest number",
+        &start,
+        sign(&last_number, &key(1)),
+        Refusal::NotNext,
+    );
+    for (what, host_key) in [
+        ("a computer with the key of a device", device(1).agree_key),
+        (
+            "a computer with the recovery key",
+            recovery(CODE).public_key(),
+        ),
+    ] {
+        let mut taken = host(1, "srv_a", 1);
+        taken.host_key = host_key;
+        all.refused(
+            what,
+            &start,
+            start.signed(1, Body::Host(taken)),
+            Refusal::UsedBefore,
+        );
+    }
+
+    // Numbers that can be no signature.
+    let order =
+        hex::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551").unwrap();
+    let good = start.signed(1, add_device(2, false, None));
+    for (what, number) in [
+        ("0", vec![0; 32]),
+        ("n", order),
+        ("2^256 - 1", vec![255; 32]),
+    ] {
+        for (part, back) in [("r", 64), ("s", 32)] {
+            let mut entry = good.clone();
+            let at = entry.len() - back;
+            entry[at..at + 32].copy_from_slice(&number);
+            all.refused(
+                &format!("a signature whose {part} is {what}"),
+                &start,
+                entry,
+                Refusal::BadSignature,
+            );
+        }
+    }
+
     // The same signature can be written in two ways. Both are the same entry.
     let entry = start.signed(1, add_device(2, false, None));
     let flipped = other_form(&entry);
@@ -791,6 +886,27 @@ fn cases() -> Vec<Value> {
             changed(142, payload[142] ^ 1),
         ),
         ("a compressed point", changed(78, 2)),
+        ("a point whose x is the prime", {
+            let prime = "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff";
+            let mut payload = payload.clone();
+            payload[78..143].copy_from_slice(&point_at_zero());
+            payload[79..111].copy_from_slice(&hex::decode(prime).unwrap());
+            raw(&payload, 1)
+        }),
+        ("a name of more than 256 bytes", changed(name, 1)),
+        ("a DEL in a name", changed(name + 2, 0x7f)),
+        (
+            "a surrogate in a name",
+            bytes_in_name(&payload, name, &[0xed, 0xa0, 0x80]),
+        ),
+        (
+            "a letter written too long",
+            bytes_in_name(&payload, name, &[0xc1, 0x81]),
+        ),
+        (
+            "a letter beyond Unicode",
+            bytes_in_name(&payload, name, &[0xf4, 0x90, 0x80, 0x80]),
+        ),
         ("a flag that is neither 0 nor 1", changed(end - 2, 2)),
         ("an empty name", changed(name + 1, 0)),
         ("a name that ends too late", changed(name, 0xff)),
@@ -818,6 +934,11 @@ fn cases() -> Vec<Value> {
             "a name with a C1 control",
             "a\u{85}b".into(),
             Err(Refusal::Malformed),
+        ),
+        (
+            "a name with the last letters of a plane",
+            "PC \u{ffff}\u{fffe}".into(),
+            Ok(()),
         ),
         (
             "a name with a mark at its start",
@@ -878,6 +999,23 @@ fn cases() -> Vec<Value> {
     all.0
 }
 
+/// The point whose x is 0. It is on the curve, and some libraries treat it apart.
+fn point_at_zero() -> PublicKey {
+    use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+    let mut compressed = [0; 33];
+    compressed[0] = 2;
+    let point = p256::EncodedPoint::from_bytes(compressed).unwrap();
+    let key = p256::PublicKey::from_encoded_point(&point).unwrap();
+    key.to_encoded_point(false).as_bytes().try_into().unwrap()
+}
+
+/// Puts bytes that no string can hold at the start of the name.
+fn bytes_in_name(payload: &[u8], name: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut payload = payload.to_vec();
+    payload[name + 2..name + 2 + bytes.len()].copy_from_slice(bytes);
+    raw(&payload, 1)
+}
+
 /// `s` as `n - s`.
 fn other_form(entry: &[u8]) -> Vec<u8> {
     use p256::ecdsa::Signature;
@@ -901,6 +1039,7 @@ fn approvals() -> Vec<Value> {
     let mut alone = host(4, "srv_d", 1);
     alone.app = None;
     assert_eq!(Offer::parse(&[1, 0, 0]), Err(Refusal::Malformed));
+    assert_eq!(Offer::parse(&[2; 2049]), Err(Refusal::Malformed));
     [
         (Some(device(2)), None, [0x11; 32]),
         (Some(device(3)), Some(with_host), [0x33; 32]),
@@ -937,7 +1076,10 @@ fn approvals() -> Vec<Value> {
 fn recoveries() -> Value {
     let keys = [
         (CODE, ACCOUNT),
-        ("o1234-56789 abcde-fghjk-mnpqr-stvwx", ACCOUNT),
+        (
+            "o1234\u{2013}56789\u{a0}abcde-fghjk\r\n mnpqr-stvwx",
+            ACCOUNT,
+        ),
         (CODE, "acct_other"),
         (CODE_2, ACCOUNT),
     ]
@@ -996,6 +1138,36 @@ fn a_new_code_is_30_letters_and_makes_a_key() {
     );
     assert!(RecoveryKey::from_code(&code, ACCOUNT).is_some());
     assert_ne!(*code, *new_recovery_code());
+}
+
+#[test]
+fn of_two_branches_only_what_both_have_counts() {
+    let common = Chain::new()
+        .with(1, add_device(2, true, None))
+        .with(1, add_device(3, false, None));
+    let here = common.clone().with(1, add_device(4, false, None));
+    let removal = common.signed(2, Body::Remove(Target::Device(id(3))));
+    let mut list = here.list.clone();
+    assert_eq!(list.follow([removal.as_slice()]), Err(Refusal::Branch));
+    let other = TrustList::branch(&here.entries, std::slice::from_ref(&removal)).unwrap();
+    let both: Vec<_> = here
+        .list
+        .devices()
+        .iter()
+        .filter(|device| other.has_same(device))
+        .map(|device| device.record.id())
+        .collect();
+    assert_eq!(both, [id(1), id(2)], "neither the removed nor the new one");
+    // Someone who has no part in the list makes no branch.
+    let stranger = common.signed(9, Body::Remove(Target::Device(id(1))));
+    assert_eq!(
+        TrustList::branch(&here.entries, &[stranger]),
+        Err(Refusal::UnknownSigner)
+    );
+    assert_eq!(
+        TrustList::branch(&here.entries, &[]),
+        Err(Refusal::NotAStart)
+    );
 }
 
 #[test]

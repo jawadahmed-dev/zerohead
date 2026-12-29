@@ -22,7 +22,7 @@ use zerohead_core::{
     SlashSurface, Team, TeamId,
 };
 
-use crate::client::RpcClient;
+use crate::client::{RpcClient, TuiCalls};
 use crate::confirm::{Confirm, ConfirmKey};
 use crate::keys::{clamp_index, edit_line};
 use crate::memory::SKILLS_API_LEVEL;

@@ -49,7 +49,8 @@ data class TrustList private constructor(
     fun hostOfServer(serverId: String): TrustHost? = hosts.find { it.record.serverId == serverId }
 
     /** The epoch the next entry for this server has to have. */
-    fun nextEpoch(serverId: String): Long = (epochs[serverId] ?: 0) + 1
+    fun nextEpoch(serverId: String): Long =
+        ((epochs[serverId] ?: 0) + 1).also { if (it > 0xffff_ffffL) refuse(Refusal.WrongEpoch) }
 
     /** The next entry, ready to be signed. */
     fun next(signer: Hex, at: Long, body: Body) = Entry(hashes.size.toLong(), head, at, signer, body)

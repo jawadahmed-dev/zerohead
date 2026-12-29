@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 
 /** The search in Settings knows what the web app's search knows (`SETTINGS_INDEX`). */
 class SettingsIndexTest {
-    private val web = repo.resolve("web/src/lib/settings.ts").readText()
+    private val web = repo.resolve("contract/settingsIndex.ts").readText()
 
     @Test
     fun everySettingOfTheWebIsFoundHereToo() {

@@ -143,13 +143,13 @@ pub(crate) fn tool_input(name: &str, input: &serde_json::Value) -> String {
 }
 
 /// What the parsers say about each captured fixture, as JSON the web app's "What happened" tests
-/// read (`web/src/lib/fixtures/events/<name>.json`). The file is checked against the parser here,
+/// read (`contract/fixtures/events/<name>.json`). The file is checked against the parser here,
 /// so the app's tests always run on what the parsers really emit. Run the tests with
 /// `ZEROHEAD_UPDATE_FIXTURES=1` to rewrite the files after a parser or fixture changes.
 #[cfg(test)]
 pub(crate) fn check_events_json(name: &str, events: &[crate::RunEvent]) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../web/src/lib/fixtures/events")
+        .join("../../contract/fixtures/events")
         .join(format!("{name}.json"));
     let mut text = serde_json::to_string_pretty(events).unwrap();
     text.push('\n');

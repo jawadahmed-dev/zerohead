@@ -21,7 +21,10 @@ const PER_NETWORK_DAY = 20;
 
 type Purpose = AccountCode["type"];
 
-const WORDS: Record<Purpose, { subject: string; why: string }> = {
+type AccountAction = "restart" | "delete";
+const WORDS: Record<Purpose | AccountAction, { subject: string; why: string }> = {
+  restart: { subject: "is your code to start again", why: "Type this code in zerohead to start a new list of devices. If a device on your list was seen in the last 30 days, the change takes seven days." },
+  delete: { subject: "is your code to delete your zerohead account", why: "Type this code in zerohead to ask to delete your account." },
   "email-verification": {
     subject: "is your zerohead code",
     why: "Type this code in zerohead to confirm that this email address is yours.",
@@ -33,7 +36,7 @@ const WORDS: Record<Purpose, { subject: string; why: string }> = {
 };
 
 /** Nothing a person typed goes into the email, so it can carry no one else's words. */
-function letter({ type, code }: AccountCode) {
+export function letter({ type, code }: { type: Purpose | AccountAction; code: string }) {
   const { subject, why } = WORDS[type];
   const shown = code.length === 8 ? `${code.slice(0, 4)} ${code.slice(4)}` : code;
   const care =
@@ -105,21 +108,7 @@ async function prepare(
   if (!settings) throw new ConnectError(503, "email_unavailable", "This service cannot send email");
   const email = rawEmail.trim().toLowerCase();
   if (!email || email.length > 254) throw new ConnectError(400, "invalid_email", "That is not an email address");
-  const who = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `account-email:${email}`);
-  const allowance = await allowSend(
-    env.DB,
-    [
-      [`account:${type}:5m:${who}`, FIVE_MINUTES_MS, PER_EMAIL_5M],
-      [`account:${type}:1d:${who}`, DAY_MS, PER_EMAIL_DAY],
-      [`account:network:1d:${await addressKey(env, "account-network", network)}`, DAY_MS, PER_NETWORK_DAY],
-    ],
-    now,
-  );
-  if (!allowance.allowed) {
-    throw new ConnectError(429, "rate_limited", "Too many codes were sent. Try again later.", {
-      retry_after_s: Math.ceil(allowance.retryAfterMs / 1000),
-    });
-  }
+  const allowance = await codeAllowance(env, type, email, network, now);
   const { answer, made } =
     type === "forget-password"
       ? await ask(env, "request-password-reset", { email })
@@ -142,6 +131,19 @@ async function prepare(
       return false;
     },
   };
+}
+
+export async function codeAllowance(env: Env, type: Purpose | AccountAction, email: string, network: string, now: number) {
+  const who = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `account-email:${email.toLowerCase()}`);
+  const allowance = await allowSend(env.DB, [
+    [`account:${type}:5m:${who}`, FIVE_MINUTES_MS, PER_EMAIL_5M],
+    [`account:${type}:1d:${who}`, DAY_MS, PER_EMAIL_DAY],
+    [`account:network:1d:${await addressKey(env, "account-network", network)}`, DAY_MS, PER_NETWORK_DAY],
+  ], now);
+  if (!allowance.allowed) throw new ConnectError(429, "rate_limited", "Too many codes were sent. Try again later.", {
+    retry_after_s: Math.ceil(allowance.retryAfterMs / 1000),
+  });
+  return allowance;
 }
 
 /** Sends the code that confirms the address of the account that is signed in. */
@@ -170,7 +172,7 @@ export function prepareResetCode(
 }
 
 /** What a person typed, as the code: digits only. */
-function digits(raw: unknown, length: number): string {
+export function digits(raw: unknown, length: number): string {
   const code = typeof raw === "string" && raw.length <= 32 ? raw.replace(/[\s-]/g, "") : "";
   if (code.length !== length || !/^\d+$/.test(code)) {
     throw new ConnectError(400, "invalid_code", "That code is not valid. Check it, or ask for a new one.");

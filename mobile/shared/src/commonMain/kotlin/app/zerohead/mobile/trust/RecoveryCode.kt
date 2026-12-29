@@ -21,7 +21,7 @@ fun recoveryCode(random: ByteArray): String {
  * key is made each time, and only its public half is in the list.
  */
 suspend fun recoveryKey(typed: String, accountId: String): SigningKey? {
-    val code = typed.uppercaseAscii().filterNot { it == ' ' || it == '-' }.map {
+    val code = typed.uppercaseAscii().filterNot { it.isWhitespace() || it == '-' || it in '\u2010'..'\u2015' || it == '\u2212' }.map {
         when (it) {
             'O' -> '0'
             'I', 'L' -> '1'

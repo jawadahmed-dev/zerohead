@@ -43,7 +43,7 @@ export const CODE_DIGITS: Record<AccountCode["type"], number> = { "email-verific
 export const CODE_TRIES = 5;
 
 /** `length` random digits. Bytes from 250 on are skipped, so every digit is equally likely. */
-function randomDigits(length: number): string {
+export function randomDigits(length: number): string {
   let code = "";
   while (code.length < length) {
     for (const byte of crypto.getRandomValues(new Uint8Array(length * 2))) {

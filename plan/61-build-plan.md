@@ -7,6 +7,7 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 - **Nothing is released until everything is built** (the owner, 2026-12-29). All of it goes to the branch `feature/three-apps`, never to `main`, because a merge to `main` deploys Connect and the website. No version is changed.
 - Stay inside the files of your package. When you need something of another one, use the contract, and say in your report what is missing.
 - Write the whole package first, then compile, then fix. Every heavy build goes through one lock, because the machine has 17 GB: `flock /tmp/opencode/build.lock <command>`. Run only the tests that belong to the change, once, and again only what failed.
+- The shared Cargo folder can call a check fresh that did not see your newest code, because all checkouts write to it. Inside the same lock and before cargo: `find crates -name '*.rs' -exec touch {} +`.
 - Compile only for this computer. No emulator, no real agent, no call to Connect, Google or Resend, and never the owner's own service, port 4747 or `~/.local/share/zerohead`.
 - New screens and features go to `mobile/shared`. `web/` and `desktop/` get nothing new.
 - Commit on your branch in signed commits with plain messages. Do not push, open a pull request or edit `AGENTS.md`: put the lines it needs in your report.
@@ -21,11 +22,11 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 
 The token is new at each start and is only in memory otherwise. `auth.login { "token": "zha_…" }` makes a **local** session with every right that `zerohead tui` has now. `zerohead access --json` prints the file's content for the app on Windows, which runs it with `wsl.exe` in the distribution where zerohead is.
 
-**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `web/src/api/generated` until they move to `contract/`.
+**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `contract/generated`.
 
 | Method | Does |
 |---|---|
-| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held }` |
+| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "branch" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held }` |
 | `account.host_offer { service }` | The host record to offer or to sign, without a `computer_id`: `{ server_id, host_key, epoch, name, platform }`. Makes the key when there is none for this service |
 | `account.attach { service, account_id, email, computer_id, credential, entries }` | Checks the whole chain, that the account and service are the ones named, and that it has a host entry with this `server_id`, key and `computer_id`. Then keeps it and connects |
 | `account.detach { stop_agents }` | Signs this server out: holds the agents or lets them work, drops the link and the list. Data stays |
@@ -33,6 +34,8 @@ The token is new at each start and is only in memory otherwise. `auth.login { "t
 | `account.link_credential` | The `zhc_…` of a link from before, for the first list of an old account (`PROTOCOL.md` §18.3) |
 | `account.sync` (also from afar) | Reads the list from Connect now |
 | `trust.entries { after }` (also from afar) | The entries this server has, base64url |
+| `trust.follow { entries }` (also from afar) | Gives this server entries it may not have. Answers `{ head, count }`, or a conflict with `branch` |
+| `account.choose_branch { head }` | The person at this computer chooses one of two branches (`PROTOCOL.md` §17.3) |
 | `account.changed` (event, install-wide) | Something about the account, the list or a request changed. Nothing else in it |
 
 `state` is `new_list` when Connect has another list for the account, and `closed` or `removed` only after an entry that verifies says so. An outage changes nothing.
@@ -49,5 +52,29 @@ The token is new at each start and is only in memory otherwise. `auth.login { "t
 | **P4** Desktop shell | B2 to B5: the window, local connection, WSL, sidebar, two panes, keys, drag and paste, board | `mobile/desktopApp` (new), `mobile/shared/src/jvmMain`, new `mobile/shared/…/desktop/` | §2 |
 | **P5** Data | D1, D2: the lasting hold, `server_id` and `epoch`, export and restore | `crates/backup` (new), `crates/engine` (hold), `crates/store` (their part) | §2 |
 | **P6** Shared code | B1: `contract/`, `crates/client` | `contract/` (new), `crates/client` (new), `crates/tui/src/client*`, `.cargo/config.toml` | – |
+| **P7** Approval key on a desktop | Windows Hello, Touch ID, approval password: a signing key that needs the person for every use | `crates/presence` (new), new files in `mobile/shared/src/jvmMain/…/presence/` | §17 |
 
 After these: the rest of the desktop screens (C), commands that read and act (D4, D5), removing itself and the installers (C13, D3), the website and docs (E1), and the removal (F). F waits on its own branch until the owner has used the new app.
+
+## 4. The security review of 2026-12-29
+
+By an AI model, not by a person who works in this field. It read §17, §18 (`35877ba6`), the plan and the three verifiers, and found the verifiers, the recovery key and the P-256 code sound, and the approval exchange with the first change below. What was changed because of it:
+
+| Finding | Answer |
+|---|---|
+| The number could be forged if an app takes values from later answers of the service | §17.5 "Which copy counts" |
+| A computer that is behind stays behind although a known device connects | §17.6: `trust_behind` for an unknown head, `trust.follow`, sessions end on removal |
+| On a branch the first entry wins, also one by a removed device | §17.3 "A branch at a computer" and "Signing" |
+| A thief with a trusted device can replace the recovery key | Kept, and the plan now says so. The other way (the old code stays valid) would make a stolen code impossible to switch off |
+| Any approved device can reach a trusted desktop's key through an agent | Windows Hello, Touch ID or an approval password for every signature (P7), and a warning on the page for removing |
+| A stolen password can use up requests and waiting computers | §18: limits for each asker, a trusted device can clear them, "This was not me" ends the asking session |
+| First trust could be locked out, and `restart` without a list | §18: `409 no_list`, and 7 days when no old computer is left to prove it |
+| A computer that is behind cannot verify the end of an account | §18: the chain is kept until every computer has read it, at most 400 days |
+| N refuses a right list when T replaced itself | §17.5 step 6 |
+| Someone with password and email can start a new list after 24 hours | 7 days instead (the owner), and N shows since when the list exists |
+| "From before" was not exact | §17.6 |
+| A removed computer could read on | §18: only up to its own removal |
+
+A second model compared the three verifiers byte for byte and found that they agree, and that `P256.kt` is right for every key it can see. It named the forged number as well. From it come the check of `account_id` and `service` by N, explicit bounds for signatures and offers, and bounds where Kotlin writes an entry. It also noted that the waiting times and notices of **Start again** depend on an honest Connect. That is so, and it is why computers never take a new list by themselves.
+
+Not reviewed yet: the code of the routes and of the computer's side, key storage on each system, and the verifiers on a real iPhone and Android phone.
