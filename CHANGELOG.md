@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-29
+
 ### Added
 
 - **Two new looks, Ashfall and Photocopy**, each in light and dark. Ashfall is charcoal, ash and an ember for a sun. Photocopy is black, bone and one red, with your team in black and white until somebody needs you. Choose in **Settings → General → Appearance**, in the web app and on your phone. The website has both too.
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The desktop app shows a new version by itself after an update**, without a reload notice and without a second refresh. It waits while you are typing or have something open.
+- **After an update, a new version appears by itself in the desktop app**, without a reload notice and without a second refresh. It waits while you are typing or have something open.
 - The edge of the sidebar no longer stays lit after you drag it.
 
 ## [0.40.0] - 2026-12-29
