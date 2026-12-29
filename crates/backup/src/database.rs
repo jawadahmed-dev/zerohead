@@ -91,11 +91,28 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
     .map_err(|_| Error::Damaged)?;
     let connected = strings(&tx, "SELECT harness FROM main.harness_connections")?;
     list.ai_tools.retain(|kind| !connected.contains(kind));
-    let tools = strings(
-        &tx,
-        "SELECT c.path || ' ' || coalesce(d.args,'[]') FROM main.harness_connections c LEFT JOIN main.harness_details d USING(harness)",
-    )?;
-    list.programs.extend(tools);
+    {
+        let mut tools=tx.prepare("SELECT c.harness,c.path,coalesce(d.args,'[]') FROM main.harness_connections c LEFT JOIN main.harness_details d USING(harness)")?;
+        let mut rows = tools.query([])?;
+        while let Some(row) = rows.next()? {
+            let mut command = vec![row.get::<_, String>(1)?];
+            if let Some(zerohead_core::AdapterKind::Acp(kind)) =
+                zerohead_core::parse_enum(&row.get::<_, String>(0)?)
+            {
+                command.extend(
+                    zerohead_runner::acp::tool(kind)
+                        .start
+                        .iter()
+                        .map(|s| s.to_string()),
+                );
+            }
+            let args: Vec<String> =
+                serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::Damaged)?;
+            command.extend(args);
+            list.programs
+                .push(serde_json::to_string(&command).map_err(|_| Error::Damaged)?);
+        }
+    }
     list.programs.extend(strings(&tx,"SELECT binary_path FROM main.browser_config WHERE binary_path IS NOT NULL UNION SELECT whisper_path FROM main.voice_config WHERE whisper_path IS NOT NULL UNION SELECT json_extract(config_json,'$.whisper_path') FROM main.chat_bridges WHERE json_extract(config_json,'$.whisper_path') IS NOT NULL")?);
     list.programs.sort();
     list.programs.dedup();
@@ -212,7 +229,7 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
         if matches!(e, Error::Cancelled) {
             e
         } else {
-            Error::Source("instance.sqlite".into())
+            Error::Source("the installation settings and history".into())
         }
     })?;
     clear_local_data(&db)?;
@@ -226,11 +243,13 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
             return Err(Error::Unsafe);
         }
         let path = format!("companies/{id}/company.sqlite");
+        let company: String =
+            db.query_row("SELECT name FROM companies WHERE id=?1", [id], |r| r.get(0))?;
         copy(&root.join(&path), &dest.join(&path), progress).map_err(|e| {
             if matches!(e, Error::Cancelled) {
                 e
             } else {
-                Error::Source(path)
+                Error::Company(company)
             }
         })?;
     }

@@ -325,6 +325,52 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
 }
 
 #[test]
+fn another_file_is_allowed_only_before_the_first_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("to");
+    let p = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let password = zerohead_store::new_token().into();
+    for label in ["First", "Second"] {
+        let source = Arc::new(Store::open(temp.path().join(label)).unwrap());
+        source.create_company(label).unwrap();
+        if label == "First" {
+            Connection::open(source.root().join("instance.sqlite"))
+                .unwrap()
+                .execute("INSERT INTO had_list VALUES (1,'source','list')", [])
+                .unwrap();
+        }
+        let file = temp.path().join(format!("{label}.age"));
+        export(&ExportHold::take(source).unwrap(), &file, &password, &p).unwrap();
+        let store = Store::open(&home).unwrap();
+        if label == "Second" {
+            assert!(matches!(
+                prepare(&store, &file, &password, &p),
+                Err(Error::Replace)
+            ));
+        }
+        prepare_replacing(&store, &file, &password, &p, true).unwrap();
+        drop(store);
+        apply_pending(&home).unwrap();
+        completed_start(&home).unwrap();
+        let store = Store::open(&home).unwrap();
+        assert_eq!(store.list_companies().unwrap()[0].name, label);
+        assert_eq!(
+            store.account_last().unwrap().had,
+            Some(("source".into(), "list".into()))
+        );
+        assert!(store.can_restore().unwrap());
+    }
+    let store = Store::open(&home).unwrap();
+    start_here(&store, true).unwrap();
+    store.hold_agents(HoldReason::Elsewhere, None).unwrap();
+    assert!(!store.can_restore().unwrap());
+    assert_eq!(checklist(&store).unwrap().previous.len(), 2);
+}
+
+#[test]
 fn cancel_mid_write_publishes_nothing_and_keeps_other_holds() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(temp.path().join("data")).unwrap());

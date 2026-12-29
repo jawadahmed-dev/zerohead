@@ -146,6 +146,9 @@ pub fn prepare_replacing(
         return Err(Error::Companies);
     }
     let home = store.root();
+    if installed(home) && store.restore_marked() {
+        completed_start(home)?;
+    }
     if home.join(ACCEPTED).try_exists()? {
         completed_start(home)?;
     }
@@ -494,6 +497,11 @@ pub fn checklist(store: &Store) -> Result<RestoreChecklist> {
         Some(json) => serde_json::from_str(&json).map_err(|_| Error::Damaged)?,
         None => RestoreChecklist::default(),
     };
+    if store.root().join(ACCEPTED).is_file() && store.root().join(INSTALLED).join("old").is_dir() {
+        let mut previous = describe(&store.root().join(INSTALLED).join("old"))?;
+        previous.name = format!("{INSTALLED}/old");
+        list.previous.push(previous);
+    }
     list.held = store.restore_marked()
         || store
             .agent_holds()?
