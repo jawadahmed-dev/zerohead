@@ -184,6 +184,9 @@ def measure(app, screen, name):
     screen.save(last, f"{name}-last")
     rows, columns = numpy.where(drawn)
     app.corner = (int(numpy.percentile(columns, 0.5)) * 3, int(numpy.percentile(rows, 0.5)) * 3)
+    with open(OUT / f"{name}.txt", "w") as course:
+        # How much of the finished picture was still missing, at every look.
+        course.writelines(f"{at:.3f} {left:.3f}\n" for (at, _), left in zip(frames, away))
     return {"window": round(frames[window][0], 2), "done": round(frames[done][0], 2), "looks": round(len(frames) / frames[-1][0])}
 
 
@@ -192,12 +195,41 @@ def open_chat(app, screen):
     from pynput.mouse import Button, Controller
     mouse = Controller()
     x, y = screen.all["left"] + app.corner[0] + 130, screen.all["top"] + app.corner[1]
-    for down in (262, 290):
-        mouse.position = (x, y + down)
+    # Twice, because the first press may only bring the window forward.
+    for _ in range(2):
+        mouse.position = (x, y + 308)
         time.sleep(0.4)
         mouse.click(Button.left)
         time.sleep(2)
     time.sleep(8)
+
+
+def tries(app, screen, work, result):
+    """Other ways to start the same app. TEMPORARY."""
+    lib = next(p for p in app.root.rglob("modules") if p.parent.name == "lib").parent
+    print("archives that came with it:", [str(p) for p in lib.rglob("*.jsa")], flush=True)
+    listed, archive = work / "classes.lst", work / "app.jsa"
+    def go(name, flags, starts=4):
+        app.env["JAVA_TOOL_OPTIONS"] = flags
+        got = []
+        for turn in range(starts):
+            got.append(measure(app, screen, f"try-{name}-{turn}"))
+            app.stop()
+        result[f"try-{name}"] = got
+        print("try", name, got, flush=True)
+    go("log", f"-Xlog:class+load,gc:file={(OUT / 'load.log').as_posix()}:uptime:filecount=0", 1)
+    go("list", f"-XX:DumpLoadedClassList={listed}", 1)
+    said = subprocess.run(app.command, env={**app.env, "JAVA_TOOL_OPTIONS": f"-Xshare:dump -XX:SharedClassListFile={listed} -XX:SharedArchiveFile={archive}"}, capture_output=True, text=True, timeout=300)
+    (OUT / "dump.log").write_text(said.stdout + said.stderr)
+    print("archive", said.returncode, archive.exists() and archive.stat().st_size, flush=True)
+    go("plain", "-Dnothing=1")
+    if archive.exists():
+        go("archive", f"-XX:SharedArchiveFile={archive} -Xlog:cds:file={(OUT / 'cds.log').as_posix()}")
+        go("archive-c1", f"-XX:SharedArchiveFile={archive} -XX:TieredStopAtLevel=1")
+        go("archive-heap", f"-XX:SharedArchiveFile={archive} -Xms96m")
+        go("archive-log", f"-XX:SharedArchiveFile={archive} -Xlog:class+load,class+init=info,gc:file={(OUT / 'load-archive.log').as_posix()}:uptime:filecount=0", 1)
+    go("c1", "-XX:TieredStopAtLevel=1")
+    del app.env["JAVA_TOOL_OPTIONS"]
 
 
 def main():
@@ -267,7 +299,9 @@ def main():
     # As an installer leaves it: files nobody has read yet.
     shutil.copytree(said.new, work / "installed", symlinks=True)
     program = next(p for p in ((work / "installed" / n) for n in ("zerohead-desktop.exe", "Contents/MacOS/zerohead", "bin/zerohead")) if p.exists())
+    new_root = work / "installed"
     new = App("new", [str(program)], {"ZEROHEAD_HOME": str(home), "ZEROHEAD_APP_HOME": str(folder)})
+    new.root = new_root
 
     result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
     try:
@@ -287,6 +321,8 @@ def main():
             result[f"{app.name}_chat"] = app.memory()
             print(app.name, "chat", result[f"{app.name}_chat"], flush=True)
             app.stop()
+        if os.environ.get("TRY"):
+            tries(new, screen, work, result)
     finally:
         (OUT / "result.json").write_text(json.dumps(result, indent=1))
         for app in (old, new):

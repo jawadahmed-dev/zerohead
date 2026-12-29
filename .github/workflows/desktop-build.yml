@@ -188,6 +188,7 @@ jobs:
       - name: Measure
         env:
           STARTS: ${{ inputs.starts }}
+          TRY: 1
         run: |
           case "$SYSTEM" in
             linux*) file=.deb sum=684cd5163f5dc76752f915b31eb07f4788fe18f9becea8a0292a0ab46e8d8c44 python=python3 ext='' ;;
