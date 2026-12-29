@@ -164,6 +164,8 @@ export interface OutsideAction {
   bot: string;
   /** The bot that asked it, then the one that asked that one. */
   for: readonly string[];
+  /** The bot's own tool asks before it does something. Then nothing goes to an app, and this is its name. */
+  tool?: string;
   /** For which task. */
   task: string;
   task_number?: number;
@@ -187,5 +189,9 @@ export interface OutsideContent {
   more?: { chars: number; busy: boolean; failed: boolean; onShow: () => void };
 }
 
-/** The first part of what is sent can be read. Before that nothing can be approved. */
-export const canBeRead = ({ content }: Pick<OutsideAction, "content">): boolean => !content || content.state === "ready";
+/**
+ * The first part of what is sent can be read, and all of what a tool wants to do. Before that nothing
+ * can be approved.
+ */
+export const canBeRead = ({ content, tool }: Pick<OutsideAction, "content" | "tool">): boolean =>
+  !content || (content.state === "ready" && !(tool && content.more));

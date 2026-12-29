@@ -200,12 +200,12 @@ pub fn asked_line(approval: &Approval, bot: &str) -> Option<String> {
     )
 }
 
-/// It goes outside, in work another bot asked for. Then every word of it is shown first.
+/// It goes outside, in work another bot asked for, or the agent's own tool asks before it does
+/// something. Then every word of it is shown first.
 pub fn is_asked_outside(approval: &Approval) -> bool {
-    approval
-        .handoff
-        .as_ref()
-        .is_some_and(|handoff| handoff.destination.is_some())
+    let handoff = approval.handoff.as_ref();
+    handoff.is_some_and(|handoff| handoff.destination.is_some())
+        || crate::actions::is_tool_question(approval.external.as_ref())
 }
 
 /// Something only the dialogs of this file show rightly.
@@ -325,19 +325,31 @@ pub struct Exact {
     payload: Option<ApprovalPayload>,
     loading: bool,
     failed: bool,
+    /// The agent's own tool that asks. What it wants to do is read to its end, not only its
+    /// beginning.
+    tool: Option<String>,
 }
 
 impl Exact {
-    pub fn loading() -> Self {
+    pub fn loading(approval: &Approval) -> Self {
+        let external = approval.external.as_ref();
+        let external = external.filter(|call| crate::actions::is_tool_question(Some(call)));
         Self {
             loading: true,
+            tool: external.map(|call| clean(&call.connector_name)),
             ..Self::default()
         }
     }
 
+    /// `whole` for the first request.
+    pub fn at_once(&self) -> Option<bool> {
+        self.tool.is_some().then_some(true)
+    }
+
     /// Nothing can be approved that could not be read.
     pub fn can_be_read(&self) -> bool {
-        self.payload.is_some()
+        let more = self.payload.as_ref().map(|payload| payload.more);
+        more.is_some_and(|more| !more || self.tool.is_none())
     }
 
     /// The button under the words, when there is one.
@@ -358,7 +370,7 @@ impl Exact {
         self.button()?;
         self.loading = true;
         self.failed = false;
-        Some(self.payload.is_some().then_some(true))
+        Some(self.payload.is_some().then_some(true).or(self.at_once()))
     }
 
     pub fn arrived(&mut self, result: Result<ApprovalPayload, String>) {
@@ -390,6 +402,9 @@ impl Exact {
             );
         };
         fact("Asked by", asker_chain(bot, approval));
+        if let Some(tool) = &self.tool {
+            fact("Tool", tool.clone());
+        }
         if let Some(task) = for_task(approval) {
             fact("For", task);
         }
@@ -409,6 +424,16 @@ impl Exact {
             lines.push(muted_line(fit(&format!("{label}:"), width), palette));
             lines.extend(word_for_word(&part.text, width, palette));
         }
+        let of_tool = self.tool.as_ref().map(|tool| {
+            let words = match &self.payload {
+                None if self.loading => "Loading what {} wants to do…",
+                None => {
+                    "What {} wants to do could not be loaded, so you can’t approve it yet."
+                }
+                Some(_) => "This is everything {} said about it.",
+            };
+            words.replace("{}", tool)
+        });
         let words = match &self.payload {
             None if self.loading => "Loading what would be sent…",
             None => "What would be sent could not be loaded, so you can’t approve it yet.",
@@ -424,7 +449,7 @@ impl Exact {
             Some(payload) if payload.parts.is_empty() => "No words are sent with it.",
             Some(_) => "This is exactly what is sent.",
         };
-        lines.extend(wrapped(words, width, palette));
+        lines.extend(wrapped(of_tool.as_deref().unwrap_or(words), width, palette));
         if let Some(label) = self.button() {
             lines.push(Line::from(button(&label, focused, palette)));
         }

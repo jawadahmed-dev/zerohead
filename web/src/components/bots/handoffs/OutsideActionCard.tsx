@@ -65,7 +65,11 @@ export function OutsideActionCard({ action, now, main = false, settled, onApprov
  */
 export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; lead?: readonly Fact[] }) {
   const inSheet = useInSheet();
-  const facts: Fact[] = [
+  const { tool } = action;
+  const facts: Fact[] = tool ? [
+    ...(inSheet ? [] : [{ label: "Asked by", value: <span dir="auto">{outsideAsker(action)}</span> }]),
+    { label: "Tool", value: <span dir="auto">{tool}</span> },
+  ] : [
     { label: "Asked by", value: <span dir="auto">{outsideAsker(action)}</span> },
     { label: "For", value: <span dir="auto">{outsideTask(action)}</span> },
     { label: "Goes to", value: <span dir="auto">{action.to}</span> },
@@ -80,8 +84,10 @@ export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; l
         ? "This is the beginning, word for word."
         : action.sends.length === 0
           ? "No words are sent with it."
-          : "This is exactly what is sent.";
-  const rest = content ? <Rest content={content} inSheet={inSheet} /> : null;
+          : tool
+            ? `This is everything ${tool} said about it.`
+            : "This is exactly what is sent.";
+  const rest = content ? <Rest content={content} inSheet={inSheet} what={tool ? `what ${tool} wants to do` : "what would be sent"} /> : null;
   if (inSheet) {
     return (
       <>
@@ -121,13 +127,13 @@ export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; l
 }
 
 /** The words that are still on their way, could not be loaded, or go on after what is shown. */
-function Rest({ content: { state, onRetry, more }, inSheet }: { content: OutsideContent; inSheet: boolean }) {
+function Rest({ content: { state, onRetry, more }, inSheet, what }: { content: OutsideContent; inSheet: boolean; what: string }) {
   const small = inSheet ? "tk-note" : "chat-small";
-  if (state === "loading") return <p className={small} role="status">Loading what would be sent…</p>;
+  if (state === "loading") return <p className={small} role="status">Loading {what}…</p>;
   if (state === "failed") {
     return (
       <div className="handoff-rest" role="alert">
-        <p className={small}>What would be sent could not be loaded, so you can’t approve it yet.</p>
+        <p className={small}>{what.charAt(0).toUpperCase() + what.slice(1)} could not be loaded, so you can’t approve it yet.</p>
         {onRetry ? <button type="button" className="btn btn-plain" onClick={onRetry}>Try again</button> : null}
       </div>
     );

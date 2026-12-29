@@ -44,25 +44,43 @@ const PAYLOAD: ApprovalPayload = {
   chars: 60,
 };
 
+async function open(payload: () => ApprovalPayload) {
+  await renderInShell({
+    entry: "/approvals/ap-tool",
+    routes: [{ path: "approvals/:approvalId", element: <ApprovalDetailPage /> }],
+    serverApiLevel: 90,
+    handlers: {
+      "agents.list": () => ({ agents: [ADA] }),
+      "agents.get": () => ({ agent: ADA }),
+      "tasks.list": () => ({ tasks: [] }),
+      "approvals.list": () => ({ approvals: [QUESTION] }),
+      "approvals.get": () => ({ approval: QUESTION }),
+      "approvals.payload": payload,
+    },
+  });
+  return within(screen.getByRole("main"));
+}
+
 describe("a question of an agent's own tool", () => {
   it("can be approved only with every word of it on the screen", async () => {
-    await renderInShell({
-      entry: "/approvals/ap-tool",
-      routes: [{ path: "approvals/:approvalId", element: <ApprovalDetailPage /> }],
-      serverApiLevel: 90,
-      handlers: {
-        "agents.list": () => ({ agents: [ADA] }),
-        "agents.get": () => ({ agent: ADA }),
-        "tasks.list": () => ({ tasks: [] }),
-        "approvals.list": () => ({ approvals: [QUESTION] }),
-        "approvals.get": () => ({ approval: QUESTION }),
-        "approvals.payload": () => PAYLOAD,
-      },
-    });
-    const main = within(screen.getByRole("main"));
-    await userEvent.click(await main.findByRole("button", { name: "Approve" }));
-    const confirm = await screen.findByRole("button", { name: "Confirm approval" });
-    // Either the change is there to read, or it cannot be approved here.
-    await waitFor(() => expect(document.body.textContent!.includes("poster,0.00") || confirm.hasAttribute("disabled")).toBe(true));
+    const main = await open(() => PAYLOAD);
+    expect(await main.findByText("poster,0.00")).toBeInTheDocument();
+    expect(main.getByText("This is everything Gemini CLI said about it.")).toBeInTheDocument();
+    await userEvent.click(main.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByRole("button", { name: "Confirm approval" })).toBeEnabled();
+    expect(screen.getByText(/goes on with your answer/)).toBeInTheDocument();
   });
+
+  it("offers no Approve while only its beginning is there, or nothing", async () => {
+    const main = await open(() => ({ ...PAYLOAD, more: true, chars: 64_000 }));
+    await main.findByText("poster,0.00");
+    expect(main.getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  it("offers no Approve when it cannot be loaded", async () => {
+    const main = await open(() => { throw new Error("gone"); });
+    await waitFor(() => expect(main.getByText(/wants to do could not be loaded/)).toBeInTheDocument(), { timeout: 10_000 });
+    expect(main.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(main.getByRole("button", { name: "Reject" })).toBeEnabled();
+  }, 15_000);
 });

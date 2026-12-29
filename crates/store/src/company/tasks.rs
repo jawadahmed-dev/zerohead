@@ -25,6 +25,9 @@ pub(super) mod conversations;
 /// The engine's note on a task it marked done after a run. The app and the terminal say it as
 /// it is (`web/src/lib/whatHappened.ts`, `crates/tui/src/what_happened.rs`).
 pub const AUTO_DONE_NOTE: &str = "Marked done: the run finished and nothing was left to do.";
+/// The same end of a run in which the agent's tool was not allowed to do something.
+pub const NOT_ALLOWED_NOTE: &str = "Not marked done: something the agent wanted to do was not \
+allowed. Write what it should do instead, or close the task.";
 
 /// What `create_task` needs.
 #[derive(Debug, Clone)]
@@ -810,6 +813,9 @@ impl CompanyDb {
     /// or after this one or is still going (only the newest run closes its task). A tie on
     /// `created_at` (`>=`) keeps the task open on purpose. Writes `task.auto_done` and
     /// the engine's note as a comment, and releases waiting parents and dependents.
+    ///
+    /// When the owner did not allow something the agent's own tool wanted to do in this run, the
+    /// task waits for him In review instead, with a note, and nothing is released.
     pub fn auto_done_task(&self, run: &Run) -> Result<Option<(Task, TaskComment)>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -882,8 +888,14 @@ impl CompanyDb {
         if !nothing_pending {
             return Ok(None);
         }
+        let refused = super::tool_questions::was_refused(tx, &run.id)?;
+        let (status, action, note) = if refused {
+            (TaskStatus::InReview, "task.updated", NOT_ALLOWED_NOTE)
+        } else {
+            (TaskStatus::Done, "task.auto_done", AUTO_DONE_NOTE)
+        };
         let patch = TaskPatch {
-            status: Some(TaskStatus::Done),
+            status: Some(status),
             ..TaskPatch::default()
         };
         let (before, task) = update_task_inner(tx, task_id, patch)?;
@@ -892,7 +904,7 @@ impl CompanyDb {
         insert_activity(
             tx,
             &Actor::System,
-            "task.auto_done",
+            action,
             "task",
             task_id.as_str(),
             json!({"run_id": run.id, "status": {"from": before.status, "to": task.status}}),
@@ -903,7 +915,7 @@ impl CompanyDb {
             id: CommentId::new(),
             task_id: task_id.clone(),
             author: Actor::System,
-            body: AUTO_DONE_NOTE.to_owned(),
+            body: note.to_owned(),
             invocation: None,
             created_at: now,
         };
@@ -920,15 +932,13 @@ impl CompanyDb {
             json!({"comment_id": comment.id}),
             now,
         )?;
-        emit_closure_wakeups(
-            tx,
-            &before,
-            &task,
-            &Actor::Agent(run.agent_id.clone()),
-            Some(&run.id),
-            now,
-        )?;
-        super::inbox::sync_task_inbox(tx, Some(&before), &task, &Actor::System, now)?;
+        let agent = Actor::Agent(run.agent_id.clone());
+        if !refused {
+            emit_closure_wakeups(tx, &before, &task, &agent, Some(&run.id), now)?;
+        }
+        // What waits for him In review is in his Inbox as if the agent had put it there.
+        let by = if refused { agent } else { Actor::System };
+        super::inbox::sync_task_inbox(tx, Some(&before), &task, &by, now)?;
         Ok(Some((task, comment)))
     }
 

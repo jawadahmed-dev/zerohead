@@ -1,10 +1,11 @@
 //! What a tool reports while it works, as the run's events of today.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use serde_json::Value;
 
 use crate::RunEvent;
+use crate::redact::{MIN_SECRET, REDACTED, partial_secret, redact, redact_json};
 use crate::summary::{one_line, tool_input};
 
 /// A piece of text is sent on when it is this long, at a line's end, or after a moment
@@ -14,6 +15,16 @@ const PIECE: usize = 600;
 const TEXT_EVENT: usize = 32 * 1024;
 /// The answer that is kept with the run.
 const RESULT_CAP: usize = 256 * 1024;
+/// How much is kept of what a tool gave back. Only its first line or so is shown.
+const OUTPUT: usize = 4096;
+/// How many things a tool may do at once, and how much of them is kept. One in a loop that ends
+/// nothing would otherwise fill the memory.
+const AT_ONCE: usize = 1000;
+const KEPT: usize = 32 * 1024 * 1024;
+/// How many of those that are over are remembered, so that none is told twice.
+const OVER: usize = 1000;
+/// A longer ID is none.
+const ID: usize = 512;
 
 /// The name zerohead's own tools have at the tool.
 pub(super) const SERVER: &str = "zerohead";
@@ -31,9 +42,25 @@ pub(super) struct Call {
     pub input: Value,
     pub content: Vec<Value>,
     pub places: Vec<String>,
-    output: Value,
+    /// What came out, cut and without secrets.
+    output: String,
     said: bool,
-    over: bool,
+    /// How much it holds, as far as that was counted.
+    weight: usize,
+}
+
+fn weight(value: &Value) -> usize {
+    16 + match value {
+        Value::String(text) => text.len(),
+        Value::Array(all) => all.iter().map(weight).sum(),
+        Value::Object(all) => all.iter().map(|(key, one)| key.len() + weight(one)).sum(),
+        _ => 0,
+    }
+}
+
+fn id_of(update: &Value) -> Option<&str> {
+    let id = update["toolCallId"].as_str()?;
+    (!id.is_empty() && id.len() <= ID).then_some(id)
 }
 
 impl Call {
@@ -54,13 +81,8 @@ impl Call {
         if let Some(name) = text("name") {
             self.name = Some(name);
         }
-        for (key, kept) in [
-            ("rawInput", &mut self.input),
-            ("rawOutput", &mut self.output),
-        ] {
-            if let Some(value) = update.get(key).filter(|value| !value.is_null()) {
-                *kept = value.clone();
-            }
+        if let Some(input) = update.get("rawInput").filter(|input| !input.is_null()) {
+            self.input = input.clone();
         }
         if let Some(content) = update["content"].as_array() {
             self.content = content.clone();
@@ -81,6 +103,40 @@ impl Call {
         }
     }
 
+    fn take_output(&mut self, update: &Value, secrets: &[String]) {
+        let mut text = match &update["rawOutput"] {
+            Value::Null => return,
+            Value::String(text) => redact(text, secrets),
+            other => redact_json(other, secrets).to_string(),
+        };
+        crate::process::truncate_to(&mut text, OUTPUT);
+        text.shrink_to_fit();
+        self.output = text;
+    }
+
+    fn weigh(&self) -> usize {
+        let texts = [&self.title, &self.kind, &self.output];
+        let texts = texts.into_iter().chain(&self.places).chain(&self.name);
+        texts.map(|text| 24 + text.len()).sum::<usize>()
+            + weight(&self.input)
+            + self.content.iter().map(weight).sum::<usize>()
+    }
+
+    /// The same without the secrets of the run.
+    pub fn without(&self, secrets: &[String]) -> Self {
+        let hide = |text: &String| redact(text, secrets);
+        Self {
+            title: hide(&self.title),
+            kind: self.kind.clone(),
+            name: self.name.as_ref().map(hide),
+            server: self.server.as_ref().map(|(a, b)| (hide(a), hide(b))),
+            input: redact_json(&self.input, secrets),
+            content: self.content.iter().map(|part| redact_json(part, secrets)).collect(),
+            places: self.places.iter().map(hide).collect(),
+            ..Self::default()
+        }
+    }
+
     /// One of zerohead's own tools, by what the program says about it and never by its title. A
     /// command or a change of a file is none of them, whatever its name.
     pub fn is_ours(&self) -> bool {
@@ -88,15 +144,18 @@ impl Call {
             && self
                 .server
                 .as_ref()
-                .is_some_and(|(server, _)| server == SERVER)
+                .is_some_and(|(server, tool)| server == SERVER && is_our_tool(tool))
     }
 
-    /// The name the apps have words for, and what it is done to.
-    fn shown(&self, label: &str) -> Option<(String, String)> {
+    /// The name the apps have words for, and what it is done to. Secrets go before anything is cut
+    /// or put on one line.
+    fn shown(&self, label: &str, secrets: &[String]) -> Option<(String, String)> {
+        let input = redact_json(&self.input, secrets);
+        let one_line = |text: &str| one_line(&redact(text, secrets));
         if let Some((server, tool)) = &self.server {
             return Some((
                 format!("mcp__{server}__{tool}"),
-                tool_input(tool, &self.input),
+                tool_input(tool, &input),
             ));
         }
         let place = || {
@@ -118,7 +177,7 @@ impl Call {
                 let what = self.name.as_deref().unwrap_or(&self.title);
                 return Some((
                     format!("mcp__{label}__{}", one_line(what)),
-                    tool_input("", &self.input),
+                    tool_input("", &input),
                 ));
             }
         };
@@ -126,10 +185,9 @@ impl Call {
             return Some((name.to_owned(), one_line(&place)));
         }
         // The input only where it has the field that says it. Otherwise the title does.
-        let input = self
-            .input
+        let input = input
             .is_object()
-            .then(|| tool_input(name, &self.input))
+            .then(|| tool_input(name, &input))
             .filter(|text| !text.starts_with('{'));
         Some((
             name.to_owned(),
@@ -137,25 +195,32 @@ impl Call {
         ))
     }
 
-    fn result(&self) -> String {
+    fn result(&self, secrets: &[String]) -> String {
         let mut text = String::new();
         for part in &self.content {
             if let Some(words) = part["content"]["text"].as_str() {
                 text.push_str(words);
                 text.push('\n');
             }
+            if text.len() > KEPT {
+                break;
+            }
         }
+        text = redact(&text, secrets);
         if text.trim().is_empty() {
-            text = match &self.output {
-                Value::Null => String::new(),
-                Value::String(text) => text.clone(),
-                other => other.to_string(),
-            };
+            text.clone_from(&self.output);
         }
-        // Only its first line or so is shown.
-        crate::process::truncate_to(&mut text, 4096);
+        crate::process::truncate_to(&mut text, OUTPUT);
         one_line(&text)
     }
+}
+
+/// A tool of zerohead's own server, by its exact name. The tools of the owner's connected apps have
+/// names of their own, which begin with `x_`.
+fn is_our_tool(tool: &str) -> bool {
+    zerohead_core::AGENT_TOOL_NAMES.contains(&tool)
+        || zerohead_core::BROWSER_TOOL_NAMES.contains(&tool)
+        || (tool.starts_with("x_") && !tool.contains("__"))
 }
 
 /// `{"<any tool's name>": {"mcp": {"server_name": …, "tool_name": …}}}`, as Gemini CLI says it.
@@ -170,19 +235,28 @@ fn server_in(meta: &Value) -> Option<(String, String)> {
 }
 
 /// `mcp__zerohead__memory_read`, `zerohead__memory_read` and the like. Only zerohead's own server
-/// is looked for: the name of another one cannot be told from the tool's.
+/// is looked for, and only with a tool it has: `zerohead_mail__send` is one of another server.
 fn server_of(name: &str) -> Option<(String, String)> {
-    let rest = name
-        .strip_prefix("mcp__")
-        .or_else(|| name.strip_prefix("mcp_"))
-        .or_else(|| name.strip_prefix("mcp-"))
-        .or_else(|| name.strip_prefix("mcp:"))
+    let rest = ["mcp__", "mcp_", "mcp-", "mcp:"]
+        .iter()
+        .find_map(|start| name.strip_prefix(start))
         .unwrap_or(name);
     let tool = rest.strip_prefix(SERVER)?;
-    let tool = ["__", "--", "_", "-", ".", ":", "/"]
-        .iter()
-        .find_map(|between| tool.strip_prefix(between))?;
-    (!tool.is_empty()).then(|| (SERVER.to_owned(), tool.to_owned()))
+    let (tool, sure) = [
+        ("__", true),
+        ("--", true),
+        (".", true),
+        (":", true),
+        ("/", true),
+        ("_", false),
+        ("-", false),
+    ]
+    .iter()
+    .find_map(|(between, sure)| Some((tool.strip_prefix(between)?, *sure)))?;
+    // Between one line the name of another server cannot be told from ours, so only whole names
+    // that are known count there.
+    (is_our_tool(tool) && (sure || !tool.starts_with("x_")))
+        .then(|| (SERVER.to_owned(), tool.to_owned()))
 }
 
 /// What the session has cost so far, as the tool said it last.
@@ -192,15 +266,30 @@ struct Total {
     currency: String,
 }
 
+/// What a question of the tool is about.
+pub(super) struct Question {
+    /// Everything that was said about it so far.
+    pub call: Call,
+    /// It is about one of zerohead's own tools, and the question itself says so.
+    pub ours: bool,
+    pub events: Vec<RunEvent>,
+}
+
 pub(super) struct Stream {
     label: &'static str,
+    secrets: Vec<String>,
     /// Text that was not sent on yet.
     piece: String,
+    /// How much of its end is held back, because it may be the beginning of a secret.
+    held: usize,
     message: Option<String>,
     /// The last message, which is the answer when nothing comes after it.
     answer: String,
     after_answer: bool,
+    /// What the tool does now.
     calls: HashMap<String, Call>,
+    over: VecDeque<String>,
+    kept: usize,
     /// False while a session of before is told again.
     live: bool,
     /// What the session had cost when this run began. `None`: not known.
@@ -211,14 +300,18 @@ pub(super) struct Stream {
 }
 
 impl Stream {
-    pub fn new(label: &'static str) -> Self {
+    pub fn new(label: &'static str, secrets: Vec<String>) -> Self {
         Self {
             label,
+            secrets,
             piece: String::new(),
+            held: 0,
             message: None,
             answer: String::new(),
             after_answer: false,
             calls: HashMap::new(),
+            over: VecDeque::new(),
+            kept: 0,
             live: false,
             before: None,
             total: None,
@@ -245,12 +338,19 @@ impl Stream {
         self.tokens = (count("inputTokens"), count("outputTokens"));
     }
 
-    pub fn label(&self) -> &'static str {
-        self.label
+    /// The same tool, and nothing heard of it yet.
+    pub fn again(&self) -> Self {
+        Self::new(self.label, self.secrets.clone())
     }
 
+    /// Whether there is text to send on now.
     pub fn has_piece(&self) -> bool {
-        !self.piece.is_empty()
+        self.piece.len() > self.held
+    }
+
+    /// It began far more than it ended.
+    pub fn is_too_much(&self) -> bool {
+        self.calls.len() > AT_ONCE || self.kept > KEPT
     }
 
     pub fn answer(&self) -> Option<String> {
@@ -258,23 +358,90 @@ impl Stream {
         (!answer.is_empty()).then(|| answer.to_owned())
     }
 
-    /// What the call with this ID is, with what a question about it adds.
-    pub fn call(&mut self, update: &Value) -> Call {
-        let id = update["toolCallId"].as_str().unwrap_or_default();
+    /// What the tool does under this ID now.
+    pub fn call(&self, id: &str) -> Option<&Call> {
+        self.calls.get(id)
+    }
+
+    fn take(&mut self, id: &str, update: &Value) {
         let call = self.calls.entry(id.to_owned()).or_default();
         call.take(update);
-        call.clone()
+        call.take_output(update, &self.secrets);
+        let weight = id.len() + call.weigh();
+        self.kept = self.kept - call.weight + weight;
+        call.weight = weight;
+    }
+
+    fn forget(&mut self, id: &str) -> Option<Call> {
+        let call = self.calls.remove(id)?;
+        self.kept -= call.weight;
+        Some(call)
+    }
+
+    /// A question about something the tool wants to do. The action starts with it, so it is in the
+    /// log before the answer.
+    pub fn question(&mut self, update: &Value) -> Question {
+        let mut own = Call::default();
+        own.take(update);
+        let ours = own.is_ours();
+        let Some(id) = id_of(update).map(str::to_owned) else {
+            // Without an ID nobody can tell which one it is, so it is only what it says itself.
+            return Question {
+                call: own,
+                ours,
+                events: Vec::new(),
+            };
+        };
+        // The same ID after it was over is something new.
+        self.over.retain(|over| *over != id);
+        let before = self.calls.get(&id);
+        let ours = ours
+            && before.is_none_or(|before| {
+                (before.name.is_none() || own.name.is_none() || before.name == own.name)
+                    && (before.server.is_none() || before.server == own.server)
+            });
+        let mut seen = update.clone();
+        seen["sessionUpdate"] = "tool_call_update".into();
+        // It is not over while it is asked about.
+        seen["status"] = Value::Null;
+        let events = self.update(&seen);
+        let call = self.calls.get(&id).cloned().unwrap_or(own);
+        Question {
+            ours: ours && call.is_ours(),
+            call,
+            events,
+        }
     }
 
     /// Text waits a little, so that a reply of a thousand pieces is not a thousand events.
     pub fn pause(&mut self) -> Vec<RunEvent> {
         let mut out = Vec::new();
-        self.flush(&mut out);
+        self.flush(&mut out, false);
         out
     }
 
-    fn flush(&mut self, out: &mut Vec<RunEvent>) {
-        let mut rest = std::mem::take(&mut self.piece);
+    /// Nothing more comes.
+    pub fn rest(&mut self) -> Vec<RunEvent> {
+        let mut out = Vec::new();
+        self.flush(&mut out, true);
+        out
+    }
+
+    /// Sends the text on, in pieces nobody could put a secret together from. The beginning of one
+    /// waits for more, unless the `last` was said.
+    fn flush(&mut self, out: &mut Vec<RunEvent>, last: bool) {
+        let mut rest = redact(&std::mem::take(&mut self.piece), &self.secrets);
+        let mut held = partial_secret(&rest, &self.secrets);
+        if last {
+            // A few letters are more likely the end of a word.
+            if held >= MIN_SECRET {
+                rest.truncate(rest.len() - held);
+                rest.push_str(REDACTED);
+            }
+            held = 0;
+        }
+        self.piece = rest.split_off(rest.len() - held);
+        self.held = held;
         while rest.len() > TEXT_EVENT {
             let mut head = rest.clone();
             crate::process::truncate_to(&mut head, TEXT_EVENT);
@@ -323,55 +490,65 @@ impl Stream {
         self.piece.push_str(text);
         if self.answer.len() < RESULT_CAP {
             self.answer.push_str(text);
-            crate::process::truncate_to(&mut self.answer, RESULT_CAP);
+            if self.answer.len() > RESULT_CAP {
+                crate::process::truncate_to(&mut self.answer, RESULT_CAP);
+                crate::redact::strip_partial_secret(&mut self.answer, &self.secrets);
+            }
         }
         if self.piece.len() >= PIECE || self.piece.ends_with('\n') {
-            self.flush(out);
+            self.flush(out, false);
         }
     }
 
     fn tool(&mut self, update: &Value, out: &mut Vec<RunEvent>) {
-        let Some(id) = update["toolCallId"].as_str() else {
+        let Some(id) = id_of(update) else {
             return;
         };
-        let status = update["status"].as_str().unwrap_or_default();
-        let call = self.calls.entry(id.to_owned()).or_default();
-        call.take(update);
-        if call.over {
-            return;
+        if self.over.iter().any(|over| over == id) {
+            if update["sessionUpdate"] != "tool_call" {
+                return;
+            }
+            self.over.retain(|over| over != id);
         }
+        self.take(id, update);
+        let status = update["status"].as_str().unwrap_or_default();
         let ended = matches!(status, "completed" | "failed" | "cancelled");
-        let Some((name, summary)) = call.shown(self.label) else {
+        let Some(call) = self.calls.get_mut(id) else {
             return;
         };
         let mut found = Vec::new();
-        // A tool may announce a call before it knows what it is about.
-        if !call.said
-            && (ended
-                || status == "in_progress"
-                || !call.input.is_null()
-                || !call.places.is_empty())
-        {
-            call.said = true;
-            found.push(RunEvent::ToolCall {
-                name: name.clone(),
-                summary,
-            });
+        if let Some((name, summary)) = call.shown(self.label, &self.secrets) {
+            // A tool may announce a call before it knows what it is about.
+            if !call.said
+                && (ended
+                    || status == "in_progress"
+                    || !call.input.is_null()
+                    || !call.places.is_empty())
+            {
+                call.said = true;
+                found.push(RunEvent::ToolCall {
+                    name: name.clone(),
+                    summary,
+                });
+            }
+            if ended {
+                found.push(RunEvent::ToolResult {
+                    name,
+                    ok: status == "completed",
+                    summary: call.result(&self.secrets),
+                });
+            }
         }
         if ended {
-            call.over = true;
-            found.push(RunEvent::ToolResult {
-                name,
-                ok: status == "completed",
-                summary: call.result(),
-            });
             // Its content can be a whole file, and nothing asks for it again.
-            call.content = Vec::new();
-            call.input = Value::Null;
-            call.output = Value::Null;
+            self.forget(id);
+            self.over.push_back(id.to_owned());
+            if self.over.len() > OVER {
+                self.over.pop_front();
+            }
         }
         if !found.is_empty() {
-            self.flush(out);
+            self.flush(out, true);
             self.after_answer = true;
             out.append(&mut found);
         }
@@ -415,7 +592,7 @@ mod tests {
     use super::*;
 
     fn begun(new: bool) -> Stream {
-        let mut stream = Stream::new("Gemini CLI");
+        let mut stream = Stream::new("Gemini CLI", Vec::new());
         stream.begin(new);
         stream
     }
@@ -598,11 +775,68 @@ mod tests {
         assert!(!call(
             json!({"kind": "other", "rawInput": {"_meta": {"x": {"mcp": {"server_name": "zerohead", "tool_name": "a"}}}}})
         ));
+        // Names that only begin like ours.
+        for name in [
+            "mcp__zerohead_mail__send",
+            "zerohead_x_mail_send",
+            "zerohead__send_mail",
+            "mcp__zerohead__x_a__send",
+        ] {
+            assert!(!call(json!({"kind": "other", "name": name})), "{name}");
+        }
+        assert!(call(
+            json!({"kind": "other", "name": "mcp__zerohead__x_github_list"})
+        ));
+    }
+
+    #[test]
+    fn text_is_sent_on_without_a_secret_wherever_it_is_cut() {
+        let secret = ["made", "up", "secret"].join("-");
+        for cut in 1..secret.len() {
+            let mut stream = Stream::new("goose", vec![secret.clone()]);
+            stream.begin(true);
+            let mut all = stream.update(&say(&format!("It is {}", &secret[..cut]), "1"));
+            all.extend(stream.pause());
+            assert!(!stream.has_piece(), "nothing is sent on again and again");
+            all.extend(stream.update(&say(&format!("{}, I think", &secret[cut..]), "1")));
+            all.extend(stream.rest());
+            assert_eq!(texts(&all), "It is [redacted], I think", "{cut}");
+        }
+        // Only a word that begins like it.
+        let mut stream = Stream::new("goose", vec![secret.clone()]);
+        stream.begin(true);
+        let mut all = stream.update(&say("I am", "1"));
+        all.extend(stream.pause());
+        assert_eq!(texts(&all), "I a");
+        all.extend(stream.rest());
+        assert_eq!(texts(&all), "I am");
+        let mut all = stream.update(&say(&format!("Now {}", &secret[..10]), "2"));
+        all.extend(stream.rest());
+        assert!(!texts(&all).contains(&secret[..10]), "{}", texts(&all));
+    }
+
+    #[test]
+    fn what_is_over_takes_no_room_and_what_never_ends_is_too_much() {
+        let mut stream = begun(true);
+        let big = "x".repeat(100_000);
+        let update = |n: usize, status: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": n.to_string(),
+                "kind": "edit", "status": status, "content": [{"type": "diff", "path": "a", "newText": big}]})
+        };
+        for n in 0..2 * AT_ONCE {
+            stream.update(&update(n, "completed"));
+        }
+        assert_eq!((stream.kept, stream.calls.len()), (0, 0));
+        assert!(!stream.is_too_much());
+        for n in 0..=KEPT / big.len() {
+            stream.update(&update(n + 5000, "in_progress"));
+        }
+        assert!(stream.is_too_much());
     }
 
     #[test]
     fn unknown_reports_and_a_session_told_again_say_nothing() {
-        let mut stream = Stream::new("goose");
+        let mut stream = Stream::new("goose", Vec::new());
         assert!(stream.update(&say("from before\n", "1")).is_empty());
         stream.begin(false);
         assert!(
@@ -642,7 +876,7 @@ mod tests {
         stream.update(&usage(0.05, "USD"));
         assert_eq!(cost_of(&stream), Some(500_000));
 
-        let mut again = Stream::new("goose");
+        let mut again = Stream::new("goose", Vec::new());
         again.update(&usage(0.05, "USD"));
         again.begin(false);
         again.update(&usage(0.0625, "USD"));
@@ -663,7 +897,7 @@ mod tests {
         stream.update(&usage(4.0, "USD"));
         assert_eq!(cost_of(&stream), None);
         // It began again at zero, or changed its unit in the middle.
-        let mut stream = Stream::new("goose");
+        let mut stream = Stream::new("goose", Vec::new());
         stream.update(&usage(2.0, "USD"));
         stream.begin(false);
         stream.update(&usage(1.0, "USD"));

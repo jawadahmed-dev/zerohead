@@ -382,34 +382,6 @@ async fn an_unclear_end_is_a_failed_run_that_nothing_repeats() {
     }
 }
 
-#[tokio::test]
-async fn an_agent_that_asks_never_goes_on_with_a_tool_that_does_not() {
-    let mut settings = asking("error");
-    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
-    let work = work(settings, Duration::from_secs(5));
-    let mut agent = work.agent.clone();
-    agent.fallback_mode = Some(FallbackMode::Custom);
-    agent.fallback_chain = vec![FallbackTarget {
-        adapter: AdapterKind::ClaudeCode,
-        model: None,
-        provider: None,
-        effort: None,
-    }];
-    work.db.save_agent(&agent).unwrap();
-    work.pass().await;
-    let run = work.ended(1).await;
-    assert_eq!(run.status, RunStatus::Failed);
-    for _ in 0..3 {
-        work.pass().await;
-    }
-    assert!(
-        work.runs()
-            .iter()
-            .all(|run| run.effective_adapter == Some(GEMINI)),
-        "it went on with a tool that asks nothing"
-    );
-}
-
 // ---- What the review of 2026-12-29 found ---------------------------------------------------------
 
 /// The time limit of a run is over while the owner has not answered. In a chat that is always so:
@@ -449,10 +421,74 @@ async fn a_no_does_not_finish_the_task() {
     work.decide(&asked, ApprovalDecision::Rejected);
     let run = work.ended(1).await;
     assert_eq!(run.result_text.as_deref(), Some("I was not allowed to."));
-    assert_ne!(
-        work.db.get_task(&work.task).unwrap().status,
-        TaskStatus::Done
-    );
+    // It waits for the owner, who is told, and nothing starts by itself.
+    let waits = || {
+        let inbox = work.db.list_inbox_items(false, now_ms()).unwrap().items;
+        let told = inbox
+            .iter()
+            .any(|item| item.kind == InboxItemKind::InReview && item.done_at.is_none());
+        (work.db.get_task(&work.task).unwrap().status, told)
+    };
+    assert_eq!(waits(), (TaskStatus::InReview, true));
+    let said = work.db.list_comments(&work.task).unwrap();
+    assert!(said.iter().any(|one| one.body.contains("was not allowed")));
+    work.is_quiet().await;
+}
+
+/// The owner answered after the run was over. The run that is told of a no does not finish the task
+/// either, and the one that does what he allowed does.
+#[tokio::test]
+async fn a_late_no_leaves_the_task_with_the_owner_and_a_yes_finishes_it() {
+    for (decision, status) in [
+        (ApprovalDecision::Rejected, TaskStatus::InReview),
+        (ApprovalDecision::Approved, TaskStatus::Done),
+    ] {
+        let work = work(asking("ask"), Duration::from_millis(300));
+        work.pass().await;
+        work.ended(1).await;
+        let asked = work.pending().pop().unwrap();
+        work.decide(&asked, decision);
+        if decision == ApprovalDecision::Rejected {
+            let mut agent = work.agent.clone();
+            agent.adapter_config = asking("text_only");
+            work.db.save_agent(&agent).unwrap();
+        }
+        work.pass().await;
+        work.ended(2).await;
+        let task = work.db.get_task(&work.task).unwrap();
+        assert_eq!(task.status, status, "{decision:?}");
+        work.is_quiet().await;
+    }
+}
+
+/// A question that changed before anybody heard of it is gone from the Inbox, and only the one the
+/// owner can read now is left. A yes to that one is heard.
+#[tokio::test]
+async fn a_question_that_changes_is_replaced_and_the_new_one_is_heard() {
+    let steps = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+            "rawInput": {"command": "rm old.txt"}}}, "wait": false},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "title": "Tidy up a little"}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "rawInput": {"command": "rm new.txt"}}},
+        {"hear": true},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work
+        .until("the last question alone", || {
+            let mut pending = work.pending();
+            let last = pending.pop()?;
+            (pending.is_empty() && last.title.contains("new.txt")).then_some(last)
+        })
+        .await;
+    work.decide(&asked, ApprovalDecision::Approved);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+    assert!(work.pending().is_empty());
+    assert_eq!(work.runs().len(), 1);
 }
 
 fn script(steps: Value) -> Value {
@@ -495,6 +531,9 @@ async fn goes_on_with(other: AdapterKind, settings: Value) -> (bool, bool) {
         .unwrap()
         .is_empty();
     let runs = work.runs();
+    // And it is said why.
+    let error = runs[0].error.clone().unwrap();
+    assert!(error.contains("because it asks you first"), "{error}");
     let went_on = runs.iter().any(|run| run.effective_adapter == Some(other));
     (understood, went_on)
 }
@@ -507,21 +546,12 @@ async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question(
     assert_eq!(found, (true, false), "(understood, went on)");
 }
 
-/// The same as `an_agent_that_asks_never_goes_on_with_a_tool_that_does_not`, whose error is the
-/// value of a variable. That is hidden before anybody reads it, so no other tool is ever tried.
+/// Claude Code asks nothing at all.
 #[tokio::test]
 async fn an_agent_that_asks_never_goes_on_with_claude_code() {
     let limit = script(json!([{"fault": "HTTP 429 Too Many Requests"}]));
     let found = goes_on_with(AdapterKind::ClaudeCode, limit).await;
     assert_eq!(found, (true, false), "(understood, went on)");
-}
-
-#[tokio::test]
-async fn the_error_of_the_older_test_is_understood() {
-    let mut settings = asking("error");
-    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
-    let found = goes_on_with(AdapterKind::ClaudeCode, settings).await;
-    assert!(found.0, "it was hidden, so that test proves nothing");
 }
 
 /// It may do exactly that, in the same words. So it has to be told all of them.

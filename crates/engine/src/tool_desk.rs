@@ -1,20 +1,26 @@
 //! Where a tool's questions go (`plan/61` §16): the tool of an agent that is set to ask waits here
-//! until the owner has answered in the Inbox. The run goes on meanwhile. After ten minutes it ends,
-//! and his answer starts another one, which may do exactly that action once.
+//! until the owner has answered in the Inbox. The run goes on meanwhile. After nine minutes, or
+//! before its own time is up, it ends, and his answer starts another one, which may do exactly that
+//! action once.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use sha2::{Digest, Sha256};
-use zerohead_core::{ApprovalId, Event, RunId};
+use tokio::task::JoinHandle;
+use zerohead_core::{Approval, ApprovalId, Event, RunId};
 use zerohead_runner::acp::{DeskAnswer, OwnerDesk, ToolAsk};
-use zerohead_store::{ExternalRequest, TOOL_ACTION, ToolAnswer};
+use zerohead_store::{CompanyDb, ExternalRequest, TOOL_ACTION, ToolAnswer};
 
 use crate::approvals::ApprovalAsk;
 use crate::{Engine, EngineError, RunContext};
 
-/// How long a run waits for the owner.
-pub(crate) const WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long a run waits for the owner. Less than a reply in a chat may take
+/// (`zerohead_store::TALK_LIMIT_MS`).
+pub(crate) const WAIT: Duration = Duration::from_secs(9 * 60);
+/// A question lets go this long before the time limit of its run. A run that ends at its limit
+/// could go on by itself (`plan/57`), and nobody would hear the answer.
+const BEFORE_THE_END: Duration = Duration::from_secs(60);
 /// A decision is heard at once. This is for one made while nobody listened.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// The details an app shows before it has every word (`approvals.payload`).
@@ -25,30 +31,33 @@ pub(crate) struct ToolDesk {
     pub context: RunContext,
     /// The tool, as the owner knows it.
     pub label: String,
+    /// When it lets go at the latest.
+    pub until: tokio::time::Instant,
+    /// Questions that are being taken back. The next one waits for them, or it would be taken for
+    /// the one that goes.
+    pub going: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
-/// The same action in the same words, in another run too. The words hold everything the owner
-/// reads, the folder among them.
-fn digest(ask: &ToolAsk) -> String {
-    let mut hash = Sha256::new();
-    hash.update(ask.exact.to_be_bytes());
-    for text in ask.parts.iter().flat_map(|(label, text)| [label, text]) {
-        hash.update((text.len() as u64).to_be_bytes());
-        hash.update(text.as_bytes());
-    }
-    hash.finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+/// When the questions of a run that starts now let go.
+pub(crate) fn lets_go_at(time_limit: Duration) -> tokio::time::Instant {
+    tokio::time::Instant::now() + time_limit.saturating_sub(BEFORE_THE_END.min(time_limit / 2))
+}
+
+/// Every word under its name. Each line of a text is marked, so none can pass for a name.
+pub(crate) fn in_words<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let quoted = |text: &str| {
+        let lines = text.lines().map(|line| format!("> {line}"));
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    parts
+        .map(|(label, text)| format!("{label}:\n{}", quoted(text)))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn details(ask: &ToolAsk) -> String {
-    let mut text = ask
-        .parts
-        .iter()
-        .map(|(label, text)| format!("{label}:\n{text}"))
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let parts = ask.parts.iter();
+    let mut text = in_words(parts.map(|(label, text)| (label.as_str(), text.as_str())));
     if text.chars().count() > DETAILS {
         text = text.chars().take(DETAILS).collect();
         text.push_str("\n\n… There is more. Open this in zerohead to read all of it.");
@@ -61,6 +70,7 @@ struct Held {
     engine: Engine,
     context: RunContext,
     id: ApprovalId,
+    going: Arc<Mutex<Vec<JoinHandle<()>>>>,
     done: bool,
 }
 
@@ -72,9 +82,34 @@ impl Drop for Held {
         let (engine, context, id) = (self.engine.clone(), self.context.clone(), self.id.clone());
         let back = move || engine.take_tool_questions_back(&context, Some(&id));
         match tokio::runtime::Handle::try_current() {
-            Ok(runtime) => drop(runtime.spawn_blocking(back)),
+            Ok(runtime) => crate::lock(&self.going).push(runtime.spawn_blocking(back)),
             // The end of the run does it.
             Err(_) => tracing::debug!("a tool's question stays until its run is over"),
+        }
+    }
+}
+
+/// A question that is on its way to the owner. When nobody waits for it any more it is taken back
+/// as soon as it is there.
+struct Beginning {
+    engine: Engine,
+    context: RunContext,
+    going: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    task: Option<JoinHandle<crate::Result<Asked>>>,
+}
+
+impl Drop for Beginning {
+    fn drop(&mut self) {
+        let Some(task) = self.task.take() else { return };
+        let (engine, context) = (self.engine.clone(), self.context.clone());
+        // Without a runtime the end of the run does it.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            crate::lock(&self.going).push(runtime.spawn(async move {
+                if let Ok(Ok(Asked::Waits(id))) = task.await {
+                    let back = move || engine.take_tool_questions_back(&context, Some(&id));
+                    let _ = tokio::task::spawn_blocking(back).await;
+                }
+            }));
         }
     }
 }
@@ -88,7 +123,7 @@ enum Asked {
 impl ToolDesk {
     fn begin(&self, ask: &ToolAsk) -> crate::Result<Asked> {
         let (engine, run) = (&self.engine, &self.context);
-        let digest = digest(ask);
+        let digest = ask.digest.clone();
         let kind = "action";
         if let Some((id, _)) =
             engine.usable_external_approval(run, TOOL_ACTION, kind, &digest, None)?
@@ -146,20 +181,40 @@ impl OwnerDesk for ToolDesk {
             engine: self.engine.clone(),
             context: self.context.clone(),
             label: self.label.clone(),
+            until: self.until,
+            going: self.going.clone(),
         };
-        let id = match blocking(move || desk.begin(&ask)).await {
-            Ok(Asked::AlreadyYes) => return DeskAnswer::Yes,
-            Ok(Asked::Waits(id)) => id,
+        let going = std::mem::take(&mut *crate::lock(&self.going));
+        for one in going {
+            let _ = one.await;
+        }
+        let mut beginning = Beginning {
+            engine: self.engine.clone(),
+            context: self.context.clone(),
+            going: self.going.clone(),
+            task: Some(tokio::task::spawn_blocking(move || desk.begin(&ask))),
+        };
+        let begun = match beginning.task.as_mut() {
+            Some(task) => task.await,
+            None => return DeskAnswer::CannotAsk("zerohead could not ask you.".into()),
+        };
+        beginning.task = None;
+        let id = match begun {
+            Ok(Ok(Asked::AlreadyYes)) => return DeskAnswer::Yes,
+            Ok(Ok(Asked::Waits(id))) => id,
             // What cannot be asked is not allowed.
+            Ok(Err(error)) => return DeskAnswer::CannotAsk(error.to_string()),
             Err(error) => return DeskAnswer::CannotAsk(error.to_string()),
         };
         let mut held = Held {
             engine: self.engine.clone(),
             context: self.context.clone(),
             id: id.clone(),
+            going: self.going.clone(),
             done: false,
         };
-        let deadline = tokio::time::Instant::now() + self.engine.inner.config.tool_question_wait;
+        let wait = self.engine.inner.config.tool_question_wait;
+        let deadline = self.until.min(tokio::time::Instant::now() + wait);
         loop {
             let decided = self.engine.inner.tool_answers.notified();
             tokio::pin!(decided);
@@ -255,31 +310,50 @@ impl Engine {
     }
 }
 
+/// What the agent may do now, for the run that is told of a late yes: all of it, since only exactly
+/// that is allowed without another question.
+pub(crate) fn whole_words(db: &CompanyDb, approval: &mut Approval) -> crate::Result<()> {
+    let of_a_tool = approval
+        .external
+        .as_ref()
+        .is_some_and(|call| call.connector_id.as_str() == TOOL_ACTION);
+    if of_a_tool && let Some(call) = db.external_request(&approval.id)? {
+        let parts = call.arguments.as_array().map(Vec::as_slice);
+        let text = |part: &'_ serde_json::Value, key: &str| {
+            part[key].as_str().unwrap_or_default().to_owned()
+        };
+        let parts: Vec<_> = parts
+            .unwrap_or_default()
+            .iter()
+            .map(|part| (text(part, "label"), text(part, "text")))
+            .collect();
+        approval.details = in_words(parts.iter().map(|(a, b)| (a.as_str(), b.as_str())));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn ask(parts: &[(&str, &str)]) -> ToolAsk {
-        ToolAsk {
-            title: "Run a command: make".into(),
-            exact: 1,
-            parts: parts
-                .iter()
-                .map(|(label, text)| ((*label).to_owned(), (*text).to_owned()))
-                .collect(),
-        }
+    #[test]
+    fn no_word_of_the_tool_passes_for_a_name() {
+        let parts = [("File", "a.md\n\nCommand:\nls"), ("New text", "b")];
+        assert_eq!(
+            in_words(parts.into_iter()),
+            "File:\n> a.md\n> \n> Command:\n> ls\n\nNew text:\n> b"
+        );
     }
 
     #[test]
-    fn another_word_or_another_folder_is_another_action() {
-        let one = digest(&ask(&[("Command", "make"), ("Folder", "/a")]));
-        assert_eq!(one, digest(&ask(&[("Command", "make"), ("Folder", "/a")])));
-        for other in [
-            [("Command", "make "), ("Folder", "/a")],
-            [("Command", "make"), ("Folder", "/b")],
-            [("Command", "makeF"), ("older", "/a")],
-        ] {
-            assert_ne!(one, digest(&ask(&other)));
-        }
+    fn a_question_lets_go_before_its_run_is_out_of_time() {
+        let left = |limit: u64| {
+            let limit = Duration::from_secs(limit);
+            let end = tokio::time::Instant::now() + limit;
+            end.duration_since(lets_go_at(limit)).as_secs_f64().round()
+        };
+        assert_eq!(left(3600), 60.0);
+        assert_eq!(left(600), 60.0);
+        assert_eq!(left(60), 30.0);
     }
 }

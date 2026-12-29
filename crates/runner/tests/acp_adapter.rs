@@ -177,13 +177,13 @@ async fn the_model_the_level_and_the_asking_are_set_in_both_forms() {
     assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
     assert_eq!(
         ended.told()[2..],
-        ["mode = default", "model = large", "thinking = high"]
+        ["model = large", "thinking = high", "mode = default"]
     );
 
     wanted.config["env"]["ZEROHEAD_FAKE_OLD"] = json!("1");
     wanted.config.as_object_mut().unwrap().remove("effort");
     let ended = go_asking(wanted, Arc::new(Desk::saying(DeskAnswer::No))).await;
-    assert_eq!(ended.told()[2..], ["mode = default", "model = large"]);
+    assert_eq!(ended.told()[2..], ["model = large", "mode = default"]);
 }
 
 #[tokio::test]
@@ -745,17 +745,6 @@ fn chunk(text: &str) -> Value {
         "content": {"type": "text", "text": text}}})
 }
 
-/// Says yes after a moment, as a person who reads first.
-struct Slow;
-
-#[async_trait]
-impl OwnerDesk for Slow {
-    async fn ask(&self, _: ToolAsk) -> DeskAnswer {
-        tokio::time::sleep(Duration::from_millis(700)).await;
-        DeskAnswer::Yes
-    }
-}
-
 fn waits() -> Arc<Desk> {
     Arc::new(Desk {
         waits: true,
@@ -875,22 +864,53 @@ async fn a_question_about_something_that_is_over_is_taken_back() {
     assert_eq!(back, 1, "the owner is still asked about it");
 }
 
+/// The first question is taken back, and what the tool wants by now is asked anew. The owner says
+/// yes to what he read first, and to nothing else.
 #[tokio::test]
 async fn a_yes_is_not_for_what_was_changed_while_the_owner_read() {
+    struct Reads(Mutex<Vec<String>>);
+    #[async_trait]
+    impl OwnerDesk for Reads {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            let command = ask.parts[0].1.clone();
+            self.0.lock().unwrap().push(command.clone());
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            if command == "rm old.txt" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::No
+            }
+        }
+    }
     let dir = folder();
-    let spec = steps(
-        dir.path(),
-        json!([
-            {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
-                "rawInput": {"command": "rm old.txt"}}}, "wait": false},
-            {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
-                "rawInput": {"command": "rm -r everything"}}},
-            {"hear": true},
-            {"say": "I was told {told}."},
-        ]),
-    );
-    let ended = go_asking(spec, Arc::new(Slow)).await;
-    assert_ne!(ended.result.as_deref(), Some("I was told once."));
+    let ask = json!({"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+        "rawInput": {"command": "rm old.txt"}}}, "wait": false});
+    let change = |to: Value| {
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "in_progress",
+            "rawInput": to}})
+    };
+    let (hear, say) = (json!({"hear": true}), json!({"say": "I was told {told}."}));
+    let everything = json!({"command": "rm -r everything"});
+    let desk = Arc::new(Reads(Mutex::default()));
+    let changed = json!([ask, change(everything), hear, say]);
+    let ended = go_asking(steps(dir.path(), changed), desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
+    assert_eq!(*desk.0.lock().unwrap(), ["rm old.txt", "rm -r everything"]);
+
+    // The same once more is no change.
+    let desk = Arc::new(Reads(Mutex::default()));
+    let same = json!([ask, change(json!({"command": "rm old.txt"})), hear, say]);
+    let ended = go_asking(steps(dir.path(), same), desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told once."));
+    assert_eq!(desk.0.lock().unwrap().len(), 1);
+
+    // One that never stops changing is not asked for ever.
+    let desk = Arc::new(Reads(Mutex::default()));
+    let mut all = vec![ask];
+    all.extend((0..9).map(|n| change(json!({"command": format!("rm {n}")}))));
+    all.extend([hear, say]);
+    let ended = go_asking(steps(dir.path(), json!(all)), desk).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
 }
 
 #[tokio::test]
@@ -932,6 +952,12 @@ async fn which_answer_a_yes_picks_is_in_the_question() {
         "{:?} for {shown}",
         ended.result
     );
+    // Each of them allows something else, so nobody is asked, and the run says why.
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
+    let why = ended.events.iter().any(|event| {
+        matches!(event, RunEvent::Stderr { line } if line.contains("Delete every file; Delete the copy"))
+    });
+    assert!(why, "{:?}", ended.events);
 }
 
 #[tokio::test]
