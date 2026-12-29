@@ -44,4 +44,7 @@ object DesktopHelpers {
         val folder = System.getProperty("compose.application.resources.dir")?.let(Path::of) ?: return null
         return folder.resolve(if (Os.now == Os.WINDOWS) "$name.exe" else name).takeIf(Files::isRegularFile)
     }
+
+    /** Those that the app cannot do without and are not there: zerohead itself, the approval key and the updater. A virus scanner can take one away. */
+    fun missing(): List<String> = listOf("zerohead", "zerohead-presence", "zerohead-app-update").filter { find(it) == null }
 }

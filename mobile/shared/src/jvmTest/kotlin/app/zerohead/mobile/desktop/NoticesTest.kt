@@ -1,6 +1,7 @@
 package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.screens.ANSWERS
+import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.word
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,6 +48,28 @@ class NoticesTest {
             main { system.alerts.single().third() }
             waitFor("the request to be asked for") { computer.params("approvals.get").isNotEmpty() }
             assertEquals(1, system.opened)
+        }
+    }
+
+    /** With one zerohead in Windows and one in Linux the app must not get newer than the older of the two. */
+    @Test
+    fun theAppHearsWhatTheOtherZeroheadRuns() {
+        val older = TableComputer(answers)
+        val system = object : DeskSystem by DeskSystem.None {
+            override val followsUpdates = true
+            var heard: Pair<String, String>? = null
+            override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
+                heard = version to oldest
+                return false
+            }
+        }
+        val newer = answers + mapOf(
+            "connect.status" to answers.getValue("connect.status").replace("0.41.0", "0.43.0"),
+            "update.status" to """{"mode":"notify","running":"0.43.0","can_update":true,"runs_going":0,"phase":{"state":"idle"}}""",
+        )
+        val linux = Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { older.again() }
+        openDesk(newer, system = system, more = listOf(linux), chosen = mapOf("zerohead.computer" to "here")) {
+            waitFor("both versions") { system.heard == "0.43.0" to "0.41.0" }
         }
     }
 

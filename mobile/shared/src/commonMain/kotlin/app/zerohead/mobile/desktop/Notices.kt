@@ -14,12 +14,17 @@ import app.zerohead.mobile.rpc.RpcClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What the system around the window does for the app: the icon in the tray, which stays when the
@@ -27,10 +32,16 @@ import kotlinx.serialization.json.put
  */
 @Stable
 interface DeskSystem {
-    /** A local service connected. True asks its own updater to catch up once. */
-    fun service(version: String, automatic: Boolean): Boolean = false
+    /**
+     * A local service connected. True asks its own updater to catch up once. The app itself never gets newer
+     * than the [oldest] of those it is used with.
+     */
+    fun service(version: String, automatic: Boolean, oldest: String = version): Boolean = false
     val followsUpdates: Boolean get() = false
     val appUpdate: AppUpdate? get() = null
+
+    /** Opens the download when a part of the app is gone. Null when it is complete. */
+    val repairApp: (() -> Unit)? get() = null
 
     /** What the agents are doing, on the icon. */
     fun say(board: BoardWords)
@@ -126,7 +137,7 @@ internal fun clip(text: String, most: Int, lines: Boolean = false): String {
  * the window shows another computer or is closed. Nothing is decided here and nobody is woken.
  */
 @Composable
-internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = LaunchedEffect(place.id, desk) {
+internal fun ListenToNotices(place: Place, desk: Desk, others: () -> List<Place>, show: (Place) -> Unit) = LaunchedEffect(place.id, desk) {
     val rpc = RpcClient { place.open() }
     val board = Board()
     fun go(to: Pressed?) {
@@ -161,7 +172,11 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                             if (place.here && version != null && desk.system.followsUpdates) {
                                 val install = Computer(rpc).install
                                 val automatic = install.updates().mode == "auto"
-                                if (desk.system.service(version, automatic) && automatic) install.update()
+                                val used = UsedServices(desk.settings)
+                                fun now() = Clock.System.now().toEpochMilliseconds()
+                                used.saw(place.id, version, now())
+                                for (other in others()) versionOf(other)?.let { used.saw(other.id, it, now()) }
+                                if (desk.system.service(version, automatic, used.oldest(now()) ?: version) && automatic) install.update()
                             }
                         } catch (error: CancellationException) {
                             throw error
@@ -175,6 +190,17 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
             }
         }
         rpc.run()
+    }
+}
+
+/** What another zerohead on this computer runs, such as one in Linux on Windows. Null when it does not answer now. */
+private suspend fun versionOf(place: Place): String? = coroutineScope {
+    val rpc = RpcClient { place.open() }
+    val running = launch { rpc.run() }
+    try {
+        withTimeoutOrNull(10.seconds) { rpc.state.filterIsInstance<ConnectionState.Connected>().first().server.version }
+    } finally {
+        running.cancel()
     }
 }
 

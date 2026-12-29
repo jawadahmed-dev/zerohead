@@ -16,8 +16,7 @@ import app.zerohead.mobile.shell.Here
 /**
  * Words that are not sent yet, under the [name] of what they are for. In a window they are there again after
  * a restart, as in a chat. A phone keeps them for as long as the screen is there. A form takes
- * [rememberUnsentForm],
- * and what cannot be kept, such as a password, takes `HoldRestart`.
+ * [rememberUnsentForm], and what cannot be kept, such as a password, takes `HoldRestart`.
  */
 @Composable
 internal fun rememberDraft(here: Here, name: String): Draft {

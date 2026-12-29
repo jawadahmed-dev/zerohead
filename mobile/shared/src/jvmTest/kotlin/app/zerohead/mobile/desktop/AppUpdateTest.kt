@@ -2,6 +2,7 @@ package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.platform.SettingsStore
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -10,6 +11,7 @@ class AppUpdateTest {
         val map = mutableMapOf<String, String?>()
         override fun get(name: String) = map[name]
         override fun set(name: String, value: String?) { map[name] = value }
+        override fun forget(prefix: String) { map.keys.removeAll { it.startsWith(prefix) } }
     }
 
     @Test fun aLostAnswerCountsAcrossRestarts() {
@@ -19,8 +21,48 @@ class AppUpdateTest {
         assertFalse(start(hour - 1))
         assertTrue(start(hour))
         assertTrue(start(2 * hour))
-        assertFalse(start(24 * hour - 1))
-        assertTrue(start(24 * hour))
+        assertFalse(start(24 * hour))
+        assertTrue(UpdateAttempts(store).gaveUp("0.42.0"))
+        // The next version starts afresh, and nothing is kept of the one before.
+        assertTrue(UpdateAttempts(store).begin("0.43.0", 24 * hour))
+        assertFalse(UpdateAttempts(store).gaveUp("0.42.0") || UpdateAttempts(store).gaveUp("0.43.0"))
+    }
+
+    /** Switching the computer off while an update waits is the usual case, and no fault of the version. */
+    @Test fun oneThatWasReadyOrIsNotOutYetIsNotATry() {
+        var time = 0L
+        repeat(10) {
+            val attempts = UpdateAttempts(store)
+            assertTrue(attempts.begin("0.42.0", time))
+            attempts.takeBack("0.42.0")
+            assertFalse(attempts.begin("0.42.0", time + 1), "not again in the same hour, however often it connects")
+            assertFalse(attempts.gaveUp("0.42.0"))
+            time += 60_000
+        }
+    }
+
+    @Test fun oneThatWasPutAsideIsNotTalkedAboutAgain() {
+        repeat(3) { assertTrue(UpdateAttempts(store).begin("0.42.0", it * 3_600_000L)) }
+        val attempts = UpdateAttempts(store)
+        assertTrue(attempts.gaveUp("0.42.0"))
+        attempts.later("0.42.0")
+        assertFalse(attempts.gaveUp("0.42.0"))
+    }
+
+    /** One zerohead in Windows and one in Linux, and the app talks to both. */
+    @Test fun theOldestZeroheadIsTheLimit() {
+        val day = 24 * 3_600_000L
+        val used = UsedServices(store)
+        assertEquals(null, used.oldest(0))
+        used.saw("here", "0.42.0", 0)
+        used.saw("wsl/My Linux", "0.43.0", day)
+        assertEquals("0.42.0", UsedServices(store).oldest(day))
+        used.saw("here", "0.100.0", 2 * day)
+        assertEquals("0.43.0", used.oldest(2 * day))
+        // A Linux that is not there any more does not hold the app back for ever.
+        used.saw("here", "0.100.0", 40 * day)
+        assertEquals("0.100.0", used.oldest(40 * day))
+        assertTrue(compareVersions("0.9.10", "0.10.0") < 0 && compareVersions("1.0.0", "0.99.99") > 0 && compareVersions("dev", "0.0.1") < 0)
     }
 
     @Test fun oneQuestionAndNotNowSurvivesRestart() {

@@ -38,6 +38,8 @@ import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
+import java.io.File
+import java.nio.file.Path
 import kotlin.system.exitProcess
 import org.jetbrains.skia.Image
 
@@ -62,6 +64,7 @@ fun main(args: Array<String>) {
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
+    if (!removes && startedElsewhere(args)) return
     if (removes) RemoveCall.clear(folder)
     val link = if (removes) RemoveCall.WORD else linkOf(args.toList())
     val only = OneWindow.take(folder, link) ?: if (removes) exitProcess(RemoveCall.wait(folder)) else return
@@ -140,6 +143,17 @@ fun main(args: Array<String>) {
     if (removed) RemoveCall.answer(folder, true)
     only.close()
     exitProcess(if (!removes) 0 else if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
+}
+
+/**
+ * Windows lets a program stand in the folder it was opened from, and whatever that program opens stands there
+ * too. A browser would hold the app's own folder in this way, and no update could be put in place while it is
+ * open. So the app starts once more from the person's folder. The shortcuts do that by themselves.
+ */
+private fun startedElsewhere(args: Array<String>): Boolean {
+    val program = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return false
+    if (Os.now != Os.WINDOWS || !Path.of("").toAbsolutePath().startsWith(program.parent)) return false
+    return runCatching { ProcessBuilder(listOf(program.toString()) + args).directory(File(System.getProperty("user.home"))).start() }.isSuccess
 }
 
 private const val TOLD = "zerohead.tray_told"

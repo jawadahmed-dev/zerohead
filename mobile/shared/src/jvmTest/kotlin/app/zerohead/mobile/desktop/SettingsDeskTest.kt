@@ -36,7 +36,7 @@ class SettingsDeskTest {
                 override val followsUpdates = true
                 override val appUpdate = AppUpdate.Service("0.36.0")
                 var heard: Boolean? = null
-                override fun service(version: String, automatic: Boolean): Boolean {
+                override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
                     heard = automatic
                     return true // Even a mistaken request must not override the owner's choice.
                 }
@@ -118,6 +118,49 @@ class SettingsDeskTest {
             assertEquals(1, downloads)
             press("Not now")
             assertTrue(later)
+        }
+    }
+
+    /** When the app cannot do it, it says why, and where the new version is. */
+    @Test
+    fun whyTheAppCannotUpdateItselfIsSaid() {
+        for ((why, words) in mapOf(
+            AppUpdate.Why.FOLDER to "your account may not change the folder it is in", AppUpdate.Why.DISK to "on the disk it is on",
+            AppUpdate.Why.COPY to "This copy of the app", AppUpdate.Why.FAILED to "did not work on this computer",
+        )) {
+            var downloads = 0
+            var later = false
+            val system = object : DeskSystem by DeskSystem.None {
+                override val appUpdate = AppUpdate.ByHand("0.42.0", why, { downloads++ }, { later = true })
+            }
+            openDesk(answers, system = system) {
+                see("zerohead 0.42.0")
+                see(words)
+                check("the update line, $why")
+                press("Download")
+                assertEquals(1, downloads)
+                press("Not now")
+                assertTrue(later)
+            }
+        }
+    }
+
+    @Test
+    fun anAppWithAMissingPartSaysSoInSettings() {
+        var downloads = 0
+        val system = object : DeskSystem by DeskSystem.None {
+            override val repairApp = { downloads++; Unit }
+        }
+        openDesk(answers, system = system) {
+            settings()
+            scrollLast("A part of the app is missing.")
+            press("Download")
+            assertEquals(1, downloads)
+        }
+        openDesk(answers) {
+            settings()
+            scrollLast("How zerohead updates")
+            assertFalse(has("A part of the app is missing."))
         }
     }
 

@@ -5,7 +5,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import app.zerohead.mobile.desktop.DesktopApp
+import app.zerohead.mobile.desktop.DesktopHelpers
 import app.zerohead.mobile.desktop.DesktopPlatform
+import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.LocalFinder
@@ -40,6 +42,8 @@ internal fun check(folder: Path, offscreen: Boolean): Int = try {
         val key = platform.deviceKeys.loadOrCreate().publicKey
         check(platform.deviceKeys.loadOrCreate().publicKey.contentEquals(key)) { "The key was not kept." }
     }
+    // Without its updater the app would never be updated again, and without the others it cannot set up zerohead or sign.
+    if (DesktopProduct.shipping) DesktopHelpers.missing().let { check(it.isEmpty()) { "These programs are missing: $it" } }
     SSLContext.getDefault()
     AudioSystem.getMixerInfo()
     var handle = 0L

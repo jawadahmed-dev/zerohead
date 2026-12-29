@@ -25,6 +25,7 @@ internal fun UpdatesCard(here: Here) {
     val status = rememberLive(here.computer, "update-status", InstallChanges::updates) { here.computer.install.updates() }
     val may = mayUpdate(here.levels)
     SettingsCard("Updates", Lucide.Download) {
+        BrokenApp()
         AppUpdateRow(settings = true)
         Loaded(status, "Looking at the update state.") { current ->
             val available = current.available
