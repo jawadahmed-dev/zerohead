@@ -109,9 +109,12 @@ pub(super) fn ask_about(call: &Call, folder: &str, secrets: &[String]) -> Result
             },
         }
     }
-    // Everything else it sends, unless that is the command alone.
-    let only_the_command =
-        command.is_some() && call.input.as_object().is_some_and(|input| input.len() == 1);
+    // Everything else it sends, unless that is the command alone. A command in separate words is
+    // shown as it was sent too: joined, "a b" as one word and as two read the same.
+    let only_the_command = command.is_some()
+        && call.input.as_object().is_some_and(|input| {
+            input.len() == 1 && input.values().all(serde_json::Value::is_string)
+        });
     if !call.input.is_null() && !only_the_command {
         let all = match &call.input {
             Value::String(text) => text.clone(),
@@ -206,6 +209,19 @@ mod tests {
                 .starts_with("Run a command: curl https://a.example/x")
         );
         assert!(ask.title.chars().count() <= 160);
+    }
+
+    #[test]
+    fn a_command_in_separate_words_shows_where_each_word_ends() {
+        let ask = |words: Value| {
+            let update = json!({"kind": "execute", "rawInput": {"command": words}});
+            ask_about(&call(update), "/work", &[]).unwrap()
+        };
+        let one = ask(json!(["rm", "-r", "a b"]));
+        let two = ask(json!(["rm", "-r", "a", "b"]));
+        assert_eq!(one.parts[0], two.parts[0]);
+        assert_ne!(one.parts, two.parts);
+        assert_ne!(one.exact, two.exact);
     }
 
     #[test]
