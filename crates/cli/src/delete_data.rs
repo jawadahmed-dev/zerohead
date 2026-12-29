@@ -8,6 +8,9 @@
 //!   the lock first and keeps it to the end.
 //! * Only names that zerohead gives are deleted ([`ours`]), which are those `crates/backup`'s
 //!   catalog has and what stands beside them for a moment. Everything else is left and named.
+//! * When something else is in the folder too, it is a folder of the person's, such as the one of a
+//!   project. Then what has a name that anybody could use ([`ordinary`]) may be the person's as
+//!   well, and is left and named.
 //! * No link is followed. Folders are opened one inside the other and never by their whole path,
 //!   so a link that takes the place of a folder in between leads nowhere either. A disk that is
 //!   mounted somewhere inside is left, with all that is on it.
@@ -128,6 +131,50 @@ fn lock(folder: &Path, patience: Duration) -> Result<File> {
     }
 }
 
+/// Names in the data folder that are zerohead's, but that anybody could have given. What is inside
+/// the folder of a company is in a place that nobody else makes.
+fn ordinary(name: &str) -> bool {
+    matches!(
+        name,
+        "patches"
+            | "tmp"
+            | "logs"
+            | "updates"
+            | "skills"
+            | "voice"
+            | "browser"
+            | "chats"
+            | "app.json"
+    )
+}
+
+/// What a system puts into every folder that somebody opened, and says nothing about whose it is.
+fn harmless(name: &str) -> bool {
+    matches!(
+        name,
+        ".DS_Store" | ".localized" | ".directory" | "Thumbs.db" | "desktop.ini" | "Desktop.ini"
+    )
+}
+
+/// Whether zerohead has the folder for itself.
+fn is_shared(root: &Dir) -> Result<bool> {
+    let strange = |name: &OsString, known: &dyn Fn(&str) -> bool| {
+        !name
+            .to_str()
+            .is_some_and(|name| known(name) || harmless(name))
+    };
+    let own = |name: &str| name == "server.lock" || ours(name).is_some();
+    if names(root)?.iter().any(|name| strange(name, &own)) {
+        return Ok(true);
+    }
+    // A link in its place is left as it is.
+    let meta = root.symlink_metadata("companies");
+    Ok(meta.is_ok_and(|meta| meta.is_dir())
+        && names(&root.open_dir("companies")?)?
+            .iter()
+            .any(|name| strange(name, &is_company)))
+}
+
 /// The folder of a company is named by its ID, and one that is being made is marked.
 fn is_company(name: &str) -> bool {
     zerohead_backup::names::id(name.strip_prefix(".staging-").unwrap_or(name))
@@ -147,24 +194,24 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
         left: Vec::new(),
         failed: None,
     };
+    // Decided before anything goes.
+    let shared = is_shared(&root)?;
+    let deletes = |name: &str, kind| ours(name) == Some(kind) && !(shared && ordinary(name));
     for name in names(&root)? {
         match name.to_str() {
             // Last of all: it keeps a server away from what is half deleted.
             Some("server.lock") => {}
             // Each company by itself, and before the database that names them all.
             Some("companies") => job.companies(&root),
-            Some(known) if ours(known) == Some(Kind::Folder) => job.entry(&root, &name, known),
-            Some(known) if ours(known) == Some(Kind::File) => {}
+            Some(known) if deletes(known, Kind::Folder) => job.entry(&root, &name, known),
+            Some(known) if deletes(known, Kind::File) => {}
             _ => job.left.push(name.to_string_lossy().into_owned()),
         }
     }
     // Each step only when the one before did all of its work, so that a second try finds what the
     // first one could not delete.
     let mut files = names(&root)?;
-    files.retain(|name| {
-        name.to_str()
-            .is_some_and(|name| ours(name) == Some(Kind::File))
-    });
+    files.retain(|name| name.to_str().is_some_and(|name| deletes(name, Kind::File)));
     files.sort_by_key(|name| name == DATABASE);
     for name in files {
         job.no_failure(&folder)?;
@@ -577,19 +624,62 @@ mod tests {
         let left = delete(&place.data()).unwrap();
         let invoice = format!("{COMPANY}/invoice.pdf");
         let expected = [
+            "app.json",
             "companies/0197F0C2-1111-7abc-8def-001122334455x",
             invoice.as_str(),
             "companies/plans.txt",
+            "logs",
             "notes.txt",
             "photos",
+            "updates",
         ];
         assert_eq!(left, expected);
         assert!(place.data().join("photos/cat.jpg").exists());
         assert!(place.data().join(COMPANY).join("invoice.pdf").exists());
-        for gone in ["instance.sqlite", "connector.key", "server.lock", "logs"] {
+        for gone in [
+            "instance.sqlite",
+            "connector.key",
+            "server.lock",
+            ".saving-x",
+        ] {
             assert!(!place.data().join(gone).exists(), "{gone}");
         }
         assert!(!place.data().join(COMPANY).join("company.sqlite").exists());
+    }
+
+    /// `zerohead serve --home .` in the folder of a project: some names of zerohead are ordinary
+    /// words, and nobody can tell whose they are then.
+    #[test]
+    fn in_a_folder_of_the_person_a_name_that_anybody_could_use_is_left() {
+        for mine in ["package.json", "companies/Acme/contract.pdf"] {
+            let place = Place::new();
+            for name in [mine, "patches/left-pad+1.3.0.patch", "tmp/draft.md"] {
+                place.write(name);
+            }
+            let left = delete(&place.data()).unwrap();
+            for name in ["patches", "tmp", "logs", "updates", "app.json"] {
+                assert!(left.iter().any(|left| left == name), "{name}: {left:?}");
+                assert!(place.data().join(name).exists(), "{name}");
+            }
+            assert_eq!(left.len(), 6, "{left:?}");
+            assert!(place.data().join(mine).exists());
+            assert!(!place.data().join(COMPANY).exists());
+            assert!(!place.data().join(DATABASE).exists());
+        }
+    }
+
+    #[test]
+    fn what_a_system_puts_into_every_folder_changes_nothing() {
+        let place = Place::new();
+        place.write(".DS_Store");
+        place.write("companies/Thumbs.db");
+        let left = delete(&place.data()).unwrap();
+        assert_eq!(left, [".DS_Store", "companies/Thumbs.db"]);
+        assert!(!place.data().join("logs").exists());
+        // Every such name is one that zerohead has.
+        for name in ["patches", "chats", "skills", "voice", "browser", "app.json"] {
+            assert!(ordinary(name) && ours(name).is_some(), "{name}");
+        }
     }
 
     #[test]
