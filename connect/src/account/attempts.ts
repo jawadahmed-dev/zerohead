@@ -13,11 +13,12 @@ export async function networkOf(env: Env, ip: string | undefined) {
   return addressKey(env, "password-network", ip);
 }
 
-export async function rememberNetwork(db: D1Database, user: string, network: string | null, now = Date.now()) {
+export async function rememberNetwork(db: D1Database, user: string, network: string | null, now = Date.now(), version?: number) {
   if (!network) return;
   await db.batch([
-    db.prepare(`INSERT OR REPLACE INTO sign_in_networks (user_id, network, seen_at) VALUES (?, ?, ?)`)
-      .bind(user, network, now),
+    db.prepare(`INSERT OR REPLACE INTO sign_in_networks (user_id, network, seen_at) SELECT ?1, ?2, ?3
+      WHERE ?4 IS NULL OR EXISTS (SELECT 1 FROM user WHERE id = ?1 AND password_version = ?4)`)
+      .bind(user, network, now, version ?? null),
     db.prepare(`DELETE FROM sign_in_networks WHERE rowid IN (SELECT rowid FROM sign_in_networks
       WHERE user_id = ? ORDER BY seen_at DESC, rowid DESC LIMIT -1 OFFSET 10)`).bind(user),
   ]);
@@ -33,34 +34,54 @@ function limited(seconds: number): never {
     { "Retry-After": String(seconds) });
 }
 
+// For each rolling window the Nth latest expiry is when a new attempt fits. A
+// reservation that never finished counts for one minute, even for a daily limit.
+type Window = [where: string, duration: number, max: number];
+const PAIR: Window[] = [["network = ?2 AND address = ?3", 900_000, 10], ["network = ?2 AND address = ?3", DAY, 30]];
+const UNKNOWN: Window[] = [["network = ?2", 600_000, 20], ["network = ?2", DAY, 100],
+  ["address = ?3 AND unknown_network = 1", DAY, 100]];
+
+async function reserve(db: D1Database, network: string | null, address: string, unknown: boolean, windows: Window[]) {
+  const id = crypto.randomUUID(), now = Date.now();
+  const cutoffs = windows.map(([where, duration, max]) => `coalesce((SELECT at + CASE WHEN pending = 1 THEN 60000 ELSE ${duration} END AS until
+    FROM password_attempts WHERE ${where} AND at > ?1 - ${duration} AND (pending = 0 OR at > ?1 - 60000)
+    ORDER BY until DESC LIMIT 1 OFFSET ${max - 1}), 0)`);
+  const retry = `max(0, ${cutoffs.join(", ")})`;
+  const saved = await db.prepare(`INSERT INTO password_attempts (id, network, address, unknown_network, at, pending)
+    SELECT ?4, ?2, ?3, ?5, ?1, 1 WHERE ${retry} <= ?1`)
+    .bind(now, network, address, id, Number(unknown)).run().catch(async error => {
+      // The insert may have committed even if its answer was lost.
+      await settleAttempt(db, id, false).catch(() => undefined);
+      throw error;
+    });
+  if (!saved.meta.changes) {
+    const until = await db.prepare(`SELECT ${retry} AS until`).bind(now, network, address).first<number>("until");
+    limited(Math.max(1, Math.ceil(((until ?? now) - Date.now()) / 1000)));
+  }
+  return id;
+}
+
+export async function settleAttempt(db: D1Database, id: string, wrong: boolean) {
+  const sql = wrong ? `UPDATE password_attempts SET pending = 0 WHERE id = ? AND pending = 1`
+    : `DELETE FROM password_attempts WHERE id = ? AND pending = 1`;
+  await db.prepare(sql).bind(id).run();
+}
+
 export async function reserveLogin(env: Env, ip: string | undefined, rawEmail: unknown) {
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
-  const db = env.DB, now = Date.now(), id = crypto.randomUUID();
+  const db = env.DB, now = Date.now();
   const network = await networkOf(env, ip);
   const address = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${email}`);
   const user = await db.prepare(`SELECT id, password_version FROM user WHERE email = ?`).bind(email)
     .first<{ id: string; password_version: number }>();
   const known = user && await knownNetwork(db, user.id, network, now);
-  const row = await db.prepare(`INSERT INTO password_attempts (id, network, address, unknown_network, at)
-    SELECT ?1, ?2, ?3, ?4, ?5 WHERE
-      (SELECT count(*) FROM password_attempts WHERE network = ?2 AND at > ?6) < 20
-      AND (SELECT count(*) FROM password_attempts WHERE network = ?2 AND at > ?7) < 100
-      AND (SELECT count(*) FROM password_attempts WHERE network = ?2 AND address = ?3 AND at > ?8) < 10
-      AND (SELECT count(*) FROM password_attempts WHERE network = ?2 AND address = ?3 AND at > ?7) < 30
-      AND (?4 = 0 OR (SELECT count(*) FROM password_attempts WHERE address = ?3 AND unknown_network = 1 AND at > ?7) < 100)`)
-    .bind(id, network ?? "unknown", address, known ? 0 : 1, now, now - 600_000, now - DAY, now - 900_000).run();
-  if (!row.meta.changes) limited(600);
+  const id = await reserve(db, network ?? "unknown", address, !known, known ? PAIR : [...PAIR, ...UNKNOWN]);
   return { id, network, version: user?.password_version ?? 0, userId: user?.id };
 }
 
 export async function reserveChange(env: Env, user: string) {
-  const id = crypto.randomUUID(), now = Date.now();
   const address = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-change:${user}`);
-  const row = await env.DB.prepare(`INSERT INTO password_attempts (id, address, unknown_network, at)
-    SELECT ?1, ?2, 0, ?3 WHERE (SELECT count(*) FROM password_attempts
-      WHERE network IS NULL AND address = ?2 AND at > ?4) < 5`).bind(id, address, now, now - 900_000).run();
-  if (!row.meta.changes) limited(900);
-  return id;
+  return reserve(env.DB, null, address, false, [["network IS ?2 AND address = ?3", 900_000, 5]]);
 }
 
 export async function finishLogin(db: D1Database, login: Awaited<ReturnType<typeof reserveLogin>>,
@@ -73,5 +94,5 @@ export async function finishLogin(db: D1Database, login: Awaited<ReturnType<type
     db.prepare(`DELETE FROM password_attempts WHERE id = ?`).bind(login.id),
   ]);
   if (!marked!.meta.changes) throw new APIError("UNAUTHORIZED", { message: "Sign in again" });
-  await rememberNetwork(db, session.userId, login.network);
+  await rememberNetwork(db, session.userId, login.network, Date.now(), login.version);
 }

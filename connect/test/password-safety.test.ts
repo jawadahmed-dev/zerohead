@@ -1,15 +1,196 @@
 import { env } from "cloudflare:workers";
+import { createApp } from "../src/app.js";
 import { expect, it } from "vitest";
 import { finishLogin, networkOf, rememberNetwork, reserveLogin } from "../src/account/attempts.js";
 import { dropOldCodes, prepareResetCode, resetPassword } from "../src/account/codes.js";
-import { generateRandomToken, hexDecode, hmacSha256Hex } from "../src/crypto/encoding.js";
+import { generateRandomToken, hexDecode, hmacSha256Hex, sha256Hex } from "../src/crypto/encoding.js";
+import { addressKey } from "../src/email/limits.js";
 import { DAY } from "../src/trust/access.js";
 import { runTrustCron } from "../src/trust/lifecycle.js";
-import { apiFetch, generateP256PublicKey } from "./helpers.js";
+import { apiFetch, BASE_URL, generateP256PublicKey } from "./helpers.js";
 import { fixture, identity, join, text, unsigned } from "./trust-helpers.js";
 
 const db = env.DB;
 const wrong = (code: string) => code.replace(/\d$/, digit => String((Number(digit) + 1) % 10));
+
+it("does not charge malformed or foreign requests and reclaims abandoned reservations after one minute", async () => {
+  const f = await fixture();
+  const network = await networkOf(env, f.user);
+  const login = (email: string, headers: Record<string, string>) => apiFetch("/api/auth/sign-in/email", {
+    method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": f.user, ...headers },
+    body: JSON.stringify({ email, password: crypto.randomUUID() }),
+  });
+  expect((await login(f.email, { Origin: "https://other.example" })).status).toBe(403);
+  expect((await login(f.email, { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+  expect((await login("invalid", {})).status).toBe(400);
+  expect(await db.prepare("SELECT 1 FROM password_attempts WHERE network = ?").bind(network).first()).toBeNull();
+  await Promise.all(Array.from({ length: 10 }, () => reserveLogin(env, f.user, f.email)));
+  const full = await login(f.email, {});
+  expect(full.status).toBe(429);
+  expect(Number(full.headers.get("retry-after"))).toBeLessThanOrEqual(60);
+  await db.prepare(`UPDATE password_attempts SET at = ? WHERE network = ?`).bind(Date.now() - 60_001, network).run();
+  await f.login();
+});
+
+it("releases a pending place when storing the session fails", async () => {
+  const f = await fixture();
+  const network = await networkOf(env, f.user);
+  await db.prepare(`CREATE TRIGGER session_fault BEFORE INSERT ON session BEGIN SELECT RAISE(ABORT, 'fixture'); END`).run();
+  try {
+    const response = await apiFetch("/api/auth/sign-in/email", { method: "POST", headers: {
+      "Content-Type": "application/json", "CF-Connecting-IP": f.user,
+    }, body: JSON.stringify({ email: f.email, password: "Password1234!" }) });
+    expect(response.ok).toBe(false);
+    expect(await db.prepare(`SELECT 1 FROM password_attempts WHERE network = ?`).bind(network).first()).toBeNull();
+  } finally {
+    await db.prepare(`DROP TRIGGER session_fault`).run();
+  }
+});
+
+it("resets a Google-only account by normalized address and forgets all its old networks", async () => {
+  const f = await fixture();
+  await f.login();
+  await db.prepare(`UPDATE account SET providerId = 'google', password = NULL WHERE userId = ?`).bind(f.user).run();
+  const email = f.email.toUpperCase();
+  const { request } = await f.call(f.session, "password/code", { email });
+  const password = crypto.randomUUID();
+  await f.call("", "password/reset", { email, request, password, code: f.mail.at(-1)!.subject.slice(0, 9) });
+  expect(await db.prepare(`SELECT 1 FROM sign_in_networks WHERE user_id = ?`).bind(f.user).first()).toBeNull();
+  await f.login(password);
+});
+
+it("signing out ends only the waiting computer's reservation", async () => {
+  const f = await fixture();
+  await f.begin();
+  const active = await f.host(f.session), pending = await f.host(f.session);
+  const req = await f.request(f.list, undefined, active.record, active.credential);
+  await req.confirm();
+  const host = await f.first.sign(3, active.record, f.list);
+  await f.call(f.first.token, `${req.path}/approve`, { entries: [host.entry] });
+  const result = await createApp().fetch(new Request(`${BASE_URL}/api/auth/sign-out`, {
+    method: "POST", headers: { Authorization: `Bearer ${f.session}`, "Content-Type": "application/json" }, body: "{}",
+  }), env);
+  expect(result.status).toBe(200);
+  await f.call(pending.credential, "trust", undefined, 401);
+  expect((await f.call(active.credential, "trust")).list).toEqual(host.list);
+});
+
+it("protects a known network from shared totals but still enforces the pair limit and its real retry time", async () => {
+  const f = await fixture();
+  await f.login();
+  const network = await networkOf(env, f.user);
+  await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 100)
+    INSERT INTO password_attempts (id,network,address,unknown_network,at)
+      SELECT lower(hex(randomblob(16))), ?, 'other-' || i, 1, ? FROM seq`).bind(network, Date.now() - 3_600_000).run();
+  await f.login();
+  const attempt = (email: string) => apiFetch("/api/auth/sign-in/email", { method: "POST",
+    headers: { "Content-Type": "application/json", "CF-Connecting-IP": f.user },
+    body: JSON.stringify({ email, password: crypto.randomUUID() }) });
+  const daily = await attempt(`other-${f.email}`);
+  expect(daily.status).toBe(429);
+  expect(Number(daily.headers.get("Retry-After"))).toBeGreaterThan(82_700);
+  for (let i = 0; i < 10; i++) expect((await attempt(f.email)).status).toBe(401);
+  const pair = await attempt(f.email);
+  expect(pair.status).toBe(429);
+  expect(Number(pair.headers.get("Retry-After"))).toBeGreaterThan(870);
+  expect(Number(pair.headers.get("Retry-After"))).toBeLessThanOrEqual(900);
+});
+
+it("rejects a device grant if the password version moves while its session is being stored", async () => {
+  const f = await fixture();
+  const post = (route: string, data: unknown, headers: Record<string, string> = {}) => apiFetch(`/api/auth/device/${route}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(data),
+  });
+  const client_id = "zerohead-cli";
+  const code = await (await post("code", { client_id })).json() as { user_code: string; device_code: string };
+  expect((await post("approve", { userCode: code.user_code }, { Origin: BASE_URL, Authorization: `Bearer ${f.session}` })).status).toBe(200);
+  await db.prepare(`CREATE TRIGGER version_moves BEFORE INSERT ON session BEGIN
+    UPDATE user SET password_version = password_version + 1 WHERE id = NEW.userId; END`).run();
+  try {
+    const answer = await post("token", { client_id, grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code: code.device_code });
+    expect(answer.status).toBe(400);
+    expect(await answer.json()).toMatchObject({ error: "invalid_grant" });
+    expect(await db.prepare(`SELECT count(*) AS n FROM session WHERE userId = ?`).bind(f.user).first("n")).toBe(1);
+  } finally {
+    await db.prepare("DROP TRIGGER version_moves").run();
+  }
+});
+
+it("reserves a reset code try before comparison and never charges a correct code as wrong", async () => {
+  const f = await fixture();
+  const { request } = await f.call("", "password/code", { email: f.email });
+  const code = f.mail.at(-1)!.subject.slice(0, 9);
+  const data = { request, email: f.email, password: crypto.randomUUID(), code: wrong(code) };
+  const results = await Promise.allSettled(Array.from({ length: 20 }, () => resetPassword(env, data)));
+  expect(results.every(result => result.status === "rejected")).toBe(true);
+  expect(await db.prepare("SELECT tries FROM password_requests WHERE request_hash = ?").bind(await sha256Hex(request)).first("tries")).toBe(5);
+  await expect(resetPassword(env, { ...data, code })).rejects.toMatchObject({ code: "invalid_code" });
+});
+
+it("does not report invalid_code if the first reset committed but D1 lost the answer", async () => {
+  const f = await fixture();
+  await f.login();
+  const { request } = await f.call("", "password/code", { email: f.email });
+  const password = crypto.randomUUID(), code = f.mail.at(-1)!.subject.slice(0, 9);
+  let lost = false;
+  const service = { ...env, DB: new Proxy(db, { get(target, key) {
+    if (key === "batch") return async (jobs: D1PreparedStatement[]) => {
+      const result = await target.batch(jobs);
+      if (!lost) { lost = true; throw new Error("response lost"); }
+      return result;
+    };
+    if (key === "prepare") return target.prepare.bind(target);
+    return Reflect.get(target, key);
+  } }) };
+  await expect(resetPassword(service, { email: f.email, request, password, code })).rejects.toMatchObject({ code: "reset_incomplete" });
+  expect(await db.prepare(`SELECT 1 FROM sign_in_networks WHERE user_id = ?`).bind(f.user).first()).toBeNull();
+  await f.login(password);
+});
+
+it("reserves live slots for known networks and an email allowance for the account's own session and device", async () => {
+  const f = await fixture(), other = await fixture();
+  await f.begin();
+  await other.begin();
+  const ask = (token: string) => f.call(token, "password/code", { email: f.email });
+  for (let i = 0; i < 3; i++) await ask("");
+  for (const token of [other.session, other.first.token, generateRandomToken("zhd_")]) {
+    expect(await ask(token)).toMatchObject({ sent: true, request: expect.any(String) });
+  }
+  expect(f.mail.filter(m => m.subject.includes("new zerohead password"))).toHaveLength(3);
+  for (const token of [f.session, f.first.token]) {
+    expect(await ask(token)).toMatchObject({ sent: true, request: expect.any(String) });
+  }
+  await f.login();
+  await ask("");
+  expect(f.mail.filter(m => m.subject.includes("new zerohead password"))).toHaveLength(6);
+  const who = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `account-email:${f.email}`);
+  expect(await db.prepare(`SELECT count FROM pairing_attempts WHERE bucket = ?`).bind(`account:reset:account:${who}`).first("count")).toBe(2);
+});
+
+it("caps daily reset mail from a network at 20 or 60 without changing the answer", async () => {
+  const f = await fixture();
+  const key = `account:reset:network:${await addressKey(env, "reset-email", f.user)}`;
+  const ask = () => f.call("", "password/code", { email: f.email });
+  await db.prepare(`INSERT INTO pairing_attempts(bucket,window_start,count) VALUES (?,?,19)`).bind(key, Date.now()).run();
+  await ask();
+  expect(await ask()).toMatchObject({ sent: true, request: expect.any(String) });
+  expect(f.mail).toHaveLength(1);
+  await f.login();
+  await db.prepare(`UPDATE pairing_attempts SET count = 59 WHERE bucket = ?`).bind(key).run();
+  await ask();
+  expect(await ask()).toMatchObject({ sent: true, request: expect.any(String) });
+  expect(f.mail).toHaveLength(2);
+});
+
+it("shares a trust ceiling across sessions and device credentials of one account", async () => {
+  const f = await fixture();
+  await f.begin();
+  const bucket = `account:trust:user:${await sha256Hex(f.user)}`;
+  await db.prepare(`UPDATE pairing_attempts SET count = 599 WHERE bucket = ?`).bind(bucket).run();
+  await f.call(f.session, "account/changes", undefined, 401);
+  await f.call(f.first.token, "account/changes", undefined, 429);
+  await f.call(await f.login(), "account/changes", undefined, 429);
+});
 
 it("keeps three independent requests; a fourth cannot invalidate an earlier code", async () => {
   const f = await fixture();
@@ -58,7 +239,7 @@ it("counts failures only and exempts a recent known network from the cross-netwo
   expect(await db.prepare(`SELECT 1 FROM session WHERE userId = ? AND ipAddress IS NOT NULL`).bind(f.user).first()).toBeNull();
   expect(await db.prepare(`SELECT 1 FROM password_attempts WHERE address = ?`).bind(address).first()).toBeNull();
   await db.prepare(`WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i < 100)
-    INSERT INTO password_attempts SELECT lower(hex(randomblob(16))), 'net-' || i, ?, 1, ? FROM seq`)
+    INSERT INTO password_attempts (id, network, address, unknown_network, at) SELECT lower(hex(randomblob(16))), 'net-' || i, ?, 1, ? FROM seq`)
     .bind(address, Date.now()).run();
   await expect(reserveLogin(env, "192.0.2.1", f.email)).rejects.toMatchObject({ status: "TOO_MANY_REQUESTS" });
   await f.login();
@@ -78,7 +259,7 @@ it("applies the short and daily network and pair windows independently", async (
   const address = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${f.email}`);
   const seed = (count: number, age: number, pair: boolean) => db.prepare(`WITH RECURSIVE seq(i) AS
     (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
-    INSERT INTO password_attempts SELECT lower(hex(randomblob(16))), ?, coalesce(?, 'addr-' || i), 1, ? FROM seq`)
+    INSERT INTO password_attempts (id, network, address, unknown_network, at) SELECT lower(hex(randomblob(16))), ?, coalesce(?, 'addr-' || i), 1, ? FROM seq`)
     .bind(count, network, pair ? address : null, Date.now() - age).run();
   for (const [n, age, pair] of [[20, 0, false], [100, 3_600_000, false], [10, 0, true], [30, 3_600_000, true]] as const) {
     await seed(n, age, pair);

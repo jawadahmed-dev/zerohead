@@ -623,7 +623,10 @@ export function createApp(options: AppOptions = {}) {
           }
         : {},
     );
-    const answer = await auth.handler(taken.request);
+    const handling = auth.handler(taken.request);
+    // Finish settling a password attempt even when the caller disconnects.
+    later(c, handling);
+    const answer = await handling;
     // A ticked box is pending until the address confirms it: one email, sent after the answer.
     const pending = created as { id: string; email: string } | null;
     if (taken.ticked && pending && answer.ok) {
@@ -653,7 +656,10 @@ export function createApp(options: AppOptions = {}) {
   app.post("/v1/password/code", async (c) => {
     const email = (await parseJsonBody(c))["email"];
     if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
-    const { request, send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c));
+    const { request, send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c), Date.now(), async () => {
+      if (!c.req.header("authorization") && !c.req.header("cookie")) return null;
+      return account(c).then(auth => auth.user.id, () => null);
+    });
     later(c, send());
     return c.json({ sent: true, request }, 200, { "Cache-Control": "no-store" });
   });
