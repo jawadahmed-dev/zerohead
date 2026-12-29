@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performMouseInput
@@ -131,7 +132,9 @@ class DeskScreensTest {
         assertEquals("in_review", asked.word("status"))
     }
 
-    private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).onFirst().fetchSemanticsNode().boundsInRoot.center
+    private fun TestPhone.focused(): String? = ui.onAllNodes(isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrNull(SemanticsProperties.EditableText)?.text
+
+    private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).fetchSemanticsNodes().last().boundsInRoot.center
 
     @Test
     fun searchTakesTheFirstWithEnter() = openDesk { at ->
@@ -140,6 +143,7 @@ class DeskScreensTest {
         see("Type to find a screen")
         type("Search workspace", "Order the")
         see("#1 Order the parts")
+        assertEquals("Order the", focused(), "the box has the keys")
         key(at, Key.Enter)
         waitFor("the task to be asked for") { computer.params("tasks.get").isNotEmpty() }
         gone("Ask / Plan")

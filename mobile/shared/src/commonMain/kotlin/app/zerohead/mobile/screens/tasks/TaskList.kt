@@ -199,7 +199,7 @@ private fun TasksPage(here: Here, wide: Boolean) {
         val pages = listOf(Filter("open", "Now"), Filter("week", "Every week"), Filter("personal", "My todos"), Filter("finished", "Finished"))
         if (wide) return Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text("Tasks", Modifier.padding(end = 12.dp).semantics { heading() }, Zh.type.say)
-            Box(Modifier.weight(1f)) { Filters(pages, filter, { filter = it }) }
+            Box(Modifier.weight(1f)) { Filters(pages, filter, { filter = it }, over = 0.dp) }
             if (filter != "week") {
                 PlainButton("More filters", icon = Lucide.SlidersHorizontal) { more = !more }
                 Inset(listOf(Option("list", "", "List", icon = Lucide.List), Option("board", "", "Board", icon = Lucide.Columns3)), view, { view = it })
@@ -453,7 +453,7 @@ private fun BoardTask(here: Here, task: Task, state: TaskState, links: List<Task
         }
         for (link in links) Badge("${trackerProvider(link.kind)} ${link.externalKey}")
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 5.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            if (!person) AgentFace(task.assigneeAgentId, who ?: "?", size = 26.dp)
+            if (!person) AgentFace(task.assigneeAgentId, who ?: "?", ring = if (state.tone == Tone.YOU) Ring.YOU else if (state.tone == Tone.ALIVE) Ring.WORKING else null, size = 26.dp)
             Text(if (person) "You · Personal" else who ?: "Nobody yet", Modifier.weight(1f), Zh.type.small, Zh.colors.textSecondary, maxLines = 1)
             MoveTask(task, enabled, move)
         }

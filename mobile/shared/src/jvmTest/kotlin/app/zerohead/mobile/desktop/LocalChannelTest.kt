@@ -62,7 +62,7 @@ private class StandIn(private val token: String, port: Int = 0) : AutoCloseable 
     }
 
     override fun close() {
-        sockets.forEach { it.cancel() }
+        sockets.forEach { it.close(1001, "server_stopping") }
         http.close()
     }
 }
