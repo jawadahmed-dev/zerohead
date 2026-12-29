@@ -75,7 +75,10 @@ enum class TestLook(val dark: Boolean) {
     val file: String get() = name.lowercase()
 }
 
-/** Answers every request from a table and remembers what was asked for. */
+/**
+ * Answers every request from a table and remembers what was asked for. An answer that starts with "!" is
+ * the computer's no in these words, and "?" is one that never comes.
+ */
 class TableComputer(answers: Map<String, String>) : MessageChannel {
     /** Can be changed while the screen is open, followed by an event with [say]. */
     val answers = java.util.concurrent.ConcurrentHashMap(answers)
@@ -91,11 +94,14 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
+        onAsk?.invoke(method)
         val answer = answers[method]
+        if (answer == "?") return
         val wrong = refusal(method, request["params"] as? JsonObject ?: JsonObject(emptyMap()))
         if (wrong != null) refused += wrong
         out.send(
             if (wrong != null) """{"id":${request["id"]},"ok":false,"error":{"code":"invalid","message":${JsonPrimitive("bad params: $wrong")}}}"""
+            else if (answer?.startsWith("!") == true) """{"id":${request["id"]},"ok":false,"error":{"code":"conflict","message":${JsonPrimitive(answer.drop(1))}}}"""
             else if (answer != null) """{"id":${request["id"]},"ok":true,"result":$answer}"""
             else """{"id":${request["id"]},"ok":false,"error":{"code":"not_found","message":"No answer for $method."}}""",
         )
@@ -110,15 +116,30 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 
     private val others = CopyOnWriteArrayList<Channel<String>>()
 
+    /** Called with every method that is asked for, before its answer is looked up. */
+    @Volatile var onAsk: ((String) -> Unit)? = null
+
+    @Volatile private var off = false
+
     /** One more connection to the same computer, as the desktop app has for its notices. */
-    fun again(): MessageChannel = object : MessageChannel {
+    fun again(): MessageChannel = if (off) throw ChannelClosed(ChannelClosed.NOT_RUNNING) else object : MessageChannel {
         private val mine = Channel<String>(Channel.UNLIMITED).also(others::add)
         override suspend fun send(text: String) = answer(text, mine)
         override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
             for (text in mine) onMessage(text)
-            awaitCancellation()
+            return ChannelClosed(ChannelClosed.DROPPED)
         }
         override suspend fun close() = Unit
+    }
+
+    /** zerohead stops. Every connection made with [again] ends, and there is no other until [start]. */
+    fun stop() {
+        off = true
+        others.toList().also { others.clear() }.forEach { it.close() }
+    }
+
+    fun start() {
+        off = false
     }
 
     /** Something that happens on the computer by itself. */

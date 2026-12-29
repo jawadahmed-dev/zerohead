@@ -12,6 +12,7 @@ use crate::{Error, Progress, Result, SecretString, archive, database, private_di
 
 const READY: &str = ".restore-ready";
 const INSTALLED: &str = ".restore-installed";
+const ACCEPTED: &str = ".restore-accepted";
 const FAILED: &str = ".restore-failed";
 const PREVIOUS: &str = "before-restore-";
 const ITEMS: &[&str] = &[
@@ -36,10 +37,13 @@ pub fn pending(home: &Path) -> bool {
 }
 
 pub fn installed(home: &Path) -> bool {
-    home.join(INSTALLED).join("old").is_dir()
+    home.join(INSTALLED).join("old").is_dir() && !home.join(ACCEPTED).try_exists().unwrap_or(true)
 }
 
 pub fn sweep(home: &Path) -> Result<()> {
+    if home.join(ACCEPTED).try_exists()? {
+        completed_start(home)?;
+    }
     for item in fs::read_dir(home)? {
         let item = item?;
         if item.file_type()?.is_dir() && item.file_name().to_string_lossy().starts_with(".saving-")
@@ -87,7 +91,18 @@ fn replacements(home: &Path) -> Result<Vec<BackupPart>> {
         if *name == "instance.sqlite" && !database::contains_data(&path)? {
             continue;
         }
-        let part = describe(&path)?;
+        let mut part = describe(&path)?;
+        part.name = match *name {
+            "instance.sqlite" => "Settings, saved connections and chat history",
+            "companies" => "Previously restored companies and their work",
+            "connector.key" => "Keys for saved connections",
+            "chats" => "Files from old chats",
+            "skills" => "Personal skills",
+            "skills-pending" => "Pending skill changes",
+            "patches" => "Saved changes to projects",
+            _ => continue,
+        }
+        .into();
         if part.files != 0 {
             out.push(part);
         }
@@ -101,7 +116,7 @@ pub fn preview(
     password: &SecretString,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    if !store.list_companies()?.is_empty() {
+    if !store.can_restore()? {
         return Err(Error::Companies);
     }
     let mut info = archive::check(path, password, progress)?;
@@ -127,10 +142,13 @@ pub fn prepare_replacing(
     progress: &Progress<'_>,
     replace: bool,
 ) -> Result<RestoreCheck> {
-    if !store.list_companies()?.is_empty() {
+    if !store.can_restore()? {
         return Err(Error::Companies);
     }
     let home = store.root();
+    if home.join(ACCEPTED).try_exists()? {
+        completed_start(home)?;
+    }
     if pending(home) || home.join(INSTALLED).try_exists()? {
         return Err(Error::Pending);
     }
@@ -147,7 +165,20 @@ pub fn prepare_replacing(
     fs::create_dir(&next)?;
     zerohead_runner::platform::private::make_private(&next)?;
     fs::create_dir(dir.path().join("old"))?;
-    let info = archive::read(&File::open(path)?, password, Some(&next), progress)?;
+    let info = archive::read(&File::open(path)?, password, &next, true, progress)?;
+    validate(&next, &info, progress)?;
+    sync_tree(&next)?;
+    progress.poll()?;
+    File::create_new(dir.path().join("taking"))?.sync_all()?;
+    if !store.publish_restore(dir.path())? {
+        return Err(Error::Companies);
+    }
+    crate::sync_folder(home)?;
+    Ok(info)
+}
+
+/// The exact same checks run on the decrypted, finished export and on restore.
+pub(crate) fn validate(next: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let key = next.join("connector.key");
     if key.try_exists()? {
         zerohead_connectors::SecretKey::load_or_create(&key).map_err(|_| Error::Damaged)?;
@@ -168,15 +199,26 @@ pub fn prepare_replacing(
             }
         }
     }
-    database::migrate(&next, &info, progress)?;
-    crate::sync_folder(&next)?;
-    progress.poll()?;
-    File::create_new(dir.path().join("taking"))?.sync_all()?;
-    if !store.publish_restore(dir.path())? {
-        return Err(Error::Companies);
+    database::migrate(next, info, progress)
+}
+
+fn sync_tree(root: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::fs::syncfs(File::open(root)?).map_err(std::io::Error::from)?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for item in fs::read_dir(&dir)? {
+                let item = item?;
+                if item.file_type()?.is_dir() {
+                    dirs.push(item.path());
+                }
+            }
+            crate::sync_folder(&dir)?;
+        }
     }
-    crate::sync_folder(home)?;
-    Ok(info)
+    Ok(())
 }
 
 pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
@@ -250,7 +292,14 @@ pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
             .env("GIT_WORK_TREE", ".")
             .stdout(std::process::Stdio::null())
             .args(args)
-            .status()?
+            .status()
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    Error::MissingGit
+                } else {
+                    err.into()
+                }
+            })?
             .success())
     };
     if !run(&["fsck", "--full", "--no-dangling"])?
@@ -305,6 +354,9 @@ fn report_failure(home: &Path) -> Result<()> {
 
 /// Called after dropping every handle opened by a failed start, still under server.lock.
 pub fn failed_start(home: &Path) -> Result<()> {
+    if !installed(home) {
+        return Err(Error::Pending);
+    }
     let dir = home.join(INSTALLED);
     directory(&dir)?;
     if dir.join("placing").try_exists()? {
@@ -385,12 +437,34 @@ pub fn apply_pending(home: &Path) -> Result<()> {
     }
     move_items(&old, home)?;
     report_failure(home)?;
-    discard(home, &dir)?;
+    // An interrupted start may have written useful data. Never put that tree into the
+    // disposable staging sweep. Keep both versions if anything was placed at all.
+    if next.join("instance.sqlite").exists() {
+        let path = home.join(format!(
+            "{PREVIOUS}recovery-{}",
+            zerohead_core::DeviceId::new()
+        ));
+        fs::rename(&dir, path)?;
+        crate::sync_folder(home)?;
+    } else {
+        discard(home, &dir)?;
+    }
     result
+}
+
+/// Last fallible step before exposing any running server. The file lives *outside* the
+/// journal: a locked old file cannot keep rollback armed after first successful use.
+pub fn accept_start(home: &Path) -> Result<()> {
+    if installed(home) {
+        File::create_new(home.join(ACCEPTED))?.sync_all()?;
+        crate::sync_folder(home)?;
+    }
+    Ok(())
 }
 
 /// Only after the server has started with all the restored data, including its new hold.
 pub fn completed_start(home: &Path) -> Result<()> {
+    accept_start(home)?;
     let dir = home.join(INSTALLED);
     if dir.try_exists()? {
         directory(&dir)?;
@@ -406,6 +480,10 @@ pub fn completed_start(home: &Path) -> Result<()> {
         }
         let _ = fs::remove_file(home.join(FAILED));
         discard(home, &dir)?;
+    }
+    if home.join(ACCEPTED).try_exists()? {
+        fs::remove_file(home.join(ACCEPTED))?;
+        crate::sync_folder(home)?;
     }
     Ok(())
 }
@@ -423,10 +501,8 @@ pub fn checklist(store: &Store) -> Result<RestoreChecklist> {
             .any(|h| h.reason == HoldReason::Restored);
     list.server_id = identity.server_id;
     list.epoch = identity.epoch;
-    list.problem = store
-        .root()
-        .join(FAILED)
-        .is_file()
+    list.problem = fs::remove_file(store.root().join(FAILED))
+        .is_ok()
         .then(|| "Restore did not finish. Your previous data is back in place.".into());
     for entry in fs::read_dir(store.root())? {
         let entry = entry?;
@@ -458,7 +534,12 @@ pub fn start_here(store: &Store, confirmed: bool) -> Result<RestoreChecklist> {
     if pending(store.root()) {
         return Err(Error::Pending);
     }
-    if checklist(store)?.held {
+    if store.restore_marked()
+        || store
+            .agent_holds()?
+            .iter()
+            .any(|h| h.reason == HoldReason::Restored)
+    {
         let next = next_epoch(store)?;
         if let Some(account) = store.account()? {
             let entries = store.trust_entries()?;

@@ -202,7 +202,9 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
+        let holds = local.holds().await?;
         let here = status.state == AccountState::Attached
+            && !holds.iter().any(|h|h.reason==HoldReason::Restored)
             && !status.runs_elsewhere
             && status.link_problem.is_none();
         if here {
@@ -215,7 +217,6 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
         if status.state == AccountState::Branch {
             bail!("there are two versions of the list of your devices. Run `zerohead devices choose` first");
         }
-        let holds = local.holds().await?;
         if !holds.is_empty() && holds.iter().all(|hold| ends_with_sign_in(hold.reason)) {
             println!("The agents here are on hold. They start again when this computer is signed in.");
         }

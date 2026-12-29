@@ -40,6 +40,7 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
             }
             PlainButton("Start with a bot") { mode = null }
         }
+        app.zerohead.mobile.screens.data.SetUpEntry(computer)
         if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
         else if (paired && !Zh.desk) PlainButton("Forget this computer") { leaving = true }
     }

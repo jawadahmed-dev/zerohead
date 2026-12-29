@@ -664,6 +664,7 @@ impl Server {
                 &state.store.server_identity()?.server_id,
             )
             .map_err(StoreError::Io)?;
+        zerohead_backup::accept_start(&config.home)?;
         let listener = listener.take().expect("socket moves only on success");
         let _ = app_state_slot.set(state.clone());
         let upload_store = state.store.clone();

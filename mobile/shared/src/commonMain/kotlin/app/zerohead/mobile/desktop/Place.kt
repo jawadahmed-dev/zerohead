@@ -6,6 +6,7 @@ import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.screens.data.DataAccount
 
 /** The [Place] whose zerohead runs on the same system as this app, so both name a folder alike. */
 internal const val THIS_SYSTEM = "here"
@@ -59,6 +60,9 @@ interface AccountGate {
     /** What goes on while the window is closed. */
     @Composable
     fun Background(desk: Desk) = Unit
+
+    /** What the account has to do when data comes from a file or zerohead is removed. Null while there is none. */
+    val data: DataAccount? get() = null
 }
 
 /** The account of this app, and the computer as the account sees it. */
