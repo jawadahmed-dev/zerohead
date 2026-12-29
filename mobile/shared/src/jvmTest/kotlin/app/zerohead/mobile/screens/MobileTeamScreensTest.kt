@@ -1,11 +1,13 @@
 package app.zerohead.mobile.screens
 
 import kotlin.test.Test
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollTo
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
+@OptIn(ExperimentalTestApi::class)
 class MobileTeamScreensTest {
     private val ada = agentJson("a1", "Ada", "Writes and answers", ""","instructions":"Read company memory before you plan.","trust":"trusted"""")
         .replace("\"adapter_config\":{}", """"adapter_config":{"model":"opus","effort":"high","env":{"PRESENT":{"set":true}}}""")
