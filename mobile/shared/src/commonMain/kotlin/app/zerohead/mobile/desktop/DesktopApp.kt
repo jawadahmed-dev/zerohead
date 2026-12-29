@@ -117,6 +117,14 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     /** The zerohead on this computer that the account is about: the one the owner opens, or the first. */
     internal val here: Place? get() = local.firstOrNull { it.here && it.id == chosen } ?: local.firstOrNull { it.here }
 
+    /** Nothing is at [place] any more. It is not waited for, and one can be set up again. */
+    internal fun forget(place: Place) {
+        if (chosen == place.id) chosen = null
+        forget(settings, place.id)
+        local = local.filter { it.id != place.id }
+        turn++
+    }
+
     fun show(place: Place) {
         chosen = place.id
         settings.set(CHOSEN, place.id)
