@@ -887,16 +887,10 @@ class AccountsEndToEndTest {
         agree(laptop, pc)
         assertEquals(listOf("Acme"), laptop.opens(pc).companies().map { it.name })
         assertEquals(2, installations())
-        // Not decided yet (PROTOCOL.md §18.1 and §18.6): the computer came back with another key and place, and
-        // Connect does not let it give up the old one. So a trusted device has to.
-        laptop.member.refresh()
-        val old = laptop.state.waiting.single()
-        assertEquals("Office PC" to "rejoin", old.name to old.state)
-        assertNotEquals(pc.computerId(), old.id)
-        laptop.account.connect.discardComputer(laptop.member.credential, old.id)
+        // It has another key and place now, and gives up the old one by itself.
+        later("the old place of the computer to go", 20.seconds) { atConnect().all("computers").map { it.text("state") } == listOf("active") }
         laptop.member.refresh()
         assertEquals(emptyList(), laptop.state.waiting)
-        assertEquals(listOf("active"), atConnect().all("computers").map { it.text("state") })
     }
 
     @Test
