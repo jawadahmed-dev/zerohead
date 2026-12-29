@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 private fun update(more: String) = """{"mode":"notify","running":"0.35.0","can_update":true,"runs_going":0,$more}"""
 
-private val answers = SETTINGS_ANSWERS + mapOf(
+internal val SETTINGS_DESK = SETTINGS_ANSWERS + mapOf(
     "connect.status" to SETTINGS_ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":85"),
     "update.status" to update(""""available":"0.36.0","available_notes":[{"version":"0.36.0","notes":"More room for notes."}],"phase":{"state":"idle"}"""),
     "update.apply" to update(""""available":"0.36.0","phase":{"state":"downloading","version":"0.36.0"}"""),
@@ -39,9 +39,9 @@ class SettingsDeskTest {
     @Test
     fun theSectionsStandBesideWhatIsInThem() {
         for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Account and devices" to "Remote access")) {
-            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollLast(words) }
+            everyWindow("settings-${section.substringBefore(' ').lowercase()}", SETTINGS_DESK) { settings(section); scrollLast(words) }
         }
-        openDesk(answers) {
+        openDesk(SETTINGS_DESK) {
             settings()
             type("Search settings", "notifications")
             see("Notifications on this computer")
@@ -51,7 +51,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun zeroheadIsUpdatedFromHere() = openDesk(answers) { at ->
+    fun zeroheadIsUpdatedFromHere() = openDesk(SETTINGS_DESK) { at ->
         see("zerohead 0.36.0 is available.")
         settings()
         press("Automatic")
@@ -70,14 +70,14 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun theLineAtTheTopIsPutAway() = openDesk(answers) { at ->
+    fun theLineAtTheTopIsPutAway() = openDesk(SETTINGS_DESK) { at ->
         press("Put away the notice for 0.36.0")
         gone("zerohead 0.36.0 is available.")
         assertEquals("0.36.0", at.platform.settings.get("zerohead.update_notice_dismissed"))
     }
 
     @Test
-    fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(answers) { at ->
+    fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(SETTINGS_DESK) { at ->
         at.files.path = "/home/jo/acme.zerohead.tar.gz"
         settings("Your team’s rules")
         scrollLast("Export company…")
@@ -90,13 +90,13 @@ class SettingsDeskTest {
 
     @Test
     fun connectorsStandBesideTheirPage() {
-        everyWindow("connectors", answers) { see("need you"); press("More"); press("Connectors"); see("Granola") }
-        everyWindow("connectors-page", answers) {
+        everyWindow("connectors", SETTINGS_DESK) { see("need you"); press("More"); press("Connectors"); see("Granola") }
+        everyWindow("connectors-page", SETTINGS_DESK) {
             see("need you"); press("More"); press("Connectors"); press("Linear")
             press("Test connection")
             see("create_issue")
         }
-        openDesk(answers) {
+        openDesk(SETTINGS_DESK) {
             see("need you"); press("More"); press("Connectors"); see("Granola")
             // These words are only for who opens Advanced.
             for (word in listOf("API key", "token", "webhook", "MCP")) assertFalse(has(word), word)
@@ -108,7 +108,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun aFolderComesFromTheSystem() = openDesk(answers + mapOf("personal_skills.sources.list" to """{"sources":[]}""", "personal_skills.list" to """{"skills":[]}""", "skills.list" to """{"skills":[]}""")) { at ->
+    fun aFolderComesFromTheSystem() = openDesk(SETTINGS_DESK + mapOf("personal_skills.sources.list" to """{"sources":[]}""", "personal_skills.list" to """{"skills":[]}""", "skills.list" to """{"skills":[]}""")) { at ->
         at.files.folder = "/home/jo/skills"
         see("need you")
         press("Library")

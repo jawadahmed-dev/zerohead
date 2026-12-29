@@ -29,13 +29,13 @@ private val THREADS = listOf(
     thread("th4", "Shipping to Norway", "stopped"), thread("th5", "Empty one", "not_sent"),
 ).joinToString(",")
 
-private const val ASKS = """
+private val ASKS = """
     {"seq":4,"kind":"handoff","at":$NOW,"handoff":{"id":"h1","asked_by":"a1","bot":"a2","what":"Order the labels","reply":"result","state":"done","sent_at":${NOW - 9 * MIN},"ended_at":${NOW - 3 * MIN},"cost_e7":3500000,"task":{"id":"t1","title":"Order the labels","kind":"work"}}},
     {"seq":5,"kind":"handoff","at":$NOW,"handoff":{"id":"h2","asked_by":"a1","bot":"a3","what":"Test the box","reply":"result","state":"working","step":"running","sent_at":${NOW - 4 * MIN}}},
     {"seq":6,"kind":"reply","at":$NOW,"text":"I asked both. Kit needs the budget first."},
     {"seq":7,"kind":"handoff","at":$NOW,"handoff":{"id":"h3","asked_by":"a1","bot":"a3","what":"Write to the printer","reply":"result","state":"asking","approval_id":"p9","sent_at":$NOW}}"""
 
-private val CHAT = ANSWERS + mapOf(
+internal val CHAT = ANSWERS + mapOf(
     "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":89"),
     "agents.arrange" to """{"agent_ids":[]}""",
     "bot_chats.list" to ANSWERS.getValue("bot_chats.list").replace(Regex("\"threads\":\\[\\{.*?}]"), "\"threads\":[$THREADS],\"archived_threads\":1"),

@@ -136,7 +136,11 @@ internal fun DesktopCompany(
                     kept.SaveableStateProvider(section.name) {
                         val nav = rememberNavController()
                         val now = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, over, choose = onCompany) }
-                        SideEffect { here = now }
+                        val desk = LocalDesk.current
+                        SideEffect {
+                            here = now
+                            desk?.here = now
+                        }
                         Box(Modifier.weight(1f)) {
                             val list = listOf(section)
                             if (list == null || company.id.isEmpty()) NavHost(nav, section.root, Modifier.fillMaxSize()) { allScreens(now) }

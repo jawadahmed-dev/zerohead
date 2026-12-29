@@ -5,6 +5,8 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
@@ -74,6 +76,10 @@ internal fun openDesk(
     val computer = TableComputer(answers)
     val platform = MemoryPlatform(chosen = chosen + mapOf("zerohead.theme" to look.file))
     val files = GivenFiles()
+    // A test opens nobody's browser.
+    val links = object : UriHandler {
+        override fun openUri(uri: String) = Unit
+    }
     val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local, waiting = waiting)
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
@@ -81,7 +87,7 @@ internal fun openDesk(
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
             DesktopBackground(desk, state, gate)
-            CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
+            CompositionLocalProvider(LocalDensity provides Density(1f), LocalUriHandler provides links) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
         }
         try {
             window.test(TestDesk(desk, platform, files, state))

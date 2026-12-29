@@ -1,0 +1,219 @@
+@file:OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
+
+package app.zerohead.mobile.desktop
+
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isRoot
+import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.shell.Section
+import kotlin.math.roundToInt
+
+/** Where a screen is opened: over the first one of a section, or that one itself. */
+internal class Opening(val section: Section, val route: Any? = null)
+
+/** Not pressed on the walk, because what they open is not the app's. */
+private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "Attach media", "Choose a file", "Choose file", "Import file")
+
+/** Only a way out of a dialog, which Esc tries for each of them. */
+private val WAYS_OUT = setOf("Cancel", "Close", "Go back", "Not now", "Done", "Back")
+
+/**
+ * Somebody who has only a keyboard. It opens a screen, goes through it with Tab, presses everything
+ * with Enter, and does the same in each dialog and menu that comes up. What is wrong is collected, so
+ * that one run says all of it.
+ */
+internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) {
+    val wrong = linkedSetOf<String>()
+
+    /** The names of the dialogs and menus that came up. */
+    val opened = linkedSetOf<String>()
+    private val ui get() = phone.ui
+    private val here: Here get() = checkNotNull(at.desk.here)
+
+    private fun layers(): List<SemanticsNode> = ui.onAllNodes(isRoot()).fetchSemanticsNodes()
+
+    private fun SemanticsNode.all(): Sequence<SemanticsNode> = sequence {
+        yield(this@all)
+        for (child in children) yieldAll(child.all())
+    }
+
+    private fun name(node: SemanticsNode): String =
+        (node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }).joinToString(" ").trim()
+
+    /** What can be pressed or written in, and is on the screen. A link among words is reached through its paragraph. */
+    private fun SemanticsNode.used(): List<SemanticsNode> = all().filter { node ->
+        val config = node.config
+        (SemanticsActions.OnClick in config || SemanticsActions.SetText in config) && SemanticsProperties.Disabled !in config &&
+            config.none { it.key.name == "LinkTestMarker" } && node.boundsInWindow.let { it.width > 1 && it.height > 1 }
+    }.toList()
+
+    private fun send(key: Key, shift: Boolean = false) {
+        val root = checkNotNull(layers().last().root)
+        phone.main {
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) root.sendKeyEvent(KeyEvent(key, type, isShiftPressed = shift))
+        }
+        ui.waitForIdle()
+    }
+
+    private fun focused(layer: SemanticsNode = layers().last()): SemanticsNode? = layer.all().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }
+
+    private fun title(layer: SemanticsNode): String = layer.all().firstNotNullOfOrNull { it.config.getOrNull(SemanticsProperties.PaneTitle) } ?: "a dialog without a name"
+
+    private fun pixels(place: Rect): IntArray {
+        val image = ui.captureToImage()
+        // The ring may stand a little outside.
+        val left = (place.left - 4).roundToInt().coerceIn(0, image.width - 1)
+        val top = (place.top - 4).roundToInt().coerceIn(0, image.height - 1)
+        val wide = ((place.right + 4).roundToInt().coerceIn(left + 1, image.width) - left).coerceAtMost(700)
+        val high = ((place.bottom + 4).roundToInt().coerceIn(top + 1, image.height) - top).coerceAtMost(200)
+        val map = image.toPixelMap(left, top, wide, high)
+        return IntArray(wide * high) { map[it % wide, it / wide].value.toLong().hashCode() }
+    }
+
+    /** Tab through all of the top layer, once around. */
+    fun around(where: String, inside: (SemanticsNode) -> Boolean = { true }) {
+        ui.waitForIdle()
+        val used = layers().last().used().filter(inside)
+        for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
+        val seen = linkedMapOf<Int, String>()
+        var last: Pair<SemanticsNode, IntArray>? = null
+        var unseen = 0
+        var steps = 0
+        while (steps++ < 400) {
+            send(Key.Tab)
+            val layer = layers().last()
+            val node = focused(layer)
+            last?.let { (before, with) ->
+                val now = layer.all().firstOrNull { it.id == before.id }
+                if (now != null && node?.id != before.id && now.boundsInWindow == before.boundsInWindow && pixels(before.boundsInWindow).contentEquals(with)) {
+                    wrong += "$where: nobody sees that “${name(before)}” has the focus"
+                }
+            }
+            last = null
+            if (node == null) {
+                if (++unseen > 3) break
+                continue
+            }
+            if (node.id in seen) {
+                if (seen.size > 1 && seen.keys.last() == node.id) wrong += "$where: Tab stays on “${name(node)}”"
+                break
+            }
+            seen[node.id] = name(node)
+            if (name(node).isEmpty()) wrong += "$where: Tab stops at something without a name, ${node.boundsInWindow}"
+            last = node to pixels(node.boundsInWindow)
+        }
+        if (unseen > 1) wrong += "$where: Tab goes $unseen times to where nothing shows the focus"
+        if (steps >= 400) wrong += "$where: Tab does not come around"
+        val names = seen.values.toSet()
+        for (node in used) if (node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
+    }
+
+    private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.arguments}"
+
+    fun open(opening: Opening) {
+        phone.main {
+            val route = opening.route
+            if (route == null) {
+                here.sections.open(opening.section)
+                here.nav.popBackStack(opening.section.first, inclusive = false)
+            } else if (here.over?.takes(route) == true) here.go(route)
+            else here.sections.start(opening.section, route)
+        }
+        ui.waitForIdle()
+    }
+
+    private fun find(name: String): SemanticsNode? = layers().last().used().firstOrNull { name(it) == name }
+
+    private fun take(node: SemanticsNode): Boolean {
+        var taken = false
+        phone.main { taken = node.config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true }
+        ui.waitForIdle()
+        return taken
+    }
+
+    private fun esc() {
+        at.desk.here
+        phone.escape()
+        ui.waitForIdle()
+    }
+
+    /** Presses each of [names] with Enter. [back] makes the screen what it was. */
+    fun press(where: String, names: List<String>, deep: Int = 0, back: () -> Unit) {
+        val floor = layers().size
+        for (name in names) {
+            if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
+            if (deep > 0 && name in WAYS_OUT) continue
+            if (layers().size != floor) back()
+            val node = find(name) ?: run { back(); find(name) } ?: continue
+            if (SemanticsActions.OnClick !in node.config || SemanticsActions.SetText in node.config) continue
+            if (!take(node)) {
+                wrong += "$where: “$name” does not take the focus"
+                continue
+            }
+            val stood = place()
+            send(Key.Enter)
+            val now = layers()
+            if (now.size > floor) {
+                val title = title(now.last())
+                opened += title
+                val inner = "$where > $title"
+                around(inner)
+                // Dialogs behind a menu, and what a dialog opens itself.
+                if (deep < 2) {
+                    val again = {
+                        while (layers().size > floor) esc()
+                        val opener = find(name)
+                        if (opener != null && take(opener)) send(Key.Enter)
+                    }
+                    press(inner, layers().last().used().map(::name).distinct(), deep + 1, again)
+                    if (layers().size <= floor) again()
+                }
+                while (layers().size > floor + 1) esc()
+                if (layers().size == floor + 1) {
+                    esc()
+                    if (layers().size != floor) wrong += "$inner: Esc closes ${if (layers().size > floor) "nothing" else "more than the top"}"
+                    if (place() != stood) wrong += "$inner: Esc also leaves the screen under it"
+                    val holds = focused()?.let(::name)
+                    if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
+                }
+            } else if (place() != stood || now.size < floor) back()
+        }
+    }
+
+    /** One screen: all of it with Tab, then each thing on it with Enter. [but] was pressed before. */
+    fun walk(opening: Opening, but: Set<String> = emptySet()): Set<String> {
+        val where = opening.route?.let { it::class.simpleName } ?: opening.section.label
+        val floor = layers().size
+        open(opening)
+        val over = layers().size > floor
+        if (over) opened += title(layers().last())
+        val inside = { node: SemanticsNode -> over || node.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
+        around(where) { inside(it) }
+        val names = layers().last().used().filter(inside).map(::name).distinct() - but
+        press(where, names, if (over) 1 else 0) {
+            while (layers().size > floor) esc()
+            open(opening)
+        }
+        while (layers().size > floor) esc()
+        println("walked $where: ${names.size} things, ${wrong.size} wrong so far")
+        return names.toSet()
+    }
+
+    /** What is beside every screen. */
+    fun sidebar() {
+        open(Opening(Section.TODAY))
+        val names = layers().last().used().filter { it.boundsInWindow.right <= SIDEBAR.usual.value + 1 }.map(::name).distinct()
+        press("The sidebar", names) { open(Opening(Section.TODAY)) }
+    }
+}

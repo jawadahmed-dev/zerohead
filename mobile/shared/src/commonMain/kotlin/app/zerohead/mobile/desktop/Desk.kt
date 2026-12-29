@@ -18,6 +18,7 @@ import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.screens.data.DataDesk
 import app.zerohead.mobile.screens.data.ThisComputer
+import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -51,6 +52,9 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+
+    /** The company in the window, for who opens a screen from outside of it. */
+    internal var here: Here? = null
 
     private val outboxes = mutableMapOf<String, Outbox>()
 
