@@ -32,6 +32,7 @@ use zerohead_runner::platform::app_place::{self, Seen};
 use zerohead_store::{Store, StoreError, UpdateCheck};
 use zerohead_update::{Failure, Outcome, Release, Updater};
 
+pub use crate::app_gone::Timing as AppTiming;
 use crate::harness::Harnesses;
 use crate::rpc::{Failure as Refused, Outcome as Reply, params, result};
 
@@ -161,6 +162,10 @@ pub trait Unit: Send + Sync {
     /// Stops it, and returns once it is down.
     fn stop_remover(&self) -> Result<(), String> {
         Ok(())
+    }
+    /// How long all of that takes.
+    fn app_timing(&self) -> AppTiming {
+        AppTiming::default()
     }
 }
 
@@ -469,6 +474,20 @@ fn unit_why_not(unit: Option<&Arc<dyn Unit>>) -> Option<String> {
 }
 
 impl Updates {
+    /// The service this server is the main process of, when the desktop app made it.
+    pub(crate) fn unit_of_app(&self) -> Option<Arc<dyn Unit>> {
+        let ours = self.unit_why_not.is_none();
+        self.options
+            .unit
+            .clone()
+            .filter(|unit| ours && unit.from_app())
+    }
+
+    /// Whether an update, its trial, or a copy of the data is going.
+    pub(crate) fn busy_itself(&self) -> bool {
+        self.engine.on_trial() || self.applying.load(Ordering::Acquire)
+    }
+
     pub(crate) fn reserve_copy(self: &Arc<Self>) -> Result<impl Send + use<>, RpcError> {
         if self.engine.on_trial() || self.applying.swap(true, Ordering::AcqRel) {
             return Err(RpcError::conflict("Wait for the update to finish."));

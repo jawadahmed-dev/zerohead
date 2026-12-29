@@ -644,6 +644,7 @@ impl Server {
         let _ = app_state_slot.set(state.clone());
         let updating = tokio::spawn(update::supervise(updates, on_trial));
         tokio::spawn(telemetry::send_daily(state.clone()));
+        tokio::spawn(app_gone::watch(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
         let syncing_composio = tokio::spawn(composio::sync_accounts(state.clone()));
         let refreshing_models = tokio::spawn(refresh_models_daily(state.clone()));

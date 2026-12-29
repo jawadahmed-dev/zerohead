@@ -8,14 +8,37 @@
 //! Every doubt means that nothing happens: [`Seen::Unsure`] ends a wait that had begun. What each
 //! look can tell is in `zerohead_runner::platform::app_place`, what the time can tell is here.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use zerohead_core::now_ms;
+use zerohead_engine::UpdateHold;
 use zerohead_runner::platform::app_place::Seen;
 
-/// How often the server looks.
-const LOOK: Duration = Duration::from_secs(60);
-/// How long the app has to be gone, in looks that all came on time.
-const WAIT: Duration = Duration::from_secs(10 * 60);
+use crate::AppState;
+use crate::update::Unit;
+
+/// How long each thing takes. Tests make it short.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// How often the server looks.
+    pub look: Duration,
+    /// How long the app has to be gone, in looks that all came on time.
+    pub wait: Duration,
+    /// How long runs that were told to stop may take, and then the helper to stop this server.
+    pub stopping: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            look: Duration::from_secs(60),
+            wait: Duration::from_secs(10 * 60),
+            stopping: Duration::from_secs(5 * 60),
+        }
+    }
+}
+
 /// How late a look may be, and how far the two clocks may be apart, before it counts for nothing.
 const SLACK: Duration = Duration::from_secs(45);
 
@@ -41,6 +64,7 @@ enum Step {
 /// What the looks before this one said.
 #[derive(Debug, Default)]
 struct Watch {
+    timing: Timing,
     last: Option<Clock>,
     /// The first look of an unbroken row of looks that all came on time and all said gone.
     gone_since: Option<Duration>,
@@ -48,7 +72,9 @@ struct Watch {
 
 impl Watch {
     fn after(&mut self, seen: Seen, now: Clock) -> Step {
-        let on_time = self.last.is_none_or(|last| came_on_time(last, now));
+        let on_time = self
+            .last
+            .is_none_or(|last| came_on_time(last, now, self.timing.look));
         self.last = Some(now);
         // A computer that just woke up may not have its disks yet, and a clock that jumped says
         // nothing about how long the app has been away. Such a look ends the wait, and the next
@@ -58,7 +84,7 @@ impl Watch {
             return Step::GoOn;
         }
         let since = *self.gone_since.get_or_insert(now.steady);
-        if now.steady.saturating_sub(since) >= WAIT {
+        if now.steady.saturating_sub(since) >= self.timing.wait {
             Step::Remove
         } else {
             Step::Hold
@@ -67,13 +93,159 @@ impl Watch {
 }
 
 /// Whether the computer was awake, and its clock left alone, from one look to the next.
-fn came_on_time(last: Clock, now: Clock) -> bool {
+fn came_on_time(last: Clock, now: Clock, look: Duration) -> bool {
     let Some(steady) = now.steady.checked_sub(last.steady) else {
         return false;
     };
     let wall = i128::from(now.wall_ms) - i128::from(last.wall_ms);
     let apart = (wall - steady.as_millis() as i128).unsigned_abs();
-    steady <= LOOK + SLACK && apart <= SLACK.as_millis()
+    steady <= look + SLACK && apart <= SLACK.as_millis()
+}
+
+/// Looks once a minute, for as long as the server runs. Does nothing unless this process is the
+/// main one of a service that the app made.
+pub(crate) async fn watch(state: AppState) {
+    let Some(unit) = state.updates.unit_of_app() else {
+        return;
+    };
+    let timing = unit.app_timing();
+    let started = Instant::now();
+    let mut watch = Watch {
+        timing,
+        ..Watch::default()
+    };
+    let mut hold: Option<UpdateHold> = None;
+    // A removal that failed is not tried over and over: each try would stop runs again.
+    let mut given_up = false;
+    loop {
+        tokio::select! {
+            () = tokio::time::sleep(timing.look) => {}
+            () = state.shutdown.cancelled() => {
+                // Nothing starts any more, also not while the engine shuts down.
+                std::mem::forget(hold);
+                return;
+            }
+        }
+        let seen = look(&state, &unit).await;
+        given_up &= seen != Seen::There;
+        // After the look, which may have waited for a disk.
+        let now = Clock {
+            steady: started.elapsed(),
+            wall_ms: now_ms(),
+        };
+        match watch.after(seen, now) {
+            Step::Hold if hold.is_none() && !given_up => {
+                tracing::warn!("the app is gone, so no new run starts for now");
+                hold = Some(state.engine.hold_for_update().await);
+            }
+            Step::Remove if !given_up => {
+                let held = match hold.take() {
+                    Some(held) => held,
+                    None => state.engine.hold_for_update().await,
+                };
+                match remove(&state, &unit, timing, held).await {
+                    Ending::Stopped => return,
+                    Ending::NotNow => {}
+                    Ending::Failed => given_up = true,
+                }
+                watch.gone_since = None;
+            }
+            Step::GoOn if hold.take().is_some() => {
+                tracing::info!("the app may be here after all, so work goes on");
+            }
+            Step::GoOn | Step::Hold | Step::Remove => {}
+        }
+    }
+}
+
+/// An update or a saved copy that is under way comes first, whatever became of the app: the look
+/// is then a doubt.
+async fn look(state: &AppState, unit: &Arc<dyn Unit>) -> Seen {
+    let (unit, store, updates) = (unit.clone(), state.store.clone(), state.updates.clone());
+    let look = tokio::task::spawn_blocking(move || {
+        let going = updates.busy_itself()
+            || zerohead_backup::pending(store.root())
+            || !store
+                .update_state()
+                .is_ok_and(|state| !state.phase.is_in_progress());
+        if going {
+            Seen::Unsure
+        } else {
+            unit.see_app(store.root())
+        }
+    });
+    look.await.unwrap_or(Seen::Unsure)
+}
+
+enum Ending {
+    /// The helper stopped this server.
+    Stopped,
+    /// Something came in between. The app is looked for as before.
+    NotNow,
+    Failed,
+}
+
+/// Stops the runs and has the helper remove the service.
+async fn remove(
+    state: &AppState,
+    unit: &Arc<dyn Unit>,
+    timing: Timing,
+    hold: UpdateHold,
+) -> Ending {
+    // From here on no update and no copy begins.
+    let Ok(reserved) = state.updates.reserve_copy() else {
+        return Ending::NotNow;
+    };
+    tracing::warn!("the app has been gone for a while, so zerohead removes its service");
+    state.engine.stop_runs().await;
+    state.backup.stop_operators.send_replace(());
+    let until = tokio::time::Instant::now() + timing.stopping;
+    while hold.runs_going() > 0 && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let started = with_unit(unit, {
+        let home = state.store.root().to_owned();
+        move |unit| unit.start_remover(&home)
+    });
+    if let Err(error) = started.await {
+        tracing::error!(%error, "could not start removing the service, so it stays");
+        return Ending::Failed;
+    }
+    let until = tokio::time::Instant::now() + timing.stopping;
+    let ending = loop {
+        tokio::select! {
+            () = tokio::time::sleep(timing.look) => {}
+            () = state.shutdown.cancelled() => {
+                std::mem::forget((hold, reserved));
+                return Ending::Stopped;
+            }
+        }
+        // The helper looks for itself as well, and changes nothing when the app is back.
+        let (unit, home) = (unit.clone(), state.store.root().to_owned());
+        let seen = tokio::task::spawn_blocking(move || unit.see_app(&home)).await;
+        if !matches!(seen, Ok(Seen::Gone)) {
+            break Ending::NotNow;
+        }
+        if tokio::time::Instant::now() >= until {
+            tracing::error!("the service was not removed, so it stays");
+            break Ending::Failed;
+        }
+    };
+    if let Err(error) = with_unit(unit, |unit| unit.stop_remover()).await {
+        tracing::error!(%error, "could not stop the helper that removes the service");
+    }
+    ending
+}
+
+/// Asks the service manager on a thread that may wait.
+async fn with_unit(
+    unit: &Arc<dyn Unit>,
+    ask: impl FnOnce(&dyn Unit) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let unit = unit.clone();
+    tokio::task::spawn_blocking(move || ask(&*unit))
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
 }
 
 #[cfg(test)]
