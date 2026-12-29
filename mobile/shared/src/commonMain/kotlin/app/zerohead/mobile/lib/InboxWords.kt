@@ -59,19 +59,38 @@ val inboxKinds = listOf("question", "action_needed", "decision", "review", "note
     "in_review", "failed_run", "routine_result", "routine_paused", "steps_stopped", "expired_account", "skill_proposal", "spend_anomaly", "run_limit", "bot_file", "time_limit")
 
 private val inboxId = Regex("\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b", RegexOption.IGNORE_CASE)
-private val idWithLabel = Regex("""\s*\((?:agent|task|run|company|team|routine|connector)?\s*(?:id[:=]?\s*)?[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\)""", RegexOption.IGNORE_CASE)
-private val idCell = Regex("""[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}""", RegexOption.IGNORE_CASE)
+private val idCell = """(?:agent|task|run|company|team|routine|connector)?\s*(?:id[:=]?\s*)?`?[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`?"""
+private val redundantId = Regex("""(?:^\($idCell\) ?| ?(?<!\])\($idCell\))""", RegexOption.IGNORE_CASE)
+private val firstId = Regex("""(?<!\])\($idCell,\s*""", RegexOption.IGNORE_CASE)
+private val lastId = Regex(""",\s*$idCell\)""", RegexOption.IGNORE_CASE)
+private val namedId = Regex("""(?<![\w/\\-])`?(${inboxId.pattern})`?(?![\w/\\-])""", RegexOption.IGNORE_CASE)
+private val fence = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
+private val markdownSign = Regex("""://|[\\\[\]()*_`|~<>]""")
 
 fun cleanInboxWords(text: String, names: Map<String, String>, fallback: Boolean = false): String {
     val normalized = names.mapKeys { it.key.lowercase() }
-    val result = text.lines().joinToString("\n") { line ->
-        if ("http://" in line || "https://" in line) line
-        else idCell.replace(idWithLabel.replace(line) { hit ->
-            val value = idCell.find(hit.value)?.value?.lowercase()
-            normalized[value]?.let { " ($it)" }.orEmpty()
-        }) { normalized[it.value.lowercase()].orEmpty() }.trimEnd()
-    }.trim()
-    return if (fallback && result.isEmpty()) text.trim() else result
+    var block: String? = null
+    val result = text.split('\n').joinToString("\n") { line ->
+        val mark = fence.matchEntire(line.removeSuffix("\r"))?.groupValues
+        val open = block
+        if (open != null) {
+            if (mark != null && mark[1].startsWith(open) && mark[2].isBlank()) block = null
+            return@joinToString line
+        }
+        if (mark != null && !(mark[1].startsWith('`') && '`' in mark[2])) {
+            block = mark[1]
+            return@joinToString line
+        }
+        // Keep addresses and Markdown destinations intact, including their query strings.
+        if (!inboxId.containsMatchIn(line) || "://" in line || "](" in line) return@joinToString line
+        val clean = line.replace(firstId, "(").replace(lastId, ")").replace(redundantId, "")
+        namedId.replace(clean) { hit ->
+            val name = normalized[hit.groupValues[1].lowercase()] ?: return@replace hit.value
+            // Titles use plain text (fallback); bodies can be rendered as Markdown.
+            if (fallback) name else markdownSign.replace(name) { "\\${it.value}" }
+        }
+    }
+    return if (fallback && result.isBlank()) text else result
 }
 
 fun inboxMatches(query: String, title: String, body: String, who: String?): Boolean {
