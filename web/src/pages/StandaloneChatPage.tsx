@@ -70,6 +70,7 @@ import { Button, InlineAlert } from "../components/ui";
 import { agoWords } from "../lib/agentsState";
 import { formatErrorMessage } from "../lib/errors";
 import { ADAPTER_LABELS } from "../lib/format";
+import { plainLine } from "../lib/inbox";
 import {
   catalogCaption,
   defaultEffortLabel,
@@ -1596,7 +1597,7 @@ function ChatListItem({
       </div>
       <div className="mt-1 flex items-center justify-between gap-2">
         <span className="truncate text-[11px] text-[var(--text-muted)]">
-          {chat.last_preview || "Empty chat"}
+          {plainLine(chat.last_preview ?? "") || "Empty chat"}
         </span>
         <span className="shrink-0 text-[10px] text-[var(--text-muted)]">
           {chat.company_name ?? "Independent"}

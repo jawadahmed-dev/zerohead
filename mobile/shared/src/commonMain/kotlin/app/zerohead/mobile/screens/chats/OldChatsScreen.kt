@@ -28,6 +28,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.availableIn
 import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.plainLine
 import app.zerohead.mobile.model.OldChat
 import app.zerohead.mobile.model.OldMessage
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -75,7 +76,7 @@ internal fun OldChatsScreen(here: Here) {
                 }
                 if (matches.isEmpty()) item { Note("No matching chats.") }
                 items(matches, { it.id }) { chat ->
-                    ListRow(chat.title, listOfNotNull(chat.lastPreview ?: "Empty chat", if (chat.archivedAt != null) "Archived" else null,
+                    ListRow(chat.title, listOfNotNull(chat.lastPreview?.let(::plainLine)?.ifEmpty { null } ?: "Empty chat", if (chat.archivedAt != null) "Archived" else null,
                         chat.companyName ?: if (chat.companyId == null) "Independent" else here.company.name, clockTime(chat.lastMessageAt, here.all.now)).joinToString(" · "),
                         { here.go(OldChatRoute(chat.id)) }, noteLines = 3)
                 }
