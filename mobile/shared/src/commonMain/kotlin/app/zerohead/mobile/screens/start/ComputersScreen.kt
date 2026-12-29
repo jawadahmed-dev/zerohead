@@ -51,7 +51,7 @@ fun ComputersScreen(account: Account, stage: Stage.Computers) {
     LaunchedEffect(stage) { load() }
     val busy = loading.busy || opening.busy
     Frame("Your computers", "Pick the one to open", stage.signIn.email, { leaving = true }) {
-        loading.error?.let { Failed(it, onRetry = ::load) }
+        loading.error?.let { Failed(it, onRetry = { load() }) }
         opening.error?.let { Failed(it) }
         val all = computers
         when {
@@ -59,13 +59,13 @@ fun ComputersScreen(account: Account, stage: Stage.Computers) {
             all.isEmpty() -> Card(pad = 20.dp) {
                 Name("No computer is linked to this account yet")
                 Text("Linking starts on the computer. Open zerohead there, go to Settings and press Pair a device. It signs in to this account there.", color = Zh.colors.textSecondary)
-                Button("Check again", enabled = !busy, icon = Lucide.RefreshCw, onClick = ::load)
+                Button("Check again", enabled = !busy, icon = Lucide.RefreshCw, onClick = { load() })
             }
             else -> Card(pad = 0.dp) {
                 Column {
                     all.forEachIndexed { at, computer ->
                         if (at > 0) Hairline()
-                        ComputerRow(computer, busy, ::load) { opening.run { account.open(stage.signIn, computer) } }
+                        ComputerRow(computer, busy, { load() }) { opening.run { account.open(stage.signIn, computer) } }
                     }
                 }
             }

@@ -214,7 +214,7 @@ internal fun DeskCanvas(
         val to = Offset(drawn.x.coerceIn(edge, size.width - edge), drawn.y.coerceIn(edge, size.height - edge))
         if (to != drawn) moved = Place(place.scale, place.shift + to - drawn)
     }
-    val reveal by rememberUpdatedState(::show)
+    val reveal by rememberUpdatedState { key: String -> show(key) }
     LaunchedEffect(selected) { if (selected != null) { active = selected; reveal(selected) } }
     fun zoom(times: Float, around: Offset = middle) { moved = place.zoomed(times, around, middle, usual) }
     fun next(way: Offset) {
@@ -235,7 +235,7 @@ internal fun DeskCanvas(
         if (hit != null) active = hit
         pick(hit)
     }
-    val find by rememberUpdatedState(::under)
+    val find by rememberUpdatedState { at: Offset -> under(at) }
     val turn by rememberUpdatedState { times: Float, around: Offset -> zoom(times, around) }
     val shove by rememberUpdatedState { by: Offset -> moved = Place(place.scale, place.shift + by) }
     val put by rememberUpdatedState { key: String, to: Offset -> dragged[key] = place.back(to, middle) }

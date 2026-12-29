@@ -371,12 +371,12 @@ fun TaskScreen(here: Here, id: String) {
                 RunFeedback(here, lastRun.id, lastRun.agentId, current.title, answer?.text)
             }
             item { TaskRelations(here, current, allTasks) }
-            if (current.worktree != null) item { TaskWorktreePanel(here, current, ::refresh) }
+            if (current.worktree != null) item { TaskWorktreePanel(here, current, { refresh() }) }
             val taskLinks = links.value?.get(id).orEmpty()
             if (taskLinks.isNotEmpty()) item { TaskTrackers(here, taskLinks, pending) { links.refresh(); refresh() } }
             item {
                 PlainButton("Details") { editing = !editing }
-                if (editing) TaskEditor(here, current, allTasks, ::refresh)
+                if (editing) TaskEditor(here, current, allTasks, { refresh() })
             }
             if (editing || comments.value.orEmpty().isNotEmpty()) {
                 item { Label("Comments") }
@@ -408,7 +408,7 @@ fun TaskScreen(here: Here, id: String) {
             runs.refresh()
         }
     }
-    if (completion && shown != null) CompleteTaskSheet(shown, allTasks, changing.busy, changing.error, { completion = false }, ::complete)
+    if (completion && shown != null) CompleteTaskSheet(shown, allTasks, changing.busy, changing.error, { completion = false }, { complete(it) })
     approving?.let { request ->
         ApproveSheet(here, request, onClose = { approving = null }) {
             notice = it

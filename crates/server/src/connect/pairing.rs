@@ -220,6 +220,7 @@ async fn link_with(
             keys,
             account,
             linked_at: now_ms(),
+            list_id: None,
         })
     };
     tokio::time::timeout(CALL_LIMIT, call)
@@ -416,12 +417,16 @@ pub(crate) async fn remove_device(
     }
     if deleted {
         // The service has deleted it, so its credential works nowhere: nothing is left to refuse.
+        // One that was in a list stays refused, because the list decides about its key.
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
             if let Err(error) = state.store.forget_connect_device(&id) {
                 tracing::error!(%error, "could not forget a removed Connect device");
             }
-            state.connect.refused().remove(&id);
+            match state.store.connect_refused() {
+                Ok(refused) => *state.connect.refused() = super::Refused(refused),
+                Err(error) => tracing::error!(%error, "could not read the refused devices"),
+            }
             state.connect.publish_blocking();
         })
         .await
@@ -450,8 +455,10 @@ pub(crate) async fn dispatch(
     if remote && matches!(method, "connect.account" | "connect.pair_start") {
         return Err(RpcError::conflict("Do this on the computer itself.").into());
     }
-    if state.account.has_list() && matches!(method, "connect.account" | "connect.pair_start") {
-        return Err(RpcError::conflict(crate::account::APPROVE_INSTEAD).into());
+    if matches!(method, "connect.account" | "connect.pair_start")
+        && let Some(instead) = state.account.instead_of_linking()
+    {
+        return Err(RpcError::conflict(instead).into());
     }
     match method {
         "connect.account" => crate::rpc::result(account(state, raw).await?),

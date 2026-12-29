@@ -272,7 +272,7 @@ internal fun GraphScreen(here: Here) {
             failed()
         }
         item {
-            GraphCanvas(visible, edges, selected, reset, working, needing, ::pick)
+            GraphCanvas(visible, edges, selected, reset, working, needing, { pick(it) })
             Actions {
                 PlainButton("Fit graph") { reset++ }
                 PlainButton(if (showNodes) "Hide nodes" else "List nodes") { showNodes = !showNodes }
@@ -283,7 +283,7 @@ internal fun GraphScreen(here: Here) {
         }
         node?.let {
             item {
-                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, foldNode, ::pick)
+                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, foldNode, { pick(it) })
             }
         }
         item {

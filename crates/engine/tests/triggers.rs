@@ -826,7 +826,7 @@ async fn an_event_while_the_agents_are_on_hold_is_listed_and_starts_nothing() {
     let rig = rig();
     rig.trigger(|_| {});
     let reason = zerohead_core::HoldReason::Removed;
-    rig.engine.hold_agents(reason, None, false).await.unwrap();
+    rig.engine.hold_agents(reason, None).await.unwrap();
     assert_eq!(
         rig.event("a", mail(1), T0),
         Some(TriggerOutcome::NotHandled)

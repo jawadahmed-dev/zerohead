@@ -118,7 +118,7 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
             }
         }
     }
-    if (folders) SkillFolders(here, owner, { folders = false }, ::reload)
+    if (folders) SkillFolders(here, owner, { folders = false }, { reload() })
 }
 
 private fun SkillSummary.matches(query: String) = listOf(name, slash, slug, whenToUse, description, path, *triggers.toTypedArray())

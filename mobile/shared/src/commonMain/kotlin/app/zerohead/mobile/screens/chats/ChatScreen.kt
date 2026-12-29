@@ -280,7 +280,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     ChatPresence(here, task, visible = dialog.isEmpty() && bringing == null)
     var over by remember { mutableStateOf(false) }
     if (desk != null) {
-        ChatKeys(desk, ::latest)
+        ChatKeys(desk, { latest() })
         OlderByItself(list, live != null && jump == null && paging.error == null && (older ?: page?.hasBefore ?: false)) { loadOlder(OLDER_AT_ONCE) }
         // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
         Back(quote != null || chat?.isMain == true) { quote = null }
@@ -409,7 +409,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     }
                     val requests = entries.mapNotNull { it.approvalId }.toSet()
                     for (ask in chat.asks.filter { it.doneAt == null && it.approvalId !in requests }) {
-                        ChatQuestion(here, ask, name, ::refresh)
+                        ChatQuestion(here, ask, name, { refresh() })
                     }
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }
@@ -419,7 +419,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         ChatWork(here, orderedThreads(row?.threads.orEmpty()).filter { it.taskId !in knownWork && it.state != "not_sent" }.map { thread ->
                             thread.work ?: BotWork(thread = app.zerohead.mobile.model.BotSourceChat(thread.taskId, thread.title),
                                 state = thread.state, answer = if (thread.brought) "brought" else null)
-                        }, name, ::refresh, ::bring)
+                        }, name, { refresh() }, { target, seq, result -> bring(target, seq, result) })
                     }
                     Trouble(livePage.error)
                 }
@@ -442,7 +442,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                             Hairline(Modifier.weight(1f))
                         }
                     }
-                    ChatEntry(here, chat, entry, one.group, name, writable, work, ::refresh, onJump = { jump = it },
+                    ChatEntry(here, chat, entry, one.group, name, writable, work, { refresh() }, onJump = { jump = it },
                         onReply = {
                             quote = entry.seq
                             quoteText = entry.text?.take(200)?.ifBlank { "Your files" } ?: "Your files"
@@ -465,7 +465,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                             }
                         },
                         onTask = { actionSeq = entry.seq; dialog = "task" },
-                        bringWork = ::bring)
+                        bringWork = { target, seq, result -> bring(target, seq, result) })
                     }
                 }
             }
@@ -479,7 +479,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     else "Say hello to $name. Nothing runs until you write.")
             }
             if (!chat.isMain && chat.start != null) item("start") {
-                ThreadStart(here, chat, name, writable, ::refresh)
+                ThreadStart(here, chat, name, writable, { refresh() })
             }
         }
         if (desk != null) {
@@ -508,7 +508,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
             }
             ChatComposer(here, chat, label, draft, files, focus,
-                sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, sides.takeIf { desk != null } ?: 12.dp, ::send)
+                sending.busy || work.busy, quoteText.takeIf { quote != null }, { quote = null }, sides.takeIf { desk != null } ?: 12.dp, { send(it) })
             LaunchedEffect(focusBox, chat?.taskId) {
                 if (focusBox && chat != null) {
                     val _ = runCatching { focus.requestFocus() }
@@ -526,7 +526,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     }
     if (chat == null) return
     val close = { dialog = "" }
-    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, refresh = ::refresh,
+    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, refresh = { refresh() },
         afterClear = {
             cleared = chat.generation
             kept = emptyList()

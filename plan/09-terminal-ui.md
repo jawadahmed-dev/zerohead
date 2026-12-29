@@ -21,6 +21,8 @@ Design and milestone plan for zerohead's terminal UI (`zerohead tui`): every scr
 
 The server requires the first message on `/ws` to be `auth.login {token}` within 10 seconds (`crates/server/src/ws.rs`). To sign in on the same computer without a browser:
 
+**Since plan 61** the terminal UI signs in with `<data dir>/access.json` only (`plan/61-build-plan.md` §2). It pairs no device of its own and uses no `tui-device.json`. What follows is how it was before.
+
 1. **Saved credential:** `zerohead tui` reads `<data dir>/tui-device.json`, holding `{"device_id": "…", "token": "…"}`.
 2. **Reuse first:** If the file exists, the TUI connects to `ws://<addr>/ws` and sends `auth.login {token}`.
 3. **Auto-pair on first run or revocation:** If `<data dir>/tui-device.json` is missing, or if `auth.login` returns `unauthenticated` (for example, the device was revoked in Settings):

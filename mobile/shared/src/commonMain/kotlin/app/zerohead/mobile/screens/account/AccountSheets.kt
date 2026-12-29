@@ -120,10 +120,10 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
         PasswordInput(now, "Password now", Modifier.semantics { contentType = ContentType.Password }, enabled = !work.busy, go = ImeAction.Next) {}
     }
     Field("New password", hint = "At least 8 letters or digits.") {
-        PasswordInput(new, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = ::go)
+        PasswordInput(new, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = { go() })
     }
     work.error?.let { Alert(it) }
-    Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::go)
+    Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { go() })
     TextLink("I do not know it") { byEmail = true }
 }
 
@@ -320,9 +320,9 @@ internal fun DeleteByEmail(onSend: suspend () -> Unit, onDelete: suspend (String
         Alert("The account is deleted on ${dayWords(it.at, time = true)}. Until then each of your devices can stop it.", tone = AlertTone.WARNING)
         return@Card
     }
-    if (sent) Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::go) }
+    if (sent) Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, { go() }) }
     else Note("We email you 8 digits. After that it takes 7 days, in which each of your devices is told and can stop it.")
     work.error?.let { Alert(it) }
-    if (sent) Button("Delete the account", enabled = !work.busy, busy = work.busy, onClick = ::go)
+    if (sent) Button("Delete the account", enabled = !work.busy, busy = work.busy, onClick = { go() })
     else Button("Email me the digits", enabled = !work.busy, icon = Lucide.Mail, busy = work.busy) { send() }
 }

@@ -2,7 +2,7 @@
 //! the owner's refusals. The link itself (credential and keys) is not in the database; the server
 //! keeps it in a private file.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use rusqlite::{OptionalExtension, params};
 use zerohead_core::{Device, DeviceId, now_ms};
@@ -51,14 +51,27 @@ impl Store {
         Ok(())
     }
 
-    /// The Connect device IDs the owner refused.
-    pub fn connect_refused(&self) -> Result<HashSet<String>> {
+    /// The Connect devices the owner refused, each with its key when it is known. The service
+    /// gives out the IDs, so a refusal holds for the key under any other ID too.
+    pub fn connect_refused(&self) -> Result<HashMap<String, Option<Vec<u8>>>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
-            "SELECT connect_device_id FROM connect_devices WHERE refused_at IS NOT NULL",
+            "SELECT connect_device_id, COALESCE(listed_key, public_key) FROM connect_devices
+             WHERE refused_at IS NOT NULL",
         )?;
-        let rows = statement.query_map([], |row| row.get(0))?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The key a Connect device has here.
+    pub fn connect_device_key(&self, connect_device_id: &str) -> Result<Option<Vec<u8>>> {
+        let key = self.conn().query_row(
+            "SELECT COALESCE(listed_key, public_key) FROM connect_devices
+             WHERE connect_device_id = ?1",
+            [connect_device_id],
+            |row| row.get(0),
+        );
+        Ok(key.optional()?.flatten())
     }
 
     /// Records a session the link accepted for a Connect device, under the link to
@@ -81,12 +94,17 @@ impl Store {
                  computer_id = excluded.computer_id",
             params![connect_device_id, UNNAMED_CONNECT_DEVICE, now, computer_id],
         )?;
-        let (name, refused): (String, Option<i64>) = tx.query_row(
-            "SELECT name, refused_at FROM connect_devices WHERE connect_device_id = ?1",
+        let (name, refused): (String, bool) = tx.query_row(
+            "SELECT name, EXISTS (
+                 SELECT 1 FROM connect_devices other WHERE other.refused_at IS NOT NULL AND (
+                     other.connect_device_id = mine.connect_device_id
+                     OR COALESCE(other.listed_key, other.public_key)
+                        = COALESCE(mine.listed_key, mine.public_key)))
+             FROM connect_devices mine WHERE connect_device_id = ?1",
             [connect_device_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        if refused.is_some() {
+        if refused {
             return Ok(None);
         }
         tx.execute(
@@ -210,6 +228,8 @@ impl Store {
     /// Forgets a Connect device altogether: its pinned key, its refusal and its entry in the list.
     /// For a device the service has deleted (a paired one the owner removed), whose credential no
     /// longer works anywhere, so there is nothing left to refuse. Returns the removed list entry.
+    /// The refusal of a device that was in a trust list stays: only that list can take its key
+    /// away, whatever the service says.
     pub fn forget_connect_device(&self, connect_device_id: &str) -> Result<Option<DeviceId>> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
@@ -225,20 +245,24 @@ impl Store {
             [connect_device_id],
         )?;
         tx.execute(
-            "DELETE FROM connect_devices WHERE connect_device_id = ?1",
+            "DELETE FROM connect_devices WHERE connect_device_id = ?1 AND listed_key IS NULL",
             [connect_device_id],
         )?;
         tx.commit()?;
         Ok(removed.map(DeviceId::from))
     }
 
-    /// Lifts a refusal. `false` if this computer has no record of the device.
+    /// Lifts a refusal, under every ID its key had. `false` if this computer has no record of the
+    /// device.
     pub fn allow_connect_device(&self, connect_device_id: &str) -> Result<bool> {
         let changed = self.conn().execute(
-            "UPDATE connect_devices SET refused_at = NULL, updated_at = ?2 WHERE connect_device_id = ?1",
+            "UPDATE connect_devices SET refused_at = NULL, updated_at = ?2
+             WHERE connect_device_id = ?1 OR COALESCE(listed_key, public_key) = (
+                 SELECT COALESCE(listed_key, public_key) FROM connect_devices
+                 WHERE connect_device_id = ?1)",
             params![connect_device_id, now_ms()],
         )?;
-        Ok(changed == 1)
+        Ok(changed > 0)
     }
 
     /// Removes every Connect device from the device list (on unlinking), keeping pins and
@@ -356,9 +380,9 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(store.connect_refused().unwrap().contains("phone-1"));
+        assert!(store.connect_refused().unwrap().contains_key("phone-1"));
         assert_eq!(store.remove_connect_devices_from_list().unwrap(), vec![]);
-        assert!(store.connect_refused().unwrap().contains("phone-1"));
+        assert!(store.connect_refused().unwrap().contains_key("phone-1"));
 
         assert!(store.allow_connect_device("phone-1").unwrap());
         assert!(
@@ -380,6 +404,30 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_is_of_the_key_and_not_only_of_the_id() {
+        let (_dir, store) = store();
+        let open = |id: &str| {
+            let opened = store.listed_session_opened(id, "computer-1", "Pixel", &[4, 1]);
+            opened.unwrap().is_some()
+        };
+        assert!(open("phone-1"));
+        store.refuse_connect_device("phone-1").unwrap();
+        assert!(!open("phone-2"), "the same key under another ID");
+        // Another key under the refused ID does not make the refused one free.
+        let other = store.listed_session_opened("phone-1", "computer-1", "Pixel", &[4, 2]);
+        assert!(other.unwrap().is_none());
+        assert_eq!(
+            store.connect_refused().unwrap()["phone-1"],
+            Some(vec![4, 1])
+        );
+        // Nor does the service, by saying that it deleted the device.
+        store.forget_connect_device("phone-1").unwrap();
+        assert!(!open("phone-1") && !open("phone-2"));
+        assert!(store.allow_connect_device("phone-2").unwrap());
+        assert!(open("phone-1") && open("phone-2"));
+    }
+
+    #[test]
     fn revoking_a_connect_entry_refuses_it_and_unlinking_empties_the_list() {
         let (_dir, store) = store();
         let device = store
@@ -395,7 +443,7 @@ mod tests {
                 .as_deref(),
             Some("phone-1")
         );
-        assert!(store.connect_refused().unwrap().contains("phone-1"));
+        assert!(store.connect_refused().unwrap().contains_key("phone-1"));
         store.allow_connect_device("phone-1").unwrap();
         assert_eq!(
             store.remove_connect_devices_from_list().unwrap(),
