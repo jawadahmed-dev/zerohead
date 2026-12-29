@@ -93,7 +93,7 @@ pub use models::CachedModelCatalog;
 pub use openrouter::StoredOpenRouterConfig;
 pub use operator::OperatorUsage;
 pub use push::{StoredSubscription, VAPID_PRIVATE_SETTING};
-pub use secret::new_token;
+pub use secret::{access_proof, hmac_sha256, new_token};
 pub use standalone_chat::{
     ExpectedStandaloneChatCompaction, ExpectedStandaloneChatConfig, NewStandaloneChat,
     StandaloneChatCost, StandaloneChatFinish, StandaloneChatPatch, StoredStandaloneChat,

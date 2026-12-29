@@ -9,6 +9,12 @@
 //! mode is set when the file is written and not read back. The CLI writes it (`zerohead connect`,
 //! `zerohead disconnect`); a running server re-reads it every half second, so linking and
 //! unlinking reach it without a message from the CLI.
+//!
+//! There are two shapes. A link from before trust lists is the object it always was. One that was
+//! made with a list has the same object under `link`, beside `list_id`: a program that knows
+//! nothing of lists refuses that file, and this one refuses it when its database does not know the
+//! list (`account::Account::fits`). Otherwise an older program, or a database that was lost or put
+//! back, would let every device in that has a valid pass.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -20,9 +26,23 @@ use zerohead_link::{AccountInfo, ComputerKeys, ComputerLink};
 
 const FILE: &str = "connect-link.json";
 
-/// The keys this server offered to a service and has no link with yet (`account.host_offer`), by
-/// its address. In the same file as `host_keys`, beside the link or alone.
-type HostKeys = BTreeMap<String, ComputerKeys>;
+/// What this server offered to services (`account.host_offer`), in the same file, beside the link or
+/// alone.
+#[derive(Default)]
+struct Offers {
+    /// The key for each service it has no link with yet, by the service's address.
+    host_keys: BTreeMap<String, ComputerKeys>,
+    /// Public keys that were shown and then not approved here. None is used or taken again,
+    /// whatever list has it. Only the key of a link that goes on without the account is still in
+    /// use beside this.
+    withdrawn: Vec<String>,
+}
+
+impl Offers {
+    fn is_empty(&self) -> bool {
+        self.host_keys.is_empty() && self.withdrawn.is_empty()
+    }
+}
 
 /// Everything the server needs to run the link.
 #[derive(Clone, Serialize, Deserialize)]
@@ -33,6 +53,9 @@ pub struct StoredLink {
     pub keys: ComputerKeys,
     pub account: AccountInfo,
     pub linked_at: i64,
+    /// The trust list this computer was let into, hex. `None` for a link from before lists.
+    #[serde(skip)]
+    pub list_id: Option<String>,
 }
 
 impl std::fmt::Debug for StoredLink {
@@ -41,6 +64,7 @@ impl std::fmt::Debug for StoredLink {
             .field("service_url", &self.service_url)
             .field("computer", &self.computer)
             .field("account", &self.account)
+            .field("list_id", &self.list_id)
             .finish_non_exhaustive()
     }
 }
@@ -56,7 +80,7 @@ pub fn load(home: &Path) -> Result<Option<StoredLink>, String> {
     Ok(read(home)?.0)
 }
 
-fn read(home: &Path) -> Result<(Option<StoredLink>, HostKeys), String> {
+fn read(home: &Path) -> Result<(Option<StoredLink>, Offers), String> {
     // Windows: the access list is checked on every read (the server reads every half second; the
     // check is two system calls, no process) and narrowed when it is wider; a failure refuses it.
     #[cfg(windows)]
@@ -76,60 +100,91 @@ fn read(home: &Path) -> Result<(Option<StoredLink>, HostKeys), String> {
     let broken = |error: serde_json::Error| format!("{FILE} is not valid (line {})", error.line());
     let mut fields: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&bytes).map_err(broken)?;
-    let host_keys = match fields.remove("host_keys") {
-        Some(keys) => serde_json::from_value(keys).map_err(broken)?,
-        None => HostKeys::new(),
-    };
-    if fields.is_empty() && !host_keys.is_empty() {
-        return Ok((None, host_keys));
+    let mut offers = Offers::default();
+    if let Some(keys) = fields.remove("host_keys") {
+        offers.host_keys = serde_json::from_value(keys).map_err(broken)?;
     }
-    let link: StoredLink = serde_json::from_value(fields.into()).map_err(broken)?;
+    if let Some(keys) = fields.remove("withdrawn") {
+        offers.withdrawn = serde_json::from_value(keys).map_err(broken)?;
+    }
+    if fields.is_empty() && !offers.is_empty() {
+        return Ok((None, offers));
+    }
+    let list_id: Option<String> = match fields.remove("list_id") {
+        Some(id) => Some(serde_json::from_value(id).map_err(broken)?),
+        None => None,
+    };
+    let link = match (&list_id, fields.remove("link")) {
+        (Some(_), Some(link)) => link,
+        (None, None) => fields.into(),
+        _ => return Err(format!("{FILE} is not valid")),
+    };
+    let link = StoredLink {
+        list_id,
+        ..serde_json::from_value(link).map_err(broken)?
+    };
     service_url(&link.service_url).map_err(|error| format!("{FILE}: {error}"))?;
-    Ok((Some(link), host_keys))
+    Ok((Some(link), offers))
 }
 
 /// Writes the link, replacing any other one. A key that was offered to its service is not needed
 /// any more.
 pub fn save(home: &Path, link: &StoredLink) -> std::io::Result<()> {
-    let mut host_keys = read(home).map(|(_, keys)| keys).unwrap_or_default();
-    host_keys.remove(&link.service_url);
-    write(home, Some(link), &host_keys)
+    let mut offers = read(home).map(|(_, offers)| offers).unwrap_or_default();
+    offers.host_keys.remove(&link.service_url);
+    write(home, Some(link), &offers)
 }
 
 /// The key this server offers to a service before it has a link with it. It stays the same until
-/// it is used or [`forget_host_key`] drops it, so that what was signed for it can still be taken.
+/// it is used or [`withdraw`] drops it, so that what was signed for it can still be taken.
 pub(crate) fn host_key(home: &Path, service: &str) -> Result<ComputerKeys, String> {
-    let (link, mut host_keys) = read(home)?;
-    if let Some(keys) = host_keys.get(service) {
+    let (link, mut offers) = read(home)?;
+    if let Some(keys) = offers.host_keys.get(service) {
         return Ok(keys.clone());
     }
     let keys = zerohead_link::generate_computer_keys();
-    host_keys.insert(service.to_owned(), keys.clone());
-    write(home, link.as_ref(), &host_keys)
+    offers.host_keys.insert(service.to_owned(), keys.clone());
+    write(home, link.as_ref(), &offers)
         .map_err(|error| format!("could not write {FILE}: {error}"))?;
     Ok(keys)
 }
 
-/// The next offer to this service gets a new key.
-pub(crate) fn forget_host_key(home: &Path, service: &str) -> Result<(), String> {
-    let (link, mut host_keys) = read(home)?;
-    if host_keys.remove(service).is_none() {
-        return Ok(());
+/// The key is over as an offer, for good, and the next offer to this service has a new one.
+pub(crate) fn withdraw(home: &Path, service: &str, public_key: &[u8]) -> Result<(), String> {
+    let (link, mut offers) = read(home)?;
+    if (offers.host_keys.get(service)).is_some_and(|keys| keys.public_key == public_key) {
+        offers.host_keys.remove(service);
     }
-    write(home, link.as_ref(), &host_keys)
-        .map_err(|error| format!("could not write {FILE}: {error}"))
+    let key = zerohead_link::account::base64url(public_key);
+    if !offers.withdrawn.contains(&key) {
+        offers.withdrawn.push(key);
+    }
+    write(home, link.as_ref(), &offers).map_err(|error| format!("could not write {FILE}: {error}"))
 }
 
-fn write(home: &Path, link: Option<&StoredLink>, host_keys: &HostKeys) -> std::io::Result<()> {
-    if link.is_none() && host_keys.is_empty() {
+pub(crate) fn is_withdrawn(home: &Path, public_key: &[u8]) -> Result<bool, String> {
+    let key = zerohead_link::account::base64url(public_key);
+    Ok(read(home)?.1.withdrawn.contains(&key))
+}
+
+fn write(home: &Path, link: Option<&StoredLink>, offers: &Offers) -> std::io::Result<()> {
+    if link.is_none() && offers.is_empty() {
         return remove(home).map(|_| ());
     }
-    let mut fields = match link {
-        Some(link) => serde_json::to_value(link).map_err(std::io::Error::other)?,
-        None => serde_json::json!({}),
-    };
-    if !host_keys.is_empty() {
-        fields["host_keys"] = serde_json::to_value(host_keys).map_err(std::io::Error::other)?;
+    let mut fields = serde_json::json!({});
+    if let Some(link) = link {
+        let plain = serde_json::to_value(link).map_err(std::io::Error::other)?;
+        fields = match &link.list_id {
+            Some(id) => serde_json::json!({ "list_id": id, "link": plain }),
+            None => plain,
+        };
+    }
+    if !offers.host_keys.is_empty() {
+        fields["host_keys"] =
+            serde_json::to_value(&offers.host_keys).map_err(std::io::Error::other)?;
+    }
+    if !offers.withdrawn.is_empty() {
+        fields["withdrawn"] = offers.withdrawn.clone().into();
     }
     write_private(home, FILE, &fields)
 }
@@ -147,7 +202,16 @@ pub fn write_private(home: &Path, name: &str, json: &serde_json::Value) -> std::
     std::fs::rename(&temporary, home.join(name))
 }
 
-/// Deletes the link. `false` if there was none.
+/// Lets go of the link, also when the file cannot be read, and keeps which keys were withdrawn.
+pub(crate) fn clear(home: &Path) -> std::io::Result<()> {
+    let offers = Offers {
+        host_keys: BTreeMap::new(),
+        ..read(home).map(|(_, offers)| offers).unwrap_or_default()
+    };
+    write(home, None, &offers)
+}
+
+/// Deletes the file. `false` if there was none.
 pub fn remove(home: &Path) -> std::io::Result<bool> {
     match std::fs::remove_file(path(home)) {
         Ok(()) => Ok(true),
@@ -234,6 +298,7 @@ mod tests {
                 name: "Owner".into(),
             },
             linked_at: 1,
+            list_id: None,
         };
         save(dir.path(), &link).unwrap();
         save(dir.path(), &link).unwrap();
@@ -257,12 +322,35 @@ mod tests {
         assert!(load(dir.path()).unwrap().is_some());
         remove(dir.path()).unwrap();
         host_key(dir.path(), "https://connect.example").unwrap();
-        forget_host_key(dir.path(), "https://connect.example").unwrap();
-        assert!(load(dir.path()).unwrap().is_none());
-        host_key(dir.path(), "https://connect.example").unwrap();
         assert!(load(dir.path()).unwrap().is_none());
         save(dir.path(), &link).unwrap();
         assert!(read(dir.path()).unwrap().1.is_empty(), "it is in use now");
+
+        // One that was not approved is never offered again, also after the link is gone.
+        let shown = host_key(dir.path(), "https://other.example").unwrap();
+        withdraw(dir.path(), "https://other.example", &shown.public_key).unwrap();
+        let next = host_key(dir.path(), "https://other.example").unwrap();
+        assert_ne!(next.public_key, shown.public_key);
+        assert!(load(dir.path()).unwrap().is_some());
+        clear(dir.path()).unwrap();
+        assert!(load(dir.path()).unwrap().is_none());
+        assert!(is_withdrawn(dir.path(), &shown.public_key).unwrap());
+        assert!(!is_withdrawn(dir.path(), &next.public_key).unwrap());
+
+        // With a list the file has a shape that a program from before does not take.
+        let with_list = StoredLink {
+            list_id: Some("aa".into()),
+            ..link.clone()
+        };
+        save(dir.path(), &with_list).unwrap();
+        let loaded = load(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.list_id.as_deref(), Some("aa"));
+        assert_eq!(loaded.computer.credential, "zhc_secret");
+        let bytes = std::fs::read(path(dir.path())).unwrap();
+        assert!(serde_json::from_slice::<StoredLink>(&bytes).is_err());
+        save(dir.path(), &link).unwrap();
+        let bytes = std::fs::read(path(dir.path())).unwrap();
+        assert!(serde_json::from_slice::<StoredLink>(&bytes).is_ok());
 
         std::fs::write(path(dir.path()), b"{").unwrap();
         assert!(load(dir.path()).is_err());

@@ -61,6 +61,7 @@ impl Relayed {
             keys,
             account,
             linked_at: 1,
+            list_id: None,
         };
         connect_link::save(&server.dir.path().join("data"), &link).unwrap();
         let mut local = server.client().await;

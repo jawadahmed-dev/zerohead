@@ -565,7 +565,7 @@ async fn while_the_agents_are_on_hold_a_due_routine_makes_nothing_and_says_so() 
     let rig = rig();
     let routine = rig.routine(daily("09:00"), "UTC", at("2026-12-09T08:00:00Z"));
     let reason = zerohead_core::HoldReason::SignedOut;
-    rig.engine.hold_agents(reason, None, false).await.unwrap();
+    rig.engine.hold_agents(reason, None).await.unwrap();
     rig.pass(at("2026-12-09T09:00:00Z")).await;
     let after = rig.get(&routine);
     assert_eq!(

@@ -10,7 +10,7 @@ use std::sync::{
 use std::time::Duration;
 
 use crate::owner::safe;
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use serde_json::json;
 use zerohead_backup::{self as backup, ExportHold, ExposeSecret, Progress, SecretString};
 use zerohead_client::RpcClient;
@@ -270,13 +270,7 @@ pub fn start_here(home: &Path) -> Result<()> {
 }
 
 async fn local(home: &Path) -> Result<RpcClient> {
-    let access = zerohead_client::auth::load_access(home)
-        .context("Wait for zerohead to finish starting, then try again.")?;
-    let address = access
-        .address()
-        .filter(|addr| addr.ip().is_loopback())
-        .context("Could not find zerohead on this computer.")?;
-    let (client, _, mut events, _) = RpcClient::connect_with_token(address, &access.token).await?;
+    let (client, _, mut events, _) = RpcClient::connect_here(home).await?;
     tokio::spawn(async move { while events.recv().await.is_some() {} });
     Ok(client)
 }

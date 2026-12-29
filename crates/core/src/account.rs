@@ -43,6 +43,36 @@ pub struct AccountBranch {
     pub devices: Vec<AccountBranchDevice>,
     /// The names of its computers. Whoever signed them chose them, so show them as plain text.
     pub computers: Vec<String>,
+    /// In this version the account was deleted.
+    pub account_closed: bool,
+    /// In this version this computer was taken out of the account.
+    pub computer_removed: bool,
+    /// In this version another computer runs this data.
+    pub runs_elsewhere: bool,
+    /// Choosing this version ends what the agents here do.
+    pub stops_agents: bool,
+}
+
+/// A device from before the account had a list. It goes on working here with every right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountOldDevice {
+    /// For `connect.refuse`, which turns it away for good.
+    pub connect_device_id: String,
+    pub name: String,
+}
+
+/// The file with this computer's sign-in and what is known of the account do not belong together.
+/// Nobody comes in through it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AccountLinkProblem {
+    /// This computer is signed out, and the file is still there. Signing out again deletes it, or
+    /// says that it cannot.
+    LeftOver,
+    /// This computer is in the account, but its own sign-in is gone. Signing in again helps.
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -82,6 +112,12 @@ pub struct AccountStatus {
     pub belongs_to: Option<AccountBelongsTo>,
     /// Both versions while `state` is `branch`, the one this server goes by first. Else empty.
     pub branches: Vec<AccountBranch>,
+    pub devices_from_before: Vec<AccountOldDevice>,
+    /// The commands on this computer are a trusted device themselves, from the time when they
+    /// began the account's list. Every program of this user can use their key. It gives itself up
+    /// once another device may approve.
+    pub commands_may_approve: bool,
+    pub link_problem: Option<AccountLinkProblem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -93,6 +129,15 @@ pub struct AccountHostOfferParams {
     /// the service refuses that the app joins the computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+}
+
+/// What this server offered to the service is over, for good: the next offer has a new key, and no
+/// list that has the old one is taken. After a number that did not match, and whenever a list has
+/// the offered key although nobody at this computer said that the numbers match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountWithdrawOfferParams {
+    pub service: String,
 }
 
 /// What a trusted device signs for this server.
@@ -217,6 +262,17 @@ pub enum HoldReason {
     Restored,
     /// A file with everything is being written.
     Export,
+}
+
+impl HoldReason {
+    /// Whether it also ends the runs that are going. An export waits for them instead, and data
+    /// from a saved file has none.
+    pub fn stops_runs(self) -> bool {
+        match self {
+            Self::SignedOut | Self::Removed | Self::Closed | Self::Elsewhere => true,
+            Self::Restored | Self::Export => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

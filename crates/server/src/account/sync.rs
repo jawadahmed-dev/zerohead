@@ -1,6 +1,7 @@
 //! Moving the list forward: with entries from the service or from a device that comes in, and
 //! what a new entry means for this computer.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -11,13 +12,20 @@ use zerohead_link::account::{AccountError, TrustAnswer, hex, read_trust};
 use zerohead_store::{AccountRowState, HoldChange, TrustStep};
 use zerohead_trust::{Entry, Hash, Refusal, TrustList};
 
-use super::{Current, announce, blocking, drop_devices, ever_keys, is_of};
+use super::{Current, announce, blocking, close_others, commands, drop_devices, ever_keys, whole};
 use crate::AppState;
 use crate::connect::stored;
 use crate::rpc::Outcome;
 
 /// Between two looks when nobody says that something changed.
 const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// When something is left to do: an entry that could not be stored, or the commands' keys that are
+/// still in the list.
+const SOON: Duration = Duration::from_secs(60);
+/// Right after the start, when the network may not be there yet.
+const FIRST_LOOKS: Duration = Duration::from_secs(1);
+/// How long the agents wait for the first look (`Account::first_look`).
+pub(crate) const FIRST_LOOK_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SyncError {
@@ -33,11 +41,11 @@ pub(super) enum SyncError {
 
 /// Looks at the service at the start, when something there may have changed, and every hour.
 pub(crate) async fn keep_in_step(state: AppState) {
-    let mut every = tokio::time::interval(LOOK_EVERY);
-    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let begun = tokio::time::Instant::now();
+    let mut wait = Duration::ZERO;
     loop {
         tokio::select! {
-            _ = every.tick() => {}
+            () = tokio::time::sleep(wait) => {}
             () = state.account.ask.notified() => {}
             () = state.shutdown.cancelled() => return,
         }
@@ -45,8 +53,26 @@ pub(crate) async fn keep_in_step(state: AppState) {
             looked = with_service(&state, super::CALL_LIMIT) => looked,
             () = state.shutdown.cancelled() => return,
         };
-        if let Err(error) = looked {
-            tracing::info!(%error, "could not read the account's list from Connect");
+        wait = LOOK_EVERY;
+        match looked {
+            Ok(()) => {
+                state.account.looked.send_replace(true);
+            }
+            Err(error) => {
+                tracing::info!(%error, "could not read the account's list from Connect");
+                if !*state.account.looked.borrow() && begun.elapsed() < FIRST_LOOK_LIMIT {
+                    wait = FIRST_LOOKS;
+                } else if matches!(error, SyncError::Internal) {
+                    wait = SOON;
+                }
+            }
+        }
+        let later = tokio::select! {
+            later = commands::give_up(&state) => later,
+            () = state.shutdown.cancelled() => return,
+        };
+        if later {
+            wait = wait.min(SOON);
         }
     }
 }
@@ -58,8 +84,8 @@ pub(super) async fn with_service(state: &AppState, limit: Duration) -> Result<()
         .unwrap_or(Err(SyncError::Unreachable))
 }
 
-/// The list and row, when there is still something to read about them.
-fn readable(state: &AppState) -> Option<(Arc<TrustList>, zerohead_store::AccountRow)> {
+/// The list, when there is still something to read about it.
+fn readable(state: &AppState) -> Option<Arc<TrustList>> {
     let current = state.account.current()?;
     let over = match current.row.state {
         AccountRowState::Attached => false,
@@ -70,11 +96,11 @@ fn readable(state: &AppState) -> Option<(Arc<TrustList>, zerohead_store::Account
     if over {
         return None;
     }
-    Some((current.list?, current.row))
+    current.list
 }
 
 async fn read_on(state: &AppState) -> Result<(), SyncError> {
-    let Some((list, row)) = readable(state) else {
+    let Some(list) = readable(state) else {
         return Ok(());
     };
     let link = blocking(state, |state| {
@@ -82,7 +108,7 @@ async fn read_on(state: &AppState) -> Result<(), SyncError> {
     })
     .await
     .map_err(|_| SyncError::Internal)?
-    .filter(|link| is_of(link, &row))
+    .filter(|link| state.account.unfit(link).is_none())
     .ok_or(SyncError::Unexpected)?;
     let cfg = stored::service_url(&link.service_url)
         .ok()
@@ -144,7 +170,7 @@ async fn read_on(state: &AppState) -> Result<(), SyncError> {
             None => break,
         }
     }
-    let Some((list, _)) = readable(state) else {
+    let Some(list) = readable(state) else {
         return Ok(());
     };
     // Read to the end and past it, so that the service may drop the chain (§18.2).
@@ -159,10 +185,13 @@ async fn read_on(state: &AppState) -> Result<(), SyncError> {
 
 /// Nobody signed that there is another list, so this server goes on with its own and only says it.
 async fn note_other_list(state: &AppState, other: Option<String>) -> Result<(), SyncError> {
+    if (state.account.current()).is_none_or(|current| current.row.other_list == other) {
+        return Ok(());
+    }
     let _gate = state.account.gate.lock().await;
     let changed = blocking(state, move |state| {
         let changed = state.store.note_other_list(other.as_deref())?;
-        if changed && let Some(current) = state.account.lock().as_mut() {
+        if changed && let Some(current) = state.account.lock().current.as_mut() {
             current.row.other_list = other;
         }
         Ok(changed)
@@ -195,14 +224,17 @@ fn taken(list: &TrustList, had: usize, entries: &[Vec<u8>]) -> Vec<Vec<u8>> {
 /// Follows entries that may begin before the newest one here or go past it. Those before one that
 /// is refused stay, because they are true.
 pub(super) async fn advance(state: &AppState, entries: &[Vec<u8>]) -> Result<(), SyncError> {
-    let _gate = state.account.gate.lock().await;
-    let entries = entries.to_vec();
-    let (refusal, stop_runs) = blocking(state, move |state| follow(state, &entries))
-        .await
-        .map_err(|_| SyncError::Internal)?;
-    if stop_runs {
-        state.engine.stop_runs().await;
-    }
+    let (state, entries) = (state.clone(), entries.to_vec());
+    let refusal = whole(async move {
+        let _gate = state.account.gate.lock().await;
+        let (refusal, stop_runs) = blocking(&state, move |state| follow(state, &entries)).await?;
+        if stop_runs {
+            state.engine.stop_held_runs().await;
+        }
+        Ok(refusal)
+    })
+    .await
+    .map_err(|_| SyncError::Internal)?;
     match refusal {
         Some(refusal) => Err(refusal.into()),
         None => Ok(()),
@@ -270,6 +302,13 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     if state.store.trust_rejected()?.contains(&hash) {
         return Ok((refusal, stop_runs));
     }
+    // A person chose once. Whoever lost the right to approve by that choice cannot ask again and
+    // again, and lock everybody else out each time.
+    if let Some(chosen) = state.store.account_last()?.chosen_head
+        && !may_begin_a_version(&ours, &held, &chosen, fork)
+    {
+        return Ok((Some(Refusal::NotAllowed), stop_runs));
+    }
     let mut other = match TrustList::branch(&held, std::slice::from_ref(fork)) {
         Ok(other) => other,
         // Nobody who may do so signed it, so there are no two versions.
@@ -286,7 +325,26 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     Ok((refusal, stop_runs))
 }
 
-/// Keeps the other version. What it says about this computer waits until it is chosen.
+/// Whether the signer of `fork` could approve in the version that a person chose, at that moment or
+/// now, or used the recovery code.
+fn may_begin_a_version(ours: &TrustList, held: &[Vec<u8>], chosen: &str, fork: &[u8]) -> bool {
+    let Ok(signer) = Entry::parse(fork).map(|read| read.entry.signer) else {
+        return false;
+    };
+    let up_to = held
+        .iter()
+        .position(|entry| hash_of(entry).is_some_and(|hash| hex(&hash) == chosen));
+    let then = up_to.and_then(|at| TrustList::verify(held[..=at].iter().map(Vec::as_slice)).ok());
+    then.iter().chain([ours]).any(|list| {
+        zerohead_trust::key_id(list.recovery_key()) == signer
+            || list
+                .device(&signer)
+                .is_some_and(|device| device.may_approve)
+    })
+}
+
+/// Keeps the other version. What it says about this computer waits until it is chosen, and no
+/// device loses more than its connection because of it.
 fn keep_branch(
     state: &AppState,
     other: TrustList,
@@ -300,13 +358,10 @@ fn keep_branch(
         other: Some(Arc::new(other)),
         ..current
     };
-    state.connect.close_unless(|id, key| next.takes(id, key));
-    let ever = ever_keys(&[state.store.trust_entries()?, entries.clone()].concat());
-    let gone = state
-        .store
-        .keep_branch(first, &entries, &next.listed_keys(), &ever)?;
+    state.account.tighten(&next);
+    close_others(state);
+    state.store.keep_branch(first, &entries)?;
     put(state, next)?;
-    drop_devices(state, gone);
     announce(state);
     Ok(())
 }
@@ -349,14 +404,15 @@ pub(super) async fn choose(state: &AppState, head: String) -> Outcome<()> {
     })
     .await?;
     if stop_runs {
-        state.engine.stop_runs().await;
+        state.engine.stop_held_runs().await;
     }
     Ok(())
 }
 
 /// Stores the entries that are new, with what they mean for this computer, in one step. Before
-/// anything else it ends the sessions of whoever is not in the list any more. Returns whether the
-/// runs here have to stop.
+/// anything else it ends the sessions of whoever is not in the list any more, and lets none of them
+/// in again, also when the entries then cannot be stored. Returns whether the runs here have to
+/// stop.
 fn take(
     state: &AppState,
     list: TrustList,
@@ -370,8 +426,6 @@ fn take(
     };
     current.list = Some(Arc::new(list));
     current.other = other;
-    state.connect.close_unless(|id, key| current.takes(id, key));
-
     let mut holds = Vec::new();
     // Which of two versions is true is not known, so neither changes what this computer does.
     if current.other.is_none()
@@ -399,8 +453,24 @@ fn take(
             }
         }
     }
+    // For a version that is chosen here, what it takes away is only true once it is stored.
+    if rejects.is_none() {
+        state.account.tighten(&current);
+        close_others(state);
+    }
     let head = current.list.as_ref().map(|list| hex(&list.head()));
-    let before = state.store.trust_entries()?;
+    // Those before the first new one: what comes after it in the version that was not chosen says
+    // nothing about anybody.
+    let mut entries = state.store.trust_entries()?;
+    entries.truncate(first as usize);
+    entries.extend_from_slice(new);
+    let ever = ever_keys(&entries);
+    // While there are two versions no device loses more than its connection.
+    let (listed, ever) = if current.other.is_some() {
+        (ever, HashSet::new())
+    } else {
+        (current.listed_keys(), ever)
+    };
     let gone = state.store.advance_account(&TrustStep {
         first,
         entries: new,
@@ -408,10 +478,11 @@ fn take(
         head: head.as_deref().unwrap_or_default(),
         state: current.row.state,
         holds: &holds,
-        listed: &current.listed_keys(),
-        ever: &ever_keys(&[before, new.to_vec()].concat()),
+        listed: &listed,
+        ever: &ever,
     })?;
     put(state, current)?;
+    commands::wake(state);
     drop_devices(state, gone);
     announce(state);
     Ok(!holds.is_empty())
@@ -420,6 +491,6 @@ fn take(
 /// What is stored now is what counts.
 fn put(state: &AppState, mut next: Current) -> Outcome<()> {
     next.before = Arc::new(state.store.devices_from_before()?);
-    state.account.set(Some(next));
+    state.account.set(next);
     Ok(())
 }
