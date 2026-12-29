@@ -72,6 +72,31 @@ class SettingsDeskTest {
         }
     }
 
+    /** What is typed is kept over a restart, as in a chat, or the button waits. These two do neither. */
+    private fun restartWaits(field: String, words: String, open: TestPhone.() -> Unit) {
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Ready { }
+        }
+        openDesk(OFFICE, system = system) {
+            see("The app is updated when you quit it.")
+            assertTrue(enabled("Restart now"))
+            open()
+            type(field, words)
+            assertFalse(enabled("Restart now"), "“$words” is lost with a press on Restart now")
+        }
+    }
+
+    @Test
+    fun theAppUpdateWaitsForAnAnswerThatIsNotSent() = restartWaits("Your answer", "Blue, but only for the first thirty") {
+        see("Spent this month")
+        press("More")
+        press("Inbox")
+        see("Which colour should the housing be?")
+    }
+
+    @Test
+    fun theAppUpdateWaitsForATaskThatIsNotSent() = restartWaits("New task", "Ask the supplier for a second offer") { press("Tasks") }
+
     @Test
     fun aPackageIsDownloadedOnlyOnAPress() {
         var downloads = 0

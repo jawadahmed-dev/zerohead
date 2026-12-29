@@ -33,4 +33,11 @@ class AppUpdateTest {
         assertFalse(next.offer("0.43.0", "0.42.0"))
         assertTrue(next.begin("0.44.0", 0))
     }
+
+    /** One download is about 100 MB. A version that cannot be put in place here is not fetched for ever. */
+    @Test fun aVersionThatNeverWorksIsGivenUp() {
+        val hour = 3_600_000L
+        val downloads = (0L until 30 * 24).count { UpdateAttempts(store).begin("0.42.0", it * hour) }
+        assertTrue(downloads <= 10, "$downloads downloads of one version in 30 days")
+    }
 }

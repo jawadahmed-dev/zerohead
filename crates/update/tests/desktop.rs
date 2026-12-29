@@ -152,3 +152,80 @@ fn installed_app() {
         assert!(updater.stage_app(&found, &app).is_err());
     }
 }
+
+/// The app that a browser's AppImage starts (a pressed `zerohead://` link) finds that browser's path in
+/// `APPIMAGE`, and hands it on as its own. On Windows and a Mac the helper sees that it is not its app.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_refuses_an_appimage_of_another_program() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("zerohead-desktop");
+    fs::create_dir(&home).unwrap();
+    let browser = root.path().join("Browser.AppImage");
+    fs::write(&browser, OTHER_PROGRAM).unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_zerohead-app-update"))
+        .arg("--clean")
+        .arg(&browser)
+        .current_dir(&home)
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success(), "a browser passes for the zerohead app");
+}
+
+#[cfg(target_os = "linux")]
+const OTHER_PROGRAM: &[u8] = b"\x7fELF\x02\x01\x01\0AI\x02a browser";
+
+/// A release whose program says at once that its window opened.
+#[cfg(target_os = "linux")]
+const QUICK_APP: &[u8] = b"#!/bin/sh\nprintf 1.2.3 > \"$ZEROHEAD_APP_HOME/ready\"\n";
+
+/// What that costs: the browser is gone, and nobody was asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_never_replaces_the_appimage_of_another_program() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", QUICK_APP);
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let browser = root.path().join("Browser.AppImage");
+    fs::write(&browser, OTHER_PROGRAM).unwrap();
+    let _ = updater
+        .stage_app(&found, &browser)
+        .and_then(|staged| staged.replace());
+    assert!(
+        fs::read(&browser).unwrap() == OTHER_PROGRAM,
+        "the browser was replaced with zerohead"
+    );
+}
+
+/// Most people never quit an app in the tray: they switch the computer off. The helper is ended with
+/// everything else then, and the next start may not fetch the same 100 MB again, every day.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_checked_download_is_not_fetched_again_after_the_computer_was_switched_off() {
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    let file = publish(&bucket, PLATFORM, "1.2.3", QUICK_APP);
+    let updater = server.updater("1.2.2", &[bucket.key.public]).desktop();
+    let Outcome::Available(found) = updater.check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    fs::write(&app, "old").unwrap();
+    // A signal runs no destructor.
+    std::mem::forget(updater.stage_app(&found, &app).unwrap());
+    zerohead_update::desktop::clean(&app).unwrap();
+    drop(updater.stage_app(&found, &app).unwrap());
+    let fetched = server
+        .requests()
+        .iter()
+        .filter(|path| file.ends_with(path))
+        .count();
+    assert_eq!(fetched, 1, "the same signed file was fetched again");
+}
