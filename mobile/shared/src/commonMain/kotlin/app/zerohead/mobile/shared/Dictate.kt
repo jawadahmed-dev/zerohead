@@ -43,6 +43,7 @@ fun DictateButton(here: Here, enabled: Boolean = true, onText: (String) -> Unit)
     var seconds by remember(api) { mutableStateOf(0) }
     var processing by remember(api) { mutableStateOf(false) }
     var opening by remember(api) { mutableStateOf(false) }
+    app.zerohead.mobile.desktop.HoldRestart { opening || recording != null || processing }
     var progress by remember(api) { mutableStateOf(0) }
     var problem by remember(api) { mutableStateOf<String?>(null) }
     var setup by remember(api) { mutableStateOf(false) }

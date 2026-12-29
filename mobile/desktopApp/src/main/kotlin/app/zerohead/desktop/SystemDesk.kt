@@ -26,9 +26,10 @@ import kotlin.concurrent.thread
  * The icon in the tray, the notifications and the start at login. Where the system has no tray (many
  * Linux desktops) closing the window ends the app, because nobody could find it again.
  */
-internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit) : DeskSystem {
-    private val updates = AppUpdates()
-    override fun service(version: String): Boolean = updates.follow(version)
+internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit, platform: app.zerohead.mobile.desktop.DesktopPlatform) : DeskSystem {
+    val updates = AppUpdates(platform, quit)
+    override val appUpdate get() = updates.notice
+    override fun service(version: String, automatic: Boolean): Boolean = updates.follow(version, automatic)
     private val login = LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")

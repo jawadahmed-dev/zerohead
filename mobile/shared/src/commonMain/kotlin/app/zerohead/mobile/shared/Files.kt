@@ -149,6 +149,7 @@ internal class PickedFile(file: PhoneFile) {
 fun rememberFiles(here: Here, key: String): Files {
     val files = remember(here.computer, here.company.id, key) { Files(ChatMediaApi(here.api)) }
     DisposableEffect(files) { onDispose(files::dispose) }
+    app.zerohead.mobile.desktop.HoldRestart { !files.empty || files.busy || files.locked }
     return files
 }
 
