@@ -36,7 +36,8 @@ pub(crate) fn read(messages: &[Bytes], key: &Key) -> Option<Vec<Entry>> {
         .collect()
 }
 
-/// The first entry of a new list, all but the key that is about to be made.
+/// The first entry of a new list, all but the key that is about to be made and the recovery key,
+/// which cannot be made before it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Start {
@@ -46,12 +47,11 @@ pub(crate) struct Start {
     name: String,
     platform: String,
     agree_key: Bytes,
-    recovery_key: Bytes,
 }
 
 impl Start {
     /// None when the values are none that an entry can have.
-    pub(crate) fn entry(&self, key: &Key) -> Option<Entry> {
+    pub(crate) fn entry(&self, key: &Key, recovery_key: &Bytes) -> Option<Entry> {
         let entry = Entry {
             number: 0,
             previous: [0; 32],
@@ -66,7 +66,7 @@ impl Start {
                     name: self.name.clone(),
                     platform: self.platform.clone(),
                 },
-                recovery_key: self.recovery_key.0.as_slice().try_into().ok()?,
+                recovery_key: recovery_key.0.as_slice().try_into().ok()?,
             },
         };
         let message = Bytes(Entry::message(&entry.payload()));

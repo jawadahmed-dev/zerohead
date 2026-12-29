@@ -35,6 +35,13 @@ impl std::fmt::Debug for Bytes {
     }
 }
 
+impl Bytes {
+    /// From a line that is only the text and no JSON.
+    pub(crate) fn from_text(text: &[u8]) -> Option<Self> {
+        BASE64_URL_SAFE_NO_PAD.decode(text).ok().map(Self)
+    }
+}
+
 impl Serialize for Bytes {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&BASE64_URL_SAFE_NO_PAD.encode(&self.0))

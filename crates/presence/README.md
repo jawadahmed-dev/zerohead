@@ -41,6 +41,8 @@ Approving on a phone stays the safer place. An AI model has reviewed this, and n
 
 A device that starts a new list signs its first entry right after its key is made. The person should not be asked twice for that. So `create` takes what the entry says (`start`), makes the key, puts it into the entry, signs it and forgets the key, all in one request.
 
+One thing in the entry cannot be there before: the recovery key is made for this very key (`connect/PROTOCOL.md` §17.4). So the program says which key it made, `{"need":"recovery_key"}`, and the app sends the recovery key in a line of its own. The new key is only in memory then, or in the chip, and nothing was written. An empty line, something that is no point, or a closed pipe ends it without a key. A program that gets a line of its own into the pipe at that moment can change the recovery key of this one entry and nothing else, and the app refuses an entry that has another one than it sent.
+
 It was done differently at first: the program stayed for two minutes with the key open and signed one more request. On Linux another program could have opened the app's end of the pipe under `/proc/<app>/fd` in that time and sent a request of its own, which nobody would have been asked about. A shorter time would only have made that harder.
 
 A device that joins a list that is there signs nothing, so its app sends no `start`.
@@ -55,7 +57,9 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
  "key":{"public_key":"…","way":"password","ready":true,"wait_seconds":0,"problem":null}}
 
 {"id":2,"command":"create","file":"…","way":"system","window":1234,
- "start":{"at":1798531200000,"account_id":"…","service":"…","name":"Desk","platform":"windows","agree_key":"…","recovery_key":"…"}}
+ "start":{"at":1798531200000,"account_id":"…","service":"…","name":"Desk","platform":"windows","agree_key":"…"}}
+{"id":2,"need":"recovery_key","public_key":"…"}
+…
 {"id":2,"outcome":"ok","public_key":"…","way":"windows_hello","entry":"…"}
 
 {"id":3,"command":"sign","file":"…","public_key":"…","messages":["…"],"window":1234}
@@ -69,6 +73,7 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 - `create` takes `"way": "system"` or `"password"`. It never replaces a key. `start` and `entry`, the whole signed entry, are only there for a new list. Nothing is written before it is signed.
 - `sign` asks once for up to eight messages. Each is what `Entry::message` of `crates/trust` gives. `public_key` is the key the app expects. `window` is the handle of the app's window on Windows.
 - For a password the program answers `{"id":3,"need":"password"}`. The next line is the password itself and not JSON, at most 1024 bytes. An empty line is a no. A new one has at least 10 characters.
+- For the recovery key of a first entry the next line is that key, 65 bytes as base64url and not JSON. Spaces in front of it mean nothing: the app writes them over a password that it sent before. An empty line is a no.
 
 | `outcome` | |
 |---|---|
