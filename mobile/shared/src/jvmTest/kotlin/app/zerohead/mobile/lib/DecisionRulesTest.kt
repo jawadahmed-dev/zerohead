@@ -42,6 +42,51 @@ class DecisionRulesTest {
             requestLine(outside.copy(handoff = chain), "Bo", null))
     }
 
+    @Test
+    fun aRequestWithSomethingUnknownCannotBeApproved() {
+        fun read(more: String) = app.zerohead.mobile.data.readApproval(Json.parseToJsonElement(
+            """{"id":"ap1","kind":"deploy","title":"Ship it","details":"Tonight.","agent_id":"a","run_id":"r","task_id":null,"status":"pending","blocked_task":false,"created_at":1,"updated_at":1$more}""").jsonObject)
+        // An agent gives its request any name, and all of it is in the title and the details.
+        assertTrue(canApprove(read(""), null))
+        assertTrue(canApprove(read(""","payment":null"""), null))
+        assertEquals(setOf("payment"), read(""","payment":{"amount":9}""").unknown)
+        assertFalse(canApprove(read(""","payment":{"amount":9}"""), null))
+        assertFalse(canApprove(read("").copy(runId = ""), null))
+        assertTrue(canApprove(read("").copy(kind = "automation_change"), null))
+        assertFalse(canApprove(read("").copy(kind = "automation_change", details = ""), null))
+    }
+
+    @Test
+    fun anOutsideCallSaysWhetherItStillCounts() {
+        val call = request.copy(kind = "external_action", external = ExternalAction("github", "GitHub", "create_issue", "{}"))
+        fun said(status: String, used: Long? = null, until: Long? = null) =
+            externalStanding(call.copy(status = status, external = call.external?.copy(usedAt = used, expiresAt = until)), 100)
+        assertEquals("Waiting for your decision. Nothing has been called.", said("pending"))
+        assertEquals("Expired. It was not used in time, so it authorises nothing.", said("approved", until = 100))
+        assertEquals("No longer usable: it was used, or the connector changed or was removed.", said("approved", used = 5, until = 100))
+        assertContains(assertNotNull(said("approved", until = 101)), "once. Good until ")
+        assertEquals("Rejected. Nothing was called.", said("rejected"))
+        assertNull(externalStanding(request, 100))
+        assertEquals("notes/2026/a.md", sourceNote("notes/2026/a.md"))
+        for (bad in listOf(null, "people/a.md", "notes/../a.md", "notes/.a.md", "notes//a.md", "notes/a.txt", "notes/a:b.md")) assertNull(sourceNote(bad), bad)
+    }
+
+    @Test
+    fun aHireSaysEverySettingAndKeepsSecretsToTheirNames() {
+        val hire = Json.parseToJsonElement("""{"name":"Bo","title":"Tester","adapter":"claude_code","model":"opus","heartbeat_interval_s":1800,"trust":"low",
+            "project_ids":["p1","p2"],"default_project_id":"p1","fallback_mode":"custom","fallback_chain":[{"adapter":"codex","model":"gpt","provider":null,"effort":"high"}],
+            "workspace_mode":"worktree","adapter_config":{"permission_mode":"plan","env":{"KEY":{"set":true}},"new_setting":3},"shift":"night","instructions":"Test.","reason":"Why."}""").jsonObject
+        val lines = hireLines(hire) { if (it == "p1") "Shop" else null }.toMap()
+        assertEquals("Claude Code, model opus", lines["Tool"])
+        assertEquals("Shop (default), p2", lines["Projects"])
+        assertEquals("Every 30 min", lines["Wakes"])
+        assertEquals("Codex (gpt · high)", lines["Fallback"])
+        assertEquals("KEY", lines["Environment"])
+        assertEquals("plan", lines["Permission mode"])
+        assertEquals("3", lines["New setting"])
+        assertEquals("night", lines["Shift"])
+    }
+
     private val item = InboxItem("act-1", "action_needed", "Start local Postgres", agentId = "a", createdAt = 1)
 
     @Test
