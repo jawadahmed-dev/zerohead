@@ -185,6 +185,8 @@ jobs:
           cd mobile
           ./gradlew --console=plain -PdesktopShipping=true "-PdesktopTestConnect=https://127.0.0.1:$ZEROHEAD_MEASURE_PORT" :desktopApp:createDistributable :shared:jvmTestClasses
           chmod 755 desktopApp/build/compose/binaries/main/app/*/lib/app/resources/zerohead* desktopApp/build/compose/binaries/main/app/*/Contents/app/resources/zerohead* 2>/dev/null || true
+          cd ..
+          bash scripts/desktop-archive.sh "$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)"
       - name: Measure
         env:
           STARTS: ${{ inputs.starts }}

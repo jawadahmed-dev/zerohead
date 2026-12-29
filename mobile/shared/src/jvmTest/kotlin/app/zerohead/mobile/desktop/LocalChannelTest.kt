@@ -4,6 +4,7 @@ import app.zerohead.mobile.connect.ChannelClosed
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.screens.TableComputer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
@@ -25,6 +26,7 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,10 +38,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What a server says when it is asked to prove that it wrote the access file. */
-private enum class Proof { RIGHT, WRONG, REFUSED, NOTHING, CLOSES }
+internal enum class Proof { RIGHT, WRONG, REFUSED, NOTHING, CLOSES }
 
-/** A server on this computer with the login of `crates/server/src/ws.rs` and nothing behind it, or something else at its address. */
-private class StandIn(private val token: String, private val shows: Proof = Proof.RIGHT, port: Int = 0) : AutoCloseable {
+/** A server on this computer with the login of `crates/server/src/ws.rs` and [behind] it or nothing, or something else at its address. */
+internal class StandIn(private val token: String, private val shows: Proof = Proof.RIGHT, port: Int = 0, private val behind: TableComputer? = null) : AutoCloseable {
     val proofKey = "proof-key-of-$token"
 
     /** Everything it was sent. */
@@ -54,8 +56,16 @@ private class StandIn(private val token: String, private val shows: Proof = Proo
     }
 
     private inner class Listener : WebSocketListener() {
+        private val table by lazy {
+            val channel = checkNotNull(behind).again()
+            val _ = thread(isDaemon = true) { runBlocking { val _ = channel.receive { mine?.send(it) } } }
+            channel
+        }
+        private var mine: WebSocket? = null
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
             sockets += webSocket
+            mine = webSocket
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -76,13 +86,19 @@ private class StandIn(private val token: String, private val shows: Proof = Proo
                 logins += said
                 if (said == token) webSocket.send("""{"id":$id,"ok":true,"result":{}}""")
                 else webSocket.send("""{"id":$id,"ok":false,"error":{"code":"unauthenticated","message":"no"}}""").also { webSocket.close(1008, null) }
-            } else webSocket.send("""{"id":$id,"ok":true,"result":{"server":{"version":"0.41.0","api_level":89,"min_app_level":1}}}""")
+            } else if (behind != null) runBlocking { table.send(text) }
+            else webSocket.send("""{"id":$id,"ok":true,"result":{"server":{"version":"0.41.0","api_level":89,"min_app_level":1}}}""")
         }
     }
 
     private fun prove(nonce: String): String =
         Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(proofKey.encodeToByteArray(), "HmacSHA256")) }
             .doFinal("zerohead-access-v1\nhttp://127.0.0.1:${http.port}\n$nonce".encodeToByteArray()).toHexString()
+
+    /** Writes the file by which the app finds it. */
+    fun announce(folder: Path, token: String) {
+        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${http.port}","token":"$token","proof_key":"$proofKey","server_id":"s1","pid":7}""")
+    }
 
     override fun close() {
         sockets.forEach { it.close(1001, "server_stopping") }
@@ -101,9 +117,7 @@ class LocalChannelTest {
         val _ = folder.toFile().deleteRecursively()
     }
 
-    private fun announce(server: StandIn, token: String) {
-        Files.writeString(folder.resolve("access.json"), """{"version":1,"url":"http://127.0.0.1:${server.http.port}","token":"$token","proof_key":"${server.proofKey}","server_id":"s1","pid":7}""")
-    }
+    private fun announce(server: StandIn, token: String) = server.announce(folder, token)
 
     private fun stopAnnouncing() = Files.delete(folder.resolve("access.json"))
 

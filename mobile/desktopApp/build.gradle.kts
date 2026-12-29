@@ -46,6 +46,9 @@ compose.desktop.application {
     if (production) jvmArgs("-Dzerohead.shipping=true")
     // It is open all day beside other things, so it gives memory back instead of keeping it.
     jvmArgs("-Xmx1g", "-XX:+UseSerialGC", "-XX:MinHeapFreeRatio=15", "-XX:MaxHeapFreeRatio=30", "-Dzerohead.version=${zerohead.get()}")
+    // The classes of a start, read and checked while it was packed (scripts/desktop-archive.sh). Without the
+    // file, or with one that does not fit this Java and these jars exactly, it only starts slower.
+    jvmArgs("-XX:SharedArchiveFile=\$APPDIR/start.jsa")
 
     nativeDistributions {
         // Its own name while it stands beside the app of desktop/ (DesktopProduct in shared/).

@@ -16,7 +16,8 @@ old() {
 }
 window() {
   rm -f "$ZEROHEAD_APP_HOME/ready"
-  "$1" --check
+  # With this Java does not start when the archive of classes does not fit the files that were installed.
+  JAVA_TOOL_OPTIONS=-Xshare:on "$1" --check
   test "$(cat "$ZEROHEAD_APP_HOME/ready")" = "$version"
   check_data
 }

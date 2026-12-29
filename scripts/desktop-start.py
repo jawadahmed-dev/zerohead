@@ -206,28 +206,24 @@ def open_chat(app, screen):
 
 def tries(app, screen, work, result):
     """Other ways to start the same app. TEMPORARY."""
-    lib = next(p for p in app.root.rglob("modules") if p.parent.name == "lib").parent
-    print("archives that came with it:", [str(p) for p in lib.rglob("*.jsa")], flush=True)
-    listed, archive = work / "classes.lst", work / "app.jsa"
     def go(name, flags, starts=4):
         app.env["JAVA_TOOL_OPTIONS"] = flags
         got = []
         for turn in range(starts):
             got.append(measure(app, screen, f"try-{name}-{turn}"))
+            if turn == starts - 1:
+                time.sleep(5)
+                def used():
+                    return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+                before = used()
+                time.sleep(20)
+                got[-1] |= {"cpu": round((used() - before) / 20, 3), "memory": app.memory()}
             app.stop()
         result[f"try-{name}"] = got
         print("try", name, got, flush=True)
-    go("log", f"-Xlog:class+load,gc:file={(OUT / 'load.log').as_posix()}:uptime:filecount=0", 1)
-    go("list", f"-XX:DumpLoadedClassList={listed}", 1)
-    said = subprocess.run(app.command, env={**app.env, "JAVA_TOOL_OPTIONS": f"-Xshare:dump -XX:SharedClassListFile={listed} -XX:SharedArchiveFile={archive}"}, capture_output=True, text=True, timeout=300)
-    (OUT / "dump.log").write_text(said.stdout + said.stderr)
-    print("archive", said.returncode, archive.exists() and archive.stat().st_size, flush=True)
-    go("plain", "-Dnothing=1")
-    if archive.exists():
-        go("archive", f"-XX:SharedArchiveFile={archive} -Xlog:cds:file={(OUT / 'cds.log').as_posix()}")
-        go("archive-c1", f"-XX:SharedArchiveFile={archive} -XX:TieredStopAtLevel=1")
-        go("archive-heap", f"-XX:SharedArchiveFile={archive} -Xms96m")
-        go("archive-log", f"-XX:SharedArchiveFile={archive} -Xlog:class+load,class+init=info,gc:file={(OUT / 'load-archive.log').as_posix()}:uptime:filecount=0", 1)
+    go("on", "-Xshare:on", 1)
+    go("off", "-Xshare:off")
+    go("as it is", "-Dnothing=1")
     go("c1", "-XX:TieredStopAtLevel=1")
     del app.env["JAVA_TOOL_OPTIONS"]
 

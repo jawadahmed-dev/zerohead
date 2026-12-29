@@ -42,6 +42,7 @@ images=mobile/desktopApp/build/compose/binaries/main/app
 for jar in $(find "$images" -name 'desktopApp*.jar' | tr ' ' '?'); do
   if unzip -l $jar | grep -q test-connect; then echo 'made for a test' >&2; exit 1; fi
 done
+bash scripts/desktop-archive.sh "$(ls -d "$images"/zerohead*)"
 bundle=mobile/desktopApp/bundle
 # shellcheck source=/dev/null
 source "scripts/desktop-${system%%-*}.sh"
