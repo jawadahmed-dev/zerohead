@@ -2,6 +2,8 @@ package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.connect.ChannelClosed
 import app.zerohead.mobile.connect.MessageChannel
+import app.zerohead.mobile.crypto.toBase64Url
+import dev.whyoleg.cryptography.random.CryptographyRandom
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
@@ -12,8 +14,10 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -22,12 +26,13 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import java.net.ConnectException
 import java.net.Proxy
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** The largest message the server takes (`crates/server/src/ws.rs`). */
 private const val MOST_BYTES = 2 * 1024 * 1024
-private const val LOGIN = "login"
 
 /** For the socket on this computer: never through a proxy. */
 internal fun localHttp(): HttpClient = HttpClient(OkHttp) {
@@ -36,56 +41,77 @@ internal fun localHttp(): HttpClient = HttpClient(OkHttp) {
 }
 
 /**
- * Opens the socket of the zerohead that [source] knows and logs in with its token. A restart makes a
- * new token, so when one is refused the source is asked once more, and tried again if it changed.
+ * Opens the socket of the zerohead that [source] knows, has it prove that it wrote the file, and only then
+ * logs in with the token (`plan/61-build-plan.md` §2). A restart makes a new file, so when one does not fit
+ * the source is asked once more, and tried again if it changed.
  */
-internal suspend fun openLocal(source: AccessSource, http: HttpClient): MessageChannel {
+internal suspend fun openLocal(source: AccessSource, http: HttpClient, patience: Duration = 15.seconds): MessageChannel {
     val access = source.read() ?: throw ChannelClosed(ChannelClosed.NOT_RUNNING)
-    connect(access, http)?.let { return it }
+    val why = try {
+        return connect(access, http, patience)
+    } catch (closed: ChannelClosed) {
+        if (closed.code != ChannelClosed.NOT_LET_IN && closed.code != ChannelClosed.NOT_OURS) throw closed
+        closed
+    }
     val again = source.read() ?: throw ChannelClosed(ChannelClosed.NOT_RUNNING)
-    if (again.token == access.token) throw ChannelClosed(ChannelClosed.NOT_LET_IN)
-    return connect(again, http) ?: throw ChannelClosed(ChannelClosed.NOT_LET_IN)
+    if (again.token == access.token) throw why
+    return connect(again, http, patience)
 }
 
-/** Null when the token was refused. */
-private suspend fun connect(access: Access, http: HttpClient): MessageChannel? {
+private suspend fun connect(access: Access, http: HttpClient, patience: Duration): MessageChannel {
     val address = access.socket ?: throw ChannelClosed(ChannelClosed.NOT_LET_IN, "not_local")
+    if (access.proofKey.isNullOrBlank()) throw ChannelClosed(ChannelClosed.NO_PROOF)
     val socket = try {
         http.webSocketSession(address)
     } catch (error: CancellationException) {
         throw error
-    } catch (_: Exception) {
+    } catch (error: Exception) {
         // The file of one that was killed is still there.
-        throw ChannelClosed(ChannelClosed.NOT_RUNNING)
+        val nobody = generateSequence<Throwable>(error) { it.cause }.any { it is ConnectException }
+        throw ChannelClosed(if (nobody) ChannelClosed.NOT_RUNNING else ChannelClosed.NOT_OURS)
     }
     val early = mutableListOf<String>()
-    val answer = try {
-        socket.send(Frame.Text(buildJsonObject {
-            put("id", LOGIN)
-            put("method", "auth.login")
-            put("params", buildJsonObject { put("token", access.token) })
-        }.toString()))
-        withTimeoutOrNull(10.seconds) { socket.answer(early) }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        null
+    var opened = false
+    try {
+        // Another one for each connection, so that no answer from before fits.
+        val nonce = CryptographyRandom.nextBytes(32).toBase64Url()
+        val shown = socket.ask("auth.challenge", "nonce", nonce, null, patience)
+        val proof = ((shown?.get("result") as? JsonObject)?.get("proof") as? JsonPrimitive)?.contentOrNull
+        if (shown?.ok != true || proof == null || !access.isProof(nonce, proof)) throw ChannelClosed(ChannelClosed.NOT_OURS)
+        val answer = socket.ask("auth.login", "token", access.token, early, 10.seconds) ?: throw ChannelClosed(ChannelClosed.DROPPED, "timeout")
+        if (!answer.ok) throw ChannelClosed(ChannelClosed.NOT_LET_IN)
+        opened = true
+        return LocalChannel(socket, early)
+    } finally {
+        if (!opened) withContext(NonCancellable) {
+            val _ = withTimeoutOrNull(1.seconds) { runCatching { socket.close(CloseReason(CloseReason.Codes.NORMAL, "")) } }
+        }
     }
-    if (answer == true) return LocalChannel(socket, early)
-    val _ = runCatching { socket.close(CloseReason(CloseReason.Codes.NORMAL, "")) }
-    if (answer == false) return null
-    throw ChannelClosed(ChannelClosed.DROPPED, "timeout")
 }
 
-/** Whether the server took the login. Null when the socket ended first. What else came goes to [early]. */
-private suspend fun DefaultClientWebSocketSession.answer(early: MutableList<String>): Boolean? {
-    for (frame in incoming) {
-        val text = (frame as? Frame.Text)?.readText() ?: continue
-        val message = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
-        if ((message?.get("id") as? JsonPrimitive)?.contentOrNull == LOGIN) return (message["ok"] as? JsonPrimitive)?.booleanOrNull == true
-        early += text
+private val JsonObject.ok: Boolean get() = (get("ok") as? JsonPrimitive)?.booleanOrNull == true
+
+/** One request with one value, before the client takes over. Null without an answer. What else came goes to [early]. */
+private suspend fun DefaultClientWebSocketSession.ask(method: String, name: String, value: String, early: MutableList<String>?, within: Duration): JsonObject? = try {
+    send(Frame.Text(buildJsonObject {
+        put("id", method)
+        put("method", method)
+        put("params", buildJsonObject { put(name, value) })
+    }.toString()))
+    withTimeoutOrNull(within) {
+        for (frame in incoming) {
+            val text = (frame as? Frame.Text)?.readText() ?: continue
+            val message = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+            if ((message?.get("id") as? JsonPrimitive)?.contentOrNull == method) return@withTimeoutOrNull message
+            early?.add(text)
+        }
+        null
     }
-    return null
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    // The socket ended.
+    null
 }
 
 /** An open socket to a server on this computer. It is plain text, because it never leaves it. */

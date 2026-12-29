@@ -37,7 +37,7 @@ It needs iOS 17 or newer.
 
 It is called "zerohead trial" while it stands beside today's app, with a folder and settings of its own (`DesktopProduct` in `shared/`).
 
-- **Where it finds zerohead:** `<data folder>/access.json`, which a running server writes and removes (`plan/61-build-plan.md` §2). On Windows it also asks the zerohead inside each running WSL distribution with `zerohead access --json`. It never opens the database.
+- **Where it finds zerohead:** `<data folder>/access.json`, which a running server writes and removes (`plan/61-build-plan.md` §2). On Windows it also asks the zerohead inside each running WSL distribution with `zerohead access --json`. It never opens the database. A server that was killed leaves its file, so whoever answers there first has to prove that it wrote it, and is told nothing before (`LocalChannel.kt`).
 - **Run it:** `ZEROHEAD_HOME=<folder> ZEROHEAD_APP_HOME=<folder> ./gradlew :desktopApp:run`. Set both to folders of a test server on a computer where you use zerohead: without them it opens your own.
 - **Pack it:** `./gradlew :desktopApp:createDistributable` makes the program, and `:desktopApp:packageDistributionForCurrentOS` the installer of this system (`.msi`, `.dmg` or `.deb`). Neither is signed.
 - **Is what was packed complete?** Start the packed program with `--check` and the two folders above. It uses a key, TLS and sound, draws its window and says "check passed". GitHub does this on all three systems.
