@@ -859,7 +859,10 @@ async fn a_question_about_something_that_is_over_is_taken_back() {
     let ended = tokio::spawn(finish(run));
     let since = Instant::now();
     while desk.asked.lock().unwrap().is_empty() {
-        assert!(since.elapsed() < Duration::from_secs(20), "nobody was asked");
+        assert!(
+            since.elapsed() < Duration::from_secs(20),
+            "nobody was asked"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
