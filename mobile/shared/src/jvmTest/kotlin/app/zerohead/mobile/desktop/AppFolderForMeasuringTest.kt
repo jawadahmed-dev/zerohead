@@ -17,7 +17,8 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,10 +44,10 @@ class AppFolderForMeasuringTest {
         val address = System.getenv("ZEROHEAD_MEASURE_CONNECT") ?: "https://127.0.0.1:9"
         val server = System.getenv("ZEROHEAD_MEASURE_SERVER_ID") ?: "server"
         val service = StandInConnect { System.currentTimeMillis() }
-        val scope = CoroutineScope(Dispatchers.Swing + Job())
+        val scope = CoroutineScope(Dispatchers.Swing + SupervisorJob())
         val computers = Computers(service)
         fun account(platform: Platform) = Account(platform, scope, computers, 5.milliseconds, { service.now() }, opens = false)
-        fun does(work: suspend () -> Unit) = runBlocking { scope.launch { work() }.join() }
+        fun does(work: suspend () -> Unit) = runBlocking { scope.async { work() }.await() }
         DesktopPlatform(privateFolder(folder), "0.0.0").use { real ->
             val desktop = object : Platform by real {
                 override val serviceUrl = address
