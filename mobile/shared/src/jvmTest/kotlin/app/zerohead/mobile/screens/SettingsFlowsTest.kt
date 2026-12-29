@@ -142,7 +142,7 @@ class SettingsFlowsTest {
 
     @Test
     fun revokingUsesTheInstallDeviceId() = openApp(SETTINGS_ANSWERS + ("devices.revoke" to "{}")) {
-        openSettings("Phone and other devices")
+        openSettings("Account and devices")
         scrollTo("Studio tablet")
         scrollTo("Revoke")
         press("Revoke")

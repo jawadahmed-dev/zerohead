@@ -26,7 +26,7 @@ class SettingsTest {
     }
 
     @Test
-    fun devices() = everyLook("settings-devices", SETTINGS_ANSWERS) { openSettings("Phone and other devices"); scrollTo("This phone") }
+    fun devices() = everyLook("settings-devices", SETTINGS_ANSWERS) { openSettings("Account and devices"); scrollTo("This phone") }
 
     @Test
     fun agentTools() = everyLook("settings-agent-tools", SETTINGS_ANSWERS) {
@@ -93,7 +93,7 @@ class SettingsTest {
         press("Advanced")
         scrollTo("Operator")
         scrollTo("Settings")
-        press("Phone and other devices")
+        press("Account and devices")
         for (label in listOf("Connection", "This phone", "Pair a device", "Remote access", "Other computers", "Paired devices")) scrollTo(label)
         see("Studio tablet")
     }

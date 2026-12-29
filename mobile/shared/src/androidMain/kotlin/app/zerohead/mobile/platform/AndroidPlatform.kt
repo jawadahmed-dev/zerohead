@@ -40,7 +40,11 @@ class AndroidPlatform(
 ) : Platform {
     override val deviceName: String =
         "${Build.MANUFACTURER.replaceFirstChar(Char::titlecase)} ${Build.MODEL}".take(100)
+    override val system = "android"
     override val deviceKeys: DeviceKeyStore = AndroidKeys("zerohead.device")
+    override val accountKeys: DeviceKeyStore = AndroidKeys("zerohead.account.agree")
+    override val signingKeys: SigningKeyStore = AndroidSigningKeys(context.applicationContext)
+    override val browser = AndroidBrowserSignIn(context.applicationContext)
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
 
@@ -53,9 +57,9 @@ class AndroidPlatform(
     }
 }
 
-private const val STORE = "AndroidKeyStore"
+internal const val STORE = "AndroidKeyStore"
 
-private fun store(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
+internal fun store(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
 
 /** A key made in the Android Keystore for key agreement only. It never leaves it. */
 class AndroidKeys(private val alias: String) : DeviceKeyStore {
@@ -99,7 +103,7 @@ private class KeystoreKey(private val private: PrivateKey, private val public: E
     }
 }
 
-private fun BigInteger.toFixed32(): ByteArray {
+internal fun BigInteger.toFixed32(): ByteArray {
     val bytes = toByteArray()
     return ByteArray(32).also { out ->
         val from = maxOf(0, bytes.size - 32)

@@ -315,7 +315,7 @@ fun openApp(
     val settings = chosen + mapOf("zerohead.theme" to if (look.dark) "dark" else "light")
     val platform = MemoryPlatform(chosen = settings, notifications = notifications, service = service)
     val appearance = Appearance(platform.settings)
-    val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance)
+    val phone = Phone(Account(platform, scope), Stage.Open(signIn, signIn.computer!!, Computer(rpc)), platform.appVersion, appearance, platform)
     try {
         onPhone(look, width, height, fontScale, computer = computer, content = {
             ZeroheadTheme(appearance.dark(look.dark), appearance.look, still) {
