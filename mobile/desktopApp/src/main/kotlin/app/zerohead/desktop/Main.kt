@@ -31,12 +31,12 @@ import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.RemoveCall
 import app.zerohead.mobile.screens.data.askToRemove
-import org.jetbrains.skia.Image
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
 import kotlin.system.exitProcess
+import org.jetbrains.skia.Image
 
 /**
  * A place in the app, from `zerohead-trial://tasks/<id>` or `--open /tasks/<id>`. It only shows
@@ -87,7 +87,7 @@ fun main(args: Array<String>) {
     }
     if (removes) ask() else if (link != null) desk.pressed.value = Pressed(link)
     val state = DesktopState(LocalFinder(), platform.settings)
-    val gate = SignedIn(platform, state, CarriedServer.find())
+    val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
     application {
