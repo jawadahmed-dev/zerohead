@@ -37,6 +37,17 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
 ] }
 
+# macOS only: the bookmark that finds a moved app again (`platform::app_place`). Already in the tree
+# through sysinfo.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFData",
+    "CFError",
+    "CFURL",
+] }
+
 [features]
 # Switched on only when tests are built (the dev-dependencies below, resolver 3): the Cursor
 # adapter then refuses to touch the real home folder's `.cursor` unless ZEROHEAD_REAL_AGENTS=1.

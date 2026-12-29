@@ -35,7 +35,7 @@ struct Found {
     at: PathBuf,
     disk: Disk,
     inode: u64,
-    /// macOS: what follows the app when it is moved, base64.
+    /// macOS: what follows the app when it is moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bookmark: Option<String>,
 }
@@ -470,6 +470,42 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         std::fs::write(&folder, "").unwrap();
         assert_eq!(place.look(), Seen::Unsure);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_moved_app_is_followed_and_the_bin_is_gone() {
+        let place = Place::new();
+        assert_eq!(place.look(), Seen::There);
+        // Moved and renamed, twice, with looks in between and without the app saying so.
+        std::fs::create_dir(place.path("other")).unwrap();
+        let mut at = place.app();
+        for next in ["other/zerohead.app", "other/My zerohead.app"] {
+            std::fs::rename(&at, place.path(next)).unwrap();
+            at = place.path(next);
+            assert_eq!(place.look(), Seen::There, "{next}");
+            place.kept(|found| assert_eq!(found.at.canonicalize().ok(), at.canonicalize().ok()));
+        }
+        // Into the Bin of a disk, and back.
+        for bin in [".Trash", ".Trashes/501"] {
+            std::fs::create_dir_all(place.path(bin)).unwrap();
+            let binned = place.path(bin).join("zerohead.app");
+            std::fs::rename(&at, &binned).unwrap();
+            assert_eq!(place.look(), Seen::Gone, "{bin}");
+            std::fs::rename(&binned, &at).unwrap();
+            assert_eq!(place.look(), Seen::There, "{bin}");
+        }
+        // Deleted from where it was moved to.
+        place.take(&at);
+        assert_eq!(place.look(), Seen::Gone);
+        // A new one where the first one was.
+        place.put(&place.app());
+        assert_eq!(place.look(), Seen::There);
+        // Started from the Bin, it says so itself.
+        let binned = place.path(".Trash/zerohead.app");
+        place.put(&binned);
+        place.says(&binned);
+        assert_eq!(place.look(), Seen::Gone);
     }
 
     #[cfg(target_os = "linux")]
