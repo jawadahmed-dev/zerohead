@@ -10,7 +10,6 @@ import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.LocalFinder
 import app.zerohead.mobile.desktop.desktopDesk
-import kotlinx.coroutines.runBlocking
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
