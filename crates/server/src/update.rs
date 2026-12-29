@@ -148,7 +148,7 @@ pub trait Unit: Send + Sync {
     fn stop_helper(&self) -> Result<(), String>;
 
     /// Whether the desktop app made this service (`crate::app_gone`).
-    fn from_app(&self) -> bool {
+    fn made_by_app(&self) -> bool {
         false
     }
     /// One look for that app.
@@ -279,7 +279,7 @@ impl Unit for SystemUnit {
             .map_err(|error| error.to_string())
     }
 
-    fn from_app(&self) -> bool {
+    fn made_by_app(&self) -> bool {
         use zerohead_runner::platform::service::FROM_APP;
         !cfg!(windows) && std::env::var_os(FROM_APP).is_some_and(|value| value == "1")
     }
@@ -480,7 +480,7 @@ impl Updates {
         self.options
             .unit
             .clone()
-            .filter(|unit| ours && unit.from_app())
+            .filter(|unit| ours && unit.made_by_app())
     }
 
     /// Whether an update, its trial, or a copy of the data is going.

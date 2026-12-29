@@ -60,7 +60,7 @@ impl Unit for FakeUnit {
     fn stop_helper(&self) -> Result<(), String> {
         Ok(())
     }
-    fn from_app(&self) -> bool {
+    fn made_by_app(&self) -> bool {
         self.from_app
     }
     fn see_app(&self, _: &Path) -> Seen {

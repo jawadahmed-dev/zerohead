@@ -241,8 +241,8 @@ mod system {
         HelperCommand, Installed, InstalledCommand, Job, Service, ServiceCommand, ServiceState,
     };
     use super::{
-        FROM_APP, helper_label, helper_plist_text, label, parse_print, plist_arguments,
-        plist_text, plist_variable,
+        FROM_APP, helper_label, helper_plist_text, label, parse_print, plist_arguments, plist_text,
+        plist_variable,
     };
 
     /// `gui/<uid>`: the logged-in user's own domain.
