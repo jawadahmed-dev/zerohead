@@ -4,11 +4,11 @@
 mod agent;
 mod app;
 mod browser;
-mod chat;
 mod company;
 mod connect;
 mod finish;
 mod harness;
+mod owner;
 mod service;
 mod telemetry;
 #[cfg(feature = "test-update")]
@@ -144,11 +144,8 @@ enum Command {
         #[command(subcommand)]
         action: HarnessAction,
     },
-    /// Configure and inspect the chat-app bridge (Telegram, Slack, WhatsApp).
-    Chat {
-        #[command(subcommand)]
-        action: chat::ChatAction,
-    },
+    #[command(flatten)]
+    Owner(owner::Action),
     /// Inspect or sync company project trackers through the local server.
     Tracker {
         #[command(subcommand)]
@@ -410,6 +407,9 @@ fn run() -> Result<()> {
     if let Command::Agent { action } = cli.command {
         std::process::exit(agent::run(*action));
     }
+    if matches!(cli.command, Command::Owner(_)) {
+        owner::require_owner()?;
+    }
     let home_given = cli.home.is_some();
     let home = match cli.home {
         Some(home) => home,
@@ -526,7 +526,7 @@ fn run() -> Result<()> {
             HarnessAction::Connect { name, path } => harness::connect(&home, name, path.as_deref()),
             HarnessAction::Disconnect { name } => harness::disconnect(&home, name),
         },
-        Command::Chat { action } => chat::run(&home, action),
+        Command::Owner(action) => owner::run(&home, local_address(cli.bind, cli.port), action),
         Command::Tracker { action } => {
             tracker::run(&home, local_address(cli.bind, cli.port), action)
         }

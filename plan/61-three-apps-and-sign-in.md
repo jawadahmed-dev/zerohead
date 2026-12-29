@@ -631,6 +631,14 @@ Each: Kotlin tests for the desktop layout, pictures in both looks, and a use aga
 
 The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT_SESSION`). That stops accidents, not an agent that wants to get around it.
 
+**Stage I: more AI tools through ACP** (§16, the owner, 2026-12-29). It needs nothing of the stages above and holds up none of them. It is built once the server work of A5 and D1 is merged, because it changes the same files.
+
+| | Contents | Checked |
+|---|---|---|
+| I1 | The shared adapter in `crates/runner`, with a stand-in ACP agent | Every line of "What the adapter does" in §16 against the stand-in. The tests of the six adapters of today are unchanged |
+| I2 | The tools as buttons under Agent tools and in the New agent steps, in the desktop and phone apps, `zerohead harness` and the docs | Kotlin tests. Install, sign-in and check with the stand-in |
+| I3 | The list of tools: how each is installed, started and signed in to, from the registry and the maker's own docs. **No real run is needed before a release** (the owner, 2026-12-29) | The stand-in, started the way each tool on the list is |
+
 **Stage E: the changeover**
 
 | | Contents |
@@ -648,7 +656,7 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 
 Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from the release before.
 
-**Stage G: after.** Automatic saving to a folder. The move (§12). Windows Hello and Touch ID. Document preview. `mobile/` becomes `apps/`.
+**Stage G: after.** Automatic saving to a folder. The move (§12). Document preview. `mobile/` becomes `apps/`. Ideas that nobody has approved yet are in [plan 62](62-future-ideas.md).
 
 **Stage H: iPhone**, as soon as there is an Apple account, also earlier: Sign in with Apple, TestFlight for the owner, notifications through APNs with an extension that opens them, and Connect as sender, then the App Store. Its review needs an account with a computer behind it, already approved, and answers about privacy and encryption. Until then the website says that there is no iPhone app.
 
@@ -664,12 +672,56 @@ Before it, a command goes over the repository for each name that is gone. After 
 | No way in from an iPhone | Accepted: nobody uses one. Said on the website until stage H |
 | Work is done twice after a restore | Hold, epoch, question. The one case left open is named in §11 |
 | A forgotten export password | Said when it is chosen, and typed twice |
-| A desktop trusted by a computer where agents run commands | Phones are the better approver. Not trusted by default. Later Windows Hello and Touch ID |
+| A desktop trusted by a computer where agents run commands | Phones are the better approver. Not trusted by default. Windows Hello, Touch ID or an approval password for every approval |
 | The service removes itself although the app is still there, for example on a disk that is not connected | Only when the app's own folder is there and the app is not in it, or it is in the Bin. The place is written down at each start of the app, and an update sets a mark first. The data is never touched |
 | Two sets of screens during the work | Web app frozen except for fixes |
 | Installed Tauri apps or phones left behind | One user today. The last releases carry him over, and are tested from the versions he has |
 
 **Not checked by me:** whether the Compose app behaves well in any of the points of §7, on any system; how the updater of today's Tauri app takes the new installer; which plan the owner's account is on; whether Compose works with NVDA; and the Google and Apple steps, which I know only from their documentation.
+
+## 16. More AI tools through ACP
+
+The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agentclientprotocol.com) is an open standard with which one program drives an AI tool on the same computer: JSON-RPC over the tool's input and output. About fifty tools speak it, among them Gemini CLI, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe and Grok Build. One adapter in zerohead then reaches all of them, and nobody has to write a parser for each.
+
+**What there is today:** nothing in the code. `plan/38` looked at `agy acp` and chose another way. What can be used again is around it: finding, installing and signing in to tools (`crates/runner/src/harness*`), the run's own tool address (`/mcp`), the event model, cutting secrets out, ending a whole process tree.
+
+**What does not change:** Claude Code, Codex, OpenCode, Cursor, Pi and Antigravity keep the adapters they have. Those know each tool's plan limits, prices and strict modes, which the standard does not carry. Some of them can also be driven through ACP. zerohead does not offer that twice.
+
+### For the person
+
+- **Agent tools** gets more tools in the same list, each with **Install**, **Sign in** and **Connect**. No key, command or protocol name is on that way.
+- The list comes with zerohead. It is made from the public ACP registry and the makers' docs. zerohead does not fetch the registry while it runs, so no new address is contacted and nobody else can put a program into the list.
+- Under **Advanced**, any other program that speaks ACP can be connected by its path. It says that zerohead does not know this program.
+- What a tool cannot do is said before it is chosen: "Gemini CLI does not tell zerohead what a run costs. zerohead then counts an estimate."
+
+### What the adapter does
+
+| | How |
+|---|---|
+| **Version** | Offers the stable version (1). Another answer ends the check with "needs a newer zerohead" or "needs a newer version of the tool". Version 2 is a preview and comes later |
+| **What a tool can do** | Read from `initialize` and the session's options at every check, kept with the check: models, effort levels, pictures, going on with a session, sign-in ways. Never guessed from the tool's name. A check sends no prompt and costs nothing |
+| **zerohead's own tools** | The run's `/mcp` address with its token, when the tool can use HTTP. Otherwise a small bridge that the zerohead program itself is, started by the tool. The standard says that every tool has to accept such a bridge. The token goes in its environment, never in an argument |
+| **Instructions** | As the system prompt where the tool offers it, otherwise at the start of the prompt, as for Cursor |
+| **Replies** | Message, thought, tool and plan updates become the run's events of today, so chats, tasks and "What happened" need no change. An unknown kind of update is passed over, never an error |
+| **Going on** | `session/resume` or `session/load` where offered. Otherwise a fresh session with the history that zerohead puts into every prompt |
+| **Asking for permission** | See below |
+| **Stop** | `session/cancel`, open questions are answered as cancelled, and after 5 seconds the whole process tree ends. The same for the time limit |
+| **Files and terminals through zerohead** | Not offered. The tool uses its own, in the run's folder |
+
+**Permission questions.** A tool may ask before it does something. What happens follows the agent's own permission setting, with the same default as for the other tools. When the setting is "ask me", the question becomes a normal approval in the Inbox with every word of what will be done. The run waits for it for up to 10 minutes. After that it ends, and the answer starts it once more, for exactly that action. zerohead never chooses "always allow" by itself. An action in an app outside still goes through zerohead's connectors and their rules, and a tool that runs commands can get around a question, as today.
+
+**Money.** The standard has one optional number: what the session has cost so far. zerohead takes the difference to the last one. No number, or one in another unit than US dollars, is unpriced usage: never $0, and the run is charged the estimate, as for every run without a report. Plan limits are not in the standard, so the fallback to another tool starts only from an error that says so plainly. Nothing new can start a run.
+
+**Where it is refused.** Runs that must be answer only, and summaries: the standard gives no way to enforce that no tool is used. Sandboxes and SSH, until somebody needs them.
+
+### Tests
+
+A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: streams, asks, resumes, reports a cost or none or credits, answers with another version, ignores a stop, dies in the middle, sends nonsense and very long lines. No test or CI job starts a real tool. The official Rust library (`agent-client-protocol`, 5.10 on 2026-12-29) is looked at first: licence, size, and whether its types alone can be used.
+
+### Decided by the owner on 2026-12-29
+
+- **The first list:** Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code and Mistral Vibe. He has accounts for Gemini and Grok only.
+- **No tool waits for a real run.** The list ships on the registry, the makers' docs and the stand-in. So a first real run can still show something they do not say. It must then end with a plain message and never start again by itself. A tool whose docs do not say how to install it, start it or sign in stays off the list.
 
 ## Sources
 
@@ -681,3 +733,4 @@ Read on 2026-12-29.
 - Compose: [packages](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html) (formats, one system at a time, starting faster, unsigned Mac apps, Conveyor), [accessibility on the desktop](https://kotlinlang.org/docs/multiplatform/compose-desktop-accessibility.html)
 - Better Auth: [email and password](https://www.better-auth.com/docs/authentication/email-password), [accounts, linking and deletion](https://www.better-auth.com/docs/concepts/users-accounts)
 - Cloudflare: [R2 prices](https://developers.cloudflare.com/r2/pricing/)
+- Agent Client Protocol: [prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn.md) (updates, permission, usage, stopping), [initialization](https://agentclientprotocol.com/protocol/v1/initialization.md), [session setup](https://agentclientprotocol.com/protocol/v1/session-setup.md), [registry](https://agentclientprotocol.com/get-started/registry.md)
