@@ -65,14 +65,20 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 {"id":3,"command":"sign","file":"…","public_key":"…","messages":["…"],"window":1234}
 {"id":3,"outcome":"ok","signatures":["…"]}
 
-{"id":4,"command":"forget","file":"…"}
+{"id":4,"command":"change_password","file":"…","public_key":"…"}
+{"id":4,"need":"passwords"}
+…
 {"id":4,"outcome":"ok"}
+
+{"id":5,"command":"forget","file":"…"}
+{"id":5,"outcome":"ok"}
 ```
 
 - `status` asks nobody. `ways` is what a new key can use, best first: `touch_id`, `mac_password`, `windows_hello`, `password`. `key` is null when there is none. Its `way` is how that key asks, `ready` whether the computer can ask so now, and `problem` why it never will again.
 - `create` takes `"way": "system"` or `"password"`. It never replaces a key. `start` and `entry`, the whole signed entry, are only there for a new list. Nothing is written before it is signed.
 - `sign` asks once for up to eight messages. Each is what `Entry::message` of `crates/trust` gives. `public_key` is the key the app expects. `window` is the handle of the app's window on Windows.
 - For a password the program answers `{"id":3,"need":"password"}`. The next line is the password itself and not JSON, at most 1024 bytes. An empty line is a no. A new one has at least 10 characters.
+- `change_password` locks the same key with another password. The next line has both, the one of now and the new one, each as base64url with one space between them. They come together, because between two lines another program could send a new password of its own. A wrong one counts as it does for `sign`. A key of the chip or of Windows Hello has no password, so there it is a `bad_request`.
 - For the recovery key of a first entry the next line is that key, 65 bytes as base64url and not JSON. Spaces in front of it mean nothing: the app writes them over a password that it sent before. An empty line is a no.
 
 | `outcome` | |

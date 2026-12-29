@@ -43,6 +43,12 @@ pub(crate) enum Request {
         messages: Vec<Bytes>,
         window: Option<u64>,
     },
+    /// Locks the same key with another password. Only for a key that has one.
+    ChangePassword {
+        id: u64,
+        file: PathBuf,
+        public_key: Bytes,
+    },
     Forget {
         id: u64,
         file: PathBuf,
@@ -55,6 +61,7 @@ impl Request {
             Self::Status { id, .. }
             | Self::Create { id, .. }
             | Self::Sign { id, .. }
+            | Self::ChangePassword { id, .. }
             | Self::Forget { id, .. } => *id,
         }
     }
@@ -64,9 +71,10 @@ impl Request {
     pub(crate) fn valid(&self) -> bool {
         let file = match self {
             Self::Status { file, .. } => file.as_ref(),
-            Self::Create { file, .. } | Self::Sign { file, .. } | Self::Forget { file, .. } => {
-                Some(file)
-            }
+            Self::Create { file, .. }
+            | Self::Sign { file, .. }
+            | Self::ChangePassword { file, .. }
+            | Self::Forget { file, .. } => Some(file),
         };
         if file.is_some_and(|file| !file.is_absolute()) {
             return false;
@@ -211,6 +219,14 @@ impl Answer {
         Self {
             id: Some(id),
             need: Some("password"),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn passwords(id: u64) -> Self {
+        Self {
+            id: Some(id),
+            need: Some("passwords"),
             ..Self::default()
         }
     }

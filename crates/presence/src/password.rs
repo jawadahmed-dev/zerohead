@@ -5,7 +5,7 @@ use p256::ecdsa::SigningKey;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::file::{Bytes, Key, KeyFile, Protection, Tries};
-use crate::protocol::{Detail, Failure, Signature};
+use crate::protocol::{Detail, Failure};
 use crate::sealed::{self, SealingKey};
 
 const MIN_CHARACTERS: usize = 10;
@@ -43,7 +43,12 @@ pub(crate) fn acceptable(password: &[u8]) -> bool {
 
 pub(crate) fn create(password: &[u8], cost: Cost) -> Result<(KeyFile, SigningKey), Failure> {
     let key = sealed::new_key();
-    let public_key = sealed::public_key(&key);
+    Ok((lock(&key, password, cost)?, key))
+}
+
+/// A file with `key`, which only `password` opens.
+pub(crate) fn lock(key: &SigningKey, password: &[u8], cost: Cost) -> Result<KeyFile, Failure> {
+    let public_key = sealed::public_key(key);
     let salt = sealed::random::<16>();
     let with = derive(password, &salt, cost)?;
     let mut protection = Protection::Password {
@@ -56,18 +61,17 @@ pub(crate) fn create(password: &[u8], cost: Cost) -> Result<(KeyFile, SigningKey
     };
     let bound = protection.bound_to(&public_key);
     if let Protection::Password { nonce, sealed, .. } = &mut protection {
-        (*nonce, *sealed) = sealed::seal(&with, &key, &bound);
+        (*nonce, *sealed) = sealed::seal(&with, key, &bound);
     }
-    Ok((KeyFile::new(public_key, protection), key))
+    Ok(KeyFile::new(public_key, protection))
 }
 
-/// The signatures, or None when the password is wrong (or the file was changed with care).
-pub(crate) fn sign(
+/// The key, or None when the password is wrong (or the file was changed with care).
+pub(crate) fn open(
     protection: &Protection,
     public_key: &Key,
     password: &[u8],
-    messages: &[Bytes],
-) -> Result<Option<Vec<Signature>>, Failure> {
+) -> Result<Option<SigningKey>, Failure> {
     let Protection::Password {
         salt,
         memory_kib,
@@ -85,8 +89,7 @@ pub(crate) fn sign(
     };
     let with = derive(password, &salt.0, cost)?;
     let bound = protection.bound_to(public_key);
-    let key = sealed::open(&with, nonce, sealed, &bound, public_key);
-    Ok(key.map(|key| sealed::sign(&key, messages)))
+    Ok(sealed::open(&with, nonce, sealed, &bound, public_key))
 }
 
 fn derive(password: &[u8], salt: &[u8], cost: Cost) -> Result<SealingKey, Failure> {
@@ -214,13 +217,14 @@ mod tests {
         let (file, _) = create(b"right password", CHEAP).unwrap();
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
-        let signed = sign(&file.protection, &key, b"right password", &messages).unwrap();
-        assert!(sealed::verify(&key, &messages, &signed.unwrap()));
-        let wrong = sign(&file.protection, &key, b"wrong password", &messages).unwrap();
+        let opened = open(&file.protection, &key, b"right password").unwrap();
+        let signed = sealed::sign(&opened.unwrap(), &messages);
+        assert!(sealed::verify(&key, &messages, &signed));
+        let wrong = open(&file.protection, &key, b"wrong password").unwrap();
         assert!(wrong.is_none());
         // A sealed key from another file, with that file's public key left as it is.
         let (other, _) = create(b"right password", CHEAP).unwrap();
-        let swapped = sign(&other.protection, &key, b"right password", &messages).unwrap();
+        let swapped = open(&other.protection, &key, b"right password").unwrap();
         assert!(swapped.is_none());
     }
 
