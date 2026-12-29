@@ -29,6 +29,42 @@ private val answers = SETTINGS_ANSWERS + mapOf(
 )
 
 class SettingsDeskTest {
+    @Test
+    fun theAppUpdateWaitsForUnsentWork() {
+        var restarted = false
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Ready { restarted = true }
+        }
+        openDesk(answers, system = system) { at ->
+            see("The app is updated when you quit it.")
+            val recording = { true }
+            main { at.desk.holds.add(recording) }
+            waitFor("recording") { !enabled("Restart now") }
+            assertFalse(restarted)
+            main { at.desk.holds.remove(recording) }
+            waitFor("recording ended") { enabled("Restart now") }
+            press("Restart now")
+            assertTrue(restarted)
+        }
+    }
+
+    @Test
+    fun aPackageIsDownloadedOnlyOnAPress() {
+        var downloads = 0
+        var later = false
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Package("0.42.0", { downloads++ }, { later = true })
+        }
+        openDesk(answers, system = system) {
+            see("zerohead 0.42.0 is ready to install.")
+            assertEquals(0, downloads)
+            press("Download")
+            assertEquals(1, downloads)
+            press("Not now")
+            assertTrue(later)
+        }
+    }
+
     private fun TestPhone.settings(section: String = "General") {
         see("need you")
         press("Settings")

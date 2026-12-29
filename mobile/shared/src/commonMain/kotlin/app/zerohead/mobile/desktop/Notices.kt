@@ -29,6 +29,7 @@ import kotlinx.serialization.json.put
 interface DeskSystem {
     /** A local service connected. True asks its own updater to catch up once. */
     fun service(version: String, automatic: Boolean): Boolean = false
+    val followsUpdates: Boolean get() = false
     val appUpdate: AppUpdate? get() = null
 
     /** What the agents are doing, on the icon. */
@@ -157,7 +158,7 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                             Computer(rpc).change("notices.listen")
                             desk.say(board.words(), { go(it) })
                             val version = state.server.version
-                            if (place.here && version != null && desk.system !== DeskSystem.None) {
+                            if (place.here && version != null && desk.system.followsUpdates) {
                                 val install = Computer(rpc).install
                                 val automatic = install.updates().mode == "auto"
                                 if (desk.system.service(version, automatic) && automatic) install.update()

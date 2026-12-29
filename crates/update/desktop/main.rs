@@ -39,9 +39,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if ceiling == "--clean" {
-        let app = PathBuf::from(args.next().ok_or("missing app")?);
-        validate(&app)?;
-        desktop::clean(&app)?;
+        if let Some(path) = args.next() {
+            let app = PathBuf::from(path);
+            validate(&app)?;
+            desktop::clean(&app)?;
+        }
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
@@ -158,8 +160,9 @@ fn windows_app() -> io::Result<PathBuf> {
 
 #[cfg(windows)]
 fn registry() -> Command {
+    use std::os::windows::process::CommandExt;
     let mut command = Command::new("reg.exe");
-    command.stdout(Stdio::null());
+    command.stdout(Stdio::null()).creation_flags(0x08000000); // CREATE_NO_WINDOW
     command
 }
 

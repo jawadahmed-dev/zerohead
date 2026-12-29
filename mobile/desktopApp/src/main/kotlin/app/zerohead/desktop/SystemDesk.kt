@@ -28,6 +28,7 @@ import kotlin.concurrent.thread
  */
 internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit, platform: app.zerohead.mobile.desktop.DesktopPlatform) : DeskSystem {
     val updates = AppUpdates(platform, quit)
+    override val followsUpdates get() = DesktopProduct.shipping
     override val appUpdate get() = updates.notice
     override fun service(version: String, automatic: Boolean): Boolean = updates.follow(version, automatic)
     private val login = LoginEntry.find()

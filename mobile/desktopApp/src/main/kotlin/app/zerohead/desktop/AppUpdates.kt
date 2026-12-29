@@ -33,10 +33,10 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     private val home = DesktopProduct.folder()
 
     init {
-        if (DesktopProduct.shipping && installed != null && helper != null && target != null) {
+        if (DesktopProduct.shipping && installed != null && helper != null) {
             thread(isDaemon = true, name = "clean desktop updates") {
                 runCatching {
-                    ProcessBuilder(helper.toString(), "--clean", target.toString()).directory(home.toFile()).start().waitFor()
+                    ProcessBuilder(listOfNotNull(helper.toString(), "--clean", target?.toString())).directory(home.toFile()).start().waitFor()
                 }
             }
         }
@@ -45,7 +45,8 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     fun cancel() { answer = "" }
 
     fun follow(service: String, automatic: Boolean): Boolean {
-        if (!DesktopProduct.shipping || installed == null || helper == null || answer.isEmpty()) return false
+        val program = helper ?: return false
+        if (!DesktopProduct.shipping || installed == null || answer.isEmpty()) return false
         val server = numbers(service) ?: return false
         val app = numbers(version()) ?: return false
         if (notice is AppUpdate.Service) notice = null
@@ -57,8 +58,8 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
         if (worker?.isAlive == true || !attempts.begin(service, System.currentTimeMillis())) return false
         // A private copy can finish after the bundle or AppImage mount goes away.
         val child = runCatching {
-            val copy = home.resolve("${version()}-${helper.fileName}")
-            Files.copy(helper, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            val copy = home.resolve("${version()}-${program.fileName}")
+            Files.copy(program, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             check(copy.toFile().setExecutable(true))
             ProcessBuilder(listOfNotNull(copy.toString(), service, target?.toString()))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
