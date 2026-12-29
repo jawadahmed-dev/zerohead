@@ -11,6 +11,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tokio::sync::oneshot::{self, error::TryRecvError};
 use zerohead_core::now_ms;
 use zerohead_engine::UpdateHold;
 use zerohead_runner::platform::app_place::Seen;
@@ -114,6 +115,10 @@ pub(crate) async fn watch(state: AppState) {
         timing,
         ..Watch::default()
     };
+    let mut looks = Looks {
+        late: None,
+        patience: SLACK / 2,
+    };
     let mut hold: Option<UpdateHold> = None;
     // A removal that failed is not tried over and over: each try would stop runs again.
     let mut given_up = false;
@@ -126,7 +131,7 @@ pub(crate) async fn watch(state: AppState) {
                 return;
             }
         }
-        let seen = look(&state, &unit).await;
+        let seen = looks.ask(look(&state, &unit)).await;
         given_up &= seen != Seen::There;
         // After the look, which may have waited for a disk.
         let now = Clock {
@@ -143,7 +148,7 @@ pub(crate) async fn watch(state: AppState) {
                     Some(held) => held,
                     None => state.engine.hold_for_update().await,
                 };
-                match remove(&state, &unit, timing, held).await {
+                match remove(&state, &unit, timing, held, &mut looks).await {
                     Ending::Stopped => return,
                     Ending::NotNow => {}
                     Ending::Failed => given_up = true,
@@ -160,9 +165,9 @@ pub(crate) async fn watch(state: AppState) {
 
 /// An update or a saved copy that is under way comes first, whatever became of the app: the look
 /// is then a doubt.
-async fn look(state: &AppState, unit: &Arc<dyn Unit>) -> Seen {
+fn look(state: &AppState, unit: &Arc<dyn Unit>) -> impl FnOnce() -> Seen + Send + use<> {
     let (unit, store, updates) = (unit.clone(), state.store.clone(), state.updates.clone());
-    let look = tokio::task::spawn_blocking(move || {
+    move || {
         let going = updates.busy_itself()
             || zerohead_backup::pending(store.root())
             || !store
@@ -173,8 +178,37 @@ async fn look(state: &AppState, unit: &Arc<dyn Unit>) -> Seen {
         } else {
             unit.see_app(store.root())
         }
-    });
-    look.await.unwrap_or(Seen::Unsure)
+    }
+}
+
+/// Looks on a thread of their own, because the folder may be on a network that does not answer.
+/// Such a look is a doubt, and no other begins before it ends. The server can stop meanwhile.
+struct Looks {
+    late: Option<oneshot::Receiver<Seen>>,
+    patience: Duration,
+}
+
+impl Looks {
+    async fn ask(&mut self, look: impl FnOnce() -> Seen + Send + 'static) -> Seen {
+        if let Some(late) = &mut self.late {
+            // Its answer is about a time that is over.
+            if !matches!(late.try_recv(), Err(TryRecvError::Empty)) {
+                self.late = None;
+            }
+            return Seen::Unsure;
+        }
+        let (tell, mut told) = oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = tell.send(look());
+        });
+        match tokio::time::timeout(self.patience, &mut told).await {
+            Ok(seen) => seen.unwrap_or(Seen::Unsure),
+            Err(_) => {
+                self.late = Some(told);
+                Seen::Unsure
+            }
+        }
+    }
 }
 
 enum Ending {
@@ -191,6 +225,7 @@ async fn remove(
     unit: &Arc<dyn Unit>,
     timing: Timing,
     hold: UpdateHold,
+    looks: &mut Looks,
 ) -> Ending {
     // From here on no update and no copy begins.
     let Ok(reserved) = state.updates.reserve_copy() else {
@@ -222,8 +257,7 @@ async fn remove(
         }
         // The helper looks for itself as well, and changes nothing when the app is back.
         let (unit, home) = (unit.clone(), state.store.root().to_owned());
-        let seen = tokio::task::spawn_blocking(move || unit.see_app(&home)).await;
-        if !matches!(seen, Ok(Seen::Gone)) {
+        if looks.ask(move || unit.see_app(&home)).await != Seen::Gone {
             break Ending::NotNow;
         }
         if tokio::time::Instant::now() >= until {
@@ -320,6 +354,31 @@ mod tests {
         }
         assert_eq!(time.look(Seen::Unsure), Step::GoOn);
         assert_eq!(time.holds_before_removal(), 10);
+    }
+
+    #[tokio::test]
+    async fn a_look_that_does_not_answer_is_a_doubt_and_the_only_one() {
+        let mut looks = Looks {
+            late: None,
+            patience: Duration::from_secs(60),
+        };
+        assert_eq!(looks.ask(|| Seen::Gone).await, Seen::Gone);
+        let (disk, waits) = std::sync::mpsc::channel::<()>();
+        looks.patience = Duration::from_millis(1);
+        let hangs = move || {
+            let _ = waits.recv();
+            Seen::Gone
+        };
+        assert_eq!(looks.ask(hangs).await, Seen::Unsure);
+        assert_eq!(looks.ask(|| unreachable!()).await, Seen::Unsure);
+        // The disk is back. What the old look says does not count any more.
+        disk.send(()).unwrap();
+        while looks.late.is_some() {
+            assert_eq!(looks.ask(|| unreachable!()).await, Seen::Unsure);
+            std::thread::yield_now();
+        }
+        looks.patience = Duration::from_secs(60);
+        assert_eq!(looks.ask(|| Seen::There).await, Seen::There);
     }
 
     #[test]
