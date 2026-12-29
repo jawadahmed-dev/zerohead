@@ -120,6 +120,8 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Writes what is not written yet. */
     override fun close() = kept.close()
 
+    fun saveBeforeRestart(): Boolean = kept.flush()
+
     /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
     fun forget(keys: Boolean) {
         kept.forget()
@@ -145,13 +147,14 @@ private class KeptSettings(private val file: WordsFile) : SettingsStore, AutoClo
         if (waiting?.isDone != false) waiting = writer.schedule(::write, 400, TimeUnit.MILLISECONDS)
     }
 
+    @Synchronized
     private fun write() {
-        val now = synchronized(this) {
-            waiting = null
-            words.toMap()
-        }
-        val _ = runCatching { file.write(now) }
+        waiting = null
+        flush()
     }
+
+    @Synchronized
+    fun flush(): Boolean = runCatching { file.write(words.toMap()) }.isSuccess
 
     @Synchronized
     fun forget() {

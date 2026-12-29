@@ -255,7 +255,7 @@ pub(crate) async fn handle(
                 let result = call_async_trigger_tool(state, context, name, arguments).await;
                 return success(id, result).into_response();
             }
-            if !TOOL_NAMES.contains(&name.as_str()) {
+            if !zerohead_core::AGENT_TOOL_NAMES.contains(&name.as_str()) {
                 let message = format!("unknown tool `{name}`");
                 return failure(id, INVALID_PARAMS, &message).into_response();
             }
@@ -1000,83 +1000,6 @@ const FULL_SUBAGENT_TOOLS: [Tool; 11] = [
         properties: r#"{}"#,
         required: &[],
     },
-];
-
-/// The names of every zerohead tool, the gated ones after the fixed ones.
-const TOOL_NAMES: [&str; 73] = [
-    "task_get",
-    "task_list_mine",
-    "task_list_below",
-    "task_comment",
-    "task_set_status",
-    "task_create",
-    "task_update",
-    "agent_list",
-    "team_list",
-    "project_list",
-    "run_list_recent",
-    "memory_search",
-    "memory_list",
-    "memory_read",
-    "memory_write",
-    "people_resolve",
-    "action_check_policy",
-    "approval_request",
-    "approval_run",
-    "set_my_instructions",
-    "hire_agent",
-    "agent_update",
-    "move_to_team",
-    "task_assign",
-    "team_create",
-    "team_update",
-    "team_delete",
-    "agent_pause",
-    "agent_resume",
-    "agent_archive",
-    "agent_restore",
-    "delete_agent",
-    "flag_for_owner",
-    "report_up",
-    "present_ui",
-    "attach_media",
-    "routine_list",
-    "routine_create",
-    "routine_update",
-    "routine_pause",
-    "routine_resume",
-    "routine_delete",
-    "routine_run_now",
-    "connector_list",
-    "trigger_types",
-    "trigger_list",
-    "trigger_create",
-    "trigger_update",
-    "trigger_delete",
-    "trigger_events",
-    "agent_get",
-    "agent_connector_grants",
-    "agent_connector_grant",
-    "agent_connector_revoke",
-    "budget_list",
-    "budget_set",
-    "budget_delete",
-    "agent_run_now",
-    "run_get",
-    "run_cancel",
-    "skill_list",
-    "chat_search",
-    "message_react",
-    "start_thread",
-    "start_work",
-    "ask_bot",
-    "bot_directory",
-    "thread_list",
-    "thread_send",
-    "thread_stop",
-    "thread_archive",
-    "thread_restore",
-    "thread_rename",
 ];
 
 /// Governed native managed browser tools (`plan/49`, API level 62). Exposed only when
@@ -5828,6 +5751,12 @@ mod tests {
         }
         let with_browser = tool_list(true, true);
         assert_eq!(with_browser.len(), gated.len() + BROWSER_TOOLS.len());
+        assert!(
+            BROWSER_TOOLS
+                .iter()
+                .map(|tool| tool.name)
+                .eq(zerohead_core::BROWSER_TOOL_NAMES)
+        );
         for tool in &with_browser[gated.len()..] {
             let name = tool["name"].as_str().unwrap();
             assert!(crate::browser::is_browser_tool(name), "{tool}");

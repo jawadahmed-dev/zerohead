@@ -19,7 +19,7 @@ import {
 import { formatErrorMessage } from "../lib/errors";
 import { formatActor, formatRelativeTime, formatTimestamp } from "../lib/format";
 import { findApprovalDecisionPath } from "../lib/approvals";
-import { capOutsideText, externalLine, isThreadWords } from "../lib/connectors";
+import { capOutsideText, externalLine, isThreadWords, isToolQuestion } from "../lib/connectors";
 import { deleteSummary, hireSummary } from "../lib/hiring";
 import { memoryPageHref } from "../lib/memory";
 import { NOTIFICATIONS_SETTINGS_PATH } from "../lib/settings";
@@ -226,7 +226,7 @@ export function ApprovalsPage() {
                     </p>
                   ) : hasRunLimits(connection.server) && approval.kind === "automation_change" ? (
                     <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere] text-[var(--text-secondary)]">{approval.details}</p>
-                  ) : approval.external && isThreadWords(approval.external) ? (
+                  ) : approval.external && (isThreadWords(approval.external) || isToolQuestion(approval.external)) ? (
                     <p
                       data-testid="external-line"
                       className="text-xs break-words text-[var(--text-secondary)]"

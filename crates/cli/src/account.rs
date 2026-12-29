@@ -415,7 +415,10 @@ async fn signed_in(
         Err(error) => {
             // The service has seen what it could put into a list. No list may have it from now on.
             if shown && let Err(error) = withdraw(local, &address).await {
-                println!("zerohead here could not take back what it offered: {error}.");
+                println!(
+                    "zerohead here could not take back what it offered: {}.",
+                    safe(&error.to_string())
+                );
             }
             if !known {
                 let _ = service::discard_computer(cfg, &credential).await;
@@ -591,8 +594,14 @@ fn print_old_devices(status: &AccountStatus) {
     println!("These devices from before can still use this computer, with every right:");
     for device in &status.devices_from_before {
         println!("  {}", plain(&device.name));
+        // The relay takes no such ID any more, but an earlier version kept what came.
+        let end = if device.connect_device_id.starts_with('-') {
+            "-- "
+        } else {
+            ""
+        };
         println!(
-            "    to turn it away: zerohead connect refuse {}",
+            "    to turn it away: zerohead connect refuse {end}{}",
             safe(&device.connect_device_id)
         );
     }
@@ -1451,7 +1460,10 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
                         true
                     }
                     Err(error) => {
-                        println!("The list of your devices could not be changed: {error}.");
+                        println!(
+                            "The list of your devices could not be changed: {}.",
+                            safe(&error.to_string())
+                        );
                         false
                     }
                 }

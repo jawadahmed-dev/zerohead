@@ -49,7 +49,8 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
     {
         println!(
             "Already linked to {} at {}. Nothing changed; run `zerohead connect --relink` to link again.",
-            current.account.email, current.service_url
+            safe(&current.account.email),
+            safe(&current.service_url)
         );
         return Ok(());
     }
@@ -117,7 +118,8 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
         connect_link::save(home, &stored).context("could not store the link")?;
         println!(
             "Linked to {} ({}) as \"{name}\".",
-            stored.account.email, stored.service_url
+            safe(&stored.account.email),
+            safe(&stored.service_url)
         );
         println!("A running `zerohead serve` connects within a second; otherwise it connects when it starts.");
         Ok(())
@@ -240,7 +242,7 @@ pub fn disconnect(home: &Path) -> Result<()> {
         match told {
             Ok(Ok(())) => println!(
                 "The service removed this computer from {}.",
-                stored.account.email
+                safe(&stored.account.email)
             ),
             Ok(Err(error)) => println!(
                 "The service could not be told ({error}). This computer is unlinked here anyway; remove it in your Connect account too."
@@ -274,9 +276,10 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
         Ok(Some(stored)) => {
             println!(
                 "Connect: linked to {} at {}",
-                stored.account.email, stored.service_url
+                safe(&stored.account.email),
+                safe(&stored.service_url)
             );
-            println!("Computer: {}", stored.computer.computer_id);
+            println!("Computer: {}", safe(&stored.computer.computer_id));
         }
         Ok(None) => println!("Connect: not linked"),
         Err(error) => println!("Connect: the link cannot be used: {error}"),
@@ -298,7 +301,7 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
             if let Some(detail) = &status.detail {
                 relay = format!("{relay} ({detail})");
             }
-            println!("Relay: {relay}");
+            println!("Relay: {}", safe(&relay));
             let connected: Vec<_> = status.devices.iter().filter(|d| d.sessions > 0).collect();
             println!("Devices connected now: {}", connected.len());
             if let Some(hint) = link_hint(matches!(linked, Ok(Some(_))), &status) {
@@ -318,8 +321,8 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
         for device in devices {
             println!(
                 "  {}  {}{}",
-                device.connect_device_id,
-                device.name,
+                safe(&device.connect_device_id),
+                safe(&device.name),
                 if device.refused { "  (refused)" } else { "" }
             );
         }
@@ -329,11 +332,13 @@ pub fn status(home: &Path, server: SocketAddr) -> Result<()> {
 
 /// `zerohead connect refuse <id>`
 pub fn refuse(home: &Path, connect_device_id: &str) -> Result<()> {
-    let id = connect_device_id.trim();
+    // As it is: one that is known here with a space in front has to be found with it.
+    let id = connect_device_id;
     if id.is_empty() || id.len() > 64 {
         bail!("give the device's Connect ID, as `zerohead connect status` lists it");
     }
     Store::open(home)?.refuse_connect_device(id)?;
+    let id = safe(id);
     println!(
         "Refused {id}. This computer turns its sessions away until `zerohead connect allow {id}`; a running server closes its open sessions within a second."
     );
@@ -342,10 +347,11 @@ pub fn refuse(home: &Path, connect_device_id: &str) -> Result<()> {
 
 /// `zerohead connect allow <id>`
 pub fn allow(home: &Path, connect_device_id: &str) -> Result<()> {
-    let id = connect_device_id.trim();
+    let id = connect_device_id;
     if !Store::open(home)?.allow_connect_device(id)? {
         bail!("this computer has no record of a Connect device {id}");
     }
+    let id = safe(id);
     println!("Allowed {id} again. A running server lets it in within a second.");
     Ok(())
 }

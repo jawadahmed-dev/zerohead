@@ -195,12 +195,12 @@ pub(crate) fn approvals_payload(
     };
     let (mut chars, mut shown) = (0, Vec::new());
     for (label, text) in parts {
-        let text = visible(&text);
+        let text = zerohead_core::show_hidden_chars(&text);
         let long = text.chars().count();
         chars += long;
         if left > 0 || long == 0 {
             shown.push(ApprovalPayloadPart {
-                label: label.as_deref().map(visible),
+                label: label.as_deref().map(zerohead_core::show_hidden_chars),
                 text: text.chars().take(left).collect(),
             });
         }
@@ -212,21 +212,6 @@ pub(crate) fn approvals_payload(
         hidden,
         chars: i64::try_from(chars).unwrap_or(i64::MAX),
     })
-}
-
-/// Text as the owner reads it. A character that would hide or turn around what comes after it is
-/// written out, so nothing is sent that he cannot see.
-fn visible(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut last = None;
-    for c in text.chars() {
-        if zerohead_core::is_hidden_char(last.replace(c), c) {
-            out.push_str(&format!("⟨U+{:04X}⟩", u32::from(c)));
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 pub(crate) async fn approvals_decide(
@@ -273,7 +258,7 @@ pub(crate) async fn approvals_decide(
 
 #[cfg(test)]
 mod tests {
-    use super::visible;
+    use zerohead_core::show_hidden_chars as visible;
 
     #[test]
     fn nothing_that_hides_words_is_left_out_of_what_the_owner_reads() {

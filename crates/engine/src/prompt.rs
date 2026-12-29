@@ -906,11 +906,11 @@ pub(crate) fn chat_approval_section(
             if usable && external.connector_id.as_str() == zerohead_store::TOOL_ACTION {
                 let _ = writeln!(
                     prompt,
-                    "It was for something your own tool was about to do. What it began with, \
-                     quoted:\n> {}\nDo exactly that now, once, in the same words and the same \
-                     folder: then you are not asked again. Anything else is asked about again. \
-                     This is not for approval_run.",
-                    one_line(&external.arguments_summary),
+                    "It was for something your own tool was about to do. Everything it was about, \
+                     quoted:\n\n{}\n\nDo exactly that now, once, with the same words and in the \
+                     same folder: then the owner is not asked again. Anything else is asked about \
+                     again. This is not for approval_run.",
+                    approval.details,
                 );
             } else if usable {
                 let _ = writeln!(

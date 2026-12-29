@@ -80,7 +80,9 @@ class Work(private val scope: CoroutineScope, private val say: (Throwable) -> St
 @Composable
 fun rememberWork(say: (Throwable) -> String = { it.words() }): Work {
     val scope = rememberCoroutineScope()
-    return remember(scope) { Work(scope, say) }
+    val work = remember(scope) { Work(scope, say) }
+    app.zerohead.mobile.desktop.HoldRestart { work.busy }
+    return work
 }
 
 /** The action the owner most likely wants. At most one on a screen (`.btn-main`). */

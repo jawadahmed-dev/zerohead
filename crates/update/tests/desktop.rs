@@ -5,6 +5,56 @@ use std::fs;
 use std::path::PathBuf;
 use zerohead_update::{Outcome, PLATFORM};
 
+#[test]
+fn cleanup_matches_the_installation_and_never_follows_a_sibling_link() {
+    use zerohead_update::desktop::{clean, launcher};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), "working").unwrap();
+    let new = |suffix: &str| {
+        let path = root.path().join(format!(".zerohead-{suffix}"));
+        fs::create_dir(&path).unwrap();
+        path
+    };
+    let unknown = new("other1");
+    let foreign = new("other2");
+    let ours = new("ours12");
+    let marker = "zerohead-staging-v1";
+    fs::write(foreign.join(marker), "another app").unwrap();
+    fs::write(ours.join(marker), app.as_os_str().as_encoded_bytes()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&unknown, ours.join("nested")).unwrap();
+    clean(&app).unwrap();
+    assert!(!ours.exists());
+    assert!(unknown.exists() && foreign.exists());
+    assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "working");
+}
+
+#[cfg(windows)]
+#[test]
+fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
+    use zerohead_update::desktop::{launcher, repair};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead-desktop");
+    let work = root.path().join(".zerohead-abc123");
+    let previous = work.join("previous");
+    fs::create_dir_all(&previous).unwrap();
+    fs::write(launcher(&previous), "old").unwrap();
+    fs::write(
+        work.join("zerohead-staging-v1"),
+        app.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    fs::create_dir(&app).unwrap();
+    repair(&app, &work).unwrap();
+    assert!(previous.exists());
+    fs::remove_dir(&app).unwrap();
+    repair(&app, &work).unwrap();
+    assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "old");
+    assert!(!work.exists());
+}
+
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
     let platform = format!("desktop-{system}");
     let mut latest = format!("version={version}\napp_version={version}\n");

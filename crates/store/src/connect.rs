@@ -63,10 +63,11 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The key a Connect device has here.
+    /// The key a Connect device has here. A device from before is known by its own, also when the
+    /// service handed another one over under its ID.
     pub fn connect_device_key(&self, connect_device_id: &str) -> Result<Option<Vec<u8>>> {
         let key = self.conn().query_row(
-            "SELECT COALESCE(listed_key, public_key) FROM connect_devices
+            "SELECT COALESCE(before_key, listed_key, public_key) FROM connect_devices
              WHERE connect_device_id = ?1",
             [connect_device_id],
             |row| row.get(0),
@@ -83,9 +84,42 @@ impl Store {
         connect_device_id: &str,
         computer_id: &str,
     ) -> Result<Option<Device>> {
+        self.session_opened(connect_device_id, computer_id, None, false)
+    }
+
+    /// The same for a device from before the list, which has this key. `None` also when it has no
+    /// such place here any more.
+    pub fn old_session_opened(
+        &self,
+        connect_device_id: &str,
+        computer_id: &str,
+        key: &[u8],
+    ) -> Result<Option<Device>> {
+        self.session_opened(connect_device_id, computer_id, Some(key), true)
+    }
+
+    /// `key` is the one the device came with, when that is not simply the one that is known.
+    pub(crate) fn session_opened(
+        &self,
+        connect_device_id: &str,
+        computer_id: &str,
+        key: Option<&[u8]>,
+        from_before: bool,
+    ) -> Result<Option<Device>> {
         let now = now_ms();
         let mut conn = self.conn();
         let tx = conn.transaction()?;
+        if from_before {
+            let has_place: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM connect_devices
+                     WHERE connect_device_id = ?1 AND before_key = ?2)",
+                params![connect_device_id, key],
+                |row| row.get(0),
+            )?;
+            if !has_place {
+                return Ok(None);
+            }
+        }
         tx.execute(
             "INSERT INTO connect_devices (connect_device_id, name, first_seen_at, last_seen_at, updated_at, computer_id)
              VALUES (?1, ?2, ?3, ?3, ?3, ?4)
@@ -99,9 +133,9 @@ impl Store {
                  SELECT 1 FROM connect_devices other WHERE other.refused_at IS NOT NULL AND (
                      other.connect_device_id = mine.connect_device_id
                      OR COALESCE(other.listed_key, other.public_key)
-                        = COALESCE(mine.listed_key, mine.public_key)))
+                        = COALESCE(?2, mine.listed_key, mine.public_key)))
              FROM connect_devices mine WHERE connect_device_id = ?1",
-            [connect_device_id],
+            params![connect_device_id, key],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         if refused {
@@ -146,6 +180,8 @@ impl Store {
 
     /// Stores the names the service gave for these devices, in both tables. Only devices this
     /// computer already knows are touched. Returns whether anything changed.
+    /// A device from before the list and a refused one keep the name they have: a person goes by it
+    /// to turn one away or to let it in again, and nobody signed the new one.
     pub fn name_connect_devices(&self, names: &[(String, String)]) -> Result<bool> {
         let now = now_ms();
         let mut conn = self.conn();
@@ -158,12 +194,15 @@ impl Store {
             }
             changed += tx.execute(
                 "UPDATE connect_devices SET name = ?2, updated_at = ?3
-                 WHERE connect_device_id = ?1 AND name <> ?2",
-                params![connect_device_id, name, now],
+                 WHERE connect_device_id = ?1 AND name <> ?2
+                   AND (name = ?4 OR (before_key IS NULL AND refused_at IS NULL))",
+                params![connect_device_id, name, now, UNNAMED_CONNECT_DEVICE],
             )?;
             changed += tx.execute(
                 "UPDATE devices SET name = ?2, updated_at = ?3
-                 WHERE connect_device_id = ?1 AND name <> ?2",
+                 WHERE connect_device_id = ?1 AND name <> ?2 AND EXISTS (
+                     SELECT 1 FROM connect_devices known
+                     WHERE known.connect_device_id = ?1 AND known.name = ?2)",
                 params![connect_device_id, name, now],
             )?;
         }
@@ -183,6 +222,9 @@ impl Store {
              VALUES (?1, ?2, ?3, ?3, ?3)
              ON CONFLICT (connect_device_id) DO UPDATE SET
                  refused_at = COALESCE(connect_devices.refused_at, excluded.refused_at),
+                 -- One from before is refused with its own key, not with that of a device which the
+                 -- service handed over under its ID.
+                 listed_key = CASE WHEN before_key IS NULL THEN listed_key END,
                  before_key = NULL, updated_at = excluded.updated_at",
             params![connect_device_id, UNNAMED_CONNECT_DEVICE, now],
         )?;
@@ -218,7 +260,9 @@ impl Store {
         let now = now_ms();
         self.conn().execute(
             "UPDATE connect_devices
-             SET refused_at = COALESCE(refused_at, ?2), before_key = NULL, updated_at = ?2
+             SET refused_at = COALESCE(refused_at, ?2),
+                 listed_key = CASE WHEN before_key IS NULL THEN listed_key END,
+                 before_key = NULL, updated_at = ?2
              WHERE connect_device_id = ?1",
             params![connect_device_id, now],
         )?;

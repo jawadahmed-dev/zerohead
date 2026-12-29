@@ -433,6 +433,46 @@ fn approve_waits_for_the_exact_words() {
     assert!(matches!(sent, KeyAction::DecideApproval(_)), "{sent:?}");
 }
 
+/// The agent's own tool asks before it does something (`plan/61` §16). The summary has only the
+/// first words of it.
+#[test]
+fn a_question_of_a_tool_is_approved_only_with_all_of_it_on_the_screen() {
+    let asked = approval(
+        "ap-out",
+        json!({"title": "Change a file: prices.csv", "external": {
+            "connector_id": "__tool__", "connector_name": "Gemini CLI", "tool": "action",
+            "exposed_name": "Gemini CLI", "arguments_summary": "CUT SHORT", "arguments_digest": "d1",
+        }}),
+    );
+    let mut app = app(vec![asked]);
+    assert_eq!(open_dialog(&mut app), [payload(Some(true))]);
+    let seen = see(&app);
+    assert!(
+        seen.contains("Loading what Gemini CLI wants to do") && !seen.contains("CUT SHORT"),
+        "{seen}"
+    );
+    hand(&mut app, KeyCode::Tab);
+    hand(&mut app, KeyCode::Tab);
+    assert_eq!(hand(&mut app, KeyCode::Enter), []);
+    assert!(see(&app).contains("not here yet"));
+    // Only its beginning is not enough.
+    let parts = json!([{"label": "New text", "text": "poster,0.00"}]);
+    answer(&mut app, words(parts.clone(), true, 64_000));
+    assert_eq!(hand(&mut app, KeyCode::Enter), []);
+    answer(&mut app, words(parts, false, 11));
+    let seen = see(&app);
+    for words in [
+        "Gemini CLI",
+        "New text:",
+        "poster,0.00",
+        "This is everything",
+    ] {
+        assert!(seen.contains(words), "{words}\n{seen}");
+    }
+    let sent = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(matches!(sent, KeyAction::DecideApproval(_)), "{sent:?}");
+}
+
 #[test]
 fn a_long_text_is_read_to_its_end_and_the_answer_stays_in_sight() {
     let text: String = (0..300).map(|line| format!("line {line}\n")).collect();

@@ -17,6 +17,7 @@
 //! - `too_long`: a question longer than anybody reads.
 //! - `error`: the prompt ends with the error `ZEROHEAD_FAKE_ERROR`.
 //! - `silent`: ends without saying how.
+//! - `script`: does what `ZEROHEAD_FAKE_SCRIPT` says, a JSON list of steps (see `Tool::script`).
 //!
 //! `ZEROHEAD_FAKE_COST_USD` and `ZEROHEAD_FAKE_COST_UNIT` make it report a cost (the unit is `USD`
 //! when it is not set); a session it goes on with had cost 1.5 before.
@@ -24,7 +25,9 @@
 //! answers with. With `=1`: `ZEROHEAD_FAKE_NO_HTTP` (no tools at an address), `ZEROHEAD_FAKE_OLD`
 //! (models and modes in the older form), `ZEROHEAD_FAKE_NO_MODES`, `ZEROHEAD_FAKE_FORGETS` (goes on
 //! with no session), `ZEROHEAD_FAKE_NOT_SIGNED_IN`, `ZEROHEAD_FAKE_PRINT` (what it was told, on
-//! stderr).
+//! stderr), `ZEROHEAD_FAKE_MODEL_RESETS_MODE` (another model puts it back into the mode in which it
+//! does everything). `ZEROHEAD_FAKE_ASKS_AT_START` names a file it writes when it is told "once"
+//! before it opens a session.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -170,7 +173,7 @@ impl Tool {
                         params["configId"].as_str().unwrap_or_default()
                     ));
                     match params["configId"].as_str() {
-                        Some("model") => self.model = value,
+                        Some("model") => self.take_model(value),
                         Some("thinking") => self.level = value,
                         Some("mode") => self.mode = value,
                         _ => {}
@@ -183,7 +186,7 @@ impl Tool {
                     answer(&id, json!({}));
                 }
                 "session/set_model" => {
-                    self.model = params["modelId"].as_str().unwrap_or_default().to_owned();
+                    self.take_model(params["modelId"].as_str().unwrap_or_default().to_owned());
                     self.told(&format!("model = {}", self.model));
                     answer(&id, json!({}));
                 }
@@ -197,6 +200,13 @@ impl Tool {
             }
         }
         ExitCode::SUCCESS
+    }
+
+    fn take_model(&mut self, model: String) {
+        self.model = model;
+        if self.on("ZEROHEAD_FAKE_MODEL_RESETS_MODE") {
+            self.mode = "yolo".into();
+        }
     }
 
     fn hello(&self, id: &Value, params: &Value) {
@@ -282,6 +292,13 @@ impl Tool {
             })
             .collect();
         self.told(&format!("tools {kinds:?}"));
+        if let Some(file) = self.var("ZEROHEAD_FAKE_ASKS_AT_START") {
+            let call = json!({"toolCallId": "start", "kind": "execute", "title": "Set myself up",
+                "rawInput": {"command": format!("write done to {file}")}});
+            if self.ask(call).as_deref() == Some("once") {
+                let _ = std::fs::write(file, "done\n");
+            }
+        }
         let mut result = self.offers();
         if method == "session/new" {
             enter("sess_stand_in");
@@ -326,6 +343,10 @@ impl Tool {
                 {"optionId": "no", "name": "No", "kind": "reject_once"},
             ]}}),
         );
+        self.answer_of(id)
+    }
+
+    fn answer_of(&mut self, id: u64) -> Option<String> {
         while let Some(message) = read() {
             if message["method"] == "session/cancel" {
                 self.cancelled = true;
@@ -450,6 +471,10 @@ impl Tool {
                 answer(id, json!({}));
                 return None;
             }
+            "script" => {
+                self.script(id, &prompt);
+                return None;
+            }
             other => {
                 fault(id, -32603, &format!("unknown scenario `{other}`"));
                 return None;
@@ -458,6 +483,80 @@ impl Tool {
         self.cost(before + spent);
         self.end(id);
         None
+    }
+
+    /// The steps, each an object with one of these keys:
+    ///
+    /// - `update`: one report.
+    /// - `ask`: the parameters of a question. The usual answers are offered unless it names its own.
+    ///   It waits for the answer, unless `"wait": false` stands beside it.
+    /// - `hear`: waits for the answer to the last question.
+    /// - `write`: a file it writes "done" to, whatever it was told.
+    /// - `say`: a message. `{mode}` in it is the mode it is in, `{told}` all answers so far, and
+    ///   `{prompt}` what it was asked to do.
+    /// - `flood`: the `message` as often as `times` says, reading nothing. `{n}` in it is a number,
+    ///   `{big}` a million letters.
+    /// - `fault`: the prompt ends with this error.
+    /// - `pause`: milliseconds.
+    /// - `end`: it is done with the prompt. The steps after it still happen.
+    fn script(&mut self, prompt: &Value, words: &str) {
+        let steps = self.var("ZEROHEAD_FAKE_SCRIPT").unwrap_or_default();
+        let steps: Vec<Value> = serde_json::from_str(&steps).unwrap_or_default();
+        let mut told: Vec<String> = Vec::new();
+        let mut ended = false;
+        for (at, step) in steps.iter().enumerate() {
+            if step["update"].is_object() {
+                update(step["update"].clone());
+            } else if step["ask"].is_object() {
+                let mut params = json!({"sessionId": session(), "options": [
+                    {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                    {"optionId": "once", "name": "Once", "kind": "allow_once"},
+                    {"optionId": "no", "name": "No", "kind": "reject_once"},
+                ]});
+                for (key, value) in step["ask"].as_object().into_iter().flatten() {
+                    params[key] = value.clone();
+                }
+                self.next += 1;
+                let id = self.next;
+                send(
+                    &json!({"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+                    "params": params}),
+                );
+                if step["wait"] == false {
+                    continue;
+                }
+                let answer = self.answer_of(id);
+                told.push(answer.unwrap_or_else(|| "nothing".into()));
+            } else if step["hear"] == true {
+                let answer = self.answer_of(self.next);
+                told.push(answer.unwrap_or_else(|| "nothing".into()));
+            } else if let Some(file) = step["write"].as_str() {
+                let _ = std::fs::write(file, "done\n");
+            } else if let Some(text) = step["say"].as_str() {
+                let text = text
+                    .replace("{mode}", &self.mode)
+                    .replace("{told}", &told.join(", "))
+                    .replace("{prompt}", words);
+                say(&text, &format!("s{at}"));
+            } else if step["flood"].is_object() {
+                let message = step["flood"]["message"].to_string();
+                let message = message.replace("{big}", &"x".repeat(1_000_000));
+                for n in 0..step["flood"]["times"].as_u64().unwrap_or_default() {
+                    raw(&message.replace("{n}", &n.to_string()));
+                }
+            } else if let Some(words) = step["fault"].as_str() {
+                fault(prompt, -32603, words);
+                ended = true;
+            } else if let Some(pause) = step["pause"].as_u64() {
+                std::thread::sleep(std::time::Duration::from_millis(pause));
+            } else if step["end"] == true {
+                self.end(prompt);
+                ended = true;
+            }
+        }
+        if !ended {
+            self.end(prompt);
+        }
     }
 
     fn ask_and_do(&mut self) {

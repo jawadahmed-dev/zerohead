@@ -1,12 +1,14 @@
 //! Replaces a run's secrets in text that has already been parsed.
 
+use serde_json::Value;
+
 use crate::RunSpec;
 
-const REDACTED: &str = "[redacted]";
+pub(crate) const REDACTED: &str = "[redacted]";
 
 /// Secrets shorter than this are ignored. A short secret would replace ordinary words,
 /// and would also match inside the `[redacted]` marker.
-const MIN_SECRET: usize = 8;
+pub(crate) const MIN_SECRET: usize = 8;
 
 /// Secrets for one run: the MCP bearer token, plus anything the adapter config names.
 pub(crate) fn for_run(spec: &RunSpec, extra: &[String]) -> Vec<String> {
@@ -64,6 +66,11 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
 /// inside a secret: the kept prefix must not remain in what is stored. Secrets shorter than
 /// 8 characters are ignored, same as [`redact`].
 pub(crate) fn strip_partial_secret(text: &mut String, secrets: &[String]) {
+    text.truncate(text.len() - partial_secret(text, secrets));
+}
+
+/// How many bytes at the end of the text are the beginning of a secret, whose rest may follow.
+pub(crate) fn partial_secret(text: &str, secrets: &[String]) -> usize {
     let bytes = text.as_bytes();
     let mut cut = 0usize;
     for secret in secrets {
@@ -79,9 +86,38 @@ pub(crate) fn strip_partial_secret(text: &mut String, secrets: &[String]) {
             }
         }
     }
-    if cut > 0 {
-        text.truncate(text.len() - cut);
+    cut
+}
+
+/// The value with every secret in it replaced, before it is written as JSON: there a secret with a
+/// line break or a quotation mark reads in another way.
+pub(crate) fn redact_json(value: &Value, secrets: &[String]) -> Value {
+    match value {
+        Value::String(text) => Value::String(redact(text, secrets)),
+        Value::Array(all) => all.iter().map(|one| redact_json(one, secrets)).collect(),
+        Value::Object(all) => all
+            .iter()
+            .map(|(key, one)| (redact(key, secrets), redact_json(one, secrets)))
+            .collect(),
+        other => other.clone(),
     }
+}
+
+/// The secrets, and how each reads inside JSON and on one line, where that is something else.
+pub(crate) fn in_other_ways(mut secrets: Vec<String>) -> Vec<String> {
+    for at in 0..secrets.len() {
+        let secret = secrets[at].clone();
+        let json = Value::from(secret.as_str()).to_string();
+        for other in [
+            json[1..json.len() - 1].to_owned(),
+            secret.split_whitespace().collect::<Vec<_>>().join(" "),
+        ] {
+            if other.len() >= MIN_SECRET && !secrets.contains(&other) {
+                secrets.push(other);
+            }
+        }
+    }
+    secrets
 }
 
 /// Drops a leading fragment of a secret: the text starts with the last characters of a secret

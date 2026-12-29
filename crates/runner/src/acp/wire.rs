@@ -3,6 +3,8 @@
 //! brings every type there is, and switches `serde_json` to another order of keys for the whole
 //! program, which would change what zerohead's own checksums are made of.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
@@ -11,7 +13,14 @@ use tokio::task::JoinHandle;
 
 /// One message. A tool may send a whole file in one, so this is far above what zerohead keeps.
 const MESSAGE_CAP: usize = 8 * 1024 * 1024;
-/// How much of a longer one is looked at, to know what it was.
+/// How many messages of the tool wait to be worked through. Each can be long.
+const UNHEARD: usize = 8;
+/// How many messages of zerohead wait for the tool to read them. One that asks and never reads the
+/// answers would otherwise fill the memory.
+const UNREAD: usize = 256;
+/// The longest ID a request of the tool may have. It is sent back with the answer.
+const ID: usize = 1024;
+/// How much of a longer message is looked at, to know what it was.
 const HEAD: usize = 4 * 1024;
 
 pub(super) const NOT_SIGNED_IN: i64 = -32000;
@@ -53,6 +62,7 @@ fn read(line: &[u8]) -> Option<Incoming> {
     let method = message.get("method").and_then(Value::as_str);
     let params = || message.get("params").cloned().unwrap_or(Value::Null);
     match (method, id) {
+        (Some(_), Some(id)) if id.to_string().len() > ID => Some(Incoming::TooLong),
         (Some(method), Some(id)) => Some(Incoming::Request {
             id: id.clone(),
             method: method.to_owned(),
@@ -106,7 +116,8 @@ fn read_head(head: &[u8]) -> Option<Incoming> {
 }
 
 pub(super) struct Link {
-    out: Option<mpsc::UnboundedSender<String>>,
+    out: Option<mpsc::Sender<String>>,
+    full: AtomicBool,
     pub incoming: mpsc::Receiver<Incoming>,
     next_id: u64,
     tasks: Vec<JoinHandle<()>>,
@@ -125,8 +136,8 @@ impl Link {
         stdin: Option<ChildStdin>,
         stdout: Option<impl AsyncRead + Unpin + Send + 'static>,
     ) -> Self {
-        let (out, lines) = mpsc::unbounded_channel();
-        let (found, incoming) = mpsc::channel(256);
+        let (out, lines) = mpsc::channel(UNREAD);
+        let (found, incoming) = mpsc::channel(UNHEARD);
         let mut tasks = Vec::new();
         if let Some(stdin) = stdin {
             tasks.push(tokio::spawn(write(stdin, lines)));
@@ -136,6 +147,7 @@ impl Link {
         }
         Self {
             out: Some(out),
+            full: AtomicBool::new(false),
             incoming,
             next_id: 0,
             tasks,
@@ -144,9 +156,16 @@ impl Link {
 
     fn send(&self, message: &Value) {
         // A closed pipe shows as the end of what comes in.
-        if let Some(out) = &self.out {
-            let _ = out.send(message.to_string());
+        if let Some(out) = &self.out
+            && let Err(mpsc::error::TrySendError::Full(_)) = out.try_send(message.to_string())
+        {
+            self.full.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The tool does not read what zerohead answers, and something could not be sent any more.
+    pub fn is_full(&self) -> bool {
+        self.full.load(Ordering::Relaxed)
     }
 
     pub fn request(&mut self, method: &str, params: Value) -> u64 {
@@ -166,6 +185,8 @@ impl Link {
 
     /// The tool asked for something zerohead does not offer: files, terminals, a form.
     pub fn refuse(&self, id: &Value, method: &str) {
+        let mut method = method.to_owned();
+        crate::process::truncate_to(&mut method, 100);
         self.send(&json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -180,7 +201,7 @@ impl Link {
     }
 }
 
-async fn write(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<String>) {
+async fn write(mut stdin: ChildStdin, mut lines: mpsc::Receiver<String>) {
     while let Some(mut line) = lines.recv().await {
         line.push('\n');
         if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
