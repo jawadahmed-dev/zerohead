@@ -58,7 +58,7 @@ class DesktopSigningKeysTest {
 
     private fun heard(): List<String> = folder.resolve("heard").let { if (it.exists()) it.readLines() else emptyList() }
 
-    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, fresh: Duration = 1.minutes, window: Long? = null): DesktopSigningKeys {
+    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, fresh: Duration = 1.minutes, window: Long = 0): DesktopSigningKeys {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val command = listOf(java, "-XX:TieredStopAtLevel=1", "-cp", System.getProperty("java.class.path"), "app.zerohead.mobile.presence.StandInHelperKt", folder.toString())
         return DesktopSigningKeys(keyFile, PresenceHelper(command, quick = quick, checking = quick, person = person, fresh = fresh), window = { window })
@@ -224,17 +224,20 @@ class DesktopSigningKeysTest {
         return typing(store, GOOD) { store.loadOrCreate("why") }.first
     }
 
-    private fun helpers() = ProcessHandle.current().children().filter { it.isAlive }.count()
+    /** An ended program is there for a moment longer. */
+    private suspend fun waitForHelpers(count: Int) = withTimeout(20.seconds) {
+        while (ProcessHandle.current().children().filter { it.isAlive }.count() != count.toLong()) delay(20)
+    }
 
     @Test
     fun aNewKeySignsOnceInTheSameProgram() = runBlocking {
         val store = store()
-        val before = helpers()
+        waitForHelpers(0)
         val key = made(store)
-        assertEquals(before + 1, helpers())
+        waitForHelpers(1)
         script(signed(one, id = 2))
         val _ = key.sign(one)
-        assertEquals(before, helpers())
+        waitForHelpers(0)
         // The second signature starts the program again, and it asks.
         script("""{"id":1,"need":"password"}""", signed(one))
         assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
@@ -245,27 +248,30 @@ class DesktopSigningKeysTest {
 
     @Test
     fun aNewKeyAsksWhenItsTimeIsOver() = runBlocking {
-        val before = helpers()
         val store = store(fresh = 300.milliseconds)
         val key = made(store)
-        withTimeout(10.seconds) { while (helpers() > before) delay(20) }
+        waitForHelpers(0)
         script("""{"id":1,"need":"password"}""", signed(one))
         assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
         // The program did not keep the key, as on a Mac.
-        val _ = made(store(), signOnce = false)
-        assertEquals(before, helpers())
+        val other = made(store(), signOnce = false)
+        waitForHelpers(0)
+        script(signed(one))
+        val _ = other.sign(one)
     }
 
     @Test
     fun aKeyNobodyHoldsEndsTheProgram() = runBlocking {
-        val before = helpers()
         made(store()).also { assertEquals(65, it.publicKey.size) }
-        withTimeout(20.seconds) {
-            while (helpers() > before) {
+        waitForHelpers(1)
+        val collecting = launch(Dispatchers.Default) {
+            while (true) {
                 System.gc()
                 delay(50)
             }
         }
+        waitForHelpers(0)
+        collecting.cancelAndJoin()
     }
 
     @Test

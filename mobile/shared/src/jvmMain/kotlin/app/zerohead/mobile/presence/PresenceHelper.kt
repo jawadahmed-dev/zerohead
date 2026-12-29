@@ -14,7 +14,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -41,6 +40,7 @@ class PresenceHelper(
     /** For how long a new key may sign once without a second question. The program allows no more than this either. */
     private val fresh: Duration = 2.minutes,
 ) {
+    /** [program] is what `DesktopHelpers.find("zerohead-presence")` gives. */
     constructor(program: Path?) : this(program?.let { listOf(it.toString()) })
 
     @Serializable
@@ -168,13 +168,5 @@ class PresenceHelper(
         private fun missing() = SigningRefused.failed("A part of zerohead that asks whether it is you is missing. Install zerohead again.")
 
         internal fun broken() = SigningRefused.failed("zerohead could not check that it is you. Try again, and install zerohead again if it stays like this.")
-
-        /** The program where the installers put it: in the app's folder of resources, or beside the app itself. */
-        fun besideTheApp(): PresenceHelper {
-            val name = if (System.getProperty("os.name").startsWith("Windows")) "zerohead-presence.exe" else "zerohead-presence"
-            val app = ProcessHandle.current().info().command().orElse(null)?.let { Path.of(it).parent }
-            val folders = listOfNotNull(System.getProperty("compose.application.resources.dir")?.let { Path.of(it) }, app)
-            return PresenceHelper(folders.map { it.resolve(name) }.firstOrNull { Files.isRegularFile(it) })
-        }
     }
 }

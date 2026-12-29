@@ -30,7 +30,8 @@ use crate::protocol::{Detail, Failure};
 
 /// `IKeyCredentialManagerCreateWithWindowStatics` and `IKeyCredentialWithWindow` of the Windows
 /// SDK 10.0.28000 (`windows.security.credentials.idl`): the calls that put Hello's prompt in front
-/// of a window. A Windows that does not have them says so when they are asked for.
+/// of a window. A Windows that does not have them says so when they are asked for, and one that does
+/// not take a window of another program fails without a question. The plain calls follow then.
 /// <https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestsignforwindowasync>
 #[interface("30B1B9C9-61EF-43E8-88AC-CC433B38D1A6")]
 unsafe trait ICreateForWindow: IInspectable {
@@ -66,11 +67,13 @@ impl Hello for WindowsHello {
         let name = HSTRING::from(name);
         // The name is new, so there is nothing to replace. If there is, it is not ours.
         let option = KeyCredentialCreationOption::FailIfExists;
-        let result = match window.and_then(|window| create_for_window(&name, option, window)) {
-            Some(operation) => operation.join(),
-            None => in_front(|| KeyCredentialManager::RequestCreateAsync(&name, option)?.join()),
-        };
-        let result = result.map_err(failed)?;
+        let result = window
+            .and_then(|window| create_for_window(&name, option, window)?.join().ok())
+            .map_or_else(
+                || in_front(|| KeyCredentialManager::RequestCreateAsync(&name, option)?.join()),
+                Ok,
+            )
+            .map_err(failed)?;
         said(result.Status().map_err(failed)?)?;
         encoded(&result.Credential().map_err(failed)?).map_err(failed)
     }
@@ -87,11 +90,13 @@ impl Hello for WindowsHello {
     ) -> Result<Zeroizing<Vec<u8>>, Failure> {
         let credential = open(name)?;
         let data = CryptographicBuffer::CreateFromByteArray(data).map_err(failed)?;
-        let result = match window.and_then(|window| sign_for_window(&credential, &data, window)) {
-            Some(operation) => operation.join(),
-            None => in_front(|| credential.RequestSignAsync(&data)?.join()),
-        };
-        let result = result.map_err(failed)?;
+        let result = window
+            .and_then(|window| sign_for_window(&credential, &data, window)?.join().ok())
+            .map_or_else(
+                || in_front(|| credential.RequestSignAsync(&data)?.join()),
+                Ok,
+            )
+            .map_err(failed)?;
         said(result.Status().map_err(failed)?)?;
         take(&result.Result().map_err(failed)?).map_err(failed)
     }
@@ -127,7 +132,7 @@ fn open(name: &str) -> Result<KeyCredential, Failure> {
     result.Credential().map_err(failed)
 }
 
-/// None on a Windows without this call, or when it does not take the window.
+/// None on a Windows without this call.
 fn create_for_window(
     name: &HSTRING,
     option: KeyCredentialCreationOption,

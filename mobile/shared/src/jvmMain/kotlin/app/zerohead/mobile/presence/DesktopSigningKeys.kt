@@ -35,9 +35,9 @@ private const val MAX_REASON = 200
 class DesktopSigningKeys(
     /** Where the key is kept. Other programs of this user can read it, and it is of no use to them. */
     file: Path,
-    private val helper: PresenceHelper = PresenceHelper.besideTheApp(),
-    /** The handle of the app's window on Windows, so that Windows Hello asks in front of it. */
-    private val window: () -> Long? = { null },
+    private val helper: PresenceHelper,
+    /** `DesktopWindow::handle`: Windows Hello asks in front of this window. 0 while there is none. */
+    private val window: () -> Long = { 0 },
 ) : SigningKeyStore {
     override val password = ApprovalPassword()
     private val file = file.toAbsolutePath()
@@ -93,12 +93,19 @@ class DesktopSigningKeys(
 
     /** Null when the system cannot ask in this [way]. */
     private suspend fun make(why: String, way: String, chosen: String?): SigningKey? {
+        withContext(Dispatchers.IO) {
+            try {
+                Files.createDirectories(file.parent)
+            } catch (_: IOException) {
+                throw cannotKeep()
+            }
+        }
         val talk = helper.start()
         var kept = false
         try {
             var answer = talk.request(
                 "create", asksPerson = chosen == null,
-                "file" to path, "way" to JsonPrimitive(way), "window" to window()?.let(::JsonPrimitive), "sign_once" to JsonPrimitive(true),
+                "file" to path, "way" to JsonPrimitive(way), "window" to windowField(), "sign_once" to JsonPrimitive(true),
             )
             if (chosen != null && answer.need == "password") answer = talk.password(chosen.encodeToByteArray())
             if (answer.outcome == "unavailable") return null
@@ -145,7 +152,7 @@ class DesktopSigningKeys(
                     "public_key" to JsonPrimitive(publicKey.text()),
                     "reason" to JsonPrimitive(reason(why)),
                     "messages" to JsonArray(messages.map { JsonPrimitive(it.text()) }),
-                    "window" to window()?.let(::JsonPrimitive),
+                    "window" to windowField(),
                 )
                 if (answer.need == "password") {
                     val given = typed ?: askUntilUsable(null)
@@ -174,6 +181,8 @@ class DesktopSigningKeys(
             }
         }
     }
+
+    private fun windowField() = window().takeIf { it > 0 }?.let(::JsonPrimitive)
 
     private fun Answer.refused(asks: Confirmation?): SigningRefused = when (outcome) {
         "cancelled" -> SigningRefused.saidNo()
