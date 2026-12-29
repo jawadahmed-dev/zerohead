@@ -90,13 +90,19 @@ impl Talk {
     /// Everything it said, and whether it went well.
     async fn end(mut self) -> (bool, String) {
         drop(self.child.stdin.take());
-        let rest = tokio::time::timeout(PATIENCE, self.child.wait_with_output())
-            .await
-            .expect("the program goes on")
-            .unwrap();
-        self.said += &String::from_utf8_lossy(&rest.stdout);
-        self.said += &String::from_utf8_lossy(&rest.stderr);
-        (rest.status.success(), self.said)
+        let mut out = self.child.stdout.take().unwrap();
+        let mut errors = self.child.stderr.take().unwrap();
+        let (mut said, mut wrong) = (Vec::new(), Vec::new());
+        let rest = async {
+            let both = tokio::join!(out.read_to_end(&mut said), errors.read_to_end(&mut wrong));
+            both.0.and(both.1).unwrap();
+            self.child.wait().await.unwrap()
+        };
+        let ended = tokio::time::timeout(PATIENCE, rest).await;
+        self.said += &String::from_utf8_lossy(&said);
+        self.said += &String::from_utf8_lossy(&wrong);
+        let ended = ended.unwrap_or_else(|_| panic!("the program goes on: {}", self.said));
+        (ended.success(), self.said)
     }
 }
 

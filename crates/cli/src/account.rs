@@ -49,6 +49,8 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 const APPROVAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How long a command waits for the server here to take the commands' keys out of the list.
 const GIVE_UP_LIMIT: Duration = Duration::from_secs(15);
+/// How long signing out waits for the list from Connect when the one here cannot be read.
+const LIST_LIMIT: Duration = Duration::from_secs(10);
 const UNREADABLE: &str = "The list of your devices that zerohead has here cannot be read, so nobody can use this computer from elsewhere. Run `zerohead sign-in` to get it again.";
 const ALARM: &str = "Do not try again right away. Different numbers can mean that someone is between your devices. Nothing changed";
 
@@ -1397,7 +1399,11 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
             println!("The list of your devices that zerohead has here cannot be read.");
             match &mut device {
                 Some(device) => match config(&device.service) {
-                    Ok(cfg) => device.list(home, &cfg).await.ok().map(|(list, _)| list),
+                    Ok(cfg) => {
+                        let shown = tokio::time::timeout(LIST_LIMIT, device.list(home, &cfg));
+                        let shown = shown.await.ok().and_then(|shown| shown.ok());
+                        shown.map(|(list, _)| list)
+                    }
                     Err(_) => None,
                 },
                 None => None,
