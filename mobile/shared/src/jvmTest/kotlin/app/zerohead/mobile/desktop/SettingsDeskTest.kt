@@ -1,0 +1,132 @@
+package app.zerohead.mobile.desktop
+
+import app.zerohead.mobile.screens.SETTINGS_ANSWERS
+import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.screens.word
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+private fun update(more: String) = """{"mode":"notify","running":"0.35.0","can_update":true,"runs_going":0,$more}"""
+
+private val answers = SETTINGS_ANSWERS + mapOf(
+    "update.status" to update(""""available":"0.36.0","available_notes":[{"version":"0.36.0","notes":"More room for notes."}],"phase":{"state":"idle"}"""),
+    "update.apply" to update(""""available":"0.36.0","phase":{"state":"downloading","version":"0.36.0"}"""),
+    "update.check" to update(""""result":"Up to date.","phase":{"state":"idle"}"""),
+    "update.set_mode" to """{"mode":"auto","running":"0.35.0","can_update":true,"runs_going":0,"phase":{"state":"idle"}}""",
+    "notices.status" to """{"alerts":true,"listening":true}""",
+    "notices.update" to """{"alerts":false,"listening":true}""",
+    "notices.test" to "{}",
+    "templates.list" to """{"templates":[]}""",
+    "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Linear","enabled":true,"sign_in":{"app_id":"linear","account":"jo@acme.example","needs_sign_in":false}},{"id":"k2","kind":"mcp","name":"Notion","enabled":true,"sign_in":{"app_id":"notion","needs_sign_in":true}}]}""",
+    "app_sign_in.apps" to """{"apps":[{"id":"linear","name":"Linear","summary":"Issues and projects.","can":["Read issues."]},{"id":"clickup","name":"ClickUp","summary":"Tasks and docs.","can":["Read tasks."]},{"id":"granola","name":"Granola","summary":"Notes of your meetings.","can":["Read notes."]}]}""",
+    "connectors.update" to """{"connector":{"id":"k1","kind":"mcp","name":"Linear","enabled":false}}""",
+    "connectors.delete" to "{}",
+    "connectors.calls" to """{"calls":[]}""",
+    "connectors.grants" to """{"grants":[]}""",
+    "connectors.test" to """{"ok":true,"tools":[{"name":"list_issues","description":"Lists issues.","read_only":true},{"name":"create_issue","description":"Writes an issue.","read_only":false}],"skipped_total":0}""",
+)
+
+class SettingsDeskTest {
+    private fun TestPhone.settings(section: String = "General") {
+        see("need you")
+        press("Settings")
+        see("Search settings")
+        if (section != "General") press(section)
+    }
+
+    @Test
+    fun theSectionsStandBesideWhatIsInThem() {
+        for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Phone and other devices" to "Remote access")) {
+            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); see(words.take(6)) }
+        }
+        openDesk(answers) {
+            settings()
+            type("Search settings", "notifications")
+            see("Notifications on this computer")
+            press("Notifications on this computer")
+            see("Show notifications")
+        }
+    }
+
+    @Test
+    fun zeroheadIsUpdatedFromHere() = openDesk(answers) { at ->
+        see("zerohead 0.36.0 is available.")
+        settings()
+        press("Automatic")
+        assertEquals("auto", sent("update.set_mode").word("mode"))
+        press("Check now")
+        sent("update.check")
+        computer.event("update.changed")
+        press("Update now")
+        see("More room for notes.")
+        picture("settings-update")
+        check("the question")
+        press("Update now")
+        sent("update.apply")
+        see("Downloading 0.36.0.")
+        assertEquals(0, at.desk.keys.dialogs)
+    }
+
+    @Test
+    fun theLineAtTheTopIsPutAway() = openDesk(answers) { at ->
+        press("Put away the notice for 0.36.0")
+        gone("zerohead 0.36.0 is available.")
+        assertEquals("0.36.0", at.platform.settings.get("zerohead.update_notice_dismissed"))
+    }
+
+    @Test
+    fun theNoticesOfThisComputerAreASwitch() = openDesk(answers) {
+        settings("Notifications")
+        press("Send a test")
+        see("Test sent.")
+        press("Show notifications")
+        assertEquals("false", sent("notices.update").word("alerts"))
+        see("Off. What needs you is still in your Inbox")
+    }
+
+    @Test
+    fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(answers) { at ->
+        at.files.path = "/home/jo/acme.zerohead.tar.gz"
+        settings("Your team’s rules")
+        scrollTo("Export company…")
+        press("Export company…")
+        press("Save the file…")
+        waitFor("the export") { computer.params("companies.export").any { it.word("dry_run") == "false" } }
+        assertEquals("/home/jo/acme.zerohead.tar.gz", computer.params("companies.export").last().word("out_path"))
+        see("Saved /home/jo/acme.zerohead.tar.gz.")
+    }
+
+    @Test
+    fun connectorsStandBesideTheirPage() {
+        everyWindow("connectors", answers) { see("need you"); press("More"); press("Connectors"); see("Granola") }
+        everyWindow("connectors-page", answers) {
+            see("need you"); press("More"); press("Connectors"); press("Linear")
+            press("Test connection")
+            see("create_issue")
+        }
+        openDesk(answers) {
+            see("need you"); press("More"); press("Connectors"); see("Granola")
+            // These words are only for who opens Advanced.
+            for (word in listOf("API key", "token", "webhook", "MCP")) assertFalse(has(word), word)
+            press("Linear")
+            press("Turn off")
+            assertEquals("k1", sent("connectors.update").word("connector_id"))
+            assertTrue(has("Granola"), "the list is still there")
+        }
+    }
+
+    @Test
+    fun aFolderComesFromTheSystem() = openDesk(answers + mapOf("personal_skills.sources.list" to """{"sources":[]}""", "personal_skills.list" to """{"skills":[]}""", "skills.list" to """{"skills":[]}""")) { at ->
+        at.files.folder = "/home/jo/skills"
+        see("need you")
+        press("Library")
+        press("Skills")
+        press("Import / Link folder")
+        press("Link folder")
+        press("Choose folder…")
+        see("/home/jo/skills")
+        assertTrue(computer.params("fs.list_dirs").isEmpty())
+    }
+}
