@@ -73,10 +73,10 @@ pub use governance::*;
 // `CatalogModelSource`, so the run-level `model::ModelSource` does not clash with it (`plan/49`).
 pub use handoffs::*;
 pub use harness::{
-    EffortLevel, HarnessCheck, HarnessConnection, HarnessInfo, HarnessInstall, HarnessInstallRun,
-    HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn, HarnessSignInState,
-    HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
-    OpenRouterModelsParams, OpenRouterModelsResult, SignIn,
+    EffortLevel, HarnessCheck, HarnessConnection, HarnessDetails, HarnessInfo, HarnessInstall,
+    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn,
+    HarnessSignInState, HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
+    OpenRouterModelsParams, OpenRouterModelsResult, SignIn, ToolAbilities,
 };
 pub use ids::*;
 pub use inbox::*;

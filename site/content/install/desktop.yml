@@ -9,7 +9,7 @@ app:
         - label: Download for Windows
           short: Windows
           href: /download/desktop/windows
-      verify: zerohead's verification with Microsoft is in process. Until it is done, Windows warns you first, and you can still install it.
+      verify: Microsoft has not checked zerohead, so Windows warns you first. You can still install it.
       steps:
         - Open the file you downloaded. Windows says **Windows protected your PC**.
         - Select **More info**, then **Run anyway**.
@@ -23,7 +23,7 @@ app:
         - label: Download for Mac
           short: Mac
           href: /download/desktop/macos
-      verify: zerohead's verification with Apple is in process. Until it is done, your Mac blocks it at first, and you can allow it yourself.
+      verify: Apple has not checked zerohead, so your Mac blocks it at first. You can allow it yourself.
       steps:
         - Open the file you downloaded and drag zerohead to **Applications**.
         - Open zerohead. Your Mac refuses the first time. Select **Done**.
@@ -60,15 +60,16 @@ app:
       steps: Open the file. If your phone asks, allow your browser to install apps. It is not from Google Play, so your phone may warn you first.
     iphone:
       name: iPhone
-      soon: Coming soon
-    text: The phone app connects to zerohead on your computer, so install that first. On an iPhone, use the browser for now.
+      soon: No app. Use Telegram, Slack or WhatsApp there.
+    text: The phone app connects to zerohead on your computer, so install that first. Then sign in on the phone and approve it on your computer, once.
     link:
-      label: Pair your phone
-      to: /docs/using-zerohead/remote-access#pair-a-device-with-a-code
+      label: Add your phone
+      to: /docs/get-started/sign-in#add-your-next-phone-or-computer
   started:
     heading: How to get started
     steps:
-      - Download zerohead and open it. It sets itself up and signs you in.
+      - Download zerohead and open it. It sets itself up.
+      - Sign in or make a free account, and save your recovery code.
       - Connect the AI tool you use, such as Claude Code or Codex, with your own account.
       - Name your first bot and say what it should help with. It writes first.
     link:
@@ -77,7 +78,7 @@ app:
   more: More options
   terminal: Install with a terminal
   terminalText: For a server, or if you like a terminal better. It is the same zerohead, and you can add the desktop app later.
-  closing: Download zerohead and open it. It sets itself up and signs you in, and every run stays inside your budgets and approvals.
+  closing: Download zerohead, open it and sign in. Your agents stay on your own computer, and every run stays inside your budgets and approvals.
 start:
   title: Install it.
   commands:
@@ -95,7 +96,7 @@ start:
     - label: install.ps1
       href: /install.ps1
   requires: "Requires git (for company memory) and at least one supported agent CLI installed and signed in."
-  text: This installs zerohead for your user, starts it in the background, and prints a link to pair your browser.
+  text: This installs zerohead for your user, and starts it in the background. Then sign in with the desktop app, or with zerohead sign-in on a server.
   link:
     label: Read the install guide
     to: /docs/get-started/install

@@ -44,6 +44,13 @@ export function refused(reason: string): never {
   throw new ConnectError(400, "entry_refused", "The entry was refused", { reason });
 }
 
+/** The date of a list is shown to a person who joins it, and whoever began it wrote it. So a new
+ * list cannot claim to be old. A signed start may still wait out a week without the service. */
+export function checkBegun(list: TrustList, now = Date.now()) {
+  const at = list.devices[0]!.addedAt;
+  if (at < now - 7 * 86_400_000 || at > now + 86_400_000) refused("clock");
+}
+
 export function notHere(): never {
   throw new ConnectError(400, "entry_not_here", "This entry needs a different request");
 }
@@ -255,6 +262,8 @@ export async function start(env: Env, user: string, raw: Uint8Array, hash: strin
   const db = env.DB;
   const list = await TrustList.start(raw);
   checkOwner(env, user, list);
+  // One that is there already is answered as before, whatever the date is by now.
+  if ((await current(db, user))?.id !== list.id) checkBegun(list);
   const change = new Change(db, user);
   const computer = typeof proof === "string" && /^zhc_[A-Za-z0-9_-]{43}$/.test(proof)
     ? await sha256Hex(proof) : "";

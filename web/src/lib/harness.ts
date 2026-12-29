@@ -1,6 +1,6 @@
 import type { Agent, AdapterKind, HarnessInfo, SignIn } from "../api/types";
 
-/** The adapters that run through an agent tool the owner connects. HTTP and process agents do not. */
+/** The tools this app gives an agent. The newer ones (`acp_…`) are given in the phone and desktop apps. */
 export const HARNESS_ADAPTERS: readonly AdapterKind[] = [
   "claude_code",
   "codex",
@@ -10,8 +10,9 @@ export const HARNESS_ADAPTERS: readonly AdapterKind[] = [
   "antigravity",
 ];
 
+/** Whether it runs through an agent tool the owner connects. HTTP and process agents do not. */
 export function isHarnessAdapter(adapter: AdapterKind): boolean {
-  return HARNESS_ADAPTERS.includes(adapter);
+  return adapter !== "http" && adapter !== "process";
 }
 
 /** Where the list of agent tools is. */
@@ -153,6 +154,7 @@ export function saysSignedOut(adapter: AdapterKind | null | undefined, error: st
 /** What to do about a tool that is not signed in: zerohead has no way to sign in for him. */
 export function signInAdvice(info: HarnessInfo): string | null {
   if (info.check?.sign_in !== "not_signed_in") return null;
+  if (!info.program) return `${info.label} is not signed in, so your bots cannot answer with it yet. Sign in to it on the computer, the way its maker says. Then press Check again under Details.`;
   return `${info.label} is not signed in, so your bots cannot answer with it yet. On the computer, open a terminal, type ${info.program} and sign in. Then press Check again under Details.`;
 }
 

@@ -6,4 +6,9 @@ import type { AdapterKind } from "./AdapterKind";
  * (a full path to the file); without it zerohead looks on `PATH` and in the folders the vendors'
  * installers use.
  */
-export type HarnessConnectParams = { harness: AdapterKind, path?: string, };
+export type HarnessConnectParams = { harness: AdapterKind, path?: string, 
+/**
+ * What stands behind the path of a program zerohead does not know (`acp_other` only, API
+ * level 90). One word each, and no shell reads them.
+ */
+args?: Array<string>, };

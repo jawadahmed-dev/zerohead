@@ -1562,6 +1562,10 @@ pub struct HarnessConnectParams {
     pub harness: AdapterKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// What stands behind the path of a program zerohead does not know (`acp_other` only, API
+    /// level 90). One word each, and no shell reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
 }
 
 /// `connect.account`: signs in to the Connect service for the owner and links this computer to

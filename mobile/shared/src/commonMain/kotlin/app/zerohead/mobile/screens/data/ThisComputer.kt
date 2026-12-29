@@ -68,6 +68,9 @@ interface DataAccount {
     /** Who is signed in on this app. Null when nobody is. */
     val email: String?
 
+    /** What the person has to know before this app leaves the account. */
+    val warning: String? get() = null
+
     /**
      * Signs that the companies of [computer], which came from a file, run here from now on. Asked
      * again after a failure, so it does nothing that is done already.

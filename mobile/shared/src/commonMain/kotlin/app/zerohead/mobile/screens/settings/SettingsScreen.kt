@@ -35,6 +35,7 @@ import app.zerohead.mobile.lib.findSettings
 import app.zerohead.mobile.lib.settingsIndex
 import app.zerohead.mobile.lib.windowsLeft
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.account.AccountContent
 import app.zerohead.mobile.screens.data.YourDataCard
 import app.zerohead.mobile.screens.data.hasYourDataCard
 import app.zerohead.mobile.screens.data.yourDataIndex
@@ -49,7 +50,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     COMPANY("Your team’s rules", Lucide.Building2),
     TOOLS("Apps and tools", Lucide.Cpu),
     NOTIFICATIONS("Notifications", Lucide.Bell),
-    DEVICES("Phone and other devices", Lucide.Laptop),
+    DEVICES("Account and devices", Lucide.Laptop),
     ;
 
     val id: String get() = name.lowercase()
@@ -59,7 +60,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
         COMPANY -> "What your team may do alone, and how it works."
         TOOLS -> "Agent tools, browser, project trackers, voice, OpenRouter and Composio."
         NOTIFICATIONS -> "Alerts on this phone and the chat bridge."
-        DEVICES -> "Connection state, this phone, Connect and paired devices."
+        DEVICES -> "Your account, the devices in it, and who can let others in."
     }
 
     companion object {
@@ -69,6 +70,9 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
 
 /** [also] are the other settings in the same panel, which a link may lead to. */
 private class SettingsItem(val id: String, val also: Set<String> = emptySet(), val draw: @Composable () -> Unit)
+
+/** What **Account and devices** took the place of. Links and the search still name them. */
+private val OLD_DEVICE_CARDS = setOf("connection", "this-device", "pair-device", "remote-access", "other-computers", "paired-devices")
 
 /** What most owners never need. */
 @Composable
@@ -138,7 +142,10 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("notifications") { if (desk) DeskNoticesCard(here) else NotificationsCard(here) },
             SettingsItem("chat-bridge") { ChatBridgeCard(here) },
         )
-        SettingsSection.DEVICES -> listOfNotNull(
+        SettingsSection.DEVICES -> here.phone.account.member?.let { member ->
+            listOf(SettingsItem("account", OLD_DEVICE_CARDS) { AccountContent(here.phone.account, here.phone.platform, member) })
+        } ?: listOfNotNull(
+            SettingsItem("account") { JoinCard(here) }.takeIf { !desk },
             SettingsItem("connection") { ConnectionCard(here) },
             SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
             SettingsItem("pair-device") { PairDeviceCard() },
@@ -151,6 +158,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val found = if (search.isBlank()) null else findSettings(search, visible.associate { it.id to it.label }, buildSet {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (left.isEmpty()) add("subscriptions")
+        if (here.phone.account.member != null) addAll(OLD_DEVICE_CARDS)
         if (desk) add("this-device")
     }, if (yourData) settingsIndex + yourDataIndex else settingsIndex)
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }

@@ -903,7 +903,16 @@ pub(crate) fn chat_approval_section(
         {
             let usable =
                 external.used_at.is_none() && external.expires_at.is_none_or(|at| at > now_ms());
-            if usable {
+            if usable && external.connector_id.as_str() == zerohead_store::TOOL_ACTION {
+                let _ = writeln!(
+                    prompt,
+                    "It was for something your own tool was about to do. What it began with, \
+                     quoted:\n> {}\nDo exactly that now, once, in the same words and the same \
+                     folder: then you are not asked again. Anything else is asked about again. \
+                     This is not for approval_run.",
+                    one_line(&external.arguments_summary),
+                );
+            } else if usable {
                 let _ = writeln!(
                     prompt,
                     "It was for one call to the outside tool {tool} on the connector \"{connector}\". \

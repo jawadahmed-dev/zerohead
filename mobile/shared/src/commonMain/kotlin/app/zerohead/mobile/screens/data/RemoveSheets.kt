@@ -100,7 +100,7 @@ private fun RemoveSheets(desk: Desk, removal: Removal, place: Place?, others: Li
     if (saves && computer != null) return SaveSheet(computer, removal.place) { saves = false }
     when (removal.step) {
         Removal.Step.ASK -> Ask(
-            removal, home, companies, asked, computer, mine, data.account?.email, others, ::close,
+            removal, home, companies, asked, computer, mine, data.account, others, ::close,
             save = { mine.saving = mine.saving?.takeIf { it.going || it.done }; saves = true },
         ) { if (removal.data) removal.step = Removal.Step.SURE else go() }
         Removal.Step.SURE -> Sure(companies, mine, { removal.step = Removal.Step.ASK }) { go() }
@@ -153,7 +153,7 @@ private suspend fun remove(desk: Desk, removal: Removal, withoutAccount: Boolean
 
 @Composable
 private fun Ask(
-    removal: Removal, home: String?, companies: List<Company>?, asked: Boolean, computer: Computer?, mine: PlaceData, email: String?, others: List<Place>,
+    removal: Removal, home: String?, companies: List<Company>?, asked: Boolean, computer: Computer?, mine: PlaceData, account: DataAccount?, others: List<Place>,
     onClose: () -> Unit, save: () -> Unit, onRemove: () -> Unit,
 ) {
     val saving = mine.saving
@@ -169,7 +169,11 @@ private fun Ask(
     ) {
         if (!asked) return@Sheet Loading("Looking at what is here…")
         if (!removal.data) SelectionContainer { TicketText("Your companies stay on this computer${home?.let { ", in $it" }.orEmpty()}. Install zerohead again, and everything is as it was.") }
-        if (email != null && removal.place == THIS_SYSTEM) TicketText("This computer is also taken off your account, $email.")
+        val email = account?.email
+        if (email != null && removal.place == THIS_SYSTEM && !removal.accountDone) {
+            TicketText("This computer is also taken off your account, $email.")
+            account.warning?.let { Alert(it, Modifier.padding(top = 14.dp), AlertTone.WARNING) }
+        }
         for (other in others) Note("zerohead in ${other.name} stays. Open it, and remove it in its Settings.", Modifier.padding(top = 10.dp))
         val file = saving?.file
         if (saving?.going == true) {

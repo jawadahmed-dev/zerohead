@@ -1,0 +1,342 @@
+package app.zerohead.mobile.screens
+
+import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.ZeroheadApp
+import app.zerohead.mobile.account.Computers
+import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.EnterStep
+import app.zerohead.mobile.account.JoinStep
+import app.zerohead.mobile.account.Joiner
+import app.zerohead.mobile.account.RequestStep
+import app.zerohead.mobile.account.SERVICE
+import app.zerohead.mobile.account.StandInConnect
+import app.zerohead.mobile.account.entering
+import app.zerohead.mobile.account.request
+import app.zerohead.mobile.account.until
+import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.platform.ApprovalPassword
+import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.SigningRefused
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.sign
+import app.zerohead.mobile.trust.toHex
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
+
+private const val EMAIL = "jo@acme.example"
+private const val PASSWORD = "correct horse"
+
+/** What a person sees from the first start to a second device, on a phone and in a window of 1000. */
+class AccountScreensTest {
+    private class World(val dark: Boolean) {
+        val scope = CoroutineScope(Dispatchers.Swing + Job())
+        val service = StandInConnect()
+        val computers = Computers(service)
+
+        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
+        fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
+
+        /** Away from the screen, on the thread of the app. */
+        fun does(work: suspend () -> Unit) = runBlocking { scope.launch { work() }.join() }
+
+        /** A device of the account whose recovery code was put away. */
+        fun first(account: Account): Account = account.also {
+            does {
+                account.signUp(EMAIL, PASSWORD)
+                account.entering().confirmEmail("123456")
+                account.newCode = null
+            }
+        }
+
+        fun joiner(account: Account): Joiner = assertIs<EnterStep.Approve>(account.entering().step.value).joiner
+
+        /** Another device signs in, and [on] hears of it. */
+        fun asks(on: Account, name: String): Pair<Account, Joiner> {
+            val other = account(device(name, "windows"))
+            does { other.signIn(EMAIL, PASSWORD) }
+            val joiner = joiner(other)
+            scope.launch { joiner.run() }
+            does {
+                joiner.until(JoinStep.WAITING)
+                on.look(on.member!!)
+            }
+            return other to joiner
+        }
+    }
+
+    /** The whole app with [account]. */
+    private fun shows(name: String, width: Int, account: Account, platform: MemoryPlatform, scale: Float, test: TestPhone.() -> Unit) =
+        onPhone(if (width == 1000) TestLook.LIGHT else TestLook.DARK, width, 900, scale, if (width == 1000) 1f else 2f, content = { ZeroheadApp(platform, account, Dispatchers.Unconfined) }) {
+            test()
+            picture("$name-$width-x$scale")
+        }
+
+    /** At phone width, with large letters, and in a window. */
+    private fun world(test: World.(width: Int, scale: Float) -> Unit) {
+        for ((width, scale) in listOf(360 to 1f, 360 to 1.6f, 1000 to 1f)) {
+            val world = World(dark = width != 1000)
+            try {
+                world.test(width, scale)
+            } finally {
+                world.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun theFirstDevice() = world { width, scale ->
+        val platform = device("Pixel 9")
+        shows("account-first", width, account(platform), platform, scale) {
+            see("Create your account")
+            check("welcome")
+            press("Create account")
+            see("Enter your email and a password.")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Create account")
+            see("Type the 6 digits")
+            check("email")
+            type("The 6 digits", "123 456")
+            press("Go on")
+            see("Save your recovery code")
+            check("code")
+            picture("account-code-$width-x$scale")
+            press("I will do this later")
+            see("Install zerohead on a computer next")
+            check("no computer")
+            press("Account and devices")
+            see("Devices, 1 of 3")
+            see("Each phone or computer counts once")
+            see("Not saved yet")
+            check("devices")
+            press("Sign out this phone")
+            see("nobody can take it out of the list")
+            check("sign out")
+        }
+    }
+
+    @Test
+    fun aPhoneApprovesAComputer() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        shows("account-approve", width, phone, platform, scale) {
+            see("Install zerohead on a computer next")
+            val (_, joiner) = asks(phone, "Laptop")
+            see("A new device wants to sign in. Is this you?")
+            assertFalse(has("Laptop"))
+            check("line")
+            press("Look at it")
+            see("New sign-in: Laptop, Windows")
+            see("If it shows another one")
+            see(checkNotNull(phone.approver!!.state.value?.number).chunked(3).joinToString(" "))
+            see("This device may approve others")
+            check("number")
+            picture("account-number-$width-x$scale")
+            press("They match")
+            see("Now press They match on Laptop too")
+            check("matched")
+            does { joiner.theyMatch() }
+            see("Laptop is in")
+            check("in")
+            press("Done")
+            press("Account and devices")
+            see("Devices, 2 of 3")
+            press("Remove")
+            see("It can no longer open your computers.")
+            check("remove")
+            press("Remove")
+            see("If it was lost or stolen")
+            check("removed")
+            press("Set a new password")
+            see("Password now")
+        }
+        assertEquals(1, service.list?.devices?.size)
+    }
+
+    @Test
+    fun differentNumbersAreAnAlarm() = world { width, scale ->
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        val phone = first(account(device("Pixel 9")))
+        shows("account-alarm", width, laptop, platform, scale) {
+            press("I have one")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Sign in")
+            see("Approve this computer on Pixel 9")
+            check("waiting")
+            does {
+                joiner(laptop).until(JoinStep.WAITING)
+                phone.look(phone.member!!)
+                phone.openRequest()
+            }
+            see("Does Pixel 9 show the same number?")
+            see("Pixel 9 approves this one. Your list of devices exists since")
+            check("compare")
+            press("They are different")
+            see("Someone may be between your devices")
+            assertFalse(has("Ask again"))
+            check("alarm")
+        }
+        does { phone.request(RequestStep.OVER) }
+    }
+
+    @Test
+    fun aFullAccountAsksWhichOneGoes() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        for (name in listOf("Office PC", "Old PC")) {
+            val (_, joiner) = asks(phone, name)
+            does {
+                phone.openRequest()
+                joiner.until(JoinStep.COMPARE)
+                phone.request(RequestStep.COMPARE)
+                joiner.theyMatch()
+                phone.approver!!.theyMatch(Decision())
+                joiner.until(JoinStep.DONE)
+                phone.request(RequestStep.DONE)
+                phone.approver!!.close()
+            }
+        }
+        shows("account-full", width, phone, platform, scale) {
+            val (_, joiner) = asks(phone, "Laptop")
+            press("Look at it")
+            see("Which one does it replace?")
+            assertFalse(enabled("They match"))
+            check("full")
+            press("Old PC")
+            press("They match")
+            does { joiner.theyMatch() }
+            see("Laptop is in")
+        }
+        assertEquals(listOf("Pixel 9", "Office PC", "Laptop"), service.list?.devices?.map { it.record.name })
+    }
+
+    @Test
+    fun aDesktopSaysWhatItsKeyIsFor() = world { width, scale ->
+        val platform = device("Office PC", "windows")
+        platform.signingKeys.with = Confirmation.PASSWORD
+        platform.signingKeys.refuseMaking = SigningRefused.saidNo()
+        val desktop = first(account(platform))
+        shows("account-key", width, desktop, platform, scale) {
+            see("Choose an approval password")
+            see("nobody can reset it")
+            press("Go on")
+            see("Nothing was changed on this computer or in your account.")
+            check("said no")
+            platform.signingKeys.refuseMaking = null
+            press("Go on")
+            see("Save your recovery code")
+        }
+    }
+
+    @Test
+    fun anApprovalPasswordIsChosenAndAsked() = world { width, scale ->
+        val platform = device("Office PC", "windows")
+        val password = ApprovalPassword()
+        platform.signingKeys.password = password
+        val answers = mutableListOf<String>()
+        fun ask(new: Boolean) = scope.launch { answers += runCatching { password.ask("Approve Laptop", new) }.getOrElse { (it as SigningRefused).reason.name } }
+        shows("account-password", width, account(platform), platform, scale) {
+            see("Create your account")
+            val _ = ask(new = true)
+            see("At least 10 characters.")
+            check("choose")
+            // Nine, though the last one has two halves.
+            type("Approval password", "12345678\uD83D\uDE00")
+            press("Use this one")
+            see("It needs at least 10 characters.")
+            type("Approval password", "correct horse")
+            press("Use this one")
+            see("The two are not the same.")
+            type("Once more", "correct horse")
+            press("Use this one")
+            waitFor("the answer") { answers == listOf("correct horse") }
+            val _ = ask(new = false)
+            see("Type the approval password of this computer.")
+            press("Go back")
+            waitFor("the no") { answers.last() == "SAID_NO" }
+            val _ = ask(new = false)
+            press("I forgot it")
+            see("Nobody can reset the approval password")
+            check("forgot")
+            press("Close")
+            waitFor("the end of the key") { answers.last() == "GONE" }
+        }
+    }
+
+    /** The list is the service's own, with the person's public recovery key in it. */
+    @Test
+    fun theCodeInAListOfTheService() = world { width, scale ->
+        val old = account(device("Old phone"))
+        does {
+            old.signUp(EMAIL, PASSWORD)
+            old.entering().confirmEmail("123456")
+            val signer = Crypto.signingKey(ByteArray(32) { 5 })
+            val stranger = DeviceRecord(signer.publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Stranger", "android")
+            val entry = TrustList.first(1, Body.Start(service.accountId, SERVICE, stranger, checkNotNull(service.list).recoveryKey)).sign(signer)
+            service.entries = mutableListOf(entry.toBase64Url())
+            service.list = TrustList.start(entry)
+        }
+        val platform = device("Pixel 9")
+        shows("account-false-list", width, account(platform), platform, scale) {
+            press("I have one")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Sign in")
+            press("I cannot use any of my other devices")
+            type("Recovery code", checkNotNull(old.newCode))
+            press("Go on")
+            see("That is not the recovery code of this account, or a newer one was made since.")
+            assertFalse(has("Stranger"))
+            assertFalse(has("Which devices did you lose?"))
+            check("refused")
+        }
+        assertEquals(0, platform.signingKeys.asked.size)
+    }
+
+    @Test
+    fun gettingBackInWithTheCode() = world { width, scale ->
+        val old = account(device("Old phone"))
+        does {
+            old.signUp(EMAIL, PASSWORD)
+            old.entering().confirmEmail("123456")
+        }
+        val platform = device("Pixel 9")
+        shows("account-lost", width, account(platform), platform, scale) {
+            press("I have one")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Sign in")
+            press("I cannot use any of my other devices")
+            see("Type your recovery code")
+            check("code")
+            press("Start again…")
+            see("this waits for 7 days")
+            check("start again")
+            press("Back")
+            type("Recovery code", checkNotNull(old.newCode))
+            press("Go on")
+            see("Which devices did you lose?")
+            press("Old phone")
+            check("which")
+            press("Get back in")
+            see("Save your recovery code")
+        }
+        assertEquals(listOf("Pixel 9"), service.list?.devices?.map { it.record.name })
+    }
+}

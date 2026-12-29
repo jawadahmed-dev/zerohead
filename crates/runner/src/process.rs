@@ -17,10 +17,10 @@ use crate::{CancelHandle, RunEvent, RunHandle, RunOutcome, RunnerError};
 
 /// How long to keep reading output after the process is gone. Only matters when something that
 /// escaped the kill still holds the pipes open.
-const DRAIN: Duration = Duration::from_secs(2);
+pub(crate) const DRAIN: Duration = Duration::from_secs(2);
 
 /// After a cancel or timeout, give the process this long to exit. Then the run ends anyway.
-const REAP_DEADLINE: Duration = Duration::from_secs(10);
+pub(crate) const REAP_DEADLINE: Duration = Duration::from_secs(10);
 
 /// One stdout or stderr line. Longer input is discarded, not stored.
 pub(crate) const LINE_CAP: usize = 64 * 1024;
@@ -118,13 +118,20 @@ pub(crate) fn start<P: StreamParser + Default>(
 
 /// The agent's process tree. It is killed exactly once: when the run ends, or on drop if the
 /// run is abandoned midway (its task dropped at shutdown, say), so nothing is left running.
-struct Tree {
-    child: Child,
+pub(crate) struct Tree {
+    pub(crate) child: Child,
     killed: bool,
 }
 
 impl Tree {
-    fn kill(&mut self) {
+    pub(crate) fn new(child: Child) -> Self {
+        Self {
+            child,
+            killed: false,
+        }
+    }
+
+    pub(crate) fn kill(&mut self) {
         // Only once: after the process is reaped, its group ID is free for the OS to reuse.
         if !self.killed {
             self.killed = true;
@@ -150,10 +157,7 @@ async fn supervise<P: StreamParser + Default>(
     secrets: Vec<String>,
     cleanup: Vec<PrivateFile>,
 ) {
-    let mut tree = Tree {
-        child,
-        killed: false,
-    };
+    let mut tree = Tree::new(child);
     let pid = tree.child.id().unwrap_or_default();
     let _ = events.send(RunEvent::Started { pid }).await;
     let stdin = tree.child.stdin().take();
@@ -291,7 +295,7 @@ fn failure_cause(
 }
 
 /// Waits for a task until `deadline`, then aborts it. Dropping the handle alone would detach it.
-async fn finish_task<T>(mut task: JoinHandle<T>, deadline: Duration) -> Option<T> {
+pub(crate) async fn finish_task<T>(mut task: JoinHandle<T>, deadline: Duration) -> Option<T> {
     match tokio::time::timeout(deadline, &mut task).await {
         Ok(result) => result.ok(),
         Err(_) => {
@@ -329,7 +333,7 @@ async fn read_stdout<P: StreamParser>(
 }
 
 /// Forwards stderr and returns its last lines, which usually say why a run failed.
-async fn read_stderr(
+pub(crate) async fn read_stderr(
     stderr: Option<impl AsyncRead + Unpin>,
     events: Sender<RunEvent>,
     secrets: Vec<String>,
@@ -424,7 +428,7 @@ fn push_tail(tail: &mut String, line: &str, secrets: &[String]) {
     }
 }
 
-fn redact_event(event: &mut RunEvent, secrets: &[String]) {
+pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
     match event {
         RunEvent::HarnessMeta { slash_commands } => {
             slash_commands.retain(|name| redact_stored(name, secrets) == *name);

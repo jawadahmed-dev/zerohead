@@ -15,16 +15,17 @@ use tokio_util::sync::CancellationToken;
 use zerohead_core::harness::ModelSource;
 use zerohead_core::rpc::HarnessWaiting;
 use zerohead_core::{
-    AdapterKind, CompanyId, Event, HarnessCheck, HarnessConnection, HarnessInfo, HarnessInstall,
-    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn,
-    HarnessSignInState, HarnessState, InstallState, RpcError, SignIn, enum_str, now_ms,
+    AcpTool, AdapterKind, CompanyId, Event, HarnessCheck, HarnessConnection, HarnessDetails,
+    HarnessInfo, HarnessInstall, HarnessInstallRun, HarnessModels, HarnessModelsParams,
+    HarnessModelsResult, HarnessSignIn, HarnessSignInState, HarnessState, InstallState, RpcError,
+    SignIn, enum_str, now_ms,
 };
 use zerohead_core::{
     HarnessCommandEntry, HarnessCommandSource, HarnessCommands, HarnessCommandsParams,
     HarnessCommandsResult, InstallEvent,
 };
 use zerohead_runner::commands::{self, CommandDirs};
-use zerohead_runner::harness::sign_in::{self, Said, SignInCode, SignInFailure};
+use zerohead_runner::harness::sign_in::{self, Said, SignInFailure, SignInMeans};
 use zerohead_runner::harness::{self, InstallPlan};
 use zerohead_store::{CachedModelCatalog, Store};
 use zeroize::Zeroizing;
@@ -127,7 +128,7 @@ impl Harnesses {
     fn spec(kind: AdapterKind) -> Outcome<&'static harness::Spec> {
         harness::spec(kind).ok_or_else(|| {
             RpcError::invalid(
-                "only Claude Code, Codex, Cursor, OpenCode, Pi and Antigravity are agent tools",
+                "A program or a web service is no agent tool. Agent tools are listed under Agent tools.",
             )
         })
     }
@@ -145,7 +146,12 @@ impl Harnesses {
     pub fn info(&self, kind: AdapterKind) -> Outcome<HarnessInfo> {
         let spec = Self::spec(kind)?;
         let connection = self.store.harness_connection(kind).map_err(internal)?;
+        let details = self.store.harness_details(kind).map_err(internal)?;
         let check = lock(&self.checks).get(&kind).cloned();
+        let abilities = check
+            .as_ref()
+            .and_then(|check| check.abilities.clone())
+            .or(details.abilities);
         let home = self.home();
         let (state, path, missing) = match &connection {
             Some(connection) => (
@@ -165,7 +171,7 @@ impl Harnesses {
         let plan = self.plan(kind);
         Ok(HarnessInfo {
             harness: kind,
-            label: spec.label.to_owned(),
+            label: details.name.unwrap_or_else(|| spec.label.to_owned()),
             program: spec.program.to_owned(),
             state,
             path,
@@ -179,7 +185,7 @@ impl Harnesses {
             settings_file: connection.and_then(|connection| connection.settings_file),
             check,
             missing,
-            can_sign_in: sign_in::plan(kind).is_some(),
+            can_sign_in: sign_in::means(kind).is_some(),
             signing_in: lock(&self.sign_ins).get(&kind).map(|one| one.shown.clone()),
             install: HarnessInstall {
                 supported: plan.is_some(),
@@ -187,6 +193,11 @@ impl Harnesses {
                 vendor_url: spec.vendor_url.to_owned(),
                 run: lock(&self.installs).get(&kind).cloned(),
             },
+            notes: harness::notes(kind)
+                .iter()
+                .map(|note| (*note).to_owned())
+                .collect(),
+            abilities,
         })
     }
 
@@ -227,6 +238,9 @@ impl Harnesses {
         .map_err(RpcError::invalid)?
         {
             Some(path) => Ok(path),
+            None if spec.program.is_empty() => Err(RpcError::invalid(
+                "Say where the program is: give its full path.",
+            )),
             None => Err(RpcError::invalid(format!(
                 "{} was not found on this computer (looked for `{}`). Install it first, or give \
                  the full path of the program.",
@@ -238,16 +252,68 @@ impl Harnesses {
     /// Runs `--version` and the sign-in status command, and remembers what they said. Changes
     /// nothing else.
     pub async fn check(&self, kind: AdapterKind, named: Option<&str>) -> Outcome<HarnessInfo> {
+        self.check_with(kind, named, None).await
+    }
+
+    /// The same, with what stands behind the path of a program zerohead does not know.
+    pub async fn check_with(
+        &self,
+        kind: AdapterKind,
+        named: Option<&str>,
+        args: Option<Vec<String>>,
+    ) -> Outcome<HarnessInfo> {
         let program = self.program(kind, named)?;
-        let found = harness::check(kind, &program).await;
-        lock(&self.checks).insert(kind, found);
+        let args = self.args(kind, args)?;
+        self.look(kind, &program, &args).await;
         self.info(kind)
+    }
+
+    /// Asks the program what it is, and remembers the answer.
+    async fn look(&self, kind: AdapterKind, program: &Path, args: &[String]) -> harness::Checked {
+        let found = harness::check(kind, program, args, self.options.home.as_deref()).await;
+        lock(&self.checks).insert(kind, found.check.clone());
+        found
+    }
+
+    /// What stands behind the program: the words the owner gave now, or the ones he gave before.
+    /// Only a program zerohead does not know has any.
+    fn args(&self, kind: AdapterKind, given: Option<Vec<String>>) -> Outcome<Vec<String>> {
+        let given = match given {
+            Some(given) => given,
+            None => return Ok(self.store.harness_details(kind).map_err(internal)?.args),
+        };
+        if given.is_empty() {
+            return Ok(given);
+        }
+        if kind != AdapterKind::Acp(AcpTool::Other) {
+            return Err(RpcError::invalid(
+                "zerohead knows how to start this tool. Leave out what stands behind the path.",
+            ));
+        }
+        let fits = |word: &String| {
+            !word.trim().is_empty() && word.len() <= 1000 && !word.chars().any(char::is_control)
+        };
+        if given.len() > 32 || !given.iter().all(fits) {
+            return Err(RpcError::invalid(
+                "What stands behind the path is too long, or has a line break in it.",
+            ));
+        }
+        Ok(given)
     }
 
     /// Connects a harness: checks that the program runs, adds zerohead to the harness's own
     /// settings where it has such a file, and records the connection. Nothing is recorded when a
     /// step fails.
     pub async fn connect(&self, kind: AdapterKind, named: Option<&str>) -> Outcome<HarnessInfo> {
+        self.connect_with(kind, named, None).await
+    }
+
+    pub async fn connect_with(
+        &self,
+        kind: AdapterKind,
+        named: Option<&str>,
+        args: Option<Vec<String>>,
+    ) -> Outcome<HarnessInfo> {
         let spec = Self::spec(kind)?;
         if self.installing(kind) {
             return Err(RpcError::conflict(format!(
@@ -256,8 +322,8 @@ impl Harnesses {
             )));
         }
         let program = self.program(kind, named)?;
-        let found = harness::check(kind, &program).await;
-        lock(&self.checks).insert(kind, found.clone());
+        let args = self.args(kind, args)?;
+        let harness::Checked { check: found, name } = self.look(kind, &program, &args).await;
         let Some(version) = found.version else {
             let why = found.problem.unwrap_or_else(|| "it did not run".to_owned());
             return Err(RpcError::invalid(format!(
@@ -289,6 +355,19 @@ impl Harnesses {
         self.store
             .remember_harness_path(kind, &program.to_string_lossy())
             .map_err(internal)?;
+        if matches!(kind, AdapterKind::Acp(_)) {
+            self.store
+                .set_harness_details(
+                    kind,
+                    &HarnessDetails {
+                        args,
+                        // The makers' own names are known for all the others.
+                        name: name.filter(|_| kind == AdapterKind::Acp(AcpTool::Other)),
+                        abilities: found.abilities,
+                    },
+                )
+                .map_err(internal)?;
+        }
         // Wake-ups that waited more than a week for this connection are not run now; newer ones
         // run as they would have.
         if let Err(error) = self.drop_stale_wakeups(kind, now_ms()) {
@@ -388,7 +467,9 @@ impl Harnesses {
         };
 
         let key = enum_str(&kind);
-        match zerohead_runner::models::discover(kind, Path::new(&conn.path)).await {
+        let args = self.args(kind, None)?;
+        let home = self.options.home.as_deref();
+        match zerohead_runner::models::discover(kind, Path::new(&conn.path), &args, home).await {
             Ok(discovered) => {
                 let fetched_at = now_ms();
                 let row = CachedModelCatalog {
@@ -693,7 +774,7 @@ impl Harnesses {
         engine: &zerohead_engine::Engine,
     ) -> Outcome<HarnessInfo> {
         let spec = Self::spec(kind)?;
-        let Some(plan) = sign_in::plan(kind) else {
+        let Some(means) = sign_in::means(kind) else {
             return Err(RpcError::invalid(format!(
                 "{} asks questions that need a terminal, so zerohead cannot sign you in to it.",
                 spec.label
@@ -724,7 +805,8 @@ impl Harnesses {
                         state: HarnessSignInState::Starting,
                         url: None,
                         code: None,
-                        takes_code: plan.code == SignInCode::Pasted,
+                        takes_code: means.takes_code(),
+                        on_computer: false,
                         error: None,
                         started_at: now_ms(),
                     },
@@ -746,32 +828,37 @@ impl Harnesses {
                     // With a code to type, the address alone is half of it.
                     if shown.state == HarnessSignInState::Starting
                         && shown.url.is_some()
-                        && (plan.code != SignInCode::Shown || shown.code.is_some())
+                        && (!means.shows_code() || shown.code.is_some())
                     {
                         shown.state = HarnessSignInState::Waiting;
                     }
                 });
             };
             let work = async {
-                let found = harness::check(kind, &program).await;
-                let already = found.sign_in == SignIn::SignedIn;
-                lock(&this.checks).insert(kind, found);
-                if already {
+                let found = this.look(kind, &program, &[]).await;
+                if found.check.sign_in == SignIn::SignedIn {
                     return Ok(());
                 }
-                sign_in::run(
-                    &plan,
-                    &program,
-                    this.options.home.as_deref(),
-                    told,
-                    pasted,
-                )
-                .await?;
+                let home = this.options.home.as_deref();
+                match &means {
+                    SignInMeans::Command(plan) => {
+                        sign_in::run(plan, &program, home, told, pasted).await?;
+                    }
+                    SignInMeans::Connection(tool, way) => {
+                        if means.on_computer() {
+                            this.while_signing_in(kind, &stop, |shown| {
+                                shown.on_computer = true;
+                                shown.state = HarnessSignInState::Waiting;
+                            });
+                        }
+                        let address = |url| told(Said::Url(url));
+                        zerohead_runner::acp::sign_in(*tool, *way, &program, &[], home, address)
+                            .await?;
+                    }
+                }
                 this.while_signing_in(kind, &stop, |shown| shown.state = HarnessSignInState::Finishing);
-                let found = harness::check(kind, &program).await;
-                let refused = found.sign_in == SignIn::NotSignedIn;
-                lock(&this.checks).insert(kind, found);
-                if refused {
+                let found = this.look(kind, &program, &[]).await;
+                if found.check.sign_in == SignIn::NotSignedIn {
                     return Err(SignInFailure::Refused);
                 }
                 Ok(())
