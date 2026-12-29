@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -12,10 +13,16 @@ import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.THREAD_WORDS
 import app.zerohead.mobile.lib.TOOL_ACTION
-import app.zerohead.mobile.lib.adapterLabel
+import app.zerohead.mobile.lib.UPDATE_TO_ANSWER
+import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.askedBy
 import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.externalStanding
+import app.zerohead.mobile.lib.hireLines
+import app.zerohead.mobile.lib.plainRequest
+import app.zerohead.mobile.lib.plainValue
+import app.zerohead.mobile.lib.sourceNote
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.lib.taskStatus
@@ -24,7 +31,6 @@ import app.zerohead.mobile.lib.trackerWrite
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.model.ApprovalPayload
 import app.zerohead.mobile.model.AskRequest
-import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
@@ -32,16 +38,11 @@ import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
+import app.zerohead.mobile.screens.memory.MemoryPageRoute
+import app.zerohead.mobile.screens.tasks.externalHttpUrl
+import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-
-/** The words used when a request cannot be displayed. */
-const val ON_THE_WEB = "Answer this one in zerohead on your computer, or at connect.zerohead.app in the browser."
 
 /** What kind of request it is, in the app's words: the agent wrote the title. */
 fun kindLine(approval: Approval, bot: String): String = when {
@@ -65,19 +66,25 @@ fun rememberExact(here: Here, approval: Approval?): Live<ApprovalPayload>? =
     if (approval?.external == null || approval.external.connectorId == THREAD_WORDS) null
     else rememberLive(here.computer, here.key("payload/${approval.id}"), { false }) { here.api.approvals.payload(approval.id) }
 
-/** A structured request must be complete before offering approval. */
+/**
+ * Approve is only offered when all of a request is on the screen. Each kind with something of its own
+ * is named here, and [plainRequest] tells a request in an agent's own words from one of a newer computer.
+ */
 fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = when (request.kind) {
     "tracker_write" -> trackerWrite(request) != null
     "external_action" -> request.external?.let { it.connectorId == THREAD_WORDS || (exact?.value?.more == false && exact.error == null) } == true
     "hire_agent" -> request.hire != null
     "delete_agent" -> request.delete != null
     "ask_bot" -> false
-    else -> true
+    "automation_change" -> request.details.isNotBlank() && request.unknown.isEmpty()
+    else -> plainRequest(request) && listOf(request.external, request.hire, request.delete, request.ask).all { it == null }
 }
 
 /** Everything the owner says yes or no to. [exact] is from [rememberExact]. */
 @Composable
-fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact: Live<ApprovalPayload>?) {
+fun ApprovalBody(here: Here, approval: Approval, bot: String, exact: Live<ApprovalPayload>?) {
+    val now = here.all.now
+    val task = here.all.task(approval.taskId)
     val lead = buildList {
         val handoff = approval.handoff
         if (handoff != null) {
@@ -91,7 +98,7 @@ fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact:
     }
     when {
         approval.kind == "automation_change" -> Facts(lead + automation(approval.details))
-        approval.kind == "tracker_write" -> TrackerBody(approval, lead)
+        approval.kind == "tracker_write" -> TrackerBody(here, approval, lead)
         approval.external?.connectorId == TOOL_ACTION && exact != null -> {
             Facts(lead + Fact("Tool", approval.external.connectorName) + Fact("Counts for", "This one time"))
             Sent(exact, "This is everything ${approval.external.connectorName} said about it.")
@@ -102,7 +109,7 @@ fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact:
             Sent(exact)
         }
         approval.external != null -> External(approval, lead)
-        approval.hire != null -> Hire(approval.hire, bot, lead)
+        approval.hire != null -> Hire(here, approval.hire, bot, lead)
         approval.delete != null -> {
             Facts(
                 lead + Fact("Agent", approval.delete.name) + Fact("Role", approval.delete.title) +
@@ -119,7 +126,14 @@ fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact:
             if (approval.details.isBlank()) Small("The agent gave no details.") else MarkdownText(approval.details, Modifier.padding(top = 12.dp))
         }
     }
+    externalStanding(approval, now)?.let { Small(it) }
+    sourceNote(approval.external?.sourceNotePath)?.let { path -> TextLink("Source note: $path") { here.go(MemoryPageRoute(path)) } }
+    if (approval.status == "pending" && approval.ask == null && !understood(approval)) Trouble(UPDATE_TO_ANSWER, Modifier.padding(top = 10.dp))
 }
+
+/** False for a request this app cannot show whole, whatever else is still loading. */
+private fun understood(approval: Approval): Boolean =
+    approval.kind == "external_action" && approval.external != null || canApprove(approval, null)
 
 @Composable
 private fun Small(text: String) = Note(text, Modifier.padding(top = 10.dp))
@@ -197,74 +211,50 @@ private fun Ask(ask: AskRequest, bot: String) {
     }
     Part("${ask.botName} would get exactly this:", ask.brief)
     ask.doneWhen?.let { Part("It counts as done when:", it) }
-    for (file in ask.files) Part("A file goes with it", plain(file))
+    for (file in ask.files) Part("A file goes with it", plainValue(file))
     if (ask.canAlways) Small("Always means $bot may ask ${ask.botName} from now on, not the other way round. It never approves an outside action.")
 }
 
-private val SAID = setOf("name", "title", "adapter", "model", "team_id", "team_name", "heartbeat_interval_s", "trust", "instructions", "reason", "agent_id")
-private val LABELS = mapOf(
-    "can_edit_own_instructions" to "Can change its own instructions", "use_all_connectors" to "Uses every connector", "fallback_mode" to "Fallback",
-    "fallback_chain" to "Fallback models", "workspace_mode" to "Workspace", "paused" to "Starts paused", "project_ids" to "Projects",
-    "default_project_id" to "Default project", "adapter_config" to "Tool settings",
-)
-
-/** The new agent. A setting this app has no words for is shown under its own name. */
+/** The new agent, every setting of it in words. */
 @Composable
-private fun Hire(hire: JsonObject, bot: String, lead: List<Fact>) {
+private fun Hire(here: Here, hire: JsonObject, bot: String, lead: List<Fact>) {
     val name = hire.text("name").orEmpty()
-    val seconds = hire.text("heartbeat_interval_s")?.toLongOrNull()
     val team = hire.text("team_name") ?: hire.text("team_id")
-    Facts(
-        lead + listOfNotNull(
-            Fact("Name", name),
-            Fact("Role", hire.text("title").orEmpty()),
-            Fact("Tool", adapterLabel(hire.text("adapter").orEmpty()) + hire.text("model")?.let { ", model $it" }.orEmpty()),
-            team?.let { Fact("Team", it) },
-            seconds?.let { Fact("Wakes", "Every ${if (it % 3600 == 0L) "${it / 3600} h" else if (it % 60 == 0L) "${it / 60} min" else "$it s"}") },
-            hire.text("trust")?.let { Fact("Memory trust", if (it == "trusted") "Trusted" else "Low") },
-        ) + hire.filter { (key, value) -> key !in SAID && value != JsonNull }.map { (key, value) ->
-            Fact(LABELS[key] ?: capitalize(key.replace('_', ' ')), plain(value), long = value is JsonObject || value is JsonArray)
-        } + Fact("Why", hire.text("reason").orEmpty(), long = true),
-    )
+    val lines = hireLines(hire) { id -> here.all.projects.value.orEmpty().firstOrNull { it.id == id }?.name }
+    Facts(lead + lines.map { (label, value) -> Fact(label, value, long = '\n' in value || value.length > 60) } + Fact("Why", hire.text("reason").orEmpty(), long = true))
     Part("First instructions, as $bot wrote them", hire.text("instructions").orEmpty())
-    Small(
+    val made = hire.text("agent_id")
+    if (made != null) TextLink("Open $name") { here.go(AgentRoute(made)) }
+    else Small(
         "Approving makes $name paused, ${if (team != null) "in $team" else "reporting to $bot"}. Its introduction starts when you resume it." +
-            if (seconds != null) " Approving this hire also approves these check-ins." else "",
+            if (hire.text("heartbeat_interval_s") != null) " Approving this hire also approves these check-ins." else "",
     )
-}
-
-/** Any value as words. A secret is only `{"set": true}` here already. */
-private fun plain(value: JsonElement): String = when (value) {
-    is JsonObject -> value.entries.joinToString("\n") { (key, inner) -> "${key.replace('_', ' ')}: ${plain(inner)}" }
-    is JsonArray -> value.joinToString(", ") { plain(it) }
-    is JsonPrimitive -> when (val text = value.contentOrNull) {
-        "true" -> "On"
-        "false" -> "Off"
-        null -> "none"
-        else -> text
-    }
 }
 
 @Composable
-private fun TrackerBody(approval: Approval, lead: List<Fact>) {
+private fun TrackerBody(here: Here, approval: Approval, lead: List<Fact>) {
     val request = trackerWrite(approval)
     if (request == null) {
-        Small("The tracker update could not be read. $ON_THE_WEB")
+        Part("As the computer sent it", approval.details)
         return
     }
     val provider = trackerProvider(request.kind)
     val action = request.action
+    val waiting = approval.status == "pending"
+    val browser = LocalUriHandler.current
     Facts(lead + listOf(
         Fact("Tracker", "$provider · ${request.integrationName}"),
         Fact("External ticket", request.externalKey),
         Fact("Zerohead task", "Task #${request.taskNumber}"),
+        Fact("Triggered by", actorWords(request.actor, here.all::nameOf)),
     ) + if (action.type == "update_status") {
         listOf(
-            Fact("Proposed status change", "${taskStatus(action.fromStatus.orEmpty())} → ${taskStatus(action.toStatus.orEmpty())}"),
+            Fact(if (waiting) "Proposed status change" else "Status change", "${taskStatus(action.fromStatus.orEmpty())} → ${taskStatus(action.toStatus.orEmpty())}"),
             Fact("External state in $provider", action.externalStateName.orEmpty()),
         )
     } else emptyList())
-    if (action.type == "post_comment") Part("Proposed comment to post", action.body.orEmpty())
+    externalHttpUrl(request.externalUrl)?.takeIf { it.startsWith("https://", true) }?.let { address -> TextLink("Open ${request.externalKey} in $provider") { browser.openUri(address) } }
+    if (action.type == "post_comment") Part(if (waiting) "Proposed comment to post" else "Comment", action.body.orEmpty())
     Small(when (approval.status) {
         "approved" -> "Approval was recorded for this $provider update. Check the task or Settings → Project trackers for delivery status."
         "rejected" -> "This $provider update was rejected and was not sent to ${request.externalKey}."

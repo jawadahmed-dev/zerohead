@@ -64,6 +64,9 @@ fun SaveCodeScreen(code: String, email: String, onDone: suspend (kept: Boolean) 
                     work.run { if (share(text)) kept = "Check that it arrived where you wanted it." }
                 }
             }
+            keep.copy?.let { copy ->
+                Button("Copy", enabled = !work.busy, icon = Lucide.Copy) { work.run { copy(code); kept = "The code is copied for 2 minutes. Paste it into your password manager now." } }
+            }
             keep.print?.let { print -> Button("Print", enabled = !work.busy) { work.run { if (print(text)) kept = "It is on its way to the printer." } } }
         }
         kept?.let { Alert(it, tone = AlertTone.SUCCESS) }

@@ -91,7 +91,7 @@ internal fun SettingUpScreen(gate: SignedIn, step: SetUpStep) = Frame("zerohead"
 }
 
 /** Whether the data here was used with another account, or another list of this one. */
-private fun ServerAccount.isForeign(now: MemberState): Boolean =
+internal fun ServerAccount.isForeign(now: MemberState): Boolean =
     belongsTo?.let { it.accountId != now.saved.accountId || (it.listId != null && it.listId != now.list.id) } == true
 
 /** The zerohead on this computer is not in the account. What is on it is only used after a yes at this computer. */
@@ -125,13 +125,13 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
                 Alert("${listWords(now.list)} If you do not know one of them, say no.", tone = AlertTone.WARNING)
             }
             when {
-                !now.mayApprove -> Note("A device that can approve others then asks whether this is you, and both show a number.")
+                !now.mayApprove -> Note("A device that can approve others then asks whether this is you, and both show a number." + if (foreign) " Nothing here is used before the numbers match." else "")
                 asks != null -> Note("Next you confirm it with ${asks?.words}.")
             }
             gate.trouble?.let { Alert(it) }
             Button(if (foreign) "Yes, add this computer" else "Add this computer", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !pressed, busy = pressed) {
                 pressed = true
-                if (foreign) gate.trustAndAdd() else gate.add()
+                gate.add(accepted = foreign)
             }
             PlainButton("Not now", enabled = !pressed) { gate.putOff(said.serverId) }
         }
@@ -166,6 +166,8 @@ internal fun BranchScreen(gate: SignedIn, said: ServerAccount, own: TrustList, o
         Head(if (mine) "The one this app knows" else "The other one", "${branch.count} changes")
         Text("Devices: ${branch.devices.joinToString(", ") { shown(it.name) }}")
         if (branch.computers.isNotEmpty()) Text("Computers: ${branch.computers.joinToString(", ") { shown(it) }}")
+        val meaning = branch.meaning()
+        if (meaning != null) Text(meaning)
         Button("This one is right", kind = if (mine) ButtonKind.PRIMARY else ButtonKind.SECONDARY) { chosen = branch }
     }
     PlainButton("Decide later", onClick = onClose)
@@ -173,7 +175,7 @@ internal fun BranchScreen(gate: SignedIn, said: ServerAccount, own: TrustList, o
         val mine = own.knows(branch.head)
         ConfirmSheet(
             "Go by this list?",
-            "This computer then opens only for ${branch.devices.joinToString(", ") { shown(it.name) }}." + if (mine) "" else " This app knows the other list. It can still open this computer from here, and nothing else in your account.",
+            (branch.meaning() ?: "This computer then opens only for ${branch.devices.joinToString(", ") { shown(it.name) }}.") + (if (branch.stopsAgents) " Your agents here stop." else "") + if (mine) "" else " This app knows the other list. It can still open this computer from here, and nothing else in your account.",
             "Go by this list", { chosen = null },
         ) {
             chosen = null
@@ -181,6 +183,14 @@ internal fun BranchScreen(gate: SignedIn, said: ServerAccount, own: TrustList, o
             gate.choose(branch.head)
         }
     }
+}
+
+/** What choosing it means for this computer, when that is more than who can open it. */
+private fun ServerAccount.Branch.meaning(): String? = when {
+    accountClosed -> "In this one the account was deleted."
+    computerRemoved -> "In this one this computer was taken out of your account, so only this app can open it."
+    runsElsewhere -> "In this one another computer runs your companies."
+    else -> null
 }
 
 /** In **Account and devices**: the zerohead here, and how this computer asks before it signs. */
@@ -197,13 +207,28 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
         said == null -> SettingRow("No agents run here", "You can also run zerohead on this computer. It then gets its own agents and companies.") {
             if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = gate::setUpHere)
         }
-        said.isIn(now.saved.accountId, now.list.id) -> SettingRow("Runs agents", "It is in your account as ${shown(said.name)}.")
+        said.isIn(now.saved.accountId, now.list.id) -> {
+            val alone = now.list.host(said.computerId.orEmpty())?.record?.let { it.app != now.saved.keyId } == true
+            SettingRow("Runs agents", "It is in your account as ${shown(said.name)}." + if (alone) " It counts as a device of its own, because it was added without this app." else "") {
+                if (alone) Button("Make them one", enabled = !busy) { gate.add() }
+            }
+            if (said.runsElsewhere) Note("Another computer runs these companies now, so the agents here are on hold.")
+            if (said.linkProblem == "missing") Alert("It cannot reach your other devices, because its own sign-in is gone. Sign out this computer below, and sign in again.", tone = AlertTone.WARNING)
+        }
         now.saved.attach != null -> SettingRow("Runs agents", "Your account has it, and it is told as soon as it answers.")
         else -> SettingRow("Runs agents", "It is not in your account, so only this app can open it.") {
             Button("Add it…", enabled = !busy) { gate.askAgain() }
         }
     }
     gate.trouble?.let { Alert(it) }
+    if (said != null) {
+        if (said.commandsMayApprove) Alert("Every program on this computer can let devices into your account at the moment, because zerohead was signed in with a command. That ends by itself as soon as a phone or an app of yours may approve others.", tone = AlertTone.WARNING)
+        if (said.fromBefore.isNotEmpty()) {
+            Hairline()
+            Note("These opened this computer before you approved devices. They still can, until you turn them away.")
+            for (device in said.fromBefore) SettingRow(shown(device.name), "From before") { Button("Turn away", enabled = !busy) { gate.turnAway(device) } }
+        }
+    }
     var asks by remember { mutableStateOf<Confirmation?>(null) }
     LaunchedEffect(platform) {
         asks = try {

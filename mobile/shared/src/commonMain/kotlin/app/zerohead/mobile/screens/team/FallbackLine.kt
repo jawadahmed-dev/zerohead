@@ -146,6 +146,7 @@ private fun FallbackSheet(here: Here, agent: Agent, defaults: List<AgentFallback
         if (asks) Note("${agent.name} asks you before it does something. Only tools that can ask are tried in its place.")
         if (chain.any(::paidFallback)) TextLink("Set a monthly budget") { close(); here.go(SpendingRoute) }
         if (mode == "custom") {
+            if (chain.any { it.adapter != agent.adapter }) Note("Settings of ${adapterLabel(agent.adapter)}, such as blocked tools, do not carry over to another tool.")
             chain.forEachIndexed { index, target ->
                 fun update(value: AgentFallback) { chain = chain.toMutableList().apply { set(index, value) } }
                 val slug = if (target.provider == "openrouter") target.model else target.model?.takeIf { it.startsWith("openrouter/") }?.removePrefix("openrouter/")

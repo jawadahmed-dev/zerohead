@@ -106,6 +106,21 @@ import app.zerohead.mobile.theme.Zh
 internal val statusOptions = taskStatuses.map { Option(it, taskStatus(it)) }
 internal val priorityOptions = taskPriorities.map { Option(it, capitalize(it)) }
 
+/** What each task is doing, in the words that every list and page says of it. */
+@Composable
+internal fun rememberTaskStates(here: Here): (Task) -> TaskState {
+    val approvals = here.all.approvals.value.orEmpty().mapNotNull { it.taskId }.toSet()
+    val failed = here.all.unseenFailed.value.orEmpty().filter { it.status == "failed" && it.seenAt == null }.mapNotNull { it.taskId }.toSet()
+    val needsAgent = here.all.inbox.value?.items.orEmpty().filter { it.kind == "team_task" && it.doneAt == null }.mapNotNull { it.taskId }.toSet()
+    val runs = here.all.runs.value.orEmpty().groupBy { it.taskId }
+    val agents = here.all.agentList.associateBy { it.id }
+    return { task ->
+        taskState(task, TaskStateFacts(
+            here.all.now, agents[task.assigneeAgentId], task.id in approvals, task.id in failed, runs[task.id].orEmpty(), task.id in needsAgent,
+        ))
+    }
+}
+
 @Composable
 fun TasksScreen(here: Here) {
     if (!Zh.desk) return TasksPage(here, false)
@@ -145,10 +160,8 @@ private fun TasksPage(here: Here, wide: Boolean) {
     }
     val costs = costRows.value.orEmpty().associateBy { it.taskId }
     val runs = here.all.runs.value.orEmpty().groupBy { it.taskId }
-    val agents = here.all.agentList.associateBy { it.id }
-    fun state(task: Task) = taskState(task, TaskStateFacts(
-        here.all.now, agents[task.assigneeAgentId], task.id in approvals, task.id in failed, runs[task.id].orEmpty(), task.id in needsAgent,
-    ))
+    val states = rememberTaskStates(here)
+    fun state(task: Task) = states(task)
     val running = runs.filterValues { list -> list.any { it.status == "running" } }.keys
     val filters = TaskFilters(status, owner, project, title, priority, hierarchy)
     val narrowed = tasks.filter(filters::matches)

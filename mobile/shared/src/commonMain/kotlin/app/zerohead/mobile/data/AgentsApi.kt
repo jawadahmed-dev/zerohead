@@ -121,9 +121,10 @@ class AgentModelsApi internal constructor(private val computer: Computer) {
         if (refresh) put("refresh", true)
     }.field("catalogs")
 
-    suspend fun openRouter(refresh: Boolean = false): List<AgentModel> = computer.read("openrouter.models") {
-        if (refresh) put("refresh", true)
-    }.field("models")
+    suspend fun openRouter(refresh: Boolean = false): AgentModelCatalog {
+        val said = computer.read("openrouter.models") { if (refresh) put("refresh", true) }.whole<JsonObject>()
+        return JsonObject(said + ("harness" to JsonPrimitive("openrouter"))).whole()
+    }
 }
 
 object AgentChanges {

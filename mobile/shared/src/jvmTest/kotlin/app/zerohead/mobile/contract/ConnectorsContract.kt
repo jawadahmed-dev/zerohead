@@ -13,6 +13,8 @@ class ConnectorsContract : Contract(
     "ConnectorGrant" to ConnectorGrant.serializer(),
     "ConnectorToolInfo" to ConnectorToolInfo.serializer(),
     "ConnectorTestResult" to ConnectorToolList.serializer(),
+    "ConnectorTestError" to ConnectorTestError.serializer(),
+    "ConnectorSkippedTool" to ConnectorSkippedTool.serializer(),
     "ComposioToolkitToolsResult" to ComposioTools.serializer(),
     "ConnectorCall" to ConnectorCall.serializer(),
     "ConnectorsCallsResult" to ConnectorCallPage.serializer(),

@@ -9,6 +9,7 @@ import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.trust.Hex
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +29,6 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlin.time.Duration.Companion.seconds
 
 /** `AccountStatus`: the account that the zerohead on this computer belongs to. */
 @Serializable
@@ -46,12 +46,32 @@ internal data class ServerAccount(
     @SerialName("belongs_to") val belongsTo: BelongsTo? = null,
     /** Both versions while [state] is `branch`, the one the server goes by first. */
     val branches: List<Branch> = emptyList(),
+    /** The list says that another computer runs this data now. */
+    @SerialName("runs_elsewhere") val runsElsewhere: Boolean = false,
+    /** They opened this computer before it had a list, and still can, with every right. */
+    @SerialName("devices_from_before") val fromBefore: List<OldDevice> = emptyList(),
+    /** Every program of this user could let devices in, until a real device may approve. */
+    @SerialName("commands_may_approve") val commandsMayApprove: Boolean = false,
+    /** `missing`: it is in the account, and its own sign-in is gone. `left_over`: it is signed out, and the file of it is still there. */
+    @SerialName("link_problem") val linkProblem: String? = null,
 ) {
+    @Serializable
+    data class OldDevice(@SerialName("connect_device_id") val id: String, val name: String)
+
     @Serializable
     data class BelongsTo(@SerialName("account_id") val accountId: String, @SerialName("list_id") val listId: Hex? = null)
 
     @Serializable
-    data class Branch(val head: Hex, val count: Int, val devices: List<Device> = emptyList(), val computers: List<String> = emptyList())
+    data class Branch(
+        val head: Hex,
+        val count: Int,
+        val devices: List<Device> = emptyList(),
+        val computers: List<String> = emptyList(),
+        @SerialName("account_closed") val accountClosed: Boolean = false,
+        @SerialName("computer_removed") val computerRemoved: Boolean = false,
+        @SerialName("runs_elsewhere") val runsElsewhere: Boolean = false,
+        @SerialName("stops_agents") val stopsAgents: Boolean = false,
+    )
 
     @Serializable
     data class Device(@SerialName("key_id") val keyId: Hex, val name: String)
@@ -150,15 +170,17 @@ internal class LocalServer(val place: Place) : ServerBeside {
         val _ = take(change("account.detach") { put("stop_agents", stopAgents) })
     }
 
-    /**
-     * The person at this computer lets another account, or another list of the same one, use what is
-     * here. [listId] is the list that this app is in and has verified, never one that somebody only named.
-     */
-    suspend fun trust(accountId: String, listId: Hex) {
+    override suspend fun trust(accountId: String, listId: Hex) {
         val _ = take(change("account.trust_new_list") {
             put("account_id", accountId)
             put("list_id", listId)
         })
+    }
+
+    /** Turns away a device from before the list, for good. */
+    suspend fun turnAway(device: ServerAccount.OldDevice) {
+        val _ = change("connect.refuse") { put("connect_device_id", device.id) }
+        val _ = look()
     }
 
     /** The person at this computer says which of two versions of the list is right. */

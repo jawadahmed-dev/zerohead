@@ -18,11 +18,6 @@ import app.zerohead.mobile.presence.PresenceHelper
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,6 +26,11 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 /**
  * What this app is called to the system. It stands beside the app of `desktop/` while it is tried, so
@@ -123,7 +123,7 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
     fun forget(keys: Boolean) {
         kept.forget()
-        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json") else listOf("settings.json")
+        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json", "account-key-2.json", "approval-key-2.json") else listOf("settings.json")
         for (name in names) Files.deleteIfExists(folder.resolve(name))
     }
 }

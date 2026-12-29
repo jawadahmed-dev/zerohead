@@ -10,16 +10,16 @@ import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
-import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.screens.start.PairScreen
+import app.zerohead.mobile.screens.start.ReachScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 
 /** What stands before an open computer. */
 class StartTest {
@@ -60,8 +60,8 @@ class StartTest {
     fun signedOutFromBefore() {
         val blocked = ConnectionState.Blocked(Problem.SIGNED_OUT)
         everyLook("signed-out", { ReachScreen(phone(false), blocked) }) {
-            see("You are signed out")
-            see("Sign in again to reach your computer.")
+            see("Older sign-ins end when a device is removed from your account")
+            see("Nothing on this phone was deleted.")
         }
         runBlocking { platform.secrets.set(Account.SIGN_IN, "what it had") }
         onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(false), blocked) } }) {

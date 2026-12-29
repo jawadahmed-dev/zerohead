@@ -61,9 +61,28 @@ class KnowledgeScreensTest {
         computer.answers["app_sign_in.get"] = """{"sign_in":{"id":"s1","state":"connected","connector_id":"k1"}}"""
         computer.event("app_sign_in.changed", """{"sign_in_id":"s1"}""")
         see("Linear is connected.")
+        see("Your bots ask you before everything they do in it.")
         press("Done")
         see("Print shop")
         picture("knowledge-connector-detail")
+    }
+
+    @Test
+    fun aConnectorSaysWhatItsBotsMayDoAndWhatTheyDid() = openApp(answers + mapOf(
+        "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Print shop","enabled":true,"approval":{"type":"only","tools":["order_paper"]}}]}""",
+        "connectors.test" to """{"ok":false,"error":{"kind":"unauthorized","stage":"list","detail":"Status 401."},"tools":[],"skipped":[],"skipped_total":0}""",
+        "connectors.calls" to """{"calls":[{"id":"c1","agent_id":"a1","exposed_name":"x_print_order_paper","started_at":$NOW,"duration_ms":240,"status":"denied","detail":"The owner said no.","approved":false,"approval_id":"p9"}]}""",
+    )) {
+        section("Connectors")
+        press("Print shop")
+        see("Only these need your approval: order_paper.")
+        press("Test connection")
+        see("Print shop did not accept the sign-in or key it was given. Status 401.")
+        scrollTo("x_print_order_paper")
+        see("Refused")
+        press("x_print_order_paper")
+        see("240 ms")
+        see("See the approval")
     }
 
     @Test

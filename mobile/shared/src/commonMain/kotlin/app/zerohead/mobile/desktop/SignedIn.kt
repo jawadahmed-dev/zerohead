@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,18 +29,25 @@ import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.screens.account.AccountLayer
 import app.zerohead.mobile.screens.account.EnterScreens
 import app.zerohead.mobile.screens.account.Line
 import app.zerohead.mobile.screens.account.LocalThisComputer
 import app.zerohead.mobile.screens.account.WelcomeScreen
+import app.zerohead.mobile.screens.data.AccountData
+import app.zerohead.mobile.screens.data.DataAccount
+import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustHost
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -51,12 +59,22 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /** The computer as its account sees it: the same one, with the zerohead that was found on it. */
 private class WithServer(base: Platform) : Platform by base {
     override var beside by mutableStateOf<ServerBeside?>(null)
+}
+
+/** The zerohead on this computer as it is found now, which can change while the app runs. */
+private class Beside(private val platform: Platform) : ServerBeside {
+    private val now get() = platform.beside ?: throw LostError("zerohead on this computer does not answer.", mayBeSaved = false)
+    override suspend fun offer(service: String, app: String?) = now.offer(service, app)
+    override suspend fun withdraw(service: String) = now.withdraw(service)
+    override suspend fun linkCredential(service: String) = now.linkCredential(service)
+    override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
+    override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) =
+        now.attach(service, accountId, email, computerId, credential, entries)
+    override suspend fun detach(stopAgents: Boolean) = now.detach(stopAgents)
 }
 
 /** What setting zerohead up here is doing. */
@@ -78,7 +96,7 @@ class SignedIn(
     private val state: DesktopState,
     /** Null where the app carries no zerohead, as in a run from source. */
     private val setUp: ServerSetUp? = null,
-    /** Called once zerohead was set up here, for whoever keeps a note of it. */
+    /** Called each time zerohead was set up here by this app, for whoever keeps a note of it. */
     private val onSetUp: () -> Unit = {},
     private val patience: Duration = 90.seconds,
     private val make: (Platform, CoroutineScope) -> Account = { platform, scope -> Account(platform, scope, opens = false) },
@@ -94,6 +112,12 @@ class SignedIn(
     /** Every computer of the list, as of now. */
     private var hosts by mutableStateOf<List<TrustHost>>(emptyList())
     private val places = mutableMapOf<String, Place>()
+
+    /** Which computer of the list a place on this computer is, as it said last. */
+    private val known = mutableStateMapOf<String, String>()
+
+    /** What the zerohead on this computer says now. */
+    private var said by mutableStateOf<ServerAccount?>(null)
 
     internal var step by mutableStateOf<SetUpStep?>(null)
         private set
@@ -111,22 +135,48 @@ class SignedIn(
     internal val gitWords: String get() = setUp?.gitWords.orEmpty()
     internal val canGetGit: Boolean get() = setUp?.installGit != null
 
+    override var data by mutableStateOf<DataAccount?>(null)
+        private set
+
+    /** What came from a file can have been used with another account. That needs its own yes, on the page that asks. */
+    private inner class Data(private val account: Account, private val rest: DataAccount) : DataAccount by rest {
+        override suspend fun letIn(computer: Computer) {
+            val member = account.member
+            val said = servers.value?.look()
+            if (member != null && said != null && said.isForeign(member.state.value)) {
+                throw AccountProblem("Your companies were used with another account. Open Account and devices and choose “Add it…” first. It asks whether this account may use them.")
+            }
+            rest.letIn(computer)
+        }
+    }
+
     // For the shell
 
     /** What runs on this computer is among the local ones already. */
     override val others: List<Place>
-        get() = hosts.filter { host -> state.local.none { platform.settings.get(it.computerKey) == host.record.computerId } }.map { host ->
+        get() = hosts.filterNot(::isHere).map { host ->
             val name = shown(host.record.name)
-            val known = places[host.record.computerId]
-            if (known?.name == name) known else Place(host.record.computerId, name, systemName(host.record.platform), here = false, follow = { account?.followList(it) }) {
+            val before = places[host.record.computerId]
+            if (before?.name == name) before else Place(host.record.computerId, name, systemName(host.record.platform), here = false, follow = { account?.followList(it) }) {
                 checkNotNull(account).channel(host.record.computerId)
             }.also { places[host.record.computerId] = it }
         }
 
+    /** By what it said, and right after it was added also by its server, because it says so only a moment later. */
+    private fun isHere(host: TrustHost): Boolean =
+        state.local.any { (known[it.id] ?: platform.settings.get(it.computerKey)) == host.record.computerId } ||
+            said?.let { it.serverId == host.record.serverId && !it.runsElsewhere } == true
+
     override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
 
     /** Not for one inside Linux on Windows: the program that is carried here is for Windows. */
-    override fun repair(place: Place): (suspend () -> Unit)? = setUp?.takeIf { place.here && "/" !in place.id }?.let { setUp -> { val _ = setUp.install(); state.lookAgain() } }
+    override fun repair(place: Place): (suspend () -> Unit)? = setUp?.takeIf { place.here && "/" !in place.id }?.let { setUp ->
+        {
+            val _ = setUp.install()
+            onSetUp()
+            state.lookAgain()
+        }
+    }
 
     @Composable
     override fun Background(desk: Desk) {
@@ -136,6 +186,7 @@ class SignedIn(
             val account = make(platform, here)
             account.bringsComputer = { servers.value?.account?.value?.let { it.belongsTo == null && it.state == "none" } == true }
             owner = Owner(account, platform)
+            data = Data(account, AccountData(account, Beside(platform)))
             account.start()
         }
         val place = state.here
@@ -149,13 +200,19 @@ class SignedIn(
         val server by servers.collectAsState()
         val said = server?.account?.collectAsState()?.value
         // So that a place on this computer is not shown a second time for its entry in the list.
-        LaunchedEffect(place, said?.computerId) { if (place != null && said != null) platform.settings.set(place.computerKey, said.computerId) }
+        LaunchedEffect(place, said) {
+            this@SignedIn.said = said
+            if (place == null || said == null) return@LaunchedEffect
+            if (said.computerId == null) known -= place.id else known[place.id] = said.computerId
+            platform.settings.set(place.computerKey, said.computerId)
+        }
         val member = account.member
         LaunchedEffect(member) {
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
         }
         if (member == null) return
         LaunchedEffect(member) { account.watch(member) }
+        LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
         val inList = said != null && member.state.collectAsState().value.let { said.isIn(it.saved.accountId, it.list.id) }
         LaunchedEffect(member, server, inList) { if (inList) server?.let { account.followList(it.rpc) } }
         val request = account.approver?.state?.collectAsState()?.value
@@ -208,6 +265,8 @@ class SignedIn(
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
                 }
+                // It was set up to be used, also when the account has other computers.
+                state.here?.let(state::show)
             } finally {
                 step = null
             }
@@ -249,24 +308,19 @@ class SignedIn(
 
     // This computer in the account
 
-    internal fun add() = go(::addNow)
-
-    /** After the person at this computer said that this account may use what is on it. */
-    internal fun trustAndAdd() = go {
-        val member = checkNotNull(account?.member)
-        val server = checkNotNull(servers.value)
-        // The list that this app is in. Never the one that somebody only named.
-        server.trust(member.state.value.saved.accountId, member.state.value.list.id)
-        addNow()
-    }
+    /**
+     * [accepted]: what is here was used with another account or list, and the person at this computer said yes to
+     * this one. It is kept with the request, and the server hears of it only once the computer is in the list.
+     */
+    internal fun add(accepted: Boolean = false) = go { addNow(accepted) }
 
     /**
      * Puts the zerohead on this computer into the account, and comes back when it is in. A device that
      * may not approve asks one that may, with a number on both screens. Fails when nobody said yes.
      */
-    internal suspend fun addNow() {
+    private suspend fun addNow(accepted: Boolean = false) {
         val account = checkNotNull(account)
-        account.stay { account.addThisComputer() }?.let { joiner ->
+        account.stay { account.addThisComputer(accepted) }?.let { joiner ->
             adding = joiner
             account.goOn(joiner) { joiner.run() }
             val end = joiner.state.first { it.step == JoinStep.DONE || it.step == JoinStep.OVER }
@@ -277,34 +331,12 @@ class SignedIn(
         putOff(null)
     }
 
-    /**
-     * For data that came from a saved file: it runs here from now on. The server offers a new key with
-     * the next number for it, and nothing is signed when the list says so already.
-     */
-    suspend fun letIn() {
-        val member = checkNotNull(account?.member) { "nobody is signed in" }
-        val server = checkNotNull(servers.value) { "no zerohead was found on this computer" }
-        val now = member.state.value
-        val said = server.look()
-        if (said.isIn(now.saved.accountId, now.list.id) && now.list.host(said.computerId.orEmpty())?.record?.serverId == said.serverId) return
-        if (said.belongsTo.let { it != null && (it.accountId != now.saved.accountId || it.listId != null && it.listId != now.list.id) }) server.trust(now.saved.accountId, now.list.id)
-        addNow()
-    }
-
-    /**
-     * Takes this computer and this app out of the account, for removing zerohead. Any device may take
-     * itself out. Fails, and forgets nothing, when the service cannot be told.
-     */
-    suspend fun leave() {
-        account?.signOut(stopAgents = true)
-    }
-
-    val email: String? get() = account?.member?.state?.value?.saved?.email
-
     internal fun stopAdding() {
         val joiner = adding ?: return
         go { joiner.giveUp() }
     }
+
+    internal fun turnAway(device: ServerAccount.OldDevice) = go { checkNotNull(servers.value).turnAway(device) }
 
     internal fun choose(head: String) = go { checkNotNull(servers.value).choose(head) }
 
@@ -323,7 +355,8 @@ class SignedIn(
 
     /** What the person has to decide about the zerohead here before the app is of use, if anything. */
     private fun needsAdding(said: ServerAccount?, member: MemberState): Boolean =
-        said != null && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
+        // With two lists that question comes first.
+        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
 
     // Drawing
 
@@ -359,11 +392,16 @@ class SignedIn(
         when {
             joiner != null -> AddingScreen(this, account, joiner)
             busy != null -> SettingUpScreen(this, busy)
-            comparing && said?.state == "branch" -> BranchScreen(this, said, now.list) { comparing = false }
+            comparing && said != null && said.branches.isNotEmpty() -> BranchScreen(this, said, now.list) { comparing = false }
             said != null && needsAdding(said, now) -> AddThisComputerScreen(this, account, platform, said, now)
             here == null && !state.looking && !state.elsewhere -> WhereScreen(this, account, now, others)
             else -> Column(Modifier.fillMaxSize()) {
-                if (said?.state == "branch") Line("The zerohead on this computer has two different lists of your devices. Until you choose, only devices that are in both can open it from elsewhere.", trouble) {
+                // Also after it was taken out of the account: the other list can be the right one.
+                if (said != null && said.branches.isNotEmpty()) Line(
+                    if (said.state == "branch") "The zerohead on this computer has two different lists of your devices. Until you choose, only devices that are in both can open it from elsewhere."
+                    else "The zerohead on this computer has two different lists of your devices. In the one it goes by it is not in your account any more. If the other one is right, choose it.",
+                    trouble,
+                ) {
                     Button("Look at both") { comparing = true }
                 }
                 Box(Modifier.weight(1f)) { app() }
