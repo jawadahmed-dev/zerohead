@@ -40,6 +40,7 @@ import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.telemetry
 import app.zerohead.mobile.desktop.DesktopCompany
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
@@ -77,7 +78,9 @@ fun Shell(phone: Phone) {
     val all = companies.value
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
     val notifications = phone.account.notifications
-    val pressed by remember(notifications) { notifications?.phone?.pressed ?: MutableStateFlow(null) }.collectAsStateWithLifecycle()
+    val desk = LocalDesk.current
+    val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow(null) }
+    val pressed by asked.collectAsStateWithLifecycle()
     LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
         val to = pressed ?: return@LaunchedEffect
         if (all.isNullOrEmpty() || connection !is ConnectionState.Connected) return@LaunchedEffect
@@ -91,7 +94,7 @@ fun Shell(phone: Phone) {
         }
         chosen = link.company?.takeIf { id -> all.any { it.id == id } } ?: shown
         sections.open(link.section, link.route)
-        notifications?.phone?.pressed?.value = null
+        asked.value = null
     }
     // Google may give the app another address, and the service or the computer may have forgotten it.
     LaunchedEffect(notifications, connection is ConnectionState.Connected) {

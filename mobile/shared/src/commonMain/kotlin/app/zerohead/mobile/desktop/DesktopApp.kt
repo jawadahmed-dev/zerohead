@@ -56,6 +56,7 @@ interface Finder {
 @Stable
 class DesktopState(private val finder: Finder, private val settings: SettingsStore) {
     private var chosen by mutableStateOf(settings.get(CHOSEN))
+    internal val chosenId: String? get() = chosen
 
     /** What was found on this computer. The one of last time is taken to be there until the search is over. */
     var local by mutableStateOf(listOfNotNull(chosen?.let(finder::remembered)))
@@ -105,13 +106,23 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
 internal class Places(val all: List<Place>, val now: Place?, val manage: (() -> Unit)?, val show: (Place) -> Unit)
 
 /**
+ * What goes on while the window is closed: looking for zerohead, and passing on its notices. It
+ * stands beside the window and not in it, because a window that is not seen draws nothing.
+ */
+@Composable
+fun DesktopBackground(desk: Desk, state: DesktopState) {
+    LaunchedEffect(state) { state.look() }
+    // The one that is shown, or else the first: all of them at once could say the same thing twice.
+    (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { ListenToNotices(it, desk, state::show) }
+}
+
+/**
  * The whole desktop app inside its window. `main` makes the [platform], the [desk] and the [state],
  * and says who stands at the [gate]. [paintOn] is for tests.
  */
 @Composable
 fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet, paintOn: CoroutineDispatcher = Dispatchers.Default) {
     val appearance = remember(platform) { Appearance(platform.settings) }
-    LaunchedEffect(state) { state.look() }
     ZeroheadTheme(appearance.dark(isSystemInDarkTheme()), appearance.look, rememberStill(), desk = true) {
         CompositionLocalProvider(LocalDesk provides desk) {
             CharacterStage(paintOn) {
