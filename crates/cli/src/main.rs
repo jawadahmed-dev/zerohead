@@ -308,7 +308,7 @@ enum DevicesAction {
 enum HarnessAction {
     /// Which agent tools are installed and connected, with where they are and their versions.
     Status {
-        /// One tool: claude_code, codex, cursor, opencode or pi.
+        /// One tool, such as claude_code, codex or gemini.
         #[arg(value_parser = harness::parse_name)]
         name: Option<zerohead_core::AdapterKind>,
     },
@@ -326,6 +326,10 @@ enum HarnessAction {
         /// The full path of the program, when it is not on PATH.
         #[arg(long)]
         path: Option<String>,
+        /// What stands behind the path, for a program zerohead does not know (`other`): one word
+        /// each, after `--`.
+        #[arg(last = true)]
+        args: Vec<String>,
     },
     /// Remove exactly what Connect added, and stop agents that use the tool from starting runs.
     Disconnect {
@@ -603,7 +607,10 @@ fn run() -> Result<()> {
             HarnessAction::Install { name } => {
                 harness::install(&home, local_address(cli.bind, cli.port), name)
             }
-            HarnessAction::Connect { name, path } => harness::connect(&home, name, path.as_deref()),
+            HarnessAction::Connect { name, path, args } => {
+                let args = (!args.is_empty()).then_some(args);
+                harness::connect(&home, name, path.as_deref(), args)
+            }
             HarnessAction::Disconnect { name } => harness::disconnect(&home, name),
         },
         Command::Owner(action) => owner::run(&home, local_address(cli.bind, cli.port), action),

@@ -84,6 +84,7 @@ pub use company::{
 };
 pub use company::{NewSignIn, StoredSignIn};
 pub use company::{StoredTracker, TrackerEdit, TrackerImport, TrackerImportResult};
+pub use company::{TOOL_ACTION, ToolAnswer};
 pub use composio::StoredComposioConfig;
 pub use connect::{StoredConnectDevice, UNNAMED_CONNECT_DEVICE};
 pub use instance::Store;

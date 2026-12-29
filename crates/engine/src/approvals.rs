@@ -433,7 +433,14 @@ impl Engine {
         {
             self.publish(company_id, Event::TaskUpdated { task });
         }
-        if approval.kind != zerohead_core::TRACKER_WRITE_KIND {
+        // One step of a tool is no decision worth a page, and its run waits for the answer.
+        let of_a_tool = approval
+            .external
+            .as_ref()
+            .is_some_and(|call| call.connector_id.as_str() == zerohead_store::TOOL_ACTION);
+        if of_a_tool {
+            self.inner.tool_answers.notify_waiters();
+        } else if approval.kind != zerohead_core::TRACKER_WRITE_KIND {
             self.write_decision_page(company_id, &db, &approval);
         }
         Ok(crate::agent_config::mask_approval(approval))

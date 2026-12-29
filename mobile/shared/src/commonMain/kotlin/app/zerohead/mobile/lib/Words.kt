@@ -94,6 +94,8 @@ fun relativeTime(ms: Long?, now: Long): String {
 val ADAPTER_LABELS = mapOf(
     "claude_code" to "Claude Code", "codex" to "Codex", "opencode" to "OpenCode", "cursor" to "Cursor", "pi" to "Pi",
     "antigravity" to "Antigravity", "http" to "HTTP", "process" to "Process",
+    "acp_gemini" to "Gemini CLI", "acp_grok" to "Grok Build", "acp_copilot" to "GitHub Copilot", "acp_goose" to "goose",
+    "acp_qwen" to "Qwen Code", "acp_kimi" to "Kimi Code", "acp_vibe" to "Mistral Vibe", OTHER_PROGRAM to "Another program",
 )
 
 fun adapterLabel(adapter: String): String = ADAPTER_LABELS[adapter] ?: adapter

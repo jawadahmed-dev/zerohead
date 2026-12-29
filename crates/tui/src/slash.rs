@@ -1144,6 +1144,8 @@ mod tests {
 
     fn sample_harness(harness: AdapterKind, label: &str) -> HarnessInfo {
         HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness,
             label: label.into(),
             program: enum_str(&harness),

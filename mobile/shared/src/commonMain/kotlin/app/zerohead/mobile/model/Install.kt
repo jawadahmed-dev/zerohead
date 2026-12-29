@@ -18,6 +18,16 @@ data class HarnessInfo(
     val install: HarnessInstall? = null,
     @SerialName("can_sign_in") val canSignIn: Boolean = false,
     @SerialName("signing_in") val signingIn: HarnessSignIn? = null,
+    /** What it needs and cannot do, to be read before it is chosen. */
+    val notes: List<String> = emptyList(),
+    val abilities: ToolAbilities? = null,
+)
+
+/** What a tool said it can do. */
+@Serializable
+data class ToolAbilities(
+    val pictures: Boolean,
+    @SerialName("goes_on") val goesOn: Boolean,
 )
 
 /** Wake-ups that wait for an agent's tool or key. */
