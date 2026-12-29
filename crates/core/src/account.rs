@@ -85,9 +85,14 @@ pub struct AccountStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct AccountHostOfferParams {
     pub service: String,
+    /// The key ID of the app that asks, in hex. When this server is in the list already, it tells
+    /// the service that this app is on this computer, which is good for ten minutes. Without it
+    /// the service refuses that the app joins the computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 /// What a trusted device signs for this server.

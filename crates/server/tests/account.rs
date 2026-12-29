@@ -699,6 +699,33 @@ async fn an_outage_and_a_claim_without_a_signature_change_nothing() {
     a.server.stop().await;
 }
 
+/// The service answers `401` to everything this computer asks, as after a removal it made up.
+#[tokio::test]
+async fn a_plain_401_makes_the_server_forget_nothing() {
+    let mut a = Account::new().await;
+    let link = connect_link::load(&home(&a.server)).unwrap().unwrap();
+    let before = status(&mut a.client).await;
+    a.service.unlink();
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while a.client.ok("connect.status", json!({})).await["status"]["relay"] != "offline" {
+        assert!(tokio::time::Instant::now() < deadline, "never offline");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(a.client.call("account.sync", json!({})).await.is_err());
+    let app = json!({ "service": a.service.service(), "app": hex(&a.phone.id()) });
+    assert!(a.client.call("account.host_offer", app).await.is_err());
+
+    let (server, mut client) = restart(a.server).await;
+    assert!(client.call("account.sync", json!({})).await.is_err());
+    assert_eq!(status(&mut client).await, before);
+    let kept = connect_link::load(&home(&server)).unwrap().unwrap();
+    assert_eq!(kept.computer.credential, link.computer.credential);
+    assert_eq!(kept.keys.public_key, link.keys.public_key);
+    let entries = client.ok("trust.entries", json!({})).await;
+    assert_eq!(entries["entries"].as_array().unwrap().len(), 2);
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_removal_that_stops_the_agents_holds_them_until_a_person_here_starts_them() {
     let (mut a, company, agent) = with_a_run().await;
@@ -844,6 +871,28 @@ async fn an_app_joins_the_server_that_was_there_before_it() {
     a.service.let_in(&a.phone, &desktop, false);
     let mut phone = open(&a.service, &a.phone).await;
     let connects = a.service.relay_connects();
+    // The computer has to say itself that the app is on it, and only somebody here can ask it to.
+    let ask = json!({ "service": a.service.service(), "app": hex(&desktop.id()) });
+    assert!(phone.call("account.host_offer", ask.clone()).await.is_err());
+    let mut paired = a.server.client().await;
+    assert!(
+        paired
+            .call("account.host_offer", ask.clone())
+            .await
+            .is_err()
+    );
+    a.service.set_down(true);
+    let refused = a.client.call("account.host_offer", ask.clone()).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(refused.message.contains("could not be reached"));
+    a.service.set_down(false);
+    let odd = json!({ "service": a.service.service(), "app": "app" });
+    assert!(a.client.call("account.host_offer", odd).await.is_err());
+    assert!(!a.service.agreed(&a.computer_id, &desktop.id()));
+    assert_eq!(a.client.ok("account.host_offer", ask).await, offer);
+    assert!(a.service.agreed(&a.computer_id, &desktop.id()));
+
     let joined = HostRecord {
         app: Some(desktop.id()),
         name: "My PC".into(),

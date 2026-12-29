@@ -26,7 +26,9 @@ use zerohead_core::{
     AgentsHoldStatus, AgentsReleaseHoldParams, DeviceId, HoldReason, InstallEvent, RpcError,
     TrustEntriesParams, TrustEntriesResult, TrustFollowParams, TrustFollowResult, now_ms,
 };
-use zerohead_link::account::{base64url, from_base64url, hash_from_hex, hex, plain_name};
+use zerohead_link::account::{
+    AccountError, base64url, from_base64url, hash_from_hex, hex, plain_name, vouch_for_app,
+};
 use zerohead_link::{
     AccountInfo, ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, TRUST_BEHIND,
 };
@@ -379,10 +381,7 @@ pub(crate) async fn dispatch(
             let Empty {} = rpc::params(raw)?;
             rpc::result(blocking(state, status).await?)
         }
-        "account.host_offer" => {
-            let p = rpc::params(raw)?;
-            rpc::result(blocking(state, move |state| host_offer(state, p)).await?)
-        }
+        "account.host_offer" => rpc::result(offer_host(state, rpc::params(raw)?).await?),
         "account.attach" => rpc::result(attach(state, attach_params(raw)?).await?),
         "account.detach" => rpc::result(detach(state, rpc::params(raw)?).await?),
         "account.trust_new_list" => {
@@ -563,6 +562,47 @@ fn lowest_epoch(store: &Store) -> zerohead_store::Result<u32> {
 fn is_restored(store: &Store) -> zerohead_store::Result<bool> {
     let holds = store.agent_holds()?;
     Ok(holds.iter().any(|hold| hold.reason == HoldReason::Restored))
+}
+
+/// The offer, and for an app that joins this computer the word of this computer that it is on it.
+async fn offer_host(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHostOffer> {
+    let app = match &p.app {
+        Some(app) => Some(
+            hash_from_hex(app)
+                .ok_or_else(|| RpcError::invalid("app is not the key ID of an app"))?,
+        ),
+        None => None,
+    };
+    let (offer, link) = blocking(state, move |state| {
+        let link = stored::load(&state.connect.home).map_err(file_problem)?;
+        Ok((host_offer(state, p)?, link))
+    })
+    .await?;
+    let (Some(app), Some(computer_id)) = (app, &offer.computer_id) else {
+        return Ok(offer);
+    };
+    let link = link
+        .filter(|link| link.computer.computer_id == *computer_id)
+        .ok_or_else(|| refuse("The sign-in of this computer changed meanwhile. Try again."))?;
+    let cfg = stored::service_url(&link.service_url)
+        .ok()
+        .and_then(|url| ConnectConfig::new(url).ok())
+        .ok_or_else(|| RpcError::internal("internal error"))?;
+    let told = vouch_for_app(&cfg, &link.computer.credential, &app);
+    let told = tokio::time::timeout(CALL_LIMIT, told)
+        .await
+        .unwrap_or(Err(AccountError::Unreachable));
+    if let Err(error) = told {
+        tracing::info!(%error, "Connect was not told that an app is on this computer");
+        return Err(refuse(match error {
+            AccountError::Unreachable => {
+                "Connect could not be reached, so the app cannot be connected to this computer yet. Try again later."
+            }
+            _ => "Connect did not take this computer's word for the app. Nothing changed here. Try again later.",
+        })
+        .into());
+    }
+    Ok(offer)
 }
 
 fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHostOffer> {

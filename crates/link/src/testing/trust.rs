@@ -20,6 +20,10 @@ pub(super) struct Trust {
     end_seen: bool,
     /// Nobody gets an answer about the list.
     silent: bool,
+    /// Apps are told that they were removed, although nobody signed that.
+    claims_removed: bool,
+    /// The computers that said which app is on them.
+    agreed: Vec<(String, KeyId)>,
     pub email_confirmed: bool,
 }
 
@@ -34,6 +38,8 @@ impl Default for Trust {
             closed: None,
             end_seen: false,
             silent: false,
+            claims_removed: false,
+            agreed: Vec::new(),
             email_confirmed: true,
         }
     }
@@ -228,6 +234,17 @@ impl FakeService {
         self.trust().list = Some((list, entries));
     }
 
+    /// The service tells every app that it was removed, with nobody's signature for it.
+    pub fn set_claims_removed(&self, claims: bool) {
+        self.trust().claims_removed = claims;
+    }
+
+    /// Whether the computer said that this app is on it.
+    pub fn agreed(&self, computer_id: &str, app: &KeyId) -> bool {
+        let known = (computer_id.to_owned(), *app);
+        self.trust().agreed.contains(&known)
+    }
+
     pub fn set_email_confirmed(&self, confirmed: bool) {
         self.trust().email_confirmed = confirmed;
     }
@@ -408,6 +425,7 @@ impl Inner {
         let mut removed = Vec::new();
         {
             let mut trust = self.trust.lock().unwrap();
+            let agreed = trust.agreed.clone();
             let Some((list, entries)) = &mut trust.list else {
                 return Err(refused("no_list"));
             };
@@ -424,6 +442,14 @@ impl Inner {
                 })?;
                 match entry.body {
                     Body::Host(host) => {
+                        let known = list.host(&host.computer_id).map(|known| known.record.app);
+                        if let (Some(known), Some(app)) = (known, host.app)
+                            && known != Some(app)
+                            && !agreed.contains(&(host.computer_id.clone(), app))
+                        {
+                            let details = json!({ "reason": "computer_did_not_agree" });
+                            return Err((StatusCode::BAD_REQUEST, "entry_refused", details));
+                        }
                         let Some(computer) = computers.get_mut(&host.computer_id) else {
                             return Err(refused("computer_not_found"));
                         };
@@ -471,6 +497,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/v1/trust/entries", post(entries))
         .route("/v1/trust/check", post(check))
         .route("/v1/devices", get(devices))
+        .route("/v1/computers/me/app", post(agree))
         .route("/v1/me/email/code", post(email_code))
         .route("/v1/me/email/confirm", post(email_confirm))
         .route("/v1/approvals", post(ask).get(waiting))
@@ -489,6 +516,13 @@ async fn read(
 ) -> Response {
     if inner.trust.lock().unwrap().silent {
         std::future::pending::<()>().await;
+    }
+    if inner.trust.lock().unwrap().claims_removed && inner.trusted_app(&headers).is_some() {
+        return answer(Err((
+            StatusCode::UNAUTHORIZED,
+            "device_removed",
+            Value::Null,
+        )));
     }
     let from = query.get("after").map_or(0, |after| after + 1);
     let removed = {
@@ -616,6 +650,24 @@ async fn check(
     }
     assert_eq!(entry.signer, app.key_id);
     answer(Ok(json!({ "ok": true })))
+}
+
+/// A computer says which app is on it.
+async fn agree(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(computer_id) = inner.computer_id_for_headers(&headers) else {
+        return answer(Err(UNKNOWN));
+    };
+    if !inner.is_listed(&computer_id) {
+        return answer(Err((StatusCode::FORBIDDEN, "approval_needed", Value::Null)));
+    }
+    let app = body["app"].as_str().and_then(hash_from_hex);
+    let app = app.expect("the key ID of an app");
+    inner.trust.lock().unwrap().agreed.push((computer_id, app));
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn devices(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {

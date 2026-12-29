@@ -106,12 +106,16 @@ async fn ran(server: &TestServer, args: &[&str]) -> String {
     said
 }
 
-async fn status(server: &TestServer) -> Value {
+async fn call(server: &TestServer, method: &str, params: Value) -> Value {
     let file = std::fs::read(home(server).join("access.json")).unwrap();
     let token = serde_json::from_slice::<Value>(&file).unwrap()["token"].clone();
     let mut client = server.connect().await;
     client.ok("auth.login", json!({ "token": token })).await;
-    client.ok("account.status", json!({})).await
+    client.ok(method, params).await
+}
+
+async fn status(server: &TestServer) -> Value {
+    call(server, "account.status", json!({})).await
 }
 
 fn spaced(number: &str) -> String {
@@ -249,9 +253,26 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
         "the recovery code is kept nowhere"
     );
 
+    // The service says without a signature that this device is gone, also while an entry of it is
+    // on the way. Its keys stay.
+    let path = home(&server).join("cli-device.json");
+    let mut waits: Value = serde_json::from_str(&file).unwrap();
+    waits["signed"] = json!({ "what": "entries", "entries": [waits["start"]] });
+    service.set_claims_removed(true);
+    for kept in [file.clone(), waits.to_string()] {
+        std::fs::write(&path, &kept).unwrap();
+        ran(&server, &["devices"]).await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), kept);
+    }
+    service.set_claims_removed(false);
+    std::fs::write(&path, &file).unwrap();
+
     // The desktop app of this PC: it asks as a device that joins the computer that is there.
     let app = TestApp::new("PC");
     let record = app.keys.record("PC", "linux").unwrap();
+    let ask = json!({ "service": service.service(), "app": account::hex(&record.id()) });
+    let offered = call(&server, "account.host_offer", ask).await;
+    assert_eq!(offered["computer_id"], *computer_id);
     let host = list.hosts()[0].record.clone();
     let offer = Offer {
         device: Some(record.clone()),
@@ -311,7 +332,13 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
     let joined = &list.host(&computer_id).unwrap().record;
     assert_eq!(joined.app, Some(record.id()));
     assert_eq!((joined.epoch, joined.host_key), (host.epoch, host.host_key));
-    assert!(!home(&server).join("cli-device.json").exists());
+    assert!(!path.exists());
+
+    // The list says that they were removed, so a copy of the keys goes too.
+    std::fs::write(&path, &file).unwrap();
+    call(&server, "account.sync", json!({})).await;
+    ran(&server, &["devices"]).await;
+    assert!(!path.exists());
     server.stop().await;
 }
 

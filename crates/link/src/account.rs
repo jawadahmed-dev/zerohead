@@ -94,6 +94,9 @@ async fn call(
             _ => AccountError::Unreachable,
         });
     }
+    if status.as_u16() == 204 {
+        return Ok(Value::Null);
+    }
     let bytes = read_bounded_body(response, MAX_ANSWER_BYTES).await?;
     if status.is_success() {
         return serde_json::from_slice(&bytes).map_err(|_| AccountError::InvalidAnswer);
@@ -565,6 +568,21 @@ pub async fn discard_computer(cfg: &ConnectConfig, credential: &str) -> Result<(
     call(cfg, credential, Method::DELETE, "v1/computers/me", None)
         .await
         .map(drop)
+}
+
+/// A computer of the list says, with its own credential, that this app is on it. For ten minutes
+/// the app may then become the `app` of the computer. `app` is its key ID.
+pub async fn vouch_for_app(cfg: &ConnectConfig, credential: &str, app: &Hash) -> Result<()> {
+    let body = json!({ "app": hex(app) });
+    call(
+        cfg,
+        credential,
+        Method::POST,
+        "v1/computers/me/app",
+        Some(body),
+    )
+    .await
+    .map(drop)
 }
 
 // Being let in (§17.5, §18.5).

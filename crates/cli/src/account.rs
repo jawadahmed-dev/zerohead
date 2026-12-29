@@ -121,8 +121,20 @@ impl CommandDevice {
             .context("the account has no list")
     }
 
-    /// Finds out what became of entries that were sent without an answer. `false` when this device
-    /// is not in the account any more, which such an entry may have done.
+    /// Lets go of these keys when the list says that they were taken out of the account. This
+    /// device began the list, so it was in it. What the service alone says is not enough.
+    fn forget_if_removed(&self, home: &Path, list: &TrustList) -> Result<bool> {
+        let start = self.start.as_deref().and_then(from_base64url);
+        let began = start.and_then(|start| Some(Entry::parse(&start).ok()?.hash));
+        let removed = began == Some(list.id()) && self.right_in(list).is_none();
+        if removed {
+            Self::forget(home)?;
+        }
+        Ok(removed)
+    }
+
+    /// Finds out what became of entries that were sent without an answer. `false` when the service
+    /// says that this device is not in the account any more, which such an entry may have done.
     async fn settle(&mut self, home: &Path, cfg: &ConnectConfig) -> Result<bool> {
         let Some(signed) = &self.signed else {
             return Ok(true);
@@ -304,6 +316,13 @@ fn spaced(number: &str) -> String {
 }
 
 fn refused(error: AccountError) -> anyhow::Error {
+    if let AccountError::Refused { details, .. } = &error
+        && details["reason"] == "computer_did_not_agree"
+    {
+        return anyhow::anyhow!(
+            "the computer did not say that this app is on it. Start again in the app on that computer"
+        );
+    }
     let words = match error.code() {
         Some("approval_waiting") => {
             "another device is waiting to be approved in this account. Finish or refuse that first"
@@ -404,10 +423,9 @@ async fn signed_in(
     let address = cfg.base_url.as_str().trim_end_matches('/').to_owned();
     let mut device = CommandDevice::load(home)?
         .filter(|device| device.service == address && device.account_id == me.id);
-    if let Some(known) = &mut device
-        && !known.settle(home, cfg).await?
-    {
-        device = None;
+    if let Some(known) = &mut device {
+        // What it can do is up to the list below, and its keys stay either way.
+        known.settle(home, cfg).await?;
     }
     let (list, mut device) = match whole_list(cfg, &session.token, &me.id).await? {
         Some((list, _)) => (list, device),
@@ -641,9 +659,14 @@ async fn first_trust(
     {
         Ok(_) => Ok(device),
         Err(error) => {
-            // These keys never begin a list. After any other answer the same entry is sent again.
+            // This entry begins no list, so the next one is signed anew. The keys stay: nobody
+            // signed that it was refused. After any other answer the same entry is sent again.
             if error.code() == Some("entry_refused") {
-                CommandDevice::forget(home)?;
+                let device = CommandDevice {
+                    start: None,
+                    ..device
+                };
+                device.save(home)?;
             }
             Err(refused(error))
         }
@@ -926,6 +949,7 @@ pub fn devices(home: &Path) -> Result<()> {
         }
         print_devices(&list, status.computer_id.as_deref());
         if let Some(device) = CommandDevice::load(home)?
+            && !device.forget_if_removed(home, &list)?
             && let Err(error) = make_way(home, device).await
         {
             // It is tried again the next time.
@@ -1082,7 +1106,8 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
 async fn make_way(home: &Path, mut device: CommandDevice) -> Result<()> {
     let cfg = config(&device.service)?;
     if !device.settle(home, &cfg).await? {
-        return CommandDevice::forget(home);
+        // The list of the zerohead here has to say so too (`forget_if_removed`).
+        return Ok(());
     }
     let (list, _) = device.list(&cfg).await?;
     let own = device.keys.id();
@@ -1259,7 +1284,7 @@ async fn leave(
 ) -> Result<bool> {
     let id = device.keys.id().context("the keys cannot be used")?;
     if !device.settle(home, cfg).await? {
-        return Ok(true);
+        bail!("Connect says that the commands on this computer were removed from the account");
     }
     for _ in 0..3 {
         let (list, _) = device.list(cfg).await?;
@@ -1298,7 +1323,11 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
             return Ok(());
         };
         let list = local.list().await?;
-        let mut device = CommandDevice::load(home)?.filter(|device| {
+        let device = CommandDevice::load(home)?;
+        if let (Some(list), Some(device)) = (&list, &device) {
+            device.forget_if_removed(home, list)?;
+        }
+        let mut device = device.filter(|device| {
             list.as_ref()
                 .is_some_and(|list| device.right_in(list).is_some())
         });
