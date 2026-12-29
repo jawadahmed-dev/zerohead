@@ -59,7 +59,7 @@ on:
         type: boolean
         default: false
       interop_accounts:
-        description: 'Accounts end to end (pnpm --dir connect interop:accounts): true, or how the names of the steps begin (example: step07)'
+        description: 'Accounts end to end (pnpm --dir connect interop:accounts): true, how the names of the steps begin (example: step07), or journey for the whole way of a person'
         type: string
         default: ""
       site:
@@ -480,6 +480,7 @@ jobs:
       - name: Test
         env:
           STEPS: ${{ inputs.interop_accounts }}
+          ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
         run: |
           pnpm --dir connect install --frozen-lockfile
           [ "$STEPS" != true ] || STEPS=""
@@ -490,7 +491,9 @@ jobs:
         if: "!cancelled()"
         with:
           name: accounts
-          path: mobile/shared/build/reports/tests
+          path: |
+            ${{ runner.temp }}/pictures
+            mobile/shared/build/reports/tests
           retention-days: 3
           if-no-files-found: ignore
 
