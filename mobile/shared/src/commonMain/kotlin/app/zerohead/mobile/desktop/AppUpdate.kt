@@ -29,9 +29,9 @@ sealed interface AppUpdate {
 }
 
 /**
- * How often a version was tried. A try counts before it is made, so a crash or a lost answer counts too,
- * and it is taken back when it was not the version's fault. One that never works is given up, until there
- * is a newer one.
+ * How often a version was tried. Fetching it is no try yet, however often a slow line or the end of the app
+ * cuts that off. A try counts before it is made, so a crash or a lost answer counts too. One that never
+ * works is given up, until there is a newer one.
  */
 class UpdateAttempts(private val store: SettingsStore) {
     private val offered = mutableSetOf<String>()
@@ -39,18 +39,24 @@ class UpdateAttempts(private val store: SettingsStore) {
 
     fun begin(version: String, now: Long): Boolean {
         if (version in offered || dismissed(version) || gaveUp(version)) return false
-        val before = tries(version)
-        if ((before + listOfNotNull(last?.takeIf { it.first == version }?.second)).any { now - it in 0..<HOUR }) return false
+        if ((tries(version) + listOfNotNull(last?.takeIf { it.first == version }?.second)).any { now - it in 0..<HOUR }) return false
         last = version to now
-        if (before.isEmpty()) store.forget(ATTEMPTS)
-        store.set("$ATTEMPTS.$version", (before + now).joinToString(","))
         return true
     }
 
-    /** The try that goes on is the last one. */
+    /** It is fetched, and whether it opens here is tried now. */
+    fun count(version: String, now: Long) {
+        val before = tries(version)
+        if (before.isEmpty()) store.forget(ATTEMPTS)
+        store.set("$ATTEMPTS.$version", (before + now).joinToString(","))
+    }
+
+    /** One more, and it is given up. */
+    fun isLast(version: String): Boolean = tries(version).size == MOST - 1
+
     fun gaveUp(version: String): Boolean = tries(version).size >= MOST && !dismissed(version)
 
-    /** There was nothing to fetch yet, or it is ready and waits for the end of the app. */
+    /** It opened, and waits for the end of the app. */
     fun takeBack(version: String) = store.set("$ATTEMPTS.$version", tries(version).dropLast(1).joinToString(",").ifEmpty { null })
 
     fun offer(service: String, version: String): Boolean {

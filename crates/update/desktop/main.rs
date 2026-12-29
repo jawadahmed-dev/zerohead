@@ -64,7 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ceiling = Version::parse(ceiling.to_str().ok_or("invalid version")?)?;
     let updater = Updater::new(env!("CARGO_PKG_VERSION"))?.desktop();
-    // One line goes to the app, which knows these words (`AppUpdates.kt`). No line is a try that failed.
+    // The app knows these words (`AppUpdates.kt`). `trying` is followed by one more line, and the others are
+    // the last. No line at all is a try that failed.
     let release = match updater.check() {
         Outcome::Available(release) if release.version() <= &ceiling => release,
         _ => {
@@ -86,8 +87,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cannot {version} {obstacle}");
         return Ok(());
     }
-    let staged = match updater.stage_app(&release, &app) {
+    let staged = updater.fetch_app(&release, &app).and_then(|_| {
+        // From here on it counts, and not while it was fetched: a slow line is not the version's fault.
+        println!("trying {version}");
+        updater.stage_app(&release, &app)
+    });
+    let staged = match staged {
         Ok(staged) => staged,
+        Err(error) if desktop::cut_off(&error) => {
+            println!("nothing");
+            return Err(error.into());
+        }
         Err(error) => {
             // The app gives this version up after its last try, so nothing of it is needed any more.
             if args.next().is_some_and(|word| word == "last") {
@@ -114,7 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     arrange_repair(staged.directory())?;
     let result = staged.replace();
     #[cfg(windows)]
-    if desktop::starts(&app) {
+    if desktop::launcher(&app).is_file() {
         forget_repair();
         if result.is_ok() {
             let _ = registry()
@@ -207,11 +217,10 @@ fn windows_step(
     match step {
         "--repair" => {
             desktop::repair(&app, &PathBuf::from(word.ok_or("missing working folder")?))?;
-            // The setup can have been cut short before Windows knew the app by its new names.
-            let uninstaller = app.join("uninstall.exe");
-            if desktop::launcher(&app).is_file() && uninstaller.is_file() {
+            // The setup can have been cut short before it told Windows about the new app.
+            if desktop::registers(&app) {
                 // NSIS takes the folder only without quotes and as the last word.
-                Command::new(uninstaller)
+                Command::new(app.join("uninstall.exe"))
                     .args(["/S", "/REGISTER"])
                     .raw_arg(format!("_?={}", app.display()))
                     .status()?;
@@ -227,7 +236,7 @@ fn windows_step(
                 // The login looks again until the setup has told Windows about the app.
                 Ok(true) => {}
                 Err(error) => {
-                    if desktop::starts(&app) {
+                    if desktop::launcher(&app).is_file() {
                         forget_repair();
                     }
                     return Err(error.into());

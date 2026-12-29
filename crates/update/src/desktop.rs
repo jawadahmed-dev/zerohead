@@ -1,6 +1,6 @@
 //! Desktop releases use the server's signed statements. Only the last file in each
 //! desktop index is for self-update. A system package may check but never replace itself.
-use super::{Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
+use super::{Failure, Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
 use semver::Version;
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -46,7 +46,12 @@ pub(super) fn latest(text: &str, system: &str) -> Option<Latest> {
 impl Updater {
     pub fn desktop(mut self) -> Self {
         self.platform = format!("desktop-{}", self.platform);
-        self.tuning.max_archive = 150_000_000;
+        // Twice what `scripts/desktop-common.sh` lets a release be. An installed app keeps this number, and
+        // one that refused a larger release would never be updated again.
+        self.tuning.max_archive = 500_000_000;
+        // 250 MB over a slow line, and an end to one that is dead.
+        self.tuning.archive_total = Duration::from_secs(60 * 60);
+        self.tuning.archive_silence = Some(Duration::from_secs(60));
         self
     }
 
@@ -54,18 +59,8 @@ impl Updater {
     /// `replace`, so a computer that is switched off meanwhile still has the app it had, and what was
     /// fetched is still there the next time.
     pub fn stage_app(&self, release: &Release, app: &Path) -> io::Result<Staged> {
-        let suffix = suffixes(PLATFORM).and_then(|s| s.last());
-        if self.platform != format!("desktop-{PLATFORM}")
-            || release.version <= self.current
-            || !suffix.is_some_and(|s| release.file.ends_with(s))
-            || app.is_symlink()
-            || !launcher(app).is_file()
-            || !is_ours(app)?
-        {
-            return Err(io::Error::other("wrong application"));
-        }
+        let work = self.fetch_app(release, app)?;
         let before = launcher(app).metadata()?.modified()?;
-        let work = self.fetched(release, app)?;
         let archive = work.join(&release.file);
         let unpacked = work.join("new");
         // Of a try that was cut short.
@@ -108,8 +103,18 @@ impl Updater {
     }
 
     /// The folder beside the app with the release's file in it. One from an earlier try is used again when
-    /// it still is what was signed, and any other goes.
-    fn fetched(&self, release: &Release, app: &Path) -> io::Result<PathBuf> {
+    /// it still is what was signed, and any other goes. See [`cut_off`] for an error.
+    pub fn fetch_app(&self, release: &Release, app: &Path) -> io::Result<PathBuf> {
+        let suffix = suffixes(PLATFORM).and_then(|s| s.last());
+        if self.platform != format!("desktop-{PLATFORM}")
+            || release.version <= self.current
+            || !suffix.is_some_and(|s| release.file.ends_with(s))
+            || app.is_symlink()
+            || !launcher(app).is_file()
+            || !is_ours(app)?
+        {
+            return Err(io::Error::other("wrong application"));
+        }
         let mut found = None;
         for work in staging(app)? {
             let file = work.join(&release.file);
@@ -127,11 +132,21 @@ impl Updater {
         fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
         // It gets its name only when it is complete and checked.
         let part = work.path().join("part");
-        self.fetch_archive(release, &part)
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        self.fetch_archive(release, &part).map_err(|failure| {
+            let kind = match failure {
+                Failure::CouldNotReach { .. } => io::ErrorKind::ConnectionAborted,
+                _ => io::ErrorKind::Other,
+            };
+            io::Error::new(kind, failure.to_string())
+        })?;
         fs::rename(part, work.path().join(&release.file))?;
         Ok(work.keep())
     }
+}
+
+/// The network's fault or the time's, and not the release's: it is fetched again another time.
+pub fn cut_off(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::ConnectionAborted
 }
 
 fn checksum(file: &Path) -> io::Result<String> {
@@ -291,17 +306,24 @@ fn version_of(file: &str) -> Option<Version> {
 #[cfg(windows)]
 pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
     let previous = dir.join("previous");
-    if !app.try_exists()? && belongs(dir, app) && !previous.is_symlink() && starts(&previous) {
+    if !app.try_exists()?
+        && belongs(dir, app)
+        && !previous.is_symlink()
+        && launcher(&previous).is_file()
+    {
         fs::rename(previous, app)?;
         let _ = fs::remove_dir_all(dir);
     }
     Ok(())
 }
 
-/// The app of before was made with Tauri, and its program has another name.
+/// Whether the `uninstall.exe` of this app knows `/REGISTER`. The app of before has the same names for its
+/// launcher and its uninstaller, and that one takes any word it does not know for "uninstall": it would
+/// remove the app and the service. Only the app since then has its updater in this place.
 #[cfg(windows)]
-pub fn starts(app: &Path) -> bool {
-    launcher(app).is_file() || app.join("zerohead.exe").is_file()
+pub fn registers(app: &Path) -> bool {
+    let updater = app.join("app/resources/zerohead-app-update.exe");
+    updater.is_file() && launcher(app).is_file() && app.join("uninstall.exe").is_file()
 }
 
 /// The setup program for Windows works beside the app too, in a folder that `clean` knows.

@@ -13,6 +13,7 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -171,12 +173,17 @@ internal fun ListenToNotices(place: Place, desk: Desk, others: () -> List<Place>
                             val version = state.server.version
                             if (place.here && version != null && desk.system.followsUpdates) {
                                 val install = Computer(rpc).install
-                                val automatic = install.updates().mode == "auto"
                                 val used = UsedServices(desk.settings)
                                 fun now() = Clock.System.now().toEpochMilliseconds()
-                                used.saw(place.id, version, now())
+                                // Only once: to ask a Linux that was shut down meanwhile would start it.
                                 for (other in others()) versionOf(other)?.let { used.saw(other.id, it, now()) }
-                                if (desk.system.service(version, automatic, used.oldest(now()) ?: version) && automatic) install.update()
+                                while (true) {
+                                    used.saw(place.id, version, now())
+                                    val automatic = install.updates().mode == "auto"
+                                    if (desk.system.service(version, automatic, used.oldest(now()) ?: version) && automatic) install.update()
+                                    // A download can have been cut off, and the app can come out later than zerohead itself.
+                                    delay(2.hours)
+                                }
                             }
                         } catch (error: CancellationException) {
                             throw error

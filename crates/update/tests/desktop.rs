@@ -1,8 +1,9 @@
 mod common;
 
-use common::{Bucket, Fields, Server, sha256_hex};
+use common::{Behaviour, Bucket, Fields, Server, sha256_hex};
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use zerohead_update::{Outcome, PLATFORM};
 
 #[test]
@@ -56,17 +57,23 @@ fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
 }
 
 /// The setup unpacks beside the app, so what was there starts until the very end, and also when the
-/// computer was switched off between the two moves. The app of before is called `zerohead.exe`.
+/// computer was switched off between the two moves.
 #[cfg(windows)]
 #[test]
 fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
-    use zerohead_update::desktop::{repair, setup};
+    use zerohead_update::desktop::{launcher, registers, repair, setup};
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("zerohead-desktop");
     let work = root.path().join(".zerohead-setup1");
+    // As Tauri's setup leaves it: the server beside the launcher, and an uninstaller of its own.
     fs::create_dir(&app).unwrap();
-    fs::write(app.join("zerohead.exe"), "old").unwrap();
-    let old = || fs::read_to_string(app.join("zerohead.exe")).unwrap() == "old";
+    for file in ["zerohead.exe", "uninstall.exe"] {
+        fs::write(app.join(file), "old").unwrap();
+    }
+    fs::write(launcher(&app), "old").unwrap();
+    // That uninstaller must never be started by a repair: it would remove the app and the service.
+    assert!(!registers(&app));
+    let old = || fs::read_to_string(launcher(&app)).unwrap() == "old" && !registers(&app);
     let unpack = || {
         setup::begin(&app).unwrap();
         fs::create_dir(work.join("new")).unwrap();
@@ -98,6 +105,10 @@ fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
     fs::create_dir_all(work.join("new")).unwrap();
     assert!(setup::finish(&app, "1.2.3", |_| Ok(())).is_err());
     assert!(old() && work.exists());
+    // The app since then is told apart by where its updater is.
+    fs::create_dir_all(app.join("app/resources")).unwrap();
+    fs::write(app.join("app/resources/zerohead-app-update.exe"), "").unwrap();
+    assert!(registers(&app));
 }
 
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
@@ -158,6 +169,58 @@ fn only_the_signed_update_payload_of_this_system() {
         };
         assert!(file.ends_with(found.file()));
     }
+}
+
+/// The size is judged by what the server announces, before anything of it is on the disk. Installed apps
+/// keep their limit for ever, so it is well above what a release may be today.
+#[test]
+fn a_large_release_is_taken_and_a_dead_line_is_not_its_fault() {
+    use zerohead_update::Tuning;
+    use zerohead_update::desktop::{APPIMAGE_MARK, cut_off, launcher};
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    publish(&bucket, PLATFORM, "1.2.3", b"the first of many bytes");
+    let desktop = || {
+        server
+            .updater("1.2.2", &[bucket.key.public])
+            .on_platform(PLATFORM)
+            .desktop()
+    };
+    let Outcome::Available(found) = desktop().check() else {
+        panic!()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), APPIMAGE_MARK).unwrap();
+    let path = format!("releases/1.2.3/{}", found.file());
+    let fetch = |updater: zerohead_update::Updater, behaviour| {
+        server.behave(&path, behaviour);
+        let error = updater.fetch_app(&found, &app).unwrap_err();
+        let left = fs::read_dir(root.path()).unwrap().count();
+        assert_eq!(left, 1, "nothing is left beside the app");
+        error
+    };
+
+    // Each ends early, but only the last was refused for its size.
+    for length in [160_000_000, 250_000_000, 500_000_000] {
+        assert!(cut_off(&fetch(desktop(), Behaviour::Promise(length))));
+    }
+    let refused = fetch(desktop(), Behaviour::Promise(500_000_001));
+    assert!(!cut_off(&refused) && refused.to_string().contains("size limit"));
+
+    let wait = Duration::from_secs(20);
+    let quick = Tuning {
+        archive_silence: Some(Duration::from_millis(200)),
+        ..server.quick()
+    };
+    let begun = Instant::now();
+    let patient = Tuning {
+        archive_total: wait,
+        ..quick
+    };
+    let silent = fetch(desktop().with_tuning(patient), Behaviour::Silent(wait));
+    assert!(cut_off(&silent) && begun.elapsed() < wait / 2);
 }
 
 /// Only in desktop-build.yml. Apply the actual installer twice. A signed release whose

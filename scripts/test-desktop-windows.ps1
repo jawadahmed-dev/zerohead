@@ -107,20 +107,20 @@ foreach ($repair in 'login','setup') {
     if ($repair -eq 'login') {
         Login
         if (!(Test-Path $app) -or (Files) -cne $old) { $problems += 'The next login does not bring the old app back' }
-        if ((Test-Path $beside) -or $shell.CreateShortcut($menu).TargetPath -notlike '*\zerohead.exe') { $problems += 'The next login leaves something behind' }
+        if ((Test-Path $beside) -or !(Test-Path $key) -or !(Test-Path $menu)) { $problems += 'The next login leaves something behind, or takes something away' }
     } else {
         Run-App $setup '/P /UPDATE'
         Window
         if ((Test-Path $beside) -or (Test-Path "$app\zerohead.exe") -or (Get-ItemProperty $once).'zerohead-repair') { $problems += 'The next setup leaves something behind' }
     }
 }
-# And when only Windows was not told yet: its menu still names the program of before.
-$link = $shell.CreateShortcut($menu); $link.TargetPath = "$app\zerohead.exe"; $link.Save()
-Set-ItemProperty $key DisplayVersion '0.41.0'
+# And when only Windows was not told yet: its menu and its list of apps are still those of before.
+$link = $shell.CreateShortcut($menu); $link.WorkingDirectory = $app; $link.Save()
+Set-ItemProperty $key DisplayVersion '0.0.1'
 if (!(Test-Path $once)) { New-Item $once | Out-Null }
 Set-ItemProperty $once 'zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\$($index.version)-zerohead-app-update.exe`" --repair `"$beside`""
 Login
-if ($shell.CreateShortcut($menu).TargetPath -ne "$app\zerohead-desktop.exe" -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login the menu still names the old app' }
+if ($shell.CreateShortcut($menu).WorkingDirectory -eq $app -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login Windows still knows the old app' }
 Window
 
 # Links in the app's folder and in the place of the old app's data. What they point to is somebody else's.

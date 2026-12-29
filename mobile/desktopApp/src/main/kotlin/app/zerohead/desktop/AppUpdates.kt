@@ -22,7 +22,7 @@ import kotlin.concurrent.thread
 
 /**
  * Has the app follow the zerohead it is used with. The work is done by a helper outside of the app
- * (`crates/update/desktop/main.rs`), which says in one line what it found and then waits for the app's end.
+ * (`crates/update/desktop/main.rs`), which says in a line what it found and then waits for the app's end.
  */
 internal class AppUpdates(private val platform: DesktopPlatform, private val quit: () -> Unit) {
     var notice by mutableStateOf<AppUpdate?>(null)
@@ -85,35 +85,45 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
             val copy = home.resolve("${version()}-${program.fileName}")
             Files.copy(program, copy, StandardCopyOption.REPLACE_EXISTING)
             check(copy.toFile().setExecutable(true))
-            ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), "last".takeIf { target != null && attempts.gaveUp(oldest) }))
+            ProcessBuilder(listOfNotNull(copy.toString(), oldest, target?.toString(), "last".takeIf { target != null && attempts.isLast(oldest) }))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         }.getOrNull() ?: return false
         worker = child
         thread(isDaemon = true, name = "desktop update") {
-            val said = child.inputStream.bufferedReader().readLine().orEmpty().split(' ')
-            EventQueue.invokeLater { if (worker === child && answer != REMOVE) heard(child, oldest, said) }
+            val lines = child.inputStream.bufferedReader()
+            var said = lines.readLine().orEmpty()
+            val tried = said.startsWith("trying ")
+            if (tried) {
+                hear(child) { attempts.count(oldest, System.currentTimeMillis()) }
+                said = lines.readLine().orEmpty()
+            }
+            hear(child) { heard(child, oldest, said.split(' '), tried) }
         }
         return false
     }
 
-    /** The one line of the helper. None at all is a try that failed. */
-    private fun heard(child: Process, wanted: String, said: List<String>) {
+    private fun hear(child: Process, what: () -> Unit) = EventQueue.invokeLater { if (worker === child && answer != REMOVE) what() }
+
+    /** The last line of the helper. None at all is a try that failed. */
+    private fun heard(child: Process, wanted: String, said: List<String>, tried: Boolean) {
         val release = said.getOrNull(1)?.takeIf { versionNumbers(it) != null }
         when {
-            said[0] == "nothing" -> attempts.takeBack(wanted)
+            // Nothing newer, or it could not be fetched now.
+            said[0] == "nothing" -> Unit
             said[0] == "ready" && child.isAlive -> {
                 attempts.takeBack(wanted)
                 ready(child)
             }
             said[0] == "package" && release != null -> {
-                attempts.takeBack(wanted)
                 if (attempts.offer(wanted, release)) notice = AppUpdate.Package(release, { download() }, { later(release) })
             }
             said[0] == "cannot" && release != null && said.getOrNull(2) in WHY -> {
-                attempts.takeBack(wanted)
                 if (attempts.offer(wanted, release)) byHand(release, WHY.getValue(said[2]))
             }
-            attempts.gaveUp(wanted) -> byHand(release ?: wanted, AppUpdate.Why.FAILED)
+            else -> {
+                if (!tried) attempts.count(wanted, System.currentTimeMillis())
+                if (attempts.gaveUp(wanted)) byHand(release ?: wanted, AppUpdate.Why.FAILED)
+            }
         }
     }
 

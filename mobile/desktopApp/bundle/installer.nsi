@@ -75,6 +75,7 @@ Function WaitUntilClosed
   ${For} $2 1 $5
     StrCpy $3 0
     !insertmacro Look "zerohead-desktop.exe"
+    ; The server program that the app from before carried here. While it runs the folder cannot be moved.
     !insertmacro Look "zerohead.exe"
     ${If} $3 == 0
       Return
@@ -92,10 +93,9 @@ Function OpenApp
   ${GetOptions} $6 "/R" $7
   ${IfNot} ${Errors}
     SetOutPath "$PROFILE"
+    ; The one from before has the same name.
     ${If} ${FileExists} "${DIR}\zerohead-desktop.exe"
       Exec '"${DIR}\zerohead-desktop.exe"'
-    ${ElseIf} ${FileExists} "${DIR}\zerohead.exe"
-      Exec '"${DIR}\zerohead.exe"'
     ${EndIf}
   ${EndIf}
 FunctionEnd
