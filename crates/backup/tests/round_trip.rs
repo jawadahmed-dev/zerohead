@@ -365,7 +365,7 @@ fn missing_or_unreadable_key_names_the_file_instead_of_saving_unusable_credentia
     let store = Store::open(temp.path()).unwrap();
     store.create_company("Test").unwrap();
     let context = &["instance", "openrouter_key"];
-    let value = Secret::new(&zerohead_store::new_token());
+    let value = Secret::new(zerohead_store::new_token());
     store
         .set_openrouter_key(&seal(&SecretKey::generate(), context, &value).unwrap(), 1)
         .unwrap();
