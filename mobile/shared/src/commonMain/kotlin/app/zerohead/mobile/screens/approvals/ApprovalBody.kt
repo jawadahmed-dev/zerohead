@@ -11,6 +11,7 @@ import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.THREAD_WORDS
+import app.zerohead.mobile.lib.TOOL_ACTION
 import app.zerohead.mobile.lib.adapterLabel
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.askedBy
@@ -48,6 +49,7 @@ fun kindLine(approval: Approval, bot: String): String = when {
     approval.kind == "tracker_write" -> "This will update an outside tracker"
     approval.ask != null -> "$bot wants to ask ${approval.ask.botName}"
     approval.external?.connectorId == THREAD_WORDS -> "This text will leave its thread"
+    approval.external?.connectorId == TOOL_ACTION -> "${approval.external.connectorName} asks before it does this"
     approval.external != null -> "This will call an outside tool"
     approval.hire != null -> "$bot asks to hire an agent"
     approval.delete != null -> "$bot asks to delete an agent for good"
@@ -90,6 +92,10 @@ fun ApprovalBody(approval: Approval, bot: String, task: Task?, now: Long, exact:
     when {
         approval.kind == "automation_change" -> Facts(lead + automation(approval.details))
         approval.kind == "tracker_write" -> TrackerBody(approval, lead)
+        approval.external?.connectorId == TOOL_ACTION && exact != null -> {
+            Facts(lead + Fact("Tool", approval.external.connectorName) + Fact("Counts for", "This one time"))
+            Sent(exact, "This is everything ${approval.external.connectorName} said about it.")
+        }
         approval.external != null && exact != null -> {
             Facts(lead + Fact("Goes to", approval.handoff?.destination ?: approval.external.connectorName) +
                 Fact("Tool", approval.external.tool) + Fact("Counts for", "This one time"))
@@ -135,7 +141,7 @@ private fun automation(details: String): List<Fact> {
 }
 
 @Composable
-private fun Sent(exact: Live<ApprovalPayload>) {
+private fun Sent(exact: Live<ApprovalPayload>, whole: String = "This is exactly what is sent.") {
     val payload = exact.value
     when {
         payload != null && !payload.more && exact.error == null -> {
@@ -144,7 +150,7 @@ private fun Sent(exact: Live<ApprovalPayload>) {
                 when {
                     payload.hidden -> "A stored sign-in was taken out here. Everything else is word for word."
                     payload.parts.isEmpty() -> "No words are sent with it."
-                    else -> "This is exactly what is sent."
+                    else -> whole
                 } + " It allows this one time and nothing else.",
             )
         }

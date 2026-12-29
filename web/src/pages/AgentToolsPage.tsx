@@ -68,7 +68,8 @@ export function AgentToolsPage() {
   } else {
     body = (
       <ul className="tool-list">
-        {query.data.map((info) => (
+        {/* A program by its path is connected in the phone and desktop apps. */}
+        {query.data.filter((info) => info.harness !== "acp_other" || info.state === "connected").map((info) => (
           <ToolRow key={info.harness} info={info} />
         ))}
       </ul>
@@ -242,6 +243,8 @@ function ToolRow({ info }: { info: HarnessInfo }) {
           </span>
         </div>
       ) : null}
+
+      {connected ? null : info.notes?.map((note) => <p key={note} className="tool-note">{note}</p>)}
 
       {step === "install" ? (
         <div data-testid="install-ask">
