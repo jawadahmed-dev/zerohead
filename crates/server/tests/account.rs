@@ -1196,7 +1196,16 @@ async fn a_link_with_a_list_needs_the_database_that_has_it() {
         "instance.sqlite-wal",
         "instance.sqlite-shm",
     ] {
-        let _ = std::fs::remove_file(data.join(file));
+        // Windows deletes no file that is still open, and with the old database this tests nothing.
+        let gone = async {
+            while let Err(error) = std::fs::remove_file(data.join(file)) {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, gone).await.expect(file);
     }
     let server = start_in(dir).await;
     let mut client = local(&server).await;

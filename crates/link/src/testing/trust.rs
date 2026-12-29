@@ -928,6 +928,10 @@ async fn approve(
     let new = entries_of(&body);
     let mut credential_hash = None;
     let checked = inner.on_theirs(&headers, Some(&id), |asked, _, _| {
+        // One that is over never gets confirmed, so nobody may wait for it.
+        if matches!(asked.state, "refused" | "cancelled" | "expired") {
+            return Err(refused("approval_state"));
+        }
         if asked.state != "confirmed" {
             return Err(refused("not_confirmed"));
         }
