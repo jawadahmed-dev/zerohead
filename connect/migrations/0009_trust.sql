@@ -7,7 +7,21 @@ CREATE TABLE trust_heads (
   count INTEGER NOT NULL,
   installations INTEGER NOT NULL,
   trusted INTEGER NOT NULL,
+  recovery_id TEXT NOT NULL,
   first_computer_id TEXT
+);
+
+-- Existing accounts can have unconfirmed addresses and real linked computers.
+CREATE TABLE trust_before (user_id TEXT PRIMARY KEY NOT NULL REFERENCES user(id) ON DELETE CASCADE);
+INSERT INTO trust_before SELECT id FROM user;
+
+-- Opt in only sessions issued by a direct sign-in. Old and device-code sessions are not fresh.
+ALTER TABLE session ADD COLUMN direct_sign_in INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE trust_list_ids (
+  user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  list_id TEXT NOT NULL,
+  PRIMARY KEY (user_id, list_id)
 );
 
 -- Exists only between the first and last statements of a batch. A failed comparison
@@ -22,6 +36,10 @@ CREATE TABLE trust_entries (
   bytes BLOB NOT NULL,
   PRIMARY KEY (user_id, list_id, number)
 );
+CREATE TRIGGER trust_new_list AFTER INSERT ON trust_entries WHEN NEW.number = 0
+BEGIN
+  INSERT INTO trust_list_ids (user_id, list_id) VALUES (NEW.user_id, NEW.list_id);
+END;
 
 ALTER TABLE devices ADD COLUMN key_id TEXT;
 ALTER TABLE devices ADD COLUMN sign_public_key TEXT;
@@ -33,11 +51,14 @@ CREATE UNIQUE INDEX devices_sign_key ON devices(user_id, key_id) WHERE key_id IS
 CREATE INDEX devices_joined_session ON devices(joined_session) WHERE joined_session IS NOT NULL;
 
 ALTER TABLE computers ADD COLUMN server_id TEXT;
+ALTER TABLE computers ADD COLUMN local_app TEXT;
+ALTER TABLE computers ADD COLUMN local_app_until INTEGER;
 ALTER TABLE computers ADD COLUMN attached_device_id TEXT REFERENCES devices(id) ON DELETE SET NULL;
 ALTER TABLE computers ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'waiting', 'rejoin'));
 ALTER TABLE computers ADD COLUMN reserved_by TEXT;
 ALTER TABLE computers ADD COLUMN first_trust_proof INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX computers_waiting ON computers(created_at) WHERE state = 'waiting';
+CREATE INDEX computers_local_app_expiry ON computers(local_app_until) WHERE local_app_until IS NOT NULL;
 CREATE INDEX computers_attached_device ON computers(attached_device_id);
 
 CREATE TABLE trust_legacy_accounts (
@@ -66,6 +87,7 @@ CREATE TABLE trust_approvals (
   expires_at INTEGER NOT NULL,
   state TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
+  refused_by_owner INTEGER NOT NULL DEFAULT 0,
   list_id TEXT,
   head TEXT,
   approver TEXT,
@@ -120,6 +142,17 @@ CREATE TABLE trust_waits (
 CREATE INDEX trust_waits_due ON trust_waits(at);
 CREATE INDEX trust_wait_session ON trust_waits(asking_session);
 CREATE INDEX trust_codes_expiry ON trust_codes(expires_at);
+
+-- Applies to changing a known password too. An email reset also sweeps sessions and
+-- any first-confirmation registrations in the post-password hook.
+CREATE TRIGGER trust_password_changed AFTER UPDATE OF password ON account
+WHEN NEW.password IS NOT NULL AND NEW.password IS NOT OLD.password
+BEGIN
+  DELETE FROM trust_waits WHERE user_id = NEW.userId AND kind = 'restart';
+  UPDATE trust_approvals SET active = 0, state = 'cancelled', credential_hash = NULL
+    WHERE user_id = NEW.userId AND active = 1;
+  DELETE FROM trust_codes WHERE user_id = NEW.userId;
+END;
 
 CREATE TABLE trust_closed (
   id TEXT PRIMARY KEY NOT NULL,

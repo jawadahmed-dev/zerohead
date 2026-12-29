@@ -135,7 +135,7 @@ export async function getAccountUsage(
 
 export async function registerComputer(
   db: D1Database,
-  input: { userId: string; name: unknown; publicKey: unknown; serverId?: unknown; requester?: string },
+  input: { userId: string; name: unknown; publicKey: unknown; serverId?: unknown; requester: string; sessionId: string | null },
 ): Promise<{ computer: ComputerRecord; credential: string }> {
   const name = validateDisplayName(input.name);
   if (typeof input.publicKey !== "string") {
@@ -163,7 +163,9 @@ export async function registerComputer(
          AND NOT EXISTS (SELECT 1 FROM devices WHERE credential_hash = ?5)
          AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?5)
          AND (SELECT count(*) FROM computers WHERE user_id = ?2 AND state = ?7
-           AND (?7 != 'waiting' OR (reserved_by = ?9 AND created_at > ?6 - 86400000))) < ?10`,
+           AND (?7 != 'waiting' OR (reserved_by = ?9 AND created_at > ?6 - 86400000))) < ?10
+         AND (EXISTS (SELECT 1 FROM session WHERE id = ?11 AND userId = ?2)
+           OR EXISTS (SELECT 1 FROM devices WHERE user_id = ?2 AND 'device:' || id = ?9 AND credential_hash IS NOT NULL))`,
     )
     .bind(
       id,
@@ -176,10 +178,15 @@ export async function registerComputer(
       waiting ? server : null,
       waiting ? input.requester : null,
       waiting ? 5 : plan.max_computers,
+      input.sessionId,
     )
     .run();
 
   if ((insertResult.meta.changes ?? 0) === 0) {
+    const stillHere = await db.prepare(`SELECT 1 FROM session WHERE id = ? AND userId = ?
+      UNION ALL SELECT 1 FROM devices WHERE user_id = ? AND 'device:' || id = ? AND credential_hash IS NOT NULL`)
+      .bind(input.sessionId, input.userId, input.userId, input.requester).first();
+    if (!stillHere) throw new ConnectError(401, "unauthenticated", "Sign in again");
     if (waiting) throw new ConnectError(409, "too_many_waiting_computers", "Five computers are waiting already");
     if (await hasList(db, input.userId)) throw approvalNeeded();
     const usage = await getAccountUsage(db, input.userId);
@@ -303,12 +310,13 @@ export async function renameComputer(
     .prepare(
       `UPDATE computers
        SET name = ?, updated_at = ?
-       WHERE id = ? AND user_id = ?`,
+       WHERE id = ? AND user_id = ? AND server_id IS NULL AND state = 'active'`,
     )
     .bind(name, now, computerId, userId)
     .run();
 
   if ((res.meta.changes ?? 0) === 0) {
+    if (await getComputerForUser(db, userId, computerId)) throw approvalNeeded();
     throw new ConnectError(404, "computer_not_found", "Computer not found");
   }
 
@@ -336,7 +344,7 @@ export async function deleteComputer(
 
 export async function registerDevice(
   db: D1Database,
-  input: { userId: string; name: unknown; publicKey: unknown },
+  input: { userId: string; name: unknown; publicKey: unknown; sessionId: string },
 ): Promise<DeviceRecord> {
   const name = validateDisplayName(input.name);
   if (typeof input.publicKey !== "string") {
@@ -353,7 +361,8 @@ export async function registerDevice(
       `INSERT INTO devices (id, user_id, name, public_key, public_key_hash, created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM devices WHERE user_id = ? AND computer_id IS NULL) < ?
-         AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)`,
+         AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)
+         AND EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?2)`,
     )
     .bind(
       id,
@@ -365,10 +374,14 @@ export async function registerDevice(
       now,
       input.userId,
       plan.max_devices,
+      input.sessionId,
     )
     .run();
 
   if ((insertResult.meta.changes ?? 0) === 0) {
+    if (!await db.prepare(`SELECT 1 FROM session WHERE id = ? AND userId = ?`).bind(input.sessionId, input.userId).first()) {
+      throw new ConnectError(401, "unauthenticated", "Sign in again");
+    }
     if (await hasList(db, input.userId)) throw approvalNeeded();
     const usage = await getAccountUsage(db, input.userId);
     throw new ConnectError(

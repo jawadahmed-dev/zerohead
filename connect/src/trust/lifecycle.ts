@@ -2,7 +2,7 @@
  * execution: a cancellation or a newer request wins over an old cron read. */
 import { codeAllowance, digits, letter } from "../account/codes.js";
 import { CODE_TRIES, createAuth, randomDigits } from "../auth.js";
-import { hmacSha256Hex, toArrayBuffer } from "../crypto/encoding.js";
+import { hexDecode, hmacSha256Hex, sha256Hex, toArrayBuffer } from "../crypto/encoding.js";
 import { callResend, mailSettings, ok, type ResendFetch } from "../email/send.js";
 import type { Env } from "../env.js";
 import { ConnectError } from "../errors.js";
@@ -11,7 +11,7 @@ import { parseEntry, TrustError } from "./entry.js";
 import { TrustList } from "./list.js";
 import { PRUNE } from "./history.js";
 import { disconnect, emailNotice } from "./notify.js";
-import { Change, checkOwner, current, moved, notHere, refused, summary, verified } from "./store.js";
+import { Change, checkNext, checkOwner, current, moved, notHere, refused, summary, verified } from "./store.js";
 
 type Kind = "restart" | "delete";
 type Wait = { user_id: string; id: string; kind: Kind; at: number; asked_at: number;
@@ -65,8 +65,9 @@ export async function cancelWait(c: Ctx, kind: Kind) {
   const user = device?.user_id ?? auth!.user.id;
   const change = new Change(db, user);
   if (device) change.deviceCaller(device.id, kind === "restart");
-  change.require(`EXISTS (SELECT 1 FROM trust_waits WHERE user_id = ? AND kind = ? AND (? = 1 OR requester = ?))`,
-    user, kind, Number(!!device || kind === "delete"), auth?.requester ?? null);
+  change.require(`EXISTS (SELECT 1 FROM trust_waits WHERE user_id = ? AND kind = ? AND
+    (? = 1 OR requester = ? OR (first_start = 1 AND ? = 1)))`,
+    user, kind, Number(!!device || kind === "delete"), auth?.requester ?? null, Number(!!auth?.user.email_confirmed));
   change.write(`DELETE FROM trust_waits WHERE user_id = ? AND kind = ?`, user, kind);
   return { user, cancelled: await change.commit() };
 }
@@ -83,7 +84,7 @@ export async function askRestart(c: Ctx, body: Record<string, unknown>) {
   if (!old && !await db.prepare(`SELECT 1 WHERE ${lost}`).bind(user.id).first()) {
     throw new ConnectError(409, "no_list", "There is no list to restart");
   }
-  if (old?.id === list.id) refused("used_before");
+  if (await db.prepare(`SELECT 1 FROM trust_list_ids WHERE user_id = ? AND list_id = ?`).bind(user.id, list.id).first()) refused("used_before");
   await consumeCode(c.env, user, "restart", body.code);
   const now = Date.now();
   const wait = await db.prepare(`INSERT INTO trust_waits (user_id, id, kind, requester, at, asked_at, entry, credential_hash, asking_session, first_start)
@@ -94,9 +95,10 @@ export async function askRestart(c: Ctx, body: Record<string, unknown>) {
       AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?8)
       AND NOT EXISTS (SELECT 1 FROM computers WHERE credential_hash = ?8)
       AND EXISTS (SELECT 1 FROM session WHERE id = ?11 AND userId = ?1)
+      AND NOT EXISTS (SELECT 1 FROM trust_list_ids WHERE user_id = ?1 AND list_id = ?13)
     ON CONFLICT(user_id,kind) DO NOTHING RETURNING *`)
     .bind(user.id, id, requester, now - 30 * DAY, now + RESTART_DELAY, now, toArrayBuffer(raw), hash, old?.id ?? null,
-      list.devices[0]!.id, sessionId, now + RESTART_DELAY)
+      list.devices[0]!.id, sessionId, now + RESTART_DELAY, list.id)
     .first<Wait>();
   if (!wait) {
     if (await db.prepare(`SELECT 1 FROM trust_waits WHERE user_id = ? AND kind = 'restart'`).bind(user.id).first()) {
@@ -112,23 +114,28 @@ async function restart(env: Env, wait: Wait, now: number) {
   const user = wait.user_id, change = new Change(env.DB, user);
   const raw = new Uint8Array(wait.entry!), list = await TrustList.start(raw);
   checkOwner(env, user, list);
+  const recoveryId = await sha256Hex(hexDecode(list.recoveryKey));
+  change.require(`NOT EXISTS (SELECT 1 FROM trust_list_ids WHERE user_id = ? AND list_id = ?)`, user, list.id);
   change.require(`EXISTS (SELECT 1 FROM trust_waits WHERE id = ? AND kind = 'restart' AND at <= ?)`, wait.id, now);
   if (wait.first_start) {
     change.require(`NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?)
       AND NOT EXISTS (SELECT 1 FROM computers WHERE user_id = ? AND first_trust_proof = 1)`, user, user);
-    change.write(`INSERT INTO trust_heads (user_id, list_id, head, count, installations, trusted)
-      SELECT ?, ?, ?, 1, 1, 1 WHERE 1`, user, list.id, list.head);
+    change.write(`INSERT INTO trust_heads (user_id, list_id, head, count, installations, trusted, recovery_id)
+      SELECT ?, ?, ?, 1, 1, 1, ? WHERE 1`, user, list.id, list.head, recoveryId);
     change.write(`DELETE FROM pairing_codes WHERE computer_id IN (SELECT id FROM computers WHERE user_id = ?)`, user);
   }
   change.write(`INSERT INTO trust_disconnects (mutation, computer_id, kind) SELECT ?, id, 'rejoin'
     FROM computers WHERE user_id = ? AND state = 'active'`, change.id, user);
   change.write(`DELETE FROM computers WHERE user_id = ? AND state = 'waiting'`, user);
-  change.write(`UPDATE computers SET state = 'rejoin', attached_device_id = NULL WHERE user_id = ?`, user);
+  change.write(`UPDATE computers SET state = 'rejoin', attached_device_id = NULL, local_app = NULL, local_app_until = NULL WHERE user_id = ?`, user);
+  change.write(`UPDATE devices SET joined_session = NULL WHERE user_id = ?`, user);
+  change.write(`DELETE FROM session WHERE userId = ? AND id IS NOT ?`, user, wait.asking_session);
+  change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
   change.write(`DELETE FROM devices WHERE user_id = ?`, user);
   change.write(`DELETE FROM trust_approvals WHERE user_id = ?`, user);
   change.write(`DELETE FROM trust_entries WHERE user_id = ?`, user);
   change.write(`UPDATE trust_heads SET list_id = ?, head = ?, count = 1, installations = 1, trusted = 1,
-    first_computer_id = NULL WHERE user_id = ?`, list.id, list.head, user);
+    first_computer_id = NULL, recovery_id = ? WHERE user_id = ?`, list.id, list.head, recoveryId, user);
   change.append(list, raw);
   await change.addDevice(list.devices[0]!, digest(wait.credential_hash), now, wait.asking_session);
   change.write(`DELETE FROM trust_waits WHERE id = ?`, wait.id);
@@ -162,10 +169,13 @@ export async function close(c: Ctx, body: Record<string, unknown>, send: ResendF
   const auth = typeof token === "string" && token.length <= 512 && !/^zh[cdr]_/.test(token)
     ? await createAuth(c.env).api.getSession({ headers: new Headers({ Authorization: `Bearer ${token}` }) }) : null;
   const now = Date.now();
-  if (!auth || auth.user.id !== user || now - auth.session.createdAt.getTime() > TEN_MINUTES) {
+  if (!auth || auth.user.id !== user || now - auth.session.createdAt.getTime() > TEN_MINUTES ||
+      !await c.env.DB.prepare(`SELECT 1 FROM session WHERE id = ? AND userId = ? AND direct_sign_in = 1`)
+        .bind(auth.session.id, user).first()) {
     throw new ConnectError(403, "fresh_session_needed", "Sign in again first");
   }
   const raw = bytes(body.entry);
+  await checkNext(c.env.DB, user, raw, check, device.key_id);
   const list = await verified(c.env, user);
   const entry = check ? (await list.checkUnsigned([raw]).catch(error => {
     if (error instanceof TrustError && error.refusal === "not_next") moved(summary(list));
@@ -178,7 +188,7 @@ export async function close(c: Ctx, body: Record<string, unknown>, send: ResendF
   const change = new Change(c.env.DB, user);
   change.deviceCaller(device.id, true);
   change.require(`EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ? AND head = ?)
-    AND EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, user, entry.previous, auth.session.id, user);
+    AND EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ? AND direct_sign_in = 1)`, user, entry.previous, auth.session.id, user);
   if (check) {
     if (!await change.possible()) moved(await current(c.env.DB, user));
     return;
@@ -190,11 +200,13 @@ export async function close(c: Ctx, body: Record<string, unknown>, send: ResendF
 async function dueDeletion(env: Env, wait: Wait, now: number) {
   const change = new Change(env.DB, wait.user_id);
   change.require(`EXISTS (SELECT 1 FROM trust_waits WHERE id = ? AND kind = 'delete' AND at <= ?)`, wait.id, now);
-  if (wait.at === wait.asked_at) {
+  // A retry can move `at` forward by an hour. It must not skip the seven-day guard.
+  const early = now < wait.asked_at + 7 * DAY;
+  if (early) {
     change.require(`NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?)
       AND NOT EXISTS (SELECT 1 FROM trust_legacy_accounts WHERE user_id = ?)`, wait.user_id, wait.user_id);
   }
-  if (!await erase(env, change, now) && wait.at === wait.asked_at) {
+  if (!await erase(env, change, now) && early) {
     // A computer or a first list arrived after the request. It gets the full cancellation period.
     await env.DB.prepare(`UPDATE trust_waits SET at = ? WHERE id = ?`).bind(now + 7 * DAY, wait.id).run();
   }
@@ -253,6 +265,8 @@ export async function runTrustCron(env: Env, now = Date.now()) {
       .bind(now - 3_000_000).run(),
     () => db.prepare(`DELETE FROM computers WHERE id IN (SELECT id FROM computers WHERE state = 'waiting' AND created_at <= ? LIMIT 500)`)
       .bind(now - DAY).run(),
+    () => db.prepare(`UPDATE computers SET local_app = NULL, local_app_until = NULL WHERE id IN
+      (SELECT id FROM computers WHERE local_app_until <= ? LIMIT 500)`).bind(now).run(),
     () => db.prepare(`DELETE FROM trust_revoked WHERE rowid IN (SELECT rowid FROM trust_revoked WHERE expires_at <= ? LIMIT 500)`)
       .bind(now).run(),
     () => db.prepare(`DELETE FROM trust_closed WHERE id IN (SELECT id FROM trust_closed WHERE expires_at <= ? LIMIT 100)`)

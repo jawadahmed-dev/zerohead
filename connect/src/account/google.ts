@@ -146,7 +146,7 @@ export async function exchangeCode(env: Env, code: unknown, verifier: unknown, n
   if (!row || Date.parse(row.expiresAt) <= now) throw refused();
   const { userId, challenge } = JSON.parse(row.value) as { userId: string; challenge: string };
   if (base64UrlEncode(await sha256(utf8Encode(verifier))) !== challenge) throw refused();
-  const { internalAdapter } = await createAuth(env).$context;
+  const { internalAdapter } = await createAuth(env, { googleExchange: true }).$context;
   const user = await internalAdapter.findUserById(userId);
   const session = user && (await internalAdapter.createSession(userId));
   if (!user || !session) throw refused();

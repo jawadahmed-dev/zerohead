@@ -74,8 +74,9 @@ export async function requestApproval(c: Ctx, body: Record<string, unknown>) {
   change.require(`NOT EXISTS (SELECT 1 FROM trust_approvals WHERE ${blocked})`, ...blockedArgs);
   change.require(`(SELECT count(*) FROM trust_approvals WHERE user_id = ? AND requester = ? AND expires_at > ?) < 5`,
     userId, requester, expires_at - HOUR);
-  if (sessionId) change.require(`(SELECT count(*) FROM trust_approvals WHERE user_id = ? AND requester LIKE 'session:%'
-    AND expires_at > ?) < 20 AND EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, userId, expires_at - HOUR, sessionId, userId);
+  if (sessionId) change.require(`(SELECT count(*) < 60 AND count(*) FILTER (WHERE refused_by_owner = 0) < 20
+    FROM trust_approvals WHERE user_id = ? AND requester LIKE 'session:%' AND expires_at > ?)
+    AND EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, userId, expires_at - HOUR, sessionId, userId);
   if (requester.startsWith("device:")) change.deviceCaller(requester.slice(7));
   if (requester.startsWith("computer:")) change.require(`EXISTS (SELECT 1 FROM computers WHERE user_id = ? AND id = ?)`,
     userId, requester.slice(9));
@@ -191,7 +192,7 @@ export async function decide(c: Ctx, id: string, open?: Record<string, unknown>)
     }
     return pending(db, user);
   }
-  change.write(`UPDATE trust_approvals SET state = 'refused', active = 0 WHERE id = ?`, id);
+  change.write(`UPDATE trust_approvals SET state = 'refused', active = 0, refused_by_owner = 1 WHERE id = ?`, id);
   change.write(`DELETE FROM session WHERE id = ? AND userId = ?`, row.asking_session, user);
   if (!await change.commit()) wrongState();
   return approvalView({ ...row, state: "refused" });

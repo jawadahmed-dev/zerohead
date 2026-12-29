@@ -4,16 +4,32 @@ import { getDeviceForUser, type DeviceRecord } from "../db/repository.js";
 import { getIssuer, type Env } from "../env.js";
 import { ConnectError } from "../errors.js";
 import { DAY, digest, equal } from "./access.js";
-import { TrustError, type HostRecord } from "./entry.js";
+import { parseEntry, TrustError, type HostRecord } from "./entry.js";
 import { TrustList, type TrustDevice } from "./list.js";
 import { keepPrefix } from "./history.js";
 
 export type Head = { id: string; head: string; count: number };
+export const MAX_ENTRIES = 1000;
 const HEAD = `SELECT list_id AS id, head, count FROM trust_heads WHERE user_id = ?`;
 export const ACTIVE = `active = 1 AND expires_at > ?`;
 
 export function current(db: D1Database, user: string) {
   return db.prepare(HEAD).bind(user).first<Head>();
+}
+
+/** A cheap rejection only. The caller must still verify the complete chain and compare
+ * the head again in the final batch. The unsigned path parses the same bytes as §17. */
+export async function checkNext(db: D1Database, user: string, raw: Uint8Array, unsigned: boolean,
+  signer: string | null) {
+  const first = await parseEntry(unsigned ? new Uint8Array([...raw, ...new Uint8Array(64)]) : raw);
+  const head = await db.prepare(`SELECT list_id AS id, head, count, recovery_id FROM trust_heads WHERE user_id = ?`)
+    .bind(user).first<Head & { recovery_id: string }>();
+  if (!head) moved(null);
+  if (first.number !== head.count || first.previous !== head.head) moved({ id: head.id, head: head.head, count: head.count });
+  if (first.signer !== (signer ?? head.recovery_id)) refused("unknown_signer");
+  if (head.count >= MAX_ENTRIES && !["recover", "remove_device", "remove_host", "close"].includes(first.body.kind)) {
+    refused("list_full");
+  }
 }
 
 export function summary(list: TrustList): Head {
@@ -194,18 +210,21 @@ export class Change {
   }
 }
 
-/** An app joins a zerohead that is in the list already. Both are one installation from then on. */
+/** Only the computer can vouch for the app beside it. Consume the grant in the same
+ * transaction as the entry, so a preflight cannot spend it. */
 export function join(change: Change, host: HostRecord, now: number) {
   const args = [change.user, host.computerId, base64UrlEncode(hexDecode(host.hostKey)), host.serverId];
   const same = `user_id = ? AND id = ? AND public_key = ? AND server_id = ? AND state = 'active'`;
-  change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same})`, ...args);
-  change.write(`UPDATE computers SET updated_at = ?, attached_device_id =
+  change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same} AND local_app = ? AND local_app_until > ?)`,
+    ...args, host.app, now);
+  change.write(`UPDATE computers SET updated_at = ?, local_app = NULL, local_app_until = NULL, attached_device_id =
     (SELECT id FROM devices WHERE user_id = ? AND key_id = ?) WHERE ${same}`, now, change.user, host.app, ...args);
 }
 
 export function installations(list: Pick<TrustList, "devices" | "hosts">): number {
   const apps = new Set(list.devices.map(device => device.id));
-  return list.devices.length + list.hosts.filter(host => !host.app || !apps.has(host.app)).length;
+  for (const host of list.hosts) if (host.app) apps.delete(host.app);
+  return list.hosts.length + apps.size;
 }
 
 export async function checkLimit(db: D1Database, user: string, before: number, after: number) {
@@ -233,8 +252,8 @@ export async function start(env: Env, user: string, raw: Uint8Array, hash: strin
     (NOT EXISTS (SELECT 1 FROM trust_legacy_accounts WHERE user_id = ?) OR
       EXISTS (SELECT 1 FROM computers WHERE user_id = ? AND id = ? AND first_trust_proof = 1))`,
     user, user, user, legacy?.id ?? null);
-  change.write(`INSERT INTO trust_heads (user_id, list_id, head, count, installations, trusted, first_computer_id)
-    SELECT ?, ?, ?, 1, 1, 1, ? WHERE 1`, user, list.id, list.head, legacy?.id ?? null);
+  change.write(`INSERT INTO trust_heads (user_id, list_id, head, count, installations, trusted, first_computer_id, recovery_id)
+    SELECT ?, ?, ?, 1, 1, 1, ?, ? WHERE 1`, user, list.id, list.head, legacy?.id ?? null, await sha256Hex(hexDecode(list.recoveryKey)));
   change.write(`DELETE FROM pairing_codes WHERE computer_id IN (SELECT id FROM computers WHERE user_id = ?) AND redeemed_at IS NULL`, user);
   change.append(list, raw);
   change.require(`EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, sessionId, user);
