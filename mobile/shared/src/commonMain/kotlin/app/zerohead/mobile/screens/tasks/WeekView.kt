@@ -88,7 +88,7 @@ private fun WeekPage(here: Here, width: Dp, top: @Composable () -> Unit) {
         item {
             val add: @Composable () -> Unit = { OutlineButton("Add something regular", icon = Lucide.Plus) { creating = true } }
             if (desk && width >= 760.dp) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-                Box(Modifier.weight(1f)) { top() }
+                Column(Modifier.weight(1f)) { top() }
                 Box(Modifier.padding(bottom = 8.dp)) { add() }
             } else {
                 top()

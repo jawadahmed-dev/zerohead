@@ -10,12 +10,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.DeskRow
 import app.zerohead.mobile.desktop.Tiles
 import app.zerohead.mobile.desktop.throughRows
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.model.LensPart
 import app.zerohead.mobile.model.SavedLens
 import app.zerohead.mobile.parts.*
@@ -127,10 +131,10 @@ private fun ViewDetail(here: Here, lens: SavedLens, acts: @Composable () -> Unit
                         val task = here.all.tasks.value.orEmpty().firstOrNull { it.id == ref.id }
                         val agent = here.all.agentList.firstOrNull { it.id == ref.id }
                         when (ref.kind) {
-                            "task" -> if (task != null) ListRow(task.title, task.status, { here.go(TaskRoute(task.id)) }) else Note("Task unavailable.")
-                            "agent" -> if (agent != null) ListRow(agent.name, agent.status, { here.go(AgentRoute(agent.id)) }) else Note("Agent unavailable.")
+                            "task" -> if (task != null) Line(task.title, taskStatus(task.status), { here.go(TaskRoute(task.id)) }) else Note("Task unavailable.")
+                            "agent" -> if (agent != null) Line(agent.name, capitalize(agent.status), { here.go(AgentRoute(agent.id)) }) else Note("Agent unavailable.")
                             "team" -> Text(here.all.teams.value.orEmpty().firstOrNull { it.id == ref.id }?.name ?: "Team unavailable.")
-                            "routine" -> ListRow("Routine", null, { here.go(RoutineRoute(ref.id)) })
+                            "routine" -> Line("Routine", null, { here.go(RoutineRoute(ref.id)) })
                             else -> Note(ref.kind)
                         }
                     }
@@ -141,6 +145,10 @@ private fun ViewDetail(here: Here, lens: SavedLens, acts: @Composable () -> Unit
     }
     if (!desk) PlainButton("Refresh") { evaluated.refresh() }
 }
+
+@Composable
+private fun Line(title: String, note: String?, open: () -> Unit) =
+    if (Zh.desk) DeskRow(AnnotatedString(title), open) { if (note != null) Note(note) } else ListRow(title, note, open)
 
 /** The first column is what a row is about, and the others are its numbers. */
 @Composable

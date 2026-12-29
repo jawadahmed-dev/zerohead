@@ -133,7 +133,7 @@ private fun RoutineList(here: Here, width: Dp) {
                 Note("Nothing runs on a schedule yet. New routine makes one, such as a morning check every weekday.")
             } else {
                 item {
-                    Actions {
+                    Actions(if (desk) Modifier.padding(top = 12.dp) else Modifier) {
                         listOf("all" to "All", "active" to "Active", "paused" to "Paused").forEach { (value, label) ->
                             Chip(label, show == value, Modifier.widthIn(min = Finger)) { show = value }
                         }
@@ -323,7 +323,7 @@ fun RoutineScreen(here: Here, id: String) {
                     }
                     PlainButton("Delete", enabled = !work.busy) { asking = "delete" }
                 }
-                routine.lastNote?.let { Note(it + (routine.lastAt?.let { at -> " ${dueWords(at, routine.timeZone, here.all.now)}." } ?: "")) }
+                routine.lastNote?.let { Note(it + (routine.lastAt?.let { at -> " ${dueWords(at, routine.timeZone, here.all.now)}." } ?: ""), if (Zh.desk) Modifier.padding(top = 8.dp) else Modifier) }
                 notice?.let { Alert(it, tone = AlertTone.SUCCESS) }
                 Trouble(work.error)
                 Label("What to do")
@@ -337,7 +337,7 @@ fun RoutineScreen(here: Here, id: String) {
                     }
                 }
                 Label("Settings")
-                Note("Press a line to change it.")
+                Note("Press a line to change it.", if (Zh.desk) Modifier.padding(bottom = 8.dp) else Modifier)
                 Hairline()
                 for ((field, label, value) in listOf(
                     Triple("title", "Title", routine.title), Triple("agent_id", "Agent", agentName),

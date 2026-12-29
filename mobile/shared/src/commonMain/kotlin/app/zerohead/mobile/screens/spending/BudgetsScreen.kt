@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
@@ -42,7 +43,7 @@ internal fun SpendingTabs(here: Here, selected: String) {
             "costs" -> if (selected == "budgets") here.go(CostsRoute) else here.replace(CostsRoute)
             "usage" -> if (selected == "budgets") here.go(UsageRoute) else here.replace(UsageRoute)
         }
-    }, Modifier.padding(bottom = if (Zh.desk) 22.dp else 16.dp), raised = true)
+    }, if (Zh.desk) Modifier.padding(bottom = 22.dp).widthIn(max = 420.dp) else Modifier.padding(bottom = 16.dp), raised = true)
 }
 
 @Composable
@@ -170,7 +171,7 @@ private fun BudgetCard(
     if (Zh.desk) return Card {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                if (open == null) Text(title, style = Zh.type.strong) else Text(title, Modifier.press(onClick = open), Zh.type.strong)
+                if (open == null) Text(title, style = Zh.type.strong) else CenterLine(Modifier.press(onClick = open).widthIn(min = Finger)) { Text(title, style = Zh.type.strong) }
                 if (company) {
                     val none = total.pricedE7 == 0L && total.hasUnpriced
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

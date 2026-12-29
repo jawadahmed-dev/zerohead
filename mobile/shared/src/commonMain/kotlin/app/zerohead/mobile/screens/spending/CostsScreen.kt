@@ -3,6 +3,11 @@ package app.zerohead.mobile.screens.spending
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -31,7 +36,7 @@ fun CostsScreen(here: Here) {
         item {
             SpendingTabs(here, "costs")
             SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
-            Inset(listOf(Option("this_month", "This month"), Option("last_month", "Last month"), Option("last_7_days", "Last 7 days")), period, { period = it }, raised = true)
+            Inset(listOf(Option("this_month", "This month"), Option("last_month", "Last month"), Option("last_7_days", "Last 7 days")), period, { period = it }, if (desk) Modifier.widthIn(max = 420.dp) else Modifier, raised = true)
             Note("${utcWords(from)} to ${utcWords(to)} (end not included)", Modifier.padding(top = 4.dp, bottom = 12.dp))
         }
         live(byAgent, "Loading costs…") { agents ->
@@ -41,7 +46,14 @@ fun CostsScreen(here: Here) {
                 } else {
                     val total = totalCosts(agents)
                     item {
-                        Card {
+                        if (desk) Card {
+                            Row(horizontalArrangement = Arrangement.spacedBy(44.dp)) {
+                                Total("Priced total", if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7))
+                                if (total.hasEstimated) Total("Estimated total", money(total.estimatedE7))
+                            }
+                            if (total.pricedE7 > 0) Note(ROUNDED_UP)
+                            About(total, agents)
+                        } else Card {
                             Note("Priced total")
                             Text(if (total.pricedE7 == 0L && (total.hasUnpriced || total.hasEstimated)) "no priced usage" else money(total.pricedE7),
                                 style = Zh.type.field)
@@ -49,11 +61,8 @@ fun CostsScreen(here: Here) {
                             if (total.hasEstimated) {
                                 Note("Estimated total")
                                 Text(money(total.estimatedE7), style = Zh.type.field)
-                                Alert("Estimates come from runs that ended without reporting usage. They are counted against budgets and kept separate from priced spend.", tone = AlertTone.WARNING)
                             }
-                            if (total.hasUnpriced) Alert("Some usage has no price reported (${countTokens(agents.sumOf { it.unpricedInputTokens })} input / " +
-                                "${countTokens(agents.sumOf { it.unpricedOutputTokens })} output tokens). It appears as tokens in its own column and is not part of the dollar total.",
-                                tone = AlertTone.WARNING)
+                            About(total, agents)
                         }
                     }
                     val agentTable: @Composable () -> Unit = {
@@ -76,6 +85,21 @@ fun CostsScreen(here: Here) {
             }
         }
     }
+}
+
+@Composable
+private fun Total(label: String, sum: String) = Column(Modifier.semantics(mergeDescendants = true) {}) {
+    Note(label)
+    Text(sum, style = Zh.type.field.copy(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight(650)))
+}
+
+/** What the totals leave out. */
+@Composable
+private fun About(total: CostTotals, agents: List<CostRow>) {
+    if (total.hasEstimated) Alert("Estimates come from runs that ended without reporting usage. They are counted against budgets and kept separate from priced spend.", tone = AlertTone.WARNING)
+    if (total.hasUnpriced) Alert("Some usage has no price reported (${countTokens(agents.sumOf { it.unpricedInputTokens })} input / " +
+        "${countTokens(agents.sumOf { it.unpricedOutputTokens })} output tokens). It appears as tokens in its own column and is not part of the dollar total.",
+        tone = AlertTone.WARNING)
 }
 
 @Composable

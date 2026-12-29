@@ -34,14 +34,14 @@ class WorkScreensTest {
 
     private val screens: Map<String, TestPhone.(TestDesk) -> Unit> = mapOf(
         "inbox" to { place("Inbox"); see("Which colour should the housing be?") },
-        "inbox-item" to { place("Inbox"); press("The price comparison is ready"); see("Alpine") },
+        "inbox-item" to { place("Inbox"); scrollTo("The price comparison is ready"); press("The price comparison is ready"); see("Alpine") },
         "approvals" to { place("Approvals"); see("Delete the old test data") },
         "approval" to { place("Approvals"); press("Send the order to the supplier"); see("Please send 30 housings to our workshop.") },
         "runs" to { place("Runs"); see("The first page has its text") },
         "run" to { place("Runs"); press("Nia on Write the text of the first page"); see("Two pictures are still missing.") },
-        "team" to { press("Teams and settings"); see("New agent") },
-        "agent" to { press("Teams and settings"); see("New agent"); press("Bo"); see("Talk to") },
-        "week" to { press("Tasks"); press("Every week"); see("Next up") },
+        "team" to { see("Spent this month"); press("Team"); see("New agent") },
+        "agent" to { see("Spent this month"); press("Team"); see("New agent"); press("Bo"); see("Talk to") },
+        "week" to { press("Tasks"); press("Every week"); see("Look at the shop") },
         "routines" to { place("Routines"); see("Friday numbers") },
         "routine" to { place("Routines"); press("Morning brief"); see("Tasks it made") },
         "projects" to { place("Projects"); see("Housing drawings") },
@@ -80,7 +80,8 @@ class WorkScreensTest {
     private fun TestPhone.focused(): String = ui.onAllNodes(isFocused()).fetchSemanticsNodes().joinToString { it.config.toString() }
 
     private fun TestPhone.team() {
-        press("Teams and settings")
+        see("Spent this month")
+        press("Team")
         see("New agent")
     }
 
@@ -156,7 +157,7 @@ class WorkScreensTest {
         assertTrue(row in focused(), "and the first one again: ${focused()}")
         key(at, Key.Enter)
         see("Two pictures are still missing.")
-        key(at, Key.Escape)
+        escape()
         gone("Hide the list")
         assertTrue(row in focused(), "the row it was opened from has the focus: ${focused()}")
     }

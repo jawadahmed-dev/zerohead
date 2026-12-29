@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -234,7 +235,16 @@ private fun RunList(here: Here, width: Dp) {
                         AnnotatedString(runTitle(here, run)), { here.go(RunRoute(run.id)) }, note = detail, noteColor = if (approval != null) Zh.colors.light else Zh.colors.textSecondary,
                         acts = runActs(here, run) { stopping = run }, on = opened == run.id, alone = beside == null,
                         leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null, size = 32.dp) },
-                        under = if (columns) null else ({ StateWords(tone, state, end = listOfNotNull(runCost(run), at).joinToString(" · ")) }),
+                        under = if (columns) null else ({
+                            // Under each other where a long price leaves the state no room.
+                            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.padding(top = 3.dp, end = 10.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                                    Dot(tone, size = 6.dp)
+                                    Text(state, style = Zh.type.small, color = if (tone == Tone.YOU) Zh.colors.light else Zh.colors.textSecondary)
+                                }
+                                Text(listOfNotNull(runCost(run), at).joinToString(" · "), Modifier.padding(top = 3.dp), Zh.type.small, Zh.colors.textMuted)
+                            }
+                        }),
                         columns = if (!columns) null else ({
                             StateWords(tone, state, Modifier.width(190.dp))
                             Cell(runCost(run).orEmpty(), 118.dp)
@@ -362,11 +372,13 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
             item {
                 Note(clockTime(started, here.all.now))
                 Say(if (chat != null) "$name in its chat" else task?.let { "$name on ${it.title}" } ?: "$name’s run")
-                CenterLine {
-                    AgentFace(value.agentId, name, ring = if (value.status == "running") Ring.WORKING else if (asked != null) Ring.YOU else null)
-                    Note(name)
+                val face: @Composable () -> Unit = {
+                    CenterLine {
+                        AgentFace(value.agentId, name, ring = if (value.status == "running") Ring.WORKING else if (asked != null) Ring.YOU else null)
+                        Note(name)
+                    }
                 }
-                Actions {
+                val facts: @Composable () -> Unit = {
                     Note(when (value.status) {
                         "queued" -> "Waiting to start"
                         "running" -> spanWords(started, here.all.now)
@@ -380,6 +392,13 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                         }
                     }
                     if (value.status == "running") PlainButton("Stop") { stopping = true }
+                }
+                if (desk) FlowRow(Modifier.padding(top = 6.dp), Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    face()
+                    facts()
+                } else {
+                    face()
+                    Actions { facts() }
                 }
                 if (desk) modelNote(value, here.all.agentList.firstOrNull { it.id == value.agentId }?.adapter)?.let { Note(it, Modifier.padding(top = 4.dp)) }
             }
