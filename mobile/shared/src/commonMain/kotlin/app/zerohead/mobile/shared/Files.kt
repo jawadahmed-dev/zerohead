@@ -24,13 +24,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.media
-import app.zerohead.mobile.data.rememberLevels
-import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.data.newKey
+import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.PhoneFile
+import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.model.Attachment
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.ConfirmSheet
@@ -149,6 +149,7 @@ internal class PickedFile(file: PhoneFile) {
 fun rememberFiles(here: Here, key: String): Files {
     val files = remember(here.computer, here.company.id, key) { Files(ChatMediaApi(here.api)) }
     DisposableEffect(files) { onDispose(files::dispose) }
+    app.zerohead.mobile.desktop.HoldRestart { !files.empty || files.busy || files.locked }
     return files
 }
 

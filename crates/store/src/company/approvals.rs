@@ -130,7 +130,13 @@ fn same_place(row: &str, run: &str) -> String {
 /// request waiting for a digest, so in a conversation the digest names it too: two threads that ask
 /// for the same call then get two approvals. The agent's own digest stays in `external`.
 /// So does a task in work another bot asked for.
-fn stored_digest(conn: &rusqlite::Connection, run_id: &RunId, digest: &str) -> Result<String> {
+/// And so does the task for a question of the agent's own tool: a yes is for the work he read about.
+fn stored_digest(
+    conn: &rusqlite::Connection,
+    run_id: &RunId,
+    connector_id: &str,
+    digest: &str,
+) -> Result<String> {
     let of_work: Option<String> = conn
         .query_row(
             &format!(
@@ -142,7 +148,18 @@ fn stored_digest(conn: &rusqlite::Connection, run_id: &RunId, digest: &str) -> R
         )
         .optional()?
         .flatten();
-    let digest = format!("{digest}{}", of_work.unwrap_or_default());
+    let mut digest = format!("{digest}{}", of_work.unwrap_or_default());
+    if connector_id == super::TOOL_ACTION {
+        let task: Option<String> = conn
+            .query_row(
+                "SELECT task_id FROM runs WHERE id = ?1",
+                [run_id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        digest = format!("{digest}~{}", task.unwrap_or_default());
+    }
     if !super::run_lanes::chats_on(conn)? {
         return Ok(digest);
     }
@@ -552,7 +569,10 @@ impl CompanyDb {
         let now = now_ms();
         let id = ApprovalId::new();
         let digest = external
-            .map(|external| stored_digest(tx, &request.run_id, &external.arguments_digest))
+            .map(|external| {
+                let connector = &external.connector_id;
+                stored_digest(tx, &request.run_id, connector, &external.arguments_digest)
+            })
             .transpose()?;
         if let Some(external) = external {
             let existing = tx
@@ -794,7 +814,7 @@ impl CompanyDb {
                     now_ms() - EXTERNAL_APPROVAL_TTL_MS,
                     source_note_path,
                     run_id.as_str(),
-                    stored_digest(&conn, run_id, digest)?,
+                    stored_digest(&conn, run_id, connector_id, digest)?,
                 ],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
@@ -855,7 +875,9 @@ impl CompanyDb {
             &format!(
                 "UPDATE approvals SET used_at = ?2, updated_at = ?2
                  WHERE id = ?1 AND status = 'approved' AND used_at IS NULL
-                   AND external IS NOT NULL AND decided_at > ?3 AND agent_id = ?4 AND {}",
+                   AND external IS NOT NULL AND decided_at > ?3 AND agent_id = ?4
+                   AND (external_connector_id IS NOT '__tool__'
+                        OR task_id IS (SELECT task_id FROM runs WHERE id = ?5)) AND {}",
                 same_conversation("approvals", "?5")
             ),
             params![

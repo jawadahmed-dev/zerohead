@@ -1895,6 +1895,15 @@ fn render_approve_dialog(
         } else {
             format!("Reject this request? Nothing will be sent to {target}.")
         }
+    } else if crate::actions::is_tool_question(dialog.approval.external.as_ref()) {
+        if approve_active {
+            format!(
+                "Allow this, for this one time? {} goes on with your answer.",
+                dialog.agent_name
+            )
+        } else {
+            format!("Say no to this? {} goes on without it.", dialog.agent_name)
+        }
     } else {
         let verb = if approve_active { "Approve" } else { "Reject" };
         format!(

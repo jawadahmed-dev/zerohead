@@ -10,6 +10,7 @@ import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.trust.Body
@@ -590,6 +591,7 @@ internal class StandInBeside(val server: String, val name: String, val service: 
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
         this.computerId = computerId
     }
+    override suspend fun ownPlace(accountId: String, listId: String) = computerId?.let { OwnPlace(it, server) }
     override suspend fun detach(stopAgents: Boolean) = Unit
     override suspend fun withdraw(service: String) = Unit
 }

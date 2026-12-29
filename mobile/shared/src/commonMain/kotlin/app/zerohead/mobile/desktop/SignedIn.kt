@@ -39,7 +39,9 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.LostError
+import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.screens.account.AccountLayer
 import app.zerohead.mobile.screens.account.EnterScreens
 import app.zerohead.mobile.screens.account.Line
@@ -50,6 +52,7 @@ import app.zerohead.mobile.screens.data.DataAccount
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustHost
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -74,6 +77,7 @@ private class Beside(private val platform: Platform) : ServerBeside {
     override suspend fun offer(service: String, app: String?) = now.offer(service, app)
     override suspend fun withdraw(service: String) = now.withdraw(service)
     override suspend fun linkCredential(service: String) = now.linkCredential(service)
+    override suspend fun ownPlace(accountId: String, listId: Hex) = now.ownPlace(accountId, listId)
     override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) =
         now.attach(service, accountId, email, computerId, credential, entries)
@@ -176,6 +180,8 @@ class SignedIn(
     /** By what it said, and right after it was added also by its server, because it says so only a moment later. */
     private fun isHere(host: TrustHost): Boolean =
         state.local.any { (known[it.id] ?: platform.settings.get(it.computerKey)) == host.record.computerId } ||
+            // Also when it was removed with a command, which tells the account nothing.
+            platform.settings.get(keyOf(THIS_SYSTEM)) == host.record.computerId ||
             said?.let { it.serverId == host.record.serverId && !it.runsElsewhere } == true
 
     override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
@@ -208,6 +214,7 @@ class SignedIn(
         }
         val account = account ?: return
         val server by servers.collectAsState()
+        LaunchedEffect(server) { server?.let { noticeRemoval(it, desk) } }
         val said = server?.account?.collectAsState()?.value
         // So that a place on this computer is not shown a second time for its entry in the list.
         LaunchedEffect(place, said) {
@@ -232,6 +239,17 @@ class SignedIn(
                 account.looking = true
                 desk.system.open()
             }
+        }
+    }
+
+    /** Somebody can remove zerohead with a command. The app would wait for it for ever, and nobody could start it. */
+    private suspend fun noticeRemoval(server: LocalServer, desk: Desk) {
+        val setUp = setUp?.takeIf { server.place.id == THIS_SYSTEM } ?: return
+        while (true) {
+            server.rpc.state.first { it == ConnectionState.Waiting(Problem.NOT_RUNNING) }
+            // The dialog that removes it goes on to its own end.
+            if (step == null && setUp.isGone() && desk.data.removal == null) return state.forget(server.place)
+            delay(1.minutes)
         }
     }
 
@@ -286,7 +304,7 @@ class SignedIn(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    internal fun setUpHere() {
+    internal fun setUpHere(whenItAnswers: () -> Unit = {}) {
         val setUp = setUp ?: return
         if (step != null) return
         step = SetUpStep.Working("Looking at this computer…")
@@ -301,6 +319,7 @@ class SignedIn(
                 val said = withTimeoutOrNull(patience) { servers.filterNotNull().flatMapLatest { it.account }.filterNotNull().first() }
                     ?: throw SetUpFailed("zerohead is set up and does not answer yet. This goes on by itself as soon as it does. If nothing happens within a few minutes, restart this computer.")
                 already = null
+                whenItAnswers()
                 val entering = (account?.stage as? Stage.Entering)?.entering
                 if (entering != null) {
                     // What it is linked to is the proof that the sign-in waited for.
@@ -494,6 +513,7 @@ class SignedIn(
         /** Each look starts a program. */
         val LOOKS = 10.seconds
 
-        val Place.computerKey: String get() = "zerohead.computer_of.$id"
+        fun keyOf(place: String) = "zerohead.computer_of.$place"
+        val Place.computerKey: String get() = keyOf(id)
     }
 }

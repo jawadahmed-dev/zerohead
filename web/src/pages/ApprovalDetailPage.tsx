@@ -318,7 +318,7 @@ function OutsideWords({
   return (
     <Card className="p-4 text-sm" data-testid="asked-outside">
       <h2 className="text-sm font-semibold text-[var(--text)]">
-        {approval.status === "pending" ? "What would be sent" : "What was asked"}
+        {approval.status !== "pending" ? "What was asked" : outside.tool ? `What ${outside.tool} wants to do` : "What would be sent"}
       </h2>
       <OutsideDetails action={outside} />
       {state ? <p className="mt-2 text-xs text-[var(--text-secondary)]">{EXTERNAL_STATE_TEXT[state]}</p> : null}

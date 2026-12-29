@@ -91,6 +91,7 @@ private fun BrowserRuntimeConfig(here: Here, current: JsonObject, refresh: () ->
     var notice by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     val dirty = path.trim() != oldBinary || pages.trim() != oldPages || idle.trim() != oldIdle
+    app.zerohead.mobile.desktop.HoldRestart { dirty }
     val changed: () -> Unit = { notice = null; problem = null }
     Hairline()
     Label("Runtime on the computer")
@@ -183,6 +184,7 @@ private fun BrowserPolicy(here: Here) {
         Check("Allow localhost dev previews", localhost, { localhost = it; notice = null }, enabled = !work.busy,
             hint = "Permits loopback addresses for local web development. Private LAN and cloud metadata IPs remain blocked.")
         if (localhost) Note("Loopback access is enabled for this company: browser-enabled agents can reach local dev servers bound to localhost on the computer. Private LAN and cloud metadata addresses remain blocked.")
+        app.zerohead.mobile.desktop.HoldRestart { dirty }
         Button(if (work.busy) "Saving…" else "Save policy", enabled = dirty && !work.busy) {
             work.run {
                 policy.value = here.api.browserSettings.savePolicy(approval, localhost, browserDomains(allowed), browserDomains(blocked))

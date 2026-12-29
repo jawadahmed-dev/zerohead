@@ -45,7 +45,7 @@ foreach ($helper in 'zerohead','zerohead-presence','zerohead-app-update') {
 Window
 $env:TEST_DESKTOP_APP = $app
 $env:TEST_DESKTOP_UPDATE = $setup
-cargo test --locked -p zerohead-update --test desktop -- --ignored --nocapture installed_app
+cargo test --locked -p zerohead-update --test desktop -- --include-ignored --nocapture
 if ($LASTEXITCODE) { throw 'App update failed' }
 Window
 Run-App "$app\uninstall.exe" '/S'

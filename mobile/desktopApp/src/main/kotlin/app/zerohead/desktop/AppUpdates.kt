@@ -1,44 +1,65 @@
 package app.zerohead.desktop
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.zerohead.mobile.desktop.AppUpdate
 import app.zerohead.mobile.desktop.DesktopHelpers
+import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.UpdateAttempts
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.swing.JOptionPane
 import kotlin.concurrent.thread
 
-/** Follow the local service, including its off setting: only look when it is ahead. */
-internal class AppUpdates {
-    private var asked = false
+internal class AppUpdates(private val platform: DesktopPlatform, private val quit: () -> Unit) {
+    var notice by mutableStateOf<AppUpdate?>(null)
+        private set
+    private val attempts = UpdateAttempts(platform.settings)
+    private val asked = mutableSetOf<String>()
     private var worker: Process? = null
+    @Volatile private var answer = "quit\n"
+    private val installed = System.getProperty("jpackage.app-path")?.let(Path::of)
+    private val helper = DesktopHelpers.find("zerohead-app-update")
+    private val target = when (Os.now) {
+        Os.WINDOWS -> installed?.parent
+        Os.MAC -> installed?.parent?.parent?.parent
+        Os.LINUX -> System.getenv("APPIMAGE")?.let(Path::of)
+    }
+    private val home = DesktopProduct.folder()
 
-    fun follow(service: String): Boolean {
-        if (!DesktopProduct.shipping) return false
-        val installed = System.getProperty("jpackage.app-path")?.let(Path::of) ?: return false
-        val helper = DesktopHelpers.find("zerohead-app-update") ?: return false
+    init {
+        if (DesktopProduct.shipping && installed != null && helper != null) {
+            thread(isDaemon = true, name = "clean desktop updates") {
+                val _ = runCatching {
+                    ProcessBuilder(listOfNotNull(helper.toString(), "--clean", target?.toString())).directory(home.toFile()).start().waitFor()
+                }
+            }
+        }
+    }
+
+    fun cancel() { answer = "" }
+
+    fun follow(service: String, automatic: Boolean): Boolean {
+        val program = helper ?: return false
+        if (!DesktopProduct.shipping || installed == null || answer.isEmpty()) return false
         val server = numbers(service) ?: return false
         val app = numbers(version()) ?: return false
+        if (notice is AppUpdate.Service) notice = null
         val at = server.indices.firstOrNull { server[it] != app[it] } ?: return false
         if (server[at] < app[at]) {
-            if (asked) return false
-            asked = true
-            return true
+            if (!automatic) notice = AppUpdate.Service(version())
+            return automatic && asked.add(service)
         }
-        if (worker?.isAlive == true) return false
-        val target = when (Os.now) {
-            Os.WINDOWS -> installed.parent
-            Os.MAC -> installed.parent.parent.parent
-            Os.LINUX -> System.getenv("APPIMAGE")?.let(Path::of)
-        }
-        // The running helper must not keep the old bundle or the AppImage mount open.
+        if (worker?.isAlive == true || !attempts.begin(service, System.currentTimeMillis())) return false
+        // A private copy can finish after the bundle or AppImage mount goes away.
         val child = runCatching {
-            val home = DesktopProduct.folder()
-            val copy = home.resolve("${version()}-${helper.fileName}")
-            Files.copy(helper, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            val copy = home.resolve("${version()}-${program.fileName}")
+            Files.copy(program, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             check(copy.toFile().setExecutable(true))
             ProcessBuilder(listOfNotNull(copy.toString(), service, target?.toString()))
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
@@ -46,16 +67,34 @@ internal class AppUpdates {
         worker = child
         thread(isDaemon = true, name = "desktop update") {
             val result = child.inputStream.bufferedReader().readLine() ?: return@thread
-            if (result.startsWith("ready ")) {
-                Runtime.getRuntime().addShutdownHook(Thread {
-                    child.outputStream.write("quit\n".toByteArray())
-                    child.outputStream.flush()
-                })
-            } else if (result.startsWith("package ")) {
-                val kind = if (Files.exists(Path.of("/etc/debian_version"))) "deb" else "rpm"
-                EventQueue.invokeLater {
-                    val open = JOptionPane.showConfirmDialog(null, "Install zerohead ${result.substringAfter(' ')} with your system’s software installer. Open the download?", "zerohead", JOptionPane.YES_NO_OPTION)
-                    if (open == JOptionPane.YES_OPTION) Desktop.getDesktop().browse(URI("https://zerohead.app/download/desktop/linux-$kind"))
+            val release = result.substringAfter(' ')
+            if (numbers(release) == null) return@thread
+            EventQueue.invokeLater {
+                if (worker !== child || answer.isEmpty()) return@invokeLater
+                if (result.startsWith("ready ") && child.isAlive) {
+                    Runtime.getRuntime().addShutdownHook(Thread {
+                        if (child.isAlive) {
+                            val _ = runCatching {
+                                child.outputStream.write(answer.toByteArray())
+                                child.outputStream.flush()
+                            }
+                        }
+                    })
+                    notice = AppUpdate.Ready {
+                        if (child.isAlive && answer == "quit\n" && platform.saveBeforeRestart()) {
+                            answer = "restart\n"
+                            quit()
+                        }
+                    }
+                    child.onExit().thenRun { EventQueue.invokeLater { if (worker === child) notice = null } }
+                } else if (result.startsWith("package ") && attempts.offer(service, release)) {
+                    val kind = if (Files.exists(Path.of("/etc/debian_version"))) "deb" else "rpm"
+                    notice = AppUpdate.Package(release, download = {
+                        val _ = runCatching { Desktop.getDesktop().browse(URI("https://zerohead.app/download/desktop/linux-$kind")) }
+                    }, later = {
+                        attempts.later(release)
+                        notice = null
+                    })
                 }
             }
         }

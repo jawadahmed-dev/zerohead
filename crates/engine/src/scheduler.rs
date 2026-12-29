@@ -232,8 +232,12 @@ impl Engine {
                     );
                 }
             }
-            for run in db.fail_orphaned_runs()? {
-                self.take_back(&company.id, &run.id, None);
+            let orphaned = db.fail_orphaned_runs()?;
+            // Also what an earlier start did not get to.
+            for run in db.runs_that_left_questions()? {
+                self.take_back(&company.id, &run, None);
+            }
+            for run in orphaned {
                 tracing::warn!(run = %run.id, "run was orphaned by a restart");
                 self.after_run(&company.id, &db, &run, false)?;
             }
@@ -818,6 +822,12 @@ impl Engine {
                     context.thread = thread;
                     Ok(db.claimed_approval_notes(&context.run_id)?)
                 });
+            let known = known.and_then(|mut notes: Vec<Approval>| {
+                for note in &mut notes {
+                    crate::tool_desk::whole_words(db, note)?;
+                }
+                Ok(notes)
+            });
             let notes = match known {
                 Ok(notes) => notes,
                 Err(error) => {
@@ -1755,6 +1765,8 @@ impl Engine {
                             engine: self.clone(),
                             context,
                             label: name.unwrap_or_else(|| tool.label().to_owned()),
+                            until: crate::tool_desk::lets_go_at(timeout),
+                            going: std::sync::Arc::default(),
                         })
                             as std::sync::Arc<dyn zerohead_runner::acp::OwnerDesk>
                     })
@@ -2081,6 +2093,15 @@ impl Engine {
             }
         }
 
+        if finish.status == RunStatus::Failed
+            && !requeue_wakeup
+            && let Some(why) = self.kept_from_fallback(db, context)
+        {
+            let error = finish.error.get_or_insert_default();
+            error.push_str(if error.ends_with('.') { " " } else { ". " });
+            error.push_str(&why);
+        }
+
         let summary = context.cause.purpose == "summary";
         requeue_wakeup &= !context.cause.final_answer && !summary;
         let (run, comment) = db.finish_and_go_on(
@@ -2089,6 +2110,8 @@ impl Engine {
             requeue_wakeup,
             self.continue_after_time_limit(),
         )?;
+        // One can have been on its way while the run ended. None comes after that.
+        self.take_tool_questions_back(context, None);
         if let Err(error) = self.refresh_holds(&context.company_id, db, clock) {
             tracing::error!(run = %context.run_id, %error, "could not refresh budget holds after finishing run");
         }

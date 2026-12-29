@@ -62,8 +62,12 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
             if (others.isEmpty()) Head("Set up zerohead on this computer", "Your agents run here, in the background, also while this window is closed. What they make stays on this computer.")
             else Head("Also run zerohead on this computer", "This computer gets its own agents and companies, beside the others. You switch between them at the top left.")
             if (gate.canSetUp) {
-                Button("Set up zerohead here", Modifier.fillMaxWidth(), if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY, onClick = gate::setUpHere)
-                Note("Do you have a saved file? Set up zerohead here first. The next page then takes the file.")
+                Button("Set up zerohead here", Modifier.fillMaxWidth(), if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY, onClick = { gate.setUpHere() })
+                val data = LocalDesk.current?.data
+                if (data != null) {
+                    Button("Open a saved file", Modifier.fillMaxWidth()) { gate.setUpHere { data.wantsFile = true } }
+                    Note("With a saved file your companies come back as they were. zerohead is set up here first, and then it asks for the file.")
+                }
             } else Note("This app came without the program that does it. Start zerohead on this computer, and this goes on by itself.")
             gate.trouble?.let { Alert(it) }
         }
@@ -250,7 +254,7 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
     if (server == null && gate.canSetUp) LaunchedEffect(Unit) { gate.lookHere() }
     when {
         old -> SettingRow("zerohead on this computer", "It is too old for your account. Update it first.") {
-            if (gate.canSetUp) Button("Update it", enabled = !busy, onClick = gate::setUpHere)
+            if (gate.canSetUp) Button("Update it", enabled = !busy, onClick = { gate.setUpHere() })
         }
         said == null && server != null -> SettingRow("zerohead on this computer", "It does not answer at the moment.")
         there is Already.Older -> SettingRow("zerohead on this computer", "It is version ${there.version}, and this app needs a newer one. If agents are at work, the update waits for them.") {
@@ -260,7 +264,7 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
         // What to do is on the page about it.
         there != null -> SettingRow("zerohead on this computer", "This app cannot open it as it is.")
         said == null -> SettingRow("No agents run here", "You can also run zerohead on this computer. It then gets its own agents and companies.") {
-            if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = gate::setUpHere)
+            if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = { gate.setUpHere() })
         }
         said.isIn(now.saved.accountId, now.list.id) -> {
             val alone = now.list.host(said.computerId.orEmpty())?.record?.let { it.app != now.saved.keyId } == true

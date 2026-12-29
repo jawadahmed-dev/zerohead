@@ -5,6 +5,7 @@ import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.screens.data.AccountData
@@ -29,6 +30,25 @@ class AccountDataTest {
         var computerId: String? = null
         var fails = false
         var detached = 0
+
+        /** Where its data folder stands in the account, by the last list it was given. A restore does not change that. */
+        var place: String? = null
+        override suspend fun ownPlace(accountId: String, listId: String) = place?.takeIf { accountId == this.service.accountId && listId == this.service.list?.id }?.let { OwnPlace(it, server) }
+
+        /** Its data comes from a file, so it is another server, and stands nowhere yet. */
+        fun restore(from: String) {
+            server = from
+            epoch = 2
+            computerId = null
+        }
+
+        /** Another data folder on the same computer. */
+        fun other(server: String) {
+            this.server = server
+            epoch = 1
+            computerId = null
+            place = null
+        }
         override suspend fun offer(service: String, app: String?): HostOffer {
             val id = computerId
             if (id != null && app != null) this.service.vouched[id] = app
@@ -42,6 +62,7 @@ class AccountDataTest {
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) throw app.zerohead.mobile.rpc.LostError("zerohead does not answer.", mayBeSaved = false)
             this.computerId = computerId
+            place = computerId
         }
         override suspend fun detach(stopAgents: Boolean) {
             detached++
@@ -74,6 +95,65 @@ class AccountDataTest {
         val host = assertNotNull(service.list).hosts.single().record
         assertEquals("server-from-file", host.serverId)
         assertEquals(host.computerId, beside.computerId)
+    }
+
+    /** The zerohead that was here first has its place in the account, and the data from the file takes it. */
+    @Test
+    fun aComputerFromAFileGivesUpThePlaceItHad() = signedIn { service, beside, account, data ->
+        // Also where there is room: nothing runs at that place any more.
+        for (most in listOf(1, 3)) {
+            service.maxDevices = most
+            data.letIn(computer)
+            val before = assertNotNull(beside.computerId)
+            assertNull(data.placeBefore())
+            beside.restore("server-from-file-$most")
+            assertEquals("Office PC", data.placeBefore())
+            data.letIn(computer)
+            val list = assertNotNull(service.list)
+            assertEquals("server-from-file-$most", list.hosts.single().record.serverId)
+            assertEquals(false, list.removedHosts[before])
+            assertEquals(list.hosts.single().record.computerId, beside.computerId)
+            assertNull(data.placeBefore())
+        }
+        assertEquals(2, service.list!!.removedHosts.size)
+        assertEquals(1, account.member!!.state.value.installations.size)
+    }
+
+    /** Windows and a Linux inside it each have a zerohead of their own, and one app stands beside both. */
+    @Test
+    fun aSecondOneOnTheSameComputerTakesNoPlaceAway() = signedIn { service, beside, account, data ->
+        data.letIn(computer)
+        val windows = assertNotNull(beside.computerId)
+        account.member!!.runsOn(windows)
+        beside.other("server-in-linux")
+        assertNull(data.placeBefore())
+        data.letIn(computer)
+        val linux = assertNotNull(beside.computerId)
+        assertEquals(setOf(windows, linux), service.list!!.hosts.map { it.record.computerId }.toSet())
+        // A file for the one in Linux takes only the place of that one.
+        beside.restore("server-from-file")
+        data.letIn(computer)
+        val list = assertNotNull(service.list)
+        assertEquals(setOf("server-a", "server-from-file"), list.hosts.map { it.record.serverId }.toSet())
+        assertEquals(setOf(linux), list.removedHosts.keys)
+    }
+
+    /** It arrived, and nobody heard of it. The second try finishes it and takes nothing else away. */
+    @Test
+    fun aSecondTryAfterALostAnswerFinishesIt() = signedIn { service, beside, _, data ->
+        data.letIn(computer)
+        val before = assertNotNull(beside.computerId)
+        service.maxDevices = 1
+        beside.restore("server-from-file")
+        service.lose = "POST /v1/trust/entries"
+        assertFailsWith<Exception> { data.letIn(computer) }
+        assertEquals(setOf(before), service.list!!.removedHosts.keys)
+        assertNull(beside.computerId)
+        data.letIn(computer)
+        val host = assertNotNull(service.list).hosts.single().record
+        assertEquals("server-from-file", host.serverId)
+        assertEquals(host.computerId, beside.computerId)
+        assertEquals(false, service.list!!.removedHosts[before])
     }
 
     @Test

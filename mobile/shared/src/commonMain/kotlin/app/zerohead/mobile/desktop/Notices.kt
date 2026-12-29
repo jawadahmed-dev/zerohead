@@ -3,9 +3,10 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.NOTICES_API_LEVEL
+import app.zerohead.mobile.data.WireJson
+import app.zerohead.mobile.data.install
 import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState
@@ -27,7 +28,9 @@ import kotlinx.serialization.json.put
 @Stable
 interface DeskSystem {
     /** A local service connected. True asks its own updater to catch up once. */
-    fun service(version: String): Boolean = false
+    fun service(version: String, automatic: Boolean): Boolean = false
+    val followsUpdates: Boolean get() = false
+    val appUpdate: AppUpdate? get() = null
 
     /** What the agents are doing, on the icon. */
     fun say(board: BoardWords)
@@ -155,8 +158,10 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                             Computer(rpc).change("notices.listen")
                             desk.say(board.words(), { go(it) })
                             val version = state.server.version
-                            if (place.here && version != null && desk.system.service(version)) {
-                                Computer(rpc).change("update.apply")
+                            if (place.here && version != null && desk.system.followsUpdates) {
+                                val install = Computer(rpc).install
+                                val automatic = install.updates().mode == "auto"
+                                if (desk.system.service(version, automatic) && automatic) install.update()
                             }
                         } catch (error: CancellationException) {
                             throw error

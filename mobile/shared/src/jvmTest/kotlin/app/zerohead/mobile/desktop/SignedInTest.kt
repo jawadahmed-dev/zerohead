@@ -123,7 +123,7 @@ class SignedInTest {
 
     private fun World.opens(
         platform: MemoryPlatform,
-        found: Found,
+        found: Finder,
         setUp: ServerSetUp? = null,
         tray: DeskSystem = DeskSystem.None,
         table: TableComputer = TableComputer(emptyMap()),
@@ -239,6 +239,69 @@ class SignedInTest {
         }
     }
 
+    /** Removed and opened again: nobody can start it, so the app must not wait for it. */
+    @Test
+    fun aRemovedComputerIsNotWaitedFor() {
+        val settings = MemoryPlatform().settings
+        val here = Place("here", "This computer") { error("nobody opens it") }
+        fun app() = DesktopState(Found(here), settings)
+        app().show(here)
+        assertEquals("here", app().chosenId)
+        DesktopState.forget(settings, "another")
+        assertEquals("here", app().chosenId)
+        DesktopState.forget(settings, "here")
+        assertNull(app().chosenId)
+        assertEquals(emptyList(), app().local)
+    }
+
+    /** `zerohead service uninstall --from-app` tells neither the app nor the account. */
+    @Test
+    fun removedWithACommandItIsSetUpAgain() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val here = Place("here", "This computer") { pc.open() }
+        var there = true
+        var gone = false
+        val found = object : Finder {
+            override fun remembered(id: String) = here.takeIf { id == here.id }
+            override suspend fun look(found: (List<Place>) -> Unit) = found(listOf(here).filter { there })
+        }
+        val setUp = object : ServerSetUp {
+            override suspend fun install(): SetUp {
+                there = true
+                gone = false
+                pc.table.start()
+                return SetUp(hasGit = true)
+            }
+            override suspend fun isGone() = gone
+            override val installGit: (suspend () -> String?)? = null
+            override val gitWords = ""
+            override suspend fun hasGit() = true
+        }
+        val platform = desktop(mapOf("zerohead.computer" to "here"))
+        opens(platform, found, setUp, table = pc.table) {
+            signUp()
+            press("Add this computer")
+            see("Tasks")
+            waitFor("it to be in") { pc.state == "attached" }
+            there = false
+            pc.table.stop()
+            see("Start zerohead on this computer.")
+            assertTrue(presses("Repair zerohead"))
+        }
+        gone = true
+        opens(platform, found, setUp, table = pc.table) {
+            see("Set up zerohead on this computer")
+            see("Open a saved file")
+            // The account still has this computer, and it is no other one.
+            assertFalse(has("Use Laptop"))
+            assertFalse(has("Start zerohead"))
+            picture("desk-set-up-again")
+            press("Set up zerohead here")
+            see("Tasks")
+        }
+        assertEquals(1, service.list!!.hosts.size)
+    }
+
     @Test
     fun aSecondComputerUsesTheFirst() = everyLook {
         val phone = phone()
@@ -327,6 +390,31 @@ class SignedInTest {
         assertEquals(2, installed)
         // Only the one that worked.
         assertEquals(1, noted)
+    }
+
+    /** One press sets zerohead up and then asks for the file. */
+    @Test
+    fun aSavedFileIsOpenedOnANewComputer() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        pc.table.answers["companies.list"] = """{"companies":[]}"""
+        pc.table.answers["backup.status"] = """{"status":{"state":"idle"}}"""
+        val found = Found()
+        val setUp = Old(null, onInstall = { found.places += Place("here", "This computer") { pc.open() } })
+        opens(desktop(), found, setUp, table = pc.table) {
+            signUp()
+            see("Set up zerohead here")
+            picture("desk-new-computer")
+            check("new computer")
+            press("Open a saved file")
+            see("your agents wait until you start them")
+            see("Choose the file…")
+            press("Cancel")
+            // Only this once.
+            see("Welcome to zerohead")
+            assertFalse(has("Choose the file…"))
+        }
+        assertEquals(1, setUp.installed)
+        assertEquals("attached", pc.state)
     }
 
     /** What a zerohead that this app cannot open does when it is asked. */

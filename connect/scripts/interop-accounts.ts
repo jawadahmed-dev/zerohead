@@ -5,11 +5,16 @@
  *
  *   pnpm --dir connect interop:accounts            every step
  *   pnpm --dir connect interop:accounts step07     those whose name begins like this
+ *   pnpm --dir connect interop:accounts journey    the journeys, which are not among "every step"
  *
  * `AccountsEndToEndTest` plays the people and their devices, one test for each step. What it cannot
  * do itself it asks this script for, as `POST <stage>/<what>` with JSON: another computer, the
  * digits of an email, a command and what is typed into it, an outage, days that pass. Each step has
  * accounts, computers and a network address of its own, so none can spoil another.
+ *
+ * `JourneysEndToEndTest` goes the whole way of a person once: the desktop app's own window, what is packed
+ * with it, zerohead as a real background service, and the release that people have today
+ * (`interop-homes.ts`).
  *
  * Needs the Rust toolchain and what `mobile/README.md` lists for the tests. Nothing is deployed, and
  * nothing outside this machine is contacted. Every agent is the stand-in program, in a home folder
@@ -25,6 +30,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { WebSocketServer } from "ws";
+import { Homes } from "./interop-homes.js";
 import type { Interference } from "./interop-proxy.js";
 import {
   assert,
@@ -184,8 +190,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
   console.log("building zerohead, the stand-in agent and the test");
   const mobile = path.join(repoRoot, "mobile");
   const gradlew = path.join(mobile, process.platform === "win32" ? "gradlew.bat" : "gradlew");
+  const journeys = only?.startsWith("journey") === true;
+  const suite = journeys ? "JourneysEndToEndTest" : "AccountsEndToEndTest";
   await Promise.all([
-    run("cargo", ["build", "-p", "zerohead", "-p", "zerohead-fake-agent"], { cwd: repoRoot }),
+    // Theirs is another build, with the updater in it.
+    journeys ? null : run("cargo", ["build", "-p", "zerohead", "-p", "zerohead-fake-agent"], { cwd: repoRoot }),
     run(gradlew, [":shared:jvmTestClasses", "--console=plain"], { cwd: mobile }),
   ]);
   const target = process.env["CARGO_TARGET_DIR"] ?? path.join(repoRoot, "target");
@@ -204,6 +213,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
   );
   const database = new Database(persist);
   const bin = isolatedPath(tmp);
+  const homes = journeys ? await Homes.prepare(tmp, origin, bin, cleanups) : null;
 
   // What belongs to the step that runs now.
   const servers = new Map<string, Server>();
@@ -271,6 +281,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       await stop(server, "SIGKILL");
     }
     servers.clear();
+    await homes?.clear();
   };
   cleanups.push(clear);
 
@@ -318,6 +329,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
         console.log(`\n--- the devices\n${(body["devices"] as string[]).join("\n")}`);
         for (const [id, command] of commands) console.log(`\n--- ${id}: zerohead ${command.args.slice(4).join(" ")}\n${command.said.slice(-3_000)}`);
         for (const server of servers.values()) console.log(`\n--- ${server.name}\n${server.log.slice(-6_000)}`);
+        if (homes) console.log(await homes.logs());
         console.log(`\n--- the service was asked\n${requests().slice(-80).join("\n")}\n--- it said\n${serviceLog().slice(-2_000)}`);
       } else console.log(`  ok  ${step} (${((Date.now() - began) / 1000).toFixed(1)} s)`);
       await clear();
@@ -341,11 +353,17 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       return { home: server.home, agent };
     },
     start: async (body) => {
-      await start(serverOf(body));
+      const home = homes?.get(body["server"]);
+      await (home ? homes!.start(home) : start(serverOf(body)));
       return {};
     },
     /** `killed`: as when the power goes, so it cleans nothing up. */
     stop: async (body) => {
+      const home = homes?.get(body["server"]);
+      if (home) {
+        await homes!.stop(home);
+        return {};
+      }
       await stop(serverOf(body), body["killed"] === true ? "SIGKILL" : "SIGINT");
       return {};
     },
@@ -488,6 +506,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       );
       return {};
     },
+    ...homes?.does,
   };
 
   const stage = http.createServer((req, res) => {
@@ -510,18 +529,24 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
     stage.close();
   });
 
-  console.log("running AccountsEndToEndTest of mobile/shared");
+  console.log(`running ${suite} of mobile/shared`);
   const test = spawn(
     gradlew,
-    [":shared:jvmTest", "--tests", `*AccountsEndToEndTest${only ? `.${only}*` : ""}`, "--rerun", "--no-configuration-cache", "--console=plain"],
+    [":shared:jvmTest", "--tests", `*${suite}${only ? `.${only}*` : ""}`, "--rerun", "--no-configuration-cache", "--console=plain"],
     {
       cwd: mobile,
       stdio: "inherit",
-      env: { ...process.env, ZEROHEAD_LIVE_STAGE: `http://127.0.0.1:${(stage.address() as AddressInfo).port}` },
+      env: {
+        ...process.env,
+        ZEROHEAD_LIVE_STAGE: `http://127.0.0.1:${(stage.address() as AddressInfo).port}`,
+        // Whatever of the app looks for zerohead's own folder by itself finds none.
+        ZEROHEAD_HOME: path.join(tmp, "nobody"),
+        ZEROHEAD_APP_HOME: path.join(tmp, "nobody"),
+      },
     },
   );
   await exited(test);
-  assert(test.exitCode === 0, "AccountsEndToEndTest failed. What went wrong is above, beside its step.");
+  assert(test.exitCode === 0, `${suite} failed. What went wrong is above, beside its step.`);
   assert(steps > 0, "no step ran");
 
   // Of the whole run: what was shown only on a screen was never sent anywhere.

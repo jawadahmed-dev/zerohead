@@ -19,22 +19,23 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.shell.Sections
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 /** What goes on with somebody's data, for the whole window. It stays when a dialog or a screen is closed. */
 @Stable
 internal class DataDesk(val computer: ThisComputer) {
-    private val places = mutableMapOf<String, PlaceData>()
+    private val places = androidx.compose.runtime.mutableStateMapOf<String, PlaceData>()
+    val busy: Boolean get() = removal != null || places.values.any { it.saving?.going == true || it.settingUp?.going == true }
 
     fun of(place: String): PlaceData = places.getOrPut(place) { PlaceData() }
 
@@ -42,6 +43,9 @@ internal class DataDesk(val computer: ThisComputer) {
     var account: DataAccount? = null
 
     var removal by mutableStateOf<Removal?>(null)
+
+    /** The person asked to open a saved file before there was a zerohead here, so the first page of it asks for the file at once. */
+    var wantsFile by mutableStateOf(false)
 }
 
 /** The same for one zerohead. */

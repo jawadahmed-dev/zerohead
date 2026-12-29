@@ -2,6 +2,7 @@ package app.zerohead.mobile.removal
 
 import app.zerohead.mobile.desktop.DesktopHelpers
 import app.zerohead.mobile.desktop.DesktopPlatform
+import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.THIS_SYSTEM
@@ -10,13 +11,13 @@ import app.zerohead.mobile.screens.data.ChosenFile
 import app.zerohead.mobile.screens.data.RemoveFailed
 import app.zerohead.mobile.screens.data.Removed
 import app.zerohead.mobile.screens.data.ThisComputer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The computer the desktop app runs on. [quit] ends the app. */
 class DesktopComputer internal constructor(
@@ -86,6 +87,7 @@ class DesktopComputer internal constructor(
     override fun forget(place: String, data: Boolean, keys: Boolean) {
         if (distribution(place) != null) return
         AppRecord.forget(platform.settings, dataFolder(os = os))
+        DesktopState.forget(platform.settings, place)
         if (data) platform.forget(keys)
     }
 

@@ -194,6 +194,9 @@ class CarriedServer internal constructor(
 
     override suspend fun hasGit(): Boolean = status()?.git?.found == true
 
+    override suspend fun isGone(): Boolean = status()
+        ?.let { it.ok && it.service == "not_installed" && it.program == null && it.answers == null } == true
+
     override val gitWords = "Install the package named “git” with your software app."
 
     /** Every Linux has another way, so there the page only names the package. */
@@ -228,7 +231,7 @@ class CarriedServer internal constructor(
 
 /** By its numbers. What is no version is not older than anything. */
 internal fun isOlder(version: String, than: String): Boolean {
-    fun numbers(text: String) = text.substringBefore('+').substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
+    fun numbers(text: String): List<Int>? = text.substringBefore('+').substringBefore('-').split('.').map { it.toIntOrNull() }.takeIf { null !in it }?.filterNotNull()
     val one = numbers(version) ?: return false
     val other = numbers(than) ?: return false
     for (at in 0..<maxOf(one.size, other.size)) {

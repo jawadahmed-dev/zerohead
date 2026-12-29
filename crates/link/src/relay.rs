@@ -1157,10 +1157,12 @@ async fn connect_once(
                                     let _ = close_ws(&mut sink, stop, write_timeout, &mut pacer, 1002, "protocol_error").await;
                                     return ConnectEnd::Retryable { was_online: true };
                                 }
-                                // It is shown to people and stands in commands they copy.
+                                // It is shown to people and stands in commands they copy, where one
+                                // that begins with `-` would be an option.
                                 let plain = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'-';
                                 if frame.payload.is_empty()
                                     || frame.payload.len() > MAX_DEVICE_ID_BYTES
+                                    || frame.payload.starts_with(b"-")
                                     || !frame.payload.iter().all(plain)
                                 {
                                     let _ = close_ws(&mut sink, stop, write_timeout, &mut pacer, 1002, "protocol_error").await;

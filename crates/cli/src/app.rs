@@ -41,7 +41,7 @@ pub fn said(json: bool, work: impl FnOnce(&mut dyn Write) -> Result<Value>) -> R
 pub fn answer(result: Result<Value>) -> Result<()> {
     let failed = result.is_err();
     let value = result.unwrap_or_else(|error| {
-        eprintln!("Error: {error:?}");
+        eprintln!("Error: {}", crate::owner::safe_lines(&format!("{error:?}")));
         json!({ "ok": false, "error": sentence(&format!("{error:#}")) })
     });
     let mut out = std::io::stdout();

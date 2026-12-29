@@ -386,8 +386,8 @@ fn tui_reports_missing_data_without_creating_data_directory() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("no zerohead data found"),
-        "expected missing data message, got: {stderr}"
+        stderr.contains("Make sure `zerohead serve` is running"),
+        "it does not say what to do: {stderr}"
     );
     assert!(
         !data.exists(),

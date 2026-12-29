@@ -7,7 +7,7 @@ import { ApiError } from "../api/types";
 import type { Agent, AgentId, Approval, CompanyId, Task } from "../api/types";
 import { agoWords } from "../lib/agentsState";
 import { ApprovalDecision } from "./ApprovalDecision";
-import { isThreadWords } from "../lib/connectors";
+import { isThreadWords, isToolQuestion } from "../lib/connectors";
 import {
   EXTERNAL_HEADING,
   ExternalActionCard,
@@ -119,7 +119,9 @@ export function ApproveSheet({
     : isTrackerWrite
       ? "This will update an outside tracker"
       : activeApproval.external
-        ? isThreadWords(activeApproval.external)
+        ? isToolQuestion(activeApproval.external)
+          ? `${activeApproval.external.connector_name} asks before it does this`
+          : isThreadWords(activeApproval.external)
           ? THREAD_HEADING
           : EXTERNAL_HEADING
         : activeApproval.hire
@@ -144,7 +146,7 @@ export function ApproveSheet({
       tone={activeApproval.delete ? "calm" : "normal"}
     >
       {outside ? (
-        <OutsideDetails action={outside} lead={[when]} />
+        <OutsideDetails action={outside} lead={inWork ? [when] : lead} />
       ) : automatic ? (
         <Facts facts={[...lead, ...change]} />
       ) : trackerWrite ? (

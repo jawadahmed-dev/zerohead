@@ -110,6 +110,21 @@ class CarriedServerTest {
         )) assertEquals(words, assertFailsWith<SetUpFailed> { server(Os.LINUX, said).install() }.message)
     }
 
+    /** Any doubt means that it is still there. */
+    @Test
+    fun itIsGoneOnlyWithoutServiceAndProgram() = runBlocking {
+        for ((said, gone) in listOf(
+            """{"ok":true,"service":"not_installed","running":false,"answers":null,"program":null,"git":{"found":true}}""" to true,
+            """{"ok":true,"service":"not_installed","answers":null,"program":{"path":"/home/jo/.local/bin/zerohead","version":"0.41.0"}}""" to false,
+            """{"ok":true,"service":"not_installed","answers":"0.42.0","program":null}""" to false,
+            """{"ok":true,"service":"installed","running":false,"answers":null,"program":null}""" to false,
+            """{"ok":true,"service":"no_manager","reason":"systemd is not running","answers":null,"program":null}""" to false,
+            """{"ok":false,"error":"The service could not be read."}""" to false,
+            "panic" to false,
+        )) assertEquals(gone, server(Os.LINUX, Commands.Printed(0, said)).isGone(), said)
+        assertFalse(server(Os.LINUX, null).isGone())
+    }
+
     @Test
     fun gitForEachSystem() = runBlocking {
         assertNull(server(Os.LINUX).installGit)

@@ -13,7 +13,8 @@ use zerohead_core::{
 
 use super::approvals::{approval_from_row, retire_in};
 use super::{ApprovalRequest, CompanyDb, ExternalRequest};
-use crate::Result;
+use crate::db::get_id;
+use crate::{Result, StoreError};
 
 /// The connector ID of an action of the agent's own tool, which goes to no connector.
 pub const TOOL_ACTION: &str = "__tool__";
@@ -82,6 +83,16 @@ impl CompanyDb {
     ) -> Result<(Approval, bool)> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let going: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1 AND status IN ('queued', 'running'))",
+            [request.run_id.as_str()],
+            |row| row.get(0),
+        )?;
+        if !going {
+            return Err(StoreError::Conflict(
+                "The run is over, so nobody would hear your answer.".into(),
+            ));
+        }
         let (approval, created) =
             Self::insert_approval_in(&tx, request, Some(external), None, None)?;
         if !created {
@@ -92,6 +103,18 @@ impl CompanyDb {
         }
         tx.commit()?;
         Ok((approval, created))
+    }
+
+    /// The runs that are over and still hold a question. A crash can leave one.
+    pub fn runs_that_left_questions(&self) -> Result<Vec<RunId>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT held_by FROM approvals WHERE held_by IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM runs
+                   WHERE id = held_by AND status IN ('queued', 'running'))",
+        )?;
+        let runs = statement.query_map([], |row| get_id(row, "held_by"))?;
+        Ok(runs.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn tool_answer(&self, id: &ApprovalId, run: &RunId) -> Result<ToolAnswer> {
@@ -167,11 +190,23 @@ impl CompanyDb {
     }
 }
 
-/// Whether a run waits for this decision right now.
+/// Whether a run waits for this decision right now. One that is over waits for nothing.
 pub(super) fn is_held(tx: &Transaction<'_>, id: &ApprovalId) -> Result<bool> {
     Ok(tx.query_row(
-        "SELECT held_by IS NOT NULL FROM approvals WHERE id = ?1",
+        "SELECT EXISTS (SELECT 1 FROM approvals a JOIN runs r ON r.id = a.held_by
+             WHERE a.id = ?1 AND r.status IN ('queued', 'running'))",
         [id.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether the owner said no to something the run's tool wanted to do, or was asked and has not
+/// answered. Then what the task is about may not have happened, and only he knows what is next.
+pub(super) fn was_refused(tx: &Transaction<'_>, run: &RunId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM approvals WHERE external_connector_id = ?2
+             AND status = 'rejected' AND ?1 IN (run_id, included_in_run_id))",
+        [run.as_str(), TOOL_ACTION],
         |row| row.get(0),
     )?)
 }
@@ -386,6 +421,30 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    /// A crash between the end of a run and the end of its questions.
+    #[test]
+    fn a_run_that_is_over_holds_nothing_and_what_it_left_is_found() {
+        let work = work();
+        let (asked, _) = work.ask("make");
+        assert!(work.db.runs_that_left_questions().unwrap().is_empty());
+        let finish = RunFinish {
+            status: zerohead_core::RunStatus::Failed,
+            exit_code: None,
+            error: None,
+            result_text: None,
+        };
+        work.db.finish_run(&work.run, finish).unwrap();
+        assert_eq!(
+            work.db.runs_that_left_questions().unwrap(),
+            std::slice::from_ref(&work.run)
+        );
+        work.db.take_tool_questions_back(&work.run, None).unwrap();
+        assert!(work.db.runs_that_left_questions().unwrap().is_empty());
+        let asked = work.db.get_approval(&asked.id).unwrap();
+        assert_eq!(asked.status, ApprovalStatus::Rejected);
+        assert_eq!(work.wakeups(), 0);
     }
 
     #[test]

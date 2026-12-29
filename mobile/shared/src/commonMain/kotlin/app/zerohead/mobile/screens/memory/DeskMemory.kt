@@ -108,6 +108,7 @@ internal fun DeskEditor(
     LaunchedEffect(other != null) { theirs = other != null }
     var leaving by remember { mutableStateOf(false) }
     val leave = { if (changed) leaving = true else cancel() }
+    app.zerohead.mobile.desktop.HoldRestart { changed }
     OnKey(Shortcut.SAVE) { true.also { if (canSave && !busy) save() } }
     OnKey(Shortcut.CLOSE) { true.also { if (!busy) leave() } }
     Column(Modifier.fillMaxSize().padding(horizontal = sides).padding(top = 18.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {

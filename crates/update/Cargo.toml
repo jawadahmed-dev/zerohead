@@ -31,6 +31,9 @@ url.workspace = true
 # no other compression, no encryption).
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [features]
 # Switched on only when tests are built (the dev-dependency below, resolver 3). It adds
 # `Updater::for_test`, the only way to give another public key or another base address. A release
