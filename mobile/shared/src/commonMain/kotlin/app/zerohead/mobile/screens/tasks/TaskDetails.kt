@@ -69,7 +69,7 @@ internal fun TaskRelations(here: Here, task: Task, all: List<Task>) {
         val missing = if (related === blockers) gone else emptyList()
         if (related.isNotEmpty() || missing.isNotEmpty()) {
             Label(label)
-            for (other in related.sortedWith(compareBy(::rank, Task::number))) {
+            for (other in related.sortedWith(compareBy({ rank(it) }, Task::number))) {
                 val owner = other.assigneeAgentId?.let(here.all::nameOf) ?: teams.firstOrNull { it.id == other.assigneeTeamId }?.name
                 val now = state(other)
                 ListRow("#${other.number} ${other.title}", owner, { here.go(TaskRoute(other.id)) }, under = { StateWords(now.tone, now.text) })
