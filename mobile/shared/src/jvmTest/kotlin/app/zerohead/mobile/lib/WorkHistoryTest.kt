@@ -4,6 +4,17 @@ import app.zerohead.mobile.model.*
 import kotlin.test.*
 
 class WorkHistoryTest {
+    @Test
+    fun onlyAWholeProjectPrefixIsRemovedAndATimeNeverRoundsToZero() {
+        assertEquals("/a.rs", shortStoryPath(" /w/site//a.rs ", "/w/site//"))
+        assertEquals("/w/site-two/a.rs", shortStoryPath("/w/site-two/a.rs", "/w/site"))
+        assertEquals("/a/b/c.rs", shortStoryPath("/a/b/c.rs"))
+        for (path in listOf("/a/b/c/d.rs", "C:/a/b/c/d.rs")) assertEquals("b/c/d.rs", shortStoryPath(path))
+        assertEquals("a/b/c/d/e.rs", shortStoryPath("a/b/c/d/e.rs"))
+        assertEquals(listOf("1 s", "59 s", "1 min", "59 min", "1 h", "2 h", "1 h 1 min"),
+            listOf(0, 59, 60, 59 * 60, 60 * 60, 120 * 60, 61 * 60).map { spanWords(0, it * 1_000L) })
+    }
+
     private val task = Task("t", 49, "Formal teams", "Set up a team per product.", "todo")
     private val run = Run("run-1", "agent-1", "t", "succeeded", createdAt = 60_000, startedAt = 60_000, finishedAt = 180_000, resultText = "Two teams made.")
 
