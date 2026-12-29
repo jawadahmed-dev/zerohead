@@ -9,7 +9,8 @@ const KEEP_DAYS = 400
 const MAX_BYTES = 2048
 const MAX_COUNT = 1_000_000
 const PLATFORMS = ['linux-x86_64', 'macos-aarch64', 'windows-x86_64']
-const TOOLS = ['claude_code', 'codex', 'opencode', 'cursor', 'pi', 'antigravity', 'http', 'process']
+const TOOLS = ['claude_code', 'codex', 'opencode', 'cursor', 'pi', 'antigravity', 'http', 'process',
+  'acp_gemini', 'acp_grok', 'acp_copilot', 'acp_goose', 'acp_qwen', 'acp_kimi', 'acp_vibe', 'acp_other']
 const FEATURES = ['browser', 'budgets', 'chat_bridge', 'connect', 'connectors', 'projects', 'routines', 'teams', 'trackers', 'triggers']
 const SITE_EVENTS = ['copy_install_unix', 'copy_install_windows', 'get_started', 'github']
 

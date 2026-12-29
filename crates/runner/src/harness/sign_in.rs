@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
-use zerohead_core::AdapterKind;
+use zerohead_core::{AcpTool, AdapterKind};
 
 use crate::platform;
 
 /// How long the owner has. Codex's own code is good for this long.
-const SIGN_IN_TIME: Duration = Duration::from_secs(15 * 60);
+pub(crate) const SIGN_IN_TIME: Duration = Duration::from_secs(15 * 60);
 
 /// How the owner's browser and the tool find each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,8 +70,67 @@ pub fn plan(kind: AdapterKind) -> Option<SignInPlan> {
             code: SignInCode::Pasted,
             hosts: &["google.com", "antigravity.google"],
         }),
-        AdapterKind::Opencode | AdapterKind::Pi | AdapterKind::Http | AdapterKind::Process => None,
+        AdapterKind::Acp(AcpTool::Grok) => Some(SignInPlan {
+            args: &["login", "--device-auth"],
+            env: &[],
+            code: SignInCode::Shown,
+            hosts: &["x.ai", "grok.com"],
+        }),
+        AdapterKind::Acp(AcpTool::Copilot) => Some(SignInPlan {
+            args: &["login", "--device-code"],
+            env: &[("BROWSER", "true")],
+            code: SignInCode::Shown,
+            hosts: &["github.com"],
+        }),
+        AdapterKind::Acp(AcpTool::Kimi) => Some(SignInPlan {
+            args: &["login"],
+            env: &[("BROWSER", "true")],
+            code: SignInCode::Shown,
+            hosts: &["kimi.com", "kimi.ai", "moonshot.ai", "moonshot.cn"],
+        }),
+        AdapterKind::Opencode
+        | AdapterKind::Pi
+        | AdapterKind::Http
+        | AdapterKind::Process
+        | AdapterKind::Acp(_) => None,
     }
+}
+
+/// How the owner signs in to a tool with zerohead's help: with the tool's own command, or through
+/// the connection it is driven with.
+#[derive(Debug, Clone, Copy)]
+pub enum SignInMeans {
+    Command(SignInPlan),
+    Connection(AcpTool, crate::acp::SignInWay),
+}
+
+impl SignInMeans {
+    pub fn takes_code(&self) -> bool {
+        matches!(self, Self::Command(plan) if plan.code == SignInCode::Pasted)
+    }
+
+    pub fn shows_code(&self) -> bool {
+        matches!(self, Self::Command(plan) if plan.code == SignInCode::Shown)
+    }
+
+    /// The page opens on the computer itself, and there is no address to give.
+    pub fn on_computer(&self) -> bool {
+        matches!(
+            self,
+            Self::Connection(_, crate::acp::SignInWay::OnComputer { .. })
+        )
+    }
+}
+
+/// `None` where only the tool's own terminal can do it.
+pub fn means(kind: AdapterKind) -> Option<SignInMeans> {
+    if let Some(plan) = plan(kind) {
+        return Some(SignInMeans::Command(plan));
+    }
+    let AdapterKind::Acp(tool) = kind else {
+        return None;
+    };
+    crate::acp::sign_in_way(tool).map(|way| SignInMeans::Connection(tool, way))
 }
 
 /// What the owner needs from a line the tool printed.
@@ -112,7 +171,7 @@ fn plain(line: &str) -> String {
     out
 }
 
-fn is_vendors(url: &str, hosts: &[&str]) -> bool {
+pub(crate) fn is_vendors(url: &str, hosts: &[&str]) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
@@ -140,15 +199,31 @@ fn is_shown_code(word: &str) -> bool {
         .is_some_and(|(a, b)| group(a) && group(b))
 }
 
-fn read(plan: &SignInPlan, line: &str) -> Option<Said> {
+/// The address and the code a line holds. A code counts when it stands alone or right after the
+/// word "code", so no other word of a sentence is taken for one.
+fn read(plan: &SignInPlan, line: &str) -> Vec<Said> {
     let line = plain(line);
-    for word in line.split_whitespace() {
-        if word.len() <= 4096 && is_vendors(word, plan.hosts) {
-            return Some(Said::Url(word.to_owned()));
-        }
+    let bare = |word: &str| word.trim_end_matches(['.', ',', ';', ')']).to_owned();
+    let words: Vec<String> = line.split_whitespace().map(bare).collect();
+    let mut found: Vec<Said> = words
+        .iter()
+        .find(|word| word.len() <= 4096 && is_vendors(word, plan.hosts))
+        .map(|word| Said::Url(word.clone()))
+        .into_iter()
+        .collect();
+    if plan.code == SignInCode::Shown {
+        let alone = words.len() == 1;
+        let code = words.iter().enumerate().find(|(at, word)| {
+            is_shown_code(word)
+                && (alone
+                    || at.checked_sub(1).is_some_and(|before| {
+                        let before = words[before].trim_end_matches(':');
+                        before.eq_ignore_ascii_case("code")
+                    }))
+        });
+        found.extend(code.map(|(_, word)| Said::Code(word.clone())));
     }
-    let line = line.trim();
-    (plan.code == SignInCode::Shown && is_shown_code(line)).then(|| Said::Code(line.to_owned()))
+    found
 }
 
 /// Runs the sign-in of a tool until it ends, or kills it and everything it started after 15
@@ -208,7 +283,7 @@ pub async fn run(
                 match (&mut reader).take(64 * 1024).read_line(&mut text).await {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        if let Some(found) = read(&plan, &text) {
+                        for found in read(&plan, &text) {
                             told(found);
                         }
                     }
@@ -258,10 +333,7 @@ mod tests {
 
     fn heard(kind: AdapterKind, printed: &str) -> Vec<Said> {
         let plan = plan(kind).unwrap();
-        printed
-            .lines()
-            .filter_map(|line| read(&plan, line))
-            .collect()
+        printed.lines().flat_map(|line| read(&plan, line)).collect()
     }
 
     #[test]
@@ -294,6 +366,48 @@ mod tests {
             [Said::Url(
                 "https://cursor.com/loginDeepControl?challenge=x&uuid=1".into()
             )]
+        );
+    }
+
+    #[test]
+    fn the_new_tools_say_the_address_and_the_code_in_a_sentence() {
+        // GitHub's docs print this line. The other two tools' docs only name what is printed.
+        assert_eq!(
+            heard(
+                AdapterKind::Acp(AcpTool::Copilot),
+                "To authenticate, visit https://github.com/login/device and enter code 1234-5678.\n"
+            ),
+            [
+                Said::Url("https://github.com/login/device".into()),
+                Said::Code("1234-5678".into())
+            ]
+        );
+        let kimi = "Open https://www.kimi.com/code/device?user_code=ABCD-1234 in your browser\nCode: ABCD-1234\n";
+        assert_eq!(heard(AdapterKind::Acp(AcpTool::Kimi), kimi).len(), 2);
+        assert_eq!(
+            heard(AdapterKind::Acp(AcpTool::Grok), "https://x.ai.evil.test/x"),
+            []
+        );
+    }
+
+    #[test]
+    fn a_tool_that_needs_a_terminal_offers_no_sign_in() {
+        for tool in [AcpTool::Goose, AcpTool::Qwen, AcpTool::Other] {
+            assert!(means(AdapterKind::Acp(tool)).is_none(), "{tool:?}");
+        }
+        for tool in [
+            AcpTool::Gemini,
+            AcpTool::Grok,
+            AcpTool::Copilot,
+            AcpTool::Kimi,
+            AcpTool::Vibe,
+        ] {
+            assert!(means(AdapterKind::Acp(tool)).is_some(), "{tool:?}");
+        }
+        assert!(
+            means(AdapterKind::Acp(AcpTool::Gemini))
+                .unwrap()
+                .on_computer()
         );
     }
 

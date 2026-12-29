@@ -93,7 +93,7 @@ internal fun botLine(bot: BotRow): String {
                 else -> bot.doing.task?.title?.trim()?.ifBlank { null } ?: "Checking in"
             }
             "ask" -> bot.doing.title?.trim()?.takeIf { it.isNotEmpty() }?.let { "Waiting on you: $it" } ?: "Waiting on you"
-            "waits" -> bot.doing.wait?.let { waitWords(it.why, bot.name) } ?: botState(state).orEmpty()
+            "waits" -> bot.doing.wait?.let { waitWords(it.why, bot.name, it.project) } ?: botState(state).orEmpty()
             else -> botState(state).orEmpty()
         }
         else -> listOfNotNull(botState(state) ?: if (bot.closed != null) "Read only" else null, preview)

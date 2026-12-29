@@ -61,9 +61,14 @@ pub enum RunStatus {
     TimedOut,
 }
 
+/// What runs an agent. On the wire and in the database it is one word (`claude_code`,
+/// `acp_gemini`), so everything that is kept for each tool is kept for each of these too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
+#[serde(into = "&'static str", try_from = "String")]
+#[ts(
+    export,
+    type = "\"claude_code\" | \"codex\" | \"opencode\" | \"cursor\" | \"pi\" | \"antigravity\" | \"http\" | \"process\" | \"acp_gemini\" | \"acp_grok\" | \"acp_copilot\" | \"acp_goose\" | \"acp_qwen\" | \"acp_kimi\" | \"acp_vibe\" | \"acp_other\""
+)]
 pub enum AdapterKind {
     ClaudeCode,
     Codex,
@@ -73,6 +78,101 @@ pub enum AdapterKind {
     Antigravity,
     Http,
     Process,
+    /// A tool that is driven through the Agent Client Protocol, and which one (`plan/61` §16).
+    Acp(AcpTool),
+}
+
+/// The tools zerohead knows that speak the Agent Client Protocol. What it knows about each is in
+/// `zerohead_runner::acp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AcpTool {
+    Gemini,
+    Grok,
+    Copilot,
+    Goose,
+    Qwen,
+    Kimi,
+    Vibe,
+    /// A program the owner named by its path. zerohead knows nothing about it.
+    Other,
+}
+
+impl AcpTool {
+    /// In the order the app lists them.
+    pub const ALL: [Self; 8] = [
+        Self::Gemini,
+        Self::Grok,
+        Self::Copilot,
+        Self::Goose,
+        Self::Qwen,
+        Self::Kimi,
+        Self::Vibe,
+        Self::Other,
+    ];
+
+    /// Its name, as its maker writes it.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Gemini => "Gemini CLI",
+            Self::Grok => "Grok Build",
+            Self::Copilot => "GitHub Copilot",
+            Self::Goose => "goose",
+            Self::Qwen => "Qwen Code",
+            Self::Kimi => "Kimi Code",
+            Self::Vibe => "Mistral Vibe",
+            Self::Other => "Another program",
+        }
+    }
+}
+
+impl AdapterKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::Opencode => "opencode",
+            Self::Cursor => "cursor",
+            Self::Pi => "pi",
+            Self::Antigravity => "antigravity",
+            Self::Http => "http",
+            Self::Process => "process",
+            Self::Acp(AcpTool::Gemini) => "acp_gemini",
+            Self::Acp(AcpTool::Grok) => "acp_grok",
+            Self::Acp(AcpTool::Copilot) => "acp_copilot",
+            Self::Acp(AcpTool::Goose) => "acp_goose",
+            Self::Acp(AcpTool::Qwen) => "acp_qwen",
+            Self::Acp(AcpTool::Kimi) => "acp_kimi",
+            Self::Acp(AcpTool::Vibe) => "acp_vibe",
+            Self::Acp(AcpTool::Other) => "acp_other",
+        }
+    }
+}
+
+impl From<AdapterKind> for &'static str {
+    fn from(kind: AdapterKind) -> Self {
+        kind.as_str()
+    }
+}
+
+impl TryFrom<String> for AdapterKind {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, String> {
+        [
+            Self::ClaudeCode,
+            Self::Codex,
+            Self::Opencode,
+            Self::Cursor,
+            Self::Pi,
+            Self::Antigravity,
+            Self::Http,
+            Self::Process,
+        ]
+        .into_iter()
+        .chain(AcpTool::ALL.map(Self::Acp))
+        .find(|kind| kind.as_str() == name)
+        .ok_or_else(|| format!("unknown adapter `{name}`"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -785,6 +885,7 @@ mod tests {
             (enum_str(&AdapterKind::ClaudeCode), "claude_code"),
             (enum_str(&AdapterKind::Opencode), "opencode"),
             (enum_str(&AdapterKind::Antigravity), "antigravity"),
+            (enum_str(&AdapterKind::Acp(AcpTool::Gemini)), "acp_gemini"),
             (enum_str(&AgentStatus::Paused), "paused"),
             (enum_str(&AgentTrust::Trusted), "trusted"),
             (enum_str(&AgentTrust::Low), "low"),
@@ -800,6 +901,27 @@ mod tests {
             Some(TaskStatus::Blocked)
         );
         assert_eq!(parse_enum::<TaskStatus>("nope"), None);
+    }
+
+    #[test]
+    fn every_kind_of_agent_reads_back_what_it_writes() {
+        for tool in AcpTool::ALL {
+            let kind = AdapterKind::Acp(tool);
+            assert!(kind.as_str().starts_with("acp_"));
+            assert_eq!(parse_enum::<AdapterKind>(&enum_str(&kind)), Some(kind));
+        }
+        for name in [
+            "claude_code",
+            "codex",
+            "opencode",
+            "cursor",
+            "pi",
+            "antigravity",
+        ] {
+            assert_eq!(enum_str(&parse_enum::<AdapterKind>(name).unwrap()), name);
+        }
+        assert_eq!(parse_enum::<AdapterKind>("acp"), None);
+        assert_eq!(parse_enum::<AdapterKind>("acp_nobody"), None);
     }
 
     #[test]

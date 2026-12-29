@@ -20,9 +20,13 @@ fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.con
 /** Not an app: the words of a thread, on their way to another conversation. */
 const val THREAD_WORDS = "__thread__"
 
+/** Not an app either: something the agent's own tool wants to do. */
+const val TOOL_ACTION = "__tool__"
+
 /** What an outside call does, in one sentence. */
 fun externalLine(approval: Approval): String? = approval.external?.let {
     when {
+        it.connectorId == TOOL_ACTION -> "${it.connectorName} asks before it does this."
         it.connectorId != THREAD_WORDS -> "Calls ${it.tool} on ${it.connectorName}."
         it.tool == "report_up" -> "Sends a report from a thread to ${it.connectorName}."
         else -> "Writes a comment from a thread on ${it.connectorName}."
@@ -65,6 +69,8 @@ fun decidedWords(approved: Boolean, saved: Approval, bot: String, withReason: Bo
             else "${why.ifEmpty { "Not hired." }} Nothing was made. $again"
         saved.delete != null && approved ->
             if (done) "Approved. ${saved.delete.name} is deleted for good. $again" else "${why.ifEmpty { "Not deleted." }} Nothing was deleted. $again"
+        saved.external?.connectorId == TOOL_ACTION && approved && !done -> "${why.ifEmpty { "Not allowed." }} Nothing was done."
+        saved.external?.connectorId == TOOL_ACTION -> if (approved) "Approved, for this one time. $bot goes on." else "Rejected. $bot goes on without it."
         else -> "${if (approved) "Approved" else "Rejected"}. $again"
     }
 }

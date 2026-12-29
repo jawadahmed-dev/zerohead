@@ -3,6 +3,8 @@ package app.zerohead.mobile.data
 import app.zerohead.mobile.model.SettingsHarnessModels
 import app.zerohead.mobile.model.SettingsHarnessResult
 import app.zerohead.mobile.model.SettingsModelOption
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 
 val Computer.agentTools get() = AgentToolsSettingsApi(this)
@@ -11,10 +13,12 @@ class AgentToolsSettingsApi internal constructor(private val computer: Computer)
     suspend fun check(id: String): SettingsHarnessResult =
         computer.read("harness.check") { put("harness", id) }.whole()
 
-    suspend fun connect(id: String, path: String? = null): SettingsHarnessResult =
+    /** [args] stand behind the path of a program zerohead does not know. */
+    suspend fun connect(id: String, path: String? = null, args: List<String>? = null): SettingsHarnessResult =
         computer.change("harness.connect") {
             put("harness", id)
             path?.let { put("path", it) }
+            args?.let { put("args", JsonArray(it.map(::JsonPrimitive))) }
         }.whole()
 
     suspend fun install(id: String, command: String): SettingsHarnessResult =

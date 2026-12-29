@@ -7,6 +7,9 @@
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Before this phone changes who can open the computers it asks for the finger, the face or the screen lock. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- No backup and no transfer: the keys stay in this phone's hardware, so a copy is worth nothing. -->
     <application
         android:name=".ZeroheadApplication"
@@ -43,10 +46,18 @@
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The way back from signing in with Google. Android checks at the service that it is this app's own. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${connectHost}" android:path="/app/signed-in" />
             </intent-filter>
         </activity>
     </application>

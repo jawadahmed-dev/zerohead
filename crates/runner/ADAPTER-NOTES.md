@@ -605,6 +605,32 @@ A harness is installed and connected on purpose (`plan/05` §5, "Harnesses"; cod
 - **Which program a run starts.** The connected path, unless the agent's own `command` names one. A tool the owner installed in a folder a service's `PATH` lacks (`~/.local/bin`) is found in the folders the vendor's installer uses.
 - **Not verified live:** every URL and status command in the table, that the installers need no `sudo` and finish without a prompt (stdin is closed), where each installer puts the program, and `cursor-agent --version`.
 
+## Tools that speak the Agent Client Protocol (`src/acp/`)
+
+One adapter for Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe and any other program by its path (`plan/61` §16). **None of them was ever installed, started or signed in to.** Everything below was read on 2026-12-29 in the makers' docs, install scripts and public sources. Tests use `zerohead-fake-agent`.
+
+- **The protocol:** version 1, https://agentclientprotocol.com/protocol/v1/ (`initialization.md`, `session-setup.md`, `prompt-turn.md`, `session-config-options.md`). The list was made from https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json (46 agents). zerohead never fetches it.
+- **No library.** The schema crate of `agent-client-protocol` turns on `preserve_order` of `serde_json` for the whole program, and digests of approvals are made from JSON. The few messages are read as `serde_json::Value` in `wire.rs`.
+
+| Tool | Installer | Starts with | Sign-in | Says a price |
+|---|---|---|---|---|
+| Gemini CLI | `npm install -g @google/gemini-cli` (Node 20 or newer) | `gemini --acp` | ACP `oauth-personal`, which opens a page on the computer itself | no |
+| Grok Build | https://x.ai/cli/unified/install.sh, `.ps1` | `grok --no-auto-update agent stdio` | `grok login --device-auth`. Before a session it wants `authenticate` with `cached_token`, or `xai.api_key` when `XAI_API_KEY` is set | not documented |
+| GitHub Copilot | https://gh.io/copilot-install, npm `@github/copilot` | `copilot --acp --stdio` (public preview) | `copilot login --device-code`: "To authenticate, visit https://github.com/login/device and enter code …" | not documented |
+| goose | `download_cli.sh` of the `stable` release of `aaif-goose/goose`, with `CONFIGURE=false`. None on Windows | `goose acp` | a provider, set up in a terminal | yes |
+| Qwen Code | the standalone installer at `qwen-code-assets.oss-cn-hangzhou.aliyuncs.com` | `qwen --acp` | in a terminal | no |
+| Kimi Code | https://code.kimi.com/kimi-code/install.sh, `.ps1` (needs Git for Windows) | `kimi acp` | `kimi login`, a page and a code on stderr | no |
+| Mistral Vibe | https://mistral.ai/vibe/install.sh. None on Windows | `vibe-acp` | ACP `browser-auth-delegated`. The docs name only `vibe --setup` | in its source |
+
+- **Known only from a source or guessed, so look here first when a real run fails:** the hosts of Kimi's page (`kimi.com`, `kimi.ai`, `moonshot.ai`, `moonshot.cn`), Vibe's sign-in and the name of its ask mode (`ask` or `default`), and whether Grok and Copilot have an ask mode at all. A page on another host is refused with a plain message.
+- **Grok's installer** may link `~/.local/bin/cursor-agent` to its own program when nothing has that name. zerohead then finds Grok where it looks for Cursor. Cursor's installer puts the link right.
+- **Gemini CLI since June 18, 2026:** no free use and none with Google AI Pro or Ultra.
+- **Asking first** is a mode of the session: `default` for Gemini, Qwen and Kimi, `approve` for goose. A tool that should have one and offers none is not started when the agent has "ask me". An option whose kind ends in `_always` is never picked. A question about zerohead's own tools is answered by itself only when the tool names the server in a field made for that (Gemini: `_meta."gemini-cli".mcp`), never by its title.
+- **Money:** `usage_update` with `cost` in USD, and only a rise since the last one counts. Everything else gives no usage event, and the engine charges its estimate.
+- **The end:** only `end_turn` is a success. Stop sends `session/cancel`, and the process tree ends after 5 s. After a normal end stdin is closed and the tool gets 2 s.
+- **stderr** never goes into an error, since a tool can write anything there.
+- **A check** is `initialize` and an empty session, 45 s at most, and sends no prompt. What the tool can do (`ToolAbilities`), its models and its effort levels come from there.
+
 ## Unattended Codex MCP tools
 
 `codex exec` cannot show an approval prompt. On Codex 0.172.0 the binary's own message for that case is `MCP tool call cancelled: interactive approval is unavailable in exec mode`. A model may paraphrase that as "approval is unavailable". The earlier zerohead smoke reached `/mcp`, tried `mcp__zerohead__task_comment`, and stopped on that refusal. Shell commands were already in the `workspace-write` sandbox.

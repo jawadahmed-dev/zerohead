@@ -166,6 +166,18 @@ describe("Agent tools", () => {
     expect(advice).toHaveTextContent("On the computer, open a terminal, type");
   });
 
+  it("names the newer tools, says what they need, and leaves a program by its path out", async () => {
+    const { handlers } = computer([
+      tool("acp_goose", { label: "goose", state: "not_connected", path: "/x/goose", notes: ["goose needs a model provider of your own."] }),
+      tool("acp_kimi", { label: "Kimi Code", state: "connected", path: "/x/kimi", can_sign_in: true, check: { sign_in: "unknown" } as HarnessInfo["check"] }),
+      tool("acp_other", { label: "Another program", state: "not_installed", program: "" }),
+    ]);
+    await open("/settings/agent-tools", handlers);
+    expect(within(await screen.findByTestId("tool-acp_goose")).getByText("goose needs a model provider of your own.")).toBeInTheDocument();
+    expect(within(screen.getByTestId("tool-acp_kimi")).getByText(/cannot say whether it is signed in/)).toBeInTheDocument();
+    expect(screen.queryByTestId("tool-acp_other")).toBeNull();
+  });
+
   it("signs in from the row: the page, the code it shows, and one try at a time", async () => {
     const { rows, handlers } = computer([
       tool("claude_code", { state: "connected", path: "/x/claude", can_sign_in: true, check: { sign_in: "not_signed_in" } as HarnessInfo["check"] }),

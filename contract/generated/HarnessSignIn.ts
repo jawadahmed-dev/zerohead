@@ -19,6 +19,11 @@ code?: string | null,
  */
 takes_code: boolean, 
 /**
+ * There is no address: the tool opens its page in the browser of the computer it is on
+ * (API level 90).
+ */
+on_computer?: boolean, 
+/**
  * Why it did not work and what to do, in words, when `state` is `failed`.
  */
 error?: string | null, started_at: number, };

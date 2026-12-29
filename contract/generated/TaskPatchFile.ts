@@ -4,4 +4,4 @@ export type TaskPatchFile = { task_id: string, title: string,
 /**
  * Relative name in the export. Never the patch itself.
  */
-patch: string, };
+patch: string | null, bundle: string | null, project: string, };

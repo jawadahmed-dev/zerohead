@@ -671,7 +671,9 @@ impl CompanyDb {
                     .into(),
             ));
         }
-        let blocked_task = match &request.task_id {
+        // The run waits for this one itself (`tool_questions.rs`), so its work is not blocked.
+        let held = external.is_some_and(|call| call.connector_id == super::TOOL_ACTION);
+        let blocked_task = match request.task_id.as_ref().filter(|_| !held) {
             Some(task_id) => {
                 let updated = tx.execute(
                     "UPDATE tasks SET status = 'blocked',
@@ -699,9 +701,9 @@ impl CompanyDb {
         tx.execute(
             "INSERT INTO approvals (id, kind, title, details, agent_id, run_id, task_id,
                  blocked_task, status, created_at, updated_at, external, external_connector_id,
-                 external_tool, external_digest, hire, delete_agent, chain_id, handoff)
+                 external_tool, external_digest, hire, delete_agent, chain_id, handoff, held_by)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17)",
+                     ?15, ?16, ?17, ?18)",
             params![
                 id.as_str(),
                 request.kind,
@@ -720,6 +722,7 @@ impl CompanyDb {
                 delete_json,
                 chain,
                 handoff_json,
+                held.then(|| request.run_id.as_str()),
             ],
         )?;
         let (entity_type, entity_id) = match &request.task_id {
@@ -1110,7 +1113,7 @@ impl CompanyDb {
                 |r| crate::db::get_id(r, "tracker_link_id"),
             )?;
             super::trackers::refresh_tracker_state(&tx, &link)?;
-        } else if !super::guard::is_over(&tx, id)? {
+        } else if !super::tool_questions::is_held(&tx, id)? && !super::guard::is_over(&tx, id)? {
             super::tasks::insert_wakeup(
                 &tx,
                 &current.agent_id,

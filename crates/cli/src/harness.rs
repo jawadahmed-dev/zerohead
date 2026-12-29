@@ -22,9 +22,20 @@ pub fn parse_name(name: &str) -> Result<AdapterKind, String> {
         "opencode" => Ok(AdapterKind::Opencode),
         "pi" => Ok(AdapterKind::Pi),
         "antigravity" | "agy" => Ok(AdapterKind::Antigravity),
-        other => Err(format!(
-            "`{other}` is not an agent tool. They are claude_code, codex, cursor, opencode, pi and antigravity."
-        )),
+        other => [other.to_owned(), format!("acp_{other}")]
+            .iter()
+            .find_map(|name| zerohead_core::parse_enum(name))
+            .filter(|kind| zerohead_runner::harness::is_harness(*kind))
+            .ok_or_else(|| {
+                let known: Vec<&str> = zerohead_runner::harness::HARNESSES
+                    .iter()
+                    .map(|kind| kind.as_str().trim_start_matches("acp_"))
+                    .collect();
+                format!(
+                    "`{other}` is not an agent tool. They are {}.",
+                    known.join(", ")
+                )
+            }),
     }
 }
 
@@ -90,15 +101,23 @@ fn show(info: &HarnessInfo) {
             println!("  problem: {problem}");
         }
     }
+    for note in &info.notes {
+        println!("  note:    {note}");
+    }
     if let Some(file) = &info.settings_file {
         println!("  settings: zerohead's entry is in {file}");
     }
 }
 
-pub fn connect(home: &Path, kind: AdapterKind, path: Option<&str>) -> Result<()> {
+pub fn connect(
+    home: &Path,
+    kind: AdapterKind,
+    path: Option<&str>,
+    args: Option<Vec<String>>,
+) -> Result<()> {
     let tools = harnesses(home)?;
     let info = runtime()?
-        .block_on(tools.connect(kind, path))
+        .block_on(tools.connect_with(kind, path, args))
         .or_else(fail)?;
     show(&info);
     println!("\n{} is connected. Agents that use it can run.", info.label);

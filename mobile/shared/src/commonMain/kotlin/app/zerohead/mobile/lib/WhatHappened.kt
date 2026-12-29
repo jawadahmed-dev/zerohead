@@ -314,7 +314,7 @@ private data class Call(val entry: RunLogEntry, val name: String, val tool: Tool
 private fun mergeWord(adapter: String?): String? = when (adapter) {
     "pi", "antigravity" -> ""
     "process" -> "\n"
-    else -> null
+    else -> if (adapter != null && canAskFirst(adapter)) "" else null
 }
 
 private fun say(call: Call, context: StoryContext, live: Boolean): String {

@@ -68,7 +68,6 @@ import {
   startGoogle,
 } from "./account/google.js";
 import { mailSettings, type ResendFetch } from "./email/send.js";
-import { addressKey } from "./email/limits.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -85,13 +84,29 @@ import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
-import { account, accountDevice, bearer as extractBearerToken, credentialDevice, limit, trustLimit, session, unauthenticated } from "./trust/access.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, trustLimit, session, unauthenticated } from "./trust/access.js";
 import { discardComputer, trustRoutes, signOut } from "./trust/routes.js";
 import { display } from "./trust/store.js";
 import { MAX_TRUSTED } from "./trust/list.js";
 
 /** Longest answer of an app's sign-in page that is passed on. */
 const APP_RETURN_MAX_QUERY = 8192;
+
+// The entire public surface of Better Auth, including the endpoints handled by
+// Connect itself. Match the actual HTTP method, not Hono's GET fallback for HEAD.
+const PUBLIC_AUTH = new Set([
+  "GET /api/auth/get-session",
+  "POST /api/auth/sign-up/email",
+  "POST /api/auth/sign-in/email",
+  "POST /api/auth/sign-out",
+  "POST /api/auth/change-password",
+  "POST /api/auth/device/code",
+  "POST /api/auth/device/token",
+  "POST /api/auth/device/verify",
+  "POST /api/auth/device/approve",
+  "POST /api/auth/device/deny",
+  `GET ${CALLBACK_PATH}`,
+]);
 
 export interface AppOptions {
   pushFetch?: PushFetch;
@@ -500,22 +515,15 @@ export function createApp(options: AppOptions = {}) {
     );
   });
 
-  // --- Device-code CSRF protection & read-only/POST handlers ---
-  // Block Better Auth's GET /api/auth/device route which claims a pending code
-  // on GET (without CSRF origin protection). Claiming happens exclusively inside
-  // the same-origin, session-checked POST /approve and /deny handlers below.
+  app.use("/api/auth/*", async (c, next) => {
+    if (!PUBLIC_AUTH.has(`${c.req.raw.method} ${new URL(c.req.url).pathname}`)) {
+      throw new ConnectError(404, "not_found", "Not found");
+    }
+    await next();
+  });
 
-  const rejectDirectDeviceEndpoint = () =>
-    errorResponse(
-      new ConnectError(
-        405,
-        "method_not_allowed",
-        "Direct access to /api/auth/device is disabled; use same-origin POST /api/auth/device/verify, /approve, or /deny",
-      ),
-    );
-
-  app.all("/api/auth/device", rejectDirectDeviceEndpoint);
-  app.all("/api/auth/device/", rejectDirectDeviceEndpoint);
+  // Claiming the code via Better Auth's GET /device is internal to the protected
+  // POST /approve and /deny handlers. Inspection alone never claims a code.
 
   app.post("/api/auth/device/verify", async (c) => {
     requireSameOrigin(c);
@@ -604,12 +612,8 @@ export function createApp(options: AppOptions = {}) {
   // --- Better Auth routes ---
 
   app.all("/api/auth/*", async (c) => {
-    const normalizedPath = new URL(c.req.url).pathname.replace(/\/+$/, "");
-    if (normalizedPath === "/api/auth/device") {
-      return rejectDirectDeviceEndpoint();
-    }
     // A sign-up writes the new account's choice about email in the same request (plan/18 §3).
-    const signUp = c.req.method === "POST" && normalizedPath === "/api/auth/sign-up/email";
+    const signUp = c.req.path === "/api/auth/sign-up/email";
     const taken = signUp ? await takeMarketingChoice(c.req.raw) : { request: c.req.raw, ticked: false };
     let created: { id: string; email: string } | null = null;
     const auth = createAuth(
@@ -665,9 +669,8 @@ export function createApp(options: AppOptions = {}) {
   });
 
   app.post("/v1/password/reset", async (c) => {
-    await limit(c.env.DB, `reset:${await addressKey(c.env, "password-reset", clientAddress(c))}`, 4, 60_000);
-    const body = await parseJsonBody(c);
-    const cleared = await resetPassword(c.env, body);
+    const body = await parseJsonBody(c).catch(() => ({}));
+    const cleared = await resetPassword(c.env, body, clientAddress(c));
     return c.json({ reset: true, cleared }, 200, { "Cache-Control": "no-store" });
   });
 
