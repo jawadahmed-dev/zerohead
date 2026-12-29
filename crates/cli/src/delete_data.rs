@@ -22,7 +22,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
 use etcetera::base_strategy::{BaseStrategy as _, choose_native_strategy};
 use rusqlite::{Connection, OpenFlags};
-use zerohead_store::Store;
+use zerohead_backup::names::{Kind, ours, ours_of_company};
 
 /// Only a folder that has it is a data folder, so it is the last thing to go.
 const DATABASE: &str = "instance.sqlite";
@@ -128,119 +128,9 @@ fn lock(folder: &Path, patience: Duration) -> Result<File> {
     }
 }
 
-/// Folders of the data folder that are zerohead's as a whole, and its files.
-const FOLDERS: [&str; 13] = [
-    "skills",
-    "skills-pending",
-    "chats",
-    "patches",
-    "updates",
-    "tmp",
-    "logs",
-    "voice",
-    "browser",
-    // Uploads of old chats, and a restore that is on its way.
-    ".chat-uploads",
-    ".restore-ready",
-    ".restore-installed",
-    "companies",
-];
-const FILES: [&str; 10] = [
-    Store::RESTORE_HOLD,
-    ".restore-failed",
-    "connector.key",
-    "connect-link.json",
-    "connect-remotes.json",
-    "access.json",
-    "app.json",
-    "app-seen.json",
-    "tui-device.json",
-    "cli-device.json",
-];
-const DATABASES: [&str; 2] = [DATABASE, "skills-index.sqlite"];
-
-/// The same in the folder of one company.
-const COMPANY_FOLDERS: [&str; 8] = [
-    "agents",
-    "memory",
-    "memory-pending",
-    "runs",
-    "attachments",
-    "browser",
-    "tmp",
-    "worktrees",
-];
-const COMPANY_DATABASES: [&str; 2] = ["company.sqlite", "memory-index.sqlite"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Folder,
-    File,
-}
-
-/// What a name in the data folder is, when zerohead gives that name.
-fn ours(name: &str) -> Option<Kind> {
-    let half_written = |name: &str| {
-        name.strip_suffix(".tmp").is_some_and(|whole| {
-            FILES.contains(&whole)
-                || whole.starts_with(".connect-remotes.")
-                || whole.rsplit_once('.').is_some_and(|(file, number)| {
-                    FILES.contains(&file) && is_number_of_a_try(number)
-                })
-        })
-    };
-    if FOLDERS.contains(&name) || name.starts_with(".saving-") || is_replaced_data(name) {
-        Some(Kind::Folder)
-    } else if FILES.contains(&name) || half_written(name) || is_database(name, &DATABASES) {
-        Some(Kind::File)
-    } else {
-        None
-    }
-}
-
-/// `<process>-<count>`, between the name of a file and `.tmp` while it is written.
-fn is_number_of_a_try(number: &str) -> bool {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    (number.split_once('-')).is_some_and(|(process, count)| digits(process) && digits(count))
-}
-
-/// The companies that a restore replaced: `before-restore-<date>-<time>`, and a number after it
-/// when there were two in one second.
-fn is_replaced_data(name: &str) -> bool {
-    let Some(when) = name.strip_prefix("before-restore-") else {
-        return false;
-    };
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let parts: Vec<&str> = when.split('-').collect();
-    let lengths: Vec<usize> = parts.iter().take(4).map(|part| part.len()).collect();
-    lengths == [4, 2, 2, 6] && parts.len() <= 5 && parts.iter().all(|part| digits(part))
-}
-
-fn ours_of_company(name: &str) -> Option<Kind> {
-    if COMPANY_FOLDERS.contains(&name) {
-        Some(Kind::Folder)
-    } else {
-        is_database(name, &COMPANY_DATABASES).then_some(Kind::File)
-    }
-}
-
-/// A database, or what SQLite keeps beside it.
-fn is_database(name: &str, databases: &[&str]) -> bool {
-    let file = ["-wal", "-shm", "-journal"]
-        .iter()
-        .find_map(|end| name.strip_suffix(end))
-        .unwrap_or(name);
-    databases.contains(&file)
-}
-
 /// The folder of a company is named by its ID, and one that is being made is marked.
 fn is_company(name: &str) -> bool {
-    let id = name.strip_prefix(".staging-").unwrap_or(name);
-    id.len() == 36
-        && id.char_indices().all(|(at, c)| match at {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
-        })
+    zerohead_backup::names::id(name.strip_prefix(".staging-").unwrap_or(name))
 }
 
 /// Deletes the data in a folder that [`check`] allowed. Answers what is left of it, by names
@@ -483,6 +373,7 @@ fn unlink(parent: &Dir, name: &OsStr, meta: &Metadata) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use zerohead_store::Store;
 
     use super::*;
 
@@ -599,6 +490,20 @@ mod tests {
         for name in restored {
             assert!(ours(name).is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn recovery_copies_markers_and_sandbox_staging_go_as_well() {
+        let place = Place::new();
+        for name in [
+            "before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455/next/connector.key",
+            ".restore-accepted",
+            &format!("{COMPANY}/sandbox-staging/0197f0c2-4444-7abc-8def-001122334455/plan"),
+        ] {
+            place.write(name);
+        }
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+        place.untouched();
     }
 
     #[test]
