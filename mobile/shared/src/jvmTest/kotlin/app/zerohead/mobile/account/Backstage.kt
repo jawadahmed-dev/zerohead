@@ -180,6 +180,11 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
         change("account.detach", "stop_agents" to stopAgents)
     }
 
+    /** The agent tool of this computer, which every test's agents run on. */
+    suspend fun connectTool() {
+        change("harness.connect", "harness" to "claude_code", "path" to agent)
+    }
+
     // The computer itself
 
     suspend fun start() {

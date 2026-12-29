@@ -1344,6 +1344,9 @@ class AccountsEndToEndTest {
         assertEquals(3, installations())
         assertEquals(listOf("restored"), new.holds())
         assertEquals(emptyList(), here.runsOf(waits))
+        // Which programs are on a computer is not in the file, so the checklist has them.
+        assertEquals("""["claude_code"]""", new.read("restore.checklist")["ai_tools"].toString())
+        new.connectTool()
         new.change("restore.start_here", "confirmed" to true)
         works(here, waits)
 
