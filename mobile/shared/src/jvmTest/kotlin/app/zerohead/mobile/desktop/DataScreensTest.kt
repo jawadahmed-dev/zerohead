@@ -4,6 +4,9 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.model.AgentsHold
 import app.zerohead.mobile.screens.ANSWERS
@@ -124,7 +127,15 @@ class DataScreensTest {
     private fun TestPhone.openYourData() {
         press("Settings")
         see("Theme, run limits")
-        scrollTo("Remove zerohead from this computer…")
+        down("Remove zerohead from this computer…")
+    }
+
+    /** Scrolls to [text] in whichever list has it: the sidebar is one too. */
+    private fun TestPhone.down(text: String) {
+        val lists = ui.onAllNodes(hasScrollToNodeAction())
+        ui.waitUntil("“$text” in a list", 10_000) {
+            lists.fetchSemanticsNodes().indices.any { at -> runCatching { lists[at].performScrollToNode(hasText(text)) }.isSuccess }
+        }
     }
 
     private fun TestPhone.openSave() {
