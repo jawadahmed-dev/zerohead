@@ -272,7 +272,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await firstCompany.fill("Acme Robotics");
       await computerPage.getByRole("button", { name: "Create company" }).click();
     }
-    await computerPage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 30_000 });
+    await computerPage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 30_000 });
     await computerPage.goto("/settings/devices");
     const card = computerPage.getByTestId("pair-device");
     const sentBefore = resend.calls.length;
@@ -353,7 +353,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await page.getByLabel("Password").fill(owner.password);
       await page.getByRole("button", { name: "Sign in" }).last().click();
       await page.getByRole("button", { name: /Register this device/ }).click({ timeout: 30_000 });
-      await page.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await page.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await page.goto("/settings");
       await news.getByText("Check your email to confirm.").waitFor({ timeout: 60_000 });
       assert(await newsBox.isChecked(), "a waiting choice is not shown ticked");
