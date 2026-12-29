@@ -128,6 +128,7 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     /** Nothing is at [place] any more. It is not waited for, and one can be set up again. */
     internal fun forget(place: Place) {
         if (chosen == place.id) chosen = null
+        if (alone == place.id) alone = null
         forget(settings, place.id)
         local = local.filter { it.id != place.id }
         turn++

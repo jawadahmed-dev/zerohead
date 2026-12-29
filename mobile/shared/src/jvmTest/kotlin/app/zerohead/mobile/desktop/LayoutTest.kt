@@ -190,6 +190,10 @@ class LayoutTest {
         val ubuntu = Place("wsl/Ubuntu", "Ubuntu") { error("not opened") }
         assertEquals(here, second.now(listOf(ubuntu, here)), "one that is found later stands in the switcher")
         assertNull(second.now(listOf(ubuntu)))
+        second.forget(here)
+        assertNull(second.now(listOf(ubuntu, here)), "a removed one is not remembered")
+        val third = started()
+        assertNull(third.now(third.local))
     }
 }
 
