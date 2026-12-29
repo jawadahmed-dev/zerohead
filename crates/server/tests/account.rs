@@ -1928,7 +1928,14 @@ async fn a_device_from_before_never_gets_the_name_or_key_of_another_one() {
     let away = json!({ "connect_device_id": laptop.id });
     client.ok("connect.refuse", away).await;
     let laptop_in = answers(&service, &laptop).await;
-    let phone_in = answers(&service, &phone.device).await;
+    let mut channel = service.connect(&phone.device);
+    let ask = json!({"id": "1", "method": "companies.list", "params": {}});
+    channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
+    let said = channel.recv(Duration::from_secs(5)).await;
+    eprintln!("DEBUG said {said:?} refused {:?} before {:?}", server.server.store().connect_refused(), server.server.store().devices_from_before());
+    eprintln!("DEBUG keys laptop {:?} phone {:?}", laptop.key.public_key(), phone.device.key.public_key());
+    eprintln!("DEBUG closed {:?}", channel.closed_with(Duration::from_secs(2)).await);
+    let phone_in = said.is_ok();
     server.stop().await;
     assert!(
         shown != "Phone" && !laptop_in && phone_in,
