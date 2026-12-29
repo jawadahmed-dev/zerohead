@@ -77,6 +77,11 @@ pub enum InboxCall {
         root_id: zerohead_core::RootId,
         revision: i64,
     },
+    /// Lets work that ran out of time go on.
+    GoOn {
+        company_id: CompanyId,
+        run_id: RunId,
+    },
     List {
         company_id: CompanyId,
     },
@@ -105,6 +110,7 @@ pub enum InboxCall {
 #[derive(Debug, Clone)]
 pub enum InboxResult {
     Continued(Result<zerohead_core::RootView, String>),
+    WentOn(Result<zerohead_core::rpc::RunsContinueResult, String>),
     Listed(Result<InboxListResult, String>),
     MarkedRead(Result<InboxMarkReadResult, String>),
     MarkedAllRead(Result<InboxMarkAllReadResult, String>),
@@ -135,6 +141,19 @@ pub async fn execute(client: &RpcClient, call: InboxCall) -> InboxResult {
                         request_id: format!("continue:{revision}"),
                         root_id,
                         expected_revision: revision,
+                    },
+                )
+                .await
+                .map_err(crate::format_tui_error),
+        ),
+        InboxCall::GoOn { company_id, run_id } => InboxResult::WentOn(
+            client
+                .call(
+                    "runs.continue",
+                    &zerohead_core::rpc::RunsContinueParams {
+                        company_id,
+                        request_id: format!("continue:{run_id}"),
+                        run_id,
                     },
                 )
                 .await
@@ -264,6 +283,7 @@ pub fn kind_label(kind: InboxItemKind) -> &'static str {
         InboxItemKind::SpendAnomaly => "Spend spike",
         InboxItemKind::RunLimit => "Run limit",
         InboxItemKind::BotFile => "Agent file",
+        InboxItemKind::TimeLimit => "Ran out of time",
     }
 }
 
@@ -296,11 +316,14 @@ impl InboxState {
 
     pub fn apply(&mut self, result: InboxResult, company_id: Option<&CompanyId>) -> Vec<InboxCall> {
         match result {
-            InboxResult::Continued(result) => {
+            InboxResult::Continued(_) | InboxResult::WentOn(_) => {
                 self.busy = false;
                 self.notice = Some(match result {
-                    Ok(_) => "Allowed 12 more runs.".into(),
-                    Err(message) => message,
+                    InboxResult::Continued(Err(message)) | InboxResult::WentOn(Err(message)) => {
+                        message
+                    }
+                    InboxResult::WentOn(_) => "It goes on from where it was.".into(),
+                    _ => "Allowed 12 more runs.".into(),
                 });
                 company_id
                     .map(|c| self.request_or_queue_list(c))
@@ -596,6 +619,24 @@ impl InboxState {
                 self.detail_scroll = self.detail_scroll.saturating_sub(6);
                 Some(InboxEffect::Handled)
             }
+            KeyCode::Char('c')
+                if ordered.get(self.index).is_some_and(|item| {
+                    item.kind == InboxItemKind::TimeLimit && item.done_at.is_none()
+                }) =>
+            {
+                if !self.busy
+                    && let Some(run_id) = ordered[self.index].run_id.clone()
+                {
+                    self.latch = Some(key.code);
+                    self.busy = true;
+                    self.error = None;
+                    return Some(InboxEffect::Calls(vec![InboxCall::GoOn {
+                        company_id: company_id.clone(),
+                        run_id,
+                    }]));
+                }
+                Some(InboxEffect::Handled)
+            }
             KeyCode::Char('c') if api_level >= zerohead_core::RUN_LIMIT_API_LEVEL => {
                 if !self.busy
                     && let Some(item) = ordered.get(self.index)
@@ -855,6 +896,9 @@ pub fn keybar(app: &AppState) -> String {
     {
         return "j/k Move  c Continue (12 more runs)  f Refresh".into();
     }
+    if selected.is_some_and(|i| i.kind == InboxItemKind::TimeLimit && i.done_at.is_none()) {
+        return "j/k Move  c Continue  f Refresh".into();
+    }
     let (selected_truncated, selected_expanded) = match selected {
         Some(item) => {
             let names = entity_names_from_app(app);
@@ -1049,6 +1093,9 @@ pub fn render(frame: &mut Frame, area: Rect, app: &AppState, now_ms: i64, palett
             && app.api_level >= zerohead_core::RUN_LIMIT_API_LEVEL
         {
             right.push(bold("[c] Continue for 12 more runs", palette));
+        }
+        if item.kind == InboxItemKind::TimeLimit && item.done_at.is_none() {
+            right.push(bold("[c] Continue", palette));
         }
         right.push(Line::raw(""));
         if !display_body.trim().is_empty() {
@@ -1718,6 +1765,31 @@ mod tests {
             st.on_key(key(KeyCode::Char('c')), &c, 71),
             Some(InboxEffect::Handled)
         );
+    }
+
+    #[test]
+    fn work_that_ran_out_of_time_goes_on_with_one_press() {
+        let mut st = InboxState::default();
+        let c = CompanyId::from("company");
+        let mut asked = item("late", InboxItemKind::TimeLimit, None, None);
+        asked.run_id = Some(RunId::from("run-2"));
+        st.items.push(asked);
+        let level = zerohead_core::TIME_LIMIT_API_LEVEL;
+        let press = st.on_key(key(KeyCode::Char('c')), &c, level);
+        assert_eq!(
+            press,
+            Some(InboxEffect::Calls(vec![InboxCall::GoOn {
+                company_id: c.clone(),
+                run_id: RunId::from("run-2"),
+            }]))
+        );
+        // Held down or pressed again, it is still one press.
+        let again = st.on_key(key(KeyCode::Char('c')), &c, level);
+        assert_eq!(again, Some(InboxEffect::Handled));
+        let started = zerohead_core::rpc::RunsContinueResult { started: true };
+        let next = st.apply(InboxResult::WentOn(Ok(started)), Some(&c));
+        assert_eq!(next, [InboxCall::List { company_id: c }]);
+        assert_eq!(kind_label(InboxItemKind::TimeLimit), "Ran out of time");
     }
 
     #[test]

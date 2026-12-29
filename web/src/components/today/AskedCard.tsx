@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useUiBlocks } from "../../api/hooks";
 import type { CompanyId, InboxItem } from "../../api/types";
 import { cleanInboxText } from "../../lib/inbox";
+import { ContinueWork } from "../ContinueWork";
 import { NeedCard } from "../handoffs/NeedCard";
 
 /**
@@ -43,6 +44,7 @@ export function AskedCard({
       item={shown}
       bot={bot}
       slim={slim}
+      act={item.kind === "time_limit" && item.run_id ? <ContinueWork companyId={companyId} runId={item.run_id} /> : undefined}
       look={
         elsewhere
           ? { href: "/inbox", label: item.kind === "run_limit" ? "Look at it" : "Decide" }

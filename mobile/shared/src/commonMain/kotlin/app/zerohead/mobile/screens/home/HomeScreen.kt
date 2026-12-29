@@ -59,6 +59,7 @@ import app.zerohead.mobile.lib.shortDuration
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.UpdateStatus
+import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.toRead
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CardShape
@@ -246,10 +247,10 @@ private fun FinishedRow(here: Here, run: Run) {
     val ended = when (run.status) {
         "failed" -> "failed"
         "cancelled" -> "was stopped"
-        "timed_out" -> "timed out"
+        "timed_out" -> if (run.continues) "ran out of time, continuing" else "ran out of time"
         else -> null
     }
-    val failed = run.status == "failed" || run.status == "timed_out"
+    val failed = run.fell
     // An unknown price is said as nothing, never as $0.
     val cost = run.costE7?.let(::money) ?: run.estimatedCostE7?.let { "Estimated ${money(it)}" }
     RunRow(

@@ -25,6 +25,7 @@ import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.memory
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberUiBlocks
+import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.asksForBrowser
@@ -285,7 +286,11 @@ internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
     var done by remember { mutableStateOf(false) }
     if (done) {
-        Note(if (item.kind == "run_limit") "Allowed 12 more runs." else "This is settled.")
+        Note(when (item.kind) {
+            "run_limit" -> "Allowed 12 more runs."
+            "time_limit" -> "It goes on from where it was."
+            else -> "This is settled."
+        })
         return
     }
     suspend fun send(option: String?, body: String?) {
@@ -316,6 +321,14 @@ internal fun InboxAnswer(here: Here, item: InboxItem, after: () -> Unit = {}) {
                     done = true
                     here.all.inbox.refresh()
                 }
+            }
+        }
+        "time_limit" -> MainButton(if (work.busy) "Continuing…" else "Continue", enabled = item.runId != null && !work.busy) {
+            work.run {
+                item.runId?.let { here.api.runs.goOn(it) }
+                done = true
+                here.all.inbox.refresh()
+                after()
             }
         }
     }

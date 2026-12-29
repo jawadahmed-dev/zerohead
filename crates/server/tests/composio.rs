@@ -50,6 +50,7 @@ fn config(dir: &tempfile::TempDir) -> Config {
         },
         max_runs_override: None,
         runs_per_hour_override: None,
+        run_timeout_override: None,
         push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),

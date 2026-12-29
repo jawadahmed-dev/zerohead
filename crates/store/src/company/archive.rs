@@ -335,7 +335,8 @@ pub(super) fn archive_in(
     }
 
     let routines = pause_agent_routines(tx, id, &because, now)?;
-    let inbox_items = super::bot_files::close_agent_bot_file_questions(tx, id, now)?;
+    let mut inbox_items = super::bot_files::close_agent_bot_file_questions(tx, id, now)?;
+    inbox_items.extend(super::time_limit::close_of_agent(tx, id, now)?);
     insert_activity(
         tx,
         actor,
@@ -514,7 +515,8 @@ pub(super) fn delete_in_with_reason(
              WHERE id = ?1",
         params![id.as_str(), now],
     )?;
-    let inbox_items = super::bot_files::close_agent_bot_file_questions(tx, id, now)?;
+    let mut inbox_items = super::bot_files::close_agent_bot_file_questions(tx, id, now)?;
+    inbox_items.extend(super::time_limit::close_of_agent(tx, id, now)?);
     tx.execute(
         "DELETE FROM bot_file_reviews WHERE agent_id = ?1",
         [id.as_str()],

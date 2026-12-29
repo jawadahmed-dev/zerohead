@@ -64,6 +64,7 @@ internal val ACTIVITY_WORDS = mapOf(
     "routine.skipped" to "skipped a routine this time",
     "routine.task_created" to "started a routine’s task",
     "routine.updated" to "changed a routine",
+    "run.continued" to "let work that ran out of time go on",
     "run.fallback_selected" to "went on with another model",
     "run.feedback" to "said how a run went",
     "skill_source.added" to "linked a skills folder",

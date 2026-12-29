@@ -1606,6 +1606,7 @@ async fn a_relay_session_may_have_four_connection_tests_running_and_is_served_me
         },
         max_runs_override: None,
         runs_per_hour_override: None,
+        run_timeout_override: None,
         push: Some(Arc::new(Recorder::default())),
         connect_url: None,
         update: Default::default(),

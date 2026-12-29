@@ -340,9 +340,12 @@ describe("a task's history: each round's fold (plan/24 §4)", () => {
     ]);
     expect(end({ ...RUN, status: "cancelled", cost_e7: null })).toEqual(["Stopped before it finished.", "soft"]);
     expect(end({ ...RUN, status: "timed_out", cost_e7: null, error: "timed out after 600 s" })).toEqual([
-      "Timed out after 10 minutes.",
+      "Ran out of time after 10 minutes.",
       "failed",
     ]);
+    expect(
+      end({ ...RUN, status: "timed_out", continues: true, cost_e7: null, error: "timed out after 600 s" }),
+    ).toEqual(["Ran out of time after 10 minutes, continuing.", "soft"]);
     expect(end({ ...RUN, finished_at: BASE + 40 * SEC, cost_e7: null })).toEqual(["Finished after 40 s.", "soft"]);
   });
 
@@ -546,10 +549,13 @@ describe("the lead: the one thing that matters now", () => {
     });
     expect(lead({ ...failed, status: "timed_out", error: "timed out after 600 s" }, [])).toEqual({
       kind: "failed",
-      text: "The run timed out after 10 minutes.",
+      text: "The run ran out of time after 10 minutes.",
       error: [],
       note: "It will not be retried automatically.",
     });
+    expect(
+      lead({ ...failed, status: "timed_out", continues: true, error: "timed out after 600 s" }, []),
+    ).toEqual({ kind: "plain", text: "The run ran out of time after 10 minutes, continuing." });
   });
 
   it("covers a run that waits to start, one that was stopped, and no run at all", () => {

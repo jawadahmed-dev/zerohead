@@ -300,6 +300,20 @@ pub fn task_state(task: &Task, facts: &TaskStateFacts<'_>) -> TaskStateWords {
             };
         }
     }
+    if let Some(last) = facts.runs.first()
+        && last.status == RunStatus::TimedOut
+        && !matches!(task.status, TaskStatus::Blocked | TaskStatus::InReview)
+    {
+        return TaskStateWords {
+            text: if last.continues {
+                crate::what_happened::OUT_OF_TIME_CONTINUING.into()
+            } else {
+                "Ran out of time".into()
+            },
+            tone: StateTone::Plain,
+            alert: !last.continues,
+        };
+    }
     if facts
         .runs
         .first()
@@ -568,6 +582,7 @@ mod tests {
             fallback_reason: None,
             fallback_index: None,
             worktree_branch: None,
+            continues: false,
             root_id: None,
             origin: None,
             purpose: None,

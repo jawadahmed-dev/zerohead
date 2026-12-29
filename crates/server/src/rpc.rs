@@ -201,6 +201,11 @@ pub(crate) fn dispatch(
         "runs.log" => call(raw, |p| runs_log(state, p)),
         "runs.cancel" => call(raw, |p| runs_cancel(state, p)),
         "runs.mark_seen" => call(raw, |p| runs_mark_seen(state, p)),
+        "runs.continue" => call(raw, |p| {
+            Ok(zerohead_core::rpc::RunsContinueResult {
+                started: state.engine.continue_run(&p)?,
+            })
+        }),
         "activity.list" => call(raw, |p| activity_list(state, p)),
         "memory.list" => call(raw, |p| memory_list(state, p)),
         "memory.graph" => call(raw, |p| memory_graph(state, p)),
@@ -2590,6 +2595,7 @@ mod tests {
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
+            run_timeout_override: None,
             push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions {

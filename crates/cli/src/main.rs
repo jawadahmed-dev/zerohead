@@ -71,9 +71,10 @@ enum Command {
         /// Overrides the saved setting in `instance.sqlite` for this process. 0 starts no runs.
         #[arg(long, env = "ZEROHEAD_RUNS_PER_HOUR")]
         runs_per_hour: Option<u32>,
-        /// Maximum duration of one agent run, in seconds.
-        #[arg(long, env = "ZEROHEAD_RUN_TIMEOUT_S", default_value_t = 1800)]
-        run_timeout_s: u64,
+        /// Maximum duration of one agent run, in seconds (defaults to the saved setting, or 1800).
+        /// Overrides the saved setting in `instance.sqlite` for this process.
+        #[arg(long, env = "ZEROHEAD_RUN_TIMEOUT_S")]
+        run_timeout_s: Option<u64>,
         /// A folder holding the built web app. Without it: the app inside the program in a
         /// release build, `web/dist` otherwise. A placeholder page is served when there is none.
         #[arg(long, env = "ZEROHEAD_WEB_DIR")]
@@ -454,6 +455,7 @@ fn run() -> Result<()> {
             };
             let max_runs_override = startup_override(max_runs, source("max_runs"));
             let runs_per_hour_override = startup_override(runs_per_hour, source("runs_per_hour"));
+            let run_timeout_override = startup_override(run_timeout_s, source("run_timeout_s"));
             let config = Config {
                 home,
                 bind: cli.bind,
@@ -464,11 +466,11 @@ fn run() -> Result<()> {
                 allowed_hosts,
                 engine: EngineConfig {
                     tick: Duration::from_millis(tick_ms.max(1)),
-                    run_timeout: Duration::from_secs(run_timeout_s.max(1)),
                     ..EngineConfig::default()
                 },
                 max_runs_override,
                 runs_per_hour_override,
+                run_timeout_override,
                 push: None,
                 connect_url,
                 update: update::server_options(cfg!(feature = "updater"), service),

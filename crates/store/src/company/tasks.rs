@@ -1121,6 +1121,7 @@ impl CompanyDb {
         }
         if actor == &Actor::User {
             super::inbox::close_open_questions_for_task(&tx, task_id, comment.created_at)?;
+            super::time_limit::close(&tx, task_id, comment.created_at)?;
         }
         let propagated = if task.kind == TaskKind::Personal {
             None

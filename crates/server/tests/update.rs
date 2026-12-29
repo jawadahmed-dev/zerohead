@@ -590,6 +590,13 @@ async fn an_update_waits_for_a_run_that_is_going_and_never_cancels_it() {
     })
     .await;
     let mut client = server.client().await;
+    // The run that reaches its limit is not to go on by itself here.
+    client
+        .ok(
+            "instance.update_settings",
+            json!({"continue_after_time_limit": false}),
+        )
+        .await;
     let (company, ada) = company_with_agent(&mut client, "hang").await;
     task_for(&mut client, &company, &ada, "Never ends").await;
     eventually("the run started", async || {

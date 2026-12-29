@@ -205,6 +205,17 @@ describe("a task's state in words", () => {
     expect(taskState(task("t1"), facts({ failedUnseen: true }))).toMatchObject({ text: "Failed", tone: "you" });
   });
 
+  it("says that its time ran out, and whether it goes on by itself", () => {
+    const late = (extra = {}) => facts({ runs: [run("r1", "t1", "timed_out", extra)] });
+    expect(taskState(task("t1"), late({ continues: true }))).toEqual({
+      text: "Ran out of time, continuing",
+      tone: "plain",
+      ring: null,
+    });
+    expect(taskState(task("t1"), late())).toMatchObject({ text: "Ran out of time", tone: "plain", alert: true });
+    expect(taskState(task("t1", { status: "blocked" }), late()).text).toBe("Blocked");
+  });
+
   it("runs, with how long", () => {
     const s = taskState(task("t1"), facts({ runs: [run("r1", "t1", "running")] }));
     expect(s).toMatchObject({ text: "Running, 3 min", tone: "alive", ring: "working" });

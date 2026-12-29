@@ -1111,6 +1111,7 @@ pub(super) fn sync_task_inbox(
                 "task_in_review",
                 "task_question",
                 "task_blocked",
+                "time_limit",
             ] {
                 close_by_cause(tx, &format!("{cause}:{}", after.id), now)?;
             }
@@ -1123,6 +1124,15 @@ pub(super) fn sync_task_inbox(
         && !after.status.is_closed()
     {
         close_system_blocked_items(tx, parent_id, now)?;
+    }
+
+    // Work that ran out of time asks only while it could still go on from there.
+    let open = matches!(
+        after.status,
+        TaskStatus::Backlog | TaskStatus::Todo | TaskStatus::InProgress
+    );
+    if !open || before.is_some_and(|b| b.assignee_agent_id != after.assignee_agent_id) {
+        super::time_limit::close(tx, &after.id, now)?;
     }
 
     // 1. Team task waiting on the owner to pick an agent.
@@ -1393,7 +1403,7 @@ pub(super) fn record_failed_run_inbox(
         return Ok(None);
     }
     let title = match run.status {
-        RunStatus::TimedOut => "Run timed out".to_owned(),
+        RunStatus::TimedOut => "Ran out of time".to_owned(),
         _ => "Run failed".to_owned(),
     };
     let body = run
@@ -1939,7 +1949,7 @@ impl CompanyDb {
         )?;
         let needs_count: u32 = conn.query_row(
             "SELECT COUNT(*) FROM inbox_items
-             WHERE done_at IS NULL AND kind IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file')",
+             WHERE done_at IS NULL AND kind IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file', 'time_limit')",
             [],
             |row| row.get(0),
         )?;
@@ -2085,14 +2095,14 @@ impl CompanyDb {
         } else if let Some(tid) = task_id {
             let mut stmt = tx.prepare(
                 "SELECT * FROM inbox_items
-                  WHERE task_id = ?1 AND (read_at IS NULL OR (done_at IS NULL AND kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file')))",
+                  WHERE task_id = ?1 AND (read_at IS NULL OR (done_at IS NULL AND kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file', 'time_limit')))",
             )?;
             let rows = stmt.query_map([tid.as_str()], inbox_item_from_row)?;
             rows.collect::<rusqlite::Result<_>>()?
         } else if let Some(rid) = run_id {
             let mut stmt = tx.prepare(
                 "SELECT * FROM inbox_items
-                  WHERE run_id = ?1 AND (read_at IS NULL OR (done_at IS NULL AND kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file')))",
+                  WHERE run_id = ?1 AND (read_at IS NULL OR (done_at IS NULL AND kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file', 'time_limit')))",
             )?;
             let rows = stmt.query_map([rid.as_str()], inbox_item_from_row)?;
             rows.collect::<rusqlite::Result<_>>()?
@@ -2165,14 +2175,14 @@ impl CompanyDb {
              SET read_at = COALESCE(read_at, ?1),
                  done_at = COALESCE(done_at, ?1),
                  updated_at = ?1
-              WHERE kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file')
+              WHERE kind NOT IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file', 'time_limit')
                AND (read_at IS NULL OR done_at IS NULL)",
             [now],
         )?;
         let needs = tx.execute(
             "UPDATE inbox_items
              SET read_at = ?1, updated_at = ?1
-              WHERE kind IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file')
+              WHERE kind IN ('question', 'action_needed', 'decision', 'approval', 'team_task', 'skill_proposal', 'run_limit', 'bot_file', 'time_limit')
                AND read_at IS NULL AND done_at IS NULL",
             [now],
         )?;
@@ -3274,6 +3284,7 @@ mod tests {
                 fallback_index: None,
                 model_source: None,
                 worktree_branch: None,
+                continues: false,
                 created_at: 100,
                 updated_at: 106,
             };

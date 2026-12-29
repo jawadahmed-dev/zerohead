@@ -10,6 +10,7 @@ import {
 } from "./agentsState";
 import { getSubtreeIds, TASK_STATUS_LABELS } from "./format";
 import { formatMoneyE7 } from "./money";
+import { OUT_OF_TIME_CONTINUING } from "./whatHappened";
 
 /**
  * The Tasks list and one task's header (plan/07 §3): which tasks wait on the owner, what state
@@ -198,6 +199,10 @@ export function taskState(task: Task, facts: TaskStateFacts): TaskState {
     if (heldByCompanyBudget(agent)) return you("Held, company budget used up");
     if (heldByTeamBudget(agent)) return you("Held, team budget used up");
     if (heldByOwnBudget(agent)) return you("Held, budget used up");
+  }
+  if (facts.runs[0]?.continues) return plain(OUT_OF_TIME_CONTINUING);
+  if (facts.runs[0]?.status === "timed_out" && task.status !== "blocked" && task.status !== "in_review") {
+    return { text: "Ran out of time", tone: "plain", alert: true, ring: null };
   }
   if (facts.runs[0]?.status === "failed") {
     return { text: "Last run failed", tone: "plain", alert: true, failed: true, ring: null };

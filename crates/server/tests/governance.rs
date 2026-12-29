@@ -707,6 +707,8 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(count_title(&rig.recorder, &secret, auth, "Run failed"), 1);
 
+    // The first time is nobody's business, because the work goes on. The second one is asked, once.
+    rig.enqueue(Script::Play(finished(RunOutcome::TimedOut, "too slow")));
     rig.enqueue(Script::Play(finished(RunOutcome::TimedOut, "too slow")));
     let cat = rig.agent("Cat").await;
     rig.client
@@ -715,13 +717,13 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
             json!({"company_id": rig.company_id, "title": "Slow", "assignee_agent_id": cat}),
         )
         .await;
-    let timed_out = wait_push(&rig.recorder, &secret, auth, "Run timed out").await;
-    assert!(
-        timed_out["notification"]["body"]
-            .as_str()
-            .unwrap()
-            .contains("too slow")
+    let timed_out = wait_push(&rig.recorder, &secret, auth, "Ran out of time").await;
+    assert_eq!(
+        timed_out["notification"]["body"],
+        "Cat: Slow. Continue is in the Inbox."
     );
+    let title = "Ran out of time";
+    assert_eq!(count_title(&rig.recorder, &secret, auth, title), 1);
 
     rig.client
         .ok(
@@ -862,7 +864,7 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     for title in [
         "Run failed",
-        "Run timed out",
+        "Ran out of time",
         "Budget incident",
         "Usage limit",
         "Approval needed",
@@ -1652,6 +1654,13 @@ async fn the_owner_can_clear_a_usage_window_and_estimates_show_in_the_summary() 
         )
         .await;
     rig.enqueue(Script::Play(finished(RunOutcome::TimedOut, "too slow")));
+    // Only this one run.
+    rig.client
+        .ok(
+            "instance.update_settings",
+            json!({"continue_after_time_limit": false}),
+        )
+        .await;
     rig.client
         .ok(
             "tasks.create",

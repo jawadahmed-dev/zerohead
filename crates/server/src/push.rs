@@ -141,6 +141,17 @@ fn told_in_chat(state: &AppState, company: &CompanyId, run: &Run) -> bool {
     })
 }
 
+/// Whether the owner is told that this run failed. Not when only its time was over and its work can
+/// go on.
+fn told_as_failed(state: &AppState, company: &CompanyId, run: &Run) -> bool {
+    run.status != RunStatus::TimedOut
+        || state
+            .store
+            .company(company)
+            .and_then(|db| db.is_told_as_failed(&run.id))
+            .unwrap_or(true)
+}
+
 fn notice_for(state: &AppState, company: &CompanyId, event: &Event) -> Option<Notice> {
     match event {
         Event::ApprovalRequested { approval } => {
@@ -158,10 +169,12 @@ fn notice_for(state: &AppState, company: &CompanyId, event: &Event) -> Option<No
         // A summary that failed takes nothing from the owner. Its chat shows it.
         Event::RunFinished { run } if run.purpose == Some(Purpose::Summary) => None,
         Event::RunFinished { run } if told_in_chat(state, company, run) => None,
+        // Its work goes on, or the owner is asked whether it should (`live.rs`).
+        Event::RunFinished { run } if !told_as_failed(state, company, run) => None,
         Event::RunFinished { run } => {
             let (title, navigate) = match run.status {
                 RunStatus::Failed => ("Run failed", format!("/runs/{}", run.id)),
-                RunStatus::TimedOut => ("Run timed out", format!("/runs/{}", run.id)),
+                RunStatus::TimedOut => ("Ran out of time", format!("/runs/{}", run.id)),
                 _ => return None,
             };
             let held = state

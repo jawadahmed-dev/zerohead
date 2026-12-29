@@ -231,6 +231,10 @@ describe("rounds: the owner asks, the agent works, it answers", () => {
   it("is failed when its newest run failed or timed out", () => {
     expect(of({ runs: [input({ ...RUN, status: "failed", cost_e7: null })] })[0]!.state).toBe("failed");
     expect(of({ runs: [input({ ...RUN, status: "timed_out", cost_e7: null })] })[0]!.state).toBe("failed");
+    // Its next run is on its way.
+    expect(
+      of({ runs: [input({ ...RUN, status: "timed_out", continues: true, cost_e7: null })] })[0]!.state,
+    ).toBe("starting");
   });
 
   it("never says unpriced usage is $0", () => {

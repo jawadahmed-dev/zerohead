@@ -10,13 +10,13 @@ use std::time::Duration;
 use common::{HoldingAdapter, TestServer, next_run, post};
 use serde_json::json;
 use zerohead_core::{
-    DEFAULT_MAX_RUNS, DEFAULT_RUNS_PER_HOUR, ErrorCode, MAX_MAX_RUNS, MAX_RUNS_PER_HOUR,
-    MIN_MAX_RUNS, MIN_RUNS_PER_HOUR,
+    DEFAULT_MAX_RUNS, DEFAULT_RUN_MINUTES, DEFAULT_RUNS_PER_HOUR, ErrorCode, MAX_MAX_RUNS,
+    MAX_RUN_MINUTES, MAX_RUNS_PER_HOUR, MIN_MAX_RUNS, MIN_RUN_MINUTES, MIN_RUNS_PER_HOUR,
 };
 use zerohead_engine::EngineConfig;
 use zerohead_server::{
     Config, MAX_RUNS_SETTING, MaxRunsOverride, PushMessage, PushTransport, RUNS_PER_HOUR_SETTING,
-    RunsPerHourOverride, Server,
+    RunTimeoutOverride, RunsPerHourOverride, Server,
 };
 use zerohead_store::Store;
 
@@ -41,6 +41,7 @@ fn config_for(home: &Path, override_value: Option<MaxRunsOverride>) -> Config {
         },
         max_runs_override: override_value,
         runs_per_hour_override: None,
+        run_timeout_override: None,
         push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
@@ -85,6 +86,12 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
             "min_runs_per_hour": MIN_RUNS_PER_HOUR,
             "max_runs_per_hour": MAX_RUNS_PER_HOUR,
             "runs_per_hour_source": "default",
+            "run_minutes": DEFAULT_RUN_MINUTES,
+            "default_run_minutes": DEFAULT_RUN_MINUTES,
+            "min_run_minutes": MIN_RUN_MINUTES,
+            "max_run_minutes": MAX_RUN_MINUTES,
+            "run_minutes_source": "default",
+            "continue_after_time_limit": true,
         })
     );
     assert_eq!(test.server.engine().max_runs(), DEFAULT_MAX_RUNS as usize);
@@ -103,6 +110,12 @@ async fn instance_settings_defaults_updates_broadcasts_and_persists_across_resta
             "min_runs_per_hour": MIN_RUNS_PER_HOUR,
             "max_runs_per_hour": MAX_RUNS_PER_HOUR,
             "runs_per_hour_source": "default",
+            "run_minutes": DEFAULT_RUN_MINUTES,
+            "default_run_minutes": DEFAULT_RUN_MINUTES,
+            "min_run_minutes": MIN_RUN_MINUTES,
+            "max_run_minutes": MAX_RUN_MINUTES,
+            "run_minutes_source": "default",
+            "continue_after_time_limit": true,
     });
     assert_eq!(updated["settings"], expected);
     assert_eq!(test.server.engine().max_runs(), 5);
@@ -507,4 +520,48 @@ async fn an_invalid_saved_runs_per_hour_falls_back_to_the_default() {
         server.shutdown().await;
         drop(dir);
     }
+}
+
+#[tokio::test]
+async fn the_time_limit_and_going_on_are_saved_and_the_flag_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("data");
+    let server = Server::start(config_for(&home, None)).await.unwrap();
+    let test = TestServer { server, dir };
+    let mut client = test.client().await;
+    let saved = client
+        .ok(
+            "instance.update_settings",
+            json!({"run_minutes": 45, "continue_after_time_limit": false}),
+        )
+        .await;
+    assert_eq!(saved["settings"]["run_minutes"], 45);
+    assert_eq!(saved["settings"]["run_minutes_source"], "setting");
+    assert_eq!(saved["settings"]["continue_after_time_limit"], false);
+    let engine = test.server.engine();
+    assert_eq!(engine.run_timeout(), Duration::from_secs(45 * 60));
+    assert!(!engine.continue_after_time_limit());
+    for wrong in [MIN_RUN_MINUTES - 1, MAX_RUN_MINUTES + 1] {
+        client
+            .fails("instance.update_settings", json!({"run_minutes": wrong}))
+            .await;
+    }
+
+    drop(client);
+    let TestServer { server, dir } = test;
+    server.shutdown().await;
+
+    // Both are there after a restart, and the flag wins for its process, in seconds.
+    let mut config = config_for(&home, None);
+    config.run_timeout_override = Some(RunTimeoutOverride::Flag(90));
+    let server = Server::start(config).await.unwrap();
+    let test = TestServer { server, dir };
+    let engine = test.server.engine();
+    assert_eq!(engine.run_timeout(), Duration::from_secs(90));
+    assert!(!engine.continue_after_time_limit());
+    let mut client = test.client().await;
+    let refused = client
+        .fails("instance.update_settings", json!({"run_minutes": 30}))
+        .await;
+    assert_eq!(refused, "conflict");
 }

@@ -52,7 +52,7 @@ pub use triggers::{OWN_ACTION_WINDOW_MS, TriggerDelivery};
 pub use update::{UPDATING, UpdateHold};
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -113,6 +113,9 @@ pub struct EngineConfig {
     pub max_runs: usize,
     /// A run is killed after this long.
     pub run_timeout: Duration,
+    /// Work that reaches its time limit goes on by itself, once, before the owner is asked
+    /// (`plan/57`).
+    pub continue_after_time_limit: bool,
     /// How many runs an agent may start in a rolling hour. At the limit it stays active and no
     /// further run starts until the window opens. `0` starts no runs. In a company with chats
     /// switched on, answers to the owner's own messages have a limit of their own
@@ -142,7 +145,8 @@ impl Default for EngineConfig {
         Self {
             tick: Duration::from_millis(2000),
             max_runs: zerohead_core::DEFAULT_MAX_RUNS as usize,
-            run_timeout: Duration::from_secs(30 * 60),
+            run_timeout: Duration::from_secs(u64::from(zerohead_core::DEFAULT_RUN_MINUTES) * 60),
+            continue_after_time_limit: true,
             runs_per_hour: zerohead_core::DEFAULT_RUNS_PER_HOUR,
             mcp_url: None,
             mcp_bridge: None,
@@ -240,6 +244,11 @@ struct Inner {
     /// Effective hourly run limit per agent; initialized from `config.runs_per_hour` and updated
     /// live via [`Engine::set_runs_per_hour`].
     runs_per_hour: AtomicU32,
+    /// The time limit the next run gets, in milliseconds, updated live via
+    /// [`Engine::set_run_timeout`]. Each run keeps the one it was admitted with.
+    run_timeout_ms: AtomicU64,
+    /// Updated live via [`Engine::set_continue_after_time_limit`].
+    continue_after_time_limit: AtomicBool,
     /// Wakes the scheduler loop early when a run limit is raised so waiting work starts right away.
     wake_scheduler: Notify,
     events: broadcast::Sender<Published>,
@@ -297,6 +306,10 @@ struct Inner {
     last_anomaly_check_ms: Mutex<Option<i64>>,
 }
 
+fn whole_ms(limit: Duration) -> u64 {
+    u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -305,6 +318,8 @@ impl Engine {
     pub fn new(store: Arc<Store>, config: EngineConfig) -> Self {
         let max_runs = AtomicUsize::new(config.max_runs);
         let runs_per_hour = AtomicU32::new(config.runs_per_hour);
+        let run_timeout_ms = AtomicU64::new(whole_ms(config.run_timeout));
+        let continue_after_time_limit = AtomicBool::new(config.continue_after_time_limit);
         let (events, _) = broadcast::channel(1024);
         Self {
             inner: Arc::new(Inner {
@@ -312,6 +327,8 @@ impl Engine {
                 config,
                 max_runs,
                 runs_per_hour,
+                run_timeout_ms,
+                continue_after_time_limit,
                 wake_scheduler: Notify::new(),
                 events,
                 memory: Mutex::default(),
@@ -403,6 +420,28 @@ impl Engine {
         if runs_per_hour > previous {
             self.inner.wake_scheduler.notify_one();
         }
+    }
+
+    /// How long the next run may take.
+    pub fn run_timeout(&self) -> Duration {
+        Duration::from_millis(self.inner.run_timeout_ms.load(Ordering::Acquire))
+    }
+
+    /// Changes the time limit of the runs that start from now on. A run that was admitted keeps
+    /// the limit it was admitted with.
+    pub fn set_run_timeout(&self, limit: Duration) {
+        let limit = whole_ms(limit);
+        self.inner.run_timeout_ms.store(limit, Ordering::Release);
+    }
+
+    /// Whether work that reaches its time limit goes on by itself, once.
+    pub fn continue_after_time_limit(&self) -> bool {
+        self.inner.continue_after_time_limit.load(Ordering::Acquire)
+    }
+
+    pub fn set_continue_after_time_limit(&self, on: bool) {
+        let setting = &self.inner.continue_after_time_limit;
+        setting.store(on, Ordering::Release);
     }
 
     /// Every event from now on.

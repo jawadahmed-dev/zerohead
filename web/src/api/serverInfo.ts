@@ -689,6 +689,17 @@ export function hasRunsPerHour(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= RUNS_PER_HOUR_API_LEVEL;
 }
 
+/**
+ * From this level work that reaches its time limit goes on by itself once (`plan/57`): `run_minutes`
+ * and `continue_after_time_limit` in the install-wide settings, `continues` of a run, Inbox items
+ * of kind `time_limit`, and `runs.continue`.
+ */
+export const TIME_LIMIT_API_LEVEL = 87;
+
+export function hasTimeLimit(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= TIME_LIMIT_API_LEVEL;
+}
+
 /** First level that reports each agent's use of the hourly run limit (`instance.run_usage`). */
 export const RUN_USAGE_API_LEVEL = 70;
 

@@ -335,7 +335,7 @@ describe("runStateWords", () => {
   it("says how a finished, stopped or timed out run ended", () => {
     expect(runStateWords(run("succeeded"), NOW).text).toBe("Finished 10 minutes ago");
     expect(runStateWords(run("cancelled"), NOW).text).toBe("Stopped 10 minutes ago");
-    expect(runStateWords(run("timed_out"), NOW).text).toBe("Timed out 10 minutes ago");
+    expect(runStateWords(run("timed_out"), NOW).text).toBe("Ran out of time 10 minutes ago");
     expect(runStateWords(run("queued"), NOW).text).toBe("Starting");
   });
 });

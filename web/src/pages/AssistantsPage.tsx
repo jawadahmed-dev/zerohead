@@ -182,7 +182,7 @@ function AssistantRunTurn({
           className="assistants-failed-note"
           data-seen={run.seen_at != null ? "true" : undefined}
         >
-          <strong>{run.status === "timed_out" ? "Timed out" : "Failed"}</strong>
+          <strong>{run.status === "timed_out" ? "Ran out of time" : "Failed"}</strong>
           <span>{errorWords(run.error).lines.join(" ")}</span>
           <span>It will not be retried automatically. Send a message below to try again.</span>
         </div>

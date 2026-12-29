@@ -119,6 +119,7 @@ fn kind_label(kind: InboxItemKind) -> &'static str {
         InboxItemKind::SpendAnomaly => "Spend spike",
         InboxItemKind::RunLimit => "Run limit",
         InboxItemKind::BotFile => "Agent file",
+        InboxItemKind::TimeLimit => "Ran out of time",
     }
 }
 
@@ -165,6 +166,7 @@ pub(crate) fn should_mirror_inbox_item(
         | InboxItemKind::SkillProposal
         | InboxItemKind::RunLimit
         | InboxItemKind::BotFile
+        | InboxItemKind::TimeLimit
         | InboxItemKind::SpendAnomaly => true,
     }
 }
@@ -247,7 +249,9 @@ pub(crate) fn format_inbox_outbound(
     };
 
     match item.kind {
-        InboxItemKind::RunLimit => text.push_str("\n\nOpen Inbox in zerohead to continue."),
+        InboxItemKind::RunLimit | InboxItemKind::TimeLimit => {
+            text.push_str("\n\nOpen Inbox in zerohead to continue.")
+        }
         InboxItemKind::BotFile => {
             action_footer = Some("Open zerohead to decide about this file.".into());
         }
@@ -2791,6 +2795,7 @@ mod tests {
             InboxItemKind::SpendAnomaly,
             InboxItemKind::RunLimit,
             InboxItemKind::BotFile,
+            InboxItemKind::TimeLimit,
         ] {
             assert_ne!(kind_label(kind), "Question", "{kind:?} mislabeled");
         }
@@ -2837,6 +2842,7 @@ mod tests {
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
+            run_timeout_override: None,
             push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),
@@ -3069,6 +3075,7 @@ mod tests {
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,
             runs_per_hour_override: None,
+            run_timeout_override: None,
             push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions::default(),

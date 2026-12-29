@@ -1014,23 +1014,18 @@ pub(super) fn hold_program(
     };
     let agreed = ask.as_ref().is_some_and(|ask| ask.to_program);
     let ended: Vec<i64> = tx
-        .prepare_cached(
+        .prepare_cached(&format!(
             "SELECT c.id FROM wake_causes c LEFT JOIN roots r ON r.id = c.root_id
              WHERE c.wakeup_id = ?1 AND c.state = 'pending'
                AND coalesce(c.chain_id, (SELECT g.chain_id FROM task_causes g
                    JOIN tasks t ON t.id = g.task_id WHERE t.id = ?2 AND t.kind != 'chat'))
                    IS NOT NULL
-               -- The owner's own press, his words and his decisions.
-               AND NOT (c.parent_run_id IS NULL
-                   AND c.source_kind NOT IN ('unblocked', 'children_done')
-                   AND coalesce(r.kind, '') IN ('owner_message', 'owner_task', 'owner_instruction'))
-               AND c.source_kind NOT IN ('approval', 'retry')
-               AND NOT (c.source_kind = 'comment' AND EXISTS (SELECT 1 FROM task_comments m
-                   WHERE m.id = c.source_id AND m.author = 'user'))
+               AND NOT {}
                -- The request he agreed to, and what follows from it. Not what a bot adds later.
                AND NOT (?3 AND c.source_kind IN
                    ('assignment', 'fallback', 'unblocked', 'children_done'))",
-        )?
+            super::time_limit::OWNERS_WORD
+        ))?
         .query_map(params![wakeup, task.map(TaskId::as_str), agreed], |row| {
             row.get(0)
         })?

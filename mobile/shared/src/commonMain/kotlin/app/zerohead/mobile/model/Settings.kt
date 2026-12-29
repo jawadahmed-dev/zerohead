@@ -15,6 +15,12 @@ data class InstanceSettings(
     @SerialName("min_runs_per_hour") val minRunsPerHour: Int = 1,
     @SerialName("max_runs_per_hour") val maxRunsPerHour: Int = 240,
     @SerialName("runs_per_hour_source") val runsPerHourSource: String = "default",
+    @SerialName("run_minutes") val runMinutes: Int = 30,
+    @SerialName("default_run_minutes") val defaultRunMinutes: Int = 30,
+    @SerialName("min_run_minutes") val minRunMinutes: Int = 5,
+    @SerialName("max_run_minutes") val maxRunMinutes: Int = 240,
+    @SerialName("run_minutes_source") val runMinutesSource: String = "default",
+    @SerialName("continue_after_time_limit") val continueAfterTimeLimit: Boolean = false,
 )
 
 @Serializable

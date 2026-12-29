@@ -1108,6 +1108,7 @@ mod tests {
             },
             max_runs_override: None,
             runs_per_hour_override: None,
+            run_timeout_override: None,
         };
         rt.block_on(zerohead_server::Server::start(config)).unwrap()
     }

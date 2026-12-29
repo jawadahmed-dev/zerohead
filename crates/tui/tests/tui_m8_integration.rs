@@ -94,6 +94,7 @@ async fn start_node(connect: Option<(&str, StoredLink)>) -> Node {
         },
         max_runs_override: None,
         runs_per_hour_override: None,
+        run_timeout_override: None,
         push: Some(Arc::new(NoPush)),
         connect_url,
         update: Default::default(),

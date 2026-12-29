@@ -1,4 +1,5 @@
-//! Install-wide settings shared across all companies (API level 60; the hourly run limit since 69).
+//! Install-wide settings shared across all companies (API level 60; the hourly run limit since 69,
+//! the time limit of a run since 87).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -22,6 +23,15 @@ pub const MIN_RUNS_PER_HOUR: u32 = 1;
 
 /// Maximum hourly run limit the owner can save.
 pub const MAX_RUNS_PER_HOUR: u32 = 240;
+
+/// Default time limit of one run, in minutes.
+pub const DEFAULT_RUN_MINUTES: u32 = 30;
+
+/// Shortest time limit of a run the owner can save.
+pub const MIN_RUN_MINUTES: u32 = 5;
+
+/// Longest time limit of a run the owner can save.
+pub const MAX_RUN_MINUTES: u32 = 240;
 
 /// Where an effective run limit came from for the running server process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -68,6 +78,26 @@ pub struct InstanceSettings {
     /// Where `runs_per_hour` came from.
     #[serde(default = "default_source")]
     pub runs_per_hour_source: MaxRunsSource,
+    /// How long one run may take, in minutes (API level 87). Rounded up when this process was
+    /// started with a limit in seconds. A run that has started keeps the limit it started with.
+    #[serde(default = "default_run_minutes")]
+    pub run_minutes: u32,
+    /// Default time limit used when no saved setting or startup override is set.
+    #[serde(default = "default_run_minutes")]
+    pub default_run_minutes: u32,
+    /// Shortest time limit accepted by `instance.update_settings`.
+    #[serde(default = "min_run_minutes")]
+    pub min_run_minutes: u32,
+    /// Longest time limit accepted by `instance.update_settings`.
+    #[serde(default = "max_run_minutes")]
+    pub max_run_minutes: u32,
+    /// Where `run_minutes` came from.
+    #[serde(default = "default_source")]
+    pub run_minutes_source: MaxRunsSource,
+    /// Whether work that reaches its time limit goes on by itself, once, before the owner is asked
+    /// (API level 87).
+    #[serde(default)]
+    pub continue_after_time_limit: bool,
 }
 
 fn default_runs_per_hour() -> u32 {
@@ -82,6 +112,18 @@ fn max_runs_per_hour() -> u32 {
     MAX_RUNS_PER_HOUR
 }
 
+fn default_run_minutes() -> u32 {
+    DEFAULT_RUN_MINUTES
+}
+
+fn min_run_minutes() -> u32 {
+    MIN_RUN_MINUTES
+}
+
+fn max_run_minutes() -> u32 {
+    MAX_RUN_MINUTES
+}
+
 fn default_source() -> MaxRunsSource {
     MaxRunsSource::Default
 }
@@ -93,7 +135,7 @@ pub struct InstanceSettingsResult {
     pub settings: InstanceSettings,
 }
 
-/// Params of `instance.update_settings`. A limit left out is not changed; one must be given.
+/// Params of `instance.update_settings`. What is left out is not changed; one must be given.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct InstanceSettingsUpdateParams {
@@ -104,6 +146,14 @@ pub struct InstanceSettingsUpdateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub runs_per_hour: Option<u32>,
+    /// How long one run may take, in minutes (API level 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_minutes: Option<u32>,
+    /// Whether work goes on by itself once when its time runs out (API level 87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continue_after_time_limit: Option<bool>,
 }
 
 /// How much of its hourly run limit one agent has used (API level 70).

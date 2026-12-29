@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Work that runs out of time goes on by itself, once.** The next run looks at what is already done and goes on from there. When it runs out of time again, one item in the Inbox asks you, with **Continue**. You can switch this off in **Settings → General → Continue by itself when time runs out**.
+- **Time limit of one run** in **Settings → General**: from 5 minutes to 4 hours, 30 minutes as before unless you change it.
 - **Put your team in your own order.** Drag somebody in the sidebar or on the Team page, use the arrows under **Rearrange**, or press Alt with an arrow key. The order is the same on all your devices. Dropping somebody on another team asks first, and then moves them there.
 - **Each team has a dotted outline** around everyone in it, in the sidebar, on the Team page and in the phone app.
 

@@ -26,6 +26,7 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "runs.cancel",
   "roots.continue",
   "runs.mark_seen",
+  "runs.continue",
   "memory.write",
   "memory.delete",
   "memory.undo",

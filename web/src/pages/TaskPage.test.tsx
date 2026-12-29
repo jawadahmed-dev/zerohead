@@ -577,6 +577,49 @@ describe("One task", () => {
     await waitFor(() => expect(seen).toBe(1));
   });
 
+  it("ran out of time: it goes on by itself, and then the page has Continue", async () => {
+    const user = userEvent.setup();
+    const late = (id: string, extra = {}) => run(id, "timed_out", { error: "timed out after 1800 s", ...extra });
+    const main = () => screen.getByRole("main");
+    const note: TaskComment = {
+      id: "c-1",
+      task_id: TASK.id,
+      author: "system",
+      body: "Run timed out: timed out after 1800 s. It goes on by itself.",
+      created_at: NOW - 8 * MIN,
+    };
+    let pressed = 0;
+    await page({
+      "runs.list": () => ({ runs: [late("run-1", { continues: true })] }),
+      "tasks.comments": () => ({ comments: [note] }),
+    });
+    expect(await screen.findByRole("region", { name: "Now" })).toHaveTextContent(
+      "The run ran out of time after 30 minutes, continuing.",
+    );
+    expect(within(main()).queryByRole("button", { name: "Continue" })).toBeNull();
+    cleanup();
+
+    await page({
+      "runs.list": () => ({ runs: [late("run-1")] }),
+      "inbox.list": () => ({
+        items: pressed ? [] : [{
+          id: "in-1", kind: "time_limit", source: "system", title: "Fix it", body: "", options: [],
+          agent_id: ADA.id, task_id: TASK.id, run_id: "run-1", created_at: NOW, updated_at: NOW,
+        }],
+        unread_count: 1,
+        needs_count: 1,
+      }),
+      "runs.continue": () => {
+        pressed += 1;
+        return { started: true };
+      },
+    }, 87);
+    await user.click(await within(main()).findByRole("button", { name: "Continue" }));
+    expect(lead()).toHaveTextContent("The run ran out of time after 30 minutes.");
+    await waitFor(() => expect(within(main()).queryByRole("button", { name: "Continue" })).toBeNull());
+    expect(pressed).toBe(1);
+  });
+
   it("is waiting on an approval: the card has the reason, the command, Approve, Look first, and the reply box", async () => {
     const user = userEvent.setup();
     await page({

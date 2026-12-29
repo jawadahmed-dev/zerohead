@@ -8,6 +8,8 @@ val settingsIndex = listOf(
     SettingEntry("general", "appearance", "Appearance", "theme dark light colour color night"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),
     SettingEntry("general", "runs-per-hour", "Runs per agent per hour", "limit hourly speed"),
+    SettingEntry("general", "time-limit", "Time limit of one run", "minutes long timeout stop"),
+    SettingEntry("general", "continue-by-itself", "Continue by itself when time runs out", "timeout go on automatic"),
     SettingEntry("general", "updates", "Updates", "version new install automatic"),
     SettingEntry("general", "usage-statistics", "Usage statistics", "privacy telemetry data sent"),
     SettingEntry("company", "instructions", "Agents can change their own instructions", "learn rules soul"),

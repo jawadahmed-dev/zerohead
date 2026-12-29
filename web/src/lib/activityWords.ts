@@ -61,6 +61,7 @@ const WORDS: Readonly<Record<string, string>> = {
   "routine.skipped": "skipped a routine this time",
   "routine.task_created": "started a routine’s task",
   "routine.updated": "changed a routine",
+  "run.continued": "let work that ran out of time go on",
   "run.fallback_selected": "went on with another model",
   "run.feedback": "said how a run went",
   "skill_source.added": "linked a skills folder",

@@ -139,7 +139,13 @@ describe("a run's state in words", () => {
 
   it("says stopped and timed out", () => {
     expect(state(run("a", "cancelled")).text).toBe("Stopped, 4 min");
-    expect(state(run("a", "timed_out"))).toMatchObject({ text: "Timed out, 4 min", alert: true });
+    expect(state(run("a", "timed_out"))).toMatchObject({ text: "Ran out of time, 4 min", alert: true });
+    expect(state(run("a", "timed_out", { continues: true }))).toEqual({
+      text: "Ran out of time, continuing",
+      tone: "plain",
+      alert: false,
+      ring: undefined,
+    });
   });
 });
 
@@ -198,7 +204,12 @@ describe("one run's facts", () => {
       live: false,
     });
     expect(runFacts(run("a", "cancelled"), NOW, { asked: false }).state).toBe(`Stopped ${at}, after 4 min`);
-    expect(runFacts(run("a", "timed_out"), NOW, { asked: false }).state).toBe(`Timed out ${at}, after 4 min`);
+    expect(runFacts(run("a", "timed_out"), NOW, { asked: false }).state).toBe(`Ran out of time ${at}, after 4 min`);
+    expect(runFacts(run("a", "timed_out", { continues: true }), NOW, { asked: false })).toEqual({
+      state: `Ran out of time ${at}, continuing`,
+      alert: false,
+      live: false,
+    });
     // While it goes, only how long: the lead says it runs.
     expect(runFacts(run("a", "running"), NOW, { asked: false })).toEqual({ state: "5 min", alert: false, live: true });
     expect(runFacts(run("a", "queued"), NOW, { asked: false })).toEqual({

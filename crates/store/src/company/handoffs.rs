@@ -738,7 +738,7 @@ fn last_run(
 /// Does something about a hand-off next to a change that must not fail because of it, such as the
 /// end of a run. When it fails, only its own writes are taken back and the error is returned
 /// inside. The work stays open, so the next pass of the scheduler does it and says what is wrong.
-fn apart(
+pub(super) fn apart(
     tx: &Transaction<'_>,
     act: impl FnOnce() -> Result<()>,
 ) -> Result<std::result::Result<(), StoreError>> {
@@ -1529,6 +1529,69 @@ fn plain_name(conn: &Connection, agent: &AgentId) -> Result<String> {
     Ok(super::teams::read_agent(conn, agent)?.name)
 }
 
+fn retry_in(tx: &Transaction<'_>, mut work: Handoff, key: &str, now: i64) -> Result<bool> {
+    let payload = digest(&["retry_work", &work.name()]);
+    if sent_before(tx, &work.agent, key, &payload)?.is_some() {
+        return Ok(false);
+    }
+    let before = work.state;
+    if !can_retry(tx, &work)? || !work.swap(tx, before, State::Replaced)? {
+        return Err(StoreError::Conflict(
+            "This work cannot be tried again now. Look at it again.".into(),
+        ));
+    }
+    super::get_working_agent_in(tx, &work.agent)?;
+    let last = last_run(tx, &work.task, None)?;
+    let task = set_thread_status(tx, &work.task, TaskStatus::Todo, &Actor::User, now)?;
+    let marker = format!("{}:{key}", work.name());
+    let (start, kind) = match &last {
+        // The messages of the run that failed are the messages of this one.
+        Some((run, _)) => (Start::Again(run, key), "retry"),
+        None => (Start::Instruction, "request"),
+    };
+    super::tasks::insert_wakeup(
+        tx,
+        &work.agent,
+        Some(&task.id),
+        WakeReason::Manual,
+        now,
+        Input::new(start, kind, &marker),
+    )?;
+    let root: String = tx
+        .query_row(
+            "SELECT root_id FROM wake_causes WHERE source_kind = ?1 AND source_id = ?2
+                 AND state = 'pending'",
+            params![kind, marker],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| StoreError::Conflict("This bot cannot be woken for it now.".into()))?;
+    if roots::bound_in(tx, &root)?.is_err() {
+        return Err(StoreError::Conflict("This work has no runs left.".into()));
+    }
+    // What the task starts from now on belongs to this press.
+    tx.execute(
+        "UPDATE task_causes SET root_id = ?2, revision = revision + 1 WHERE task_id = ?1",
+        params![task.id.as_str(), root],
+    )?;
+    work.again(tx, &root, now)?;
+    remember_send(tx, &work.agent, key, &payload, (work.home(), 0), now)?;
+    Ok(true)
+}
+
+/// Tries work a chat handed off once more, when it is over. `false`: this task is no such work.
+pub(super) fn retry_ended(
+    tx: &Transaction<'_>,
+    task: &TaskId,
+    key: &str,
+    now: i64,
+) -> Result<bool> {
+    match of_task(tx, task)? {
+        Some(work) if !work.ask && work.ended.is_some() => retry_in(tx, work, key, now),
+        _ => Ok(false),
+    }
+}
+
 impl CompanyDb {
     /// A bot starts a thread from its main chat, with the task that is its work. The bot is waiting
     /// for the result until the owner brings it over or dismisses it.
@@ -1751,58 +1814,7 @@ impl CompanyDb {
     /// The owner tries failed or stopped work once more. It is his press, so it has a start of its
     /// own, and its result comes back once more. `false`: this press was there already.
     pub fn retry_work(&self, work: &str, key: &str) -> Result<bool> {
-        self.chat_tx(|tx, now| {
-            let mut work = Handoff::own(tx, work)?;
-            let payload = digest(&["retry_work", &work.name()]);
-            if sent_before(tx, &work.agent, key, &payload)?.is_some() {
-                return Ok(false);
-            }
-            let before = work.state;
-            if !can_retry(tx, &work)? || !work.swap(tx, before, State::Replaced)? {
-                return Err(StoreError::Conflict(
-                    "This work cannot be tried again now. Look at it again.".into(),
-                ));
-            }
-            super::get_working_agent_in(tx, &work.agent)?;
-            let last = last_run(tx, &work.task, None)?;
-            let task = set_thread_status(tx, &work.task, TaskStatus::Todo, &Actor::User, now)?;
-            let marker = format!("{}:{key}", work.name());
-            let (start, kind) = match &last {
-                // The messages of the run that failed are the messages of this one.
-                Some((run, _)) => (Start::Again(run, key), "retry"),
-                None => (Start::Instruction, "request"),
-            };
-            super::tasks::insert_wakeup(
-                tx,
-                &work.agent,
-                Some(&task.id),
-                WakeReason::Manual,
-                now,
-                Input::new(start, kind, &marker),
-            )?;
-            let root: String = tx
-                .query_row(
-                    "SELECT root_id FROM wake_causes WHERE source_kind = ?1 AND source_id = ?2
-                         AND state = 'pending'",
-                    params![kind, marker],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or_else(|| {
-                    StoreError::Conflict("This bot cannot be woken for it now.".into())
-                })?;
-            if roots::bound_in(tx, &root)?.is_err() {
-                return Err(StoreError::Conflict("This work has no runs left.".into()));
-            }
-            // What the task starts from now on belongs to this press.
-            tx.execute(
-                "UPDATE task_causes SET root_id = ?2, revision = revision + 1 WHERE task_id = ?1",
-                params![task.id.as_str(), root],
-            )?;
-            work.again(tx, &root, now)?;
-            remember_send(tx, &work.agent, key, &payload, (work.home(), 0), now)?;
-            Ok(true)
-        })
+        self.chat_tx(|tx, now| retry_in(tx, Handoff::own(tx, work)?, key, now))
     }
 
     /// The owner does not want this result in the main chat. The bot stops waiting for it, and

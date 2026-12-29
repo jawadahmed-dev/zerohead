@@ -1060,6 +1060,38 @@ fn inbox_summary(
                     },
                 });
             }
+            // Work of a chat is told there when it ends.
+            (_, InboxItemKind::TimeLimit)
+                if item
+                    .task_id
+                    .as_ref()
+                    .is_none_or(|task| db.is_handed_off(task).unwrap_or(true)) => {}
+            (_, InboxItemKind::TimeLimit) => {
+                extra_action_needed += 1;
+                let (body, navigate) = asked_in_chat(
+                    db,
+                    agent_name,
+                    item.task_id.as_ref(),
+                    item.run_id.as_ref(),
+                    None,
+                )
+                .unwrap_or_else(|| {
+                    let words = format!(
+                        "{agent_name}: {}. Continue is in the Inbox.",
+                        one_line(&item.title).trim_end_matches('.')
+                    );
+                    (clip(&words, 200), "/inbox".into())
+                });
+                let run = item.run_id.as_ref().map_or("", RunId::as_str);
+                alerts.push(Alert {
+                    id: format!("time_limit:{}:{run}", item.id),
+                    notice: Notice {
+                        title: "Ran out of time".into(),
+                        body,
+                        navigate,
+                    },
+                });
+            }
             (_, InboxItemKind::BotFile) => {
                 let nav = item
                     .agent_id

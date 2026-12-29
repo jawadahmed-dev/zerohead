@@ -53,6 +53,14 @@ class RunsApi internal constructor(private val company: CompanyApi) {
         company.change("runs.cancel") { put("run_id", run) }
     }
 
+    /** Lets work that ran out of time go on. Each run can go on once, so a second press starts nothing. */
+    suspend fun goOn(run: String) {
+        company.change("runs.continue") {
+            put("run_id", run)
+            put("request_id", "continue:$run")
+        }
+    }
+
     /** Only when the owner opened that run or its task. */
     suspend fun markSeen(run: String) {
         company.change("runs.mark_seen") { put("run_id", run) }

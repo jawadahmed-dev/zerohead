@@ -825,13 +825,13 @@ fn render_agent_detail(
             let mut spans = Vec::new();
             match run.status {
                 RunStatus::Running => spans.push(Span::styled("● ", water_style(palette))),
-                RunStatus::Failed | RunStatus::TimedOut => {
+                RunStatus::Failed | RunStatus::TimedOut if !run.continues => {
                     spans.push(Span::styled("▲ ", text_style(palette)));
                 }
                 _ => spans.push(Span::styled("○ ", muted_style(palette))),
             }
             spans.push(Span::styled(
-                format!("{}  {task_words}", run_status_word(run.status)),
+                format!("{}  {task_words}", run_words(run)),
                 text_style(palette),
             ));
             spans.push(Span::styled(format!("  ({ago})"), muted_style(palette)));
@@ -2328,6 +2328,14 @@ fn render_folder_picker(frame: &mut Frame, picker: &FolderPickerDialog, palette:
 
 // ---- Style & layout helpers ------------------------------------------------
 
+fn run_words(run: &zerohead_core::Run) -> &'static str {
+    if run.continues {
+        crate::what_happened::OUT_OF_TIME_CONTINUING
+    } else {
+        run_status_word(run.status)
+    }
+}
+
 fn run_status_word(status: RunStatus) -> &'static str {
     match status {
         RunStatus::Queued => "Queued",
@@ -2335,7 +2343,7 @@ fn run_status_word(status: RunStatus) -> &'static str {
         RunStatus::Succeeded => "Succeeded",
         RunStatus::Failed => "Failed",
         RunStatus::Cancelled => "Cancelled",
-        RunStatus::TimedOut => "Timed out",
+        RunStatus::TimedOut => "Ran out of time",
     }
 }
 

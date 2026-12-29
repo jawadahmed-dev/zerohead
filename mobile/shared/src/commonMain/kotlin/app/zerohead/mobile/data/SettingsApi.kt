@@ -17,6 +17,9 @@ class SettingsApi internal constructor(private val computer: Computer) {
     suspend fun saveLimit(field: String, value: Int): InstanceSettings =
         computer.change("instance.update_settings") { put(field, value) }.field("settings")
 
+    suspend fun continueByItself(on: Boolean): InstanceSettings =
+        computer.change("instance.update_settings") { put("continue_after_time_limit", on) }.field("settings")
+
     suspend fun checkUpdate(): UpdateStatus = computer.read("update.check").whole()
 
     suspend fun applyUpdate(): UpdateStatus = computer.change("update.apply").whole()

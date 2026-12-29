@@ -18,7 +18,7 @@ import {
   useUiBlocks,
 } from "../api/hooks";
 import { useApi } from "../api/provider";
-import { hasAppSignIn, hasBotChats, hasBotFiles, hasInbox, hasManagedBrowser, hasRunLimits, hasSkills, hasTrackers } from "../api/serverInfo";
+import { hasAppSignIn, hasBotChats, hasBotFiles, hasInbox, hasManagedBrowser, hasRunLimits, hasSkills, hasTimeLimit, hasTrackers } from "../api/serverInfo";
 import type {
   Agent,
   AgentId,
@@ -28,6 +28,7 @@ import type {
   InboxItemKind,
   UiBlockRecord,
 } from "../api/types";
+import { ContinueWork } from "../components/ContinueWork";
 import { SafeMarkdown } from "../components/memory/SafeMarkdown";
 import { RunFeedbackBar } from "../components/skills/RunFeedbackBar";
 import { TrackerWriteCard, TrackerWriteSummary } from "../components/TrackerWriteCard";
@@ -360,6 +361,7 @@ export function InboxPage() {
     const outside = matchedApproval && isAskedOutside(matchedApproval) ? matchedApproval : undefined;
     const automatic = canContinue && matchedApproval?.kind === "automation_change";
     const limit = isNeeds && item.kind === "run_limit" && canContinue;
+    const outOfTime = isNeeds && item.kind === "time_limit";
     const trackerWrite = isVerifiedTrackerApproval
       ? trackerWriteFromApproval(matchedApproval)
       : null;
@@ -474,6 +476,11 @@ export function InboxPage() {
             <button type="button" className={needsYou[0]?.id === item.id ? "btn btn-main" : "btn"} disabled={continuing !== null || !item.root_id || item.root_revision == null} onClick={() => void onContinue(item)}>
               {continuing === item.id ? "Continuing…" : "Continue"}
             </button>
+          </div>
+        ) : outOfTime && item.run_id ? (
+          <div className="inbox-limit">
+            <p>{item.body}</p>
+            <ContinueWork companyId={companyId} runId={item.run_id} main={needsYou[0]?.id === item.id} />
           </div>
         ) : !isExpanded ? (
           unresolvedSerializedTracker || malformedVerifiedTracker ? (
@@ -706,6 +713,7 @@ export function InboxPage() {
                     {INBOX_KIND_FILTER_OPTIONS.filter(
                       ([kind]) =>
                         (kind !== "run_limit" || canContinue) &&
+                        (kind !== "time_limit" || hasTimeLimit(connection.server)) &&
                         (kind !== "bot_file" || hasBotFiles(connection.server)),
                     ).map(([kind, label]) => (
                       <option key={kind} value={kind}>

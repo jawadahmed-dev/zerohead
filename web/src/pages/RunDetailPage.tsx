@@ -20,6 +20,7 @@ import { AttachmentGallery } from "../components/attachments/AttachmentGallery";
 import { SafeMarkdown } from "../components/memory/SafeMarkdown";
 import { RunFeedbackBar } from "../components/skills/RunFeedbackBar";
 import { ConfirmSheet } from "../components/ConfirmSheet";
+import { ContinueWork, useTimeLimitItem } from "../components/ContinueWork";
 import { BrowserViewerDrawer } from "../components/browser/BrowserViewerDrawer";
 import { RawLog } from "../components/run/RawLog";
 import { Parts, Story } from "../components/run/Story";
@@ -91,6 +92,7 @@ export function RunDetailPage() {
   // Opening a failed run marks it seen and marks its Inbox items read.
   useMarkFailedRunsSeen(activeCompanyId, shownRuns);
   useMarkInboxReadForTarget(activeCompanyId, runId ? { run_id: runId } : {});
+  const outOfTime = useTimeLimitItem(activeCompanyId, { run: runId ?? "" });
   const agentQuery = useAgent(activeCompanyId, run?.agent_id ?? null);
   const taskQuery = useTask(activeCompanyId, run?.task_id ?? null);
   const attachmentsQuery = useTaskAttachments(activeCompanyId, run?.task_id ?? null);
@@ -334,15 +336,22 @@ export function RunDetailPage() {
                     {lead.text}
                   </p>
                   {lead.error.length > 0 ? <pre className="cmd">{lead.error.slice(-ERROR_LINES).join("\n")}</pre> : null}
-                  <p className="lead-note">
-                    {lead.note}
-                    {taskHref ? (
-                      <>
-                        {" "}
-                        <Link to={taskHref}>Write to {agentName} {where}</Link> to have it try again.
-                      </>
-                    ) : null}
-                  </p>
+                  {outOfTime ? (
+                    <>
+                      <p className="lead-note">What it did so far is kept. Continue lets it go on from there.</p>
+                      <ContinueWork companyId={companyId} runId={run.id} main />
+                    </>
+                  ) : (
+                    <p className="lead-note">
+                      {lead.note}
+                      {taskHref ? (
+                        <>
+                          {" "}
+                          <Link to={taskHref}>Write to {agentName} {where}</Link> to have it try again.
+                        </>
+                      ) : null}
+                    </p>
+                  )}
                 </>
               ) : lead.kind === "answer" ? (
                 <>
