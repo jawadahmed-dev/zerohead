@@ -1,8 +1,10 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
 import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
+import { finishLogin, networkOf, rememberNetwork, reserveChange, reserveLogin, settleAttempt } from "./account/attempts.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
   "zerohead-cli",
@@ -76,6 +78,8 @@ export interface AuthHooks {
   onCode?: (code: AccountCode) => void;
   /** Turns on Better Auth's routes for Google. Also only for instances called from inside. */
   google?: boolean;
+  /** Only the one-time Google exchange, which creates a session without an HTTP endpoint. */
+  googleExchange?: boolean;
 }
 
 export function createAuth(env: Env, hooks: AuthHooks = {}) {
@@ -83,8 +87,14 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
   const { onCode } = hooks;
   const google = hooks.google ? googleClient(env) : null;
   const pollInterval = parseTimeString(env.DEVICE_AUTH_POLL_INTERVAL, "5s");
+  // This instance is scoped to one request. The sign-in reads the version before
+  // Better Auth checks the password, then compares it after storing the session.
+  let login: Awaited<ReturnType<typeof reserveLogin>> | undefined;
+  let changing: string | undefined;
+  let deviceGrant: { id: string; version: number } | null = null;
+  let wrong = false;
 
-  return betterAuth({
+  const auth = betterAuth({
     database: env.DB,
     secret: env.BETTER_AUTH_SECRET,
     baseURL,
@@ -93,8 +103,37 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
       enabled: true,
       revokeSessionsOnPasswordReset: true,
     },
-    // What calls these from inside has limits of its own, or needs none.
-    ...(onCode || google ? { rateLimit: { enabled: false } } : {}),
+    hooks: {
+      before: createAuthMiddleware(async ctx => {
+        if (ctx.path === "/device/token") {
+          deviceGrant = await env.DB.prepare(`SELECT u.id, u.password_version AS version FROM deviceCode d
+            JOIN user u ON u.id = d.userId WHERE d.deviceCode = ?`)
+            .bind(typeof ctx.body?.device_code === "string" ? ctx.body.device_code : "").first<{ id: string; version: number }>();
+        }
+        if (ctx.path !== "/sign-in/email" && ctx.path !== "/change-password") return;
+        const origin = ctx.headers?.get("origin");
+        if ((origin != null && origin !== new URL(baseURL).origin) || ctx.headers?.get("sec-fetch-site") === "cross-site") {
+          const navigation = ctx.headers?.get("sec-fetch-site") === "cross-site" && ctx.headers.get("sec-fetch-mode") === "navigate";
+          throw new APIError("FORBIDDEN", { code: navigation ? "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED" : "INVALID_ORIGIN",
+            message: "Invalid origin" });
+        }
+        if (ctx.path === "/sign-in/email") {
+          login = await reserveLogin(env, ctx.headers?.get("cf-connecting-ip") ?? undefined, ctx.body?.email);
+        } else if (ctx.path === "/change-password" && ctx.headers) {
+          const active = await createAuth(env).api.getSession({ headers: ctx.headers });
+          if (active) changing = await reserveChange(env, active.user.id);
+        }
+      }),
+      after: createAuthMiddleware(async ctx => {
+        const result = ctx.context.returned;
+        if (isAPIError(result)) wrong = result.body?.code === (changing ? "INVALID_PASSWORD" : "INVALID_EMAIL_OR_PASSWORD");
+      }),
+    },
+    // Password attempts have their own persistent, failure-only limits. Don't also
+    // charge successful requests to Better Auth's per-isolate production limiter.
+    rateLimit: onCode || google ? { enabled: false } : {
+      customRules: { "/sign-in/email": false, "/change-password": false },
+    },
     ...(google
       ? {
           socialProviders: {
@@ -111,9 +150,31 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     // Google opens an existing account only when that account's own address was confirmed.
     // Otherwise someone could make an account with your address first and wait for you.
     account: { accountLinking: { enabled: true, requireLocalEmailVerified: true } },
-    disabledPaths: ["/token"],
+    disabledPaths: ["/token", "/list-sessions"],
     trustedOrigins: [baseURL],
     databaseHooks: {
+      session: {
+        create: {
+          before: async session => ({ data: { ...session, ipAddress: null } }),
+          after: async (session, ctx) => {
+            if (ctx?.path === "/device/token") {
+              const stale = await env.DB.prepare(`DELETE FROM session WHERE id = ? AND NOT EXISTS (
+                SELECT 1 FROM user WHERE id = session.userId AND id = ? AND password_version = ?)`)
+                .bind(session.id, deviceGrant?.id ?? null, deviceGrant?.version ?? -1).run();
+              if (stale.meta.changes) {
+                const failure = { error: "invalid_grant", error_description: "Sign in again", message: "Sign in again" };
+                throw new APIError("BAD_REQUEST", failure);
+              }
+            } else if (ctx?.path === "/sign-in/email" && login) {
+              await finishLogin(env.DB, login, session);
+            } else if (hooks.googleExchange || ctx?.path === "/sign-up/email") {
+              await env.DB.prepare(`UPDATE session SET direct_sign_in = 1 WHERE id = ?`).bind(session.id).run();
+              if (!hooks.googleExchange) await rememberNetwork(env.DB, session.userId,
+                await networkOf(env, ctx?.headers?.get("cf-connecting-ip") ?? undefined));
+            }
+          },
+        },
+      },
       account: {
         create: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
         update: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
@@ -155,6 +216,16 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
         : []),
     ],
   });
+  const handle = auth.handler;
+  auth.handler = async request => {
+    try {
+      return await handle(request);
+    } finally {
+      const id = changing ?? login?.id;
+      if (id) await settleAttempt(env.DB, id, wrong);
+    }
+  };
+  return auth;
 }
 
 export type AuthInstance = ReturnType<typeof createAuth>;

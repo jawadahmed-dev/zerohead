@@ -57,6 +57,7 @@ import app.zerohead.mobile.lib.finishedToday
 import app.zerohead.mobile.lib.holdSentence
 import app.zerohead.mobile.lib.homeSentence
 import app.zerohead.mobile.lib.money
+import app.zerohead.mobile.lib.plainLine
 import app.zerohead.mobile.lib.runIs
 import app.zerohead.mobile.lib.shortDuration
 import app.zerohead.mobile.model.Run
@@ -284,7 +285,7 @@ private fun FinishedRow(here: Here, run: Run) {
                 },
             )
         },
-        if (failed) errorFirst(run.error) else if (ended != null) "" else run.resultText?.trim().orEmpty(), failed,
+        if (failed) errorFirst(run.error) else if (ended != null) "" else plainLine(run.resultText.orEmpty()), failed,
         listOfNotNull(cost, clockTime(run.finishedAt ?: run.updatedAt, all.now)).joinToString(" · "),
     )
 }

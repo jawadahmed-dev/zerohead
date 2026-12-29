@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Team
@@ -46,22 +45,9 @@ fun TeamScreen(here: Here) {
     val runningTasks = here.all.runs.value.orEmpty().filter { it.status == "running" }.mapNotNull { it.taskId }.toSet()
     val waitingTasks = (here.all.approvals.value.orEmpty().filter { it.status == "pending" }.mapNotNull { it.taskId } +
         teamTasksWaiting(openWork, roster, teams).map { it.task.id }).toSet()
-    val work = rememberWork()
-    val canArrange = rememberLevels(here.computer).hasAgentOrder
-    var arranging by remember(here.company.id) { mutableStateOf(false) }
+    val arrange = rememberArrange(here)
 
-    fun moves(agent: Agent): (@Composable () -> Unit)? = if (!arranging || view == "flow") null else { ->
-        for (by in listOf(-1, 1)) {
-            val next = stepped(roster, teams, agent, by)
-            IconButton(if (by < 0) Lucide.ArrowUp else Lucide.ArrowDown, "Move ${agent.name} ${if (by < 0) "up" else "down"}",
-                enabled = next != null && !work.busy) {
-                work.run {
-                    here.api.agents.arrange(next!!)
-                    here.all.agents.refresh()
-                }
-            }
-        }
-    }
+    fun moves(agent: Agent): (@Composable () -> Unit)? = if (!arrange.on || view == "flow") null else { -> arrange.Arrows(agent) }
 
     /** [shift] turns the depth in the tree into the one in the box it stands in. */
     @Composable
@@ -100,10 +86,8 @@ fun TeamScreen(here: Here) {
         live(agents, "Loading your team.") {
             if (outline.isNotEmpty() || own.isNotEmpty()) item {
                 Inset(listOf(Option("outline", "Outline"), Option("flow", "Delegation flow")), view, { view = it }, Modifier.padding(top = 16.dp, bottom = 20.dp))
-                if (canArrange && view == "outline" && roster.size > 1) {
-                    PlainButton(if (arranging) "Done" else "Rearrange", Modifier.padding(bottom = 8.dp)) { arranging = !arranging }
-                }
-                work.error?.let { Note(it, Modifier.padding(bottom = 8.dp)) }
+                if (view == "outline") arrange.Toggle(Modifier.padding(bottom = 8.dp))
+                arrange.error?.let { Note(it, Modifier.padding(bottom = 8.dp)) }
             }
             if (outline.isNotEmpty()) {
                 item {

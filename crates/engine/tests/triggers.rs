@@ -821,6 +821,23 @@ async fn an_event_during_an_update_hold_makes_its_task_and_the_run_waits_for_the
     assert_eq!(rig.pending(), 0);
 }
 
+#[tokio::test]
+async fn an_event_while_the_agents_are_on_hold_is_listed_and_starts_nothing() {
+    let rig = rig();
+    rig.trigger(|_| {});
+    let reason = zerohead_core::HoldReason::Removed;
+    rig.engine.hold_agents(reason, None, false).await.unwrap();
+    assert_eq!(
+        rig.event("a", mail(1), T0),
+        Some(TriggerOutcome::NotHandled)
+    );
+    rig.engine.release_hold(reason).unwrap();
+    assert_eq!(rig.event("a", mail(1), T0 + 1), None, "it came once");
+    rig.run_once().await;
+    assert!(rig.tasks().is_empty());
+    assert_eq!(rig.runs(), 0);
+}
+
 /// Auto-done (`plan/05` §7): a note a later event added to the open task after its run was made
 /// is something the agent has not read, so the run's success leaves the task open. The note's
 /// time stands in for "during the run": the event is handled at a time after the run is made.

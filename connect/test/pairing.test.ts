@@ -313,7 +313,7 @@ describe("pairing a device by code", () => {
     await env.DB.prepare(`DELETE FROM devices WHERE computer_id = ?`).bind(setup.computer.id).run();
     expect((await redeem(code)).status).toBe(201);
 
-    // The free plan has room for one account device, whatever is paired.
+    // Paired devices spend none of the three free account slots.
     const key = await generateP256PublicKey();
     const own = await apiFetch("/v1/devices", {
       method: "POST",

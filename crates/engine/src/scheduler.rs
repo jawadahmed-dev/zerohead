@@ -328,10 +328,15 @@ impl Engine {
         self.store_pending_faults();
         // Held by an update, or on trial after one: the pass claims nothing and changes no
         // wakeup (`update.rs`). It runs under `tick_lock`, as does the hold, so this cannot
-        // change mid-pass.
-        if self.start_blocked() {
-            // A routine due now makes nothing and says why; it starts no run.
-            self.run_routines(now, true);
+        // change mid-pass. The same goes for agents on hold, whose runs are looked at again after
+        // the pass (`holds.rs`).
+        // A routine due now makes nothing and says why; it starts no run.
+        if self.updating() {
+            self.run_routines(now, Some("zerohead was updating."));
+            return (vec![], None);
+        }
+        if self.agents_held() {
+            self.run_routines(now, Some("your agents were on hold."));
             return (vec![], None);
         }
         let transitions = match self.sync_usage_limits(now) {
@@ -347,7 +352,7 @@ impl Engine {
         }
         // Before the companies' runs, and whatever room there is for runs: a routine's task only
         // makes a wakeup, which the pass below plans under every rule.
-        self.run_routines(now, false);
+        self.run_routines(now, None);
         self.detect_spend_anomalies(now);
         let mut planned = Vec::new();
         let companies = match self.inner.store.list_companies() {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Columns3, List, SlidersHorizontal } from "lucide-react";
+import { Columns3, List, Plus, SlidersHorizontal } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { useCreateTask, useTaskTeams, useTeams } from "../api/hooks";
 import { useApi } from "../api/provider";
@@ -58,6 +58,11 @@ export function TasksPage() {
   const [params, setParams] = useSearchParams();
   const week = params.get("view") === "week" && hasRoutines(connection.server);
   const board = params.get("view") === "board";
+  const [addingRegular, setAddingRegular] = useState(false);
+  useEffect(() => {
+    // Leaving the week with Back closes its form too.
+    if (!week) setAddingRegular(false);
+  }, [week]);
   const canPersonal = hasPersonalTodos(connection.server);
   const requested = parseTaskFilter(params.get("show"));
   const filter = requested === "personal" && !canPersonal ? "open" : requested;
@@ -258,7 +263,12 @@ export function TasksPage() {
               {canPersonal ? tab("personal") : null}
               {tab("finished")}
             </nav>
-            {week ? null : (
+            {week ? (
+              <button type="button" className="btn" onClick={() => setAddingRegular(true)}>
+                <Plus className="icon" aria-hidden="true" />
+                Add something regular
+              </button>
+            ) : (
               <>
               <button
                 type="button"
@@ -301,7 +311,7 @@ export function TasksPage() {
           </div>
           {!week && sub ? <p className="sub">{sub}</p> : null}
 
-          {week ? <WeekView companyId={companyId} /> : <>
+          {week ? <WeekView companyId={companyId} creating={addingRegular} onCreating={setAddingRegular} /> : <>
           <div className="more-filters" id="more-task-filters" hidden={!moreFiltersOpen}>
             <div className="grouping">
               <nav aria-label="Show other tasks" className="grouping-part">

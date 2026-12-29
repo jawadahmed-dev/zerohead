@@ -1,5 +1,6 @@
 import type { Approval, Run } from "../api/types";
 import { asSentence, clockTime, countWord } from "./agentsState";
+import { plainLine } from "./inbox";
 import { errorWords, OUT_OF_TIME_CONTINUING, spanWords } from "./whatHappened";
 
 /**
@@ -130,7 +131,7 @@ export function runSub(run: Run, asked: Pick<Approval, "title"> | null): string 
   if (asked) return `Asked you to approve: ${asSentence(asked.title)}`;
   if (run.status === "queued") return "Waiting to start.";
   if (isFailed(run)) return errorWords(run.error).first;
-  if (run.status === "succeeded") return (run.result_text ?? "").replace(/\s+/g, " ").trim();
+  if (run.status === "succeeded") return plainLine(run.result_text ?? "");
   return "";
 }
 

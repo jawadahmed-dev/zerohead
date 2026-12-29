@@ -159,7 +159,7 @@ describe("Home", () => {
         runs: p.unseen_failed
           ? []
           : [
-              run("done-1", "succeeded", { cost_e7: 4_200_000, result_text: "Fixed. The cookie is cleared now.\n\nAll 14 tests pass." }),
+              run("done-1", "succeeded", { cost_e7: 4_200_000, result_text: "**Fixed.** The `cookie` is cleared now.\n\n- All 14 tests pass." }),
               run("done-2", "succeeded"),
               run("done-3", "cancelled", { task_id: null }),
             ],
@@ -170,8 +170,8 @@ describe("Home", () => {
     const finished = screen.getByRole("region", { name: "Finished today" });
     const rows = within(finished).getAllByRole("listitem");
     expect(rows[0]).toHaveTextContent("Ada finished Fix the login redirect");
-    // Under it the agent's answer, from the run itself; at the right what it cost and when.
-    expect(rows[0]).toHaveTextContent("Fixed. The cookie is cleared now. All 14 tests pass.");
+    // Under it the agent's answer in plain words, from the run itself; at the right what it cost and when.
+    expect(rows[0]!.querySelector(".run-last")).toHaveTextContent(/^Fixed\. The cookie is cleared now\. All 14 tests pass\.$/);
     expect(rows[0]!.querySelector(".run-time")!.textContent).toMatch(/^\$0\.42 · \d\d:\d\d$/);
     // An unknown price is never shown as $0.
     expect(rows[1]).not.toHaveTextContent("$");

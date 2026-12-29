@@ -37,6 +37,9 @@ use url::Url;
 
 use crate::framing::{CloseFrame, Frame, FrameType, MAX_RELAY_PAYLOAD};
 
+mod trust;
+pub use trust::{TestApp, answer_approval};
+
 type HpkeSender = hpke::aead::AeadCtxS<AesGcm256, HkdfSha256, DhP256HkdfSha256>;
 
 const DEFAULT_MAX_PAIRED_DEVICES: usize = 8;
@@ -70,6 +73,13 @@ impl TestDevice {
         rand::rngs::OsRng.fill_bytes(&mut ikm);
         let (secret, public) = DhP256HkdfSha256::derive_keypair(&ikm);
         Self { secret, public }
+    }
+
+    fn from_keys(keys: &crate::DeviceKeys) -> Self {
+        Self {
+            secret: Deserializable::from_bytes(keys.private_key_bytes()).expect("private key"),
+            public: Deserializable::from_bytes(&keys.public_key).expect("public key"),
+        }
     }
 
     /// The 65-byte public key.
@@ -305,6 +315,9 @@ struct ComputerState {
     name: String,
     credential: String,
     public_key: Vec<u8>,
+    /// What an account with a list adds (PROTOCOL.md §18.5).
+    server_id: Option<String>,
+    state: &'static str,
     socket: Option<Socket>,
     channels: HashMap<u32, LiveChannel>,
     pairing: Option<FakePairing>,
@@ -334,6 +347,7 @@ struct Socket {
 }
 
 struct Inner {
+    trust: Mutex<trust::Trust>,
     url: Mutex<String>,
     user_id: String,
     email: String,
@@ -421,6 +435,7 @@ impl FakeService {
         let mut secret = [0u8; 32];
         rand::rngs::OsRng.fill_bytes(&mut secret);
         let inner = Arc::new(Inner {
+            trust: Mutex::default(),
             url: Mutex::new(url.clone()),
             user_id: "user-1".into(),
             email: "owner@example.test".into(),
@@ -512,6 +527,7 @@ impl FakeService {
                 post(open_app_sign_in_route),
             )
             .route("/app-sign-in/return", get(app_sign_in_return))
+            .merge(trust::routes())
             .layer(middleware::from_fn_with_state(inner.clone(), count))
             .with_state(inner.clone());
         let task = tokio::spawn(async move {
@@ -912,7 +928,12 @@ impl FakeService {
 
     /// Opens a socket for `device` and sends a handshake carrying `pass`.
     pub fn connect_with_pass(&self, device: &FakeDevice, pass: &str) -> FakeChannel {
-        let plaintext = json!({"access_pass": pass}).to_string();
+        self.connect_with_hello(device, json!({"access_pass": pass}))
+    }
+
+    /// Opens a socket for `device` and sends a handshake with this Message 0.
+    pub fn connect_with_hello(&self, device: &FakeDevice, hello: Value) -> FakeChannel {
+        let plaintext = hello.to_string();
         let mut channel = self.open_socket(&device.id);
         let (crypto, frame) = device.key.handshake(
             &self.computer_public_key(),
@@ -1252,13 +1273,16 @@ fn session_ok(headers: &HeaderMap) -> bool {
 }
 
 async fn me(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
-    if !session_ok(&headers) {
+    if !session_ok(&headers) && inner.trusted_app(&headers).is_none() {
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     }
     let max_computers = inner.max_computers.load(Ordering::SeqCst);
     let current = inner.computers.lock().unwrap().len();
     Json(json!({
-        "user": {"id": inner.user_id, "email": inner.email, "name": "Owner"},
+        "user": {
+            "id": inner.user_id, "email": inner.email, "name": "Owner",
+            "email_confirmed": inner.trust.lock().unwrap().email_confirmed,
+        },
         "plan": {"id": "free", "max_computers": max_computers, "max_devices": 1},
         "usage": {"computers": current, "devices": 0},
     }))
@@ -1270,7 +1294,7 @@ async fn register(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    if !session_ok(&headers) {
+    if !session_ok(&headers) && inner.trusted_app(&headers).is_none() {
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     }
     if inner.fail_register.load(Ordering::SeqCst) {
@@ -1278,7 +1302,11 @@ async fn register(
     }
     let mut computers = inner.computers.lock().unwrap();
     let limit = inner.max_computers.load(Ordering::SeqCst);
-    if computers.len() >= limit {
+    let has_list = inner.trust.lock().unwrap().has_list();
+    if has_list && !body["server_id"].is_string() {
+        return error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
+    if !has_list && computers.len() >= limit {
         return error(StatusCode::FORBIDDEN, "plan_limit_exceeded");
     }
     let Some(public_key) = body["public_key"]
@@ -1301,6 +1329,8 @@ async fn register(
             name: name.clone(),
             credential: credential.clone(),
             public_key,
+            server_id: body["server_id"].as_str().map(str::to_owned),
+            state: if has_list { "waiting" } else { "active" },
             socket: None,
             channels: HashMap::new(),
             pairing: None,
@@ -1315,7 +1345,10 @@ async fn register(
     (
         StatusCode::CREATED,
         Json(json!({
-            "computer": {"id": id, "user_id": inner.user_id, "name": name},
+            "computer": {
+                "id": id, "user_id": inner.user_id, "name": name,
+                "state": if has_list { "waiting" } else { "active" },
+            },
             "credential": credential,
         })),
     )
@@ -1334,6 +1367,9 @@ async fn unlink_me(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Respo
     let Some(id) = inner.computer_id_for_headers(&headers) else {
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     };
+    if inner.is_listed(&id) {
+        return error(StatusCode::CONFLICT, "approval_needed");
+    }
     inner.unlink_computer(&id);
     Json(json!({"unlinked": true, "computer_id": id})).into_response()
 }
@@ -1409,6 +1445,9 @@ async fn relay(
     let Some(comp_id) = inner.computer_id_for_headers(&headers) else {
         return error(StatusCode::UNAUTHORIZED, "unauthenticated");
     };
+    if inner.computers.lock().unwrap()[&comp_id].state != "active" {
+        return error(StatusCode::FORBIDDEN, "approval_needed");
+    }
     inner.relay_connects.fetch_add(1, Ordering::SeqCst);
     let hooks = headers
         .get("x-zerohead-hooks")
@@ -1520,7 +1559,7 @@ async fn relay_socket(inner: Arc<Inner>, comp_id: String, socket: WebSocket, hoo
                     reason: close.reason,
                 });
             }
-            FrameType::Open | FrameType::Hook | FrameType::HookAck => break,
+            FrameType::Open | FrameType::Hook | FrameType::HookAck | FrameType::Account => break,
         }
     }
     writer.abort();

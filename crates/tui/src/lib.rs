@@ -847,8 +847,8 @@ async fn reconnect_bound(
     addr: SocketAddr,
     id: RemoteId,
 ) -> Result<(RpcClient, mpsc::Receiver<ServerMessage>, Arc<SocketFlags>), Reconnect> {
-    let token = match auth::load_device(home) {
-        Ok(Some(device)) => device.token,
+    let token = match auth::local_token(home, addr) {
+        Ok(Some(token)) => token,
         Ok(None) => return Err(Reconnect::Words("this terminal is not signed in".into())),
         Err(error) => return Err(Reconnect::Words(format_tui_error(error))),
     };

@@ -3,7 +3,8 @@ import { Link } from "react-router";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { clockTime } from "../../lib/agentsState";
 import { memoryPageHref, type PageBase } from "../../lib/memory";
-import type { Did, Part, Passage } from "../../lib/whatHappened";
+import { plainLine } from "../../lib/inbox";
+import { partsText, shorten, type Did, type Part, type Passage } from "../../lib/whatHappened";
 import { SafeMarkdown } from "../memory/SafeMarkdown";
 
 /**
@@ -73,6 +74,13 @@ function DidLine({ did, base }: { did: Did; base: PageBase }) {
   );
 }
 
+/** What the agent said, on one line and without Markdown marks. **Show all** draws the Markdown. */
+function saidLine(passage: Passage): string {
+  const whole = passage.full ?? partsText(passage.parts);
+  const first = whole.split("\n").find((line) => plainLine(line)) ?? whole;
+  return shorten(plainLine(first) || first.trim(), 180);
+}
+
 function Said({ passage, base }: { passage: Passage; base: PageBase }) {
   const [whole, setWhole] = useState(false);
   if (passage.full && passage.tone === "said") {
@@ -81,9 +89,7 @@ function Said({ passage, base }: { passage: Passage; base: PageBase }) {
         {whole ? (
           <SafeMarkdown content={passage.full} className="said-md" />
         ) : (
-          <span className="said-summary">
-            <Parts parts={passage.parts} base={base} />
-          </span>
+          <span className="said-summary">{saidLine(passage)}</span>
         )}
         <button
           type="button"
@@ -102,6 +108,8 @@ function Said({ passage, base }: { passage: Passage; base: PageBase }) {
       {passage.tone === "failed" ? <AlertTriangle className="alert-icon" aria-hidden="true" /> : null}
       {passage.full && whole ? (
         <span className="said-full">{passage.full}</span>
+      ) : passage.tone === "said" ? (
+        <span>{saidLine(passage)}</span>
       ) : (
         <Parts parts={passage.parts} base={base} />
       )}

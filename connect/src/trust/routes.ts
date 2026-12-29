@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppOptions } from "../app.js";
-import { getDeviceForUser, validateDisplayName } from "../db/repository.js";
+import { authenticateComputer, getDeviceForUser, validateDisplayName } from "../db/repository.js";
 import type { Env } from "../env.js";
 import { ConnectError } from "../errors.js";
-import { accountDevice, actor, bytes, digest, invalid, networkLimit, session, type Ctx } from "./access.js";
+import { accountDevice, actor, bearer, bytes, digest, invalid, trustLimit, session, TEN_MINUTES, unauthenticated,
+  type AccountDevice, type Ctx } from "./access.js";
 import { readRevoked } from "./history.js";
 import { append } from "./append.js";
 import { byId, decide, mine, pending, requestApproval, ticketAction } from "./approvals.js";
@@ -31,6 +32,19 @@ export async function signOut(c: Ctx, options: AppOptions) {
   return c.json({ removed: true, device_id: device.id }, 200, { "Cache-Control": "no-store" });
 }
 
+export async function discardComputer(env: Env, device: AccountDevice, id: string) {
+  const change = new Change(env.DB, device.user_id);
+  change.deviceCaller(device.id, true);
+  change.require(`EXISTS (SELECT 1 FROM computers WHERE id = ? AND user_id = ? AND state IN ('waiting', 'rejoin'))`, id, device.user_id);
+  change.write(`INSERT INTO trust_disconnects (mutation, computer_id, kind) SELECT ?, id, 'unlink'
+    FROM computers WHERE id = ? AND state = 'rejoin'`, change.id, id);
+  change.write(`UPDATE trust_approvals SET active = 0, state = 'cancelled' WHERE requester = ? AND active = 1`, `computer:${id}`);
+  // Both kinds of hook and pending app sign-ins cascade with the computer.
+  change.write(`DELETE FROM computers WHERE id = ? AND user_id = ?`, id, device.user_id);
+  if (!await change.commit()) throw new ConnectError(404, "computer_not_found", "Waiting computer not found");
+  await disconnect(env, change.id);
+}
+
 export function trustRoutes(options: AppOptions) {
   const routes = new Hono<{ Bindings: Env }>({ strict: false });
   const send = options.resendFetch ?? fetch;
@@ -38,7 +52,7 @@ export function trustRoutes(options: AppOptions) {
   for (const path of ["/trust", "/trust/*", "/approvals", "/approvals/*", "/account/changes", "/me/code", "/me/deletion"]) {
     routes.use(path, async (c, next) => {
       c.header("Cache-Control", "no-store");
-      await networkLimit(c);
+      await trustLimit(c);
       await next();
     }, cap);
   }
@@ -55,6 +69,18 @@ export function trustRoutes(options: AppOptions) {
     return c.json(removed ? await readRevoked(c.env.DB, removed, after, "computer") : await readList(c.env.DB, userId, after, requester));
   });
   routes.get("/account/changes", async c => c.json(await changes(c.env.DB, (await accountDevice(c)).user_id)));
+  routes.post("/computers/me/app", cap, async c => {
+    await trustLimit(c);
+    const computer = await authenticateComputer(c.env.DB, bearer(c.req.raw) ?? "");
+    if (!computer) unauthenticated();
+    const app = digest((await body(c)).app);
+    const result = await c.env.DB.prepare(`UPDATE computers SET local_app = ?, local_app_until = ?
+      WHERE id = ? AND state = 'active' AND server_id IS NOT NULL`)
+      .bind(app, Date.now() + TEN_MINUTES, computer.id).run();
+    if (!result.meta.changes) throw new ConnectError(403, "approval_needed", "Approve this computer first");
+    c.header("Cache-Control", "no-store");
+    return c.body(null, 204);
+  });
   routes.patch("/devices/me", cap, async c => {
     const device = await accountDevice(c);
     const name = validateDisplayName((await body(c)).name);
@@ -156,7 +182,7 @@ export function trustRoutes(options: AppOptions) {
     });
   }
   routes.delete("/me", cap, async c => {
-    await networkLimit(c);
+    await trustLimit(c);
     await close(c, await body(c), send);
     return c.json({ deleted: true }, 200, { "Cache-Control": "no-store" });
   });

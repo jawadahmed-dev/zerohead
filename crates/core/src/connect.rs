@@ -215,8 +215,13 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// 88: document attachments on tasks and in chats and the Library.
 /// 89: steps that follow each other (`steps` and `last_occasion` of a routine and a trigger,
 /// `steps.of_task`, `steps.go_on`, and the `steps_stopped` Inbox kind; `plan/59`).
-pub const API_LEVEL: u32 = 89;
+/// 90: accounts with a list of trusted devices (`account.*`, `trust.entries`, `account.changed`,
+/// `agents.hold_status`, `agents.release_hold`, and the access file; `plan/61`). Most of it only
+/// from a session that signed in with the access file.
+pub const API_LEVEL: u32 = 90;
+pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;
+pub const BACKUP_API_LEVEL: u32 = 90;
 pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;
 pub const AGENT_ORDER_API_LEVEL: u32 = 86;
@@ -443,6 +448,8 @@ pub struct RemoteBinding {
 #[serde(tag = "event", content = "data")]
 #[ts(export)]
 pub enum InstallEvent {
+    #[serde(rename = "backup.changed")]
+    BackupChanged { status: crate::BackupStatus },
     #[serde(rename = "operator.delta")]
     OperatorDelta(crate::OperatorDeltaEvent),
     #[serde(rename = "operator.completed")]
@@ -458,6 +465,10 @@ pub enum InstallEvent {
     /// The relay state, the account or the Connect devices changed.
     #[serde(rename = "connect.changed")]
     ConnectChanged { status: Box<ConnectStatus> },
+    /// Something about the account, its list or what holds the agents changed (level 90). Ask
+    /// `account.status`.
+    #[serde(rename = "account.changed")]
+    AccountChanged {},
     /// The list of remembered computers changed.
     #[serde(rename = "remotes.changed")]
     RemotesChanged { remotes: Vec<RemoteComputer> },

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { ROUTINES_API_LEVEL } from "../api/serverInfo";
 import type { Agent, AgentHold, Approval, Run, Task, TaskCostRow } from "../api/types";
 import { ADA, COMPANY, NEVER_ANSWERED, RpcFailure, renderInShell, type RpcHandlers } from "../test/harness";
 import { TasksPage } from "./TasksPage";
@@ -139,6 +140,16 @@ describe("Tasks", () => {
     expect(await screen.findByText("No tasks yet. Write one below and give it to an agent.")).toBeInTheDocument();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("New task")).toBeInTheDocument();
+  });
+
+  it("offers to add something regular beside the choices of the week, and only there", async () => {
+    const user = userEvent.setup();
+    await tasks({ ...FULL, "routines.list": () => ({ routines: [] }) }, "/tasks", ROUTINES_API_LEVEL);
+    expect(screen.queryByRole("button", { name: "Add something regular" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: "Every week" }));
+    expect(await screen.findByText(/^Nothing is regular yet\./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add something regular" }));
+    expect(await screen.findByRole("dialog", { name: "New routine" })).toBeInTheDocument();
   });
 
   it("says what is happening while it loads", async () => {

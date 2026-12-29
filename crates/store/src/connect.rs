@@ -25,12 +25,13 @@ pub struct StoredConnectDevice {
 }
 
 impl Store {
-    /// Every pinned device key, by Connect device ID.
+    /// Every pinned device key, by Connect device ID. The key of a device that was ever in a trust
+    /// list is no pin: that list decides about it.
     pub fn connect_pins(&self) -> Result<HashMap<String, Vec<u8>>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT connect_device_id, public_key FROM connect_devices
-             WHERE public_key IS NOT NULL",
+             WHERE public_key IS NOT NULL AND listed_key IS NULL",
         )?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -164,7 +165,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?3, ?3)
              ON CONFLICT (connect_device_id) DO UPDATE SET
                  refused_at = COALESCE(connect_devices.refused_at, excluded.refused_at),
-                 updated_at = excluded.updated_at",
+                 before_key = NULL, updated_at = excluded.updated_at",
             params![connect_device_id, UNNAMED_CONNECT_DEVICE, now],
         )?;
         let removed: Option<String> = tx
@@ -198,7 +199,8 @@ impl Store {
         };
         let now = now_ms();
         self.conn().execute(
-            "UPDATE connect_devices SET refused_at = COALESCE(refused_at, ?2), updated_at = ?2
+            "UPDATE connect_devices
+             SET refused_at = COALESCE(refused_at, ?2), before_key = NULL, updated_at = ?2
              WHERE connect_device_id = ?1",
             params![connect_device_id, now],
         )?;

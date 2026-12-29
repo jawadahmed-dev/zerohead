@@ -26,6 +26,8 @@ export function waitHold(wait: BotWait, bot: string, now: number): Hold {
       });
     case "updating":
       return other("zerohead is being updated. It starts by itself after that.");
+    case "on_hold":
+      return other("The agents of this computer are on hold.");
     case "paused":
       return { why: "paused" };
     case "lane_busy":
@@ -92,6 +94,8 @@ export function waitLine(wait: BotWait, now: number): string {
       return "Waiting on you";
     case "updating":
       return "Waits for the update";
+    case "on_hold":
+      return "On hold";
     case "paused":
       return "Paused";
     case "lane_busy":

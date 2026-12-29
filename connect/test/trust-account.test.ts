@@ -207,8 +207,8 @@ describe("A signed list at Connect", () => {
     const existing = await request(standalone.list, app, more.record, app.token, true);
     await existing.confirm();
     const moreEntry = await first.sign(3, more.record, standalone.list);
-    await call(first.token, `${existing.path}/approve`, { entries: [moreEntry.entry] });
-    expect((await call(existing.ticket, "approvals/mine")).approval.device.id).toBe(result.device.id);
+    await call(first.token, `${existing.path}/approve`, { entries: [moreEntry.entry] }, 403);
+    expect((await call(existing.ticket, "approvals/mine")).approval.state).toBe("confirmed");
     expect((await call(app.token, "me")).usage.devices).toBe(3);
   });
 
@@ -234,7 +234,25 @@ describe("A signed list at Connect", () => {
     await both.confirm();
     const next = await first.sign(2, join(app.device, 0, 0), withB.list);
     const same = await first.sign(3, joined, next.list);
+    const check = { for: "approve", approval_id: both.path.split("/")[1], payloads: [unsigned(next.entry), unsigned(same.entry)] };
+    const notLocal = async () => {
+      expect((await call(first.token, "trust/check", check, 400)).error.details.reason).toBe("computer_did_not_agree");
+      expect((await call(first.token, `${both.path}/approve`, { entries: [next.entry, same.entry] }, 400)).error.details.reason)
+        .toBe("computer_did_not_agree");
+    };
+    await notLocal();
+    await call(session, "computers/me/app", { app: app.id }, 401);
+    await call(b.credential, "computers/me/app", { app: app.id }, 204);
+    await call(b.credential, "computers/me/app", { app: first.id }, 204);
+    await notLocal();
+    await call(b.credential, "computers/me/app", { app: app.id }, 204);
+    await env.DB.prepare(`UPDATE computers SET local_app_until = ? WHERE id = ?`).bind(Date.now() - 1, b.id).run();
+    await notLocal();
+    await call(b.credential, "computers/me/app", { app: app.id }, 204);
+    await call(first.token, "trust/check", check);
     await call(first.token, `${both.path}/approve`, { entries: [next.entry, same.entry] });
+    expect(await env.DB.prepare(`SELECT local_app FROM computers WHERE id = ?`).bind(b.id).first("local_app")).toBeNull();
+    await call(session, `computers/${b.id}`, { name: "Renamed" }, 409, "PATCH");
     expect(await devices()).toBe(2);
     expect((await call(both.ticket, "approvals/mine")).approval).toMatchObject({ computer_id: b.id });
     expect((await call(b.credential, "computers/me")).computer).toMatchObject({ id: b.id, state: "active" });

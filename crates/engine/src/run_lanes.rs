@@ -29,6 +29,8 @@ pub enum RunWait {
     UnknownStart,
     /// zerohead is updating.
     Updating,
+    /// Every agent is on hold (`holds.rs`).
+    OnHold,
     Paused,
     /// This run is the one before it: in the same conversation, on the same task, or in the bot's
     /// other work.
@@ -186,6 +188,13 @@ impl Engine {
         if agent.status != AgentStatus::Active {
             return wait(RunWait::Paused);
         }
+        // A restored project has no folder. Keep the input pending instead of charging a
+        // run and failing in brief() every time a routine or a message reaches this project.
+        if let Some(id) = task.and_then(|task| task.project_id.as_ref())
+            && db.get_project(id)?.path.trim().is_empty()
+        {
+            return wait(RunWait::Paused);
+        }
         if let Some(block) = db.lane_block(&agent.id, input, None)? {
             return wait(block.into());
         }
@@ -286,8 +295,11 @@ impl Engine {
         if input.root_held && !input.final_answer {
             return Ok(Some(RunWait::RunLimit { root }));
         }
-        if self.start_blocked() {
+        if self.updating() {
             return Ok(Some(RunWait::Updating));
+        }
+        if self.agents_held() {
+            return Ok(Some(RunWait::OnHold));
         }
         let mut agent = db.get_agent(&wakeup.agent_id)?;
         // The stored stamp is as old as the last pass, and a full computer has none.

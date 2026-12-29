@@ -10,6 +10,7 @@ import {
   normalizeInboxSearchTerm,
   normalizeInboxSearchText,
   partitionInbox,
+  plainLine,
 } from "./inbox";
 
 const AGENT_ID = "01a26593-a2bb-76c1-a163-b9a4dd632a28";
@@ -468,5 +469,23 @@ describe("inbox search normalization", () => {
         "Review task 01a26593-a2bb-76c1-a163-b9a4dd632a28 from Ada 550e8400-e29b-41d4-a716-446655440000",
       ),
     ).toBe("review task from ada");
+  });
+});
+
+describe("a Markdown text as one plain line", () => {
+  it("keeps the words and drops the marks", () => {
+    expect(plainLine("**Nordic Parts** is _cheapest_, at `12.40` each. See [the list](https://acme.example/a_(b)).")).toBe(
+      "Nordic Parts is cheapest, at 12.40 each. See the list.",
+    );
+    expect(plainLine("## Done\r\n\n- **Prices** compared\n- [x] Letter sent\n\n---\n1. Next: ~~wait~~ order")).toBe(
+      "Done Prices compared Letter sent Next: wait order",
+    );
+    expect(plainLine("| Who | Price |\n|---|---|\n| **Nordic** | 12.40 |")).toBe("Who, Price Nordic, 12.40");
+  });
+
+  it("leaves code and lone signs as they were written", () => {
+    expect(plainLine("Changed `__init__.py` and snake_case_name, 2 * 3 * 4.")).toBe("Changed __init__.py and snake_case_name, 2 * 3 * 4.");
+    expect(plainLine("Run this:\n```sh\nls **/*.ts\n```\nThen **stop**.")).toBe("Run this: ls **/*.ts Then stop.");
+    expect(plainLine("")).toBe("");
   });
 });
