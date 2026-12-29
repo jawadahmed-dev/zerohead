@@ -405,7 +405,7 @@ class SignedInTest {
     fun aSavedFileIsOpenedOnANewComputer() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         pc.table.answers["companies.list"] = """{"companies":[]}"""
-        pc.table.answers["backup.status"] = """{"status":{"state":"idle"}}"""
+        pc.table.answers["backup.status"] = """{"id":"","kind":"none","phase":"idle","bytes":0,"total_bytes":0,"message":""}"""
         val found = Found()
         val setUp = Old(null, onInstall = { found.places += Place("here", "This computer") { pc.open() } })
         opens(desktop(), found, setUp, table = pc.table) {
