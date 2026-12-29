@@ -53,6 +53,8 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         "connect-link.json",
         "connect-remotes.json",
         "access.json",
+        "app.json",
+        "app-seen.json",
         "tui-device.json",
         "cli-device.json",
         "updates",

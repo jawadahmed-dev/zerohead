@@ -10,7 +10,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
+use zerohead_runner::platform::app_place::{self, Seen};
 use zerohead_runner::platform::service::Service;
 use zerohead_store::Store;
 
@@ -338,6 +339,116 @@ fn a_service_whose_program_is_gone_is_removed() {
     std::fs::remove_file(place.installed()).unwrap();
     place.json(&["service", "uninstall", "--from-app", "--json"]);
     assert!(!unit_file(&place).exists());
+}
+
+/// Only the app's own install says that the service is the app's, and an update keeps what was said.
+#[test]
+fn a_service_knows_whether_the_app_made_it() {
+    if no_manager() {
+        return;
+    }
+    let place = Place::new("whose");
+    let whose = || place.json(&["service", "status", "--json"])["from_app"].clone();
+    assert_eq!(whose(), false);
+    let install = |args: &[&str]| {
+        let done = place
+            .command(&[&["service", "install"], args].concat())
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    install(&["--from-app"]);
+    assert_eq!(whose(), true);
+    // What the helper of an update runs.
+    install(&["--no-pairing-link"]);
+    assert_eq!(whose(), true);
+    // A person's own command takes the service over, and the app does not take it back.
+    install(&[]);
+    assert_eq!(whose(), false);
+    install(&["--no-pairing-link"]);
+    assert_eq!(whose(), false);
+    place.service.stop().unwrap();
+    install(&["--from-app"]);
+    assert_eq!(whose(), false);
+}
+
+/// The helper alone, as the server starts it once the app was gone for ten minutes.
+#[test]
+fn an_app_that_is_gone_takes_its_service_with_it_and_leaves_the_data() {
+    if no_manager() {
+        return;
+    }
+    let place = Place::new("appgone");
+    let (app, kind) = if cfg!(target_os = "macos") {
+        (place.path("home/zerohead.app"), "mac_app")
+    } else {
+        (place.path("home/zerohead.AppImage"), "appimage")
+    };
+    std::fs::create_dir(&app).unwrap();
+    place.json(&["service", "install", "--from-app", "--json"]);
+    let said = json!({ "version": 1, "kind": kind, "path": app });
+    std::fs::write(place.data().join("app.json"), said.to_string()).unwrap();
+    let helper = || {
+        let done = place.command(&["service", "app-gone"]).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    // As the server does each minute.
+    assert_eq!(app_place::look(&place.data()), Seen::There);
+    helper();
+    assert_ne!(place.service.main_pid().unwrap(), 0, "the app is here");
+
+    std::fs::remove_dir(&app).unwrap();
+    helper();
+    assert!(!unit_file(&place).exists() && !place.installed().exists());
+    assert_eq!(place.service.main_pid().unwrap(), 0);
+    assert!(place.data().join("instance.sqlite").is_file());
+    assert!(!place.data().join("app.json").exists());
+}
+
+/// Everything that a server made, and nothing else.
+#[test]
+fn the_data_goes_only_when_it_is_asked_for() {
+    if no_manager() {
+        return;
+    }
+    let place = Place::new("data");
+    let delete = [
+        "service",
+        "uninstall",
+        "--from-app",
+        "--delete-data",
+        "--json",
+    ];
+    place.json(&["service", "install", "--from-app", "--json"]);
+    drop(
+        Store::open(place.data())
+            .unwrap()
+            .create_company("Acme")
+            .unwrap(),
+    );
+    // Not without the app's own way of removing, and not from inside an agent's run.
+    let plain = place.command(&["service", "uninstall", "--delete-data"]);
+    assert!(!{ plain }.output().unwrap().status.success());
+    let mut inside = place.command(&delete);
+    inside.env("ZEROHEAD_AGENT_SESSION", place.path("session"));
+    assert_eq!(read(inside.output().unwrap()).1["ok"], false);
+    // Another folder than the service's.
+    let mut other = place.command(&delete);
+    other.arg("--home").arg(place.path("home/other"));
+    assert_eq!(read(other.output().unwrap()).1["ok"], false);
+    assert!(place.data().join("instance.sqlite").is_file());
+
+    place.json(&["service", "install", "--from-app", "--json"]);
+    std::fs::write(place.data().join("mine.txt"), "mine").unwrap();
+    let removed = place.json(&delete);
+    assert_eq!(removed["home"], place.data().display().to_string());
+    assert_eq!(removed["left"], json!(["mine.txt"]));
+    assert!(!unit_file(&place).exists() && !place.installed().exists());
+    let left: Vec<_> = std::fs::read_dir(place.data())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["mine.txt"]);
 }
 
 fn unit_file(place: &Place) -> PathBuf {

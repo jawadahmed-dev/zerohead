@@ -102,7 +102,7 @@ fn has_database(folder: &Path) -> bool {
 }
 
 /// Keeps every server and every copy away from the folder.
-fn lock(folder: &Path) -> Result<File> {
+fn lock(folder: &Path, patience: Duration) -> Result<File> {
     let path = folder.join("server.lock");
     if path.symlink_metadata().is_ok_and(|meta| !meta.is_file()) {
         bail!(
@@ -121,7 +121,7 @@ fn lock(folder: &Path) -> Result<File> {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),
             Err(TryLockError::Error(error)) => return Err(error.into()),
-            Err(TryLockError::WouldBlock) if started.elapsed() < PATIENCE => {
+            Err(TryLockError::WouldBlock) if started.elapsed() < patience => {
                 std::thread::sleep(Duration::from_millis(200));
             }
             Err(TryLockError::WouldBlock) => bail!(
@@ -229,7 +229,7 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
     let Some(folder) = check(folder)? else {
         return Ok(Vec::new());
     };
-    let lock = lock(&folder)?;
+    let lock = lock(&folder, PATIENCE)?;
     let root = Dir::open_ambient_dir(&folder, ambient_authority())?;
     let mut job = Job {
         disk: disk(&root)?,
@@ -474,7 +474,7 @@ mod tests {
                 "app.json",
                 "app-seen.json",
                 "access.json.tmp",
-                "instance.sqlite-wal",
+                "skills-index.sqlite-wal",
                 "logs/zerohead.log",
                 "updates/0.1.0/instance.sqlite",
                 ".saving-x/part",
@@ -539,6 +539,34 @@ mod tests {
         assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
     }
 
+    /// What an export copies or leaves out by name is known here as well, or it would be left.
+    #[test]
+    fn every_name_in_the_catalog_of_an_export_is_known_here() {
+        let catalog = include_str!("../../backup/src/catalog.rs");
+        let collect = &catalog[catalog.find("fn collect").unwrap()..];
+        let collect = &collect[..collect.find("\nimpl Catalog").unwrap()];
+        let lists: Vec<Vec<&str>> = collect
+            .split("for name in [")
+            .skip(1)
+            .map(|list| {
+                let list = &list[..list.find(']').unwrap()];
+                list.split('"').skip(1).step_by(2).collect()
+            })
+            .collect();
+        let [left_out, copied, company, company_left_out] = lists.as_slice() else {
+            panic!("the catalog has other lists now: {lists:?}");
+        };
+        for name in left_out.iter().chain(copied) {
+            assert!(ours(name).is_some(), "{name}");
+        }
+        for name in company.iter().chain(company_left_out) {
+            assert!(ours_of_company(name).is_some(), "{name}");
+        }
+        for name in ["app.json", "app-seen.json"] {
+            assert!(left_out.contains(&name), "an export leaves out {name}");
+        }
+    }
+
     #[test]
     fn what_zerohead_does_not_know_is_left_and_named() {
         let place = Place::new();
@@ -552,8 +580,9 @@ mod tests {
             place.write(mine);
         }
         let left = delete(&place.data()).unwrap();
+        let invoice = format!("{COMPANY}/invoice.pdf");
         let expected = [
-            &format!("{COMPANY}/invoice.pdf"),
+            invoice.as_str(),
             "companies/0197F0C2-1111-7abc-8def-001122334455x",
             "companies/plans.txt",
             "notes.txt",
@@ -581,8 +610,9 @@ mod tests {
             &data.join("companies/0197f0c2-2222-7abc-8def-001122334455"),
         );
         let left = delete(&data).unwrap();
+        let runs = format!("{COMPANY}/runs");
         let expected = [
-            &format!("{COMPANY}/runs"),
+            runs.as_str(),
             "companies/0197f0c2-2222-7abc-8def-001122334455",
             "chats",
         ];
@@ -590,5 +620,99 @@ mod tests {
         assert!(expected.iter().all(|name| left.iter().any(|l| l == name)));
         assert!(!data.join(COMPANY).join("agents").exists());
         place.untouched();
+    }
+
+    #[test]
+    fn a_folder_that_is_no_data_folder_is_never_touched() {
+        let place = Place::new();
+        let refused = |folder: &Path| delete(folder).unwrap_err().to_string();
+        // The way to it may be a link, but not the folder itself.
+        link(&place.data(), &place.path("link"));
+        assert!(refused(&place.path("link")).contains("link"));
+        // Any other folder, also with a database of someone else in it.
+        for file in ["instance.sqlite", "companies/x"] {
+            assert!(refused(&place.path("mine")).contains("does not look like"));
+            let file = place.path("mine").join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "SQLite format 2").unwrap();
+        }
+        assert!(refused(&place.path("mine")).contains("does not look like"));
+        assert!(place.data().join("instance.sqlite").exists());
+        place.untouched();
+    }
+
+    #[test]
+    fn a_home_folder_the_root_and_what_holds_them_are_never_deleted_from() {
+        let homes = homes().unwrap();
+        for home in &homes {
+            for folder in home.ancestors() {
+                assert!(holds_more(folder, &homes), "{}", folder.display());
+            }
+        }
+        let native = choose_native_strategy().unwrap();
+        assert!(!holds_more(&native.data_dir().join("zerohead"), &homes));
+        assert!(holds_more(native.home_dir(), &homes));
+        // Also when zerohead was told to keep its data there.
+        let place = Place::new();
+        let real = place.data().canonicalize().unwrap();
+        assert!(
+            holds_more(&real, &[real.join("x")]) && holds_more(&real, std::slice::from_ref(&real))
+        );
+        assert!(!holds_more(&real, &[place.path("mine")]));
+    }
+
+    #[test]
+    fn a_folder_a_server_works_on_is_left_as_it_is() {
+        let place = Place::new();
+        let held = File::options()
+            .write(true)
+            .open(place.data().join("server.lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let error = lock(&place.data(), Duration::ZERO).unwrap_err().to_string();
+        assert!(error.contains("still runs"), "{error}");
+        drop(held);
+        lock(&place.data(), Duration::ZERO).unwrap();
+        // A database of a newer zerohead is one as well.
+        let conn = rusqlite::Connection::open(place.data().join("instance.sqlite")).unwrap();
+        conn.pragma_update(None, "user_version", 9_999).unwrap();
+        drop(conn);
+        assert!(check(&place.data()).unwrap().is_some());
+    }
+
+    #[test]
+    fn another_disk_inside_is_left_with_all_that_is_on_it() {
+        let place = Place::new();
+        let company = Dir::open_ambient_dir(place.data().join(COMPANY), ambient_authority());
+        let company = company.unwrap();
+        let mut job = Job {
+            // As if everything in the folder were on another one.
+            disk: disk(&company).unwrap() + 1,
+            left: Vec::new(),
+            failed: None,
+        };
+        job.entry(&company, "agents".as_ref(), "agents");
+        assert_eq!(job.left, ["agents"]);
+        let deep = "agents/a/project/node_modules/x/index.js";
+        assert!(place.data().join(COMPANY).join(deep).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_folders_go_and_a_failure_keeps_the_database_for_another_try() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let place = Place::new();
+        let project = place.data().join(COMPANY).join("agents/a/project");
+        fs::set_permissions(&project, fs::Permissions::from_mode(0o555)).unwrap();
+        let mut job = Job {
+            disk: 0,
+            left: Vec::new(),
+            failed: None,
+        };
+        job.note("logs/x", Err(std::io::ErrorKind::PermissionDenied.into()));
+        let error = job.no_failure(Path::new("/data")).unwrap_err().to_string();
+        assert!(error.contains("/data/logs/x is still there"), "{error}");
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+        assert!(!place.data().exists());
     }
 }
