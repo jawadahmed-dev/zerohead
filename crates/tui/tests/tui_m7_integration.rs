@@ -26,7 +26,7 @@ use zerohead_engine::EngineConfig;
 use zerohead_server::{Config, PushMessage, PushTransport, Server};
 use zerohead_tui::actions::{BudgetFocus, Dialog};
 use zerohead_tui::browse::Call;
-use zerohead_tui::client::RpcClient;
+use zerohead_tui::client::{RpcClient, TuiCalls};
 use zerohead_tui::state::{ActionPostEffect, ActionResult, AppState, ConnectionStatus, KeyAction};
 use zerohead_tui::theme::ColorMode;
 

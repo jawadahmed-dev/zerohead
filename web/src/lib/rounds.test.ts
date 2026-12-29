@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Run, RunEvent, RunLogEntry, Task, TaskComment } from "../api/types";
-import claudeTool from "./fixtures/events/claude-tool.json";
-import piTool from "./fixtures/events/pi-tool.json";
+import claudeTool from "../../../contract/fixtures/events/claude-tool.json";
+import piTool from "../../../contract/fixtures/events/pi-tool.json";
 import { needsFromYou, partsText, rounds, roundWords, type RunInput } from "./whatHappened";
 
 // Plan 24 §4: a task's history as rounds (the owner asks, the agent works, it answers), and §3:

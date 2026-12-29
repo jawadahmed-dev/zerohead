@@ -7,8 +7,8 @@ import { limitNote } from "./limitNote";
 import { fallbackHarnessCatalog, legacyModelLabel } from "./models";
 import { KIND_SPECS, settingProblem } from "./agentSettings";
 import { describeRun, stepText } from "./whatHappened";
-import textEvents from "./fixtures/events/antigravity-text.json";
-import toolEvents from "./fixtures/events/antigravity-tool.json";
+import textEvents from "../../../contract/fixtures/events/antigravity-text.json";
+import toolEvents from "../../../contract/fixtures/events/antigravity-tool.json";
 import type { RunEvent, RunLogEntry } from "../api/types";
 
 describe("Antigravity harness web integration", () => {

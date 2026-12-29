@@ -27,7 +27,7 @@ use zerohead_link::{
 use zerohead_server::connect_link::{self, StoredLink};
 use zerohead_server::{Config, PushMessage, PushTransport, Server};
 use zerohead_tui::browse::Call;
-use zerohead_tui::client::RpcClient;
+use zerohead_tui::client::{RpcClient, TuiCalls};
 use zerohead_tui::computers::{OpenError, Opened, open_computer, state_for};
 use zerohead_tui::problems::ProblemKind;
 use zerohead_tui::settings::{ComputersCall, ON_THE_COMPUTER, SettingsCall};

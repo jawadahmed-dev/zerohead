@@ -15,7 +15,7 @@ use zerohead_core::{AdapterKind, CompanyId};
 use zerohead_engine::EngineConfig;
 use zerohead_server::{Config, PushMessage, PushTransport, Server};
 use zerohead_tui::browse::Call;
-use zerohead_tui::client::{RpcClient, ServerMessage};
+use zerohead_tui::client::{RpcClient, ServerMessage, TuiCalls};
 use zerohead_tui::state::{
     ActionPostEffect, ActionResult, AppState, ConnectionStatus, KeyAction, Screen,
 };
