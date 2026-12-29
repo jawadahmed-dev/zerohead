@@ -54,6 +54,21 @@ A linked computer that turns Composio triggers on asks for a hook address (`POST
 
 A computer signs in to Linear, ClickUp, Notion and Granola itself (`plan/52`). The service has two small parts in it (PROTOCOL.md §14): it publishes who zerohead is (`src/app-sign-in/client.ts`, at a final address), and it takes the browser back when it is not on the computer (`src/app-sign-in/db.ts`, `src/pages/app-sign-in.ts`), sealing the answer to the computer as a hook delivery. The Cron Trigger removes sign-ins nobody finished. It never has a token and cannot use the answer. D1 migration `0008_app_sign_ins.sql`; tests in `test/app-sign-in.test.ts`.
 
+## Signing in with Google
+
+`src/account/google.ts`, PROTOCOL.md §16. Tests: `test/google.test.ts`, with a stand-in for Google. It is off until the client is set, and `/device` then shows no button.
+
+**Turning it on (the owner, once):**
+
+1. At [console.cloud.google.com](https://console.cloud.google.com), choose a project (the one of Firebase will do) and fill in **Google Auth Platform**: the app's name, a support email, `https://zerohead.app`, `https://zerohead.app/privacy` and the domain `zerohead.app`. Choose **External**.
+2. Under **Clients**, create one of the type **Web application** with the redirect address `https://connect.zerohead.app/api/auth/callback/google`.
+3. Upload both values. The button is there at once:
+   ```bash
+   pnpm --dir connect exec wrangler secret put GOOGLE_CLIENT_ID
+   pnpm --dir connect exec wrangler secret put GOOGLE_CLIENT_SECRET
+   ```
+4. Publish the app (**Audience**, **Publish app**), or only the test users named there can sign in.
+
 ## Email about zerohead
 
 An account can ask for news about zerohead by email, and nobody else is ever emailed (`plan/18`, PROTOCOL.md §13). The pieces here:

@@ -73,7 +73,7 @@ Downloads of the desktop app and of the Android app are counted like the other d
 
 Connect is the optional service that lets you reach your computer from another device. You only use it if you sign up or pair a device. It keeps:
 
-- **Your account:** your name, your email address and a hash of your password. We never see the password itself.
+- **Your account:** your name, your email address and a hash of your password. We never see the password itself. If you choose to sign in with Google, Google tells us your name, your email address and an ID for you, and learns that you signed in to zerohead. We keep those three, and nothing that would let us into your Google account.
 - **Your sessions:** when you sign in, the IP address and browser you signed in from, so a session can be checked and ended.
 - **Your computers and devices:** their names, their public keys, and when each was last connected. A computer is first named by its system's host name when you link it; you can rename it in the list of your computers.
 - **Pairing codes:** only as a hash. A code works for 10 minutes and its record is deleted a day later. To stop someone guessing a code, Connect counts wrong codes by a hash of the address they came from. Its logs record that a code was made, used or refused, with the computer's and device's IDs.

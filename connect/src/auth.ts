@@ -2,7 +2,7 @@ import { betterAuth } from "better-auth";
 import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
 import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
-import { getIssuer } from "./env.js";
+import { getIssuer, googleClient } from "./env.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
   "zerohead-cli",
@@ -53,6 +53,15 @@ function randomDigits(length: number): string {
   return code;
 }
 
+/** Google's tokens are of no use after the sign-in, so none is ever stored. */
+const NO_TOKENS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
+
 /** What a request may ask of the instance it makes. */
 export interface AuthHooks {
   /**
@@ -65,11 +74,14 @@ export interface AuthHooks {
    * instance that is called from inside: those routes know no limits, and one of them signs in.
    */
   onCode?: (code: AccountCode) => void;
+  /** Turns on Better Auth's routes for Google. Also only for instances called from inside. */
+  google?: boolean;
 }
 
 export function createAuth(env: Env, hooks: AuthHooks = {}) {
   const baseURL = getIssuer(env);
   const { onCode } = hooks;
+  const google = hooks.google ? googleClient(env) : null;
   const pollInterval = parseTimeString(env.DEVICE_AUTH_POLL_INTERVAL, "5s");
 
   return betterAuth({
@@ -81,11 +93,31 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
       enabled: true,
       revokeSessionsOnPasswordReset: true,
     },
-    // The routes in front of the codes have limits of their own.
-    ...(onCode ? { rateLimit: { enabled: false } } : {}),
+    // What calls these from inside has limits of its own, or needs none.
+    ...(onCode || google ? { rateLimit: { enabled: false } } : {}),
+    ...(google
+      ? {
+          socialProviders: {
+            google: {
+              ...google,
+              prompt: "select_account" as const,
+              includeGrantedScopes: false,
+              // The picture is not needed, so it is not kept.
+              mapProfileToUser: () => ({ image: undefined }),
+            },
+          },
+        }
+      : {}),
+    // Google opens an existing account only when that account's own address was confirmed.
+    // Otherwise someone could make an account with your address first and wait for you.
+    account: { accountLinking: { enabled: true, requireLocalEmailVerified: true } },
     disabledPaths: ["/token"],
     trustedOrigins: [baseURL],
     databaseHooks: {
+      account: {
+        create: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+        update: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+      },
       user: {
         create: {
           after: async (user) => {

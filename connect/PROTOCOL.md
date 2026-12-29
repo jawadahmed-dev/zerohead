@@ -1,6 +1,6 @@
 # zerohead Connect Protocol Specification (v1, revision 6)
 
-Revision 2 adds pairing by code (§10), revision 3 hook deliveries for Composio triggers (§12), revision 4 email about zerohead (§13), revision 5 signing in to an app (§14), and revision 6 codes by email for an account (§15). Each only adds: a client written for an earlier revision keeps working unchanged (§11).
+Revision 2 adds pairing by code (§10), revision 3 hook deliveries for Composio triggers (§12), revision 4 email about zerohead (§13), revision 5 signing in to an app (§14), and revision 6 codes by email for an account (§15) and signing in with Google (§16). Each only adds: a client written for an earlier revision keeps working unchanged (§11).
 
 This document specifies the complete wire protocol for **zerohead Connect**: the hosted account service, WebSocket relay, offline-verifiable access passes, end-to-end encryption (E2EE), and Web Push relay.
 
@@ -1211,6 +1211,44 @@ Changing a password that is known is `POST /api/auth/change-password` with `{"cu
 
 ---
 
+## 16. Signing In With Google (revision 6)
+
+The app opens the person's browser at this service, Google asks them, and the browser goes back to the app with a code. The app swaps the code for a session. The service has the Google client, so an app holds no key and no library of Google's. **Never open these addresses inside an app's own web view**: Google refuses that.
+
+Off without `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+#### `GET /v1/sign-in-options` (public)
+- **Response `200`:** `{"password": true, "google": false, "email_codes": true}`. An app offers Google only when `google` is `true`.
+
+#### `GET /sign-in/google` (the browser)
+- **Query:** `to` is `desktop` (with `port`, 1024–65535), `android`, `iphone` or `device` (with `user_code`, for the page of §3.2). Except for `device`: `challenge`, the `base64url` SHA-256 of a secret `verifier`, and `state`, both 43 characters. The app makes `verifier` and `state` from 32 random bytes each, new for every sign-in.
+- Anything else is a page with `400`, and nothing is ever sent to an address from the query.
+- It leads to Google with the scopes `openid email profile` and PKCE of its own.
+
+**Back to the app**, with `code` and `state`, or `error` (`cancelled`, `not_linked`, `failed`) and `state`:
+
+| `to` | Address |
+|---|---|
+| `desktop` | `http://127.0.0.1:<port>/signed-in` |
+| `android` | `<CONNECT_URL>/app/signed-in`, which the app has verified as its own (`/.well-known/assetlinks.json`) |
+| `iphone` | `app.zerohead.mobile:/signed-in` |
+
+The app drops an answer whose `state` is not the one it made.
+
+#### `POST /v1/sign-in/exchange` (public)
+- **Request body:** `{"code": "...", "verifier": "..."}`. **Response `200`** (`Cache-Control: no-store`): `{"token": "<session token>", "user": {"id", "email", "name", "email_confirmed"}}`.
+- A code works for 2 minutes and is used up by the first try, right or wrong. `400 invalid_code` for everything else.
+
+**What holds:**
+- The code alone is worth nothing, so a browser history, a log or another program that sees the address gets no session.
+- Every way back leads to the device whose browser finished the sign-in. A link sent to someone else can therefore not bring their account to the sender.
+- The browser is not signed in to this service afterwards, except for `device`.
+- Google's tokens are never stored. The account keeps Google's user ID, the name and the address.
+- **Google opens an account that is there already only when both sides confirmed the address**: Google, and the account itself (§15). Otherwise `not_linked`. Without this, someone could make an account with your address first and wait for you to sign in to it.
+- `/api/auth/sign-in/social` is not there (`404`).
+
+---
+
 ## 11. Revisions
 
 - **Revision 1:** the protocol as of §1–§9: accounts, device-code linking, devices registered from an account session, access passes, the relay, end-to-end encryption, Web Push.
@@ -1218,4 +1256,4 @@ Changing a password that is known is `POST /api/auth/change-password` with `{"cu
 - **Revision 3:** hook deliveries (§12). Only additions: the routes of §12.1 and §12.2, the codes `hook_not_found`, `payload_too_large` and `queue_full`, the `X-Zerohead-Hooks` header and the frame types `HOOK` and `HOOK_ACK`, which only a computer that sent that header ever sees. A revision 1 or 2 computer sends no such header and sees nothing new.
 - **Revision 4:** email about zerohead (§13). Only additions: the optional `marketing_opt_in` on the sign-up, the routes of §13.2–§13.4, and the codes `not_pending` and `invalid_signature`. A client of an earlier revision sends no such field and calls no such route, and its accounts are `off`. The computer's `API_LEVEL` 15 (the server's own) tells an app that the computer passes the field on.
 - **Revision 5:** signing in to an app (§14). Only additions: the routes of §14 and the `kind` field in a sealed delivery's header, which is left out for a webhook. Only a computer that called §14.2 is ever sent a delivery with a `kind`. The computer's `API_LEVEL` 76 (the server's own) tells an app that the computer can sign in to apps.
-- **Revision 6:** codes by email (§15). Only additions: the routes of §15, `user.email_confirmed` in `GET /v1/me`, and the codes `invalid_code`, `invalid_email`, `password_too_short`, `password_too_long`, `email_unavailable` and `email_failed`. A client finds out by calling the route (a service without it answers `404`).
+- **Revision 6:** codes by email (§15) and signing in with Google (§16). Only additions: the routes of §15 and §16, `user.email_confirmed` in `GET /v1/me`, and the codes `invalid_code`, `invalid_email`, `password_too_short`, `password_too_long`, `email_unavailable` and `email_failed`. A client finds out by calling the route (a service without it answers `404`).

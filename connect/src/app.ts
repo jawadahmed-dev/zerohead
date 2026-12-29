@@ -35,7 +35,7 @@ import {
 } from "./db/pairing.js";
 import type { ComputerRecord, DeviceRecord } from "./db/repository.js";
 import type { Env } from "./env.js";
-import { getIssuer } from "./env.js";
+import { getIssuer, googleClient } from "./env.js";
 import { ConnectError, errorResponse } from "./errors.js";
 import { serveApp } from "./hosted-app.js";
 import { base64UrlDecode, constantTimeEqual, sha256Hex, utf8Encode } from "./crypto/encoding.js";
@@ -56,7 +56,16 @@ import {
   type HookHeaders,
 } from "./hooks/seal.js";
 import { confirmEmail, prepareResetCode, resetPassword, sendConfirmCode } from "./account/codes.js";
-import type { ResendFetch } from "./email/send.js";
+import {
+  ANDROID_PATH,
+  ASSET_LINKS,
+  CALLBACK_PATH,
+  exchangeCode,
+  finishGoogle,
+  START_PATH,
+  startGoogle,
+} from "./account/google.js";
+import { mailSettings, type ResendFetch } from "./email/send.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -497,7 +506,10 @@ export function createApp(options: AppOptions = {}) {
   app.get("/device", async (c) => {
     const userCode = c.req.query("user_code") ?? "";
     return c.html(
-      renderDeviceApprovalPage(userCode),
+      renderDeviceApprovalPage(userCode, {
+        google: googleClient(c.env) !== null,
+        problem: c.req.query("problem"),
+      }),
       200,
       await devicePageHeaders(new URL(getIssuer(c.env)).origin),
     );
@@ -569,6 +581,40 @@ export function createApp(options: AppOptions = {}) {
 
   app.post("/api/auth/device/approve", (c) => handleDeviceDecision(c, "approve"));
   app.post("/api/auth/device/deny", (c) => handleDeviceDecision(c, "deny"));
+
+  // --- Signing in with Google (PROTOCOL.md §16) ---
+
+  app.get("/v1/sign-in-options", (c) =>
+    c.json(
+      { password: true, google: googleClient(c.env) !== null, email_codes: mailSettings(c.env) !== null },
+      200,
+      { "Cache-Control": "no-store" },
+    ),
+  );
+
+  const signInPage = async (c: Context<{ Bindings: Env }>, page: ReturnPage, status: 200 | 400 | 404) =>
+    c.html(renderReturnPage(page), status, await returnPageHeaders(new URL(getIssuer(c.env)).origin));
+
+  app.get(START_PATH, async (c) => {
+    if (!googleClient(c.env)) return signInPage(c, "no_google", 404);
+    // A HEAD (a link check) starts nothing.
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await startGoogle(c.env, new URL(c.req.url).searchParams)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.get(CALLBACK_PATH, async (c) => {
+    if (c.req.method !== "GET") throw new ConnectError(405, "method_not_allowed", "Method not allowed");
+    return (await finishGoogle(c.env, c.req.raw)) ?? signInPage(c, "sign_in_over", 400);
+  });
+
+  app.post("/v1/sign-in/exchange", async (c) => {
+    const body = await parseJsonBody(c);
+    return c.json(await exchangeCode(c.env, body["code"], body["verifier"]), 200, { "Cache-Control": "no-store" });
+  });
+
+  // Android opens this address in the app. A browser shows it only when it did not.
+  app.get(ANDROID_PATH, (c) => signInPage(c, "open_app", 200));
+  app.get("/.well-known/assetlinks.json", (c) => c.json(ASSET_LINKS, 200, { "Cache-Control": "public, max-age=3600" }));
 
   // --- Better Auth routes ---
 
