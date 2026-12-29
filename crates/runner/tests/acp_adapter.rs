@@ -1169,8 +1169,8 @@ async fn two_tools_that_get_the_same_input_are_two_actions() {
     );
 }
 
-/// Qwen Code names the tool in `_meta.toolName`, because the protocol has no field for it, and the
-/// title of a tool from outside is its input (`acp-integration/session/Session.ts`).
+/// Qwen Code names the tool in `_meta.toolName`, because the protocol has no field for it
+/// (`acp-integration/session/Session.ts`). Its title describes the call and need not name the tool.
 #[tokio::test]
 async fn the_name_of_the_tool_is_shown_and_counts() {
     let call = |tool: &str| {
