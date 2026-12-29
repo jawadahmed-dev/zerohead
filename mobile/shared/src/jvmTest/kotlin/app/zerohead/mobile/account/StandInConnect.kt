@@ -6,8 +6,13 @@ import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.credentialHash
 import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
+import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.HostRecord
@@ -68,7 +73,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     private class Refused(val status: Int, val code: String, val details: JsonObject? = null) : Exception(code)
 
     private val lock = Mutex()
-    val accountId = "user-1"
+    var accountId = "user-1"
     var email: String? = null
     var password = ""
     var confirmed = false
@@ -267,6 +272,9 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                             request.state = "cancelled"
                             throw Refused(400, "commitment_mismatch")
                         }
+                        val offered = Offer.parse(body.word("offer").fromBase64Url())
+                        val named = if (request.kind == "device") offered.device?.let { it.name to it.platform } else offered.host?.let { it.name to it.platform }
+                        if (named != (request.name to request.platform)) throw Refused(400, "entry_refused", of("reason" to "offer_mismatch"))
                         request.offer = body.word("offer")
                         request.theirs = body.word("random")
                         request.hash = (body["credential_hash"] as? JsonPrimitive)?.content
@@ -585,3 +593,28 @@ internal class Computers(private val service: StandInConnect) : Relay {
     }
 }
 
+/** The zerohead beside an app, which knows only what it is told. */
+internal class StandInBeside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
+    val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
+    var computerId: String? = null
+    override suspend fun serverId() = server
+        override suspend fun offer(service: String, app: String?, anew: Boolean): HostOffer {
+        val id = computerId
+        if (id != null && app != null) this.service.vouched[id] = app
+        return HostOffer(server, key, 1, name, "windows", id)
+    }
+    var trusted: Pair<String, String>? = null
+
+    /** It is off. */
+    var off = false
+    override suspend fun trust(accountId: String, listId: String) {
+        if (off) throw LostError("zerohead on this computer does not answer.", mayBeSaved = false)
+        trusted = accountId to listId
+    }
+    override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
+        this.computerId = computerId
+    }
+    override suspend fun ownPlace(accountId: String, listId: String) = computerId?.let { OwnPlace(it, server) }
+    override suspend fun detach(stopAgents: Boolean) = Unit
+    override suspend fun withdraw(service: String, anew: Boolean) = Unit
+}

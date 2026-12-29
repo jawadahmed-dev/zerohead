@@ -18,17 +18,17 @@ import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
-import app.zerohead.mobile.rpc.ConnectionState
-import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.platform.PhoneRecording
 import app.zerohead.mobile.platform.rememberPhoneMicrophone
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.TimeSource
 
 /** Records on the phone, transcribes on the computer, then inserts the words into the field. */
 @Composable

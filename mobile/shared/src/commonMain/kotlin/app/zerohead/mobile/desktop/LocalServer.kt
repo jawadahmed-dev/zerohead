@@ -126,10 +126,13 @@ internal class LocalServer(val place: Place) : ServerBeside {
 
     private suspend fun change(method: String, params: JsonObjectBuilder.() -> Unit = {}): JsonElement = rpc.call(method, buildJsonObject(params), changes = true, timeout = 40.seconds)
 
-    override suspend fun offer(service: String, app: String?): HostOffer {
+    override suspend fun serverId(): String = look().serverId
+
+    override suspend fun offer(service: String, app: String?, anew: Boolean): HostOffer {
         val said = WireJson.decodeFromJsonElement<Offered>(ask("account.host_offer") {
             put("service", service)
             app?.let { put("app", it) }
+            if (anew) put("anew", true)
         })
         return HostOffer(said.serverId, said.hostKey.fromBase64Url(), said.epoch, said.name, said.platform, said.computerId)
     }
@@ -144,9 +147,12 @@ internal class LocalServer(val place: Place) : ServerBeside {
         @SerialName("computer_id") val computerId: String? = null,
     )
 
-    override suspend fun withdraw(service: String) {
+    override suspend fun withdraw(service: String, anew: Boolean) {
         // It answers with nothing, and not with how the account is.
-        val _ = change("account.withdraw_offer") { put("service", service) }
+        val _ = change("account.withdraw_offer") {
+            put("service", service)
+            if (anew) put("anew", true)
+        }
     }
 
     override suspend fun linkCredential(service: String): String? {

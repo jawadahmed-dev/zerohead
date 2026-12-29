@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.account.AccountProblem
+import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
 import app.zerohead.mobile.account.Member
@@ -31,9 +32,11 @@ import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
+import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.ConnectionState
@@ -71,8 +74,9 @@ private class WithServer(base: Platform) : Platform by base {
 /** The zerohead on this computer as it is found now, which can change while the app runs. */
 private class Beside(private val platform: Platform) : ServerBeside {
     private val now get() = platform.beside ?: throw LostError("zerohead on this computer does not answer.", mayBeSaved = false)
-    override suspend fun offer(service: String, app: String?) = now.offer(service, app)
-    override suspend fun withdraw(service: String) = now.withdraw(service)
+    override suspend fun serverId() = now.serverId()
+    override suspend fun offer(service: String, app: String?, anew: Boolean) = now.offer(service, app, anew)
+    override suspend fun withdraw(service: String, anew: Boolean) = now.withdraw(service, anew)
     override suspend fun linkCredential(service: String) = now.linkCredential(service)
     override suspend fun ownPlace(accountId: String, listId: Hex) = now.ownPlace(accountId, listId)
     override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
@@ -83,7 +87,7 @@ private class Beside(private val platform: Platform) : ServerBeside {
 
 /** What setting zerohead up here is doing. */
 internal sealed interface SetUpStep {
-    data class Working(val words: String) : SetUpStep
+    data class Working(val words: String, val note: String? = null) : SetUpStep
 
     /** Agents need Git to work on files. [words]: the person goes on in another window. */
     data class NeedsGit(val words: String?) : SetUpStep
@@ -124,6 +128,14 @@ class SignedIn(
     private var said by mutableStateOf<ServerAccount?>(null)
 
     internal var step by mutableStateOf<SetUpStep?>(null)
+        private set
+
+    /** What is on this computer in place of a zerohead that this app can open. Only current while a page asks for it. */
+    internal var already by mutableStateOf<Already?>(null)
+        private set
+
+    /** Whether [already] is known by now. */
+    internal var lookedHere by mutableStateOf(false)
         private set
 
     /** This computer asks to be added, and a trusted device has to say yes. */
@@ -178,8 +190,7 @@ class SignedIn(
     /** Not for one inside Linux on Windows: the program that is carried here is for Windows. */
     override fun repair(place: Place): (suspend () -> Unit)? = setUp?.takeIf { place.here && "/" !in place.id }?.let { setUp ->
         {
-            val _ = setUp.install()
-            onSetUp()
+            val _ = bring(setUp, setUp.look()) {}
             state.lookAgain()
         }
     }
@@ -254,7 +265,7 @@ class SignedIn(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                trouble = (error as? SetUpFailed)?.message ?: error.accountTrouble()
+                trouble = error.accountTrouble()
             }
         }
     }
@@ -265,21 +276,58 @@ class SignedIn(
         state.show(place)
     }
 
+    /** Looks for as long as the page that needs to know is open: an update can also come by itself. */
+    internal suspend fun lookHere() {
+        while (true) {
+            if (step == null) already = setUp?.look()
+            lookedHere = true
+            delay(LOOKS)
+        }
+    }
+
+    internal fun openInBrowser(address: String) = go { setUp?.browse(address) }
+
+    /** Installs the one that is packed with the app, or has the older one that runs update itself. Gives whether Git is there. */
+    private suspend fun bring(setUp: ServerSetUp, there: Already?, said: (UpdateStep) -> Unit): Boolean {
+        if (there !is Already.Older) return setUp.install().also { onSetUp() }.hasGit
+        setUp.update(there, said)
+        if (setUp.look() is Already.Older) throw SetUpFailed("The newest zerohead for this computer is still too old for this app. Try again in an hour. Until then it runs on as before.")
+        return true
+    }
+
+    private fun updating(now: UpdateStep) {
+        step = when (now) {
+            UpdateStep.ASKING -> SetUpStep.Working("Updating zerohead on this computer…")
+            UpdateStep.GETTING -> SetUpStep.Working("Getting the new zerohead…")
+            UpdateStep.WAITING -> SetUpStep.Working("Waiting for your agents…", "It waits until your agents have finished their work, and new work waits too. That can take a while. You can close this window.")
+            UpdateStep.STARTING -> SetUpStep.Working("Starting the new zerohead…")
+        }
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    internal fun setUpHere() {
+    internal fun setUpHere(whenItAnswers: () -> Unit = {}) {
         val setUp = setUp ?: return
         if (step != null) return
-        step = SetUpStep.Working("Setting up zerohead on this computer…")
+        step = SetUpStep.Working("Looking at this computer…")
         go {
             try {
-                val done = setUp.install()
-                onSetUp()
+                val there = setUp.look()
+                if (there !is Already.Older) step = SetUpStep.Working(if (there is Already.Stopped) "Starting zerohead…" else "Setting up zerohead on this computer…")
+                val hasGit = bring(setUp, there) { updating(it) }
                 state.lookAgain()
-                if (!done.hasGit) waitForGit()
+                if (!hasGit) waitForGit()
                 step = SetUpStep.Working("Starting zerohead…")
                 val said = withTimeoutOrNull(patience) { servers.filterNotNull().flatMapLatest { it.account }.filterNotNull().first() }
                     ?: throw SetUpFailed("zerohead is set up and does not answer yet. This goes on by itself as soon as it does. If nothing happens within a few minutes, restart this computer.")
-                if (said.belongsTo == null && said.state == "none") {
+                already = null
+                whenItAnswers()
+                val entering = (account?.stage as? Stage.Entering)?.entering
+                if (entering != null) {
+                    // What it is linked to is the proof that the sign-in waited for.
+                    entering.withComputer = checkNotNull(account).bringsComputer()
+                    checkNotNull(account).stay { entering.begin() }
+                } else if (there == null && said.belongsTo == null && said.state == "none") {
+                    // One that was here before is only added after its own question.
                     step = SetUpStep.Working("Adding this computer to your account…")
                     addNow()
                 }
@@ -327,18 +375,24 @@ class SignedIn(
     // This computer in the account
 
     /**
-     * [accepted]: what is here was used with another account or list, and the person at this computer said yes to
+     * [yesFor]: what is on the zerohead with this ID was used with another account or list, and the person at this computer said yes to
      * this one. It is kept with the request, and the server hears of it only once the computer is in the list.
      */
-    internal fun add(accepted: Boolean = false) = go { addNow(accepted) }
+    internal fun add(yesFor: String? = null) = go { addNow(yesFor) }
 
     /**
      * Puts the zerohead on this computer into the account, and comes back when it is in. A device that
      * may not approve asks one that may, with a number on both screens. Fails when nobody said yes.
      */
-    private suspend fun addNow(accepted: Boolean = false) {
+    private suspend fun addNow(yesFor: String? = null) {
         val account = checkNotNull(account)
-        account.stay { account.addThisComputer(accepted) }?.let { joiner ->
+        if (yesFor != null) {
+            val said = servers.value?.look()
+            if (said?.serverId != yesFor) throw AccountProblem("Another zerohead on this computer is open by now, so nothing was changed. Read what this page asks about that one.")
+            // It takes no other list before that, and then the number would be compared for nothing.
+            if (said.branches.isNotEmpty()) throw AccountProblem("The zerohead on this computer has two different lists of your devices. Choose one of them first.")
+        }
+        account.stay { account.addThisComputer(accepted = yesFor != null) }?.let { joiner ->
             adding = joiner
             account.goOn(joiner) { joiner.run() }
             val end = joiner.state.first { it.step == JoinStep.DONE || it.step == JoinStep.OVER }
@@ -374,7 +428,7 @@ class SignedIn(
     /** What the person has to decide about the zerohead here before the app is of use, if anything. */
     private fun needsAdding(said: ServerAccount?, member: MemberState): Boolean =
         // With two lists that question comes first.
-        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
+        said != null && said.branches.isEmpty() && !said.isIn(member.saved.accountId, member.list.id) && !member.hearsLater(said.serverId) && later != said.serverId
 
     // Drawing
 
@@ -387,7 +441,7 @@ class SignedIn(
                     Stage.Starting -> Opening()
                     is Stage.Failed -> Failed(stage.message, modifier = Modifier.padding(16.dp)) { go { account.start() } }
                     Stage.SignedOut -> WelcomeScreen(account, platform)
-                    is Stage.Entering -> EnterScreens(account, platform, stage.entering)
+                    is Stage.Entering -> Entering(account, stage.entering, here)
                     is Stage.Home -> Inside(account, stage.member, here, app)
                     // Only a phone gets there.
                     is Stage.Computers, is Stage.Open -> app()
@@ -397,7 +451,33 @@ class SignedIn(
     }
 
     @Composable
-    private fun Opening() = Box(Modifier.fillMaxSize(), Alignment.Center) { Loading("Opening zerohead…") }
+    private fun Opening(words: String = "Opening zerohead…") = Box(Modifier.fillMaxSize(), Alignment.Center) { Loading(words) }
+
+    /** An account from before there were lists begins at a computer that is in it, and that can be this one with a zerohead that is too old. */
+    @Composable
+    private fun Entering(account: Account, entering: app.zerohead.mobile.account.Entering, here: Place?) {
+        val now by entering.step.collectAsState()
+        val busy = step
+        if (busy != null) return SettingUpScreen(this, busy)
+        // The computer that it waits for can be this one, also when it was updated or started somewhere else.
+        val said = servers.collectAsState().value?.account?.collectAsState()?.value?.serverId
+        var tried by remember(entering) { mutableStateOf<String?>(null) }
+        LaunchedEffect(said, now) {
+            if (said == null || now != EnterStep.NeedsComputer || tried == said) return@LaunchedEffect
+            tried = said
+            entering.withComputer = account.bringsComputer()
+            go { account.stay { entering.begin() } }
+        }
+        var skipped by remember(entering) { mutableStateOf(false) }
+        if (now != EnterStep.NeedsComputer || here != null || skipped || !canSetUp) return EnterScreens(account, platform, entering)
+        LaunchedEffect(Unit) { lookHere() }
+        val there = already
+        when {
+            !lookedHere -> Opening("Looking for zerohead on this computer…")
+            there != null -> AlreadyScreen(this, there, entering.email) { PlainButton("Go on without it") { skipped = true } }
+            else -> EnterScreens(account, platform, entering)
+        }
+    }
 
     @Composable
     private fun Inside(account: Account, member: Member, here: Place?, app: @Composable () -> Unit) {
@@ -412,7 +492,15 @@ class SignedIn(
             busy != null -> SettingUpScreen(this, busy)
             comparing && said != null && said.branches.isNotEmpty() -> BranchScreen(this, said, now.list) { comparing = false }
             said != null && needsAdding(said, now) -> AddThisComputerScreen(this, account, platform, said, now)
-            here == null && !state.looking && !state.elsewhere -> WhereScreen(this, account, now, others)
+            here == null && !state.looking && !state.elsewhere -> {
+                if (canSetUp) LaunchedEffect(Unit) { lookHere() }
+                val there = already
+                when {
+                    canSetUp && !lookedHere -> Opening("Looking for zerohead on this computer…")
+                    there != null -> AlreadyScreen(this, there, now.saved.email, others) { PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true } }
+                    else -> WhereScreen(this, account, now, others)
+                }
+            }
             else -> Column(Modifier.fillMaxSize()) {
                 // Also after it was taken out of the account: the other list can be the right one.
                 if (said != null && said.branches.isNotEmpty()) Line(
@@ -437,6 +525,9 @@ class SignedIn(
 
     private companion object {
         const val LATER = "zerohead.add_computer_later"
+
+        /** Each look starts a program. */
+        val LOOKS = 10.seconds
 
         fun keyOf(place: String) = "zerohead.computer_of.$place"
         val Place.computerKey: String get() = keyOf(id)

@@ -3,9 +3,12 @@ package app.zerohead.mobile.platform
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.SystemFlavorMap
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.runBlocking
@@ -15,14 +18,26 @@ class KeepTextTest {
     fun aCopiedCodeGoesByItselfAndNothingElseDoes() = runBlocking {
         val clipboard = Clipboard("test")
         fun now() = clipboard.getContents(null).getTransferData(DataFlavor.stringFlavor)
-        val first = copyFor(20.milliseconds, clipboard, "the code")
+        val code = Copied(clipboard, "the code")
+        code.put()
         assertEquals("the code", now())
-        first.join()
+        code.clearAfter(20.milliseconds)
         assertEquals("", now())
-        val second = copyFor(20.milliseconds, clipboard, "the code")
+        code.put()
         clipboard.setContents(StringSelection("something else"), null)
-        second.join()
+        code.clearAfter(20.milliseconds)
         assertEquals("something else", now())
+    }
+
+    /** The names are the ones Windows looks for, with the number 0. */
+    @Test
+    fun aCopiedCodeAsksToStayOutOfTheHistory() {
+        val text = SecretText("the code")
+        val map = SystemFlavorMap.getDefaultFlavorMap() as SystemFlavorMap
+        val marks = text.transferDataFlavors.drop(1)
+        assertEquals(SecretText.NAMES, marks.map { map.getNativesForFlavor(it).first() })
+        for (mark in marks) assertContentEquals(ByteArray(4), (text.getTransferData(mark) as InputStream).readBytes())
+        assertEquals("the code", text.getTransferData(DataFlavor.stringFlavor))
     }
 
     /** Another user of the computer cannot read a recovery code that was saved, also not where a file was before. */

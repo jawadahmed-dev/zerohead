@@ -109,8 +109,8 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         Alert("Signing in as $it is not finished on this ${platform.noun}. Sign in with that account to go on.", tone = AlertTone.WARNING)
         TextLink("Give it up") { givingUp = true }
         if (givingUp) ConfirmSheet(
-            "Give up signing in as $it?",
-            "If your account already has this ${platform.noun} in its list of devices, this ${platform.noun} can no longer use that. Without another device you then need your recovery code.",
+            "Give up signing in?",
+            "This is about $it. If your account already has this ${platform.noun} in its list of devices, this ${platform.noun} can no longer use that. Without another device you then need your recovery code.",
             "Give it up", { givingUp = false }, calm = true,
         ) {
             account.giveUpUnfinished()

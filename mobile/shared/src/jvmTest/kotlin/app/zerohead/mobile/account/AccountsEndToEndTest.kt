@@ -33,6 +33,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -256,6 +257,64 @@ class AccountsEndToEndTest {
         assertEquals(app.id, app.state.list.host(laptop.computerId())?.record?.app)
         assertEquals(listOf("Acme"), app.opens(pc).companies().map { it.name })
         assertEquals(listOf("Side business"), app.opens(laptop).companies().map { it.name })
+    }
+
+    /** Whoever used them before did not sign them out. The person at each says that another account may use what is there. */
+    @Test
+    fun step03bComputersChangeTheirAccount() = world("3b. Two computers move from one account to another") {
+        val pc = server("Office PC")
+        val laptop = server("Laptop")
+        val company = pc.company("Acme")
+        val side = laptop.company("Side business")
+        val office = device("Office PC", "linux", pc)
+        signUp(office)
+        office.account.addThisComputer()
+        val command = signInCommand(laptop)
+        match(office, command)
+        val _ = command.ends()
+        val before = office.state.list.id
+        val places = listOf(pc, laptop).map { it.computerId() }
+
+        email = "new-$email"
+        val mine = device("New app", "linux", pc)
+        signUp(mine)
+        // Without that yes nothing is asked of the account before.
+        assertFailsWith<AccountProblem> { mine.account.addThisComputer() }
+        assertEquals(before, pc.account().text("list_id"))
+        assertNull(mine.account.addThisComputer(accepted = true))
+        assertEquals("attached" to mine.state.list.id, pc.state() to pc.account().text("list_id"))
+        works(mine.opens(pc).company(company.id), company.give("Ada", "After the move"))
+
+        // One that may not approve asks, and until the numbers match the account before goes on.
+        val app = device("Laptop app", "linux", laptop)
+        approve(mine, app)
+        val refused = checkNotNull(app.account.addThisComputer(accepted = true))
+        app.life.launch { refused.run() }
+        refused.until(JoinStep.WAITING)
+        open(mine, refused)
+        assertEquals(before, laptop.account().text("list_id"))
+        refused.theyDiffer()
+        mine.account.request(RequestStep.OVER)
+        mine.approver.close()
+        assertEquals("attached" to before, laptop.state() to laptop.account().text("list_id"))
+        works(side, side.give("Ada", "Still in the account before"))
+
+        val adding = checkNotNull(app.account.addThisComputer(accepted = true))
+        app.life.launch { adding.run() }
+        adding.until(JoinStep.WAITING)
+        open(mine, adding)
+        match(mine, adding)
+        later("the laptop to be in") { laptop.account().text("list_id") == mine.state.list.id }
+        agree(mine, app, laptop, pc)
+        assertEquals(listOf("Side business"), mine.opens(laptop).companies().map { it.name })
+
+        // In the account before they are still named, and nobody opens them from there.
+        assertEquals(places.toSet(), office.state.list.hosts.map { it.record.computerId }.toSet())
+        for (place in places) {
+            office.account.openComputer(place)
+            val state = withTimeout(30.seconds) { assertIs<Stage.Open>(office.account.stage).api.rpc.state.first { it !is ConnectionState.Connecting } }
+            assertFalse(state is ConnectionState.Connected, "$place: $state")
+        }
     }
 
     /** The old way to link a computer: the server signs up and keeps a link without a list. */
