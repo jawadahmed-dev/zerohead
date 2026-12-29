@@ -139,7 +139,7 @@ private fun StartHereSheet(here: Here, left: RestoreChecklist, onClose: () -> Un
     val computer = here.computer
     ConfirmSheet(
         "Start your agents here?",
-        stillRunning(left.computer) + " Close it there first." + if (left.waitingTasks > 0) " ${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on here at once." else "",
+        offThere(left.computer) + if (left.waitingTasks > 0) " ${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on here at once." else "",
         "It is off there. Start here", onClose, out = "Not yet",
     ) {
         // The account has to know first that they run here, so that the other computer puts its own on hold.
