@@ -129,15 +129,23 @@ pub struct AccountHostOfferParams {
     /// the service refuses that the app joins the computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    /// The person at this computer said that another account may use what is here. The answer is
+    /// then an offer for that account, also while this server is still in the one before, which
+    /// goes on until `account.attach`. Not together with `app`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anew: Option<bool>,
 }
 
 /// What this server offered to the service is over, for good: the next offer has a new key, and no
 /// list that has the old one is taken. After a number that did not match, and whenever a list has
 /// the offered key although nobody at this computer said that the numbers match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct AccountWithdrawOfferParams {
     pub service: String,
+    /// As it was in `account.host_offer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anew: Option<bool>,
 }
 
 /// What a trusted device signs for this server.

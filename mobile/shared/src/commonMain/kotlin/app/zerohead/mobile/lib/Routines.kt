@@ -2,6 +2,7 @@ package app.zerohead.mobile.lib
 
 import app.zerohead.mobile.model.Routine
 import app.zerohead.mobile.model.RoutineSchedule
+import app.zerohead.mobile.model.Task
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
@@ -45,6 +46,14 @@ fun nextWords(routine: Routine, now: Long): String = when {
     routine.paused -> "paused"
     routine.nextDueAt == null -> "not due"
     else -> "next ${dueWords(routine.nextDueAt, routine.timeZone, now)}"
+}
+
+/** While the last task it made waits for the owner in review: its ID, and that the routine waits for him. */
+fun waitsForOwner(routine: Routine, tasks: List<Task>): Pair<String, String>? {
+    val open = tasks.firstOrNull { it.id == routine.openTaskId } ?: return null
+    if (routine.paused || open.status != "in_review") return null
+    val zone = runCatching { TimeZoneContext.System.get(routine.timeZone) }.getOrDefault(TimeZone.UTC)
+    return open.id to "Waits until you close the task of ${dayAndMonth(open.createdAt, zone)}."
 }
 
 fun routineLine(routine: Routine, agent: String, now: Long): String =

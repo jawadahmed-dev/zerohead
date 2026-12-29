@@ -28,6 +28,7 @@ internal fun YourDataCard(here: Here) {
     val place = LocalPlaces.current?.now ?: return
     val mine = desk.data.of(place.id)
     val saving = mine.saving
+    val saved = mine.saved
     val can = here.levels.hasYourData
     val list = rememberLive(here.computer, "your-data/checklist", YourDataChanges::holds, ask = can) { here.computer.yourData.checklist() }
     SettingsCard("Your data", Lucide.FolderArchive) {
@@ -45,13 +46,17 @@ internal fun YourDataCard(here: Here) {
                     Button("See how far it is") { here.go(SaveRoute) }
                 } else {
                     saving?.problem?.let { Alert(it) }
-                    if (saving?.done == true) Selectable { Note("Saved" + saving.file?.let { " to ${it.shown}" }.orEmpty() + ".") }
+                    // Always with its date: this app stays open for weeks.
+                    if (saved != null) Selectable { Note("Saved on ${dateWords(saved.savedAt)}" + saved.file?.let { " to ${it.shown}" }.orEmpty() + ". Work since then is not in it.") }
                     Actions {
                         Button("Save everything to a file…") {
                             mine.saving = null
                             here.go(SaveRoute)
                         }
-                        if (saving?.done == true) Button("See what is not in it", kind = ButtonKind.GHOST) { here.go(SaveRoute) }
+                        if (saved != null) Button("See what is not in it", kind = ButtonKind.GHOST) {
+                            mine.saving = saved
+                            here.go(SaveRoute)
+                        }
                     }
                 }
                 if (list.value?.computer?.isNotEmpty() == true) Button("What is left after setting up from a file", kind = ButtonKind.GHOST) { here.go(ChecklistRoute) }

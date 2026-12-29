@@ -34,6 +34,7 @@ import {
   scheduleProblem,
   scheduleWords,
   type ScheduleDraft,
+  waitsForOwner,
 } from "../lib/routines";
 import { cleanSteps, stepsProblem } from "../lib/steps";
 import { NoRoutinesHere, agentNameOf } from "./RoutinesPage";
@@ -115,6 +116,7 @@ export function RoutineDetailPage() {
   const occasion = routine.last_occasion;
   const zones = knownZones();
   const made = tasks.data ?? [];
+  const waits = waitsForOwner(routine, made);
 
   async function toggle() {
     if (switching.current || !routine) return;
@@ -168,6 +170,11 @@ export function RoutineDetailPage() {
             <p className="home-note" role="status" data-testid="routine-last">
               {routine.last_note}
               {routine.last_at ? ` ${dueWords(routine.last_at, routine.time_zone, now)}.` : ""}
+            </p>
+          ) : null}
+          {waits ? (
+            <p className="home-note" data-testid="routine-waits">
+              Waits until you close <Link to={`/tasks/${waits.id}`}>{waits.what}</Link>.
             </p>
           ) : null}
           {notice ? (

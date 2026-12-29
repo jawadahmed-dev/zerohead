@@ -5,6 +5,7 @@ import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
@@ -153,6 +154,12 @@ internal class LocalServer(val place: Place) : ServerBeside {
         val now = look()
         if (now.state != "none" || now.computerId == null || now.service?.trimEnd('/') != service.trimEnd('/')) return null
         return (ask("account.link_credential") as JsonObject)["credential"]?.jsonPrimitive?.contentOrNull
+    }
+
+    override suspend fun ownPlace(accountId: String, listId: Hex): OwnPlace? {
+        if (_old.value) return null
+        val now = look()
+        return now.computerId?.takeIf { now.isIn(accountId, listId) }?.let { OwnPlace(it, now.serverId) }
     }
 
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {

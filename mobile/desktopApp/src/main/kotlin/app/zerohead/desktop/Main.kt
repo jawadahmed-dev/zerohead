@@ -91,7 +91,7 @@ fun main(args: Array<String>) {
     val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
-    application {
+    application(exitProcessOnExit = false) {
         val place = remember { readPlace(platform.settings) }
         DesktopBackground(desk, state, gate)
         LaunchedEffect(over) { if (over) exitApplication() }
@@ -123,7 +123,7 @@ fun main(args: Array<String>) {
     system.close()
     if (removed) RemoveCall.answer(folder, true)
     only.close()
-    if (removes) exitProcess(if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
+    exitProcess(if (!removes) 0 else if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
 }
 
 private const val TOLD = "zerohead.tray_told"

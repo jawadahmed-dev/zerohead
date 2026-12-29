@@ -42,11 +42,12 @@ pub fn look(data: &Path) -> Seen {
     }
 }
 
-/// Takes away both files, once there is no app here any more.
+/// Takes away both files, once there is no app here any more. Windows has neither.
 pub fn forget(data: &Path) {
-    for name in [APP_FILE, SEEN_FILE] {
-        let _ = std::fs::remove_file(data.join(name));
-    }
+    #[cfg(unix)]
+    unix::forget(data);
+    #[cfg(not(unix))]
+    let _ = data;
 }
 
 #[cfg(target_os = "macos")]

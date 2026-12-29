@@ -212,9 +212,9 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     }
 
     /** Presses what [name] was folded in. */
-    private fun unfold(where: String, name: String): SemanticsNode? {
-        val around = known.behind[where + name] ?: return null
-        val fold = reach(around) ?: unfold(where, around) ?: return null
+    private fun unfold(where: String, name: String, tried: Set<String> = emptySet()): SemanticsNode? {
+        val around = known.behind[where + name]?.takeIf { it !in tried } ?: return null
+        val fold = reach(around) ?: unfold(where, around, tried + name) ?: return null
         if (take(fold)) send(Key.Enter)
         return reach(name)
     }
@@ -228,6 +228,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
 
     /** What was pressed last, for who looks for the reason. */
     private val trail = ArrayDeque<String>()
+    private var lost: String? = null
 
     private fun esc() {
         phone.escape()
@@ -260,8 +261,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             val before = title(layers().last())
             trail += name
             if (trail.size > 8) trail.removeFirst()
+            val held = focused(layers().first())?.let(::name)
             send(Key.Enter)
             val now = layers()
+            if (deep > 0 && held != null && focused(now.first()) == null) lost = "$where > $name"
             // A menu goes away for the dialog it opens.
             val instead = deep > 0 && now.size == floor && title(now.last()) != before
             if (now.size > floor || instead) {
@@ -294,7 +297,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                     if (instead) {
                         // Nothing was pressed to open what the walk opened itself.
                         if (holds == null && !(direct && deep == 1)) wrong += "$inner: after Esc nothing has the focus"
-                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”. Pressed last: $trail"
+                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”. Pressed last: $trail, lost at $lost"
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
@@ -325,7 +328,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         open(opening)
         val over = layers().size > floor
         if (over) opened += title(layers().last())
-        mine = { it.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
+        mine = { it.positionInWindow.x >= SIDEBAR.usual.value - 1 }
         val began = System.currentTimeMillis()
         val names = only ?: (around(where) - but)
         press(where, names, if (over) 1 else 0, over) {
@@ -340,7 +343,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     /** What is beside every screen. */
     fun sidebar() {
         open(Opening(Section.TODAY))
-        mine = { it.boundsInWindow.right <= SIDEBAR.usual.value + 1 }
+        mine = { it.positionInWindow.x + it.size.width <= SIDEBAR.usual.value + 1 }
         val names = around("The sidebar")
         press("The sidebar", names) { open(Opening(Section.TODAY)) }
     }

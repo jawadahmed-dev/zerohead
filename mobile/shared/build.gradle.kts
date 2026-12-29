@@ -6,6 +6,19 @@ plugins {
     alias(libs.plugins.android.kmp.library)
 }
 
+// Read the same catalog that the computer uses for saving and removing data.
+val dataNames = tasks.register("generateDataNames") {
+    val source = rootDir.parentFile.resolve("contract/data-names.txt")
+    val output = layout.buildDirectory.dir("generated/zerohead/dataNames")
+    inputs.file(source)
+    outputs.dir(output)
+    doLast {
+        val target = output.get().file("DataNames.kt").asFile
+        target.parentFile.mkdirs()
+        target.writeText("package app.zerohead.mobile.screens.data\ninternal const val DATA_NAMES = \"\"\"${source.readText()}\"\"\"\n")
+    }
+}
+
 kotlin {
     jvmToolchain(21)
     compilerOptions {
@@ -33,6 +46,7 @@ kotlin {
     jvm()
 
     sourceSets {
+        commonMain { kotlin.srcDir(dataNames) }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
@@ -86,8 +100,9 @@ tasks.withType<Test>().configureEach {
     // The tests read what the app has to agree with: the vectors, contract/ and the tokens.
     val repo = rootDir.parentFile
     systemProperty("zerohead.repo", repo.path)
-    // One that goes through a whole screen with the keyboard needs more than the usual minute.
-    systemProperty("kotlinx.coroutines.test.default_timeout", "6m")
+    // One that goes through a whole screen with the keyboard needs more than the usual minute. With the
+    // real programs a window is open for as long as a person needs it.
+    systemProperty("kotlinx.coroutines.test.default_timeout", if (providers.environmentVariable("ZEROHEAD_LIVE_STAGE").isPresent) "10m" else "6m")
     // On GitHub a line for each test: a run in which none ends any more is stopped (branch-tests.yml).
     if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)

@@ -1,7 +1,8 @@
 package app.zerohead.mobile.parts
 
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,13 +18,21 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.theme.Zh
+import com.mikepenz.markdown.compose.LocalBulletListHandler
+import com.mikepenz.markdown.compose.LocalOrderedListHandler
 import com.mikepenz.markdown.compose.Markdown
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownListItems
+import com.mikepenz.markdown.compose.elements.listDepth
 import com.mikepenz.markdown.model.DefaultMarkdownColors
 import com.mikepenz.markdown.model.DefaultMarkdownTypography
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.markdownPadding
 import com.mikepenz.markdown.model.parseMarkdown
+import com.mikepenz.markdown.utils.getUnescapedTextInNode
+import org.intellij.markdown.MarkdownTokenTypes.Companion.LIST_BULLET
+import org.intellij.markdown.MarkdownTokenTypes.Companion.LIST_NUMBER
 
 /** Only these open. A page an agent wrote may name any other kind of address. */
 internal fun safeAddress(raw: String): String? = raw.trim().takeIf { address ->
@@ -67,11 +76,28 @@ fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an add
             )
             val room = markdownPadding(block = 5.dp, list = 2.dp, listItemTop = 2.dp, listItemBottom = 2.dp, codeBlock = PaddingValues(12.dp))
             // Parsed once and at once: a message that gets its height a moment later moves what is being read.
-            if (Zh.desk) Markdown(parsed(text), inks, sizes, padding = room, animations = markdownAnimations { this })
+            if (Zh.desk) Markdown(parsed(text), inks, sizes, padding = room, animations = markdownAnimations { this }, components = markedLists())
             else Markdown(text, colors = inks, typography = sizes, padding = room)
         }
     }
 }
+
+/** The dots and numbers of a list are not selected with it: copied, each would stand on a line of its own. */
+@Composable
+private fun markedLists() = markdownComponents(
+    orderedList = { list ->
+        val mark = LocalOrderedListHandler.current
+        MarkdownListItems(list.content, list.node, list.listDepth) { index, number, child ->
+            DisableSelection { Text(mark.transform(LIST_NUMBER, child?.getUnescapedTextInNode(list.content), index, number, list.listDepth), style = list.typography.ordered) }
+        }
+    },
+    unorderedList = { list ->
+        val mark = LocalBulletListHandler.current
+        MarkdownListItems(list.content, list.node, list.listDepth) { index, number, child ->
+            DisableSelection { Text(mark.transform(LIST_BULLET, child?.getUnescapedTextInNode(list.content), index, number, list.listDepth), style = list.typography.bullet) }
+        }
+    },
+)
 
 private const val KEPT = 400
 private val kept = LinkedHashMap<String, State>()

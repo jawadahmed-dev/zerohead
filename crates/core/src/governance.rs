@@ -550,7 +550,7 @@ pub struct ApprovalsPayloadParams {
 pub const APPROVAL_PAYLOAD_CHARS: usize = 6_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
+#[ts(export, optional_fields)]
 pub struct ApprovalPayload {
     /// Word for word, in the order they are sent. One part for each field.
     pub parts: Vec<ApprovalPayloadPart>,
@@ -560,6 +560,12 @@ pub struct ApprovalPayload {
     pub hidden: bool,
     /// How long all of it is.
     pub chars: i64,
+    /// What the agent's own tool did not say, in one sentence. Then this is not everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
+    /// Set when it can only be rejected, because of what is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_no: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Approval, ApprovalPayload } from "../api/types";
+import { ApproveSheet } from "../components/ApproveSheet";
 import { ADA, renderInShell } from "../test/harness";
 import { ApprovalDetailPage } from "./ApprovalDetailPage";
 
@@ -83,4 +84,46 @@ describe("a question of an agent's own tool", () => {
     expect(main.getByRole("button", { name: "Approve" })).toBeDisabled();
     expect(main.getByRole("button", { name: "Reject" })).toBeEnabled();
   }, 15_000);
+
+  it("says what the tool left out, and never that it is everything", async () => {
+    const missing = "Gemini CLI did not say which tool this is.";
+    const main = await open(() => ({ ...PAYLOAD, missing }));
+    expect(await main.findByText(missing)).toBeInTheDocument();
+    expect(main.queryByText(/This is everything/)).toBeNull();
+    expect(main.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("offers no yes to a request that was cut", async () => {
+    const missing = "Gemini CLI did not say all of it, so you can only say no.";
+    const main = await open(() => ({ ...PAYLOAD, missing, only_no: true }));
+    expect(await main.findByText(missing)).toBeInTheDocument();
+    expect(main.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(main.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
+  // The phone and the terminal app say it. In a dialog the web app leaves it out.
+  it("says in the dialog which agent asks, for whom and in which task", async () => {
+    const asked: Approval = {
+      ...QUESTION,
+      handoff: {
+        handoff_id: "h1", generation: 1, asked_by: [{ agent_id: "agent-2", name: "Bo" }],
+        task_id: "task-41", task_number: 41, task_title: "Check the prices", destination: "Gemini CLI",
+      },
+    };
+    await renderInShell({
+      entry: "/sheet",
+      routes: [{
+        path: "sheet",
+        element: (
+          <ApproveSheet companyId="comp-1" approval={asked} agentName="Ada" task={undefined} now={Date.now()} onClose={() => {}} onDecided={() => {}} />
+        ),
+      }],
+      serverApiLevel: 90,
+      handlers: { "agents.list": () => ({ agents: [ADA] }), "approvals.list": () => ({ approvals: [asked] }), "approvals.payload": () => PAYLOAD },
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("poster,0.00")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("Check the prices");
+    expect(dialog).toHaveTextContent("for Bo");
+  });
 });

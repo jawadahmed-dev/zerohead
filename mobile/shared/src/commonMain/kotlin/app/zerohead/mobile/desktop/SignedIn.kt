@@ -36,7 +36,9 @@ import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.LostError
+import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.screens.account.AccountLayer
 import app.zerohead.mobile.screens.account.EnterScreens
 import app.zerohead.mobile.screens.account.Line
@@ -47,6 +49,7 @@ import app.zerohead.mobile.screens.data.DataAccount
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustHost
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -71,6 +74,7 @@ private class Beside(private val platform: Platform) : ServerBeside {
     override suspend fun offer(service: String, app: String?) = now.offer(service, app)
     override suspend fun withdraw(service: String) = now.withdraw(service)
     override suspend fun linkCredential(service: String) = now.linkCredential(service)
+    override suspend fun ownPlace(accountId: String, listId: Hex) = now.ownPlace(accountId, listId)
     override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) =
         now.attach(service, accountId, email, computerId, credential, entries)
@@ -165,6 +169,8 @@ class SignedIn(
     /** By what it said, and right after it was added also by its server, because it says so only a moment later. */
     private fun isHere(host: TrustHost): Boolean =
         state.local.any { (known[it.id] ?: platform.settings.get(it.computerKey)) == host.record.computerId } ||
+            // Also when it was removed with a command, which tells the account nothing.
+            platform.settings.get(keyOf(THIS_SYSTEM)) == host.record.computerId ||
             said?.let { it.serverId == host.record.serverId && !it.runsElsewhere } == true
 
     override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
@@ -198,6 +204,7 @@ class SignedIn(
         }
         val account = account ?: return
         val server by servers.collectAsState()
+        LaunchedEffect(server) { server?.let { noticeRemoval(it, desk) } }
         val said = server?.account?.collectAsState()?.value
         // So that a place on this computer is not shown a second time for its entry in the list.
         LaunchedEffect(place, said) {
@@ -222,6 +229,17 @@ class SignedIn(
                 account.looking = true
                 desk.system.open()
             }
+        }
+    }
+
+    /** Somebody can remove zerohead with a command. The app would wait for it for ever, and nobody could start it. */
+    private suspend fun noticeRemoval(server: LocalServer, desk: Desk) {
+        val setUp = setUp?.takeIf { server.place.id == THIS_SYSTEM } ?: return
+        while (true) {
+            server.rpc.state.first { it == ConnectionState.Waiting(Problem.NOT_RUNNING) }
+            // The dialog that removes it goes on to its own end.
+            if (step == null && setUp.isGone() && desk.data.removal == null) return state.forget(server.place)
+            delay(1.minutes)
         }
     }
 
@@ -420,6 +438,7 @@ class SignedIn(
     private companion object {
         const val LATER = "zerohead.add_computer_later"
 
-        val Place.computerKey: String get() = "zerohead.computer_of.$id"
+        fun keyOf(place: String) = "zerohead.computer_of.$place"
+        val Place.computerKey: String get() = keyOf(id)
     }
 }

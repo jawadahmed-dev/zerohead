@@ -56,7 +56,14 @@ internal class ServiceStatus(
     /** Why there is no manager. */
     val reason: String? = null,
     val git: Git? = null,
+    /** The one in the usual folder. */
+    val program: Program? = null,
+    /** The version that answers at the address. */
+    val answers: String? = null,
 ) {
+    @Serializable
+    class Program(val version: String? = null)
+
     @Serializable
     class Git(val found: Boolean = false)
 
@@ -85,6 +92,9 @@ class CarriedServer internal constructor(
     }
 
     override suspend fun hasGit(): Boolean = commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)?.git?.found == true
+
+    override suspend fun isGone(): Boolean = commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
+        ?.let { it.ok && it.service == "not_installed" && it.program == null && it.answers == null } == true
 
     override val gitWords = "Install the package named “git” with your software app."
 

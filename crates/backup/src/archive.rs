@@ -36,12 +36,35 @@ pub fn export(
     password: &SecretString,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    let store = &hold.0;
+    hold.0.server_identity()?;
+    export_from(hold.0.root(), target, password, progress)
+}
+
+/// The offline command holds server.lock instead of writing a hold to an old database.
+pub fn export_offline(
+    home: &Path,
+    target: &Path,
+    password: &SecretString,
+    progress: &Progress<'_>,
+) -> Result<RestoreCheck> {
+    if crate::pending(home) {
+        return Err(Error::Pending);
+    }
+    export_from(home, target, password, progress)
+}
+
+fn export_from(
+    home: &Path,
+    target: &Path,
+    password: &SecretString,
+    progress: &Progress<'_>,
+) -> Result<RestoreCheck> {
     let parent = target.parent().ok_or(Error::Target)?.canonicalize()?;
-    if parent.starts_with(store.root().canonicalize()?) || target.try_exists()? {
+    if parent.starts_with(home.canonicalize()?)
+        || !matches!(target.symlink_metadata(), Err(err) if err.kind() == io::ErrorKind::NotFound)
+    {
         return Err(Error::Target);
     }
-    let identity = store.server_identity()?;
     if age::secrecy::ExposeSecret::expose_secret(password)
         .trim()
         .chars()
@@ -50,7 +73,13 @@ pub fn export(
     {
         return Err(Error::ShortPassword);
     }
-    let job = catalog::collect(store, progress)?;
+    // Test that the destination volume accepts a new file before staging any data.
+    let mut part = tempfile::Builder::new()
+        .prefix(".zerohead-")
+        .suffix(".partial")
+        .tempfile_in(&parent)?;
+    let job = catalog::collect(home, BackupPhase::Copying, progress)?;
+    let identity = job.identity;
     let size = job.plan.bytes + job.files.len() as u64 * 1024 + job.plan.bytes / 4096;
     preflight(&parent, size)?;
     let mut manifest = Manifest {
@@ -73,12 +102,6 @@ pub fn export(
         },
         files: BTreeMap::new(),
     };
-    // NamedTempFile uses create_new and mode 0600. Windows also needs a private ACL. On
-    // DrvFS chmod may be unavailable; only the encrypted output can use that exception.
-    let mut part = tempfile::Builder::new()
-        .prefix(".zerohead-")
-        .suffix(".partial")
-        .tempfile_in(&parent)?;
     // Removable media and Windows drives mounted in WSL can lack Unix permissions.
     // Only this encrypted file gets this exception, never a plaintext staging directory.
     let _ = private::make_private(part.path());
@@ -156,7 +179,7 @@ pub fn export(
     part.as_file_mut().rewind()?;
     drop(manifest.files);
     drop(data);
-    let review = crate::private_dir(store.root())?;
+    let review = crate::private_dir(home)?;
     let root = review.path().canonicalize()?;
     let checked = read(part.as_file(), password, &root, false, progress)?;
     if checked != manifest.info {
@@ -164,10 +187,43 @@ pub fn export(
     }
     crate::restore::validate(&root, &checked, progress)?;
     progress.poll()?;
-    part.persist_noclobber(target)
-        .map_err(|e| Error::Io(e.error))?;
+    publish(part, target)?;
     crate::sync_folder(&parent)?;
     Ok(manifest.info)
+}
+
+fn publish(part: tempfile::NamedTempFile, target: &Path) -> Result<()> {
+    match part.persist_noclobber(target) {
+        Ok(_) => Ok(()),
+        // Darwin's ENOTSUP and EOPNOTSUPP are distinct. exFAT supports neither
+        // exclusive rename nor the hard link tempfile tries in its place.
+        #[cfg(target_os = "macos")]
+        Err(e)
+            if e.error.kind() == io::ErrorKind::Unsupported
+                || matches!(e.error.raw_os_error(), Some(45 | 102)) =>
+        {
+            use std::os::unix::fs::MetadataExt;
+            // Claim the final name only now. A file created during the save wins too.
+            let claim = File::create_new(target)?;
+            let ours = claim.metadata()?;
+            let still_ours = || {
+                target.symlink_metadata().is_ok_and(|m| {
+                    m.is_file() && m.len() == 0 && m.dev() == ours.dev() && m.ino() == ours.ino()
+                })
+            };
+            if !still_ours() {
+                return Err(Error::Target);
+            }
+            if let Err(error) = e.file.persist(target) {
+                if still_ours() {
+                    let _ = fs::remove_file(target);
+                }
+                return Err(Error::Io(error.error));
+            }
+            Ok(())
+        }
+        Err(e) => Err(Error::Io(e.error)),
+    }
 }
 
 fn preflight(dir: &Path, bytes: u64) -> Result<()> {

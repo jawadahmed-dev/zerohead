@@ -3,6 +3,7 @@
 //! before its own time is up, it ends, and his answer starts another one, which may do exactly that
 //! action once.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use async_trait::async_trait;
 use tokio::task::JoinHandle;
 use zerohead_core::{Approval, ApprovalId, Event, RunId};
 use zerohead_runner::acp::{DeskAnswer, OwnerDesk, ToolAsk};
-use zerohead_store::{CompanyDb, ExternalRequest, TOOL_ACTION, ToolAnswer};
+use zerohead_store::{CompanyDb, ExternalRequest, LeftOut, TOOL_ACTION, ToolAnswer};
 
 use crate::approvals::ApprovalAsk;
 use crate::{Engine, EngineError, RunContext};
@@ -23,6 +24,8 @@ pub(crate) const WAIT: Duration = Duration::from_secs(9 * 60);
 const BEFORE_THE_END: Duration = Duration::from_secs(60);
 /// A decision is heard at once. This is for one made while nobody listened.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
+/// How often the same question is asked again when it was gone and nobody had said no to it.
+const AGAIN: u8 = 20;
 /// The details an app shows before it has every word (`approvals.payload`).
 const DETAILS: usize = 18_000;
 
@@ -36,6 +39,9 @@ pub(crate) struct ToolDesk {
     /// Questions that are being taken back. The next one waits for them, or it would be taken for
     /// the one that goes.
     pub going: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    /// Each yes that was taken for this run, by the digest of its question. One the tool never heard
+    /// is given back.
+    pub taken: Arc<Mutex<HashMap<String, ApprovalId>>>,
 }
 
 /// When the questions of a run that starts now let go.
@@ -58,6 +64,9 @@ pub(crate) fn in_words<'a>(parts: impl Iterator<Item = (&'a str, &'a str)>) -> S
 fn details(ask: &ToolAsk) -> String {
     let parts = ask.parts.iter();
     let mut text = in_words(parts.map(|(label, text)| (label.as_str(), text.as_str())));
+    if let Some(missing) = &ask.missing {
+        text = format!("{}\n\n{text}", missing.words);
+    }
     if text.chars().count() > DETAILS {
         text = text.chars().take(DETAILS).collect();
         text.push_str("\n\n… There is more. Open this in zerohead to read all of it.");
@@ -116,12 +125,21 @@ impl Drop for Beginning {
 
 enum Asked {
     /// The owner said yes to exactly this before, after its run had ended.
-    AlreadyYes,
+    AlreadyYes(ApprovalId),
     Waits(ApprovalId),
 }
 
 impl ToolDesk {
     fn begin(&self, ask: &ToolAsk) -> crate::Result<Asked> {
+        let begun = self.asked(ask)?;
+        if let Some(before) = &ask.instead_of {
+            let db = self.engine.inner.store.company(&self.context.company_id)?;
+            db.tool_question_changed(&self.context.run_id, before)?;
+        }
+        Ok(begun)
+    }
+
+    fn asked(&self, ask: &ToolAsk) -> crate::Result<Asked> {
         let (engine, run) = (&self.engine, &self.context);
         let digest = ask.digest.clone();
         let kind = "action";
@@ -129,12 +147,17 @@ impl ToolDesk {
             engine.usable_external_approval(run, TOOL_ACTION, kind, &digest, None)?
             && engine.claim_external_approval(run, &id)?
         {
-            return Ok(Asked::AlreadyYes);
+            return Ok(Asked::AlreadyYes(id));
         }
+        let left_out = ask.missing.as_ref().map(|missing| LeftOut {
+            words: missing.words.clone(),
+            only_no: missing.only_no,
+        });
         let parts = ask
             .parts
             .iter()
             .map(|(label, text)| serde_json::json!({"label": label, "text": text}))
+            .chain(left_out.map(|left_out| left_out.to_part()))
             .collect();
         let approval = engine.hold_tool_question(
             run,
@@ -174,37 +197,44 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| EngineError::Internal(error.to_string()))?
 }
 
-#[async_trait]
-impl OwnerDesk for ToolDesk {
-    async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+impl ToolDesk {
+    /// Asks once. `None`: the question is gone, and nobody said no to it.
+    async fn ask_once(&self, ask: &ToolAsk) -> Option<DeskAnswer> {
         let desk = Self {
             engine: self.engine.clone(),
             context: self.context.clone(),
             label: self.label.clone(),
             until: self.until,
             going: self.going.clone(),
+            taken: self.taken.clone(),
         };
         let going = std::mem::take(&mut *crate::lock(&self.going));
         for one in going {
             let _ = one.await;
         }
+        let about = ask.clone();
         let mut beginning = Beginning {
             engine: self.engine.clone(),
             context: self.context.clone(),
             going: self.going.clone(),
-            task: Some(tokio::task::spawn_blocking(move || desk.begin(&ask))),
+            task: Some(tokio::task::spawn_blocking(move || desk.begin(&about))),
         };
         let begun = match beginning.task.as_mut() {
             Some(task) => task.await,
-            None => return DeskAnswer::CannotAsk("zerohead could not ask you.".into()),
+            None => {
+                return Some(DeskAnswer::CannotAsk("zerohead could not ask you.".into()));
+            }
         };
         beginning.task = None;
         let id = match begun {
-            Ok(Ok(Asked::AlreadyYes)) => return DeskAnswer::Yes,
+            Ok(Ok(Asked::AlreadyYes(id))) => {
+                crate::lock(&self.taken).insert(ask.digest.clone(), id);
+                return Some(DeskAnswer::Yes);
+            }
             Ok(Ok(Asked::Waits(id))) => id,
             // What cannot be asked is not allowed.
-            Ok(Err(error)) => return DeskAnswer::CannotAsk(error.to_string()),
-            Err(error) => return DeskAnswer::CannotAsk(error.to_string()),
+            Ok(Err(error)) => return Some(DeskAnswer::CannotAsk(error.to_string())),
+            Err(error) => return Some(DeskAnswer::CannotAsk(error.to_string())),
         };
         let mut held = Held {
             engine: self.engine.clone(),
@@ -221,6 +251,7 @@ impl OwnerDesk for ToolDesk {
             decided.as_mut().enable();
             let over = tokio::time::Instant::now() >= deadline;
             let (engine, context, asked) = (self.engine.clone(), self.context.clone(), id.clone());
+            let (taken, digest) = (self.taken.clone(), ask.digest.clone());
             let answer = blocking(move || {
                 let db = engine.inner.store.company(&context.company_id)?;
                 let run = &context.run_id;
@@ -232,6 +263,9 @@ impl OwnerDesk for ToolDesk {
                 if over && answer == ToolAnswer::Waiting {
                     engine.publish_task(&context, &db)?;
                 }
+                if answer == ToolAnswer::Yes {
+                    crate::lock(&taken).insert(digest, asked);
+                }
                 Ok(answer)
             })
             .await;
@@ -240,14 +274,17 @@ impl OwnerDesk for ToolDesk {
                 Ok(answer) => {
                     held.done = true;
                     return match answer {
-                        ToolAnswer::Yes => DeskAnswer::Yes,
-                        ToolAnswer::No => DeskAnswer::No,
-                        ToolAnswer::Waiting => DeskAnswer::Later,
+                        ToolAnswer::Yes => Some(DeskAnswer::Yes),
+                        ToolAnswer::No => Some(DeskAnswer::No),
+                        ToolAnswer::Waiting => Some(DeskAnswer::Later),
+                        ToolAnswer::Gone => None,
                     };
                 }
                 Err(error) => {
                     tracing::error!(approval = %id, %error, "could not read the answer to a tool's question");
-                    return DeskAnswer::CannotAsk("The answer could not be read.".into());
+                    return Some(DeskAnswer::CannotAsk(
+                        "The answer could not be read.".into(),
+                    ));
                 }
             }
             tokio::select! {
@@ -255,6 +292,33 @@ impl OwnerDesk for ToolDesk {
                 () = tokio::time::sleep(LOOK_AGAIN) => {}
                 () = tokio::time::sleep_until(deadline) => {}
             }
+        }
+    }
+}
+
+#[async_trait]
+impl OwnerDesk for ToolDesk {
+    async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+        for _ in 0..AGAIN {
+            if let Some(answer) = self.ask_once(&ask).await {
+                return answer;
+            }
+        }
+        DeskAnswer::CannotAsk("The question was gone again and again.".into())
+    }
+
+    async fn give_back(&self, ask: &ToolAsk) {
+        let Some(id) = crate::lock(&self.taken).remove(&ask.digest) else {
+            return;
+        };
+        let (engine, context, asked) = (self.engine.clone(), self.context.clone(), id.clone());
+        let given = blocking(move || {
+            let db = engine.inner.store.company(&context.company_id)?;
+            Ok(db.give_tool_answer_back(&asked, &context.run_id)?)
+        })
+        .await;
+        if let Err(error) = given {
+            tracing::error!(approval = %id, %error, "could not give a yes back that the tool never heard");
         }
     }
 }
@@ -325,6 +389,7 @@ pub(crate) fn whole_words(db: &CompanyDb, approval: &mut Approval) -> crate::Res
         let parts: Vec<_> = parts
             .unwrap_or_default()
             .iter()
+            .filter(|part| part["label"].is_string())
             .map(|part| (text(part, "label"), text(part, "text")))
             .collect();
         approval.details = in_words(parts.iter().map(|(a, b)| (a.as_str(), b.as_str())));

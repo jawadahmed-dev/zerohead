@@ -91,6 +91,12 @@ class ProtocolRulesTest {
         exact.value = payload
         assertTrue(canApprove(request, exact))
         assertEquals(words, exact.value?.parts?.single()?.text)
+        // Something is missing, and he may still say yes. Or he may not, because it was cut.
+        exact.value = payload.copy(missing = "It did not say which tool this is.")
+        assertTrue(canApprove(request, exact))
+        exact.value = payload.copy(missing = "It did not say all of it.", onlyNo = true)
+        assertFalse(canApprove(request, exact))
+        exact.value = payload
         exact.error = "Connection lost."
         assertFalse(canApprove(request, exact))
         for (kind in listOf("external_action", "ask_bot", "hire_agent", "delete_agent", "tracker_write")) {

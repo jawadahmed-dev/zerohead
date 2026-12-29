@@ -26,7 +26,7 @@ internal fun interface Runner {
 
     object Real : Runner {
         /** An AppImage's launcher sets these for the app alone. A program that starts others may not have them. */
-        private val ours = listOf("LD_LIBRARY_PATH", "ARGV0", "OWD")
+        internal val ours = listOf("LD_LIBRARY_PATH", "ARGV0", "OWD")
 
         override suspend fun run(command: List<String>, limit: Duration): Said? = withContext(Dispatchers.IO) {
             val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -62,11 +62,15 @@ internal class Service(private val program: List<String>, private val wsl: Strin
     suspend fun home(limit: Duration): String? = runner.run(command("service", "status", "--json"), limit)?.let(ServiceAnswer::of)?.takeIf { it.ok }?.home
 
     /**
-     * With [data] the companies too. An older program does not know that word, refuses the whole
-     * command and has removed nothing.
+     * With [data] the companies too, and only those in [home], the folder that the person was shown: the
+     * program refuses when its service uses another one. An older program does not know the word for it,
+     * refuses the whole command and has removed nothing.
      */
-    suspend fun uninstall(data: Boolean, limit: Duration): Removed {
-        val words = listOfNotNull("service", "uninstall", "--from-app", "--delete-data".takeIf { data }, "--json")
+    suspend fun uninstall(data: Boolean, home: String?, limit: Duration): Removed {
+        val folder = home?.takeIf { wsl == null || PLAIN.matches(it) }
+        if (data && home == null) throw RemoveFailed("zerohead did not say in which folder your companies are, so nothing was removed. Try again.")
+        if (data && folder == null) throw RemoveFailed("The folder $home has a name that this app cannot pass on to Linux, so nothing was removed. Remove zerohead without deleting your companies, and then delete that folder yourself.")
+        val words = listOfNotNull("service", "uninstall", "--from-app", "--delete-data".takeIf { data }, "--json") + folder?.let { listOf("--home", it) }.orEmpty()
         val said = runner.run(command(*words.toTypedArray()), limit)
             ?: throw RemoveFailed("zerohead did not say whether it was removed. Look whether it still runs, and try again.")
         val answer = ServiceAnswer.of(said)
@@ -88,6 +92,9 @@ internal class Service(private val program: List<String>, private val wsl: Strin
     companion object {
         /** What a program ends with that does not know a word of its command. */
         private const val USAGE = 2
+
+        /** What a shell takes as it stands, without quotes. */
+        private val PLAIN = Regex("""/[\w/.@+-]*""")
 
         /** The first of these that is there. */
         fun program(vararg places: Path?): Path? = places.firstOrNull { it != null && Files.isRegularFile(it) }

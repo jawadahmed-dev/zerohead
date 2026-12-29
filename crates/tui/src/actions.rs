@@ -740,15 +740,10 @@ impl ApproveDialog {
                 ApproveFocus::Confirm => {
                     if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
                         if self.decision == ApprovalDecision::Approved
-                            && self
-                                .exact
-                                .as_ref()
-                                .is_some_and(|exact| !exact.can_be_read())
+                            && let Some(exact) = &self.exact
+                            && !exact.can_be_read()
                         {
-                            self.error = Some(
-                                "What would be sent is not here yet, so you can’t approve it."
-                                    .into(),
-                            );
+                            self.error = Some(exact.why_not());
                             return DialogOutcome::None;
                         }
                         self.submitting = true;

@@ -57,7 +57,9 @@ pub(super) struct Fault {
 /// `None`: not a message, or one that can be left out. A tool that prints something else between
 /// its messages is not cut off for it.
 fn read(line: &[u8]) -> Option<Incoming> {
-    let message: Value = serde_json::from_slice(line).ok()?;
+    let message: Value = serde_json::from_slice(line)
+        .or_else(|_| serde_json::from_slice(&without_halves(line)))
+        .ok()?;
     let id = message.get("id").filter(|id| !id.is_null());
     let method = message.get("method").and_then(Value::as_str);
     let params = || message.get("params").cloned().unwrap_or(Value::Null);
@@ -87,6 +89,33 @@ fn read(line: &[u8]) -> Option<Incoming> {
         }
         (None, None) => None,
     }
+}
+
+/// A tool written in JavaScript that cuts a text in the middle of an emoji sends half of it
+/// (`\ud83d`), which no other JSON reader takes. A question with one would never be answered.
+fn without_halves(line: &[u8]) -> Vec<u8> {
+    let unit = |at: usize| -> Option<u16> {
+        let digits = line.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()
+    };
+    let mut out = Vec::with_capacity(line.len());
+    let mut at = 0;
+    while at < line.len() {
+        let long = match (line[at], unit(at)) {
+            (b'\\', Some(0xD800..=0xDBFF)) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            (b'\\', Some(0xD800..=0xDFFF)) => {
+                out.extend_from_slice(b"\\ufffd");
+                at += 6;
+                continue;
+            }
+            (b'\\', _) => 2,
+            _ => 1,
+        };
+        let end = (at + long).min(line.len());
+        out.extend_from_slice(&line[at..end]);
+        at = end;
+    }
+    out
 }
 
 /// The message, and what is behind it where the message alone says nothing ("Internal error").
@@ -286,6 +315,18 @@ mod tests {
         ] if result["a"] == 1 && method == "x"),
             "{all:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_question_with_half_an_emoji_is_heard() {
+        let line =
+            br#"{"id":1,"method":"q","params":["a\ud83d...","\ud83d\ude00","\\ud83d","\udc00\n"]}"#;
+        let all = heard(line.to_vec()).await;
+        let [Incoming::Request { params, .. }] = &all[..] else {
+            panic!("{all:?}");
+        };
+        let words = ["a\u{FFFD}...", "\u{1F600}", "\\ud83d", "\u{FFFD}\n"];
+        assert_eq!(params, &json!(words));
     }
 
     #[tokio::test]

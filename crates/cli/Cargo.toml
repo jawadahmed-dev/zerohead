@@ -67,6 +67,10 @@ getrandom.workspace = true
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 ureq.workspace = true
 
+# macOS only: where a folder is mounted (`delete_data`). Already in the tree through cap-std.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }
 zerohead-server = { workspace = true, features = ["test-trackers", "test-chat"] }

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.YourDataChanges
+import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.data.yourData
@@ -80,7 +81,8 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
     val work = rememberWork()
     val chosen = file
     val check = found
-    if (work.busy && check == null) LaunchedEffect(Unit) { computer.rpc.events.collect { event -> YourDataChanges.status(event)?.let { far = it } } }
+    var reading by remember { mutableStateOf("") }
+    if (work.busy && check == null) LaunchedEffect(reading) { computer.rpc.events.collect { event -> YourDataChanges.status(event)?.takeIf { it.id == reading }?.let { far = it } } }
 
     fun look() {
         tried = true
@@ -89,10 +91,12 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
         if (word.isEmpty()) return
         wrongPassword = null
         far = BackupStatus("planning")
+        val id = newKey()
+        reading = id
         work.run {
             var over = false
             try {
-                found = whenFree { api.check(from.path, word) }
+                found = whenFree(api) { api.check(id, from.path, word) }
                 over = true
             } catch (error: ApiError) {
                 over = true
@@ -100,7 +104,7 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
                 if ("password" !in error.message.orEmpty().lowercase()) throw error
                 wrongPassword = error.words()
             } finally {
-                if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel() } }
+                if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel(id) } }
             }
         }
     }
@@ -153,9 +157,11 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
         TicketText("Your agents and routines wait until you start them here. A list then says what is left to do, such as signing in to your AI tools.")
         if (check.replaces.isNotEmpty()) {
             Alert(
-                "There is something of zerohead on this computer already (${sizeWords(check.replaces.sumOf { it.bytes })}), without a company. It makes room, and is kept in a folder of its own.",
+                "There is something of zerohead on this computer already (${sizeWords(check.replaces.sumOf { it.bytes })}), without a company. It makes room, and is not in zerohead any more afterwards:",
                 Modifier.padding(top = 14.dp), AlertTone.WARNING,
             )
+            Lines(check.replaces.map { "${it.name}, ${sizeWords(it.bytes)}" })
+            Note("Nothing of it is deleted. It is kept in a folder of its own beside your companies, and nothing puts it back by itself.", Modifier.padding(top = 6.dp))
             Check("Make room for the file", makesRoom, { makesRoom = it }, Modifier.padding(top = 8.dp), enabled = !work.busy)
         }
         if (check.replaces.isEmpty()) Note("zerohead starts again in between, which takes a moment.", Modifier.padding(top = 12.dp))
@@ -169,7 +175,7 @@ private fun SetUpGoesOn(computer: Computer, going: SettingUp, onClose: () -> Uni
     Sheet(
         if (going.done) "Your companies are here" else "Setting up this computer", onClose, tone = SheetTone.BIG, busy = work.busy, error = work.error,
         out = { PlainButton("Close", enabled = !work.busy, onClick = onClose) },
-        main = if (going.restarts || going.done) null else ({ OnlyByPressing { OutlineButton("Stop", enabled = !work.busy) { work.run { val _ = api.cancel() } } } }),
+        main = if (going.restarts || going.done) null else ({ OnlyByPressing { OutlineButton("Stop", enabled = !work.busy) { work.run { going.stop(api) } } } }),
     ) {
         when {
             going.done -> TicketText("Opening them…")

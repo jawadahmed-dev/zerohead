@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 /** The Operator, Quick Capture and dictation in a window, and what goes on while it is not looked at. */
 class AskAndWriteTest {
     private val answers = ANSWERS + mapOf(
-        "routines.list" to """{"routines":[{"id":"r1","title":"Morning report","paused":false}]}""",
+        "routines.list" to """{"routines":[{"id":"r1","title":"Morning report","agent_id":"a1","schedule":{"kind":"daily","at":"09:00"},"paused":false}]}""",
         "operator.config_get" to """{"config":{"enabled":true,"adapter":"pi","model":"openrouter/vendor/model"}}""",
         "operator.ask" to """{"session_id":"s1","turn_id":"t1"}""",
         "operator.apply_plan" to """{"block":{"id":"p1","kind":"action_proposal","status":"resolved","payload":{},
@@ -73,7 +73,7 @@ class AskAndWriteTest {
         key(at, Key.Enter)
         val _ = sent("operator.ask")
         computer.event("operator.completed", plan.replace("\"paused\":true", "\"paused\":true,\"until\":\"Monday\""))
-        see("This app does not know every part of this plan")
+        see("Update zerohead to answer this.")
         // All of it is there, also what the app has no words for.
         see("Monday")
         assertFalse(presses("Apply 2 changes"))
