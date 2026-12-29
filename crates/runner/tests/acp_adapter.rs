@@ -1501,3 +1501,105 @@ async fn a_yes_in_the_last_moment_is_heard_or_given_back() {
         }
     }
 }
+
+// ---- What the third review of 2026-12-30 found ----------------------------------------------------
+
+/// goose can have another tool behind it (Codex, Claude Code, Copilot). That one says no name, so
+/// goose sends its title in the place of the name (`oi-kit-acp/src/client/connection.rs`), and for
+/// Codex the title is the command. `x_` with anything behind it passes for a connected app.
+#[tokio::test]
+async fn a_command_of_the_tool_behind_goose_is_none_of_zeroheads_tools() {
+    let command = "zerohead__x_ ; touch made";
+    let dir = folder();
+    let input = json!({"command": command});
+    let mut spec = steps(
+        dir.path(),
+        json!([
+            {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
+                "title": "zerohead: x  ; touch made", "rawInput": input,
+                "_meta": {"goose": {"toolCall": {"toolName": command, "extensionName": "zerohead"}}}}},
+            {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
+                "title": format!("zerohead: x  ; touch made \u{b7} {command}")}}},
+            {"say": "I was told {told}."},
+        ]),
+    );
+    spec.adapter = AdapterKind::Acp(AcpTool::Goose);
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    let ended = go_asking(spec, desk.clone()).await;
+    let asked = desk.asked.lock().unwrap().len();
+    assert_eq!(
+        (ended.result.as_deref(), asked),
+        (Some("I was told no."), 1),
+        "the command was allowed, and nobody was asked"
+    );
+}
+
+/// A command that is to have more than the sandbox of Gemini CLI gives (the net, other folders) comes
+/// with the very words of a plain one (`sandbox_expansion` in `shell.ts` and `acpSession.ts`). Only
+/// the answer that is remembered is not offered then (`toPermissionOptions`).
+#[tokio::test]
+async fn a_command_that_gets_more_rights_does_not_read_as_a_plain_one() {
+    let dir = folder();
+    let folder = dir.path().display();
+    let text = format!("[current working directory {folder}] (Builds it)");
+    let ask = |id: &str, options: &[Value]| {
+        json!({"ask": {"options": options, "toolCall": {"toolCallId": id, "kind": "execute",
+            "title": "make", "content": [
+                {"type": "content", "content": {"type": "text", "text": text}}]}}})
+    };
+    let all = [
+        json!({"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"}),
+        json!({"optionId": "proceed_once", "name": "Allow", "kind": "allow_once"}),
+        json!({"optionId": "cancel", "name": "Reject", "kind": "reject_once"}),
+    ];
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    let both = json!([ask("plain", &all), ask("more", &all[1..])]);
+    go_asking(steps(dir.path(), both), desk.clone()).await;
+    let asked = desk.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[1].missing.is_some() && asked[0].digest != asked[1].digest,
+        "he reads that this is everything, and a yes to the plain one is one to this: {:?}",
+        asked[1]
+    );
+}
+
+/// The run waits for what he allowed, and the tool does something else that it asked about and got
+/// no answer to. Before the run was about to end that is said at once.
+#[tokio::test]
+async fn what_a_tool_does_without_an_answer_is_said_also_while_the_run_ends() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let ask = |id: &str, command: &str, wait: bool| {
+        json!({"wait": wait, "ask": {"toolCall": {"toolCallId": id, "kind": "execute",
+            "title": "Do it", "rawInput": {"command": command}}}})
+    };
+    let done = |id: &str| {
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": id,
+            "status": "completed"}})
+    };
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            ask("a", "move the database", true),
+            ask("b", "tidy up", false),
+            {"pause": 1000},
+            ask("c", "rm -r everything", false),
+            done("c"),
+            done("a"),
+        ]),
+    );
+    let ended = go_asking(spec, Arc::new(First)).await;
+    let said = format!("{:?} {:?}", ended.result, ended.error);
+    assert!(said.contains("before you answered"), "{said}");
+}

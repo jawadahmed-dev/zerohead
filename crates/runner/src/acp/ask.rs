@@ -622,6 +622,45 @@ mod tests {
         assert_ne!(of("make all", here).digest, one.digest);
     }
 
+    /// Third review, 2026-12-30. Gemini CLI has another cut, and no mark that is known here: of what
+    /// its own `web_fetch` is told, only the first 97 letters are in the title (`getDescription` in
+    /// `packages/core/src/tools/web-fetch.ts`), and there is no input beside it. The addresses
+    /// behind them are not said.
+    #[test]
+    fn a_page_to_get_whose_address_was_cut_off_gets_no_yes() {
+        let get = |address: &str| {
+            let told = format!("Read https://a.example/{} and {address}", "x".repeat(70));
+            let start: String = told.chars().take(97).collect();
+            let title = format!("Processing URLs and instructions from prompt: \"{start}...\"");
+            let update = json!({"kind": "fetch", "title": title});
+            of(AcpTool::Gemini, update, "/work", "Allow")
+        };
+        let (one, other) = (get("https://b.example"), get("https://c.example"));
+        assert_eq!(
+            one.digest, other.digest,
+            "a yes to one is a yes to the other"
+        );
+        assert!(
+            one.missing.as_ref().is_some_and(|missing| missing.only_no),
+            "he can say yes to an address he never read: {:?}",
+            one.missing
+        );
+    }
+
+    /// Third review, 2026-12-30. Gemini CLI says the folder as the system knows it. The one of a
+    /// project is kept as it was typed: with a slash at its end, or through a link. Then no late yes
+    /// is ever found again, and each one starts a run that only asks once more.
+    #[test]
+    fn a_command_is_known_in_a_folder_that_is_written_in_another_way() {
+        let ask = |words: &str| {
+            let text = format!("[current working directory /work] ({words})");
+            let update = json!({"kind": "execute", "title": "make", "content": [
+                {"type": "content", "content": {"type": "text", "text": text}}]});
+            of(AcpTool::Gemini, update, "/work/", "Allow").digest
+        };
+        assert_eq!(ask("Builds it"), ask("Builds all of it"));
+    }
+
     #[test]
     fn a_yes_is_the_one_answer_for_this_time_and_never_a_remembered_one() {
         let options = json!([
