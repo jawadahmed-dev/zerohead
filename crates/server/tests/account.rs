@@ -1188,26 +1188,13 @@ async fn an_old_link_never_brings_the_old_rule_back() {
 #[tokio::test]
 async fn a_link_with_a_list_needs_the_database_that_has_it() {
     let a = Account::new().await;
-    let TestServer { server, dir } = a.server;
-    server.shutdown().await;
-    let data = dir.path().join("data");
-    for file in [
-        "instance.sqlite",
-        "instance.sqlite-wal",
-        "instance.sqlite-shm",
-    ] {
-        // Windows deletes no file that is still open, and with the old database this tests nothing.
-        let gone = async {
-            while let Err(error) = std::fs::remove_file(data.join(file)) {
-                if error.kind() == std::io::ErrorKind::NotFound {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        };
-        tokio::time::timeout(PATIENCE, gone).await.expect(file);
-    }
-    let server = start_in(dir).await;
+    let link = std::fs::read(connect_link::path(&home(&a.server))).unwrap();
+    a.server.stop().await;
+    let server = TestServer::start_with(|config| {
+        std::fs::create_dir_all(&config.home).unwrap();
+        std::fs::write(connect_link::path(&config.home), link).unwrap();
+    })
+    .await;
     let mut client = local(&server).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!a.service.computer_online());
