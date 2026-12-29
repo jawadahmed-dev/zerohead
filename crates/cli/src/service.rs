@@ -159,7 +159,25 @@ pub fn install(
 ) -> Result<()> {
     let program = std::env::current_exe().context("cannot find this program's own path")?;
     let path = std::env::var_os("PATH");
-    install_program(service, wanted, program, path, no_pairing_link, out)
+    // The helper of an update writes the service again as it was. Everyone else who types this
+    // command makes a service that has nothing to do with the app, whoever made the one before.
+    let from_app = no_pairing_link
+        && service
+            .installed()?
+            .is_some_and(|installed| installed.from_app);
+    let how = How {
+        from_app,
+        no_pairing_link,
+    };
+    install_program(service, wanted, program, path, how, out)
+}
+
+/// How a service is installed.
+#[derive(Clone, Copy)]
+pub struct How {
+    /// The desktop app made this service, so it removes itself when the app is gone.
+    pub from_app: bool,
+    pub no_pairing_link: bool,
 }
 
 /// What the service runs, with the data folder, the bind address and the port it gets.
@@ -185,6 +203,7 @@ pub fn command_for(
         args: args.to_vec(),
         path,
         log: Some(service.log_file(home)),
+        from_app: false,
     }
 }
 
@@ -194,7 +213,7 @@ pub fn install_program(
     wanted: &Wanted,
     program: PathBuf,
     path: Option<OsString>,
-    no_pairing_link: bool,
+    how: How,
     out: &mut dyn Write,
 ) -> Result<()> {
     let unit = unit_settings(service)?.unwrap_or_default();
@@ -211,7 +230,10 @@ pub fn install_program(
     for line in &said {
         writeln!(out, "{line}")?;
     }
-    let command = command_for(service, program.clone(), path, (&home, bind, port));
+    let command = ServiceCommand {
+        from_app: how.from_app,
+        ..command_for(service, program.clone(), path, (&home, bind, port))
+    };
     let unit = match service.install(&command)? {
         Installed::NoManager { reason } => {
             writeln!(
@@ -276,7 +298,7 @@ pub fn install_program(
     writeln!(out, "Address: http://localhost:{port}")?;
     // The update helper asks for no link: it runs in the journal, which must never hold a code,
     // and it makes none (`zerohead pair` makes one when the owner asks).
-    if no_pairing_link {
+    if how.no_pairing_link {
         return Ok(());
     }
     let store = Store::open(&home)?;
@@ -488,12 +510,17 @@ pub fn uninstall(service: &Service, home: &Path, out: &mut dyn Write) -> Result<
         )?,
         None => writeln!(out, "No user service called {} is installed.", service.name)?,
     }
+    Ok(used)
+}
+
+/// What every way of removing says that leaves the data.
+pub fn say_kept(home: &Path, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "Your data is kept in {}. Delete that folder yourself if you want it gone.",
-        used.display()
+        home.display()
     )?;
-    Ok(used)
+    Ok(())
 }
 
 /// `zerohead restart`: restarts the installed service, unless an update's helper has it.

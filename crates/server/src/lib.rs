@@ -2,6 +2,7 @@
 //! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
 
 mod account;
+mod app_gone;
 mod app_sign_in;
 mod attachments;
 mod backup;
@@ -710,6 +711,7 @@ impl Server {
         };
         let updating = tokio::spawn(update::supervise(updates, on_trial));
         tokio::spawn(telemetry::send_daily(state.clone()));
+        tokio::spawn(app_gone::watch(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
         let syncing_composio = tokio::spawn(composio::sync_accounts(state.clone()));
         let refreshing_models = tokio::spawn(refresh_models_daily(state.clone()));

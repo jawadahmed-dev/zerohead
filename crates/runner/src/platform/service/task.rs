@@ -409,7 +409,7 @@ mod system {
     use std::time::{Duration, Instant};
 
     use super::super::{
-        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+        HelperCommand, Installed, InstalledCommand, Job, Service, ServiceCommand, ServiceState,
     };
     use super::{
         decode_output, helper_xml, installed_words, is_service_process, listening_pids, parse_task,
@@ -635,6 +635,7 @@ mod system {
             program: PathBuf::from(&def.command),
             args: installed_words(service, def),
             path: None,
+            from_app: false,
         }))
     }
 
@@ -699,8 +700,10 @@ mod system {
         Ok(())
     }
 
+    /// Windows has only the helper of an update.
     pub(in super::super) fn start_helper(
         service: &Service,
+        _: Job,
         command: &HelperCommand,
     ) -> io::Result<()> {
         let name = helper_task(service);
@@ -722,7 +725,7 @@ mod system {
     }
 
     /// Ends the helper's task and deletes it: the server gave up on it.
-    pub(in super::super) fn stop_helper(service: &Service) -> io::Result<()> {
+    pub(in super::super) fn stop_helper(service: &Service, _: Job) -> io::Result<()> {
         let name = helper_task(service);
         if !exists(&name)? {
             return Ok(());
@@ -797,6 +800,7 @@ mod tests {
             args: args.iter().map(OsString::from).collect(),
             path: Some(OsString::from(r"C:\Windows;C:\Users\A B\bin")),
             log: None,
+            from_app: false,
         }
     }
 

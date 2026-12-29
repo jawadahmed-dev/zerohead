@@ -4,10 +4,12 @@
 mod account;
 mod agent;
 mod app;
+mod app_gone;
 mod backup;
 mod browser;
 mod company;
 mod connect;
+mod delete_data;
 mod finish;
 mod harness;
 mod owner;
@@ -412,10 +414,18 @@ enum ServiceAction {
         /// For the desktop app: remove the installed program too, and what updates left beside it.
         #[arg(long, hide = true)]
         from_app: bool,
+        /// For the desktop app, when the person asked for it twice: delete the companies on this
+        /// computer as well.
+        #[arg(long, hide = true, requires = "from_app")]
+        delete_data: bool,
         /// Print the result as one JSON object on the last line; everything else goes to stderr.
         #[arg(long)]
         json: bool,
     },
+    /// The helper that removes the service once its app is gone (`plan/61` §13). Started by the
+    /// server, never by hand.
+    #[command(hide = true)]
+    AppGone,
     /// Whether the service is installed and running.
     Status {
         /// Print one JSON object with everything a program needs to know, and open no database.
@@ -747,14 +757,32 @@ fn run() -> Result<()> {
                         Ok(serde_json::Value::Null)
                     }
                 }),
-                ServiceAction::Uninstall { from_app, json } => app::said(json, |out| {
+                ServiceAction::Uninstall {
+                    delete_data: true,
+                    json,
+                    ..
+                } => app::said(json, |out| {
+                    let (home, left) = app::uninstall_with_data(&service, &wanted, out)?;
+                    let home = home.display().to_string();
+                    Ok(serde_json::json!({ "ok": true, "home": home, "left": left }))
+                }),
+                ServiceAction::Uninstall { from_app, json, .. } => app::said(json, |out| {
                     let home = if from_app {
                         app::uninstall(&service, &wanted.home, out)?
                     } else {
-                        service::uninstall(&service, &wanted.home, out)?
+                        let home = service::uninstall(&service, &wanted.home, out)?;
+                        service::say_kept(&home, out)?;
+                        home
                     };
                     Ok(serde_json::json!({ "ok": true, "home": home.display().to_string() }))
                 }),
+                ServiceAction::AppGone => app_gone::remove(
+                    &app_gone::SystemMachine {
+                        service: &service,
+                        home: &wanted.home,
+                    },
+                    &mut std::io::stdout(),
+                ),
                 ServiceAction::Status { json: false } => service::status(&service),
                 ServiceAction::Status { json: true } => app::answer(app::status(&service, &wanted)),
             }
@@ -1046,6 +1074,26 @@ mod tests {
         assert!(finish && service_runtime);
         assert_eq!(service.as_deref(), Some("zerohead-test"));
         assert_eq!(to.as_deref(), Some("0.7.0"));
+    }
+
+    #[test]
+    fn the_helper_that_removes_the_service_is_started_with_words_this_program_reads() {
+        for runtime in [true, false] {
+            let service =
+                zerohead_runner::platform::service::Service::new("zerohead-test", runtime).unwrap();
+            let args = zerohead_server::update::remover_args(&service, "a data".as_ref());
+            let cli = Cli::try_parse_from(std::iter::once("zerohead".into()).chain(args)).unwrap();
+            assert_eq!(cli.home.as_deref(), Some(std::path::Path::new("a data")));
+            let Command::Service {
+                name,
+                runtime: said,
+                action: ServiceAction::AppGone,
+            } = cli.command
+            else {
+                panic!("not the helper")
+            };
+            assert_eq!((name.as_str(), said), ("zerohead-test", runtime));
+        }
     }
 
     /// Only a service that names itself on the command line (Windows' task) makes `serve` write
