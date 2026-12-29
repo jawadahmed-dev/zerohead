@@ -160,6 +160,8 @@ fun JsonObject.word(name: String): String? = this[name]?.jsonPrimitive?.content
 /** A phone in a test: what stands on it, presses, pictures and checks. */
 class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, private val density: Float, private val width: Int,
                 /** The smallest thing to press, in dp. */ private val finger: Int = 44) {
+    /** Ends the name of every picture, for a test that runs in several looks. */
+    var look = ""
     private val pictures = System.getenv("ZEROHEAD_SCREENSHOTS")?.let(::File)
 
     private fun all(matcher: SemanticsMatcher) = ui.onAllNodes(matcher, useUnmergedTree = false)
@@ -252,6 +254,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     /** Everything on the screen as a picture, dialogs too, when `ZEROHEAD_SCREENSHOTS=/some/folder` is set. */
     fun picture(name: String) {
+        val name = name + look
         ui.waitForIdle()
         val folder = pictures ?: return
         folder.mkdirs()

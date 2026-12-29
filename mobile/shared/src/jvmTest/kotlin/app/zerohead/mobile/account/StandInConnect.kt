@@ -6,8 +6,11 @@ import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.credentialHash
 import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.HostRecord
@@ -571,3 +574,22 @@ internal class Computers(private val service: StandInConnect) : Relay {
     }
 }
 
+/** The zerohead beside an app, which knows only what it is told. */
+internal class StandInBeside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
+    val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
+    var computerId: String? = null
+    override suspend fun offer(service: String, app: String?): HostOffer {
+        val id = computerId
+        if (id != null && app != null) this.service.vouched[id] = app
+        return HostOffer(server, key, 1, name, "windows", id)
+    }
+    var trusted: Pair<String, String>? = null
+    override suspend fun trust(accountId: String, listId: String) {
+        trusted = accountId to listId
+    }
+    override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
+        this.computerId = computerId
+    }
+    override suspend fun detach(stopAgents: Boolean) = Unit
+    override suspend fun withdraw(service: String) = Unit
+}

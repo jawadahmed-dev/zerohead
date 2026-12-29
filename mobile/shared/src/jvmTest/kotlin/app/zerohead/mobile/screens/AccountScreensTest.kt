@@ -10,6 +10,7 @@ import app.zerohead.mobile.account.Joiner
 import app.zerohead.mobile.account.MEMBERSHIP
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
+import app.zerohead.mobile.account.StandInBeside
 import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.eventually
@@ -19,16 +20,19 @@ import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.KeepText
+import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.platform.keepTextForTest
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.DeviceRecord
+import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
@@ -59,7 +63,7 @@ class AccountScreensTest {
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android", beside: ServerBeside? = null) = MemoryPlatform(SERVICE, beside = beside, chosen = mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -77,8 +81,8 @@ class AccountScreensTest {
         fun joiner(account: Account): Joiner = assertIs<EnterStep.Approve>(account.entering().step.value).joiner
 
         /** Another device signs in, and [on] hears of it. */
-        fun asks(on: Account, name: String): Pair<Account, Joiner> {
-            val other = account(device(name, "windows"))
+        fun asks(on: Account, name: String, beside: ServerBeside? = null): Pair<Account, Joiner> {
+            val other = account(device(name, "windows", beside))
             does { other.signIn(EMAIL, PASSWORD) }
             val joiner = joiner(other)
             scope.launch { joiner.run() }
@@ -469,5 +473,214 @@ class AccountScreensTest {
         } finally {
             world.scope.cancel()
         }
+    }
+
+    /** Lets [other] in, which waits with [joiner], and puts the request away. */
+    private fun World.lets(on: Account, joiner: Joiner, other: Account, decision: Decision = Decision()) = does {
+        on.openRequest()
+        joiner.until(JoinStep.COMPARE)
+        on.request(RequestStep.COMPARE)
+        on.approver!!.theyMatch(decision)
+        joiner.theyMatch()
+        eventually("it to be in") { other.member != null }
+        on.request(RequestStep.DONE)
+        on.approver!!.close()
+    }
+
+    /** The first list was sent, its answer was lost, and then the session ended. */
+    @Test
+    fun anUnfinishedSignInGoesOnWithTheNextOne() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = account(platform)
+        does {
+            phone.signUp(EMAIL, PASSWORD)
+            service.lose = "POST /v1/trust/start"
+            phone.entering().confirmEmail("123456")
+            service.unknown = true
+            service.sessions.clear()
+            phone.entering().begin()
+        }
+        shows("account-unfinished", width, phone, platform, scale) {
+            see("What was begun on this phone is kept.")
+            check("failed")
+            picture("account-unfinished-failed-$width-x$scale")
+            press("Sign in again")
+            see("Signing in as $EMAIL is not finished on this phone.")
+            check("welcome")
+            picture("account-unfinished-welcome-$width-x$scale")
+            press("Give it up")
+            see("this phone can no longer use that")
+            check("give up")
+            press("Go back")
+            service.unknown = false
+            type("Password", PASSWORD)
+            press("Sign in")
+            see("Install zerohead on a computer next")
+            // Nobody saw the code that was made then.
+            see("You have not saved your recovery code.")
+        }
+        assertEquals(1, service.list?.size)
+    }
+
+    @Test
+    fun aListThatCannotBeStoppedKeepsThePersonSignedIn() = world { width, scale ->
+        first(account(device("Pixel 9")))
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does {
+            laptop.signIn(EMAIL, PASSWORD)
+            laptop.entering().restart("12345678")
+            laptop.entering().takeCode()
+            laptop.entering().codeShown(kept = true)
+        }
+        service.block = "DELETE /v1/trust/restart"
+        shows("account-not-signed-out", width, laptop, platform, scale) {
+            see("Your new list begins on")
+            check("waiting")
+            press("Sign out")
+            see("Not signed out")
+            see("could not be stopped, so nothing was signed out or deleted")
+            check("not signed out")
+            picture("account-not-signed-out-sheet-$width-x$scale")
+            press("Close")
+            service.block = null
+            press("Sign out")
+            see("Create your account")
+        }
+        assertEquals(null, service.restart)
+    }
+
+    /** What was signed and refused is in the list all the same. */
+    @Test
+    fun whatTurnsUpIsSaid() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        val (_, joiner) = asks(phone, "Laptop")
+        fun refusedOnce(work: suspend () -> Unit): List<String> {
+            var signed = emptyList<String>()
+            service.lie = { path, answer ->
+                if (path == "POST /v1/trust/check") service.refuseWith = "somehow"
+                if (path.endsWith("/approve") || path == "POST /v1/trust/entries") signed = phone.member!!.state.value.saved.sent?.entries.orEmpty()
+                answer
+            }
+            does(work)
+            service.lie = null
+            service.refuseWith = null
+            return signed
+        }
+        val device = refusedOnce {
+            phone.openRequest()
+            joiner.until(JoinStep.COMPARE)
+            phone.request(RequestStep.COMPARE)
+            joiner.theyMatch()
+            phone.approver!!.theyMatch(Decision())
+            eventually("the answer") { phone.approver!!.state.value?.words != null }
+            phone.approver!!.refuse()
+            phone.approver!!.close()
+        }
+        does {
+            service.force(device.single().fromBase64Url(), "Laptop")
+            phone.member!!.sync()
+        }
+        val code = refusedOnce { val _ = runCatching { phone.member!!.newRecoveryCode() } }
+        does {
+            service.put(code.single().fromBase64Url())
+            phone.member!!.sync()
+        }
+        shows("account-turned-up", width, phone, platform, scale) {
+            see("Laptop is in your account now, although it was not let in here.")
+            check("device")
+            picture("account-turned-up-device-$width-x$scale")
+            press("Look at my devices")
+            see("Devices, 2 of 3")
+            press("Back")
+            see("A new recovery code counts now")
+            check("code")
+            press("Make one now")
+            see("Save your recovery code")
+        }
+    }
+
+    /** An app is set up again on the same computer. The other computer of the one before stays, by its name. */
+    @Test
+    fun computersThatStayAreNamed() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        val pc = StandInBeside("server-b", "PC B", service)
+        val (old, joiner) = asks(phone, "Old app", pc)
+        lets(phone, joiner, old, Decision(mayApprove = true))
+        does {
+            old.member!!.sync()
+            val _ = old.addThisComputer()
+            val key = Crypto.ephemeralKey().publicKey
+            val second = service.register("Workshop", key.toBase64Url(), "server-c").also { it.waiting = true }
+            val self = old.member!!.state.value.saved.keyId
+            old.member!!.change("Add") { list -> if (list.host(second.id) == null) listOf(Body.Host(HostRecord("server-c", key.toHex(), second.id, 1, "Workshop", "linux", self))) else emptyList() }
+            phone.member!!.sync()
+        }
+        val (new, again) = asks(phone, "New app", pc)
+        shows("account-stay", width, phone, platform, scale) {
+            press("Look at it")
+            see("New sign-in: New app, Windows")
+            see("It takes the place of Old app, which is on the same computer.")
+            see("Old app also set up Workshop. It stays in your account, and the agents there go on.")
+            check("stay")
+            press("They match")
+            does { again.theyMatch() }
+            see("New app is in")
+        }
+        does { eventually("the new app to be in") { new.member != null } }
+        assertEquals(setOf("PC B", "Workshop"), service.list!!.hosts.map { it.record.name }.toSet())
+        assertEquals(setOf("Pixel 9", "New app"), service.list!!.devices.map { it.record.name }.toSet())
+    }
+
+    /** Whoever has the lost device lets others in while the person looks at the page. */
+    @Test
+    fun whatIsNewIsMarkedBeforeAnythingIsSigned() = world { width, scale ->
+        val theirs = device("Pixel 9")
+        val phone = first(account(theirs))
+        val code = checkNotNull(phone.member).let { var made = ""; does { made = it.newRecoveryCode() }; made }
+        val (tablet, joiner) = asks(phone, "Tablet")
+        lets(phone, joiner, tablet, Decision(mayApprove = true))
+
+        // On the page that removes a device.
+        shows("account-remove-changed", width, phone, theirs, scale) {
+            press("Account and devices")
+            see("Devices, 2 of 3")
+            press("Remove")
+            see("Remove Tablet?")
+            val (attic, next) = asks(tablet, "Attic")
+            lets(tablet, next, attic)
+            press("Remove")
+            see("What is new is marked.")
+            see("New since you opened this")
+            check("changed")
+        }
+        assertEquals(3, service.list!!.devices.size)
+
+        // On the page where the recovery code asks what was lost.
+        val platform = device("Laptop", "windows")
+        val laptop = account(platform)
+        does { laptop.signIn(EMAIL, PASSWORD) }
+        shows("account-lost-changed", width, laptop, platform, scale) {
+            press("I cannot use any of my other devices")
+            type("Recovery code", code)
+            press("Go on")
+            see("Which devices did you lose?")
+            assertFalse(has("new since you looked"))
+            service.maxDevices = 4
+            val (cellar, last) = asks(phone, "Cellar")
+            lets(phone, last, cellar)
+            press("Tablet")
+            press("Get back in")
+            see("What is new is marked.")
+            see("new since you looked")
+            check("lost")
+            assertEquals(4, service.list!!.devices.size)
+            for (name in listOf("Pixel 9", "Attic", "Cellar")) press(name)
+            press("Get back in")
+            see("Save your recovery code")
+        }
+        assertEquals(listOf("Laptop"), service.list!!.devices.map { it.record.name })
     }
 }

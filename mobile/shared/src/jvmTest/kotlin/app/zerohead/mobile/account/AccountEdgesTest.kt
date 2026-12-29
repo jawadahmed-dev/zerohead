@@ -7,7 +7,6 @@ import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.platform.Confirmation
-import app.zerohead.mobile.platform.HostOffer
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
@@ -90,25 +89,6 @@ class AccountEdgesTest {
                 withContext(NonCancellable) { scope.coroutineContext[Job]!!.cancelAndJoin() }
             }
         }
-    }
-
-    private class Beside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
-        val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
-        var computerId: String? = null
-        override suspend fun offer(service: String, app: String?): HostOffer {
-            val id = computerId
-            if (id != null && app != null) this.service.vouched[id] = app
-            return HostOffer(server, key, 1, name, "windows", id)
-        }
-        var trusted: Pair<String, String>? = null
-        override suspend fun trust(accountId: String, listId: String) {
-            trusted = accountId to listId
-        }
-        override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
-            this.computerId = computerId
-        }
-        override suspend fun detach(stopAgents: Boolean) = Unit
-        override suspend fun withdraw(service: String) = Unit
     }
 
     private fun JsonObject.put(name: String, value: Any?): JsonObject = JsonObject(this + of(name to value))
@@ -392,7 +372,7 @@ class AccountEdgesTest {
     @Test
     fun everyComputerThatGoesIsNamed() = world {
         val (_, phone) = first()
-        val pc = Beside("server-b", "PC B", service)
+        val pc = StandInBeside("server-b", "PC B", service)
         val (_, old, joiner) = ask(phone, "Old app", "windows", pc)
         joiner.theyMatch()
         phone.approver!!.theyMatch(Decision(mayApprove = true))
