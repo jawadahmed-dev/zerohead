@@ -25,7 +25,7 @@ fn cleanup_matches_the_installation_and_never_follows_a_sibling_link() {
     fs::write(ours.join(marker), app.as_os_str().as_encoded_bytes()).unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&unknown, ours.join("nested")).unwrap();
-    clean(&app).unwrap();
+    clean(&app, "1.2.3").unwrap();
     assert!(!ours.exists());
     assert!(unknown.exists() && foreign.exists());
     assert_eq!(fs::read_to_string(launcher(&app)).unwrap(), "working");
@@ -292,7 +292,7 @@ fn a_checked_download_is_not_fetched_again_after_the_computer_was_switched_off()
     fs::write(&app, marked(b"old", "")).unwrap();
     // A signal runs no destructor.
     std::mem::forget(updater.stage_app(&found, &app).unwrap());
-    zerohead_update::desktop::clean(&app).unwrap();
+    zerohead_update::desktop::clean(&app, "1.2.2").unwrap();
     drop(updater.stage_app(&found, &app).unwrap());
     let fetched = || {
         let all = server.requests();
@@ -341,7 +341,7 @@ fn a_download_stays_only_as_long_as_it_can_be_used() {
     let (updater, broken) = publish("999.0.0", b"#!/bin/sh\nexit 1\n");
     for _ in 0..2 {
         assert!(updater.stage_app(&broken, &app).is_err());
-        clean(&app).unwrap();
+        clean(&app, "0.0.1").unwrap();
         assert_eq!(beside(), 1);
     }
     let all = server.requests();
@@ -356,7 +356,7 @@ fn a_download_stays_only_as_long_as_it_can_be_used() {
     );
     drop(updater.stage_app(&past, &app).unwrap());
     assert_eq!(beside(), 1);
-    clean(&app).unwrap();
+    clean(&app, "0.0.2").unwrap();
     assert_eq!(beside(), 0);
     assert_eq!(fs::read(&app).unwrap(), old);
 }

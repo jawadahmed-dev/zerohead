@@ -258,13 +258,15 @@ fn staging(app: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(all.filter(|path| belongs(path, app)).collect())
 }
 
-/// Takes away what an update left, but for a file that was fetched for a later version than this one.
-pub fn clean(app: &Path) -> io::Result<()> {
-    let running = parse_strict_version(env!("CARGO_PKG_VERSION"));
+/// Takes away what an update left, but for a file that was fetched for a later version than the
+/// `running` one.
+pub fn clean(app: &Path, running: &str) -> io::Result<()> {
+    let running = parse_strict_version(running).ok_or_else(|| io::Error::other("no version"))?;
     for work in staging(app)? {
         let waits = fs::read_dir(&work)?
             .flatten()
-            .any(|entry| entry.file_name().to_str().and_then(version_of) > running);
+            .filter_map(|entry| version_of(entry.file_name().to_str()?))
+            .any(|version| version > running);
         let _ = fs::remove_dir_all(if waits { work.join("new") } else { work });
     }
     Ok(())

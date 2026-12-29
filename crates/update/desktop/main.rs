@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if args.next().is_some_and(|word| word == "all") {
                 desktop::discard(&app)?;
             } else {
-                desktop::clean(&app)?;
+                desktop::clean(&app, env!("CARGO_PKG_VERSION"))?;
             }
         }
         for entry in std::fs::read_dir(&home)?.flatten() {
