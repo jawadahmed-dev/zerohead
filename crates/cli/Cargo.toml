@@ -38,6 +38,7 @@ test-app-sign-in = ["zerohead-server/test-app-sign-in"]
 [dependencies]
 zerohead-backup.workspace = true
 rpassword = "7"
+rusqlite.workspace = true
 zerohead-browser.workspace = true
 zerohead-client.workspace = true
 zerohead-connectors.workspace = true
@@ -75,7 +76,6 @@ async-trait.workspace = true
 futures-util.workspace = true
 tokio-tungstenite.workspace = true
 tempfile.workspace = true
-rusqlite.workspace = true
 # The stand-in download server and release key of `crates/update/tests/common`, used by the
 # update command's tests (`src/main.rs`, `update_common`).
 base64 = "0.22"

@@ -14,7 +14,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -22,7 +21,11 @@ use anyhow::{Context, Result, bail};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
 use etcetera::base_strategy::{BaseStrategy as _, choose_native_strategy};
-use zerohead_store::{Store, StoreError};
+use rusqlite::{Connection, OpenFlags};
+use zerohead_store::Store;
+
+/// Only a folder that has it is a data folder, so it is the last thing to go.
+const DATABASE: &str = "instance.sqlite";
 
 /// How long a server that was just stopped may take to give its lock back.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -46,12 +49,7 @@ pub fn check(home: &Path) -> Result<Option<PathBuf>> {
     if holds_more(&real, &homes()?) {
         bail!(no("other things than zerohead's are in that folder"));
     }
-    if !real
-        .join("companies")
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_dir())
-        || !has_database(&real)
-    {
+    if !has_database(&real) {
         bail!(no("it does not look like a data folder of zerohead"));
     }
     Ok(Some(real))
@@ -85,20 +83,18 @@ fn homes() -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// zerohead's own database, of this version or another one.
+/// zerohead's own database, of this version or another one: it has the tables of its first version.
 fn has_database(folder: &Path) -> bool {
-    let file = folder.join("instance.sqlite");
-    let mut start = [0; 16];
-    let sqlite = file.symlink_metadata().is_ok_and(|meta| meta.is_file())
-        && File::open(&file).is_ok_and(|mut file| file.read_exact(&mut start).is_ok())
-        && &start == b"SQLite format 3\0";
-    sqlite
-        && match Store::open_read_only(folder) {
-            Ok(store) => store.list_companies().is_ok(),
-            // Another version wrote it.
-            Err(StoreError::Conflict(_)) => true,
-            Err(_) => false,
-        }
+    let file = folder.join(DATABASE);
+    let tables = || -> rusqlite::Result<usize> {
+        Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)?.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table'
+             AND name IN ('companies', 'devices', 'pairing_codes', 'settings')",
+            [],
+            |row| row.get(0),
+        )
+    };
+    file.symlink_metadata().is_ok_and(|meta| meta.is_file()) && tables() == Ok(4)
 }
 
 /// Keeps every server and every copy away from the folder.
@@ -161,7 +157,7 @@ const FILES: [&str; 10] = [
     "tui-device.json",
     "cli-device.json",
 ];
-const DATABASES: [&str; 2] = ["instance.sqlite", "skills-index.sqlite"];
+const DATABASES: [&str; 2] = [DATABASE, "skills-index.sqlite"];
 
 /// The same in the folder of one company.
 const COMPANY_FOLDERS: [&str; 8] = [
@@ -261,18 +257,25 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
             _ => job.left.push(name.to_string_lossy().into_owned()),
         }
     }
-    // The database goes only once the rest is gone, because without it this would no longer be a
-    // folder that a second try may delete from.
-    job.no_failure(&folder)?;
-    for name in names(&root)? {
-        if let Some(known) = name.to_str().filter(|name| ours(name) == Some(Kind::File)) {
-            job.file(&root, &name, known);
-        }
+    // Each step only when the one before did all of its work, so that a second try finds what the
+    // first one could not delete.
+    let mut files = names(&root)?;
+    files.retain(|name| {
+        name.to_str()
+            .is_some_and(|name| ours(name) == Some(Kind::File))
+    });
+    files.sort_by_key(|name| name == DATABASE);
+    for name in files {
+        job.no_failure(&folder)?;
+        job.file(&root, &name, &name.to_string_lossy());
     }
     job.no_failure(&folder)?;
+    let locked = root.remove_file("server.lock").is_err();
     drop(root);
     drop(lock);
-    let _ = std::fs::remove_file(folder.join("server.lock"));
+    if locked {
+        let _ = std::fs::remove_file(folder.join("server.lock"));
+    }
     // Refused by the system when anything is in it.
     let _ = std::fs::remove_dir(&folder);
     job.left.sort();
@@ -663,13 +666,19 @@ mod tests {
         link(&place.data(), &place.path("link"));
         assert!(refused(&place.path("link")).contains("link"));
         // Any other folder, also with a database of someone else in it.
-        for file in ["instance.sqlite", "companies/x"] {
-            assert!(refused(&place.path("mine")).contains("does not look like"));
-            let file = place.path("mine").join(file);
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, "SQLite format 2").unwrap();
-        }
-        assert!(refused(&place.path("mine")).contains("does not look like"));
+        let mine = place.path("mine");
+        fs::create_dir(mine.join("companies")).unwrap();
+        assert!(refused(&mine).contains("does not look like"));
+        fs::write(mine.join(DATABASE), "no database").unwrap();
+        assert!(refused(&mine).contains("does not look like"));
+        fs::remove_file(mine.join(DATABASE)).unwrap();
+        let other = Connection::open(mine.join(DATABASE)).unwrap();
+        other
+            .execute_batch("CREATE TABLE companies (id); CREATE TABLE settings (id)")
+            .unwrap();
+        drop(other);
+        assert!(refused(&mine).contains("does not look like"));
+        assert!(mine.join(DATABASE).exists());
         assert!(place.data().join("instance.sqlite").exists());
         place.untouched();
     }
@@ -707,10 +716,14 @@ mod tests {
         drop(held);
         lock(&place.data(), Duration::ZERO).unwrap();
         // A database of a newer zerohead is one as well.
-        let conn = rusqlite::Connection::open(place.data().join("instance.sqlite")).unwrap();
+        let conn = Connection::open(place.data().join("instance.sqlite")).unwrap();
         conn.pragma_update(None, "user_version", 9_999).unwrap();
         drop(conn);
         assert!(check(&place.data()).unwrap().is_some());
+        // And so is what a first try could not delete.
+        fs::remove_dir_all(place.data().join("companies")).unwrap();
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+        assert!(!place.data().exists());
     }
 
     #[test]

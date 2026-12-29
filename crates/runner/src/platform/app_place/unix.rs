@@ -34,6 +34,7 @@ struct Found {
     /// Where the app was. Another path than `said` once the bookmark followed it.
     at: PathBuf,
     disk: Disk,
+    /// Which file it is: another one at the same place is a new app and gets a new bookmark.
     inode: u64,
     /// macOS: what follows the app when it is moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
