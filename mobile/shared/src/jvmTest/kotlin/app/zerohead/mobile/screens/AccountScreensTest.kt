@@ -677,8 +677,10 @@ class AccountScreensTest {
             see("Which devices did you lose?")
             assertFalse(has("new since you looked"))
             // This laptop's own request waits, so the lost phone puts one in with an entry of its own.
-            val other = DeviceRecord(Crypto.ephemeralKey().publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Cellar", "linux")
-            does { service.put(checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(other, true)).sign(checkNotNull(theirs.signingKeys.load("test")))) }
+            does {
+                val other = DeviceRecord(Crypto.ephemeralKey().publicKey.toHex(), Crypto.ephemeralKey().publicKey.toHex(), "Cellar", "linux")
+                service.put(checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(other, true)).sign(checkNotNull(theirs.signingKeys.load("test"))))
+            }
             press("Tablet")
             press("Get back in")
             see("What is new is marked.")
