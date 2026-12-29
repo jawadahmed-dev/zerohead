@@ -6,6 +6,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
@@ -33,6 +34,12 @@ internal fun TestPhone.scrollLast(text: String) = waitFor("“$text” in the pa
     } catch (_: AssertionError) {
         false
     }
+}
+
+/** Moves the page until [text], which it has already drawn somewhere below, can be read. */
+internal fun TestPhone.bring(text: String) {
+    ui.onNode(hasText(text, substring = true)).performScrollTo()
+    ui.waitForIdle()
 }
 
 private fun SemanticsNodeInteraction.performScroll(text: String) {

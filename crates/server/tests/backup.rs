@@ -5,6 +5,74 @@ use serde_json::json;
 use std::time::Duration;
 
 #[tokio::test]
+async fn an_archived_agent_from_an_old_file_can_still_be_taken_back() {
+    use zerohead_backup::{ExportHold, Progress, apply_pending, export, prepare};
+    use zerohead_store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    let source = std::sync::Arc::new(Store::open(&from).unwrap());
+    let company = source.create_company("Acme").unwrap().id;
+    let folder = source.company_dir(&company);
+    let archived = zerohead_core::now_ms() - 35 * 24 * 60 * 60 * 1000;
+    rusqlite::Connection::open(folder.join("company.sqlite"))
+        .unwrap().execute(
+            "INSERT INTO agents(id,name,title,adapter,adapter_config,status,archived_at,created_at,updated_at)
+             VALUES ('bo','Bo','Writer','claude_code','{}','paused',?1,1,1)",
+            [archived],
+        ).unwrap();
+    let work = folder.join("agents/bo/novel.md");
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    std::fs::write(&work, "Chapter one").unwrap();
+    let progress = Progress {
+        cancelled: &std::sync::atomic::AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let password = zerohead_store::new_token().into();
+    let file = dir.path().join("copy.zerohead");
+    export(
+        &ExportHold::take(source).unwrap(),
+        &file,
+        &password,
+        &progress,
+    )
+    .unwrap();
+    let target = Store::open(&to).unwrap();
+    let before = zerohead_core::now_ms();
+    prepare(&target, &file, &password, &progress).unwrap();
+    drop(target);
+    apply_pending(&to).unwrap();
+    let folder = to.join("companies").join(company.as_str());
+    let since: i64 = rusqlite::Connection::open(folder.join("company.sqlite"))
+        .unwrap()
+        .query_row("SELECT archived_at FROM agents WHERE id='bo'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!((before..=zerohead_core::now_ms()).contains(&since));
+    let server = TestServer::start_unconnected_with(|config| config.home = to).await;
+    let engine = server.server.engine();
+    assert!(engine.agents_held());
+    assert_eq!(
+        engine
+            .sweep_archived_at(since + 31 * 24 * 60 * 60 * 1000)
+            .unwrap(),
+        0
+    );
+    let mut client = server.client().await;
+    client
+        .ok(
+            "agents.restore",
+            json!({"company_id": company.as_str(), "agent_id": "bo"}),
+        )
+        .await;
+    server.stop().await;
+    assert_eq!(
+        std::fs::read(folder.join("agents/bo/novel.md")).unwrap(),
+        b"Chapter one"
+    );
+}
+
+#[tokio::test]
 async fn shutdown_releases_the_installation_before_the_next_restore() {
     let TestServer { server, dir } = TestServer::start_unconnected().await;
     let store = std::sync::Arc::downgrade(server.store());

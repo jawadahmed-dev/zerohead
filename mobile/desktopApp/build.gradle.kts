@@ -31,6 +31,8 @@ val windowsHost = System.getProperty("os.name").startsWith("Windows")
 val identity = if (production) "app.zerohead.desktop" else "app.zerohead.trial"
 val scheme = if (production) "zerohead" else "zerohead-trial"
 
+if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
+
 tasks.processResources { from(icons.file("icon.png")) }
 
 compose.desktop.application {

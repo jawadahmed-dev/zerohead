@@ -106,6 +106,11 @@ pub struct BotFilesView {
 pub struct BotFilesGetParams {
     pub company_id: CompanyId,
     pub agent_id: AgentId,
+    /// Only this file, `soul.md` or `memory.md`, and then with all that it holds (API level 90).
+    /// Ask for it when a text was too long to send with the other one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

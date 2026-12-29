@@ -21,17 +21,23 @@ struct FakeUnit {
     looks: AtomicUsize,
     removers: AtomicUsize,
     stopped: AtomicBool,
+    look: Duration,
     wait: Duration,
 }
 
 impl FakeUnit {
     fn new(from_app: bool, wait: Duration) -> Arc<Self> {
+        Self::looking(from_app, Duration::from_millis(20), wait)
+    }
+
+    fn looking(from_app: bool, look: Duration, wait: Duration) -> Arc<Self> {
         Arc::new(Self {
             from_app,
             seen: Mutex::new(Seen::There),
             looks: AtomicUsize::new(0),
             removers: AtomicUsize::new(0),
             stopped: AtomicBool::new(false),
+            look,
             wait,
         })
     }
@@ -77,7 +83,7 @@ impl Unit for FakeUnit {
     }
     fn app_timing(&self) -> AppTiming {
         AppTiming {
-            look: Duration::from_millis(20),
+            look: self.look,
             wait: self.wait,
             stopping: Duration::from_secs(2),
         }
@@ -220,5 +226,57 @@ async fn a_service_that_a_command_made_is_never_looked_at() {
     })
     .await;
     assert_eq!(unit.looks.load(SeqCst), 0);
+    server.stop().await;
+}
+
+/// A session with the token of `access.json`, as the app and the commands have one.
+async fn program_here(server: &TestServer) -> Client {
+    let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let access: Value = serde_json::from_slice(&access).unwrap();
+    let mut program = server.connect().await;
+    let token = json!({ "token": access["token"] });
+    program.ok("auth.login", token).await;
+    program
+}
+
+/// The person has the app open and moves its file from Downloads to where apps belong.
+#[tokio::test]
+async fn an_app_that_is_open_is_not_gone_when_its_file_was_moved() {
+    let unit = FakeUnit::new(true, Duration::from_millis(200));
+    let server = server(&unit).await;
+    let mut app = program_here(&server).await;
+    let company = work(&mut app, "hang").await;
+    let running = async |app: &mut Client| {
+        let runs = runs(app, &company).await;
+        runs.len() == 1 && runs[0]["status"] == "running"
+    };
+    eventually("a run", async || running(&mut app).await).await;
+    *unit.seen.lock().unwrap() = Seen::Gone;
+    // Longer than the whole wait. The app says nothing meanwhile.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(running(&mut app).await, "cut short for nothing");
+    assert_eq!(unit.removers.load(SeqCst), 0, "removed under the open app");
+    // Quit, and not started again from its new place.
+    drop(app);
+    eventually("the helper", async || unit.removers.load(SeqCst) == 1).await;
+    server.stop().await;
+}
+
+/// A script that asks something again and again is no app.
+#[tokio::test]
+async fn commands_do_not_keep_a_service_that_nobody_uses() {
+    let second = Duration::from_secs(1);
+    let unit = FakeUnit::looking(true, second, second);
+    let server = server(&unit).await;
+    *unit.seen.lock().unwrap() = Seen::Gone;
+    let mut asked = 0;
+    eventually("the helper", async || {
+        let mut command = program_here(&server).await;
+        command.ok("companies.list", json!({})).await;
+        asked += 1;
+        unit.removers.load(SeqCst) == 1
+    })
+    .await;
+    assert!(asked > 1);
     server.stop().await;
 }

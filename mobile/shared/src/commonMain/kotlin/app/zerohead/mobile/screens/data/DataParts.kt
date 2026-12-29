@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,18 @@ internal fun NameAndPath(name: String, path: String) = Column(Modifier.padding(t
  */
 @Composable
 internal fun OnlyByPressing(button: @Composable () -> Unit) = CompositionLocalProvider(LocalMainKey provides null) { button() }
+
+/**
+ * [close] once [ready]. The second click of a double click on what opened a dialog can fall beside it, and
+ * would close it again before anybody read it. A dialog keeps the first function it is given, so this one
+ * looks each time.
+ */
+@Composable
+internal fun closing(ready: Boolean, close: () -> Unit): () -> Unit {
+    val now by rememberUpdatedState(ready)
+    val does by rememberUpdatedState(close)
+    return remember { { if (now) does() } }
+}
 
 /** False for a second, so that a key held from the dialog before cannot press the first button of this one. */
 @Composable

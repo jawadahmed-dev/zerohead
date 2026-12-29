@@ -56,6 +56,39 @@ class DecisionRulesTest {
         assertFalse(canApprove(read("").copy(kind = "automation_change", details = ""), null))
     }
 
+    private fun asked(kind: String, inside: String) = app.zerohead.mobile.data.readApproval(Json.parseToJsonElement(
+        """{"id":"ap1","kind":"$kind","title":"Please","details":"","agent_id":"a","run_id":"r","status":"pending","created_at":1,$inside}""").jsonObject)
+
+    @Test
+    fun aHireShowsWhatItHasNoWordsForAndNeedsAllOfItsOwn() {
+        val whole = """"name":"Bo","title":"Tester","adapter":"codex","instructions":"Test.","reason":"Work.""""
+        fun lines(more: String) = hireLines(assertNotNull(asked("hire_agent", """"hire":{$whole$more}""").hire)) { null }.toMap()
+        assertTrue(canApprove(asked("hire_agent", """"hire":{$whole}"""), null))
+        // Shown as it was sent, also deep inside.
+        val shift = asked("hire_agent", """"hire":{$whole,"shift":{"from":"22:00","days":["mon","tue"]}}""")
+        assertEquals("from: 22:00\ndays: mon, tue", hireLines(assertNotNull(shift.hire)) { null }.toMap()["Shift"])
+        assertTrue(canApprove(shift, null))
+        assertEquals("Codex (gpt), region: far away", lines(""","fallback_chain":[{"adapter":"codex","model":"gpt","region":"far away"}]""")["Fallback"])
+        assertEquals("nobody's", lines(""","trust":"nobody's"""")["Memory trust"])
+        assertEquals("other", lines(""","model":"gpt","adapter_config":{"model":"other"}""")["Model"])
+        assertTrue("KEY=1" in lines(""","adapter_config":{"env":"KEY=1"}""").values)
+        assertEquals("everything", lines(""","adapter_config":"everything"""")["Adapter config"])
+        assertEquals("p9", lines(""","project_ids":["p1"],"default_project_id":"p9"""")["Default project"])
+        for (missing in listOf("name", "title", "adapter", "instructions", "reason")) {
+            assertFalse(canApprove(asked("hire_agent", """"hire":{${whole.replace("\"$missing\"", "\"was_$missing\"")}}"""), null), missing)
+        }
+        assertFalse(canApprove(asked("hire_agent", """"hire":{$whole},"payment":9"""), null))
+    }
+
+    @Test
+    fun aDeleteWithSomethingUnknownInsideHasNoApprove() {
+        assertTrue(canApprove(asked("delete_agent", """"delete":{"agent_id":"a2","name":"Bo","title":"Tester"}"""), null))
+        assertTrue(canApprove(asked("delete_agent", """"delete":{"agent_id":"a2","name":"Bo","title":"Tester","and":null}"""), null))
+        val more = asked("delete_agent", """"delete":{"agent_id":"a2","name":"Bo","title":"Tester","and":["a3","a4"]}""")
+        assertEquals(setOf("delete.and"), more.unknown)
+        assertFalse(canApprove(more, null))
+    }
+
     @Test
     fun anOutsideCallSaysWhetherItStillCounts() {
         val call = request.copy(kind = "external_action", external = ExternalAction("github", "GitHub", "create_issue", "{}"))

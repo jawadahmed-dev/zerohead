@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -209,17 +210,21 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
     Trouble(work.error, Modifier.padding(horizontal = 12.dp))
     if (all.agentList.isEmpty()) Note(if (all.agents.settled) "Nobody here yet." else "Loading…", Modifier.padding(horizontal = 12.dp))
     val list = rememberLazyListState()
-    Box(Modifier.weight(1f)) {
+    val drag = rememberTeamDrag(here, groups, work)
+    val keys = LocalDesk.current?.keys
+    drag?.AtTheEnds(list)
+    drag?.Question()
+    Box(Modifier.weight(1f).clipToBounds().takesTeammates(drag)) {
         LazyColumn(Modifier.fillMaxSize(), list) {
             for (group in groups) {
                 group.team?.let { team ->
                     item("team/${team.id}") {
-                        Text(teamPath(team, teams), Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() }, Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1)
+                        Text(teamPath(team, teams), (drag?.name(team) ?: Modifier).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp).semantics { heading() }, Zh.type.small.copy(fontSize = 11.5.sp, fontWeight = FontWeight(500)), Zh.colors.textMuted, maxLines = 1)
                     }
                 }
                 for (agent in group.agents) item(agent.id) {
                     val bot = bots[agent.id]
-                    TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot)) {
+                    TeammateRow(agent, bot, all.lines[agent.id], all.needsOf[agent.id] ?: 0, here.showing(agent, bot), drag?.row(agent, keys) ?: Modifier) {
                         if (!canChat(agent)) here.sections.start(Section.TEAM, AgentRoute(agent.id))
                         else work.run { here.sections.start(Section.TEAM, ChatRoute(bot?.taskId ?: here.api.chats.open(agent.id).taskId, agent.name)) }
                     }
@@ -227,6 +232,7 @@ private fun TeamList(here: Here, modifier: Modifier) = Column(modifier) {
             }
         }
         Bar(list)
+        drag?.InHand(this) { TeammateRow(it, bots[it.id], all.lines[it.id], all.needsOf[it.id] ?: 0, false) {} }
     }
     if (adding) NewTeammate(here) { adding = false }
 }
@@ -246,7 +252,7 @@ private fun NewTeammate(here: Here, close: () -> Unit) {
 }
 
 @Composable
-private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: Boolean, onClick: () -> Unit) {
+private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = Zh.colors
     val tag = if (bot?.lead == true) "Lead" else agent.title.trim()
     val new = bot?.unread ?: 0
@@ -254,7 +260,7 @@ private fun TeammateRow(agent: Agent, bot: BotRow?, line: AgentLine?, waits: Int
         agent.name, tag.ifEmpty { null }, line?.text, if (waits > 0) needsWords(waits) else if (new > 0) "$new new" else null,
     ).joinToString(", ")
     Row(
-        Modifier.fillMaxWidth().clip(InputShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
+        modifier.fillMaxWidth().clip(InputShape).background(if (on) colors.current else Color.Transparent).pointerHoverIcon(PointerIcon.Hand)
             .selectable(on, role = Role.Tab, onClick = onClick).semantics(mergeDescendants = true) { contentDescription = words }
             .heightIn(min = 54.dp).padding(start = 10.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,

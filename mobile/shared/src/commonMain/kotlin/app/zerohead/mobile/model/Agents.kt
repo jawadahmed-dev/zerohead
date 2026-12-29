@@ -73,6 +73,7 @@ data class AgentBotFiles(
     val files: List<AgentBotFile> = emptyList(),
 )
 
+/** [shortened] when [observed] or [diff] was left out. Either of them is enough to see the whole change. */
 @Serializable
 data class AgentBotFile(
     val path: String,

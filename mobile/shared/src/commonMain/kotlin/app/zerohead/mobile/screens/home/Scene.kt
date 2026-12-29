@@ -160,7 +160,8 @@ private fun MoreOfThem(count: Int, onMore: () -> Unit) = Box(Modifier.press(onCl
 @Composable
 private fun Actor(agent: Agent, line: AgentLine?, modifier: Modifier = Modifier, size: Dp = 58.dp, most: Dp = 118.dp, onClick: () -> Unit) = Ink(Zh.colors.groundText) {
     Column(
-        modifier.press(onClick = onClick).widthIn(min = 88.dp, max = most).semantics(mergeDescendants = true) { contentDescription = "${agent.name}: ${line?.text.orEmpty()}" }
+        // What it says and holds stands beside it, so a large one needs room to its sides too.
+        modifier.press(onClick = onClick).widthIn(min = maxOf(88.dp, size * 1.5f), max = maxOf(most, size * 1.5f)).semantics(mergeDescendants = true) { contentDescription = "${agent.name}: ${line?.text.orEmpty()}" }
             // Ears and what it holds go over its place, and a press cuts at the edge.
             .padding(top = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

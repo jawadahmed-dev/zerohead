@@ -76,6 +76,16 @@ class YourDataApi internal constructor(private val computer: Computer) {
         runs.map { AtWork(names[it.agentId] ?: "An agent", company.name, it.startedAt ?: it.createdAt) }
     }
 
+    /**
+     * Whether an agent or a person did something after [then], in milliseconds. The newest runs and the newest line of
+     * each company's activity say so. A yes is certain. A no is not, because neither of them tells everything.
+     */
+    suspend fun workSince(then: Long): Boolean = computer.companies().any { company ->
+        val api = computer.company(company.id)
+        api.runs.list(limit = 20).any { it.status == "running" || maxOf(it.createdAt, it.startedAt ?: 0, it.finishedAt ?: 0) > then } ||
+            api.projects.activity(limit = 1).any { it.createdAt > then }
+    }
+
     suspend fun things(): List<CompanyThings> = computer.companies().map { company ->
         val api = computer.company(company.id)
         CompanyThings(company, api.projects.list(), api.connectors.list())
@@ -83,6 +93,9 @@ class YourDataApi internal constructor(private val computer: Computer) {
 }
 
 object YourDataChanges {
+    /** Something that a saved file may not have. */
+    fun work(event: ServerEvent): Boolean = RunChanges.list(event) || ProjectChanges.activity(event)
+
     /** How far a file is. An event tells it, and nothing has to be asked. */
     fun status(event: ServerEvent): BackupStatus? =
         if (event.name == "backup.changed") runCatching { event.data.field<BackupStatus>("status") }.getOrNull() else null

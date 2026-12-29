@@ -22,6 +22,7 @@ import app.zerohead.mobile.lib.externalStanding
 import app.zerohead.mobile.lib.hireLines
 import app.zerohead.mobile.lib.plainRequest
 import app.zerohead.mobile.lib.plainValue
+import app.zerohead.mobile.lib.saysWhom
 import app.zerohead.mobile.lib.sourceNote
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.text
@@ -70,13 +71,13 @@ fun rememberExact(here: Here, approval: Approval?): Live<ApprovalPayload>? =
  * Approve is only offered when all of a request is on the screen. Each kind with something of its own
  * is named here, and [plainRequest] tells a request in an agent's own words from one of a newer computer.
  */
-fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = when (request.kind) {
+fun canApprove(request: Approval, exact: Live<ApprovalPayload>?): Boolean = request.unknown.isEmpty() && when (request.kind) {
     "tracker_write" -> trackerWrite(request) != null
     "external_action" -> request.external?.let { it.connectorId == THREAD_WORDS || (exact?.value?.more == false && exact.error == null) } == true
-    "hire_agent" -> request.hire != null
+    "hire_agent" -> request.hire?.let { saysWhom(it) } == true
     "delete_agent" -> request.delete != null
     "ask_bot" -> false
-    "automation_change" -> request.details.isNotBlank() && request.unknown.isEmpty()
+    "automation_change" -> request.details.isNotBlank()
     else -> plainRequest(request) && listOf(request.external, request.hire, request.delete, request.ask).all { it == null }
 }
 
@@ -133,7 +134,7 @@ fun ApprovalBody(here: Here, approval: Approval, bot: String, exact: Live<Approv
 
 /** False for a request this app cannot show whole, whatever else is still loading. */
 private fun understood(approval: Approval): Boolean =
-    approval.kind == "external_action" && approval.external != null || canApprove(approval, null)
+    approval.kind == "external_action" && approval.external != null && approval.unknown.isEmpty() || canApprove(approval, null)
 
 @Composable
 private fun Small(text: String) = Note(text, Modifier.padding(top = 10.dp))

@@ -9,7 +9,6 @@ import app.zerohead.mobile.model.BotSearchPage
 import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.ChatSlash
 import app.zerohead.mobile.model.HandoffView
-import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.model.ChatModelCatalog
 import app.zerohead.mobile.model.ChatModelOption
 import app.zerohead.mobile.model.ChatRunLog
@@ -271,8 +270,6 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
     suspend fun routines(agent: String): List<ChatRoutine> =
         company.read("routines.list").field<List<ChatRoutine>>("routines").filter { it.agentId == agent }
 
-    suspend fun files(agent: String): ChatFilesView = company.read("bot_files.get") { put("agent_id", agent) }.whole()
-
     suspend fun fileAccess(agent: String, revision: Long, read: Boolean) {
         company.change("bot_files.set_access") {
             put("agent_id", agent)
@@ -280,17 +277,6 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
             put("company_read", read)
         }
     }
-
-    suspend fun resolveFile(agent: String, revision: Long, review: String, decision: String, hash: String?) {
-        company.change("bot_files.resolve") {
-            put("agent_id", agent)
-            put("expected_revision", revision)
-            put("review_id", review)
-            put("decision", decision)
-            hash?.let { put("observed_hash", it) }
-        }
-    }
-
 }
 
 object BotChatChanges {

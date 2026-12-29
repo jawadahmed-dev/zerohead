@@ -31,7 +31,11 @@ class InboxApi internal constructor(private val company: CompanyApi) {
         company.change("inbox.mark_all_read")
     }
 
-    suspend fun botFiles(agent: String): JsonObject = company.read("bot_files.get") { put("agent_id", agent) }.whole()
+    /** As [AgentsApi.files]. */
+    suspend fun botFiles(agent: String, path: String? = null): JsonObject = company.read("bot_files.get") {
+        put("agent_id", agent)
+        path?.let { put("path", it) }
+    }.whole()
 
     suspend fun resolveBotFile(agent: String, review: String, revision: Long, observed: String?, decision: String): JsonObject =
         company.change("bot_files.resolve") {
@@ -74,9 +78,22 @@ private val approvalFields = setOf(
     "external", "hire", "delete", "handoff", "ask", "created_at", "updated_at",
 )
 
+/** What stands inside a request, as far as this app knows it. A hire is kept whole and shows what it has no words for. */
+private val insideApproval = mapOf(
+    "external" to setOf("connector_id", "connector_name", "tool", "exposed_name", "arguments_summary", "arguments_digest", "used_at", "expires_at", "source_note_path"),
+    "delete" to setOf("agent_id", "name", "title"),
+    "handoff" to setOf("handoff_id", "generation", "asked_by", "task_id", "task_number", "task_title", "destination"),
+)
+
+/** For the test that holds them to what the computer sends. */
+internal val knownApprovalFields = insideApproval + ("" to approvalFields)
+
+private fun JsonObject.beyond(known: Set<String>) = filterValues { it != JsonNull }.keys - known
+
 /** Keeps the names of what this app does not know, because nobody may say yes to what they cannot read. */
-internal fun readApproval(from: JsonObject): Approval =
-    from.whole<Approval>().copy(unknown = from.filterValues { it != JsonNull }.keys - approvalFields)
+internal fun readApproval(from: JsonObject): Approval = from.whole<Approval>().copy(
+    unknown = from.beyond(approvalFields) + insideApproval.flatMap { (name, known) -> (from[name] as? JsonObject)?.beyond(known).orEmpty().map { "$name.$it" } },
+)
 
 class ApprovalsApi internal constructor(private val company: CompanyApi) {
     /** Those that wait for him. */

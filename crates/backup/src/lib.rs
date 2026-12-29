@@ -12,13 +12,14 @@
 mod archive;
 mod catalog;
 mod database;
+pub mod names;
 mod restore;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use age::secrecy::{ExposeSecret, SecretString};
-pub use archive::{check, export};
+pub use archive::{check, export, export_offline};
 pub use catalog::plan;
 pub use restore::{
     accept_start, apply_pending, checklist, completed_start, failed_start, installed, next_epoch,

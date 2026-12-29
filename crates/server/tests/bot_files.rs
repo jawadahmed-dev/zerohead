@@ -1223,6 +1223,46 @@ async fn long_texts_are_never_cut() {
 }
 
 #[tokio::test]
+async fn a_text_too_long_to_send_with_the_other_comes_whole_when_it_is_asked_for() {
+    let mut s = setup().await;
+    let ada = s.agent("Ada", json!({"instructions": "Be brief."})).await;
+    s.files(&ada).await;
+    let folder = s.folder(&ada);
+    let long = |word: &str| format!("{word}\n").repeat(250 * 1024 / (word.len() + 1));
+    let (soul, notes) = (long("Read every line."), long("Note every word."));
+    std::fs::write(folder.join("soul.md"), &soul).unwrap();
+    std::fs::write(folder.join("memory.md"), &notes).unwrap();
+
+    let both = s.files(&ada).await;
+    let left_out = file(&both, "memory.md");
+    assert_eq!(left_out["shortened"], json!(true));
+    assert!(left_out["observed"].is_null() && left_out["diff"].is_null());
+
+    let alone = s
+        .call("bot_files.get", &ada, json!({"path": "memory.md"}))
+        .await
+        .unwrap();
+    assert_eq!(alone["files"].as_array().unwrap().len(), 1);
+    let whole = file(&alone, "memory.md");
+    assert_eq!(whole["observed"], json!(notes));
+    for same in ["review_id", "observed_hash"] {
+        assert!(whole[same].is_string());
+        assert_eq!(whole[same], left_out[same], "{same}");
+    }
+    assert_eq!(alone["revision"], both["revision"]);
+
+    for path in ["MEMORY.md", "threads/one.md", "../soul.md", ""] {
+        assert!(
+            s.call("bot_files.get", &ada, json!({"path": path}))
+                .await
+                .is_err(),
+            "{path}"
+        );
+    }
+    s.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_folder_that_cannot_be_opened_stops_the_bot_and_not_the_owner() {
     let mut s = setup().await;
     let ada = s.agent("Ada", json!({"instructions": "One."})).await;
