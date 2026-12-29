@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.zerohead.mobile.screens.data.SaveRoute
+import app.zerohead.mobile.screens.data.SaveScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.CaptureScreen
 import app.zerohead.mobile.screens.search.OperatorRoute
@@ -26,7 +28,7 @@ import app.zerohead.mobile.shell.Here
 class Over internal constructor() {
     internal var route by mutableStateOf<Any?>(null)
 
-    internal fun takes(route: Any): Boolean = route is SearchRoute || route is CaptureRoute || route is OperatorRoute || route is NewTaskRoute || route is NewAgentRoute
+    internal fun takes(route: Any): Boolean = route is SearchRoute || route is CaptureRoute || route is OperatorRoute || route is NewTaskRoute || route is NewAgentRoute || route is SaveRoute
 }
 
 /** [inside] goes back by closing the dialog. */
@@ -38,5 +40,6 @@ internal fun OverScreen(route: Any, inside: Here) = key(route) {
         is OperatorRoute -> OperatorScreen(inside, route.text, route.submit)
         is NewTaskRoute -> NewTaskScreen(inside, route.title, route.assignee, route.parent, route.project)
         is NewAgentRoute -> NewAgentScreen(inside)
+        is SaveRoute -> SaveScreen(inside)
     }
 }

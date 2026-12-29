@@ -50,6 +50,7 @@ import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.browser.BrowserRoute
+import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.start.FirstCompanyScreen
 import app.zerohead.mobile.screens.start.ReachScreen
@@ -174,6 +175,7 @@ private fun CompanyShell(
                     Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
                         if (!whole) Notices(notice, computer.rpc::retryNow)
                         if (!browsing) TelemetryNotice(computer, levels, telemetry, sections)
+                        if (!browsing) HoldBanner(computer, levels, sections, inCompany = company.id.isNotEmpty())
                         Box(Modifier.weight(1f)) { content() }
                         if (whole) Notices(notice, computer.rpc::retryNow)
                     }

@@ -10,6 +10,7 @@ import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,8 +26,8 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 
 /** The [Desk] of a real window. */
-fun desktopDesk(settings: SettingsStore, keys: Keys = Keys(Os.now == Os.MAC), system: DeskSystem = DeskSystem.None): Desk =
-    Desk(keys, ClipboardAndDrops, settings, PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)), system)
+fun desktopDesk(settings: SettingsStore, keys: Keys = Keys(Os.now == Os.MAC), system: DeskSystem = DeskSystem.None, computer: ThisComputer = ThisComputer.None): Desk =
+    Desk(keys, ClipboardAndDrops, settings, PointerIcon(Cursor(Cursor.E_RESIZE_CURSOR)), system, computer)
 
 /** One file as the picker, the clipboard or a drop names it. */
 internal fun readFile(file: File): PhoneFile {

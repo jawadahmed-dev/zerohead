@@ -38,7 +38,11 @@ class Levels(val level: Int) {
     /** An app on the computer itself can turn its alerts on and off and ask for a test. */
     val hasNoticeControls: Boolean get() = level >= NOTICE_CONTROLS_API_LEVEL
 
+    /** Everything in one file and back, and why all agents wait (`agents.hold_status`). */
+    val hasYourData: Boolean get() = level >= BACKUP_API_LEVEL
+
     companion object {
+        const val BACKUP_API_LEVEL = 90
         const val NOTICE_CONTROLS_API_LEVEL = 85
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80

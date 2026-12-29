@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.screens.data.DataAccount
 
 /**
  * A zerohead that this app can show: the one on this computer, one in Linux on Windows, or another
@@ -42,6 +43,9 @@ interface AccountGate {
 
     /** Opens "Account and devices", for the last line of the switcher. Null while there is none. */
     val manage: (() -> Unit)? get() = null
+
+    /** What the account has to do when data comes from a file or zerohead is removed. Null while there is none. */
+    val data: DataAccount? get() = null
 }
 
 /** Until there are accounts: only what is on this computer. */

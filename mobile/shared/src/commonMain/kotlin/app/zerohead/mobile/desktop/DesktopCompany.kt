@@ -38,6 +38,7 @@ import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.inbox.InboxScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
@@ -123,6 +124,7 @@ internal fun DesktopCompany(
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
                     TelemetryNotice(computer, levels, telemetry, sections)
+                    HoldBanner(computer, levels, sections, inCompany = company.id.isNotEmpty())
                     val section = sections.now
                     kept.SaveableStateProvider(section.name) {
                         val nav = rememberNavController()

@@ -14,6 +14,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -40,9 +42,9 @@ class Computer(val rpc: RpcClient) {
 
     fun company(id: String) = CompanyApi(this, id)
 
-    /** Asks for something and changes nothing. */
-    internal suspend fun read(method: String, params: JsonObjectBuilder.() -> Unit = {}): JsonElement =
-        rpc.call(method, buildJsonObject(params), changes = false)
+    /** Asks for something and changes nothing. [patience] is for an answer that takes long. */
+    internal suspend fun read(method: String, patience: Duration = 20.seconds, params: JsonObjectBuilder.() -> Unit = {}): JsonElement =
+        rpc.call(method, buildJsonObject(params), changes = false, patience = patience)
 
     /** Does something. It is never sent twice: when its answer is lost, the owner is told so. */
     internal suspend fun change(method: String, params: JsonObjectBuilder.() -> Unit = {}): JsonElement =

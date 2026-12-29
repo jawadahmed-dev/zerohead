@@ -26,9 +26,14 @@ import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.desktopDesk
 import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.removal.AppRecord
+import app.zerohead.mobile.removal.DesktopComputer
+import app.zerohead.mobile.removal.RemoveCall
+import app.zerohead.mobile.screens.data.askToRemove
 import org.jetbrains.skia.Image
 import java.awt.Desktop
 import java.awt.Dimension
+import java.awt.EventQueue
 import java.awt.Frame
 import kotlin.system.exitProcess
 
@@ -43,29 +48,43 @@ internal fun linkOf(args: List<String>): String? {
 
 private const val SCHEME = "zerohead-trial://"
 
-/** With `--hidden` it starts in the tray, as at login. With `--check` it proves that what was packed is complete, says so and ends (`Check.kt`). */
+/**
+ * With `--hidden` it starts in the tray, as at login. With `--check` it proves that what was packed is
+ * complete, says so and ends (`Check.kt`). With `--remove` it asks whether to remove zerohead, and its
+ * exit code says whether that was done (`RemoveCall`).
+ */
 fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
     val folder = DesktopProduct.folder()
     if ("--check" in args) exitProcess(check(folder))
-    val link = linkOf(args.toList())
-    val only = OneWindow.take(folder, link) ?: return
+    val removes = RemoveCall.ARGUMENT in args
+    if (removes) RemoveCall.clear(folder)
+    val link = if (removes) RemoveCall.WORD else linkOf(args.toList())
+    val only = OneWindow.take(folder, link) ?: if (removes) exitProcess(RemoveCall.wait(folder)) else return
     val platform = DesktopPlatform(folder, version())
     Runtime.getRuntime().addShutdownHook(Thread(platform::close))
     var shown by mutableStateOf(false)
     var called by mutableIntStateOf(0)
     var over by mutableStateOf(false)
     val system = SystemDesk({ shown = true; called++ }, { over = true })
-    val desk = desktopDesk(platform.settings, system = system)
+    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true })
+    AppRecord.atStart(platform.settings)
+    var removed = false
     system.leads = { desk.leads() }
     // At login the window stays away, unless there is no icon to open it with.
     shown = "--hidden" !in args || !system.stays
+    fun ask() = desk.askToRemove {
+        removed = it
+        // After a yes it is said at the very end, when nothing of the app runs any more.
+        if (!it) RemoveCall.answer(folder, false)
+        if (!it && removes) over = true
+    }
     fun open(link: String?) {
-        if (link != null) desk.pressed.value = Pressed(link)
+        if (link == RemoveCall.WORD) EventQueue.invokeLater(::ask) else if (link != null) desk.pressed.value = Pressed(link)
         system.open()
     }
-    if (link != null) desk.pressed.value = Pressed(link)
+    if (removes) ask() else if (link != null) desk.pressed.value = Pressed(link)
     val state = DesktopState(LocalFinder(), platform.settings)
     // Another package puts the sign-in here. It is the only line that changes.
     val gate = NoAccountYet
@@ -100,7 +119,9 @@ fun main(args: Array<String>) {
         }
     }
     system.close()
+    if (removed) RemoveCall.answer(folder, true)
     only.close()
+    if (removes) exitProcess(if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
 }
 
 private const val TOLD = "zerohead.tray_told"

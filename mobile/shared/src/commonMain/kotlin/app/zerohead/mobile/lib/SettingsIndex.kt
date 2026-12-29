@@ -41,10 +41,10 @@ val settingsIndex = listOf(
 )
 
 /** Every word that was typed must be in the name, the other words or the section of a setting. */
-fun findSettings(query: String, sections: Map<String, String>, without: Set<String> = emptySet()): List<SettingEntry> {
+fun findSettings(query: String, sections: Map<String, String>, without: Set<String> = emptySet(), index: List<SettingEntry> = settingsIndex): List<SettingEntry> {
     val words = query.lowercase().split(Regex("\\s+")).filter(String::isNotEmpty)
     if (words.isEmpty()) return emptyList()
-    return settingsIndex.filter { entry ->
+    return index.filter { entry ->
         val section = sections[entry.section]
         section != null && entry.card !in without && "${entry.label} ${entry.words} $section".lowercase().let { text -> words.all { it in text } }
     }

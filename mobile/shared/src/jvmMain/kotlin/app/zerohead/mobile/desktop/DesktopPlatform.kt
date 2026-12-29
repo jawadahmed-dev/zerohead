@@ -57,6 +57,18 @@ internal fun privateFolder(path: Path): Path {
     return path
 }
 
+/** Writes a file that only this user can read. It replaces the one that is there or changes nothing. */
+internal fun privateFile(path: Path, text: String) {
+    val next = if (posix) Files.createTempFile(path.parent, "new-", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    else Files.createTempFile(path.parent, "new-", ".tmp")
+    try {
+        Files.writeString(next, text)
+        Files.move(next, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } finally {
+        Files.deleteIfExists(next)
+    }
+}
+
 /** Words by name in one file that only this user can read. A write replaces the file or changes nothing. */
 internal class WordsFile(private val path: Path) {
     fun read(): Map<String, String> {
@@ -64,16 +76,7 @@ internal class WordsFile(private val path: Path) {
         return json.decodeFromString(Files.readString(path))
     }
 
-    fun write(words: Map<String, String>) {
-        val next = if (posix) Files.createTempFile(path.parent, "new-", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        else Files.createTempFile(path.parent, "new-", ".tmp")
-        try {
-            Files.writeString(next, json.encodeToString(words))
-            Files.move(next, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(next)
-        }
-    }
+    fun write(words: Map<String, String>) = privateFile(path, json.encodeToString(words))
 
     private companion object {
         val json = Json { prettyPrint = true }
@@ -81,7 +84,7 @@ internal class WordsFile(private val path: Path) {
 }
 
 /** The computer the desktop app runs on. [folder] is the app's own. */
-class DesktopPlatform(folder: Path, override val appVersion: String) : Platform, AutoCloseable {
+class DesktopPlatform(private val folder: Path, override val appVersion: String) : Platform, AutoCloseable {
     override val serviceUrl = "https://connect.zerohead.app"
     override val deviceName: String by lazy { runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: "This computer" }
 
@@ -95,6 +98,12 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
 
     /** Writes what is not written yet. */
     override fun close() = kept.close()
+
+    /** Everything this app kept: choices, unsent words and keys. For who deletes zerohead's data too. */
+    fun forget() {
+        kept.forget()
+        for (name in listOf("settings.json", "secrets.json", "device-key.json")) Files.deleteIfExists(folder.resolve(name))
+    }
 }
 
 /** Read once, and written a moment after a change, because a draft changes with every key. */
@@ -120,6 +129,13 @@ private class KeptSettings(private val file: WordsFile) : SettingsStore, AutoClo
             words.toMap()
         }
         val _ = runCatching { file.write(now) }
+    }
+
+    @Synchronized
+    fun forget() {
+        waiting?.cancel(false)
+        waiting = null
+        words.clear()
     }
 
     override fun close() {

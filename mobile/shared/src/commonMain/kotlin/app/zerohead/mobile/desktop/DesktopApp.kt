@@ -33,6 +33,8 @@ import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.platform.rememberStill
+import app.zerohead.mobile.screens.data.DataLayer
+import app.zerohead.mobile.screens.data.RemoveEntry
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
@@ -127,7 +129,7 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
         CompositionLocalProvider(LocalDesk provides desk) {
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
-                    gate.Gate(state.local.firstOrNull { it.here }) { Opened(platform, appearance, state, gate) }
+                    DataLayer(desk, state, gate) { gate.Gate(state.local.firstOrNull { it.here }) { Opened(platform, appearance, state, gate) } }
                 }
             }
         }
@@ -158,6 +160,7 @@ private fun Nowhere(all: List<Place>, state: DesktopState) {
         Card(pad = 20.dp) {
             Text("Start zerohead on this computer. This opens by itself as soon as it runs.", color = Zh.colors.textSecondary)
         }
+        RemoveEntry()
     }
     Frame("Which one do you want to open?", "zerohead runs in more than one place on this computer") {
         Card { Column { all.forEachIndexed { at, place -> ListRow(place.name, place.note, { state.show(place) }, line = at < all.lastIndex) } } }

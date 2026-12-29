@@ -32,8 +32,12 @@ import app.zerohead.mobile.data.SpendingChanges
 import app.zerohead.mobile.data.usage
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.findSettings
+import app.zerohead.mobile.lib.settingsIndex
 import app.zerohead.mobile.lib.windowsLeft
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.data.YourDataCard
+import app.zerohead.mobile.screens.data.hasYourDataCard
+import app.zerohead.mobile.screens.data.yourDataIndex
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
 import app.zerohead.mobile.theme.Zh
@@ -92,6 +96,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val left = windowsLeft(usage.value.orEmpty(), here.all.now)
     var search by rememberSaveable { mutableStateOf("") }
     val desk = Zh.desk
+    val yourData = hasYourDataCard()
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
@@ -108,6 +113,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             })
             add(SettingsItem("updates") { UpdatesCard(here) })
             if (here.levels.hasTelemetry) add(SettingsItem("usage-statistics") { TelemetryCard(here) })
+            if (yourData) add(SettingsItem("your-data") { YourDataCard(here) })
         }
         SettingsSection.COMPANY -> if (here.company.id.isEmpty()) emptyList() else listOf(
             SettingsItem("autonomy") { SettingsLabel("What they may do alone") },
@@ -146,7 +152,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (left.isEmpty()) add("subscriptions")
         if (desk) add("this-device")
-    })
+    }, if (yourData) settingsIndex + yourDataIndex else settingsIndex)
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }
     var cardHeight by remember(anchor) { mutableIntStateOf(0) }
     // Without a company there is no bar at the bottom to leave by.
