@@ -138,6 +138,16 @@ fn parts_of(call: &Call) -> Vec<(&'static str, String)> {
     parts
 }
 
+/// Gemini CLI sends no input. The command is its title, and beside it stands "[current working
+/// directory /a] (what a model says about it)", with " [background]" behind it for a command that
+/// goes on by itself. Only in exactly this form is the part in brackets left out. In any other the
+/// whole text counts, and then the owner is asked once more.
+fn without_description<'a>(text: &'a str, folder: &str) -> Option<&'a str> {
+    let place = format!("[current working directory {folder}]");
+    let rest = text.strip_prefix(&place)?;
+    (rest.starts_with(" (") && rest.ends_with(')')).then(|| &text[..place.len()])
+}
+
 /// What makes this action this one and no other. The description of a command is a model's own
 /// words about it, and changes nothing in what runs.
 fn digest(call: &Call, folder: &str, yes: &str) -> String {
@@ -147,6 +157,14 @@ fn digest(call: &Call, folder: &str, yes: &str) -> String {
         && input.get("description").is_some_and(Value::is_string)
     {
         input.remove("description");
+    }
+    if call.kind == "execute" && call.input.is_null() {
+        for part in &mut call.content {
+            let text = part["content"]["text"].as_str();
+            if let Some(kept) = text.and_then(|text| without_description(text, folder)) {
+                part["content"]["text"] = kept.to_owned().into();
+            }
+        }
     }
     let parts = parts_of(&call);
     let said = parts
@@ -384,6 +402,26 @@ mod tests {
         // The same file, and something else done to it.
         let file = |kind: &str| of(json!({"kind": kind, "locations": [{"path": "/w/a"}]}));
         assert_ne!(file("read"), file("delete"));
+    }
+
+    /// As Gemini CLI asks: no input, the command as the title, and the rest as a text.
+    #[test]
+    fn a_command_that_comes_as_the_title_is_the_same_in_other_words() {
+        let of = |command: &str, text: &str| {
+            let update = json!({"kind": "execute", "title": command, "content": [
+                {"type": "content", "content": {"type": "text", "text": text}}]});
+            about(update, &[]).unwrap()
+        };
+        let here = "[current working directory /work]";
+        let one = of("make", &format!("{here} (Builds it)"));
+        assert_eq!(one.title, "Run a command: make");
+        let same = |text: &str| of("make", text).digest == one.digest;
+        assert!(same(&format!("{here} (Builds (all) of it)")));
+        assert!(same(here));
+        assert!(!same(&format!("{here} (Builds it) [background]")));
+        assert!(!same("[current working directory /other] (Builds it)"));
+        assert!(!same("[in /work] (Builds it)"));
+        assert_ne!(of("make all", here).digest, one.digest);
     }
 
     #[test]
