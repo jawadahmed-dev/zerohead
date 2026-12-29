@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.data.folders
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Icon
@@ -19,9 +20,17 @@ import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.delay
 
-/** Picks a folder on the computer. [onPick] gets its whole path. */
+/** Picks a folder on the computer, with the system's own dialog where this app runs on it. [onPick] gets its whole path. */
 @Composable
 fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, onPick: (String) -> Unit) {
+    val system = LocalDesk.current?.files?.takeIf { it.asks && here.onThisDisk }
+    if (system != null) {
+        LaunchedEffect(system) {
+            system.folder(title, start)?.let(onPick)
+            onClose()
+        }
+        return
+    }
     if (!here.levels.hasRemoteSettings) {
         Sheet(title, onClose, out = { PlainButton("Close", onClick = onClose) }, main = {}) { Note(ON_THE_COMPUTER) }
         return

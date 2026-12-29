@@ -39,11 +39,11 @@ class Levels(val level: Int) {
     val hasNoticeControls: Boolean get() = level >= NOTICE_CONTROLS_API_LEVEL
 
     companion object {
-        const val NOTICE_CONTROLS_API_LEVEL = 85
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80
         const val TELEMETRY_API_LEVEL = 82
         const val REACTIONS_API_LEVEL = 83
+        const val NOTICE_CONTROLS_API_LEVEL = 85
         const val AGENT_ORDER_API_LEVEL = 86
         const val TIME_LIMIT_API_LEVEL = 87
         const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88

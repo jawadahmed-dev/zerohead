@@ -13,7 +13,7 @@ class LocalFinder internal constructor(private val folder: Path?, private val os
     private val own = folder?.let { FileAccess(it) }
 
     override fun remembered(id: String): Place? = when {
-        id == HERE -> own?.let(::here)
+        id == THIS_SYSTEM -> own?.let(::here)
         os == Os.WINDOWS && id.startsWith(WSL) -> wsl(id.removePrefix(WSL))
         else -> null
     }
@@ -34,7 +34,7 @@ class LocalFinder internal constructor(private val folder: Path?, private val os
         names.map { name -> async { name.takeIf { WslAccess(name, programs).read() != null } } }.awaitAll().filterNotNull()
     }
 
-    private fun here(source: AccessSource) = Place(HERE, "This computer", if (os == Os.WINDOWS) "Windows" else null) { openLocal(source, http) }
+    private fun here(source: AccessSource) = Place(THIS_SYSTEM, "This computer", if (os == Os.WINDOWS) "Windows" else null) { openLocal(source, http) }
 
     private fun wsl(name: String): Place {
         val source = WslAccess(name, programs)
@@ -42,7 +42,6 @@ class LocalFinder internal constructor(private val folder: Path?, private val os
     }
 
     private companion object {
-        const val HERE = "here"
         const val WSL = "wsl/"
     }
 }

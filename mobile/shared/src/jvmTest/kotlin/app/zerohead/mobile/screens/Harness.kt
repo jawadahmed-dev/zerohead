@@ -266,7 +266,8 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
     }
 
     private fun presses(node: SemanticsNode, wrong: MutableList<String>) {
-        if (SemanticsActions.OnClick in node.config) {
+        // A link among words is as high as its line, and its paragraph says its words.
+        if (SemanticsActions.OnClick in node.config && node.config.none { it.key.name == "LinkTestMarker" }) {
             val least = finger * density - 1
             if (node.size.width < least || node.size.height < least) wrong += "“${words(node)}” is ${node.size.width / density} by ${node.size.height / density} dp"
             if (words(node).isBlank()) wrong += "something to press at ${node.positionInRoot} has no name"

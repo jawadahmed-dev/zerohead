@@ -5,6 +5,7 @@ import app.zerohead.mobile.model.OpenRouterStatus
 import app.zerohead.mobile.model.UpdateStatus
 import app.zerohead.mobile.model.WaitingRuns
 import app.zerohead.mobile.rpc.ServerEvent
+import kotlinx.serialization.json.put
 
 val Computer.install get() = InstallApi(this)
 val CompanyApi.waiting get() = WaitingApi(this)
@@ -16,6 +17,14 @@ class InstallApi internal constructor(private val computer: Computer) {
     suspend fun openRouter(): OpenRouterStatus = computer.read("openrouter.status").whole()
 
     suspend fun updates(): UpdateStatus = computer.read("update.status").whole()
+
+    /* A phone only reads. The desktop app also does these. */
+
+    suspend fun checkForUpdate(): UpdateStatus = computer.change("update.check").whole()
+
+    suspend fun update(): UpdateStatus = computer.change("update.apply").whole()
+
+    suspend fun updateMode(mode: String): UpdateStatus = computer.change("update.set_mode") { put("mode", mode) }.whole()
 }
 
 /** The runs of one company that wait for something of the computer's. */
