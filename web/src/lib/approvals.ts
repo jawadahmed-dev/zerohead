@@ -1,6 +1,6 @@
 import { isApiError } from "../api/types";
 import { externalLine } from "./connectors";
-import { stripInlineMarkdown } from "./inbox";
+import { plainLine } from "./inbox";
 import { parseTrackerWriteRequest, TRACKER_WRITE_KIND, trackerWriteSummary } from "./trackers";
 
 /** Default path where the server writes a decision into company memory. */
@@ -106,15 +106,6 @@ export interface ApprovalAsk {
   moreBlocks: number;
 }
 
-/** Markdown marks removed, so a heading or a list item reads as a sentence. */
-function plainText(markdown: string): string {
-  return markdown
-    .split("\n")
-    .map((line) => stripInlineMarkdown(line.trim()))
-    .filter(Boolean)
-    .join(" ");
-}
-
 function firstSentence(text: string, max = 240): string {
   const match = /^(.+?[.!?])(\s|$)/.exec(text);
   const sentence = match ? match[1]! : text;
@@ -155,6 +146,6 @@ export function approvalAsk(approval: {
   const command = fence ? fence[1]!.trim() || null : null;
   const blocks = approval.details.match(/```[^\n]*\n[\s\S]*?```/g)?.length ?? 0;
   const rest = fence ? approval.details.replace(fence[0], " ") : approval.details;
-  const reason = firstSentence(plainText(rest));
+  const reason = firstSentence(plainLine(rest));
   return { reason: reason || "The agent gave no details.", command, moreBlocks: Math.max(0, blocks - 1) };
 }

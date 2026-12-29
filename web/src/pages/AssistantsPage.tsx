@@ -65,6 +65,7 @@ import { PickRow } from "../components/ticket";
 import { Button, Field, InlineAlert, Input, Textarea } from "../components/ui";
 import { agoWords } from "../lib/agentsState";
 import { formatErrorMessage } from "../lib/errors";
+import { plainLine } from "../lib/inbox";
 import { formatMoneyE7 } from "../lib/money";
 import { useNow } from "../lib/useNow";
 import { describeRun, errorWords, latestStep, spanWords, stepText } from "../lib/whatHappened";
@@ -695,7 +696,7 @@ export function AssistantsPage() {
                           </span>
                         </span>
                         {thread.last_preview ? (
-                          <span className="assistants-thread-preview">{thread.last_preview}</span>
+                          <span className="assistants-thread-preview">{plainLine(thread.last_preview)}</span>
                         ) : null}
                       </Link>
                     </li>

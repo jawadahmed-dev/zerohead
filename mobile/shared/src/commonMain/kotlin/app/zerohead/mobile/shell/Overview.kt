@@ -190,6 +190,12 @@ class Overview internal constructor(
     /** All agents in the order of the org tree. */
     val inOrder: List<Agent> by derivedStateOf { agentsByTeam(agentList, teams.value.orEmpty()).flatMap { it.agents } }
 
+    /** The order the computer has just saved, at once and not only after the list was read again. */
+    internal fun arranged(ids: List<String>) {
+        agents.value = agents.value?.sortedBy { agent -> ids.indexOf(agent.id).takeIf { it >= 0 } ?: ids.size }
+        agents.refresh()
+    }
+
     /** How many things each agent waits for. */
     val needsOf: Map<String, Int> by derivedStateOf { needsByAgent(result?.needs.orEmpty()) }
 

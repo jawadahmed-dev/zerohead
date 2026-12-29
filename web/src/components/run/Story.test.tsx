@@ -101,6 +101,22 @@ describe("Story", () => {
     expect(wrapper.querySelector(".said-summary")).not.toBeNull();
   });
 
+  it("shows what an agent said without Markdown marks, also when the line was cut in the middle of one", () => {
+    const { container } = renderStory([
+      { key: "one", at: NOW, tone: "said", parts: [{ kind: "text", text: "**Done.** The `price list` is sent." }], did: [] },
+      {
+        key: "two",
+        at: NOW,
+        tone: "said",
+        parts: [{ kind: "text", text: "**Three suppliers…" }],
+        full: "**Three suppliers answered.**\n\n- One is late",
+        did: [],
+      },
+    ]);
+    const lines = [...container.querySelectorAll(".said")].map((line) => line.textContent);
+    expect(lines).toEqual(["Done. The price list is sent.", "Three suppliers answered.Show all"]);
+  });
+
   it("keeps failed and soft system passages as plain safe text with whitespace preserved when expanded", async () => {
     const user = userEvent.setup();
     const failedFull = "Failed after 2 min.\n**not bold**\n- not a list\n[not link](https://example.com)";

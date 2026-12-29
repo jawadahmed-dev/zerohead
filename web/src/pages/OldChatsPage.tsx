@@ -20,6 +20,7 @@ import { UiBlockStream } from "../components/ui-blocks";
 import { agoWords } from "../lib/agentsState";
 import { chatPath } from "../lib/botChats/address";
 import { formatErrorMessage } from "../lib/errors";
+import { plainLine } from "../lib/inbox";
 import { useNow } from "../lib/useNow";
 import "../styles/chat.css";
 
@@ -63,7 +64,7 @@ export default function OldChatsPage() {
               aria-current={current === chat ? "page" : undefined}
               className="block space-y-1 rounded-[var(--rounded-control)] p-2 hover:bg-[var(--hover)] aria-[current=page]:bg-[var(--current)]">
               <p className="truncate text-sm font-semibold" dir="auto">{chat.title}</p>
-              <p className="truncate text-xs text-[var(--text-secondary)]" dir="auto">{chat.last_preview || "Empty chat"}</p>
+              <p className="truncate text-xs text-[var(--text-secondary)]" dir="auto">{plainLine(chat.last_preview ?? "") || "Empty chat"}</p>
               <p className="truncate text-xs text-[var(--text-muted)]">
                 {chat.archived_at != null && "Archived · "}{chat.company_name ?? "Independent"} · {agoWords(chat.last_message_at, now)}
               </p>

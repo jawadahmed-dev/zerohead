@@ -32,6 +32,7 @@ import app.zerohead.mobile.lib.describeRun
 import app.zerohead.mobile.lib.errorFirst
 import app.zerohead.mobile.lib.latestStep
 import app.zerohead.mobile.lib.money
+import app.zerohead.mobile.lib.plainLine
 import app.zerohead.mobile.lib.rawLines
 import app.zerohead.mobile.lib.runAnswer
 import app.zerohead.mobile.lib.spanWords
@@ -189,7 +190,7 @@ private fun RunList(here: Here, width: Dp) {
                     approval != null -> "Asked you to approve: ${approval.title}"
                     run.fell -> errorFirst(run.error)
                     run.status == "queued" -> "Waiting to start."
-                    run.status == "succeeded" -> run.resultText?.replace(Regex("\\s+"), " ")?.trim()
+                    run.status == "succeeded" -> run.resultText?.let(::plainLine)
                     else -> null
                 }
                 val state = runState(run, here.all.now, approval != null)
