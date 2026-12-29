@@ -24,6 +24,7 @@ import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.chats.ChatsRoute
 import app.zerohead.mobile.screens.connectors.ConnectorsRoute
@@ -44,7 +45,7 @@ import app.zerohead.mobile.theme.Appearance
 
 /** This phone with the computer it opened: what is the same in every company. */
 @Stable
-class Phone(val account: Account, val stage: Stage.Open, val appVersion: String, val appearance: Appearance) {
+class Phone(val account: Account, val stage: Stage.Open, val appVersion: String, val appearance: Appearance, val platform: Platform) {
     val computer: Computer get() = stage.api
 
     /** The version whose "What's new" was put away. */

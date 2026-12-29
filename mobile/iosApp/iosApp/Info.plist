@@ -4,6 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>zerohead checks that it is you before it changes who can open your computers.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use the microphone to dictate text in zerohead.</string>
 	<key>UILaunchScreen</key>

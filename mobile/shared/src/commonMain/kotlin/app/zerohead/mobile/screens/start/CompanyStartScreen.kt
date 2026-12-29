@@ -28,7 +28,7 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
     val paired = phone.stage.signIn.paired
     var leaving by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
-    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
+    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
         else {
             Card {
@@ -37,7 +37,8 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
             }
             PlainButton("Start with a bot") { mode = null }
         }
-        if (paired) PlainButton("Forget this computer") { leaving = true }
+        if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
+        else if (paired) PlainButton("Forget this computer") { leaving = true }
     }
     if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
 }

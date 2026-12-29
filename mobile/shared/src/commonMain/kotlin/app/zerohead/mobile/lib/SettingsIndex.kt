@@ -3,8 +3,17 @@ package app.zerohead.mobile.lib
 /** One setting by its name on the screen, with other words an owner may look for. [card] is where it is in its [section]. */
 data class SettingEntry(val section: String, val card: String, val label: String, val words: String)
 
-/** What the search in Settings knows (`SETTINGS_INDEX` in `web/src/lib/settings.ts`). A new setting goes in here too. */
-val settingsIndex = listOf(
+/**
+ * What the search in Settings knows: `SETTINGS_INDEX` in `web/src/lib/settings.ts`, and [accountSettings],
+ * which the web app does not have. A new setting goes in here too.
+ */
+val settingsIndex: List<SettingEntry> get() = webSettings + accountSettings
+
+internal val accountSettings = listOf(
+    SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer"),
+)
+
+internal val webSettings = listOf(
     SettingEntry("general", "appearance", "Appearance", "theme look dark light colour color night ashfall photocopy"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),
     SettingEntry("general", "runs-per-hour", "Runs per agent per hour", "limit hourly speed"),
