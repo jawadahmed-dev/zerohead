@@ -396,6 +396,9 @@ struct MeComputer {
     user_id: String,
 }
 
+/// The newest entry a device has, and the entries it brings.
+type BroughtTrust = (Option<[u8; 32]>, Vec<Vec<u8>>);
+
 #[derive(Deserialize)]
 pub(crate) struct HandshakePayload {
     pub(crate) access_pass: String,
@@ -406,7 +409,7 @@ pub(crate) struct HandshakePayload {
 }
 impl HandshakePayload {
     /// What the device says about its list. `None` when that cannot be read.
-    fn trust(&self) -> Option<(Option<[u8; 32]>, Vec<Vec<u8>>)> {
+    fn trust(&self) -> Option<BroughtTrust> {
         let head = match &self.trust_head {
             Some(head) => Some(account::hash_from_hex(head)?),
             None => None,
