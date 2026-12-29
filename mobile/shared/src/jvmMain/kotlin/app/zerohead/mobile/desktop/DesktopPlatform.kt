@@ -91,6 +91,13 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
 
     override val secrets: SecretStore = FileSecrets(WordsFile(folder.resolve("secrets.json")))
     override val deviceKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("device-key.json"))))
+    override val system = if (Os.now == Os.MAC) "macos" else Os.now.name.lowercase()
+    override val accountKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("account-key.json"))))
+    override val signingKeys = app.zerohead.mobile.presence.DesktopSigningKeys(
+        folder.resolve("approval-key.json"),
+        app.zerohead.mobile.presence.PresenceHelper(DesktopHelpers.find("zerohead-presence")),
+        DesktopWindow::handle,
+    )
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit): HttpClient = HttpClient(OkHttp) { configure() }
 
