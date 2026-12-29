@@ -129,7 +129,7 @@ private fun Everything(here: Here) {
     // Only a window has room for tiles beside each other.
     val all: @Composable (Int) -> Unit = { columns -> Screen(wide = if (desk) Wide.LIST else Wide.WORDS) {
         if (desk) item(key = "head") {
-            Head(columns > 2, { Input(search, { search = it }, "Search everything", it, placeholder = "Search everything") },
+            Head(columns, { Input(search, { search = it }, "Search everything", it, placeholder = "Search everything") },
                 { Select("Made by", makers, maker, { maker = it }, compact = true) }, { here.go(NewMemoryPageRoute()) })
             if (problem != null) Failed(problem, modifier = Modifier.padding(top = 16.dp), onRetry = again)
             else if (loading) Loading("Loading.")
@@ -188,11 +188,11 @@ private fun nothing(filtered: Boolean) = if (filtered) "Nothing here matches." e
 
 /** The Library's name, and what is over its tiles: on one line, or on two where it is a narrow list. */
 @Composable
-private fun Head(wide: Boolean, search: @Composable (Modifier) -> Unit, maker: @Composable () -> Unit, write: () -> Unit) {
+private fun Head(columns: Int, search: @Composable (Modifier) -> Unit, maker: @Composable () -> Unit, write: () -> Unit) {
     val title: @Composable (Modifier) -> Unit = { Text("Library", it.semantics { heading() }, Zh.type.say) }
     val add: @Composable () -> Unit = { MainButton("Write a page", icon = Lucide.Plus, onClick = write) }
     val line = Arrangement.spacedBy(12.dp)
-    if (wide) Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
+    if (columns > 2) Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
         title(Modifier.weight(1f))
         search(Modifier.width(300.dp))
         maker()
@@ -202,7 +202,11 @@ private fun Head(wide: Boolean, search: @Composable (Modifier) -> Unit, maker: @
             title(Modifier.weight(1f))
             add()
         }
-        Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
+        // Beside an open page there is no room for both in one line.
+        if (columns == 1) {
+            search(Modifier)
+            maker()
+        } else Row(Modifier.fillMaxWidth(), line, Alignment.CenterVertically) {
             search(Modifier.weight(1f))
             maker()
         }

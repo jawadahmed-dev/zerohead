@@ -291,6 +291,11 @@ internal fun DeskCanvas(
                                     }
                                     change.consume()
                                 }
+                                // Two fingers on a trackpad, where the system says so. Elsewhere it sends the wheel.
+                                PointerEventType.ScaleChange -> {
+                                    if (change.scaleFactor > 0f) turn(change.scaleFactor, point)
+                                    change.consume()
+                                }
                                 else -> Unit
                             }
                         }
