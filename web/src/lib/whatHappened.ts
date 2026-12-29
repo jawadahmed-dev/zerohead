@@ -103,7 +103,7 @@ export function shortPath(path: string, base?: string | null): string {
   return clean;
 }
 
-function shorten(text: string, max: number): string {
+export function shorten(text: string, max: number): string {
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
   const space = cut.lastIndexOf(" ");

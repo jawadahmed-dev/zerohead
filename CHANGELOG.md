@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- One-line previews of what an agent said no longer show Markdown marks such as `**`, on Today and in the lists.
+- One-line previews of what an agent said no longer show Markdown marks such as `**`, on Today, in the lists and in a task's history.
 - **Every week** in Tasks fits narrower windows and a wide sidebar. Its button no longer lies on the choices beside it.
 
 ## [0.41.0] - 2026-12-29
