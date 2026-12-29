@@ -140,7 +140,9 @@ internal fun HandoffCard(here: Here, ask: BotAsk, bot: String, refresh: () -> Un
     var shown by remember(ask.id) { mutableStateOf(false) }
     LaunchedEffect(beside?.work) {
         val now = beside?.work == ask.id
-        if (shown && !now && beside?.work == null) val _ = runCatching { opener.requestFocus() }
+        if (shown && !now && beside?.work == null) {
+            val _ = runCatching { opener.requestFocus() }
+        }
         shown = now
     }
     if (together) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
