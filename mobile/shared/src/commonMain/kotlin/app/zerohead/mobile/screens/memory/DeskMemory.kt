@@ -42,6 +42,7 @@ import app.zerohead.mobile.desktop.LocalPane
 import app.zerohead.mobile.desktop.OnKey
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.lib.DiffKind
+import app.zerohead.mobile.lib.DiffLine
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.diffLines
 import app.zerohead.mobile.model.MemoryChange
@@ -108,6 +109,7 @@ internal fun DeskEditor(
     LaunchedEffect(other != null) { theirs = other != null }
     var leaving by remember { mutableStateOf(false) }
     val leave = { if (changed) leaving = true else cancel() }
+    app.zerohead.mobile.desktop.HoldRestart { changed }
     OnKey(Shortcut.SAVE) { true.also { if (canSave && !busy) save() } }
     OnKey(Shortcut.CLOSE) { true.also { if (!busy) leave() } }
     Column(Modifier.fillMaxSize().padding(horizontal = sides).padding(top = 18.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
@@ -177,8 +179,10 @@ private fun Paper(text: String, onText: (String) -> Unit, enabled: Boolean) {
 
 /** What a change did. What it took away is struck through as well as marked, and a screen reader hears both. */
 @Composable
-internal fun DiffText(diff: String, modifier: Modifier = Modifier) {
-    val lines = remember(diff) { diffLines(diff) }
+internal fun DiffText(diff: String, modifier: Modifier = Modifier) = DiffText(remember(diff) { diffLines(diff) }, modifier)
+
+@Composable
+internal fun DiffText(lines: List<DiffLine>, modifier: Modifier = Modifier) {
     val colors = Zh.colors
     if (lines.isEmpty()) return Note("No text changes.", modifier)
     Column(modifier.fillMaxWidth().clip(ControlShape).border(1.dp, colors.line, ControlShape).padding(vertical = 6.dp).semantics { contentDescription = "What changed" }) {

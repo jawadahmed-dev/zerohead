@@ -244,6 +244,9 @@ class Account(
         else stage = Stage.SignedOut
     }
 
+    /** Who used this device last, for the page that asks to sign in. */
+    suspend fun knownEmail(): String? = unfinished() ?: platform.saved<SavedMembership>(MEMBERSHIP)?.email ?: platform.saved<SignIn>(SIGN_IN)?.email
+
     /** Whether there is an older sign-in to go back to. */
     suspend fun hasOld(): Boolean = member == null && (platform.saved<SignIn>(SIGN_IN) != null || platform.saved<SavedMembership>(MEMBERSHIP) != null)
 
@@ -300,9 +303,6 @@ class Account(
         val before = platform.saved<SignIn>(SIGN_IN) ?: return false
         if (!before.isKnown() || before.email?.equals(session.email, ignoreCase = true) == false) return false
         platform.forgetEntering()
-        if (before.token != session.token) {
-            val _ = runCatching { connect.signOut(session) }
-        }
         notice = "Your account has no list of devices yet. Sign in with zerohead on your computer first. Until then everything here works as before."
         start()
         return true
@@ -315,7 +315,7 @@ class Account(
 
     private suspend fun entered(entered: Entered) {
         forgetOld()
-        notice = null
+        notice = if (entered.left) "Not everything that you ticked as lost could be taken out of your account. Open Account and devices and remove it there." else null
         newCode = entered.code
         join(entered.member)
         goHome(null)
@@ -404,19 +404,22 @@ class Account(
         member?.refresh()
     }
 
-    /** Adds the zerohead on this computer to the account. Null when it is done, and otherwise what waits for a trusted device. */
-    suspend fun addThisComputer(): Joiner? {
+    /**
+     * Adds the zerohead on this computer to the account. Null when it is done, and otherwise what waits for a
+     * trusted device. [accepted]: the person said here that this account may use what was used with another one.
+     */
+    suspend fun addThisComputer(accepted: Boolean = false): Joiner? {
         val member = checkNotNull(member)
         val beside = checkNotNull(platform.beside)
         if (member.state.value.mayApprove) {
-            member.addComputer(beside)
+            member.addComputer(beside, accepted)
             return null
         }
         val record = checkNotNull(member.state.value.self).record
         return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, now, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
             member.take(joined.entries)
             check(member.state.value.list.knows(joined.list.head))
-            joined.computer?.let { member.attachLater(it) }
+            joined.computer?.let { member.attachLater(it.copy(accepted = accepted)) }
             platform.save<SavedJoin>(JOINING_COMPUTER, null)
             attachBeside(member)
         }
@@ -428,7 +431,7 @@ class Account(
      */
     suspend fun signOut(stopAgents: Boolean = true, anyway: Boolean = false) = stay {
         val member = member ?: return@stay
-        val runsAgents = member.state.value.run { list.hosts.any { it.record.app == saved.keyId } }
+        val runsAgents = member.state.value.mine.isNotEmpty()
         try {
             if (member.state.value.standing == Standing.IN) member.leave(stopAgents)
         } catch (error: CancellationException) {
@@ -452,7 +455,7 @@ class Account(
     suspend fun deleteAccount(session: AccountSession, stopAgents: Boolean) = stay {
         val member = checkNotNull(member)
         member.deleteAccount(session, stopAgents)
-        val runsAgents = member.state.value.run { list.hosts.any { it.record.app == saved.keyId } }
+        val runsAgents = member.state.value.mine.isNotEmpty()
         if (runsAgents) tellBeside(stopAgents)
         forgetMember()
         notice = "Your account is deleted. Everything on your computers is still there."

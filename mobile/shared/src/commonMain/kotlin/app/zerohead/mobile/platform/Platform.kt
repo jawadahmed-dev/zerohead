@@ -1,6 +1,7 @@
 package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.AgreementKey
+import app.zerohead.mobile.trust.Hex
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 
@@ -111,6 +112,13 @@ interface ServerBeside {
      * proves that the first list of an older account is made by its owner (PROTOCOL.md §18.3).
      */
     suspend fun linkCredential(service: String): String? = null
+
+    /**
+     * `account.trust_new_list`: the person at this computer lets this account and this list use what is here.
+     * Only `Member.attach` calls it, right before [attach]: by then the list has this computer, so the number was
+     * compared or this app signed the entry itself (`plan/61-build-plan.md` §2, "When a number is needed").
+     */
+    suspend fun trust(accountId: String, listId: Hex)
 
     /** `account.attach`: [entries] is the whole list as base64url, and [credential] the computer's own. */
     suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>)

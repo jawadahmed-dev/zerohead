@@ -20,7 +20,10 @@ import app.zerohead.mobile.shell.Section
 import kotlin.math.roundToInt
 
 /** Where a screen is opened: over the first one of a section, or that one itself. */
-internal class Opening(val section: Section, val route: Any? = null)
+internal class Opening(val section: Section, val route: Any? = null, /** What the computer answers here instead. */ val with: Map<String, String> = emptyMap())
+
+/** Something that comes up only after more than one press. [open] does those. */
+internal class Shown(val at: Opening, val open: TestPhone.() -> Unit)
 
 /** Not pressed on the walk, because what they open is not the app's. */
 private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "Attach media", "Choose a file", "Choose file", "Import file")
@@ -28,18 +31,28 @@ private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "At
 /** Only a way out of a dialog, which Esc tries for each of them. */
 private val WAYS_OUT = setOf("Cancel", "Close", "Go back", "Not now", "Done", "Back")
 
+/** Goes once through what is on top with Tab, in a test that brought it up for something else. */
+internal fun TestPhone.stops(where: String, desk: Desk) {
+    val keyboard = Keyboard(this, desk)
+    keyboard.around(where)
+    check(keyboard.wrong.isEmpty()) { keyboard.wrong.joinToString("\n") }
+}
+
 /**
  * Somebody who has only a keyboard. It opens a screen, goes through it with Tab, presses everything
  * with Enter, and does the same in each dialog and menu that comes up. What is wrong is collected, so
  * that one run says all of it.
  */
-internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) {
+internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
     val wrong = linkedSetOf<String>()
 
     /** The names of the dialogs and menus that came up. */
     val opened = linkedSetOf<String>()
+
+    /** What was there at first and could not be found again, because something before it changed the screen. */
+    val missed = linkedSetOf<String>()
     private val ui get() = phone.ui
-    private val here: Here get() = checkNotNull(at.desk.here)
+    private val here: Here get() = checkNotNull(desk.here)
 
     private fun layers(): List<SemanticsNode> = ui.onAllNodes(isRoot()).fetchSemanticsNodes()
 
@@ -89,7 +102,7 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
     private fun inside(node: SemanticsNode) = layers().size > 1 || mine(node)
 
     /** Tab through all of the top layer, once around. Gives the names of all that is in it. */
-    private fun around(where: String): Set<String> {
+    fun around(where: String): Set<String> {
         ui.waitForIdle()
         val used = layers().last().used().filter(::inside)
         for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
@@ -180,11 +193,18 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
     /** Presses each of [names] with Enter. [back] makes the screen what it was. */
     private fun press(where: String, names: Iterable<String>, deep: Int = 0, direct: Boolean = false, back: () -> Unit) {
         val floor = layers().size
-        for (name in names) {
+        val todo = ArrayDeque(names.toList())
+        val known = names.toMutableSet()
+        while (todo.isNotEmpty()) {
+            val name = todo.removeFirst()
             if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
             if (deep > 0 && name in WAYS_OUT) continue
             if (layers().size != floor) back()
-            val node = reach(name) ?: run { back(); reach(name) } ?: continue
+            val node = reach(name) ?: run { back(); reach(name) }
+            if (node == null) {
+                if (deep == 0) missed += name
+                continue
+            }
             if (SemanticsActions.OnClick !in node.config || SemanticsActions.SetText in node.config) continue
             if (!take(node)) {
                 wrong += "$where: “$name” does not take the focus"
@@ -216,6 +236,8 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                 if (layers().size == under + 1) {
                     val over = place()
                     esc()
+                    // It stood in the place of another one, which is there again.
+                    if (instead && layers().size == under + 1 && title(layers().last()) == before) esc()
                     if (layers().size != under) wrong += "$inner: Esc closes ${if (layers().size > under) "nothing" else "more than the top"}"
                     if (place() != over) wrong += "$inner: Esc also leaves the screen under it"
                     val holds = focused()?.let(::name)
@@ -225,18 +247,33 @@ internal class Keyboard(private val phone: TestPhone, private val at: TestDesk) 
                     } else if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
                 }
             } else if (place() != stood || now.size < floor) back()
+            // Something was folded out.
+            else for (more in now.last().used().filter(::inside).map(::name)) if (known.add(more)) todo.addFirst(more)
         }
     }
 
-    /** One screen: all of it with Tab, then each thing on it with Enter. [but] was pressed before. */
-    fun walk(opening: Opening, but: Set<String> = emptySet()): Set<String> {
+    /** What is on top now: its stops, and Esc. */
+    fun shown(where: String) {
+        val before = layers()
+        val title = title(before.last())
+        if (before.size > 1) opened += title
+        around(if (before.size > 1) "$where > $title" else where)
+        if (before.size == 1) return
+        esc()
+        val now = layers()
+        if (now.size >= before.size && title(now.last()) == title) wrong += "$where > $title: Esc closes nothing"
+        if (now.size < before.size - 1) wrong += "$where > $title: Esc closes more than the top"
+    }
+
+    /** One screen: all of it with Tab, then each thing on it with Enter, or [only] these. [but] was pressed before. */
+    fun walk(opening: Opening, but: Set<String> = emptySet(), only: Set<String>? = null): Set<String> {
         val where = opening.route?.let { it::class.simpleName } ?: opening.section.label
         val floor = layers().size
         open(opening)
         val over = layers().size > floor
         if (over) opened += title(layers().last())
         mine = { it.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
-        val names = around(where) - but
+        val names = only ?: (around(where) - but)
         press(where, names, if (over) 1 else 0, over) {
             while (layers().size > floor) esc()
             open(opening)

@@ -101,6 +101,9 @@ internal class Outbox(
         ports = next
     }
 
+    /** A message is on its way, and a restart now would leave open whether it arrived. */
+    val sends: Boolean get() = messages.any { it.state == OutState.SENDING }
+
     fun of(chat: String): List<Outgoing> = messages.filter { it.chat == chat }
 
     fun add(message: Outgoing) {

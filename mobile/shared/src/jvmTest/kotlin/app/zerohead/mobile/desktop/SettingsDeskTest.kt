@@ -28,7 +28,78 @@ internal val SETTINGS_DESK = SETTINGS_ANSWERS + mapOf(
     "connectors.test" to """{"ok":true,"tools":[{"name":"list_issues","description":"Lists issues.","read_only":true},{"name":"create_issue","description":"Writes an issue.","read_only":false}],"skipped_total":0}""",
 )
 
+/** A mailbox through Composio, with a trigger that waits for a yes. */
+internal val MAIL = SETTINGS_DESK + mapOf(
+    "connectors.list" to """{"connectors":[{"id":"k3","kind":"composio","name":"Gmail","enabled":true,"approval":{"type":"all_except","tools":["GMAIL_FETCH"]},"disabled_tools":["GMAIL_DELETE"],"composio":{"toolkit":"gmail","account_status":"active","version":"20251201_00"}}]}""",
+    "composio.toolkit_tools" to """{"pinned_version":"20251201_00","skipped_total":1,"skipped":[{"name":"GMAIL ODD NAME","reason":"bad_name"}],"tools":[{"name":"GMAIL_FETCH","description":"Reads mail.","read_only":true},{"name":"GMAIL_SEND","description":"Sends mail.","read_only":false},{"name":"GMAIL_DELETE","description":"","read_only":false}]}""",
+    "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
+    "composio.accounts" to """{"accounts":[],"calls_this_month":12}""",
+    "triggers.list" to """{"triggers":[{"id":"r1","connector_id":"k3","toolkit":"gmail","name":"New message","rule":"create_task","agent_id":"a1","resume":"owner","paused":false,"per_day":5,"tasks_today":5,"last_event_at":${System.currentTimeMillis() - 600_000},"held":{"cap":"day","limit":5,"since":${System.currentTimeMillis() - 900_000}}}]}""",
+    "triggers.events" to """{"events":[{"id":"e1","summary":"A letter from the museum","outcome":"held_by_cap","received_at":${System.currentTimeMillis() - 600_000},"payload":{"from":"museum"}}]}""",
+    "connectors.calls" to """{"calls":[{"id":"c1","agent_id":"a1","exposed_name":"x_gmail_GMAIL_SEND","started_at":${System.currentTimeMillis() - 60_000},"duration_ms":1240,"status":"ok","approved":true}]}""",
+)
+
 class SettingsDeskTest {
+    @Test
+    fun onlyAutomaticMayBringTheServiceAlong() {
+        for (mode in listOf("off", "notify", "auto")) {
+            val system = object : DeskSystem by DeskSystem.None {
+                override val followsUpdates = true
+                override val appUpdate = AppUpdate.Service("0.36.0")
+                var heard: Boolean? = null
+                override fun service(version: String, automatic: Boolean): Boolean {
+                    heard = automatic
+                    return true // Even a mistaken request must not override the owner's choice.
+                }
+            }
+            val status = answers.getValue("update.status").replace("notify", mode)
+            openDesk(answers + ("update.status" to status), system = system) {
+                waitFor("the update mode") { system.heard != null }
+                assertEquals(mode == "auto", system.heard)
+                if (mode == "auto") sent("update.apply") else {
+                    see("zerohead 0.36.0 is available.")
+                    assertTrue(computer.params("update.apply").isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theAppUpdateWaitsForUnsentWork() {
+        var restarted = false
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Ready { restarted = true }
+        }
+        openDesk(answers, system = system) { at ->
+            see("The app is updated when you quit it.")
+            val recording = { true }
+            main { at.desk.holds.add(recording) }
+            waitFor("recording") { !enabled("Restart now") }
+            assertFalse(restarted)
+            main { at.desk.holds.remove(recording) }
+            waitFor("recording ended") { enabled("Restart now") }
+            press("Restart now")
+            assertTrue(restarted)
+        }
+    }
+
+    @Test
+    fun aPackageIsDownloadedOnlyOnAPress() {
+        var downloads = 0
+        var later = false
+        val system = object : DeskSystem by DeskSystem.None {
+            override val appUpdate = AppUpdate.Package("0.42.0", { downloads++ }, { later = true })
+        }
+        openDesk(answers, system = system) {
+            see("zerohead 0.42.0 is ready to install.")
+            assertEquals(0, downloads)
+            press("Download")
+            assertEquals(1, downloads)
+            press("Not now")
+            assertTrue(later)
+        }
+    }
+
     private fun TestPhone.settings(section: String = "General") {
         see("need you")
         press("Settings")
@@ -90,20 +161,10 @@ class SettingsDeskTest {
 
     @Test
     fun anAppSaysWhatItsBotsMayDoAndWhatItsTriggersDid() {
-        val now = System.currentTimeMillis()
         val open: TestPhone.() -> Unit = { see("need you"); press("More"); press("Connectors"); press("Gmail"); see("What your bots may do") }
-        val mail = SETTINGS_DESK + mapOf(
-            "connectors.list" to """{"connectors":[{"id":"k3","kind":"composio","name":"Gmail","enabled":true,"approval":{"type":"all_except","tools":["GMAIL_FETCH"]},"disabled_tools":["GMAIL_DELETE"],"composio":{"toolkit":"gmail","account_status":"active","version":"20251201_00"}}]}""",
-            "composio.toolkit_tools" to """{"pinned_version":"20251201_00","skipped_total":1,"skipped":[{"name":"GMAIL ODD NAME","reason":"bad_name"}],"tools":[{"name":"GMAIL_FETCH","description":"Reads mail.","read_only":true},{"name":"GMAIL_SEND","description":"Sends mail.","read_only":false},{"name":"GMAIL_DELETE","description":"","read_only":false}]}""",
-            "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
-            "composio.accounts" to """{"accounts":[],"calls_this_month":12}""",
-            "triggers.list" to """{"triggers":[{"id":"r1","connector_id":"k3","toolkit":"gmail","name":"New message","rule":"create_task","agent_id":"a1","resume":"owner","paused":false,"per_day":5,"tasks_today":5,"last_event_at":${now - 600_000},"held":{"cap":"day","limit":5,"since":${now - 900_000}}}]}""",
-            "triggers.events" to """{"events":[{"id":"e1","summary":"A letter from the museum","outcome":"held_by_cap","received_at":${now - 600_000},"payload":{"from":"museum"}}]}""",
-            "connectors.calls" to """{"calls":[{"id":"c1","agent_id":"a1","exposed_name":"x_gmail_GMAIL_SEND","started_at":${now - 60_000},"duration_ms":1240,"status":"ok","approved":true}]}""",
-        )
-        everyWindow("app-page", mail) { open() }
-        everyWindow("app-page-triggers", mail) { open(); scrollLast("creates no task until you let it") }
-        openDesk(mail) {
+        everyWindow("app-page", MAIL) { open() }
+        everyWindow("app-page-triggers", MAIL) { open(); scrollLast("creates no task until you let it") }
+        openDesk(MAIL) {
             open()
             see("Everything needs your approval except: GMAIL_FETCH.")
             scrollLast("2 of 3 tools can be used.")

@@ -26,6 +26,7 @@ import type {
 } from "../../components/bots/handoffs/handoffTypes";
 import type { StopReach } from "../../components/bots/handoffs/handoffWords";
 import type { Go } from "../../components/bots/types";
+import { isToolQuestion } from "../connectors";
 import { STEP_WORDS } from "./rows";
 import { waitHold } from "./wait";
 
@@ -286,8 +287,12 @@ export function askSettled(approval: Approval): Settled<QuestionAnswer | "ended"
 
 // ---- A step outside in work another bot asked for -------------------------------
 
-/** It goes out, in work another bot asked for: then every word of it is shown before Approve. */
-export const isAskedOutside = (approval: Pick<Approval, "handoff">): boolean => approval.handoff?.destination !== undefined;
+/**
+ * It goes out, in work another bot asked for, or a bot's own tool asks before it does something: then
+ * every word of it is shown before Approve.
+ */
+export const isAskedOutside = (approval: Pick<Approval, "handoff" | "external">): boolean =>
+  approval.handoff?.destination !== undefined || isToolQuestion(approval.external);
 
 export function outsideAction(
   approval: Approval,
@@ -295,16 +300,18 @@ export function outsideAction(
   payload: ApprovalPayload | undefined,
   content: OutsideContent,
 ): OutsideAction | null {
-  const { handoff } = approval;
-  if (!handoff) return null;
+  const { handoff, external } = approval;
+  const tool = isToolQuestion(external) ? external?.connector_name : undefined;
+  if (!handoff && !tool) return null;
   return {
     id: approval.id,
     title: approval.title.trim() || `${bot} asks for your approval`,
     bot,
-    for: handoff.asked_by.map(({ name }) => name),
-    task: handoff.task_title,
-    task_number: handoff.task_number,
-    to: handoff.destination ?? "Nowhere",
+    ...(tool ? { tool } : {}),
+    for: handoff?.asked_by.map(({ name }) => name) ?? [],
+    task: handoff?.task_title ?? "",
+    ...(handoff ? { task_number: handoff.task_number } : {}),
+    to: handoff?.destination ?? "Nowhere",
     sends: (payload?.parts ?? []).map(({ label, text }) => ({ ...(label ? { label: fieldWords(label) } : {}), text })),
     ...(payload?.hidden ? { hidden: true } : {}),
     content,

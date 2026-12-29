@@ -43,10 +43,10 @@ import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
 import app.zerohead.mobile.theme.ZeroheadTheme
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlin.time.Duration.Companion.seconds
 
 /** Finds the zerohead on this computer, and on Windows also the ones inside Linux. */
 interface Finder {
@@ -71,9 +71,13 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         private set
 
     /** The owner works with another computer, so nothing is looked for here. */
+    private var usesOther by mutableStateOf(settings.get(ELSEWHERE) != null)
     var elsewhere: Boolean
-        get() = settings.get(ELSEWHERE) != null
-        set(value) = settings.set(ELSEWHERE, if (value) "yes" else null)
+        get() = usesOther
+        set(value) {
+            usesOther = value
+            settings.set(ELSEWHERE, if (value) "yes" else null)
+        }
 
     internal var turn by mutableIntStateOf(0)
         private set
@@ -120,8 +124,8 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         settings.set(CHOSEN, place.id)
     }
 
-    /** The one to show of [all], or null while the owner has to say or there is none. */
-    internal fun now(all: List<Place>): Place? = all.firstOrNull { it.id == chosen } ?: all.singleOrNull().takeIf { !looking }
+    /** The one to show of [all], or null while the owner has to say or there is none. Without a word it is the only one on this computer. */
+    internal fun now(all: List<Place>): Place? = all.firstOrNull { it.id == chosen } ?: (local.singleOrNull() ?: all.singleOrNull()).takeIf { !looking }
 
     private companion object {
         const val CHOSEN = "zerohead.computer"

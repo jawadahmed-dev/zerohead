@@ -7,6 +7,7 @@ import app.zerohead.mobile.account.Decision
 import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
+import app.zerohead.mobile.account.MEMBERSHIP
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
@@ -14,9 +15,13 @@ import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.eventually
 import app.zerohead.mobile.account.request
 import app.zerohead.mobile.account.until
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.KeepText
@@ -31,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,18 +45,21 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 private const val EMAIL = "jo@acme.example"
 private const val PASSWORD = "correct horse"
 
 /** What a person sees from the first start to a second device, on a phone and in a window of 1000. */
 class AccountScreensTest {
-    private class World(val dark: Boolean) {
+    private class World(val dark: Boolean, val design: String = "ashfall") {
         val scope = CoroutineScope(Dispatchers.Swing + Job())
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light", "zerohead.design" to design), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -182,6 +191,30 @@ class AccountScreensTest {
         assertEquals(1, service.list?.devices?.size)
     }
 
+    /** A phone from before the list, whose session ended with a removal. Nothing is wrong with it. */
+    @Test
+    fun anOlderSignInThatEndedIsNoAlarm() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val first = first(account(device("Office PC", "windows")))
+        does {
+            platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(SignIn("ended", EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), ConnectComputer("computer-9", "Studio Mac"))))
+            platform.secrets.set("pin:computer-9", "key")
+        }
+        shows("account-session-ended", width, account(platform), platform, scale) {
+            see("Older sign-ins end when a device is removed")
+            assertFalse(has("You are signed out"))
+            check("ended")
+            picture("account-session-ended-page-$width-x$scale")
+            press("Sign in again")
+            see("Go back to what was here")
+            type("Password", PASSWORD)
+            press("Sign in")
+            see("Approve this phone on Office PC")
+        }
+        does { assertEquals("key", platform.secrets.get("pin:computer-9")) }
+        assertEquals(1, first.member!!.state.value.list.devices.size)
+    }
+
     /** A stolen device let another one in, and that one a third. All of them stand on the page. */
     @Test
     fun removingADeviceShowsWhatItLetInFurtherDown() = world { width, scale ->
@@ -220,6 +253,76 @@ class AccountScreensTest {
             see("Tablet")
             see("Attic")
             check("remove")
+        }
+    }
+
+    @Test
+    fun newsByEmailIsAskedForConfirmedAndTurnedOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        shows("account-news", width, phone, platform, scale) {
+            val box = "Email me news about zerohead"
+            press("Account and devices")
+            see(box)
+            see("you can unsubscribe at any time")
+            assertEquals("off", service.news)
+            press(box)
+            see("Check your email to confirm.")
+            check("news waits")
+            picture("account-news-waits-$width-x$scale")
+            press("Send it again")
+            see("Sent. Check your email to confirm.")
+            service.newsEmail = "limited"
+            press("Send it again")
+            see("Too many confirmation emails. Try again later.")
+            // Confirmed in the browser: there is nothing to send any more.
+            service.news = "on"
+            press("Send it again")
+            gone("Send it again")
+            press(box)
+            waitFor("news to be off") { service.news == "off" }
+            service.newsEmail = "unavailable"
+            press(box)
+            see("The confirmation email can’t be sent yet. Your choice is kept.")
+            check("news")
+        }
+        assertEquals(3, service.asked.count { it == "PUT /v1/me/marketing" })
+    }
+
+    @Test
+    fun newsByEmailInTheOtherLook() {
+        for (dark in listOf(true, false)) {
+            val world = World(dark, "photocopy")
+            try {
+                with(world) {
+                    val platform = device("Pixel 9")
+                    val phone = first(account(platform))
+                    onPhone(if (dark) TestLook.DARK else TestLook.LIGHT, 1000, 900, 1f, 1f, content = { ZeroheadApp(platform, phone, Dispatchers.Unconfined) }) {
+                        press("Account and devices")
+                        press("Email me news about zerohead")
+                        see("Check your email to confirm.")
+                        picture("account-news-photocopy-${if (dark) "dark" else "light"}")
+                        check("news in Photocopy")
+                    }
+                }
+            } finally {
+                world.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aChoiceThatCannotBeReadIsNoOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        service.block = "GET /v1/me/marketing"
+        shows("account-news-unread", width, phone, platform, scale) {
+            press("Account and devices")
+            see("It could not be read.")
+            assertFalse(has("Email me news about zerohead"))
+            service.block = null
+            press("Try again")
+            see("Email me news about zerohead")
         }
     }
 
@@ -394,5 +497,47 @@ class AccountScreensTest {
             see("Save your recovery code")
         }
         assertEquals(listOf("Pixel 9"), service.list?.devices?.map { it.record.name })
+    }
+
+    /** An account with a list goes after a week or by a signed entry, so this answer cannot be true. */
+    @Test
+    fun nothingIsForgottenBecauseTheServiceSaysThatTheAccountIsGone() {
+        val world = World(dark = true)
+        try {
+            val phone = world.first(world.account(world.device("Pixel 9")))
+            val platform = world.device("Laptop", "windows")
+            val laptop = world.account(platform)
+            world.does { laptop.signIn(EMAIL, PASSWORD) }
+            val joiner = world.joiner(laptop)
+            world.scope.launch { joiner.run() }
+            world.does {
+                joiner.until(JoinStep.WAITING)
+                phone.look(phone.member!!)
+                phone.openRequest()
+                joiner.until(JoinStep.COMPARE)
+                phone.request(RequestStep.COMPARE)
+                phone.approver!!.theyMatch(Decision())
+                joiner.theyMatch()
+                eventually("the laptop to be in") { laptop.member != null }
+            }
+            world.service.lie = { path, answer -> if (path == "POST /v1/me/deletion") JsonObject(answer + ("deletion" to JsonNull)) else answer }
+            shows("account-not-gone", 360, laptop, platform, 1f) {
+                press("Account and devices")
+                press("Advanced")
+                press("Delete account…")
+                type("Password", PASSWORD)
+                press("Go on")
+                press("Email me the digits")
+                type("The 8 digits", "12345678")
+                press("Delete the account")
+                waitFor("the answer") { "POST /v1/me/deletion" in world.service.asked }
+                val _ = runCatching { gone("Delete the account by email") }
+            }
+            var kept: String? = null
+            world.does { kept = platform.secrets.get(MEMBERSHIP) }
+            assertNotNull(kept, "the list and the keys of this device are deleted, and nobody signed that")
+        } finally {
+            world.scope.cancel()
+        }
     }
 }

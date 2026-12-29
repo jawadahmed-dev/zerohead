@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.ProjectChanges
+import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
@@ -34,10 +35,9 @@ import app.zerohead.mobile.lib.isListed
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.threadWord
+import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.BotThread
-import app.zerohead.mobile.model.ChatBotFile
-import app.zerohead.mobile.model.ChatFilesView
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Dot
@@ -47,7 +47,6 @@ import app.zerohead.mobile.parts.IconButton
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
-import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Screen
@@ -60,6 +59,7 @@ import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.inbox.ItemRoute
 import app.zerohead.mobile.screens.memory.MemoryRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
+import app.zerohead.mobile.screens.team.AgentFileSheet
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shell.Here
@@ -84,7 +84,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     var settings by rememberSaveable(agent) { mutableStateOf(false) }
     var finished by rememberSaveable(agent) { mutableStateOf(false) }
     var routinesOpen by rememberSaveable(agent) { mutableStateOf(false) }
-    val files = rememberLive(here.computer, here.key("bot/$agent/files"), { it.name == "bot_files.changed" }, ask = filesOpen) { api.files(agent) }
+    val files = rememberLive(here.computer, here.key("bot/$agent/files"), { it.name == "bot_files.changed" }, ask = filesOpen) { here.api.agents.files(agent) }
     val routines = rememberLive(here.computer, here.key("bot/$agent/routines"), ProjectChanges::routines, ask = routinesOpen) { api.routines(agent) }
     val member = here.all.agentList.firstOrNull { it.id == agent }
     val asks = here.all.inbox.value?.items.orEmpty().filter { it.agentId == agent && it.doneAt == null && it.kind in
@@ -250,7 +250,14 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     }
     val view = files.value
     val chosen = view?.files?.firstOrNull { it.path == filePath }
-    if (view != null && chosen != null) BotFileSheet(here, bot, agent, name, view, chosen, { filePath = "" }, files::refresh)
+    if (view != null && chosen != null) {
+        // It stays the same dialog while an answer is on its way.
+        val asks = remember(filePath) { chosen.reviewId != null || chosen.proposal != null }
+        if (asks) AgentFileSheet(here, name, view, filePath, proposed = remember(filePath) { chosen.reviewId == null }, { filePath = "" }) {
+            filePath = ""
+            files.refresh()
+        } else SavedTextSheet(here, bot, agent, name, chosen) { filePath = "" }
+    }
 }
 
 @Composable
@@ -315,53 +322,15 @@ private fun ArchivedThreadsSheet(here: Here, agent: String, name: String, close:
     }
 }
 
+/** The text runs use. A question about the file is for [AgentFileSheet]. */
 @Composable
-private fun BotFileSheet(here: Here, bot: BotRow?, agent: String, name: String, view: ChatFilesView, file: ChatBotFile, close: () -> Unit, refresh: () -> Unit) {
-    val work = rememberWork()
-    val proposal = file.proposal
-    val review = file.reviewId ?: proposal?.reviewId
-    val complete = !file.shortened && (file.observed != null || file.diff != null)
-    val canUse = review != null && (proposal != null || file.state == "deleted" || complete)
-    val canRestore = file.reviewId != null && (file.state == "deleted" || file.observedHash != null)
-    fun decide(decision: String) {
-        if (review == null) return
-        work.run {
-            try {
-                here.api.chats.resolveFile(agent, view.revision, review, decision, file.observedHash.takeIf { file.reviewId != null })
-                close()
-            } finally {
-                refresh()
-            }
-        }
-    }
-    Sheet(file.path, close, busy = work.busy, error = work.error,
-        out = { PlainButton(if (review == null) "Close" else "Not now", onClick = close) },
-        more = {
-            when {
-                proposal != null -> PlainButton("Ignore", enabled = !work.busy) { decide("ignore") }
-                file.state == "deleted" && canUse -> PlainButton("Leave it empty", enabled = !work.busy) { decide("use") }
-                canRestore && canUse -> PlainButton("Put it back", enabled = !work.busy) { decide("restore") }
-            }
-        },
-        main = {
-            when {
-                file.state == "deleted" && canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
-                canUse -> MainButton("Use it", enabled = !work.busy) { decide("use") }
-                canRestore -> MainButton("Put it back", enabled = !work.busy) { decide("restore") }
-            }
-        }) {
+private fun SavedTextSheet(here: Here, bot: BotRow?, agent: String, name: String, file: AgentBotFile, close: () -> Unit) {
+    Sheet(file.path, close, out = { PlainButton("Close", onClick = close) }) {
         Note(if (file.path == "soul.md") "$name’s instructions, read in every run." else "What $name always remembers, read in every run.")
         if (file.approved.isNotBlank()) Exact(file.approved)
         else Note("No saved text.")
         file.problem?.let { Note(it) }
-        if (proposal != null) {
-            Note(proposal.message)
-            Exact(proposal.text)
-        } else if (complete) {
-            Note("What changed")
-            Exact(file.diff ?: file.observed.orEmpty())
-        } else if (file.shortened) Note("The change is too long to show here. Open ${file.path} on the computer before you decide.")
-        if (review == null && bot != null) PlainButton("How $name works") {
+        if (bot != null) PlainButton("How $name works") {
             close()
             here.sections.open(Section.TEAM, AgentRoute(agent))
         }

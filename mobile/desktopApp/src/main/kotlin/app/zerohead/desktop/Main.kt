@@ -32,12 +32,12 @@ import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.RemoveCall
 import app.zerohead.mobile.screens.data.askToRemove
 import app.zerohead.mobile.shell.placeOf
-import org.jetbrains.skia.Image
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
 import kotlin.system.exitProcess
+import org.jetbrains.skia.Image
 
 /**
  * A place in the app, from `zerohead-trial://tasks/<id>` or `--open /tasks/<id>`. It only shows
@@ -58,7 +58,7 @@ fun main(args: Array<String>) {
     // What the system calls the window, before the first one is made.
     System.setProperty("apple.awt.application.name", DesktopProduct.NAME)
     val folder = DesktopProduct.folder()
-    if ("--check" in args) exitProcess(check(folder))
+    if ("--check" in args) exitProcess(check(folder, "--offscreen" in args))
     val removes = RemoveCall.ARGUMENT in args
     if (removes) RemoveCall.clear(folder)
     val link = if (removes) RemoveCall.WORD else linkOf(args.toList())
@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
     var shown by mutableStateOf(false)
     var called by mutableIntStateOf(0)
     var over by mutableStateOf(false)
-    val system = SystemDesk({ shown = true; called++ }, { over = true })
+    val system = SystemDesk({ shown = true; called++ }, { over = true }, platform)
     val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true }, waiting = platform.waiting)
     AppRecord.atStart(platform.settings)
     var removed = false
@@ -77,6 +77,7 @@ fun main(args: Array<String>) {
     shown = "--hidden" !in args || !system.stays
     fun ask() = desk.askToRemove {
         removed = it
+        if (it) system.updates.cancel()
         // After a yes it is said at the very end, when nothing of the app runs any more.
         if (!it) RemoveCall.answer(folder, false)
         if (!it && removes) over = true
@@ -87,7 +88,7 @@ fun main(args: Array<String>) {
     }
     if (removes) ask() else if (link != null) desk.pressed.value = Pressed(link)
     val state = DesktopState(LocalFinder(), platform.settings)
-    val gate = SignedIn(platform, state, CarriedServer.find())
+    val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
     application {

@@ -1041,3 +1041,50 @@ async fn the_server_signs_nothing_for_an_older_list_than_its_own() {
     );
     assert!(!signed, "it signed an entry for a place that is taken here");
 }
+
+/// The service names the devices, and `connect status` is where a person reads which ID to refuse.
+#[tokio::test]
+async fn connect_status_shows_every_device_plainly() {
+    let service = FakeService::start().await;
+    let (server, link) = linked_before(&service).await;
+    let store = server.server.store();
+    let id = &link.computer.computer_id;
+    store.connect_session_opened("device-1", id).unwrap();
+    // It goes up a line and wipes what stands there.
+    let name = "\u{1b}[2K\u{1b}[1A".to_owned();
+    store
+        .name_connect_devices(&[("device-1".into(), name)])
+        .unwrap();
+    let port = server.server.address().port().to_string();
+    let said = ran(&server, &["--port", &port, "connect", "status"]).await;
+    server.stop().await;
+    assert!(said.contains("device-1"), "{said:?}");
+    assert!(!said.contains('\u{1b}'), "{said:?}");
+}
+
+/// The relay takes such an ID, and the command stands there to be copied.
+#[tokio::test]
+async fn the_command_that_turns_a_device_away_works_as_it_is_printed() {
+    let service = FakeService::start().await;
+    let (server, link) = linked_before(&service).await;
+    let store = server.server.store().clone();
+    let id = &link.computer.computer_id;
+    store.connect_session_opened("--help", id).unwrap();
+    let key = generate_computer_keys().public_key.clone();
+    store.pin_connect_device("--help", &key).unwrap();
+    first_trust(&server).await;
+    let devices = ran(&server, &["devices"]).await;
+    let command = devices
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("to turn it away: zerohead "))
+        .expect("no command")
+        .to_owned();
+    let args: Vec<&str> = command.split(' ').collect();
+    let (ok, _) = Talk::start(&server, &args).end().await;
+    let left = store.devices_from_before().unwrap().len();
+    server.stop().await;
+    assert_eq!(
+        left, 0,
+        "`zerohead {command}` ended well: {ok}, and the device is still in"
+    );
+}

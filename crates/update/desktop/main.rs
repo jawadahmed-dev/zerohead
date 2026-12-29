@@ -2,12 +2,65 @@
 //! never evidence of a valid release. No service or database access in this process.
 use semver::Version;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
-use zerohead_update::{Outcome, Updater};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use zerohead_update::{Outcome, Updater, desktop};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let ceiling = args.next().ok_or("missing service version")?;
+    // RunOnce starts in a system directory, not where the app copied us.
+    let home = if ceiling == "--clean" {
+        std::env::current_dir()?
+    } else {
+        std::env::current_exe()?
+            .parent()
+            .ok_or("missing helper directory")?
+            .to_owned()
+    };
+    if home.file_name() != Some("zerohead-desktop".as_ref()) {
+        return Err("unexpected update directory".into());
+    }
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("app-update.lock"))?;
+    if ceiling == "--clean" {
+        lock.try_lock()?;
+    } else {
+        lock.lock()?;
+    }
+    #[cfg(windows)]
+    if ceiling == "--repair" {
+        let dir = PathBuf::from(args.next().ok_or("missing working folder")?);
+        let app = windows_app()?;
+        desktop::repair(&app, &dir)?;
+        return Ok(());
+    }
+    if ceiling == "--clean" {
+        if let Some(path) = args.next() {
+            let app = PathBuf::from(path);
+            validate(&app)?;
+            desktop::clean(&app)?;
+        }
+        for entry in std::fs::read_dir(&home)?.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let suffix = if cfg!(windows) {
+                "-zerohead-app-update.exe"
+            } else {
+                "-zerohead-app-update"
+            };
+            if let Some(version) = name.strip_suffix(suffix)
+                && version != env!("CARGO_PKG_VERSION")
+                && Version::parse(version).is_ok()
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        return Ok(());
+    }
     let ceiling = Version::parse(ceiling.to_str().ok_or("invalid version")?)?;
     let updater = Updater::new(env!("CARGO_PKG_VERSION"))?.desktop();
     let Outcome::Available(release) = updater.check() else {
@@ -21,12 +74,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let app = PathBuf::from(path);
+    validate(&app)?;
+    let staged = updater.stage_app(&release, &app)?;
+    println!("ready {}", release.version());
+    io::stdout().flush()?;
+    // EOF comes after all the JVM shutdown hooks, including the draft writer.
+    let mut answer = String::new();
+    io::stdin().take(16).read_to_string(&mut answer)?;
+    if answer != "quit\n" && answer != "restart\n" {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    arrange_repair(staged.directory())?;
+    let result = staged.replace();
+    #[cfg(windows)]
+    if desktop::launcher(&app).is_file() {
+        let _ = registry()
+            .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
+            .status();
+        if result.is_ok() {
+            let _ = registry()
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead",
+                    "/v",
+                    "DisplayVersion",
+                    "/d",
+                    &release.version().to_string(),
+                    "/reg:64",
+                    "/f",
+                ])
+                .status();
+        }
+    }
+    if answer == "restart\n" {
+        // On failure this starts the restored copy. Do not pass the helper's pipe on.
+        Command::new(desktop::launcher(&app))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+    }
+    result?;
+    Ok(())
+}
+
+fn validate(app: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    if app != windows_app()? {
+        return Err("unexpected installation directory".into());
+    }
     if !app.is_absolute() || app.is_symlink() {
         return Err("unexpected app path".into());
     }
     if cfg!(target_os = "linux") {
         let mut header = [0; 11];
-        std::fs::File::open(&app)?.read_exact(&mut header)?;
+        std::fs::File::open(app)?.read_exact(&mut header)?;
         if &header[8..] != b"AI\x02" {
             return Err("not an AppImage".into());
         }
@@ -40,27 +143,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("not this installation".into());
         }
     }
-    let staged = updater.stage_app(&release, &app)?;
-    println!("ready {}", release.version());
-    io::stdout().flush()?;
-    // Only a normal quit sends the acknowledgement. EOF comes when the JVM exits.
-    let mut answer = String::new();
-    io::stdin().take(16).read_to_string(&mut answer)?;
-    if answer == "quit\n" {
-        staged.replace()?;
-        #[cfg(windows)]
-        std::process::Command::new("reg.exe")
+    Ok(())
+}
+
+#[cfg(windows)]
+const RUN_ONCE: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
+#[cfg(windows)]
+fn windows_app() -> io::Result<PathBuf> {
+    Ok(PathBuf::from(
+        std::env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("no local app data"))?,
+    )
+    .join("Programs")
+    .join("zerohead-desktop"))
+}
+
+#[cfg(windows)]
+fn registry() -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = Command::new("reg.exe");
+    command.stdout(Stdio::null()).creation_flags(0x08000000); // CREATE_NO_WINDOW
+    command
+}
+
+#[cfg(windows)]
+fn arrange_repair(dir: &Path) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let command = format!(r#""{}" --repair "{}""#, exe.display(), dir.display());
+    if command.encode_utf16().count() > 259
+        || !registry()
             .args([
                 "add",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\zerohead",
+                RUN_ONCE,
                 "/v",
-                "DisplayVersion",
+                "zerohead-repair",
+                "/t",
+                "REG_SZ",
                 "/d",
-                &release.version().to_string(),
-                "/reg:64",
+                &command,
                 "/f",
             ])
-            .status()?;
+            .status()?
+            .success()
+    {
+        return Err(io::Error::other("could not arrange recovery"));
     }
     Ok(())
 }

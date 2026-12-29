@@ -1,5 +1,6 @@
 import type { Approval, ApprovalDecision, DeleteRequest, HireRequest, Project } from "../api/types";
 import { specFor } from "./agentSettings";
+import { isToolQuestion } from "./connectors";
 import { fallbackTargetLabel } from "./fallback";
 import { ADAPTER_LABELS, formatHeartbeat, getAdapterConfigRecord } from "./format";
 import { parseTrackerWriteRequest, TRACKER_WRITE_KIND, trackerProviderLabel } from "./trackers";
@@ -152,6 +153,10 @@ export function decidedWords(
       return `Approved. Sent the update to ${provider}${key}.`;
     }
     return `Rejected. Nothing was sent to ${provider}${key}.`;
+  }
+  if (isToolQuestion(saved.external)) {
+    if (choice === "rejected") return `Rejected. ${agentName} goes on without it.`;
+    return saved.status === "approved" ? `Approved, for this one time. ${agentName} goes on.` : "Not allowed. Nothing was done.";
   }
   const again = `${agentName} will run again once${withReason ? ", and is shown your reason" : ""}.`;
   if (saved.kind === "automation_change" && choice === "approved" && saved.status !== "approved") {

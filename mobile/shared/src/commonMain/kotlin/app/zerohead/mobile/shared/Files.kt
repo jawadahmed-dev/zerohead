@@ -195,6 +195,7 @@ fun rememberFiles(here: Here, key: String, /** They stay in the draft of this na
         Files(ChatMediaApi(here.api), if (desk == null || draft == null) null else Hold(desk.waiting, desk.drafts, draft))
     }
     DisposableEffect(files) { onDispose(files::dispose) }
+    app.zerohead.mobile.desktop.HoldRestart { !files.empty || files.busy || files.locked }
     return files
 }
 

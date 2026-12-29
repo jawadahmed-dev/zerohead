@@ -674,15 +674,15 @@ export function createApp(options: AppOptions = {}) {
     return c.json({ reset: true, cleared }, 200, { "Cache-Control": "no-store" });
   });
 
-  // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---
+  // --- Email about zerohead: the account's own choice (PROTOCOL.md §13), for a session or a listed device ---
 
   app.get("/v1/me/marketing", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     return c.json({ marketing: await marketingView(c.env, user.id) }, 200, { "Cache-Control": "no-store" });
   });
 
   app.put("/v1/me/marketing", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     const body = await parseJsonBody(c);
     const optIn = body["opt_in"];
     if (typeof optIn !== "boolean") {
@@ -708,7 +708,7 @@ export function createApp(options: AppOptions = {}) {
 
   // "Send it again": a new link for a choice that is still pending, under the same limits.
   app.post("/v1/me/marketing/resend", async (c) => {
-    const user = await requireUserSession(c);
+    const { user } = await account(c);
     if ((await getChoice(c.env.DB, user.id)).status !== "pending") {
       throw new ConnectError(409, "not_pending", "There is nothing to confirm");
     }

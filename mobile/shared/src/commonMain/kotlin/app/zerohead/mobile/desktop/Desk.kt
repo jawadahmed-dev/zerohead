@@ -52,11 +52,13 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+    internal val holds = androidx.compose.runtime.mutableStateListOf<() -> Boolean>()
+    internal val canRestart: Boolean get() = keys.dialogs == 0 && !data.busy && holds.none { it() } && outboxes.values.none(Outbox::sends)
 
     /** The company in the window, for who opens a screen from outside of it. */
     internal var here: Here? = null
 
-    private val outboxes = mutableMapOf<String, Outbox>()
+    private val outboxes = androidx.compose.runtime.mutableStateMapOf<String, Outbox>()
 
     /** One for each computer, which stays while another one is shown. */
     internal fun outbox(place: String): Outbox = outboxes.getOrPut(place) { Outbox(settings, place, waiting) }

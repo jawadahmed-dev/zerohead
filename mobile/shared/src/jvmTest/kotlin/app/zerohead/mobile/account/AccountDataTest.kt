@@ -9,16 +9,16 @@ import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.screens.data.NotReached
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 
 /** What removing zerohead and starting from a file do to an account (`screens/data/`). */
 class AccountDataTest {
@@ -35,6 +35,10 @@ class AccountDataTest {
             return HostOffer(server, P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) }), epoch, "Office PC", "linux", id)
         }
         override suspend fun withdraw(service: String): Unit = error("nothing here ends a request without an answer")
+        var trusted: Pair<String, String>? = null
+        override suspend fun trust(accountId: String, listId: String) {
+            trusted = accountId to listId
+        }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) throw app.zerohead.mobile.rpc.LostError("zerohead does not answer.", mayBeSaved = false)
             this.computerId = computerId

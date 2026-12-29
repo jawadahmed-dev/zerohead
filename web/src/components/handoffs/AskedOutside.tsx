@@ -3,6 +3,7 @@ import { useApprovalPayload } from "../../api/handoffs";
 import { useApi } from "../../api/provider";
 import { hasHandoffs } from "../../api/serverInfo";
 import type { Approval, CompanyId } from "../../api/types";
+import { isToolQuestion } from "../../lib/connectors";
 import { isAskedOutside, outsideAction, outsideAnswer } from "../../lib/botChats/handoffs";
 import { useNow } from "../../lib/useNow";
 import type { OutsideAction } from "../bots/handoffs/handoffTypes";
@@ -19,8 +20,10 @@ export function useOutsideAction(companyId: CompanyId, approval: Approval, bot: 
   const { server } = useApi().connection;
   // While the connection is gone it stays closed, and never falls back to a card with less on it.
   const asked = isAskedOutside(approval) && (!server || hasHandoffs(server));
+  // What a tool wants to do is read to its end, so all of it is asked for at once.
+  const ofTool = isToolQuestion(approval.external);
   const [whole, setWhole] = useState(false);
-  const first = useApprovalPayload(asked ? companyId : null, asked ? approval.id : null);
+  const first = useApprovalPayload(asked ? companyId : null, asked ? approval.id : null, ofTool);
   const all = useApprovalPayload(asked && whole ? companyId : null, asked ? approval.id : null, true);
   if (!asked) return null;
   const payload = all.data ?? first.data;

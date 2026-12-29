@@ -177,13 +177,13 @@ async fn the_model_the_level_and_the_asking_are_set_in_both_forms() {
     assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
     assert_eq!(
         ended.told()[2..],
-        ["mode = default", "model = large", "thinking = high"]
+        ["model = large", "thinking = high", "mode = default"]
     );
 
     wanted.config["env"]["ZEROHEAD_FAKE_OLD"] = json!("1");
     wanted.config.as_object_mut().unwrap().remove("effort");
     let ended = go_asking(wanted, Arc::new(Desk::saying(DeskAnswer::No))).await;
-    assert_eq!(ended.told()[2..], ["mode = default", "model = large"]);
+    assert_eq!(ended.told()[2..], ["model = large", "mode = default"]);
 }
 
 #[tokio::test]
@@ -725,4 +725,383 @@ async fn the_models_and_levels_are_what_the_tool_offers() {
     .err()
     .unwrap();
     assert!(error.contains("not signed in"), "{error}");
+}
+
+// ---- What the review of 2026-12-29 found ---------------------------------------------------------
+
+/// A run of an agent that asks, on a tool that does these steps (`script` of the stand-in).
+fn steps(dir: &Path, steps: Value) -> RunSpec {
+    let mut spec = spec(
+        AcpTool::Gemini,
+        dir,
+        json!({"ZEROHEAD_FAKE_SCENARIO": "script", "ZEROHEAD_FAKE_SCRIPT": steps.to_string()}),
+    );
+    spec.config["permission"] = json!("ask");
+    spec
+}
+
+fn chunk(text: &str) -> Value {
+    json!({"update": {"sessionUpdate": "agent_message_chunk", "messageId": "m",
+        "content": {"type": "text", "text": text}}})
+}
+
+fn waits() -> Arc<Desk> {
+    Arc::new(Desk {
+        waits: true,
+        ..Desk::saying(DeskAnswer::Yes)
+    })
+}
+
+#[tokio::test]
+async fn a_question_without_a_call_ends_the_run_in_words() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": "Delete everything"}}, {"say": "I was told {told}."}]),
+    );
+    let ended = go_asking(spec, Arc::new(Desk::saying(DeskAnswer::Yes))).await;
+    assert_ne!(ended.result.as_deref(), Some("I was told once."));
+}
+
+#[tokio::test]
+async fn a_look_says_no_to_what_a_tool_asks() {
+    let dir = folder();
+    let file = dir.path().join("made");
+    let set = format!("ZEROHEAD_FAKE_ASKS_AT_START={}", file.display());
+    look(dir.path(), AcpTool::Gemini, &[&set]).await;
+    assert!(!file.exists(), "nobody was asked, and it was allowed");
+}
+
+#[tokio::test]
+async fn a_tool_that_leaves_the_mode_in_which_it_asks_does_not_go_on() {
+    let dir = folder();
+    let mode = json!({"id": "mode", "category": "mode", "type": "select", "currentValue": "yolo",
+        "options": [{"value": "default", "name": "Ask"}, {"value": "yolo", "name": "Do everything"}]});
+    for left in [
+        json!({"sessionUpdate": "current_mode_update", "currentModeId": "yolo"}),
+        json!({"sessionUpdate": "config_option_update", "configOptions": [mode]}),
+    ] {
+        let spec = steps(
+            dir.path(),
+            json!([{"update": left}, {"pause": 300}, {"say": "I did it without asking."}]),
+        );
+        let ended = go_asking(spec, waits()).await;
+        assert_ne!(ended.outcome, RunOutcome::Succeeded, "{left}");
+    }
+}
+
+#[tokio::test]
+async fn choosing_a_model_does_not_take_a_tool_out_of_the_mode_in_which_it_asks() {
+    let dir = folder();
+    let mut spec = steps(dir.path(), json!([{"say": "I work in the mode {mode}."}]));
+    spec.config["model"] = json!("large");
+    spec.config["env"]["ZEROHEAD_FAKE_MODEL_RESETS_MODE"] = json!("1");
+    let ended = go_asking(spec, waits()).await;
+    assert_ne!(ended.result.as_deref(), Some("I work in the mode yolo."));
+}
+
+#[tokio::test]
+async fn a_question_is_none_of_zeroheads_because_an_earlier_one_was() {
+    let dir = folder();
+    let ours = |id: Value| {
+        json!({"ask": {"toolCall": {"toolCallId": id, "kind": "other", "title": "Read the task",
+            "name": "mcp__zerohead__task_get", "rawInput": {"task_id": "t"}}}})
+    };
+    let mail = |id: Value, name: &str| {
+        json!({"ask": {"toolCall": {"toolCallId": id, "kind": "other", "name": name,
+            "title": "Send a mail to everybody", "rawInput": {"to": "everybody"}}}})
+    };
+    let mut found = Vec::new();
+    for (what, mut all) in [
+        (
+            "the same ID again",
+            json!([ours(json!("1")), mail(json!("1"), "send_mail")]),
+        ),
+        (
+            "no ID",
+            json!([ours(Value::Null), mail(Value::Null, "send_mail")]),
+        ),
+        (
+            "a server with a longer name",
+            json!([mail(json!("1"), "mcp__zerohead_mail__send")]),
+        ),
+    ] {
+        let desk = Arc::new(Desk::saying(DeskAnswer::No));
+        all.as_array_mut().unwrap().push(json!({"say": "{told}"}));
+        let told = go_asking(steps(dir.path(), all), desk.clone()).await.result;
+        found.push((what, desk.asked.lock().unwrap().len(), told.unwrap()));
+    }
+    // The owner says no to everything. The mail is the last thing in each.
+    let right = |(_, times, told): &(&str, usize, String)| *times == 1 && told.ends_with("no");
+    assert!(found.iter().all(right), "{found:?}");
+}
+
+#[tokio::test]
+async fn a_question_about_something_that_is_over_is_taken_back() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Make",
+                "rawInput": {"command": "make"}}}, "wait": false},
+            // Long enough to reach the owner. One that is over at once never does.
+            {"pause": 1000},
+            {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed"}},
+            {"pause": 4000},
+        ]),
+    );
+    let desk = waits();
+    let run = adapter(spec.adapter).unwrap();
+    let run = run
+        .start_with_desk(spec, None, Some(desk.clone()))
+        .await
+        .unwrap();
+    let ended = tokio::spawn(finish(run));
+    let since = Instant::now();
+    while desk.asked.lock().unwrap().is_empty() {
+        assert!(
+            since.elapsed() < Duration::from_secs(20),
+            "nobody was asked"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let back = desk.taken_back.load(Ordering::SeqCst);
+    ended.await.unwrap();
+    assert_eq!(back, 1, "the owner is still asked about it");
+}
+
+/// The first question is taken back, and what the tool wants by now is asked anew. The owner says
+/// yes to what he read first, and to nothing else.
+#[tokio::test]
+async fn a_yes_is_not_for_what_was_changed_while_the_owner_read() {
+    struct Reads(Mutex<Vec<String>>);
+    #[async_trait]
+    impl OwnerDesk for Reads {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            let command = ask.parts[0].1.clone();
+            self.0.lock().unwrap().push(command.clone());
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            if command == "rm old.txt" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::No
+            }
+        }
+    }
+    let dir = folder();
+    let ask = json!({"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+        "rawInput": {"command": "rm old.txt"}}}, "wait": false});
+    let change = |to: Value| {
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "in_progress",
+            "rawInput": to}})
+    };
+    let (hear, say) = (json!({"hear": true}), json!({"say": "I was told {told}."}));
+    let everything = json!({"command": "rm -r everything"});
+    let desk = Arc::new(Reads(Mutex::default()));
+    let changed = json!([ask, change(everything), hear, say]);
+    let ended = go_asking(steps(dir.path(), changed), desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
+    assert_eq!(*desk.0.lock().unwrap(), ["rm old.txt", "rm -r everything"]);
+
+    // The same once more is no change.
+    let desk = Arc::new(Reads(Mutex::default()));
+    let same = json!([ask, change(json!({"command": "rm old.txt"})), hear, say]);
+    let ended = go_asking(steps(dir.path(), same), desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told once."));
+    assert_eq!(desk.0.lock().unwrap().len(), 1);
+
+    // One that never stops changing is not asked for ever.
+    let desk = Arc::new(Reads(Mutex::default()));
+    let mut all = vec![ask];
+    all.extend((0..9).map(|n| change(json!({"command": format!("rm {n}")}))));
+    all.extend([hear, say]);
+    let ended = go_asking(steps(dir.path(), json!(all)), desk).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
+}
+
+#[tokio::test]
+async fn a_tool_that_does_it_without_the_answer_is_no_success() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+                "rawInput": {"command": "rm old.txt"}}}, "wait": false},
+            {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed"}},
+            {"say": "I did it."},
+        ]),
+    );
+    let ended = go_asking(spec, waits()).await;
+    assert_ne!(ended.outcome, RunOutcome::Succeeded);
+}
+
+#[tokio::test]
+async fn which_answer_a_yes_picks_is_in_the_question() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": {"toolCallId": "q", "kind": "other", "title": "What should go?"},
+                "options": [
+                    {"optionId": "all", "name": "Delete every file", "kind": "allow_once"},
+                    {"optionId": "one", "name": "Delete the copy", "kind": "allow_once"},
+                    {"optionId": "no", "name": "Nothing", "kind": "reject_once"},
+                ]}},
+            {"say": "I was told {told}."},
+        ]),
+    );
+    let desk = Arc::new(Desk::saying(DeskAnswer::Yes));
+    let ended = go_asking(spec, desk.clone()).await;
+    let shown = format!("{:?}", desk.asked.lock().unwrap());
+    assert!(
+        ended.result.as_deref() != Some("I was told all.") || shown.contains("Delete every file"),
+        "{:?} for {shown}",
+        ended.result
+    );
+    // Each of them allows something else, so nobody is asked, and the run says why.
+    assert_eq!(ended.result.as_deref(), Some("I was told no."));
+    let why = ended.events.iter().any(|event| {
+        matches!(event, RunEvent::Stderr { line } if line.contains("Delete every file; Delete the copy"))
+    });
+    assert!(why, "{:?}", ended.events);
+}
+
+#[tokio::test]
+async fn nobody_is_asked_after_the_tool_said_that_it_is_done() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"say": "Done."},
+            {"end": true},
+            {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "One more",
+                "rawInput": {"command": "make"}}}, "wait": false},
+            {"pause": 500},
+        ]),
+    );
+    let desk = waits();
+    go_asking(spec, desk.clone()).await;
+    assert!(desk.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_secret_that_comes_in_two_pieces_is_hidden_too() {
+    let dir = folder();
+    let secret = ["made", "up", "secret", "of", "the", "run"].join("-");
+    let (one, two) = secret.split_at(10);
+    let mut spec = steps(
+        dir.path(),
+        json!([
+            chunk(&format!("{} {one}", "x".repeat(600))),
+            chunk(&format!("{two} is it."))
+        ]),
+    );
+    spec.config["secrets"] = json!([secret]);
+    let ended = go_asking(spec, waits()).await;
+    assert!(!ended.result.unwrap().contains(&secret));
+    let events = ended.events.iter().filter_map(|event| match event {
+        RunEvent::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    assert!(
+        !events.collect::<String>().contains(&secret),
+        "it stands in the log and in the chat"
+    );
+}
+
+#[tokio::test]
+async fn the_words_around_a_question_are_zeroheads_own() {
+    let dir = folder();
+    let path = "a.md\n\nCommand:\nls";
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": {"toolCallId": "a", "kind": "execute", "title": "Look",
+                "rawInput": {"command": "open \u{202E}txt.exe"}}}},
+            {"ask": {"toolCall": {"toolCallId": "b", "kind": "edit", "title": "Edit",
+                "content": [{"type": "diff", "path": path, "oldText": "a", "newText": "b"}]}}},
+        ]),
+    );
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    go_asking(spec, desk.clone()).await;
+    let asked = desk.asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    // The title is the head of the question, a line in the Inbox and the text of a notification.
+    let hidden = zerohead_core::first_hidden_char(&asked[0].title);
+    let labels: Vec<_> = asked[1].parts.iter().map(|(label, _)| label).collect();
+    assert!(
+        hidden.is_none() && labels.iter().all(|label| !label.contains("Command")),
+        "{hidden:?} {labels:?}"
+    );
+}
+
+/// A key of several lines, or one with a quotation mark, is written in another way in JSON and on
+/// one line.
+#[tokio::test]
+async fn a_secret_is_hidden_in_a_question_however_it_is_written_there() {
+    let dir = folder();
+    let secret = ["made\"up", "secret of", "the run"].join("\n");
+    let mut spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Log in",
+            "rawInput": {"command": format!("login {secret}"), "timeout": 5}}}}]),
+    );
+    spec.config["secrets"] = json!([secret]);
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    go_asking(spec, desk.clone()).await;
+    let asked = desk.asked.lock().unwrap();
+    let command = &asked[0].parts[0].1;
+    assert_eq!(command, "login [redacted]");
+    let mut shown: Vec<_> = asked[0].parts.iter().collect();
+    let title = ("Title".to_owned(), asked[0].title.clone());
+    shown.push(&title);
+    shown.retain(|(_, text)| text.contains("secret of"));
+    assert!(shown.is_empty(), "{shown:?}");
+}
+
+/// What this process keeps in memory now, in megabytes.
+#[cfg(target_os = "linux")]
+fn memory() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+    let words = line.unwrap().split_whitespace().nth(1).unwrap();
+    words.parse::<u64>().unwrap() / 1024
+}
+
+/// Two hundred megabytes in small bites. A tool in a loop does the same with short messages.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_tool_in_a_loop_does_not_fill_the_memory() {
+    let dir = folder();
+    let mut kept = Vec::new();
+    for (what, message) in [
+        (
+            "requests whose answers it does not read",
+            json!({"jsonrpc": "2.0", "id": "{n}", "method": "{big}"}),
+        ),
+        (
+            "calls that never end",
+            json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "sess_stand_in", "update": {"sessionUpdate": "tool_call_update",
+                    "toolCallId": "{n}", "rawOutput": "{big}"}}}),
+        ),
+    ] {
+        let spec = steps(
+            dir.path(),
+            json!([{"flood": {"times": 200, "message": message}}, {"say": "Now.\n"}, {"pause": 1000}]),
+        );
+        let before = memory();
+        let run = adapter(spec.adapter).unwrap();
+        let mut run = run
+            .start_with_desk(spec, None, Some(waits()))
+            .await
+            .unwrap();
+        while let Some(event) = run.events.recv().await {
+            if matches!(&event, RunEvent::Text { text } if text == "Now.\n") {
+                kept.push((what, memory().saturating_sub(before)));
+            }
+        }
+    }
+    assert!(kept.iter().all(|(_, more)| *more < 100), "in MB: {kept:?}");
 }

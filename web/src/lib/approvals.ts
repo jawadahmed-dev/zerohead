@@ -1,5 +1,5 @@
 import { isApiError } from "../api/types";
-import { externalLine } from "./connectors";
+import { externalLine, isToolQuestion } from "./connectors";
 import { plainLine } from "./inbox";
 import { parseTrackerWriteRequest, TRACKER_WRITE_KIND, trackerWriteSummary } from "./trackers";
 
@@ -127,7 +127,9 @@ export function approvalAsk(approval: {
 }): ApprovalAsk {
   if (approval.external) {
     return {
-      reason: externalLine(approval.external).replace(/^\w/, (first) => `It ${first.toLowerCase()}`),
+      reason: isToolQuestion(approval.external)
+        ? externalLine(approval.external)
+        : externalLine(approval.external).replace(/^\w/, (first) => `It ${first.toLowerCase()}`),
       command: approval.external.arguments_summary.trim() || null,
       moreBlocks: 0,
     };

@@ -124,6 +124,7 @@ class DataScreensTest {
                     val words = "$name-$width-$design-${look.file}"
                     picture(words)
                     check(words)
+                    if (width == 1280 && look == TestLook.DARK && design == "ashfall") stops(words, at.desk)
                 }
             }
         }

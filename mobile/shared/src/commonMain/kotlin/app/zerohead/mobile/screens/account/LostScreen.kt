@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.account.Entering
+import app.zerohead.mobile.account.ListChanged
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
@@ -59,7 +60,7 @@ internal fun LostScreen(account: Account, platform: Platform, entering: Entering
     Frame("zerohead", "Getting back in", entering.email) {
         val known = list
         when {
-            known != null -> WhichLost(account, platform, entering, known, typed)
+            known != null -> WhichLost(account, platform, entering, known, typed) { list = it }
             starting -> StartAgain(account, entering)
             deleting -> DeleteByEmail({ entering.sendDeleteCode() }, { entering.askDeletion(it) }) { account.stopEntering() }
             else -> {
@@ -95,15 +96,17 @@ private fun TypeCode(entering: Entering, typed: String, onTyped: (String) -> Uni
 }
 
 @Composable
-private fun WhichLost(account: Account, platform: Platform, entering: Entering, list: TrustList, typed: String) = Card(pad = 20.dp) {
+private fun WhichLost(account: Account, platform: Platform, entering: Entering, list: TrustList, typed: String, onChanged: (TrustList) -> Unit) = Card(pad = 20.dp) {
     val work = rememberWork { it.accountTrouble() }
     var lost by remember { mutableStateOf(emptySet<String>()) }
+    val first = remember { list }
     var stop by remember { mutableStateOf(true) }
     var gone by remember { mutableStateOf(true) }
     val room = list.trusted < MAX_TRUSTED || list.devices.any { it.mayApprove && it.id in lost }
     Head("Which devices did you lose?", "This ${platform.noun} takes their place.")
     for (device in list.devices) {
         val about = listOfNotNull(
+            "new since you looked".takeIf { first.device(device.id) == null },
             systemName(device.record.platform), "added on ${dayWords(device.addedAt)}", "can approve others".takeIf { device.mayApprove },
             "runs agents".takeIf { list.hosts.any { it.record.app == device.id } },
         )
@@ -118,7 +121,12 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     work.error?.let { Alert(it) }
     Button("Get back in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && room, busy = work.busy) {
         work.run {
-            account.stay { entering.recover(typed, lost, stop, gone) }
+            try {
+                account.stay { entering.recover(typed, lost, stop, gone) }
+            } catch (changed: ListChanged) {
+                onChanged(changed.list)
+                throw changed
+            }
         }
     }
     Note("The code you typed stops working, and you get a new one.")
