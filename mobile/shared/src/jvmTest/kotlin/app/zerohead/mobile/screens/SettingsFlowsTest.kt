@@ -147,7 +147,7 @@ class SettingsFlowsTest {
             picture("settings-tool-other")
             press("Connect")
             waitFor("the program is connected") { computer.params("harness.connect").size == 2 }
-            assertEquals("""{"harness":"acp_other","path":"/home/studio/bin/agent","args":["acp","--stdio"]}""", sent("harness.connect").toString())
+            assertEquals("""{"harness":"acp_other","path":"/home/studio/bin/agent","args":["acp","--stdio"]}""", computer.params("harness.connect").last().toString())
         }
     }
 
