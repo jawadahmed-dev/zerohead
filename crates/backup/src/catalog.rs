@@ -719,20 +719,75 @@ fn omitted_work(tree: &Path, progress: &Progress<'_>, excluded: &mut Vec<String>
         ));
     }
 
-    // Look for gitlinks on both sides of the index (including staged removals).
     // Never have the parent run Git recursively with an unchecked child's settings.
-    let mut links = BTreeMap::<String, [Option<Vec<u8>>; 2]>::new();
+    // Inspect nested submodules independently, too, with a bound on the whole task.
+    let mut pending = vec![(tree.to_owned(), 0)];
+    let mut remaining = 1000;
+    while let Some((parent, depth)) = pending.pop() {
+        let inspect = || {
+            if depth == 0 {
+                Ok(git(&parent))
+            } else {
+                zerohead_runner::git::inspect_submodule(&parent, Path::new("git"))
+            }
+        };
+        for (name, [head, index]) in gitlinks(inspect, progress)? {
+            if remaining == 0 || depth == 32 {
+                return Err(Error::Limit);
+            }
+            remaining -= 1;
+            progress.poll()?;
+            let path = parent.join(name);
+            let changed = head != index;
+            let count = match submodule_changes(&path, head.as_deref(), progress) {
+                Ok(Some(n)) => {
+                    pending.push((path.clone(), depth + 1));
+                    n
+                }
+                Ok(None) => 0,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(_) => {
+                    excluded.push(format!(
+                        "{}: Could not check this Git submodule. Copy it separately.",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            if changed || count != 0 {
+                let count = count.max(1);
+                let noun = if count == 1 { "change" } else { "changes" };
+                excluded.push(format!(
+                    "{}: {count} {noun} in a Git submodule",
+                    path.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+// Both HEAD and the index: a staged deletion has no entry in the latter.
+type Gitlinks = BTreeMap<String, [Option<Vec<u8>>; 2]>;
+fn gitlinks(
+    inspect: impl Fn() -> std::io::Result<Command>,
+    progress: &Progress<'_>,
+) -> Result<Gitlinks> {
+    let mut links = Gitlinks::new();
     for (side, args) in [["ls-tree", "-rz", "HEAD"], ["ls-files", "-z", "--stage"]]
         .iter()
         .enumerate()
     {
-        records(git(tree), args, progress, |raw| {
+        records(inspect()?, args, progress, |raw| {
             if let Some(record) = raw.strip_prefix(b"160000 ") {
                 let tab = record.iter().position(|b| *b == b'\t').ok_or(Error::Git)?;
-                let fields = record[..tab].split(|b| *b == b' ').collect::<Vec<_>>();
-                let hash = fields.get(1 - side).ok_or(Error::Git)?;
+                // ls-tree: "commit <id>"; ls-files: "<id> <stage>".
+                let hash = record[..tab]
+                    .split(|b| *b == b' ')
+                    .nth(1 - side)
+                    .ok_or(Error::Git)?;
                 let name = std::str::from_utf8(&record[tab + 1..]).map_err(|_| Error::Git)?;
-                if !name.split('/').all(safe) || links.len() >= 10_000 {
+                if !name.split('/').all(safe) || links.len() >= 1000 {
                     return Err(Error::Git);
                 }
                 links.entry(name.to_owned()).or_default()[side] = Some(hash.to_vec());
@@ -740,39 +795,22 @@ fn omitted_work(tree: &Path, progress: &Progress<'_>, excluded: &mut Vec<String>
             Ok(())
         })?;
     }
-    for (name, [head, index]) in links {
-        progress.poll()?;
-        let path = tree.join(name);
-        let changed = head != index;
-        match submodule_changes(&path, head.as_deref(), progress) {
-            Ok(n) if n > 0 || changed => {
-                let count = n.max(1);
-                let noun = if count == 1 { "change" } else { "changes" };
-                excluded.push(format!(
-                    "{}: {count} {noun} in a Git submodule",
-                    path.display()
-                ));
-            }
-            Ok(_) => (),
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            Err(_) => excluded.push(format!(
-                "{}: Could not check this Git submodule. Copy it separately.",
-                path.display()
-            )),
-        }
-    }
-    Ok(())
+    Ok(links)
 }
 
-fn submodule_changes(path: &Path, head: Option<&[u8]>, progress: &Progress<'_>) -> Result<u64> {
+fn submodule_changes(
+    path: &Path,
+    head: Option<&[u8]>,
+    progress: &Progress<'_>,
+) -> Result<Option<u64>> {
     if !path.try_exists()? {
-        return Ok(1);
+        return Ok(None);
     }
     if zerohead_runner::platform::canonicalize(path)? != path {
         return Err(Error::Unsafe);
     }
     if fs::read_dir(path)?.next().is_none() {
-        return Ok(0);
+        return Ok(None);
     }
     let inspect = || zerohead_runner::git::inspect_submodule(path, Path::new("git"));
     let commit = inspect()?
@@ -799,7 +837,7 @@ fn submodule_changes(path: &Path, head: Option<&[u8]>, progress: &Progress<'_>) 
             Ok(())
         },
     )?;
-    Ok(count)
+    Ok(Some(count))
 }
 
 // Diff HEAD (both staged and unstaged), then include non-ignored new files without touching

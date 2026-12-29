@@ -6,6 +6,7 @@ home folder local updates tmp logs voice browser .chat-uploads .restore-ready .r
 home file save connector.key
 home file local .restore-hold .restore-failed .restore-accepted connect-link.json connect-remotes.json access.json app.json app-seen.json tui-device.json cli-device.json
 home lock local server.lock
+home file local cli-device.lock
 home prefix local .saving-
 home prefix report before-restore-
 company database save company.sqlite

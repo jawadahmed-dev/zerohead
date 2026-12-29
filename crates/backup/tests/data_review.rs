@@ -161,10 +161,20 @@ fn a_file_that_git_ignores_in_the_folder_of_a_task_is_saved_or_named() {
     );
     git(&tree, &["add", "."]);
     git(&tree, &["commit", "-qm", "first"]);
-    // Show the names of the settings made by this system's Git if the check refuses them.
-    for folder in [&tree, &tree.join("parts")] {
-        git(folder, &["config", "--local", "--name-only", "--list"]);
-    }
+    git(
+        &tree.join("parts"),
+        &[
+            "submodule",
+            "add",
+            &child.to_string_lossy().replace('\\', "/"),
+            "more",
+        ],
+    );
+    git(
+        &tree.join("parts"),
+        &["commit", "-qm", "add another module"],
+    );
+    fs::write(tree.join("parts/more/article"), "second draft").unwrap();
     fs::write(tree.join("parts/article"), "revised").unwrap();
     fs::write(tree.join("parts/notes"), "new").unwrap();
     fs::write(tree.join("out/report.pdf"), "What the agent made").unwrap();
@@ -183,7 +193,15 @@ fn a_file_that_git_ignores_in_the_folder_of_a_task_is_saved_or_named() {
     assert!(
         names(
             &report,
-            "worktrees/task/parts: 2 changes in a Git submodule"
+            "worktrees/task/parts: 3 changes in a Git submodule"
+        ),
+        "{:?}",
+        report.excluded
+    );
+    assert!(
+        names(
+            &report,
+            "worktrees/task/parts/more: 1 change in a Git submodule"
         ),
         "{:?}",
         report.excluded
