@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -35,6 +36,8 @@ import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SettingsStore
 import app.zerohead.mobile.platform.rememberStill
+import app.zerohead.mobile.screens.data.DataLayer
+import app.zerohead.mobile.screens.data.RemoveEntry
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
@@ -67,10 +70,28 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     var looking by mutableStateOf(true)
         private set
 
+    /** The owner works with another computer, so nothing is looked for here. */
+    var elsewhere: Boolean
+        get() = settings.get(ELSEWHERE) != null
+        set(value) = settings.set(ELSEWHERE, if (value) "yes" else null)
+
+    internal var turn by mutableIntStateOf(0)
+        private set
+
+    /** Something was set up here. */
+    fun lookAgain() {
+        elsewhere = false
+        turn++
+    }
+
     /** Looks once, and then every few seconds until there is one. */
     suspend fun look() {
+        if (elsewhere) {
+            looking = false
+            return
+        }
+        looking = true
         while (true) {
-            looking = true
             val last = chosen?.let(finder::remembered)
             var found = emptyList<Place>()
             finder.look { places ->
@@ -91,6 +112,9 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         return if (last == null || all.any { it.id == last.id }) all else all + (before[last.id] ?: last)
     }
 
+    /** The zerohead on this computer that the account is about: the one the owner opens, or the first. */
+    internal val here: Place? get() = local.firstOrNull { it.here && it.id == chosen } ?: local.firstOrNull { it.here }
+
     fun show(place: Place) {
         chosen = place.id
         settings.set(CHOSEN, place.id)
@@ -101,19 +125,28 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
 
     private companion object {
         const val CHOSEN = "zerohead.computer"
+        const val ELSEWHERE = "zerohead.agents_elsewhere"
     }
 }
 
 /** What the switcher in the sidebar shows. */
-internal class Places(val all: List<Place>, val now: Place?, val manage: (() -> Unit)?, val show: (Place) -> Unit)
+internal class Places(
+    val all: List<Place>,
+    val now: Place?,
+    val manage: (() -> Unit)?,
+    /** Sets up the one that is shown again. Null where this app cannot. */
+    val repair: (suspend () -> Unit)?,
+    val show: (Place) -> Unit,
+)
 
 /**
  * What goes on while the window is closed: looking for zerohead, and passing on its notices. It
  * stands beside the window and not in it, because a window that is not seen draws nothing.
  */
 @Composable
-fun DesktopBackground(desk: Desk, state: DesktopState) {
-    LaunchedEffect(state) { state.look() }
+fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet) {
+    LaunchedEffect(state, state.turn) { state.look() }
+    gate.Background(desk)
     // The one that is shown, or else the first: all of them at once could say the same thing twice.
     (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { ListenToNotices(it, desk, state::show) }
 }
@@ -130,7 +163,7 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
         CompositionLocalProvider(LocalDesk provides desk, LocalLifecycleOwner provides desk.seen) {
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
-                    gate.Gate(state.local.firstOrNull { it.here }) { Opened(platform, appearance, state, gate) }
+                    DataLayer(desk, state, gate) { gate.Gate(state.here) { Opened(platform, appearance, state, gate) } }
                 }
             }
         }
@@ -147,11 +180,11 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
     // are kept until it is opened again, and nothing of one is ever seen in another.
     key(now.id) {
         kept.SaveableStateProvider(now.id) {
-            val phone = rememberLocalPhone(platform, now, appearance)
+            val phone = rememberLocalPhone(platform, now, appearance, gate.owner)
             // The computer may have slept, and then the connection is dead without knowing it.
             val typing = LocalWindowInfo.current.isWindowFocused
             LaunchedEffect(phone, typing) { if (typing) phone.computer.rpc.checkAlive() }
-            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, state::show)) { Shell(phone) }
+            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.repair(now), state::show)) { Shell(phone) }
         }
     }
 }
@@ -164,6 +197,7 @@ private fun Nowhere(all: List<Place>, state: DesktopState) {
         Card(pad = 20.dp) {
             Text("Start zerohead on this computer. This opens by itself as soon as it runs.", color = Zh.colors.textSecondary)
         }
+        RemoveEntry()
     }
     Frame("Which one do you want to open?", "zerohead runs in more than one place on this computer") {
         Card { Column { all.forEachIndexed { at, place -> ListRow(place.name, place.note, { state.show(place) }, line = at < all.lastIndex) } } }

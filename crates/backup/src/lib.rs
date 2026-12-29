@@ -21,8 +21,8 @@ pub use age::secrecy::{ExposeSecret, SecretString};
 pub use archive::{check, export};
 pub use catalog::plan;
 pub use restore::{
-    apply_pending, checklist, completed_start, failed_start, installed, next_epoch, pending,
-    prepare, prepare_replacing, preview, start_here, sweep,
+    accept_start, apply_pending, checklist, completed_start, failed_start, installed, next_epoch,
+    pending, prepare, prepare_replacing, preview, start_here, sweep,
 };
 use zerohead_core::{BackupPhase, BackupStatus};
 use zerohead_store::Store;
@@ -31,6 +31,10 @@ use zerohead_store::Store;
 pub enum Error {
     #[error("{0} does not have a zerohead database layout. Choose another copy.")]
     Schema(String),
+    #[error("Could not check the data for {0}. Repair it or choose another copy.")]
+    Company(String),
+    #[error("Git is missing. Install Git on this computer and try again.")]
+    MissingGit,
     #[error("Could not save {0}. Check that it is readable and try again.")]
     Source(String),
     #[error("This computer already has data. Review what will be replaced and confirm first.")]
@@ -49,11 +53,15 @@ pub enum Error {
     Damaged,
     #[error("A newer zerohead made this file. Update zerohead before opening it.")]
     Newer,
-    #[error("This file has too many entries or is too large to open safely.")]
+    #[error(
+        "This copy exceeds the size or file count limit. Move large folders out of the agent folders and try again."
+    )]
     Limit,
     #[error("This copy contains a link or an unsafe file name.")]
     Unsafe,
-    #[error("This computer already has companies. Restore on a computer with none.")]
+    #[error(
+        "This computer already has companies. Choose a computer without companies, or replace a restore before starting its agents."
+    )]
     Companies,
     #[error("Choose a new file outside the zerohead data folder.")]
     Target,

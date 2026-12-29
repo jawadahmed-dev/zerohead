@@ -5324,6 +5324,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cap-std",
  "clap",
  "etcetera",
  "flate2",
@@ -5507,6 +5508,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerohead-git"
+version = "0.41.0"
+
+[[package]]
 name = "zerohead-link"
 version = "0.1.0"
 dependencies = [
@@ -5543,6 +5548,7 @@ dependencies = [
  "sha2 0.11.2",
  "tempfile",
  "thiserror 2.0.21",
+ "zerohead-git",
 ]
 
 [[package]]
@@ -5571,6 +5577,7 @@ version = "0.41.0"
 dependencies = [
  "async-trait",
  "axum",
+ "objc2-core-foundation",
  "process-wrap",
  "reqwest 0.12.28",
  "serde",
@@ -5585,6 +5592,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "zerohead-core",
  "zerohead-fake-agent",
+ "zerohead-git",
  "zerohead-runner",
  "zeroize",
 ]

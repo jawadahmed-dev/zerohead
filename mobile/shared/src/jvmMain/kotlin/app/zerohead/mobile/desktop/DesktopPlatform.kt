@@ -6,6 +6,8 @@ import app.zerohead.mobile.crypto.agreementKey
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.newAgreementSecret
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.AccountKeys
+import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.DeviceKeyStore
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SecretStore
@@ -63,6 +65,18 @@ internal fun privateFolder(path: Path): Path {
     return path
 }
 
+/** Writes a file that only this user can read. It replaces the one that is there or changes nothing. */
+internal fun privateFile(path: Path, text: String) {
+    val next = if (posix) Files.createTempFile(path.parent, "new-", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+    else Files.createTempFile(path.parent, "new-", ".tmp")
+    try {
+        Files.writeString(next, text)
+        Files.move(next, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } finally {
+        Files.deleteIfExists(next)
+    }
+}
+
 /** Words by name in one file that only this user can read. A write replaces the file or changes nothing. */
 internal class WordsFile(private val path: Path) {
     fun read(): Map<String, String> {
@@ -70,16 +84,7 @@ internal class WordsFile(private val path: Path) {
         return json.decodeFromString(Files.readString(path))
     }
 
-    fun write(words: Map<String, String>) {
-        val next = if (posix) Files.createTempFile(path.parent, "new-", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
-        else Files.createTempFile(path.parent, "new-", ".tmp")
-        try {
-            Files.writeString(next, json.encodeToString(words))
-            Files.move(next, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(next)
-        }
-    }
+    fun write(words: Map<String, String>) = privateFile(path, json.encodeToString(words))
 
     private companion object {
         val json = Json { prettyPrint = true }
@@ -87,7 +92,7 @@ internal class WordsFile(private val path: Path) {
 }
 
 /** The computer the desktop app runs on. [folder] is the app's own. */
-class DesktopPlatform(folder: Path, override val appVersion: String) : Platform, AutoCloseable {
+class DesktopPlatform(private val folder: Path, override val appVersion: String) : Platform, AutoCloseable {
     override val serviceUrl = "https://connect.zerohead.app"
     override val deviceName: String by lazy { runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.substringBefore('.')?.takeIf { it.isNotBlank() } ?: "This computer" }
 
@@ -102,7 +107,12 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
     override val accountKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("account-key.json"))))
 
     /** Asks with Windows Hello, Touch ID or an approval password before it signs. */
-    override val signingKeys: SigningKeyStore = DesktopSigningKeys(folder.resolve("approval-key.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")?.let { listOf(it.toString()) }), DesktopWindow::handle)
+    override val signingKeys: SigningKeyStore = DesktopSigningKeys(folder.resolve("approval-key.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")), DesktopWindow::handle)
+    override val spareKeys = AccountKeys(
+        FileKeys(FileSecrets(WordsFile(folder.resolve("account-key-2.json")))),
+        DesktopSigningKeys(folder.resolve("approval-key-2.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")), DesktopWindow::handle, checkNotNull(signingKeys.password)),
+    )
+    override val browser: BrowserSignIn = LoopbackSignIn()
 
     override val secrets: SecretStore = FileSecrets(WordsFile(folder.resolve("secrets.json")))
     override val deviceKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("device-key.json"))))
@@ -111,6 +121,13 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
 
     /** Writes what is not written yet. */
     override fun close() = kept.close()
+
+    /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
+    fun forget(keys: Boolean) {
+        kept.forget()
+        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json") else listOf("settings.json")
+        for (name in names) Files.deleteIfExists(folder.resolve(name))
+    }
 }
 
 /** Read once, and written a moment after a change, because a draft changes with every key. */
@@ -136,6 +153,13 @@ private class KeptSettings(private val file: WordsFile) : SettingsStore, AutoClo
             words.toMap()
         }
         val _ = runCatching { file.write(now) }
+    }
+
+    @Synchronized
+    fun forget() {
+        waiting?.cancel(false)
+        waiting = null
+        words.clear()
     }
 
     override fun close() {

@@ -2,6 +2,7 @@ package app.zerohead.mobile.platform
 
 import android.app.Activity
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -45,22 +46,23 @@ class AndroidPlatform(
     override val system = "android"
     override val deviceKeys: DeviceKeyStore = AndroidKeys("zerohead.device")
     override val accountKeys: DeviceKeyStore = AndroidKeys("zerohead.account.agree")
-    private val signing = AndroidSigningKeys(context.applicationContext)
-    override val signingKeys: SigningKeyStore get() = signing
+    private val front = Front()
+    override val signingKeys: SigningKeyStore = AndroidSigningKeys(context.applicationContext, "zerohead.account.sign", front)
+    override val spareKeys = AccountKeys(AndroidKeys("zerohead.account.agree.2"), AndroidSigningKeys(context.applicationContext, "zerohead.account.sign.2", front))
     override val browser = AndroidBrowserSignIn(context.applicationContext)
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
 
     /** The app's screen is in front. Its activity calls this and [paused]. */
     fun resumed(activity: Activity) {
-        signing.front = WeakReference(activity)
+        front.activity = WeakReference(activity)
         browser.resumed(activity)
     }
 
     fun paused() = browser.paused()
 
     fun destroyed(activity: Activity) {
-        if (signing.front.get() === activity) signing.front.clear()
+        if (front.activity.get() === activity) front.activity.clear()
     }
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(OkHttp) {
@@ -146,15 +148,18 @@ private class AndroidSecrets(context: Context) : SecretStore {
             cipher.updateAAD(name.encodeToByteArray())
             Base64.encodeToString(cipher.iv + cipher.doFinal(it.encodeToByteArray()), Base64.NO_WRAP)
         }
-        file.edit(commit = true) { if (sealed == null) remove(name) else putString(name, sealed) }
+        written(file.edit().run { if (sealed == null) remove(name) else putString(name, sealed) })
     }
 
     override suspend fun clear() = locked {
-        file.edit(commit = true) { clear() }
+        written(file.edit().clear())
         store().deleteEntry(ALIAS)
     }
 
     private suspend fun <T> locked(work: () -> T): T = lock.withLock { withContext(Dispatchers.IO) { work() } }
+
+    /** Whoever goes on after a write relies on it, so one that did not reach the storage is an error. */
+    private fun written(change: SharedPreferences.Editor) = check(change.commit()) { "The phone's storage did not take it." }
 
     private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
 

@@ -7552,3 +7552,96 @@ async fn telegram_waits_while_something_holds_the_agents() {
     assert_eq!((said("Which domain?"), said("Pick a colour")), (1, 1));
     server.stop().await;
 }
+
+/// This computer was off, and Connect cannot be reached yet. Another one may have its data by now
+/// and read the same messages, so none is taken before the first look at the account's list.
+#[tokio::test]
+async fn telegram_waits_for_the_first_look_at_the_list() {
+    use zerohead_link::account;
+    let token = "bot-first-look";
+    let standin = TelegramStandin::start(token).await;
+    let service = FakeService::start().await;
+    let phone = zerohead_link::testing::TestApp::new("Phone");
+    service.start_list(&phone);
+    let server = TestServer::start().await;
+    server.server.point_telegram_at(&standin.url, 1);
+    let sign_in = async |server: &TestServer| {
+        let file = server.dir.path().join("data/access.json");
+        let file: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let mut client = server.connect().await;
+        let token = json!({ "token": file["token"] });
+        client.ok("auth.login", token).await;
+        client
+    };
+    let mut client = sign_in(&server).await;
+    let ask = json!({ "service": service.service() });
+    let offer = client.ok("account.host_offer", ask).await;
+    let text = |field: &str| offer[field].as_str().unwrap().to_owned();
+    let host_key = account::from_base64url(&text("host_key")).unwrap();
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let session = "account-session-secret";
+    let computer = account::reserve_computer(&cfg, session, "PC", &host_key, &text("server_id"))
+        .await
+        .unwrap();
+    let host = zerohead_trust::HostRecord {
+        server_id: text("server_id"),
+        host_key: host_key.try_into().unwrap(),
+        computer_id: computer.computer_id.clone(),
+        epoch: 1,
+        name: "PC".into(),
+        platform: "linux".into(),
+        app: None,
+    };
+    service.sign(&phone, zerohead_trust::Body::Host(host));
+    let entries = service.trust_entries();
+    let entries: Vec<String> = entries.iter().map(|e| account::base64url(e)).collect();
+    let attach = json!({
+        "service": service.service(), "account_id": service.user_id(), "email": service.email(),
+        "computer_id": computer.computer_id, "credential": computer.credential,
+        "entries": entries,
+    });
+    let now = client.ok("account.attach", attach).await;
+    assert_eq!(now["state"], "attached");
+    let configure =
+        json!({"platform": "telegram", "bot_token": token, "config": {"enabled": true}});
+    client.ok("chat.configure", configure).await;
+    pair_telegram(&mut client, &standin, 1).await;
+    wait_for_telegram_cursor(&server, "2").await;
+    // Off until the next server knows the stand-in: nothing may reach the real service.
+    let turn = |on: bool| json!({"platform": "telegram", "config": {"enabled": on}});
+    client.ok("chat.set_options", turn(false)).await;
+
+    let TestServer { server, dir } = server;
+    server.shutdown().await;
+    service.set_silent(true);
+    let home = dir.path().join("data");
+    let mut server = TestServer::start_with(|config| config.home = home).await;
+    let begun = std::time::Instant::now();
+    server.dir = dir;
+    server.server.point_telegram_at(&standin.url, 1);
+    standin.push_update(json!({
+        "update_id": 2,
+        "message": {
+            "message_id": 20,
+            "chat": { "id": 4242, "type": "private" },
+            "from": { "id": 777, "username": "alice" },
+            "text": "/status"
+        }
+    }));
+    let mut client = sign_in(&server).await;
+    client.ok("chat.set_options", turn(true)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let bridge = server
+        .server
+        .store()
+        .get_chat_bridge(zerohead_core::ChatPlatform::Telegram)
+        .unwrap()
+        .unwrap();
+    // On a very slow computer the wait may be over already, and then this says nothing.
+    if begun.elapsed() < Duration::from_secs(9) {
+        assert_eq!(bridge.cursor.as_deref(), Some("2"), "it read a message");
+    }
+    service.set_silent(false);
+    wait_for_telegram_cursor(&server, "3").await;
+    server.stop().await;
+}

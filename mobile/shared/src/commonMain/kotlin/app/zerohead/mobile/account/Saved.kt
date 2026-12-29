@@ -6,6 +6,7 @@ import app.zerohead.mobile.connect.bytesOrNull
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustList
@@ -41,6 +42,12 @@ data class SavedMembership(
     val sent: SavedSent? = null,
     /** The zerohead beside this app is in the list, and has not been told yet. */
     val attach: SavedAttach? = null,
+    /** The keys are in [Platform.spareKeys]. */
+    val spare: Boolean = false,
+    /** Entries this device signed that were refused. They stay valid at their place, so they can still turn up. */
+    val refused: List<SavedSent> = emptyList(),
+    /** Those of them that are in the list all the same, until the person has read it. */
+    val turnedUp: List<SavedSent> = emptyList(),
 ) {
     // Credentials never get into a log or a crash report, here and below.
     override fun toString() = "SavedMembership(service=$service, deviceId=$deviceId, entries=${entries.size})"
@@ -76,7 +83,18 @@ internal const val REMIND_AFTER = 7 * 86_400_000L
 
 /** Somebody who has signed in and is not in the list yet. */
 @Serializable
-internal data class SavedEntering(val session: AccountSession, val begun: Begun? = null, val join: SavedJoin? = null)
+internal data class SavedEntering(
+    val session: AccountSession,
+    val begun: Begun? = null,
+    val join: SavedJoin? = null,
+    /** Its keys are in [Platform.spareKeys], because the others belong to what this device has now. */
+    val spare: Boolean = false,
+    /** A way back in that was signed and refused. The same bytes go first the next time. */
+    val refused: Begun? = null,
+) {
+    /** Something may have come of it, so its keys are not given up for another sign-in. */
+    val unfinished: Boolean get() = begun != null || join != null
+}
 
 /** A list, or a way back into one, that was sent. Its answer can be lost, so it is kept until it is known. */
 @Serializable
@@ -146,22 +164,25 @@ internal fun recordName(name: String): String {
     return clean.substring(0, end).trim().ifEmpty { "Device" }
 }
 
-/** Forgets keys of a try to get in. Those of a device that is in a list stay, whatever the service says. */
-internal suspend fun Platform.forgetKeys() {
-    if (secrets.get(MEMBERSHIP) != null) return
-    accountKeys.delete()
-    signingKeys.delete()
+/** A sign-in that begins now. What this device has stays as it is until it is in the list again. */
+internal suspend fun Platform.entering(session: AccountSession) = SavedEntering(session, spare = saved<SavedMembership>(MEMBERSHIP)?.spare == false)
+
+/** Gives up a try to get in, with its keys. What this device had before stays, whatever the service says. */
+internal suspend fun Platform.forgetEntering() {
+    val entering = saved<SavedEntering>(ENTERING) ?: return
+    save<SavedEntering>(ENTERING, null)
+    keys(entering.spare).delete()
 }
 
 /** This device with new keys. [key] was just made, so a store may let it sign without asking a second time. */
 internal class FreshDevice(val record: DeviceRecord, val key: SigningKey)
 
 /** The keys before are forgotten first, because no key comes back into a list. Leaves none when the person says no. */
-internal suspend fun Platform.freshDevice(why: String): FreshDevice {
-    accountKeys.delete()
-    signingKeys.delete()
-    val key = signingKeys.createNew(why)
-    return FreshDevice(DeviceRecord(key.publicKey.toHex(), accountKeys.loadOrCreate().publicKey.toHex(), recordName(deviceName), system), key)
+internal suspend fun Platform.freshDevice(why: String, spare: Boolean): FreshDevice {
+    val keys = keys(spare)
+    keys.delete()
+    val key = keys.sign.createNew(why)
+    return FreshDevice(DeviceRecord(key.publicKey.toHex(), keys.agree.loadOrCreate().publicKey.toHex(), recordName(deviceName), system), key)
 }
 
 internal fun List<ByteArray>.asText(): List<String> = map { it.toBase64Url() }

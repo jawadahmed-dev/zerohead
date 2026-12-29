@@ -29,6 +29,12 @@ interface Platform {
     /** The key that signs entries of the trust list. */
     val signingKeys: SigningKeyStore
 
+    /**
+     * A second place for the two. A device that signs in again makes its new keys in the one that is free, so
+     * it keeps what it has until it is in. Both places ask the person in the same way.
+     */
+    val spareKeys: AccountKeys
+
     val secrets: SecretStore
 
     val settings: SettingsStore
@@ -44,6 +50,17 @@ interface Platform {
 
     fun httpClient(configure: HttpClientConfig<*>.() -> Unit): HttpClient
 }
+
+/** The keys of one time that this device is let in. */
+class AccountKeys(val agree: DeviceKeyStore, val sign: SigningKeyStore) {
+    suspend fun delete() {
+        agree.delete()
+        sign.delete()
+    }
+}
+
+/** [spare] is what was saved with them. */
+fun Platform.keys(spare: Boolean): AccountKeys = if (spare) spareKeys else AccountKeys(accountKeys, signingKeys)
 
 /**
  * The long-lived key that says which device this is. It is made in the phone's key hardware where
@@ -64,6 +81,9 @@ interface BrowserSignIn {
      * Gives the whole address it came back to, or null when the person closed the page.
      */
     suspend fun ask(address: (to: String) -> String): String?
+
+    /** Ends the waiting as if the page had been closed. Null where the app sees that by itself. */
+    val stop: (() -> Unit)? get() = null
 }
 
 /**

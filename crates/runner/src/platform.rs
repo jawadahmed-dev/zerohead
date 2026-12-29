@@ -7,6 +7,7 @@
 //! process only if the same one is still there. The start time is not on `RunEvent`, because
 //! that type lives in `zerohead-core`.
 
+pub mod app_place;
 pub mod private;
 pub mod program;
 pub mod search_path;

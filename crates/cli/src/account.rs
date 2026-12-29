@@ -41,6 +41,7 @@ use zerohead_trust::{
 };
 
 use crate::connect::{runtime, sign_in_elsewhere};
+use crate::owner::safe;
 
 /// Both sides of an approval ask the service this often (PROTOCOL.md §18.5).
 const ASK_EVERY: Duration = Duration::from_secs(2);
@@ -48,6 +49,9 @@ const ASK_EVERY: Duration = Duration::from_secs(2);
 const APPROVAL_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How long a command waits for the server here to take the commands' keys out of the list.
 const GIVE_UP_LIMIT: Duration = Duration::from_secs(15);
+/// How long signing out waits for the list from Connect when the one here cannot be read.
+const LIST_LIMIT: Duration = Duration::from_secs(10);
+const UNREADABLE: &str = "The list of your devices that zerohead has here cannot be read, so nobody can use this computer from elsewhere. Run `zerohead sign-in` to get it again.";
 const ALARM: &str = "Do not try again right away. Different numbers can mean that someone is between your devices. Nothing changed";
 
 /// The running zerohead here, signed in to as an app of this computer.
@@ -84,6 +88,19 @@ impl Local {
         Ok(held.holds)
     }
 
+    /// For [`CommandDevice::go_by`].
+    fn newest(&self) -> impl Fn() -> NewestHere + Send + Sync + 'static {
+        let client = self.0.clone();
+        move || {
+            let local = Self(client.clone());
+            Box::pin(async move {
+                let status = local.status().await.map_err(|_| CommandDeviceError::Here)?;
+                let hash = |text: &Option<String>| service::hash_from_hex(text.as_deref()?);
+                Ok(hash(&status.list_id).zip(hash(&status.head)))
+            })
+        }
+    }
+
     /// The list that the server here keeps, checked again.
     async fn list(&self) -> Result<Option<TrustList>> {
         let mut entries: Vec<Vec<u8>> = Vec::new();
@@ -105,6 +122,19 @@ impl Local {
         }
         Ok(Some(TrustList::verify(entries.iter().map(Vec::as_slice))?))
     }
+}
+
+type NewestHere = std::pin::Pin<
+    Box<
+        dyn Future<Output = Result<Option<([u8; 32], [u8; 32])>, CommandDeviceError>>
+            + Send
+            + 'static,
+    >,
+>;
+
+/// This computer has a list, and what is stored of it is not true.
+fn is_unreadable(status: &AccountStatus) -> bool {
+    status.list_id.is_some() && status.head.is_none()
 }
 
 fn no_agents() -> Result<()> {
@@ -202,8 +232,22 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
+        let holds = local.holds().await?;
+        let list = if is_unreadable(&status) {
+            println!("The list of your devices that zerohead has here cannot be read. Signing in gets it again.");
+            None
+        } else {
+            local.list().await?
+        };
+        // With other data on it this computer is another one for the list.
+        let has_it = list
+            .as_ref()
+            .and_then(|list| list.host_of_server(&status.server_id))
+            .is_some_and(|host| Some(&host.record.computer_id) == status.computer_id.as_ref());
         let here = status.state == AccountState::Attached
-            && !status.runs_elsewhere
+            && has_it
+            // Restored data needs an entry of its own before its agents may start here.
+            && !holds.iter().any(|hold| hold.reason == HoldReason::Restored)
             && status.link_problem.is_none();
         if here {
             println!(
@@ -215,7 +259,6 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
         if status.state == AccountState::Branch {
             bail!("there are two versions of the list of your devices. Run `zerohead devices choose` first");
         }
-        let holds = local.holds().await?;
         if !holds.is_empty() && holds.iter().all(|hold| ends_with_sign_in(hold.reason)) {
             println!("The agents here are on hold. They start again when this computer is signed in.");
         }
@@ -225,10 +268,41 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
         let cfg = config(address)?;
         let session = sign_in_elsewhere(&cfg, "To sign in this computer").await?;
         let done = signed_in(home, &local, &status, &holds, &cfg, &session).await;
+        if done.is_ok() {
+            print_old_computers(&local, &status, &cfg, &session).await;
+        }
         // The session was only for this. What stays is the computer's own credential.
         crate::connect::sign_out(&cfg, &session).await;
         done
     })
+}
+
+/// A computer that was linked before the account had a list goes by the old rule until somebody
+/// signs in there. Said here because only a session may ask for the computers of the account.
+async fn print_old_computers(
+    local: &Local,
+    before: &AccountStatus,
+    cfg: &ConnectConfig,
+    session: &AccountSession,
+) {
+    let Ok(Some(list)) = local.list().await else {
+        return;
+    };
+    let Ok(computers) = service::linked_computers(cfg, &session.token).await else {
+        return;
+    };
+    for computer in computers {
+        // The place that this computer had until now is being given back.
+        if Some(&computer.id) == before.computer_id.as_ref() {
+            continue;
+        }
+        if list.host(&computer.id).is_none() && list.removed_host(&computer.id).is_none() {
+            println!(
+                "{} still works the old way. Run `zerohead sign-in` there.",
+                plain(&computer.name)
+            );
+        }
+    }
 }
 
 /// What holds the agents because of the account. The rest does not end when somebody signs in.
@@ -255,6 +329,9 @@ async fn signed_in(
     let _lock = CommandDevice::lock(home)?;
     let mut device = CommandDevice::load(home)?
         .filter(|device| device.service == address && device.account_id == me.id);
+    if let Some(device) = &mut device {
+        device.go_by(local.newest());
+    }
     let shown = read_list(cfg, &session.token, &me.id).await.map_err(told)?;
     let (list, entries) = match shown {
         None => {
@@ -516,7 +593,7 @@ fn print_old_devices(status: &AccountStatus) {
         println!("  {}", plain(&device.name));
         println!(
             "    to turn it away: zerohead connect refuse {}",
-            device.connect_device_id
+            safe(&device.connect_device_id)
         );
     }
 }
@@ -621,12 +698,12 @@ async fn first_trust(
 
 /// Whoever knew the password could link a computer, and all of them stay (PROTOCOL.md §18.3).
 async fn ask_about_computers(cfg: &ConnectConfig, session: &AccountSession) -> Result<()> {
-    let names = service::computer_names(cfg, &session.token)
+    let computers = service::linked_computers(cfg, &session.token)
         .await
         .map_err(refused)?;
     println!("These computers are linked to your account now:");
-    for name in &names {
-        println!("  {}", plain(name));
+    for computer in &computers {
+        println!("  {}", plain(&computer.name));
     }
     if !yes("Are they all yours?")? {
         bail!(
@@ -898,6 +975,11 @@ pub fn devices(home: &Path) -> Result<()> {
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
+        if is_unreadable(&status) {
+            println!("{}", plain_email(status.email.as_deref()));
+            println!("{UNREADABLE}");
+            return Ok(());
+        }
         let Some(list) = local.list().await? else {
             println!("This computer is not signed in to an account. `zerohead sign-in` does that.");
             return Ok(());
@@ -1051,6 +1133,20 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
         let Some(mut device) = CommandDevice::load(home)? else {
             bail!("{ELSEWHERE}");
         };
+        let status = local.status().await?;
+        if is_unreadable(&status) {
+            bail!("{UNREADABLE}");
+        }
+        if matches!(
+            status.state,
+            AccountState::None | AccountState::Removed | AccountState::Closed
+        ) {
+            bail!("this computer is not signed in to your account. Run `zerohead sign-in` first, and then this again");
+        }
+        if status.state == AccountState::Branch {
+            bail!("there are two versions of the list of your devices. Run `zerohead devices choose` first");
+        }
+        device.go_by(local.newest());
         let cfg = config(&device.service)?;
         match device.settle(home, &cfg).await {
             Err(CommandDeviceError::Removed) => bail!("{ELSEWHERE}"),
@@ -1294,9 +1390,32 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
             println!("This computer is not signed in to an account.");
             return Ok(());
         };
-        let list = local.list().await?;
         let _lock = CommandDevice::lock(home)?;
         let mut device = CommandDevice::load(home)?.filter(|device| {
+            status.service.as_ref() == Some(&device.service)
+                && status.account_id.as_ref() == Some(&device.account_id)
+        });
+        if let Some(device) = &mut device {
+            device.go_by(local.newest());
+        }
+        // Nobody has to stay signed in because of a list that cannot be read here.
+        let list = if is_unreadable(&status) {
+            println!("The list of your devices that zerohead has here cannot be read.");
+            match &mut device {
+                Some(device) => match config(&device.service) {
+                    Ok(cfg) => {
+                        let shown = tokio::time::timeout(LIST_LIMIT, device.list(home, &cfg));
+                        let shown = shown.await.ok().and_then(|shown| shown.ok());
+                        shown.map(|(list, _)| list)
+                    }
+                    Err(_) => None,
+                },
+                None => None,
+            }
+        } else {
+            local.list().await?
+        };
+        let mut device = device.filter(|device| {
             list.as_ref()
                 .is_some_and(|list| device.right_in(list).is_some())
         });
@@ -1314,6 +1433,7 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
             Some(stop) => stop,
             None => !yes("Should your agents here go on working?")?,
         };
+        let mut kept = false;
         let removed = match &mut device {
             Some(device) => {
                 let cfg = config(&device.service)?;
@@ -1323,7 +1443,9 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
                     .map_err(told)
                 {
                     Ok(gone) => {
-                        if gone {
+                        kept = !gone;
+                        // Not because the service said yes. Keys that stay are of no use then.
+                        if gone && device.is_out(home, &cfg).await.is_ok_and(|out| out) {
                             CommandDevice::forget(home)?;
                         }
                         true
@@ -1334,12 +1456,16 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
                     }
                 }
             }
-            None => list.is_none(),
+            None => status.list_id.is_none(),
         };
         let now = detach(&local, stop_agents).await?;
         println!("This computer is signed out. Its companies and files are still here.");
         println!("{}", agents_now(&local.holds().await?));
         print_left_over(home, &now);
+        if kept {
+            println!("The commands on this computer keep their keys, because no other device of yours can approve new ones.");
+            println!("Every program you run here could use them, also an agent. They go when you sign in here again and another device may approve.");
+        }
         if !removed {
             println!(
                 "It is still in the list of your devices. Remove it on your phone, under Account and devices."

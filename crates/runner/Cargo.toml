@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+zerohead-git.workspace = true
 zerohead-core.workspace = true
 async-trait.workspace = true
 process-wrap.workspace = true
@@ -35,6 +36,17 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+] }
+
+# macOS only: the bookmark that finds a moved app again (`platform::app_place`). Already in the tree
+# through sysinfo.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFData",
+    "CFError",
+    "CFURL",
 ] }
 
 [features]

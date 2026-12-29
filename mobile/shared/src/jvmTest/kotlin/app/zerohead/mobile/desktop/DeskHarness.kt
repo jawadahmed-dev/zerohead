@@ -16,6 +16,7 @@ import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.Dispatchers
 import kotlin.test.assertEquals
 
@@ -65,21 +66,28 @@ internal fun openDesk(
     more: List<Place> = emptyList(),
     gate: AccountGate = NoAccountYet,
     system: DeskSystem = DeskSystem.None,
+    local: ThisComputer = ThisComputer.None,
     test: TestPhone.(TestDesk) -> Unit,
 ) {
     val computer = TableComputer(answers)
     val platform = MemoryPlatform(chosen = chosen + mapOf("zerohead.theme" to look.file))
     val files = GivenFiles()
-    val desk = Desk(Keys(mac = false), files, platform.settings, system = system)
+    val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local)
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
         val window = TestPhone(this, computer, 1f, width, finger = 28)
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
-            DesktopBackground(desk, state)
+            DesktopBackground(desk, state, gate)
             CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
         }
-        window.test(TestDesk(desk, platform, files, state))
+        try {
+            window.test(TestDesk(desk, platform, files, state))
+        } catch (problem: Throwable) {
+            // The end of the window may fail too, and would hide this one.
+            problem.printStackTrace()
+            throw problem
+        }
     }
     assertEquals(emptyList(), computer.refused.distinct(), "the computer refuses these")
 }

@@ -103,6 +103,9 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
 
     /** It has lost every credential of a device, and says a plain 401. */
     var unknown = false
+
+    /** It has lost the ticket of whoever asks to be let in, and nothing else. */
+    var ticketUnknown = false
     private var next = 0
 
     val engine = MockEngine { request ->
@@ -248,7 +251,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         val now = now()
         approval?.let { request ->
             if (path.startsWith("GET /v1/approvals/mine") || "/approvals/mine/" in path || path == "DELETE /v1/approvals/mine") {
-                if (token != request.ticket) throw Refused(401, "unauthenticated")
+                if (ticketUnknown || token != request.ticket) throw Refused(401, "unauthenticated")
                 when (path) {
                     "POST /v1/approvals/mine/reveal" -> {
                         if (request.state != "opened") throw Refused(409, "approval_state")

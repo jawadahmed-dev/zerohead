@@ -69,13 +69,28 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         if !matches!(
             name.as_str(),
             "instance.sqlite"
+                | "server.lock"
+                | "access.json"
+                | "connect-link.json"
+                | "connect-remotes.json"
+                | "tui-device.json"
+                | "cli-device.json"
+                | "updates"
+                | "logs"
+                | "voice"
+                | "tmp"
+                | "browser"
                 | "companies"
                 | "skills"
                 | "skills-pending"
                 | "chats"
                 | "connector.key"
                 | "patches"
-        ) && item.path() != job.temp.path()
+        ) && !name.starts_with("instance.sqlite-")
+            && !name.starts_with("skills-index.sqlite")
+            && !name.starts_with("before-restore-")
+            && !name.starts_with(".restore-")
+            && item.path() != job.temp.path()
         {
             job.plan.excluded.push(name);
         }
@@ -109,8 +124,18 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
             let name = item?.file_name().to_string_lossy().into_owned();
             if !matches!(
                 name.as_str(),
-                "agents" | "memory" | "memory-pending" | "runs" | "attachments" | "company.sqlite"
-            ) {
+                "agents"
+                    | "memory"
+                    | "memory-pending"
+                    | "runs"
+                    | "attachments"
+                    | "company.sqlite"
+                    | "worktrees"
+                    | "tmp"
+                    | "browser"
+            ) && !name.starts_with("company.sqlite-")
+                && !name.starts_with("memory-index.sqlite")
+            {
                 job.plan.excluded.push(format!("{base}/{name}"));
             }
         }
@@ -166,6 +191,10 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
                 patch = format!("patches/{id}/{task_id}-{serial}.patch");
             }
             let dest = job.temp.path().join(&patch);
+            if let Err(error) = zerohead_runner::git::check(&tree, Path::new("git"), false) {
+                job.plan.excluded.push(format!("{label}: {error}"));
+                continue;
+            }
             fs::create_dir_all(dest.parent().ok_or(Error::Unsafe)?)?;
             let changes = match write_patch(&tree, &dest, progress, &mut job.plan.excluded) {
                 Ok(true) => {
@@ -258,8 +287,14 @@ impl Catalog {
         progress: &Progress<'_>,
     ) -> Result<()> {
         match self.visit(path, name, copied, progress) {
-            Err(Error::Io(_) | Error::Git) if ordinary(name) => {
+            Err(Error::Io(_) | Error::Git) if optional(name) => {
                 self.plan.excluded.push(name.into());
+                Ok(())
+            }
+            Err(Error::Limit) if optional(name) => {
+                self.plan.excluded.push(format!(
+                    "{name}: too many files or too large. Copy this folder separately."
+                ));
                 Ok(())
             }
             Err(Error::Io(_) | Error::Git) => Err(Error::Source(name.into())),
@@ -275,15 +310,18 @@ impl Catalog {
         progress: &Progress<'_>,
     ) -> Result<()> {
         progress.poll()?;
-        self.count += 1;
-        self.name_bytes += name.len();
-        if self.count > MAX_FILES
-            || self.name_bytes > 128 << 20
+        // Reserve room for the remaining databases and managed repositories. A large
+        // generated folder must not consume their budget and stop the save later.
+        let spare = if optional(name) { 50_000 } else { 0 };
+        if self.count >= MAX_FILES - spare
+            || self.name_bytes + name.len() > (128 << 20) - spare * 256
             || name.len() > 4096
             || name.split('/').count() > 96
         {
             return Err(Error::Limit);
         }
+        self.count += 1;
+        self.name_bytes += name.len();
         let source = if copied { &self.copies } else { &self.home };
         let meta = match source.symlink_metadata(path) {
             Ok(m) => m,
@@ -307,6 +345,14 @@ impl Catalog {
         }
         if managed_root(name) && !meta.is_dir() {
             return Err(Error::Source(name.into()));
+        }
+        if name.contains("/attachments/.uploads")
+            || name
+                .rsplit('/')
+                .next()
+                .is_some_and(|s| s.starts_with("memory-index.sqlite"))
+        {
+            return Ok(());
         }
         if (!meta.is_file() && !meta.is_dir()) || excluded(name, meta.is_dir()) {
             self.plan.excluded.push(path.to_string_lossy().into_owned());
@@ -337,7 +383,7 @@ impl Catalog {
         } else {
             let mut entries = vec![];
             for entry in source.read_dir(path)? {
-                if entries.len() + self.count >= MAX_FILES {
+                if entries.len() + self.count >= MAX_FILES - spare {
                     return Err(Error::Limit);
                 }
                 entries.push(entry?.file_name());
@@ -358,11 +404,23 @@ impl Catalog {
             let mut serial = 0;
             for entry in entries {
                 let next = path.join(&entry);
+                if nested_git(&format!("{name}/{}", entry.to_string_lossy())) {
+                    self.plan.excluded.push(next.to_string_lossy().into_owned());
+                    continue;
+                }
                 let child = match entry.to_str() {
                     Some(s) if safe(s) && used.insert(s.to_lowercase()) => s.to_owned(),
                     _ => loop {
                         serial += 1;
-                        let chosen = format!("saved-file-{serial}");
+                        let extension = next
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .filter(|s| {
+                                s.len() <= 20 && s.chars().all(|c| c.is_ascii_alphanumeric())
+                            })
+                            .map(|s| format!(".{s}"))
+                            .unwrap_or_default();
+                        let chosen = format!("saved-file-{serial}{extension}");
                         if used.insert(chosen.clone()) {
                             self.plan.renamed.push(BackupRename {
                                 original: next
@@ -379,8 +437,13 @@ impl Catalog {
                 let saved = format!("{name}/{child}");
                 if managed_root(name) && child == ".git" {
                     let root = self.temp.path().parent().ok_or(Error::Unsafe)?;
-                    snapshot_git(&root.join(path), &self.temp.path().join(&next))
-                        .map_err(|_| Error::Source(saved.clone()))?;
+                    snapshot_git(&root.join(path), &self.temp.path().join(&next)).map_err(|e| {
+                        if matches!(e, Error::MissingGit) {
+                            e
+                        } else {
+                            Error::Source(saved.clone())
+                        }
+                    })?;
                     self.walk(&next, &saved, true, progress)?;
                 } else {
                     self.walk(&next, &saved, copied, progress)?;
@@ -400,6 +463,32 @@ fn managed_root(name: &str) -> bool {
 
 pub(crate) fn ordinary(name: &str) -> bool {
     matches!(name.split('/').collect::<Vec<_>>().as_slice(),["companies",_,"agents",_,part,..] if !matches!(*part,"memory"|"memory-pending"))
+}
+
+pub(crate) fn optional(name: &str) -> bool {
+    ordinary(name)
+        || name == "chats"
+        || name.starts_with("chats/")
+        || matches!(name.split('/').nth(2), Some("runs" | "attachments"))
+            && name.starts_with("companies/")
+}
+
+fn nested_git(name: &str) -> bool {
+    if !name.split('/').any(zerohead_runner::git::git_name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    let components = lower.split('/').collect::<Vec<_>>();
+    let inner = match components.as_slice() {
+        ["skills", rest @ ..]
+        | ["companies", _, "memory", rest @ ..]
+        | ["companies", _, "agents", _, "memory", rest @ ..] => rest,
+        _ => return false,
+    };
+    inner.iter().enumerate().any(|(i, part)| {
+        zerohead_runner::git::git_name(part)
+            && !(i == 0 && name.split('/').nth(components.len() - inner.len()) == Some(".git"))
+    })
 }
 
 fn excluded(name: &str, directory: bool) -> bool {
@@ -444,6 +533,7 @@ pub(crate) fn allowed(name: &str, directory: bool) -> bool {
         || !name.split('/').all(safe)
         || name.split('/').count() > 96
         || excluded(name, directory)
+        || nested_git(name)
     {
         return false;
     }
@@ -478,29 +568,13 @@ pub(crate) fn allowed(name: &str, directory: bool) -> bool {
 
 pub(crate) fn git(tree: &Path) -> Command {
     let mut cmd = Command::new("git");
-    for (key, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("GIT_")) {
-        cmd.env_remove(key);
-    }
+    zerohead_runner::git::isolate(&mut cmd);
     cmd.current_dir(plain_path(tree.to_owned()))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.longpaths=true",
-            "-c",
-            "core.hooksPath=",
-            "--no-pager",
-        ]);
+        .args(["-c", "core.longpaths=true"]);
     cmd
 }
 
@@ -512,6 +586,7 @@ fn snapshot_git(tree: &Path, dest: &Path) -> Result<()> {
         return Err(Error::Unsafe);
     }
     check_links(&source)?;
+    zerohead_runner::git::check(tree, Path::new("git"), true)?;
     fs::create_dir_all(dest.parent().ok_or(Error::Unsafe)?)?;
     if !git(tree)
         .args([
@@ -528,7 +603,14 @@ fn snapshot_git(tree: &Path, dest: &Path) -> Result<()> {
         ])
         .arg("./.git")
         .arg(plain_path(dest.to_owned()))
-        .status()?
+        .status()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::MissingGit
+            } else {
+                e.into()
+            }
+        })?
         .success()
     {
         return Err(Error::Git);
@@ -593,6 +675,7 @@ fn write_patch(
         let mut cmd = git(tree);
         cmd.args([
             "diff",
+            "--ignore-submodules=all",
             "--binary",
             "--no-ext-diff",
             "--no-textconv",

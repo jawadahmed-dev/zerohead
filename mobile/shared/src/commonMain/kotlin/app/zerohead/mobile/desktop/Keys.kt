@@ -69,6 +69,9 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     CARD_LEFT("The board", "Move the card one column to the left", false, Chord(Key.DirectionLeft, "←", alt = true)),
     CARD_RIGHT("The board", "Move the card one column to the right", false, Chord(Key.DirectionRight, "→", alt = true)),
 
+    MOVE_UP("The team", "Move somebody one place up", false, Chord(Key.DirectionUp, "↑", alt = true)),
+    MOVE_DOWN("The team", "Move somebody one place down", false, Chord(Key.DirectionDown, "↓", alt = true)),
+
     ZOOM_IN("The graph", "Zoom in", false, Chord(Key.Plus, "+"), Chord(Key.Plus, "+", shift = true), Chord(Key.Equals, "+"), Chord(Key.Equals, "+", shift = true), Chord(Key.NumPadAdd, "+")),
     ZOOM_OUT("The graph", "Zoom out", false, Chord(Key.Minus, "-"), Chord(Key.NumPadSubtract, "-")),
     FIT("The graph", "Fit everything", false, Chord(Key.Zero, "0"), Chord(Key.NumPad0, "0")),
@@ -77,10 +80,10 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     MAP_LEFT("The graph", "Move the map left", false, Chord(Key.DirectionLeft, "←", shift = true)),
     MAP_RIGHT("The graph", "Move the map right", false, Chord(Key.DirectionRight, "→", shift = true)),
 
-    MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true)),
     TEAMMATE_UP("The team", "Move the teammate one place up", false, Chord(Key.DirectionUp, "↑", alt = true)),
     TEAMMATE_DOWN("The team", "Move the teammate one place down", false, Chord(Key.DirectionDown, "↓", alt = true)),
 
+    MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true), Chord(Key.Menu, "Menu")),
     UP("Lists and edges", "The one above", false, Chord(Key.DirectionUp, "↑")),
     DOWN("Lists and edges", "The one below", false, Chord(Key.DirectionDown, "↓")),
     PICK("Lists and edges", "Choose it", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.Tab, "Tab")),

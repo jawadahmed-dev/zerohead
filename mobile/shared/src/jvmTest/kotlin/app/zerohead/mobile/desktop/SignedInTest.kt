@@ -1,0 +1,434 @@
+@file:OptIn(ExperimentalTestApi::class)
+
+package app.zerohead.mobile.desktop
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.unit.Density
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.account.Computers
+import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.RequestStep
+import app.zerohead.mobile.account.SERVICE
+import app.zerohead.mobile.account.StandInConnect
+import app.zerohead.mobile.account.entering
+import app.zerohead.mobile.account.of
+import app.zerohead.mobile.account.request
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.platform.ApprovalPassword
+import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.screens.ANSWERS
+import app.zerohead.mobile.screens.TableComputer
+import app.zerohead.mobile.screens.TestPhone
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+private const val EMAIL = "jo@acme.example"
+private const val PASSWORD = "correct horse"
+
+/** The desktop app from its first start, with an account against a service and a zerohead that stand in. */
+class SignedInTest {
+    /** Finds what is there now. */
+    private class Found(vararg places: Place) : Finder {
+        val places = places.toMutableList()
+        var looked = 0
+        override fun remembered(id: String) = places.firstOrNull { it.id == id }
+        override suspend fun look(found: (List<Place>) -> Unit) {
+            looked++
+            found(places.toList())
+        }
+    }
+
+    private class Tray : DeskSystem by DeskSystem.None {
+        val alerts = mutableListOf<Pair<String, () -> Unit>>()
+        override fun alert(title: String, body: String, onPress: () -> Unit) {
+            alerts += title to onPress
+        }
+    }
+
+    private class World {
+        val scope = CoroutineScope(Dispatchers.Swing + Job())
+        val service = StandInConnect()
+        val computers = Computers(service)
+
+        fun account(platform: app.zerohead.mobile.platform.Platform, opens: Boolean = true) = Account(platform, scope, computers, 5.milliseconds, { service.now() }, opens)
+
+        fun does(work: suspend () -> Unit) = runBlocking { scope.launch { work() }.join() }
+
+        /** A phone that is in the account and may approve. */
+        fun phone(): Account = account(MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")).also {
+            does {
+                it.signUp(EMAIL, PASSWORD)
+                it.entering().confirmEmail("123456")
+                it.newCode = null
+            }
+        }
+
+        /** Another computer of the account, which is on. */
+        fun office(by: Account) = does { val _ = computers.add(by.member!!, "Office PC", ANSWERS + ("connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"))) }
+
+        fun desktop(settings: Map<String, String> = emptyMap()) = MemoryPlatform(SERVICE, settings + ("zerohead.theme" to "dark"), service = service.engine, deviceName = "Laptop", system = "windows").also { it.signingKeys.with = Confirmation.WINDOWS_HELLO }
+
+        /** Presses **They match** on the phone, for whoever asks. */
+        fun yes(on: Account, decision: Decision = Decision()) = does {
+            on.approver!!.theyMatch(decision)
+            on.request(RequestStep.DONE)
+            on.approver!!.close()
+        }
+
+        fun looks(on: Account) = does {
+            on.look(on.member!!)
+            on.openRequest()
+            on.request(RequestStep.COMPARE)
+        }
+    }
+
+    private class Window(val gate: SignedIn, val desk: Desk, val state: DesktopState)
+
+    private fun World.opens(
+        platform: MemoryPlatform,
+        found: Found,
+        setUp: ServerSetUp? = null,
+        tray: DeskSystem = DeskSystem.None,
+        table: TableComputer = TableComputer(emptyMap()),
+        width: Int = 1100,
+        test: TestPhone.(Window) -> Unit,
+    ) {
+        val desk = Desk(Keys(mac = false), GivenFiles(), platform.settings, system = tray)
+        val state = DesktopState(found, platform.settings)
+        val gate = SignedIn(platform, state, setUp, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
+        runDesktopComposeUiTest(width, 800) {
+            val window = TestPhone(this, table, 1f, width, finger = 28)
+            setContent {
+                window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+                DesktopBackground(desk, state, gate)
+                CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
+            }
+            window.test(Window(gate, desk, state))
+        }
+        assertEquals(emptyList(), table.refused.distinct(), "the computer refuses these")
+        assertEquals(emptyList(), service.unchecked)
+    }
+
+    private fun world(test: World.() -> Unit) = World().let { world ->
+        try {
+            world.test()
+        } finally {
+            world.scope.cancel()
+        }
+    }
+
+    private fun TestPhone.signIn() {
+        press("I have one")
+        type("Email", EMAIL)
+        type("Password", PASSWORD)
+        press("Sign in")
+    }
+
+    @Test
+    fun theFirstComputer() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
+            see("Create your account")
+            assertFalse(has("pairing code"))
+            picture("desk-welcome")
+            check("welcome")
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Create account")
+            see("Type the 6 digits")
+            type("The 6 digits", "123456")
+            press("Go on")
+            see("Confirm with Windows Hello")
+            see("Say no whenever it asks and you did not just press something in zerohead.")
+            check("protect")
+            press("Go on")
+            see("Save your recovery code")
+            press("I will do this later")
+            see("Add this computer to your account?")
+            see("Next you confirm it with Windows Hello.")
+            picture("desk-add-this-computer")
+            check("add this computer")
+            press("Add this computer")
+            see("Tasks")
+            gone("Add this computer to your account?")
+            assertEquals("attached", pc.state)
+            val host = service.list!!.hosts.single().record
+            assertEquals(service.list!!.devices.single().id, host.app)
+            // It is this computer, so it does not stand in the switcher a second time.
+            waitFor("one place") { window.gate.others.isEmpty() }
+
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("Devices, 1 of 3")
+            see("It is in your account as Laptop.")
+            see("It asks for Windows Hello.")
+            picture("desk-account")
+            check("account and devices")
+            press("Sign out this computer")
+            see("Your agents are still working. What should they do?")
+            press("Stop them and sign out")
+            see("Create your account")
+            assertEquals(true, pc.stopped)
+        }
+    }
+
+    @Test
+    fun aSecondComputerUsesTheFirst() = world {
+        val phone = phone()
+        office(phone)
+        val platform = desktop()
+        val found = Found()
+        opens(platform, found) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            see("Does Pixel 9 show the same number?")
+            picture("desk-number")
+            press("They match")
+            yes(phone)
+            see("Where are your agents?")
+            see("On Office PC")
+            // The app came without the program, as from source.
+            assertFalse(has("Set up zerohead here first"))
+            picture("desk-where")
+            check("where")
+            press("Use Office PC")
+            see("Tasks")
+            see("Order the parts")
+        }
+        // It opens there again, and looks for nothing on this computer.
+        val before = found.looked
+        opens(platform, found) {
+            see("Order the parts")
+            assertFalse(has("Where are your agents?"))
+        }
+        assertEquals(before, found.looked)
+    }
+
+    @Test
+    fun zeroheadIsSetUpHereWithGit() = world {
+        val phone = phone()
+        office(phone)
+        val pc = LocalZerohead(service, "server-b", "Laptop")
+        val found = Found()
+        var git = false
+        var installed = 0
+        val setUp = object : ServerSetUp {
+            override suspend fun install(): SetUp {
+                installed++
+                if (installed == 1) throw SetUpFailed("The port is taken.")
+                found.places += Place("here", "This computer") { pc.open() }
+                return SetUp(hasGit = git)
+            }
+            override val installGit: suspend () -> String? = { "Apple’s installer is open." }
+            override val gitWords = ""
+            override suspend fun hasGit() = git
+        }
+        opens(desktop(), found, setUp, table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("Also run zerohead on this computer")
+            press("Set up zerohead here")
+            see("The port is taken.")
+            press("Set up zerohead here")
+            see("Your agents also need Git")
+            check("git")
+            press("Install Git")
+            see("Apple’s installer is open.")
+            press("Go on without it")
+            // This device may not approve, so the phone says yes once more, with a number.
+            see("Say yes on Pixel 9")
+            looks(phone)
+            see("Does Pixel 9 show the same number?")
+            picture("desk-adding")
+            press("They match")
+            yes(phone)
+            see("Order the parts")
+            waitFor("it to be in") { pc.state == "attached" }
+            press("Switch computer, now This computer")
+            see("Office PC")
+        }
+        assertEquals(2, service.list!!.hosts.size)
+        assertEquals(2, installed)
+    }
+
+    /** The zerohead that is here comes along with the app, with one number. */
+    @Test
+    fun theComputerComesWithTheApp() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-b", "Laptop")
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
+            see("Create your account")
+            waitFor("the zerohead to answer") { pc.table.params("connect.status").isNotEmpty() || window.state.local.isNotEmpty() }
+            ui.waitForIdle()
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            assertTrue(phone.approver!!.state.value!!.newDevice)
+            press("They match")
+            yes(phone)
+            see("Order the parts")
+            assertEquals("attached", pc.state)
+        }
+        assertEquals(1, service.list!!.hosts.size)
+    }
+
+    @Test
+    fun whatWasUsedWithAnotherAccountNeedsAYesHere() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop").apply {
+            belongs = "somebody-else" to "ab".repeat(32)
+            email = "old@acme.example"
+        }
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Create account")
+            type("The 6 digits", "123456")
+            press("Go on")
+            press("Go on")
+            press("I will do this later")
+            see("May this account use what is on this computer?")
+            see("The companies here were used with another account, old@acme.example.")
+            see("The devices of this account are Laptop.")
+            picture("desk-trust")
+            check("trust")
+            press("Not now")
+            see("Order the parts")
+            assertNull(pc.accepted)
+            assertEquals("none", pc.state)
+            assertTrue(service.list!!.hosts.isEmpty())
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("It is not in your account, so only this app can open it.")
+            press("Add it…")
+            press("Yes, add this computer")
+            see("Order the parts")
+            waitFor("it to be in") { pc.state == "attached" }
+            // The list of this app, which it made or verified itself.
+            assertEquals(service.accountId to service.list!!.id, pc.accepted)
+        }
+    }
+
+    @Test
+    fun twoListsAtTheComputer() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            type("Email", EMAIL)
+            type("Password", PASSWORD)
+            press("Create account")
+            type("The 6 digits", "123456")
+            press("Go on")
+            press("Go on")
+            press("I will do this later")
+            press("Add this computer")
+            see("Order the parts")
+            val list = service.list!!
+            fun branch(head: String, vararg names: String) = of("head" to head, "count" to 3, "devices" to names.map { of("key_id" to "00", "name" to it, "platform" to "windows", "may_approve" to true) }, "computers" to listOf("Laptop"))
+            pc.branches = listOf(branch(list.head, "Laptop"), branch("cd".repeat(32), "Laptop", "Stranger"))
+            pc.state = "branch"
+            pc.table.event("account.changed")
+            see("two different lists of your devices")
+            press("Look at both")
+            see("The one this app knows")
+            see("Devices: Laptop, Stranger")
+            picture("desk-branch")
+            check("two lists")
+            press("This one is right")
+            see("This app knows the other list.")
+            press("Go back")
+            press("Decide later")
+            see("two different lists of your devices")
+            press("Look at both")
+            press("This one is right")
+            press("Go by this list")
+            waitFor("the choice") { pc.state == "attached" }
+            gone("two different lists of your devices")
+        }
+    }
+
+    @Test
+    fun aRequestIsSaidAlsoWhileTheWindowIsClosed() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val first = account(platform, opens = false)
+        does {
+            first.signUp(EMAIL, PASSWORD)
+            first.entering().confirmEmail("123456")
+            first.entering().protect()
+        }
+        val other = account(MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9"))
+        does {
+            other.signIn(EMAIL, PASSWORD)
+        }
+        val joiner = (other.entering().step.value as app.zerohead.mobile.account.EnterStep.Approve).joiner
+        scope.launch { joiner.run() }
+        val tray = Tray()
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), tray = tray, table = pc.table) {
+            waitFor("the notice") { tray.alerts.isNotEmpty() }
+            assertEquals("A new device wants to sign in", tray.alerts.single().first)
+            main { tray.alerts.single().second() }
+            see("Is this you?")
+            see("This was not me")
+        }
+    }
+
+    @Test
+    fun theApprovalPasswordIsChanged() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        platform.signingKeys.with = Confirmation.PASSWORD
+        platform.signingKeys.password = ApprovalPassword()
+        val first = account(platform, opens = false)
+        does {
+            first.signUp(EMAIL, PASSWORD)
+            first.entering().confirmEmail("123456")
+            first.entering().protect()
+        }
+        assertNotNull(first.member)
+        opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            see("Add this computer to your account?")
+            press("Not now")
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("It asks for your approval password.")
+            press("Change it")
+            see("nobody can reset it")
+            check("password")
+            picture("desk-approval-password")
+            type("Approval password now", "the first one")
+            type("New approval password", "the second one")
+            type("Once more", "the third one")
+            press("Change it")
+            see("The two new ones are not the same.")
+            type("Once more", "the second one")
+            press("Change it")
+            see("It is changed")
+            assertEquals("the first one" to "the second one", platform.signingKeys.changed)
+        }
+    }
+}

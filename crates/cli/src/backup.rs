@@ -111,6 +111,7 @@ pub fn run(
                 if !checklist.held {
                     bail!("Could not verify the hold on restored agents.");
                 }
+                backup::completed_start(home)?;
                 println!(
                     "Your data is restored. Your agents are on hold. Review it with zerohead restore --start-here."
                 );
@@ -251,6 +252,7 @@ pub fn start_here(home: &Path) -> Result<()> {
             let store = Store::open(home)?;
             confirm_start(&backup::checklist(&store)?)?;
             backup::start_here(&store, true)?;
+            if !store.agent_holds()?.is_empty() { bail!("Your agents are still on hold. Check the account and devices before starting work."); }
         }
         Err(std::fs::TryLockError::WouldBlock) => {
             tokio::runtime::Runtime::new()?.block_on(async {
@@ -260,6 +262,8 @@ pub fn start_here(home: &Path) -> Result<()> {
                 let _: RestoreChecklist = client
                     .call("restore.start_here", &json!({"confirmed":true}))
                     .await?;
+                let remaining:zerohead_core::AgentsHoldStatus=client.call("agents.hold_status",&json!({})).await?;
+                if !remaining.holds.is_empty(){bail!("Your agents are still on hold. Check the account and devices before starting work.");}
                 Ok::<(), anyhow::Error>(())
             })?
         }
@@ -282,7 +286,7 @@ async fn online(
     password: SecretString,
     yes: bool,
 ) -> Result<()> {
-    let client = local(home).await?;
+    let (client, _, mut events, _) = RpcClient::connect_here(home).await?;
     let mut params = json!({"path":file,"password":password.expose_secret()});
     let method = if let Some(stop) = stop {
         params["stop_runs"] = stop.into();
@@ -311,9 +315,33 @@ async fn online(
             _ => (),
         }
         let method = tokio::select! {
+            event=events.recv()=>match event {
+                Some(zerohead_client::ServerMessage::InstallEvent(frame))=>{
+                    // A restore.check response can be followed by its queued checking/idle
+                    // events. Only the terminal event for the requested job supersedes polling.
+                    if let zerohead_core::InstallEvent::BackupChanged{status:next}=frame.event
+                        && next.phase==BackupPhase::RestartNeeded && stop.is_none() {
+                        status=next;
+                    }
+                    continue;
+                }
+                Some(zerohead_client::ServerMessage::Event(_))=>continue,
+                _ if stop.is_none() && (backup::pending(home)||backup::installed(home)||home.join(Store::RESTORE_HOLD).is_file())=>{
+                    println!("zerohead is restarting. Check the restored data before starting your agents.");
+                    return Ok(());
+                }
+                _=>bail!("The connection ended. Check the copy in zerohead."),
+            },
             _ = tokio::signal::ctrl_c() => "backup.cancel",
             () = tokio::time::sleep(Duration::from_millis(500)) => "backup.status",
         };
-        status = client.call(method, &json!({})).await?;
+        match client.call(method, &json!({})).await {
+            Ok(next) => status = next,
+            Err(
+                zerohead_client::ClientError::ConnectionClosed
+                | zerohead_client::ClientError::Closed { .. },
+            ) if stop.is_none() => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
 }

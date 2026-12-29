@@ -3,7 +3,10 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import app.zerohead.mobile.connect.MessageChannel
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.rpc.RpcClient
+import app.zerohead.mobile.screens.data.DataAccount
 
 /** The [Place] whose zerohead runs on the same system as this app, so both name a folder alike. */
 internal const val THIS_SYSTEM = "here"
@@ -19,6 +22,8 @@ class Place(
     val note: String? = null,
     /** On this computer, so nothing of it goes through the internet. */
     val here: Boolean = true,
+    /** What goes on beside the screens for as long as this one is open. */
+    val follow: (suspend (RpcClient) -> Unit)? = null,
     /** Opens a connection, again and again: [RpcClient] asks for the next one when this one ended. */
     val open: suspend () -> MessageChannel,
 )
@@ -45,7 +50,23 @@ interface AccountGate {
 
     /** Opens "Account and devices", for the last line of the switcher. Null while there is none. */
     val manage: (() -> Unit)? get() = null
+
+    /** Who is signed in, for the screens of a computer. Null while there are no accounts. */
+    val owner: Owner? get() = null
+
+    /** Sets the zerohead at [place] up again, where this app can. */
+    fun repair(place: Place): (suspend () -> Unit)? = null
+
+    /** What goes on while the window is closed. */
+    @Composable
+    fun Background(desk: Desk) = Unit
+
+    /** What the account has to do when data comes from a file or zerohead is removed. Null while there is none. */
+    val data: DataAccount? get() = null
 }
+
+/** The account of this app, and the computer as the account sees it. */
+class Owner(val account: Account, val platform: Platform)
 
 /** Until there are accounts: only what is on this computer. */
 object NoAccountYet : AccountGate {

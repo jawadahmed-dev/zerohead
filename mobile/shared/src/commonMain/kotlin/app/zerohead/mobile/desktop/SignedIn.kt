@@ -1,0 +1,387 @@
+package app.zerohead.mobile.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.account.AccountProblem
+import app.zerohead.mobile.account.JoinStep
+import app.zerohead.mobile.account.Joiner
+import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.MemberState
+import app.zerohead.mobile.account.NEW_DEVICE
+import app.zerohead.mobile.account.RequestStep
+import app.zerohead.mobile.account.accountTrouble
+import app.zerohead.mobile.account.shown
+import app.zerohead.mobile.account.systemName
+import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.parts.Button
+import app.zerohead.mobile.parts.Failed
+import app.zerohead.mobile.parts.Loading
+import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.ServerBeside
+import app.zerohead.mobile.screens.account.AccountLayer
+import app.zerohead.mobile.screens.account.EnterScreens
+import app.zerohead.mobile.screens.account.Line
+import app.zerohead.mobile.screens.account.LocalThisComputer
+import app.zerohead.mobile.screens.account.WelcomeScreen
+import app.zerohead.mobile.trust.TrustHost
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** The computer as its account sees it: the same one, with the zerohead that was found on it. */
+private class WithServer(base: Platform) : Platform by base {
+    override var beside by mutableStateOf<ServerBeside?>(null)
+}
+
+/** What setting zerohead up here is doing. */
+internal sealed interface SetUpStep {
+    data class Working(val words: String) : SetUpStep
+
+    /** Agents need Git to work on files. [words]: the person goes on in another window. */
+    data class NeedsGit(val words: String?) : SetUpStep
+}
+
+/**
+ * Somebody signed in on this desktop. Until then only the sign-in is drawn, and afterwards it says where
+ * the agents are, puts the zerohead on this computer into the account, and gives the switcher the
+ * account's other computers. `main` makes it once and hands it to [DesktopBackground] and [DesktopApp].
+ */
+@Stable
+class SignedIn(
+    base: Platform,
+    private val state: DesktopState,
+    /** Null where the app carries no zerohead, as in a run from source. */
+    private val setUp: ServerSetUp? = null,
+    /** Called once zerohead was set up here, for whoever keeps a note of it. */
+    private val onSetUp: () -> Unit = {},
+    private val patience: Duration = 90.seconds,
+    private val make: (Platform, CoroutineScope) -> Account = { platform, scope -> Account(platform, scope, opens = false) },
+) : AccountGate {
+    private val platform = WithServer(base)
+    override var owner by mutableStateOf<Owner?>(null)
+        private set
+    private val account: Account? get() = owner?.account
+    private lateinit var scope: CoroutineScope
+
+    private val servers = MutableStateFlow<LocalServer?>(null)
+
+    /** Every computer of the list, as of now. */
+    private var hosts by mutableStateOf<List<TrustHost>>(emptyList())
+    private val places = mutableMapOf<String, Place>()
+
+    internal var step by mutableStateOf<SetUpStep?>(null)
+        private set
+
+    /** This computer asks to be added, and a trusted device has to say yes. */
+    internal var adding by mutableStateOf<Joiner?>(null)
+        private set
+
+    /** Why the last thing did not work. */
+    internal var trouble by mutableStateOf<String?>(null)
+    private var later by mutableStateOf(base.settings.get(LATER))
+    private var goOn: CompletableDeferred<Unit>? = null
+
+    internal val canSetUp: Boolean get() = setUp != null
+    internal val gitWords: String get() = setUp?.gitWords.orEmpty()
+    internal val canGetGit: Boolean get() = setUp?.installGit != null
+
+    // For the shell
+
+    /** What runs on this computer is among the local ones already. */
+    override val others: List<Place>
+        get() = hosts.filter { host -> state.local.none { platform.settings.get(it.computerKey) == host.record.computerId } }.map { host ->
+            val name = shown(host.record.name)
+            val known = places[host.record.computerId]
+            if (known?.name == name) known else Place(host.record.computerId, name, systemName(host.record.platform), here = false, follow = { account?.followList(it) }) {
+                checkNotNull(account).channel(host.record.computerId)
+            }.also { places[host.record.computerId] = it }
+        }
+
+    override val manage: (() -> Unit)? get() = account?.takeIf { it.member != null }?.let { { it.showing = true } }
+
+    /** Not for one inside Linux on Windows: the program that is carried here is for Windows. */
+    override fun repair(place: Place): (suspend () -> Unit)? = setUp?.takeIf { place.here && "/" !in place.id }?.let { setUp -> { val _ = setUp.install(); state.lookAgain() } }
+
+    @Composable
+    override fun Background(desk: Desk) {
+        val here = rememberCoroutineScope()
+        LaunchedEffect(this) {
+            scope = here
+            val account = make(platform, here)
+            account.bringsComputer = { servers.value?.account?.value?.let { it.belongsTo == null && it.state == "none" } == true }
+            owner = Owner(account, platform)
+            account.start()
+        }
+        val place = state.here
+        LaunchedEffect(place) {
+            val server = place?.let(::LocalServer)
+            servers.value = server
+            platform.beside = server
+            server?.run()
+        }
+        val account = account ?: return
+        val server by servers.collectAsState()
+        val said = server?.account?.collectAsState()?.value
+        // So that a place on this computer is not shown a second time for its entry in the list.
+        LaunchedEffect(place, said?.computerId) { if (place != null && said != null) platform.settings.set(place.computerKey, said.computerId) }
+        val member = account.member
+        LaunchedEffect(member) {
+            if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
+        }
+        if (member == null) return
+        LaunchedEffect(member) { account.watch(member) }
+        val inList = said != null && member.state.collectAsState().value.let { said.isIn(it.saved.accountId, it.list.id) }
+        LaunchedEffect(member, server, inList) { if (inList) server?.let { account.followList(it.rpc) } }
+        val request = account.approver?.state?.collectAsState()?.value
+        val asks = request?.id?.takeIf { request.step == RequestStep.ASKED }
+        LaunchedEffect(asks) {
+            if (asks != null) desk.system.alert(NEW_DEVICE, "Is this you?") {
+                account.looking = true
+                desk.system.open()
+            }
+        }
+    }
+
+    // Setting up
+
+    /** One thing at a time, and it goes on when the page that began it is gone. */
+    private fun go(work: suspend () -> Unit) {
+        trouble = null
+        scope.launch {
+            try {
+                work()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                trouble = (error as? SetUpFailed)?.message ?: error.accountTrouble()
+            }
+        }
+    }
+
+    /** The agents are on another computer, and nothing runs on this one. */
+    internal fun useOther(place: Place) {
+        state.elsewhere = true
+        state.show(place)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun setUpHere() {
+        val setUp = setUp ?: return
+        if (step != null) return
+        step = SetUpStep.Working("Setting up zerohead on this computer…")
+        go {
+            try {
+                val done = setUp.install()
+                onSetUp()
+                state.lookAgain()
+                if (!done.hasGit) waitForGit()
+                step = SetUpStep.Working("Starting zerohead…")
+                val said = withTimeoutOrNull(patience) { servers.filterNotNull().flatMapLatest { it.account }.filterNotNull().first() }
+                    ?: throw SetUpFailed("zerohead is set up and does not answer yet. This goes on by itself as soon as it does. If nothing happens within a few minutes, restart this computer.")
+                if (said.belongsTo == null && said.state == "none") {
+                    step = SetUpStep.Working("Adding this computer to your account…")
+                    addNow()
+                }
+            } finally {
+                step = null
+            }
+        }
+    }
+
+    private suspend fun waitForGit() {
+        val go = CompletableDeferred<Unit>()
+        goOn = go
+        step = SetUpStep.NeedsGit(null)
+        // Whichever is first: it was found, or the person goes on without it.
+        val looking = scope.launch {
+            while (true) {
+                delay(5.seconds)
+                if (checkNotNull(setUp).hasGit()) {
+                    val _ = go.complete(Unit)
+                }
+            }
+        }
+        try {
+            go.await()
+        } finally {
+            looking.cancel()
+            goOn = null
+        }
+    }
+
+    internal fun withoutGit() {
+        val _ = goOn?.complete(Unit)
+    }
+
+    internal fun getGit() {
+        val install = setUp?.installGit ?: return
+        go {
+            val words = install()
+            if (words == null) withoutGit() else if (step is SetUpStep.NeedsGit) step = SetUpStep.NeedsGit(words)
+        }
+    }
+
+    // This computer in the account
+
+    internal fun add() = go(::addNow)
+
+    /** After the person at this computer said that this account may use what is on it. */
+    internal fun trustAndAdd() = go {
+        val member = checkNotNull(account?.member)
+        val server = checkNotNull(servers.value)
+        // The list that this app is in. Never the one that somebody only named.
+        server.trust(member.state.value.saved.accountId, member.state.value.list.id)
+        addNow()
+    }
+
+    /**
+     * Puts the zerohead on this computer into the account, and comes back when it is in. A device that
+     * may not approve asks one that may, with a number on both screens. Fails when nobody said yes.
+     */
+    internal suspend fun addNow() {
+        val account = checkNotNull(account)
+        account.stay { account.addThisComputer() }?.let { joiner ->
+            adding = joiner
+            account.goOn(joiner) { joiner.run() }
+            val end = joiner.state.first { it.step == JoinStep.DONE || it.step == JoinStep.OVER }
+            adding = null
+            if (end.step == JoinStep.OVER) throw AccountProblem(end.words ?: "The request is over. Start it again.")
+        }
+        val _ = servers.value?.look()
+        putOff(null)
+    }
+
+    /**
+     * For data that came from a saved file: it runs here from now on. The server offers a new key with
+     * the next number for it, and nothing is signed when the list says so already.
+     */
+    suspend fun letIn() {
+        val member = checkNotNull(account?.member) { "nobody is signed in" }
+        val server = checkNotNull(servers.value) { "no zerohead was found on this computer" }
+        val now = member.state.value
+        val said = server.look()
+        if (said.isIn(now.saved.accountId, now.list.id) && now.list.host(said.computerId.orEmpty())?.record?.serverId == said.serverId) return
+        if (said.belongsTo.let { it != null && (it.accountId != now.saved.accountId || it.listId != null && it.listId != now.list.id) }) server.trust(now.saved.accountId, now.list.id)
+        addNow()
+    }
+
+    /**
+     * Takes this computer and this app out of the account, for removing zerohead. Any device may take
+     * itself out. Fails, and forgets nothing, when the service cannot be told.
+     */
+    suspend fun leave() {
+        account?.signOut(stopAgents = true)
+    }
+
+    val email: String? get() = account?.member?.state?.value?.saved?.email
+
+    internal fun stopAdding() {
+        val joiner = adding ?: return
+        go { joiner.giveUp() }
+    }
+
+    internal fun choose(head: String) = go { checkNotNull(servers.value).choose(head) }
+
+    /** "Not now", for the zerohead with this ID. */
+    internal fun putOff(serverId: String?) {
+        trouble = null
+        later = serverId
+        platform.settings.set(LATER, serverId)
+    }
+
+    /** Back to the page that asks, after "Not now". */
+    internal fun askAgain() {
+        putOff(null)
+        account?.showing = false
+    }
+
+    /** What the person has to decide about the zerohead here before the app is of use, if anything. */
+    private fun needsAdding(said: ServerAccount?, member: MemberState): Boolean =
+        said != null && !said.isIn(member.saved.accountId, member.list.id) && member.saved.attach == null && later != said.serverId
+
+    // Drawing
+
+    @Composable
+    override fun Gate(here: Place?, app: @Composable () -> Unit) {
+        val account = account ?: return Opening()
+        CompositionLocalProvider(LocalThisComputer provides { Card(account) }) {
+            AccountLayer(account, platform, watches = false) {
+                when (val stage = account.stage) {
+                    Stage.Starting -> Opening()
+                    is Stage.Failed -> Failed(stage.message, modifier = Modifier.padding(16.dp)) { go { account.start() } }
+                    Stage.SignedOut -> WelcomeScreen(account, platform)
+                    is Stage.Entering -> EnterScreens(account, platform, stage.entering)
+                    is Stage.Home -> Inside(account, stage.member, here, app)
+                    // Only a phone gets there.
+                    is Stage.Computers, is Stage.Open -> app()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Opening() = Box(Modifier.fillMaxSize(), Alignment.Center) { Loading("Opening zerohead…") }
+
+    @Composable
+    private fun Inside(account: Account, member: Member, here: Place?, app: @Composable () -> Unit) {
+        val now by member.state.collectAsState()
+        val server by servers.collectAsState()
+        val said = server?.account?.collectAsState()?.value
+        val joiner = adding
+        val busy = step
+        var comparing by remember { mutableStateOf(false) }
+        when {
+            joiner != null -> AddingScreen(this, account, joiner)
+            busy != null -> SettingUpScreen(this, busy)
+            comparing && said?.state == "branch" -> BranchScreen(this, said, now.list) { comparing = false }
+            said != null && needsAdding(said, now) -> AddThisComputerScreen(this, account, platform, said, now)
+            here == null && !state.looking && !state.elsewhere -> WhereScreen(this, account, now, others)
+            else -> Column(Modifier.fillMaxSize()) {
+                if (said?.state == "branch") Line("The zerohead on this computer has two different lists of your devices. Until you choose, only devices that are in both can open it from elsewhere.", trouble) {
+                    Button("Look at both") { comparing = true }
+                }
+                Box(Modifier.weight(1f)) { app() }
+            }
+        }
+    }
+
+    @Composable
+    private fun Card(account: Account) {
+        val member = account.member ?: return
+        val now by member.state.collectAsState()
+        val server by servers.collectAsState()
+        ThisComputerCard(this, platform, now, server)
+    }
+
+    private companion object {
+        const val LATER = "zerohead.add_computer_later"
+
+        val Place.computerKey: String get() = "zerohead.computer_of.$id"
+    }
+}

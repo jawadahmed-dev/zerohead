@@ -39,6 +39,7 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
 import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.connectors.ConnectorsScreen
+import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.inbox.InboxScreen
 import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
@@ -128,6 +129,7 @@ internal fun DesktopCompany(
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
                     TelemetryNotice(computer, levels, telemetry, sections)
+                    HoldBanner(computer, levels, sections, inCompany = company.id.isNotEmpty())
                     UpdateLine(computer, levels)
                     val section = sections.now
                     kept.SaveableStateProvider(section.name) {
@@ -181,8 +183,10 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
     val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
     val beside = remember(here) { here.beside(NothingRoute) }
+    // In a narrow window it goes away while something is open, and comes back as it was.
+    val kept = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
-        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { list(beside) }
+        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { kept.SaveableStateProvider("list") { list(beside) } }
         if (open && both && !whole) Edge(LIST_PANE, width, room, line = true)
         // Always there, because it is what a press in the list opens something in.
         Box(if (open) Modifier.weight(1f).fillMaxHeight() else Modifier.width(0.dp)) {

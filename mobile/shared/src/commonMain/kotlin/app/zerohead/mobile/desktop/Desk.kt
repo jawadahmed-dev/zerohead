@@ -16,6 +16,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.screens.data.DataDesk
+import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -30,7 +32,11 @@ class Desk internal constructor(
     /** The mouse over an edge that can be dragged. */
     internal val sideways: PointerIcon = PointerIcon.Hand,
     internal val system: DeskSystem = DeskSystem.None,
+    computer: ThisComputer = ThisComputer.None,
 ) {
+    /** Saving somebody's data, setting up from it and removing zerohead (`screens/data/`). */
+    internal val data = DataDesk(computer)
+
     /** A place in the app somebody asked for from outside: a pressed notification, or a link. */
     val pressed = MutableStateFlow<Pressed?>(null)
 

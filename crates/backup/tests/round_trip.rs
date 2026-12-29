@@ -30,7 +30,8 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         .unwrap();
     source.add_device("Private phone name").unwrap();
     let db = Connection::open(source.root().join("instance.sqlite")).unwrap();
-    db.execute_batch("INSERT INTO standalone_chats(id,title,adapter,created_at,updated_at,last_message_at) VALUES ('chat','History','pi',1,1,1);
+    db.execute_batch("INSERT INTO chat_kept_hooks(body,received_at) VALUES(x'1234',1);
+        INSERT INTO standalone_chats(id,title,adapter,created_at,updated_at,last_message_at) VALUES ('chat','History','pi',1,1,1);
         INSERT INTO standalone_chat_messages(id,chat_id,role,content,status,created_at) VALUES ('msg','chat','user','Hello','complete',1);
         INSERT INTO harness_connections(harness,path,version,connected_at) VALUES ('pi','/old/pi','1',1);
         INSERT INTO voice_config(id,mode,whisper_path,updated_at) VALUES(1,'local','/old/whisper',1);") .unwrap();
@@ -96,6 +97,12 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     fs::write(worktree.join("plan"), "Second\n").unwrap();
     fs::write(worktree.join("new"), "Another\n").unwrap();
     let company_db = Connection::open(company.join("company.sqlite")).unwrap();
+    company_db.execute_batch(r#"
+        INSERT INTO agents(id,name,title,adapter,adapter_config,heartbeat_interval_s,created_at,updated_at)
+         VALUES ('helper','Helper','Test','process','{"command":["program","--check","two words"],"env":{"TEST_NAME":"never-print-this"}}',3600,1,1);
+        UPDATE projects SET environment='ssh',environment_config='{"host":"remote.example.invalid","remote_path":"/work","identity_file":"/old/key"}';
+        INSERT INTO connectors(id,slug,name,url,auth,approval,created_at,updated_at) VALUES ('mcp','custom','Reports','https://reports.example.invalid/tools','none','always',1,1);
+    "#).unwrap();
     company_db.execute("INSERT INTO tasks(id,number,title,status,kind,priority,created_by,created_at,updated_at) VALUES ('task',1,'Design','todo','work','normal','owner',1,1)",[]).unwrap();
     company_db.execute("INSERT INTO task_worktrees(task_id,project_id,path,branch,base_branch,base_commit,created_at,updated_at) VALUES ('task',?1,?2,'topic','main','base',1,1)", [project.id.as_str(),worktree.to_str().unwrap()]).unwrap();
     company_db
@@ -181,11 +188,38 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     ));
     let home = temp.path().join("to");
     let empty = Store::open(&home).unwrap();
+    Connection::open(home.join("instance.sqlite")).unwrap().execute_batch(r#"
+        INSERT INTO harness_connections(harness,path,version,connected_at) VALUES ('acp_copilot','/here/copilot','1',1);
+        INSERT INTO harness_details(harness,args) VALUES ('acp_copilot','["--here"]');
+        INSERT INTO browser_config(id,binary_path,updated_at) VALUES(1,'/here/browser',1);
+        INSERT INTO voice_config(id,mode,whisper_path,updated_at) VALUES(1,'local','/here/voice',1);
+    "#).unwrap();
     empty.set_setting("existing", "here").unwrap();
     fs::write(home.join("connect-link.json"), "old host").unwrap();
     let damaged = temp.path().join("damaged");
     let data = fs::read(&target).unwrap();
     assert!(data.starts_with(b"age-encryption.org/v1"));
+    let decrypted = age::Decryptor::new(data.as_slice())
+        .unwrap()
+        .decrypt(std::iter::once(
+            &age::scrypt::Identity::new(password.clone()) as &dyn age::Identity,
+        ))
+        .unwrap();
+    let raw = temp.path().join("saved.sqlite");
+    let mut tar = tar::Archive::new(decrypted);
+    let mut entry = tar.entries().unwrap().next().unwrap().unwrap();
+    assert_eq!(
+        entry.path().unwrap().as_ref(),
+        std::path::Path::new("instance.sqlite")
+    );
+    std::io::copy(&mut entry, &mut fs::File::create(&raw).unwrap()).unwrap();
+    let saved = Connection::open(raw).unwrap();
+    let count = "SELECT count(*) FROM chat_kept_hooks";
+    assert_eq!(
+        saved.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(),
+        0
+    );
+    assert_eq!(db.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     fs::write(&damaged, &data[..data.len() - 1]).unwrap();
     assert!(matches!(
         prepare_replacing(&empty, &damaged, &password, &progress, true),
@@ -208,6 +242,39 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     apply_pending(&home).unwrap();
     let restored = Store::open(&home).unwrap();
     let list = checklist(&restored).unwrap();
+    assert!(
+        list.programs
+            .iter()
+            .any(|s| s.contains("program") && s.contains("two words"))
+    );
+    assert!(
+        list.programs
+            .iter()
+            .any(|s| s.contains("/here/copilot") && s.contains("--acp") && s.contains("--here"))
+    );
+    assert!(list.programs.iter().any(|s| s == "/here/browser"));
+    assert!(list.programs.iter().any(|s| s == "/here/voice"));
+    assert!(
+        list.addresses
+            .iter()
+            .any(|s| s.contains("remote.example.invalid"))
+    );
+    assert!(
+        list.addresses
+            .iter()
+            .any(|s| s.contains("reports.example.invalid/tools"))
+    );
+    assert!(list.routines.iter().any(|s| s.contains("3600")));
+    assert!(
+        list.environment_names
+            .iter()
+            .any(|s| s.contains("TEST_NAME"))
+    );
+    assert!(
+        !serde_json::to_string(&list)
+            .unwrap()
+            .contains("never-print-this")
+    );
     assert!(list.held && list.whisper && list.ai_tools.contains(&"pi".to_owned()));
     assert_eq!(list.project_folders[0].path, "/another/folder");
     assert_eq!(restored.list_companies().unwrap().len(), 2);
@@ -275,6 +342,7 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         secret
     );
     let db = Connection::open(home.join("instance.sqlite")).unwrap();
+    assert_eq!(db.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     assert_eq!(
         db.query_row("SELECT content FROM standalone_chat_messages", [], |r| {
             r.get::<_, String>(0)
@@ -284,6 +352,13 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     );
     assert!(matches!(start_here(&restored, false), Err(Error::Confirm)));
     let started = start_here(&restored, true).unwrap();
+    restored.hold_agents(HoldReason::SignedOut, None).unwrap();
+    assert!(!restored.can_restore().unwrap());
+    assert!(matches!(
+        prepare_replacing(&restored, &target, &password, &progress, true),
+        Err(Error::Companies)
+    ));
+    restored.release_hold(HoldReason::SignedOut).unwrap();
     assert!(!started.held);
     assert_eq!(started.epoch, info.epoch + 1);
     assert_eq!(started.server_id, info.server_id);
@@ -292,6 +367,52 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     let previous = checklist(&restored).unwrap().previous;
     assert_eq!(previous.len(), 1);
     assert!(previous[0].bytes > 0);
+}
+
+#[test]
+fn another_file_is_allowed_only_before_the_first_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("to");
+    let p = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let password = zerohead_store::new_token().into();
+    for label in ["First", "Second"] {
+        let source = Arc::new(Store::open(temp.path().join(label)).unwrap());
+        source.create_company(label).unwrap();
+        if label == "First" {
+            Connection::open(source.root().join("instance.sqlite"))
+                .unwrap()
+                .execute("INSERT INTO had_list VALUES (1,'source','list')", [])
+                .unwrap();
+        }
+        let file = temp.path().join(format!("{label}.age"));
+        export(&ExportHold::take(source).unwrap(), &file, &password, &p).unwrap();
+        let store = Store::open(&home).unwrap();
+        if label == "Second" {
+            assert!(matches!(
+                prepare(&store, &file, &password, &p),
+                Err(Error::Replace)
+            ));
+        }
+        prepare_replacing(&store, &file, &password, &p, true).unwrap();
+        drop(store);
+        apply_pending(&home).unwrap();
+        completed_start(&home).unwrap();
+        let store = Store::open(&home).unwrap();
+        assert_eq!(store.list_companies().unwrap()[0].name, label);
+        assert_eq!(
+            store.account_last().unwrap().had,
+            Some(("source".into(), "list".into()))
+        );
+        assert!(store.can_restore().unwrap());
+    }
+    let store = Store::open(&home).unwrap();
+    start_here(&store, true).unwrap();
+    store.hold_agents(HoldReason::Elsewhere, None).unwrap();
+    assert!(!store.can_restore().unwrap());
+    assert_eq!(checklist(&store).unwrap().previous.len(), 2);
 }
 
 #[test]

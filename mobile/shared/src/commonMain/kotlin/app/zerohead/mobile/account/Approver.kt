@@ -15,12 +15,16 @@ import app.zerohead.mobile.trust.fromHex
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.toHex
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** How far a request from another device is, on the device that approves. */
 enum class RequestStep {
@@ -72,6 +76,8 @@ data class RequestState(
     val moves: String? = null,
     /** An app that goes in any case, because the new one is on the same computer. */
     val instead: String? = null,
+    /** The other computers that [instead] set up. They stay in the account, and their agents go on. */
+    val stay: List<String> = emptyList(),
     /** It would be one more of what the account may have, so on a full one another has to go. */
     val oneMore: Boolean = true,
     val words: String? = null,
@@ -87,7 +93,12 @@ data class RequestState(
  * only after both people pressed **They match**. None of it is kept: a request that was begun before the
  * app was closed is refused.
  */
-class Approver internal constructor(private val member: Member, private val pace: Duration) {
+class Approver internal constructor(
+    private val member: Member,
+    private val pace: Duration,
+    /** Where a no goes on being said until the service has heard it. Nothing on the screen ends it. */
+    private val scope: CoroutineScope,
+) {
     /** What this device said about one request, and what the other had promised by then. */
     private class Said(val id: String, val commitment: Hex, val random: ByteArray, val listId: Hex, val head: Hex, val approver: Hex)
 
@@ -99,6 +110,9 @@ class Approver internal constructor(private val member: Member, private val pace
     private var said: Said? = null
     private var shownOffer: Shown? = null
     private var decision: Decision? = null
+
+    /** What was refused here. Whatever the service still says about these changes nothing any more. */
+    private val refused = mutableSetOf<String>()
     private val _state = MutableStateFlow<RequestState?>(null)
     val state: StateFlow<RequestState?> = _state.asStateFlow()
 
@@ -111,7 +125,7 @@ class Approver internal constructor(private val member: Member, private val pace
             if (now?.waits == true) _state.value = null
             return
         }
-        if (view.id == now?.id && now.step != RequestStep.ASKED) return
+        if (view.id in refused || (view.id == now?.id && now.step != RequestStep.ASKED)) return
         when {
             view.state == "waiting" -> _state.value = asked(view)
             // Only the answer to what this device said was lost.
@@ -119,7 +133,7 @@ class Approver internal constructor(private val member: Member, private val pace
             // Signed already, and on its way.
             view.approver != self || view.id == member.state.value.saved.sent?.approvalId -> if (now?.waits == true) _state.value = null
             else -> {
-                service.refuse(member.credential, view.id)
+                sayNo(view.id)
                 _state.value = asked(view).copy(step = RequestStep.OVER, words = "zerohead was closed in between, so the number would prove nothing. If it was you, start it again on the other device.")
             }
         }
@@ -154,7 +168,9 @@ class Approver internal constructor(private val member: Member, private val pace
     suspend fun run() {
         while (_state.value.let { it != null && it.waits && it.step != RequestStep.ASKED }) {
             try {
-                follow(service.approval(member.credential))
+                val view = service.approval(member.credential)
+                // Refused while it was asked.
+                if (said != null) follow(view)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: AccountProblem) {
@@ -162,7 +178,7 @@ class Approver internal constructor(private val member: Member, private val pace
             } catch (_: TrustException) {
                 stop(BROKEN, tell = true)
             } catch (error: Exception) {
-                _state.update { it?.copy(words = error.accountTrouble()) }
+                _state.update { if (it?.waits == true) it.copy(words = error.accountTrouble()) else it }
             }
             if (_state.value.let { it != null && it.waits }) delay(pace)
         }
@@ -175,17 +191,38 @@ class Approver internal constructor(private val member: Member, private val pace
         _state.update { it?.copy(step = RequestStep.MATCHED, words = null) }
     }
 
-    /** **This was not me**, or [differ]: the numbers are different. The service ends the sign-in that asked. */
-    suspend fun refuse(differ: Boolean = false) {
+    /**
+     * **This was not me**, or [differ]: the numbers are different. It counts from here on, whether the service
+     * can be told or not, because nothing is signed any more. The service then ends the sign-in that asked.
+     */
+    fun refuse(differ: Boolean = false) {
         val request = _state.value ?: return
         if (request.step >= RequestStep.SIGNING) return
-        try {
-            service.refuse(member.credential, request.id)
-        } catch (error: ServiceError) {
-            if (error.code !in listOf("approval_expired", "approval_state", "approval_not_found")) throw error
-        }
         forget()
-        _state.value = request.copy(step = RequestStep.REFUSED, number = null, words = null, alarm = differ)
+        // An earlier try was signed and not taken. It is still good, so the person has to know.
+        val signed = member.state.value.saved.refused.any { it.approvalId == request.id }
+        val words = "You had said yes before, and that was signed already. If ${request.name} is ever in your list of devices, remove it there. You are told when it is."
+        _state.value = request.copy(step = RequestStep.REFUSED, number = null, words = words.takeIf { signed }, alarm = differ)
+        sayNo(request.id)
+    }
+
+    private fun sayNo(id: String) {
+        if (!refused.add(id)) return
+        scope.launch {
+            // A request does not last longer than that.
+            withTimeoutOrNull(11.minutes) {
+                while (!heard(id)) delay(pace * 5)
+            }
+        }
+    }
+
+    private suspend fun heard(id: String): Boolean = try {
+        service.refuse(member.credential, id)
+        true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        (error as? ServiceError)?.code in listOf("approval_expired", "approval_state", "approval_not_found")
     }
 
     /** Puts away what is over. */
@@ -199,11 +236,13 @@ class Approver internal constructor(private val member: Member, private val pace
         val mine = checkNotNull(said)
         val request = _state.value ?: return
         if (view == null || view.id != mine.id || view.state !in OPEN) {
-            // The service only shows a request that is open. What became of an entry that was signed here is in the list.
+            // The service only shows a request that is open. What became of an entry that was signed here is in the
+            // list, and only the list says who is in.
             if (decision != null) {
                 member.sync()
                 if (shownOffer?.offer?.isIn(member.state.value.list) == true) return done()
             }
+            if (view?.id == mine.id && view.state == "approved") throw AccountProblem(UNSAID)
             return stop(GONE)
         }
         // The service carries all of it, so every time it has to be what was said here.
@@ -214,9 +253,14 @@ class Approver internal constructor(private val member: Member, private val pace
             if (shownOffer != null) throw AccountProblem(BROKEN)
             return
         }
-        val known = shownOffer ?: read(mine, view).also {
-            shownOffer = it
-            _state.value = compare(request, mine, it)
+        val known = shownOffer ?: run {
+            val offered = read(mine, view)
+            val next = compare(request, mine, offered)
+            // Refused in between.
+            if (said !== mine) return
+            shownOffer = offered
+            _state.value = next
+            offered
         }
         if (view.offer != known.bytes || view.random != known.random) throw AccountProblem(BROKEN)
         val choice = decision
@@ -260,6 +304,7 @@ class Approver internal constructor(private val member: Member, private val pace
             joins = before?.name?.takeIf { joins }?.let(::shown),
             moves = before?.name?.takeIf { !joins }?.let(::shown),
             instead = instead?.record?.name?.let(::shown),
+            stay = if (instead == null) emptyList() else list.hosts.filter { it.record.app == instead.id && it.record.computerId != host.computerId }.map { shown(it.record.name) },
             // Whether it is one more, by the rule of §18.4. How many there are is only the service's to say.
             oneMore = counted(devicesAfter, appsAfter) > counted(devices, apps),
             number = approvalNumber(checkNotNull(shown.bytes.bytesOrNull()), checkNotNull(shown.random.bytesOrNull()), ApprovalAnswer(mine.random.toHex(), mine.listId, mine.head, mine.approver)),
@@ -285,8 +330,9 @@ class Approver internal constructor(private val member: Member, private val pace
             val goes = member.state.value.installations.firstOrNull { it.key == (instead ?: choice.replaces) && it.device?.id != self }
             // Only a device can be swapped in one entry. Anything else has to go first to make room.
             val swap = goes?.device?.id?.takeIf { isNew }
-            // Its computers go in the same step, except the one that the new app takes over.
-            val computers = goes?.hosts.orEmpty().map { it.record.computerId }.filter { (choice.withComputers || goes?.device == null) && it != host?.computerId }
+            // Its computers go in the same step, when the person said so. An app that is only replaced on its
+            // own computer keeps the others in the account.
+            val computers = if (instead != null) emptyList() else goes?.hosts.orEmpty().map { it.record.computerId }.filter { (choice.withComputers || goes?.device == null) && it != host?.computerId }
             if (goes != null && swap == null) member.remove(setOfNotNull(goes.device?.id), computers.toSet(), choice.stopAgents)
             // All entries with one question to the person.
             member.change("Approve ${_state.value?.name}", approvalId = mine.id) { now ->
@@ -320,14 +366,13 @@ class Approver internal constructor(private val member: Member, private val pace
     }
 
     /** [tell]: for a reason of our own, so the other side is told. */
-    private suspend fun stop(why: String, tell: Boolean = false) {
+    private fun stop(why: String, tell: Boolean = false) {
+        if (_state.value?.waits != true) return
         val id = said?.id
-        val alarm = why == BROKEN
+        val alarm = why == BROKEN || why == UNSAID
         forget()
         _state.update { it?.copy(step = RequestStep.OVER, number = null, words = why, alarm = alarm) }
-        if (id != null && tell) {
-            val _ = runCatching { service.refuse(member.credential, id) }
-        }
+        if (id != null && tell) sayNo(id)
     }
 
     private fun forget() {
@@ -342,6 +387,7 @@ class Approver internal constructor(private val member: Member, private val pace
 
         val OPEN = setOf("waiting", "opened", "revealed", "confirmed")
         const val GONE = "The request is over. If it was you, start it again there."
+        const val UNSAID = "zerohead Connect says that the other device is in your account, but your list of devices does not say so. Do not approve anything until you know why."
         const val BROKEN = "What arrived is not what the other device promised, so it was refused. Do not approve anything until you know why."
     }
 }

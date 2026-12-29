@@ -32,6 +32,10 @@ pub struct Service {
     pub runtime: bool,
 }
 
+/// Set to `1` in a service that `service install --from-app` made, and in no other: that service
+/// may remove itself when the app is gone (`plan/61` §13). Windows has an uninstaller and gets none.
+pub const FROM_APP: &str = "ZEROHEAD_SERVICE_FROM_APP";
+
 /// What the service runs.
 #[derive(Debug, Clone)]
 pub struct ServiceCommand {
@@ -43,6 +47,8 @@ pub struct ServiceCommand {
     /// Where the server's own output goes when the system keeps no journal (macOS, Windows):
     /// [`Service::log_file`]. Linux writes to the journal and ignores it.
     pub log: Option<PathBuf>,
+    /// The desktop app made this service ([`FROM_APP`]).
+    pub from_app: bool,
 }
 
 /// What an installed service runs, read back from what this code wrote.
@@ -54,6 +60,8 @@ pub struct InstalledCommand {
     /// The `PATH` written into the service. Always `None` on Windows, where a task has none of
     /// its own and gets the user's.
     pub path: Option<OsString>,
+    /// The desktop app made it ([`FROM_APP`]). Always `false` on Windows.
+    pub from_app: bool,
 }
 
 /// The update helper (`plan/10` §4): a one-off job the system runs outside the service, since
@@ -69,6 +77,25 @@ pub struct HelperCommand {
     pub env: Vec<(String, OsString)>,
     /// Where its output goes on macOS and Windows; Linux writes it to the journal.
     pub log: Option<PathBuf>,
+}
+
+/// What a helper is for. Each has a job of its own, because removing the service also ends the
+/// helper of an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Job {
+    Update,
+    Remove,
+}
+
+impl Job {
+    /// What follows the service's name in the name of the job.
+    #[cfg_attr(windows, allow(dead_code))]
+    fn suffix(self) -> &'static str {
+        match self {
+            Job::Update => "update",
+            Job::Remove => "remove",
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -146,6 +173,11 @@ impl Service {
         home.join("logs").join(format!("{}-update.log", self.name))
     }
 
+    /// Where the helper that removes the service writes its output on macOS.
+    pub fn remover_log_file(&self, home: &Path) -> PathBuf {
+        home.join("logs").join(format!("{}-remove.log", self.name))
+    }
+
     /// Writes, enables and (re)starts the service. Safe to run again: it rewrites the service and
     /// restarts it.
     pub fn install(&self, command: &ServiceCommand) -> io::Result<Installed> {
@@ -201,13 +233,30 @@ impl Service {
 
     /// Starts the update helper outside the service and returns once it is started.
     pub fn start_helper(&self, command: &HelperCommand) -> io::Result<()> {
-        imp::start_helper(self, command)
+        imp::start_helper(self, Job::Update, command)
+    }
+
+    /// Starts the helper that removes the service once its app is gone, outside the service for
+    /// the same reason. macOS and Linux only: Windows has an uninstaller.
+    pub fn start_remover(&self, command: &HelperCommand) -> io::Result<()> {
+        if cfg!(windows) {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        }
+        imp::start_helper(self, Job::Remove, command)
+    }
+
+    /// Stops that helper, as [`Service::stop_helper`] does the other.
+    pub fn stop_remover(&self) -> io::Result<()> {
+        if cfg!(windows) {
+            return Ok(());
+        }
+        imp::stop_helper(self, Job::Remove)
     }
 
     /// Stops this service's update helper and returns once it is down. A helper that is not
     /// running, or that the system no longer knows, is already stopped: that is `Ok`.
     pub fn stop_helper(&self) -> io::Result<()> {
-        imp::stop_helper(self)
+        imp::stop_helper(self, Job::Update)
     }
 
     /// Removes the update helper's registration once it is done; the helper calls it last. On
@@ -255,7 +304,7 @@ mod unsupported {
     use std::path::PathBuf;
 
     use super::{
-        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+        HelperCommand, Installed, InstalledCommand, Job, Service, ServiceCommand, ServiceState,
     };
 
     fn no() -> io::Error {
@@ -294,10 +343,10 @@ mod unsupported {
     pub(super) fn reset_failed(_: &Service) -> io::Result<()> {
         Err(no())
     }
-    pub(super) fn start_helper(_: &Service, _: &HelperCommand) -> io::Result<()> {
+    pub(super) fn start_helper(_: &Service, _: Job, _: &HelperCommand) -> io::Result<()> {
         Err(no())
     }
-    pub(super) fn stop_helper(_: &Service) -> io::Result<()> {
+    pub(super) fn stop_helper(_: &Service, _: Job) -> io::Result<()> {
         Err(no())
     }
     pub(super) fn lingers() -> Option<bool> {
@@ -313,7 +362,8 @@ mod systemd {
     use std::process::Command;
 
     use super::{
-        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+        FROM_APP, HelperCommand, Installed, InstalledCommand, Job, Service, ServiceCommand,
+        ServiceState,
     };
 
     pub(super) fn install(service: &Service, command: &ServiceCommand) -> io::Result<Installed> {
@@ -418,10 +468,12 @@ mod systemd {
             .filter_map(|line| unquote_words(line, false).ok())
             .flatten()
             .find_map(|word| word.strip_prefix("PATH=").map(OsString::from));
+        let from_app = format!("Environment=\"{FROM_APP}=1\"");
         Ok(InstalledCommand {
             program,
             args: words,
             path,
+            from_app: text.lines().any(|line| line == from_app),
         })
     }
 
@@ -486,13 +538,13 @@ mod systemd {
         systemctl(service, &["restart", &file(service)])
     }
 
-    /// The helper's transient unit: the service's name and `-update`, never a pattern.
-    fn helper_unit(service: &Service) -> String {
-        format!("{}-update", service.name)
+    /// The helper's transient unit: the service's name and `-update` or `-remove`, never a pattern.
+    fn helper_unit(service: &Service, job: Job) -> String {
+        format!("{}-{}", service.name, job.suffix())
     }
 
-    pub(super) fn stop_helper(service: &Service) -> io::Result<()> {
-        let file = format!("{}.service", helper_unit(service));
+    pub(super) fn stop_helper(service: &Service, job: Job) -> io::Result<()> {
+        let file = format!("{}.service", helper_unit(service, job));
         let output = Command::new("systemctl")
             .args(["--user", "stop", &file])
             .output()?;
@@ -518,12 +570,16 @@ mod systemd {
     }
 
     /// The arguments of `systemd-run` for the helper's transient unit.
-    pub(super) fn run_args(service: &Service, command: &HelperCommand) -> Vec<std::ffi::OsString> {
+    pub(super) fn run_args(
+        service: &Service,
+        job: Job,
+        command: &HelperCommand,
+    ) -> Vec<std::ffi::OsString> {
         let mut args: Vec<std::ffi::OsString> = vec![
             "--user".into(),
             "--collect".into(),
             "--quiet".into(),
-            format!("--unit={}", helper_unit(service)).into(),
+            format!("--unit={}", helper_unit(service, job)).into(),
         ];
         for (name, value) in &command.env {
             let mut setting = std::ffi::OsString::from(format!("--setenv={name}="));
@@ -535,16 +591,20 @@ mod systemd {
         args
     }
 
-    pub(super) fn start_helper(service: &Service, command: &HelperCommand) -> io::Result<()> {
+    pub(super) fn start_helper(
+        service: &Service,
+        job: Job,
+        command: &HelperCommand,
+    ) -> io::Result<()> {
         let output = Command::new("systemd-run")
-            .args(run_args(service, command))
+            .args(run_args(service, job, command))
             .output()?;
         if output.status.success() {
             return Ok(());
         }
         Err(io::Error::other(format!(
             "`systemd-run` could not start {}: {}",
-            helper_unit(service),
+            helper_unit(service, job),
             String::from_utf8_lossy(&output.stderr).trim()
         )))
     }
@@ -743,6 +803,9 @@ mod systemd {
         if service.runtime {
             text.push_str("Environment=\"ZEROHEAD_SERVICE_RUNTIME=1\"\n");
         }
+        if command.from_app {
+            text.push_str(&format!("Environment=\"{FROM_APP}=1\"\n"));
+        }
         text.push_str(
             "Restart=on-failure\n\
              RestartSec=10\n\
@@ -797,6 +860,7 @@ mod tests {
                     .to_vec(),
                 path: Some(OsString::from("/home/a b/.local/bin:/usr/bin")),
                 log: None,
+                from_app: false,
             },
         )
         .unwrap();
@@ -824,6 +888,7 @@ mod tests {
             args: vec![],
             path: None,
             log: None,
+            from_app: false,
         };
         let usual =
             systemd::unit_text(&Service::new("zerohead", false).unwrap(), &command).unwrap();
@@ -832,6 +897,15 @@ mod tests {
             "{usual}"
         );
         assert!(!usual.contains("ZEROHEAD_SERVICE_RUNTIME"), "{usual}");
+        // Only the app's own install says so, and it is read back.
+        assert!(!usual.contains(FROM_APP), "{usual}");
+        assert!(!systemd::parse_unit(&usual).unwrap().from_app);
+        let app = ServiceCommand {
+            from_app: true,
+            ..command.clone()
+        };
+        let app = systemd::unit_text(&Service::new("zerohead", false).unwrap(), &app).unwrap();
+        assert!(systemd::parse_unit(&app).unwrap().from_app, "{app}");
         let test =
             systemd::unit_text(&Service::new("zerohead-t_1", true).unwrap(), &command).unwrap();
         assert!(
@@ -856,6 +930,7 @@ mod tests {
     fn the_transient_unit_runs_the_program_with_the_settings_it_is_given() {
         let args = systemd::run_args(
             &Service::new("zerohead", false).unwrap(),
+            Job::Update,
             &HelperCommand {
                 program: PathBuf::from("/bin/.zerohead.previous"),
                 args: vec![OsString::from("update"), OsString::from("--finish")],
@@ -905,6 +980,7 @@ mod tests {
                 args: args.map(OsString::from).to_vec(),
                 path: Some(OsString::from("/a $$b/100%:/usr/bin")),
                 log: None,
+                from_app: false,
             },
         )
         .unwrap();
@@ -942,6 +1018,7 @@ mod tests {
                 args: vec![OsString::from("a\nb")],
                 path: None,
                 log: None,
+                from_app: false,
             },
         )
         .unwrap_err();

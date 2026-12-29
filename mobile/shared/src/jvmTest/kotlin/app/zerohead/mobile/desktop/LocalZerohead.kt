@@ -1,0 +1,130 @@
+package app.zerohead.mobile.desktop
+
+import app.zerohead.mobile.account.StandInConnect
+import app.zerohead.mobile.account.of
+import app.zerohead.mobile.connect.MessageChannel
+import app.zerohead.mobile.contract.refusal
+import app.zerohead.mobile.crypto.P256
+import app.zerohead.mobile.crypto.fromBase64Url
+import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.screens.ANSWERS
+import app.zerohead.mobile.screens.TableComputer
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.toHex
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** The zerohead on the computer of a test, which knows accounts by the rules of `crates/server/src/account`. */
+internal class LocalZerohead(private val service: StandInConnect, val serverId: String, val name: String) {
+    val table = TableComputer(
+        ANSWERS + mapOf(
+            "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            "trust.entries" to """{"entries":[],"more":false}""", "trust.follow" to """{"head":"00","count":1}""",
+        ),
+    )
+    var key = newKey(1)
+        private set
+
+    /** How often an offered key was taken back. */
+    var withdrawn = 0
+
+    private fun newKey(first: Int) = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> serverId.encodeToByteArray().copyInto(bytes, 1) }.also { it[31] = first.toByte() })
+    var state = "none"
+    var list: TrustList? = null
+    var computerId: String? = null
+    var email: String? = null
+
+    /** The account and list the data was used with last. */
+    var belongs: Pair<String, String?>? = null
+    var accepted: Pair<String, String>? = null
+    var branches = emptyList<JsonObject>()
+    var stopped: Boolean? = null
+
+    fun status() = of(
+        "state" to state, "service" to service.list?.service, "account_id" to list?.accountId, "email" to email, "list_id" to list?.id, "head" to list?.head,
+        "computer_id" to computerId, "server_id" to serverId, "host_key" to key.toBase64Url(), "name" to name, "platform" to "windows", "epoch" to 1,
+        "runs_elsewhere" to false, "agents_held" to false, "new_list_id" to null,
+        "belongs_to" to belongs?.let { (account, list) -> of("account_id" to account, "list_id" to list, "head" to null) }, "branches" to branches,
+    )
+
+    private fun say(method: String, params: JsonObject): JsonObject {
+        fun word(name: String) = params.getValue(name).jsonPrimitive.content
+        when (method) {
+            "account.host_offer" -> {
+                val there = list?.hostOfServer(serverId)?.record?.takeIf { it.computerId == computerId }
+                if (there != null) service.vouched[there.computerId] = word("app")
+                return of("server_id" to serverId, "computer_id" to there?.computerId, "host_key" to key.toBase64Url(), "epoch" to 1, "name" to name, "platform" to "windows")
+            }
+            "account.attach" -> {
+                val account = word("account_id")
+                val given = kotlinx.coroutines.runBlocking { TrustList.verify(params.getValue("entries").jsonArray.map { it.jsonPrimitive.content.fromBase64Url() }) }
+                val before = belongs
+                check(before == null || before.first == account && (before.second == null || before.second == given.id) || accepted == account to given.id) { "This computer was used with another account or list. Accept the new one first." }
+                check(service.computers.any { it.id == word("computer_id") && it.credential == word("credential") }) { "not its credential" }
+                check(given.host(word("computer_id"))?.record?.hostKey == key.toHex()) { "The list does not have this computer." }
+                list = given
+                computerId = word("computer_id")
+                email = word("email")
+                state = "attached"
+                belongs = account to given.id
+            }
+            "account.detach" -> {
+                stopped = params.getValue("stop_agents").jsonPrimitive.boolean
+                state = "none"
+                list = null
+                computerId = null
+            }
+            "account.withdraw_offer" -> {
+                check(state == "none") { "It is in an account." }
+                key = newKey(++withdrawn + 1)
+                // Nothing about the account, as the real one answers.
+                return JsonObject(emptyMap())
+            }
+            "account.trust_new_list" -> accepted = word("account_id") to word("list_id")
+            "account.choose_branch" -> {
+                check(branches.any { it.getValue("head").jsonPrimitive.content == word("head") })
+                state = "attached"
+                branches = emptyList()
+            }
+            "account.status" -> Unit
+            else -> error("no answer for $method")
+        }
+        return status()
+    }
+
+    fun open(): MessageChannel {
+        val rest = table.again()
+        val mine = Channel<String>(Channel.UNLIMITED)
+        return object : MessageChannel {
+            override suspend fun send(text: String) {
+                val request = Json.parseToJsonElement(text).jsonObject
+                val method = request.getValue("method").jsonPrimitive.content
+                if (!method.startsWith("account.")) return rest.send(text)
+                val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
+                refusal(method, params)?.let { table.refused += it }
+                val answer = try {
+                    """"ok":true,"result":${say(method, params)}"""
+                } catch (error: IllegalStateException) {
+                    """"ok":false,"error":{"code":"conflict","message":${JsonPrimitive(error.message)}}"""
+                }
+                mine.send("""{"id":${request["id"]},$answer}""")
+                if (method != "account.status" && method != "account.host_offer") table.event("account.changed")
+            }
+
+            override suspend fun receive(onMessage: suspend (String) -> Unit) = coroutineScope {
+                launch { for (text in mine) onMessage(text) }
+                rest.receive(onMessage)
+            }
+
+            override suspend fun close() = Unit
+        }
+    }
+}
