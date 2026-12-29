@@ -114,4 +114,14 @@ A second model compared the three verifiers byte for byte and found that they ag
 - Every computer in the list counts, plus every app without one. A list has at most 1,000 entries.
 - A plain `401` never makes a device, a computer or a command forget its keys.
 
-Not reviewed yet: the computer's side (being done), key storage on each system, and the verifiers on a real iPhone and Android phone.
+**After that** (2026-12-29, also by AI models): the account on the computer, export and restore, the approval key, and sign-in and approvals in the apps. Their findings are fixed or being fixed, and each part is read once more by a fresh reviewer after its fixes. What they changed in the rules:
+
+| Finding | Answer |
+|---|---|
+| Connect knows the public recovery key and could begin a list of its own with it, which the person's code would fit | The key is made from the code and the list's first device (`PROTOCOL.md` §17.4) |
+| Connect alone said whether an account has a list, and without one an app opened a computer with nothing compared | An app goes the old way only back to a computer it knew before there were lists. Everybody else is sent to their computer first |
+| A plain `401` or another list could delete the keys of a trusted device | Nothing is deleted before the device is in again, a removal verifies, or the person signs out |
+| A thief could date a new list back | Connect refuses a `start` that is more than 7 days old or a day ahead (§18.4) |
+| A new app in place of an old one also signed the old one's other computers out | They stay, and the page names them |
+
+Not reviewed or tried yet: anything on a real iPhone, Android phone, Mac or Windows PC, and all of it by a person who works in this field.
