@@ -13,7 +13,6 @@ import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
-import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
