@@ -40,6 +40,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/instance/0025_standalone_chat_ui_blocks.sql"),
     include_str!("../migrations/instance/0026_operator_settings.sql"),
     include_str!("../migrations/instance/0027_standalone_chat_audio_attachments.sql"),
+    include_str!("../migrations/instance/0028_account.sql"),
 ];
 
 /// All of zerohead's data under one data directory.
@@ -343,6 +344,25 @@ impl Store {
             device_from_row,
         );
         Ok(device.optional()?)
+    }
+
+    /// The entry in the device list of everything that signs in with this server's access file. One
+    /// for all of them, made again if it was revoked.
+    pub fn local_access_device(&self) -> Result<Device> {
+        let now = now_ms();
+        let conn = self.conn();
+        // No hash of a token looks like this, so it signs nobody in by itself.
+        conn.execute(
+            "INSERT INTO devices (id, name, token_hash, last_seen_at, created_at, updated_at)
+             VALUES (?1, 'zerohead on this computer', 'access:local', ?2, ?2, ?2)
+             ON CONFLICT (token_hash) DO UPDATE SET last_seen_at = ?2, updated_at = ?2",
+            params![DeviceId::new().as_str(), now],
+        )?;
+        Ok(conn.query_row(
+            "SELECT * FROM devices WHERE token_hash = 'access:local'",
+            [],
+            device_from_row,
+        )?)
     }
 
     pub fn device_exists(&self, id: &DeviceId) -> Result<bool> {

@@ -4659,9 +4659,12 @@ dependencies = [
  "etcetera",
  "flate2",
  "futures-util",
+ "getrandom 0.4.3",
+ "jiff",
  "ring",
  "rusqlite",
  "semver",
+ "serde",
  "serde_json",
  "sha2 0.11.2",
  "tar",
@@ -4683,6 +4686,7 @@ dependencies = [
  "zerohead-runner",
  "zerohead-server",
  "zerohead-store",
+ "zerohead-trust",
  "zerohead-tui",
  "zerohead-update",
 ]
@@ -4830,6 +4834,7 @@ dependencies = [
  "url",
  "web-push-native",
  "zerohead-link",
+ "zerohead-trust",
  "zeroize",
 ]
 
@@ -4917,6 +4922,7 @@ dependencies = [
  "zerohead-server",
  "zerohead-store",
  "zerohead-trackers",
+ "zerohead-trust",
  "zerohead-update",
  "zeroize",
  "zip",

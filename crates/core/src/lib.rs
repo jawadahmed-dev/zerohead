@@ -4,6 +4,7 @@
 //! TypeScript types for the web app are generated from this crate by `cargo test -p
 //! zerohead-core` into `contract/generated/`.
 
+pub mod account;
 pub mod app_sign_in;
 pub mod assistants;
 pub mod attachments;
@@ -49,6 +50,7 @@ pub mod ui_blocks;
 pub mod update;
 pub mod worktrees;
 
+pub use account::*;
 pub use app_sign_in::*;
 pub use assistants::*;
 pub use attachments::*;

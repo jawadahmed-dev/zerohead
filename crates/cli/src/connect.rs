@@ -12,8 +12,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use zerohead_core::{ConnectStatus, RelayState, enum_str, now_ms};
 use zerohead_link::{
-    ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys, poll_device_login,
-    register_computer, start_device_login, unlink_this_computer,
+    AccountSession, ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys,
+    poll_device_login, register_computer, start_device_login, unlink_this_computer,
 };
 use zerohead_server::connect_link::{self, StoredLink};
 use zerohead_store::Store;
@@ -21,7 +21,7 @@ use zerohead_store::Store;
 /// How long `disconnect` waits for the service before unlinking locally anyway.
 const UNLINK_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn runtime() -> Result<tokio::runtime::Runtime> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
@@ -33,6 +33,9 @@ fn default_name() -> String {
 
 /// `zerohead connect [--url <address>] [--relink] [--name <name>]`
 pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<()> {
+    if in_an_account(home)? {
+        bail!("this computer is signed in to an account; `zerohead sign-out` signs it out first");
+    }
     let existing = connect_link::load(home);
     if let Ok(Some(current)) = &existing
         && !relink
@@ -62,28 +65,7 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
 
     runtime()?.block_on(async {
         let cfg = ConnectConfig::new(url.clone()).context("the service address is not usable")?;
-        let login = start_device_login(&cfg)
-            .await
-            .map_err(|error| anyhow::anyhow!("could not reach the Connect service at {url}: {error}"))?;
-        println!("To link this computer, open {}", login.verification_uri);
-        println!("and enter the code {}", login.user_code);
-        println!("Approve it only if you started this sign-in yourself.");
-        let _ = std::io::stdout().flush();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(login.expires_in);
-        let session = loop {
-            if tokio::time::Instant::now() >= deadline {
-                bail!("the code expired; run the command again");
-            }
-            match poll_device_login(&cfg, &login).await {
-                Ok(LoginPoll::Approved(session)) => break session,
-                Ok(LoginPoll::Pending | LoginPoll::SlowDown) => {}
-                Ok(LoginPoll::Denied) => bail!("the sign-in was denied"),
-                Ok(LoginPoll::Expired) => bail!("the code expired; run the command again"),
-                // The service did not answer this time: keep asking until the code expires.
-                Err(LinkError::Request) => {}
-                Err(error) => bail!("the sign-in failed: {error}"),
-            }
-        };
+        let session = sign_in_elsewhere(&cfg, "To link this computer").await?;
         let account = account_info(&cfg, &session)
             .await
             .map_err(|error| anyhow::anyhow!("could not read the account: {error}"))?;
@@ -134,16 +116,53 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
     })
 }
 
+/// The owner signs in on any device with a screen, with a short code from here.
+pub(crate) async fn sign_in_elsewhere(cfg: &ConnectConfig, to: &str) -> Result<AccountSession> {
+    let url = &cfg.base_url;
+    let login = start_device_login(cfg).await.map_err(|error| {
+        anyhow::anyhow!("could not reach the Connect service at {url}: {error}")
+    })?;
+    println!("{to}, open {}", login.verification_uri);
+    println!("and enter the code {}", login.user_code);
+    println!("Approve it only if you started this sign-in yourself.");
+    let _ = std::io::stdout().flush();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(login.expires_in);
+    loop {
+        if tokio::time::Instant::now() >= deadline {
+            bail!("the code expired; run the command again");
+        }
+        match poll_device_login(cfg, &login).await {
+            Ok(LoginPoll::Approved(session)) => return Ok(session),
+            Ok(LoginPoll::Pending | LoginPoll::SlowDown) => {}
+            Ok(LoginPoll::Denied) => bail!("the sign-in was denied"),
+            Ok(LoginPoll::Expired) => bail!("the code expired; run the command again"),
+            // The service did not answer this time: keep asking until the code expires.
+            Err(LinkError::Request) => {}
+            Err(error) => bail!("the sign-in failed: {error}"),
+        }
+    }
+}
+
+/// A computer in an account leaves it with `zerohead sign-out`, which also says so in the list.
+fn in_an_account(home: &Path) -> Result<bool> {
+    // A data folder that this program would have to migrate first has no account yet.
+    match Store::open_read_only(home) {
+        Ok(store) => Ok(store.account()?.is_some()),
+        Err(_) => Ok(false),
+    }
+}
+
 fn register_error(error: &LinkError) -> String {
     match error {
         LinkError::PlanLimit => "the account's plan allows no more computers. Unlink one in your Connect account, or run this again with --relink on the computer that is linked now".to_owned(),
+        LinkError::Rejected => "the service did not take this computer. If your account has trusted devices already, use `zerohead sign-in`".to_owned(),
         error => format!("could not link this computer: {error}"),
     }
 }
 
 /// Signs the account session out at the service. The computer never needs it again; a failure
 /// only leaves it to expire.
-async fn sign_out(cfg: &ConnectConfig, session: &zerohead_link::AccountSession) {
+pub(crate) async fn sign_out(cfg: &ConnectConfig, session: &AccountSession) {
     let _ = tokio::time::timeout(UNLINK_TIMEOUT, zerohead_link::sign_out(cfg, session)).await;
 }
 
@@ -176,6 +195,9 @@ async fn unlink_previous(previous: &StoredLink) -> bool {
 
 /// `zerohead disconnect`
 pub fn disconnect(home: &Path) -> Result<()> {
+    if in_an_account(home)? {
+        bail!("this computer is signed in to an account; use `zerohead sign-out`");
+    }
     let stored = match connect_link::load(home) {
         Ok(Some(stored)) => Some(stored),
         Ok(None) => {

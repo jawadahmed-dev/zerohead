@@ -200,6 +200,8 @@ pub(crate) struct Session {
     /// A session that came through the relay, from another device. It may not mint access
     /// (a code, an account link): that is done on the computer itself.
     remote: bool,
+    /// Signed in with the access file of this computer, so it may change the account.
+    local: bool,
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
     here: Option<&'static str>,
@@ -1183,11 +1185,11 @@ async fn bind_remote(state: &AppState, text: &str) -> Bind {
     };
     let device = match blocking({
         let state = state.clone();
-        move || Ok(state.store.device_for_token(&token)?)
+        move || Ok(state.account.access.sign_in(&state.store, &token)?)
     })
     .await
     {
-        Ok(Some(device)) => device,
+        Ok(Some((device, _))) => device,
         Ok(None) => {
             return Bind::Answer(zerohead_core::Response::failure(
                 id,
@@ -1319,8 +1321,9 @@ async fn handle(
             return Err(RpcError::unauthenticated("log in first with auth.login").into());
         }
         let AuthLoginParams { token, remote_id } = params(raw)?;
-        let device = blocking(move || Ok(state.store.device_for_token(&token)?)).await?;
-        let Some(device) = device else {
+        let signed_in =
+            blocking(move || Ok(state.account.access.sign_in(&state.store, &token)?)).await?;
+        let Some((device, local)) = signed_in else {
             return Err(RpcError::unauthenticated("unknown or revoked device token").into());
         };
         // `bind_remote` dials when `remote_id` is set. This is the backstop: never sign in locally
@@ -1329,6 +1332,7 @@ async fn handle(
             return Err(RpcError::not_found(crate::connect::remotes::NOT_IN_LIST).into());
         }
         session.device = Some(device.id.clone());
+        session.local = local;
         return rpc::result(AuthLoginResult {
             device,
             server: Some(crate::server_info()),
@@ -1387,6 +1391,10 @@ async fn handle(
                     rpc::result(zerohead_core::NoticesStatus { alerts, listening })
                 }
             }
+        }
+        method if crate::account::handles(method) => {
+            still_known(&state, &device).await?;
+            crate::account::dispatch(&state, method, raw, session.local).await
         }
         // The owner's Connect calls that wait on the service.
         "connect.account"

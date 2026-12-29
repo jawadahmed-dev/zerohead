@@ -448,3 +448,6 @@ export const AGENT_ORDER_API_LEVEL = 86;
 
 /** Steps that follow each other: `steps` on routines and triggers, `steps.of_task`, `steps.go_on`. */
 export const STEPS_API_LEVEL = 89;
+
+/** Accounts with a list of trusted devices (`account.*`, `trust.*`, `agents.hold_status`). */
+export const ACCOUNT_API_LEVEL = 90;

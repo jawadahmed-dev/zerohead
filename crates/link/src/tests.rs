@@ -2456,7 +2456,8 @@ async fn secure_relay_socket(
                             .unwrap()
                             .insert(frame.conn_id, code);
                     }
-                    FrameType::Open | FrameType::Hook | FrameType::HookAck => {}
+                    FrameType::Open | FrameType::Hook | FrameType::HookAck | FrameType::Account => {
+                    }
                 }
             }
         }

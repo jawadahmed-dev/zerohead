@@ -3097,6 +3097,7 @@ impl AppState {
             | InstallEvent::BrowserSessionChanged { .. }
             | InstallEvent::BrowserFrame { .. }
             | InstallEvent::NoticePosted(_)
+            | InstallEvent::AccountChanged {}
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => false,
@@ -8174,6 +8175,7 @@ impl AppState {
             InstallEvent::InstanceSettingsChanged { .. }
             | InstallEvent::BrowserFrame { .. }
             | InstallEvent::NoticePosted(_)
+            | InstallEvent::AccountChanged {}
             | InstallEvent::OperatorDelta(_)
             | InstallEvent::OperatorCompleted(_)
             | InstallEvent::OperatorFailed(_) => {}

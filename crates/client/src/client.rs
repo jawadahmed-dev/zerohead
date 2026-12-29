@@ -212,11 +212,9 @@ impl RpcClient {
         Ok((client, login, event_rx, flags))
     }
 
-    /// Connects to a local server using `<home>/tui-device.json`, automatically pairing once
-    /// if no credential is saved or if the saved device was revoked.
-    ///
-    /// Every program beside the server signs in through here. Sign-in with the server's access
-    /// file (`plan/61-build-plan.md` §2) goes in at the top of this function.
+    /// Signs in to the local server with its access file. Without one that works, with
+    /// `<home>/tui-device.json`, pairing once if no credential is saved or if the saved device was
+    /// revoked.
     pub async fn connect_local(
         home: &Path,
         addr: SocketAddr,
@@ -229,6 +227,15 @@ impl RpcClient {
         ),
         ClientError,
     > {
+        // A server from before the access file, or one that did not get to remove it, is signed in
+        // to as a device of its own.
+        if let Some(token) = auth::access_token(home, addr) {
+            match Self::connect_with_token(addr, &token).await {
+                Err(ClientError::Rpc { error, .. }) if error.code == ErrorCode::Unauthenticated => {
+                }
+                other => return other,
+            }
+        }
         let mut refused = None;
         if let Some(device) = auth::load_device(home)? {
             match Self::connect_with_token(addr, &device.token).await {
