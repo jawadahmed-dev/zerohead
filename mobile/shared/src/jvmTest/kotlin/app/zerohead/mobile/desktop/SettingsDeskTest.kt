@@ -92,7 +92,7 @@ class SettingsDeskTest {
     fun anAppSaysWhatItsBotsMayDoAndWhatItsTriggersDid() {
         val now = System.currentTimeMillis()
         val open: TestPhone.() -> Unit = { see("need you"); press("More"); press("Connectors"); press("Gmail"); see("What your bots may do") }
-        val mail = answers + mapOf(
+        val mail = SETTINGS_DESK + mapOf(
             "connectors.list" to """{"connectors":[{"id":"k3","kind":"composio","name":"Gmail","enabled":true,"approval":{"type":"all_except","tools":["GMAIL_FETCH"]},"disabled_tools":["GMAIL_DELETE"],"composio":{"toolkit":"gmail","account_status":"active","version":"20251201_00"}}]}""",
             "composio.toolkit_tools" to """{"pinned_version":"20251201_00","skipped_total":1,"skipped":[{"name":"GMAIL ODD NAME","reason":"bad_name"}],"tools":[{"name":"GMAIL_FETCH","description":"Reads mail.","read_only":true},{"name":"GMAIL_SEND","description":"Sends mail.","read_only":false},{"name":"GMAIL_DELETE","description":"","read_only":false}]}""",
             "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
