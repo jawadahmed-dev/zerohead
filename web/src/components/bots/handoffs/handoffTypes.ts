@@ -177,6 +177,10 @@ export interface OutsideAction {
   shortened?: boolean;
   /** Only a stored sign-in was taken out. The rest is word for word. */
   hidden?: boolean;
+  /** What the tool did not say, in one sentence. Then this is not everything. */
+  missing?: string;
+  /** It can only be rejected, because of what is missing. */
+  only_no?: boolean;
   /** Set where the exact words are asked for. Unset: `sends` has them. */
   content?: OutsideContent;
 }
@@ -193,5 +197,5 @@ export interface OutsideContent {
  * The first part of what is sent can be read, and all of what a tool wants to do. Before that nothing
  * can be approved.
  */
-export const canBeRead = ({ content, tool }: Pick<OutsideAction, "content" | "tool">): boolean =>
-  !content || (content.state === "ready" && !(tool && content.more));
+export const canBeRead = ({ content, tool, only_no }: Pick<OutsideAction, "content" | "tool" | "only_no">): boolean =>
+  !only_no && (!content || (content.state === "ready" && !(tool && content.more)));

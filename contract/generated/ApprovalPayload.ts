@@ -17,4 +17,12 @@ hidden: boolean,
 /**
  * How long all of it is.
  */
-chars: number, };
+chars: number, 
+/**
+ * What the agent's own tool did not say, in one sentence. Then this is not everything.
+ */
+missing?: string, 
+/**
+ * Set when it can only be rejected, because of what is missing.
+ */
+only_no?: boolean, };

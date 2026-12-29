@@ -474,6 +474,43 @@ fn a_question_of_a_tool_is_approved_only_with_all_of_it_on_the_screen() {
 }
 
 #[test]
+fn a_question_of_a_tool_says_what_is_missing_and_a_cut_one_gets_no_yes() {
+    let asked = || {
+        approval(
+            "ap-out",
+            json!({"title": "Use a tool: send", "external": {
+                "connector_id": "__tool__", "connector_name": "Gemini CLI", "tool": "action",
+                "exposed_name": "Gemini CLI", "arguments_summary": "send", "arguments_digest": "d1",
+            }}),
+        )
+    };
+    for only_no in [false, true] {
+        let mut app = app(vec![asked()]);
+        open_dialog(&mut app);
+        let result = serde_json::from_value(json!({
+            "parts": [{"label": "In its own words", "text": "send"}], "more": false,
+            "hidden": false, "chars": 4, "missing": "Gemini CLI left something out.",
+            "only_no": only_no,
+        }));
+        answer(
+            &mut app,
+            HandoffsResult::Payload {
+                approval_id: "ap-out".into(),
+                result: Ok(result.unwrap()),
+            },
+        );
+        let seen = see(&app);
+        assert!(seen.contains("left something out"), "{seen}");
+        assert!(!seen.contains("This is everything"), "{seen}");
+        hand(&mut app, KeyCode::Tab);
+        hand(&mut app, KeyCode::Tab);
+        let sent = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let approved = matches!(sent, KeyAction::DecideApproval(_));
+        assert_eq!(approved, !only_no, "{sent:?}");
+    }
+}
+
+#[test]
 fn a_long_text_is_read_to_its_end_and_the_answer_stays_in_sight() {
     let text: String = (0..300).map(|line| format!("line {line}\n")).collect();
     for (width, height) in [(80, 24), (100, 30), (160, 50)] {

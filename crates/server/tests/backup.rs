@@ -5,6 +5,74 @@ use serde_json::json;
 use std::time::Duration;
 
 #[tokio::test]
+async fn an_archived_agent_from_an_old_file_can_still_be_taken_back() {
+    use zerohead_backup::{ExportHold, Progress, apply_pending, export, prepare};
+    use zerohead_store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+    let source = std::sync::Arc::new(Store::open(&from).unwrap());
+    let company = source.create_company("Acme").unwrap().id;
+    let folder = source.company_dir(&company);
+    let archived = zerohead_core::now_ms() - 35 * 24 * 60 * 60 * 1000;
+    rusqlite::Connection::open(folder.join("company.sqlite"))
+        .unwrap().execute(
+            "INSERT INTO agents(id,name,title,adapter,adapter_config,status,archived_at,created_at,updated_at)
+             VALUES ('bo','Bo','Writer','claude_code','{}','paused',?1,1,1)",
+            [archived],
+        ).unwrap();
+    let work = folder.join("agents/bo/novel.md");
+    std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+    std::fs::write(&work, "Chapter one").unwrap();
+    let progress = Progress {
+        cancelled: &std::sync::atomic::AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let password = zerohead_store::new_token().into();
+    let file = dir.path().join("copy.zerohead");
+    export(
+        &ExportHold::take(source).unwrap(),
+        &file,
+        &password,
+        &progress,
+    )
+    .unwrap();
+    let target = Store::open(&to).unwrap();
+    let before = zerohead_core::now_ms();
+    prepare(&target, &file, &password, &progress).unwrap();
+    drop(target);
+    apply_pending(&to).unwrap();
+    let folder = to.join("companies").join(company.as_str());
+    let since: i64 = rusqlite::Connection::open(folder.join("company.sqlite"))
+        .unwrap()
+        .query_row("SELECT archived_at FROM agents WHERE id='bo'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!((before..=zerohead_core::now_ms()).contains(&since));
+    let server = TestServer::start_unconnected_with(|config| config.home = to).await;
+    let engine = server.server.engine();
+    assert!(engine.agents_held());
+    assert_eq!(
+        engine
+            .sweep_archived_at(since + 31 * 24 * 60 * 60 * 1000)
+            .unwrap(),
+        0
+    );
+    let mut client = server.client().await;
+    client
+        .ok(
+            "agents.restore",
+            json!({"company_id": company.as_str(), "agent_id": "bo"}),
+        )
+        .await;
+    server.stop().await;
+    assert_eq!(
+        std::fs::read(folder.join("agents/bo/novel.md")).unwrap(),
+        b"Chapter one"
+    );
+}
+
+#[tokio::test]
 async fn shutdown_releases_the_installation_before_the_next_restore() {
     let TestServer { server, dir } = TestServer::start_unconnected().await;
     let store = std::sync::Arc::downgrade(server.store());
@@ -153,15 +221,27 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     .unwrap();
     let file = server.dir.path().join("copy.age");
     let password = zerohead_store::new_token();
-    let mut params = json!({"path":file,"password":password,"stop_runs":false});
+    let mut params = json!({"id":"first","path":file,"password":password,"stop_runs":false});
+    let started = client.ok("backup.start", params.clone()).await;
+    assert_eq!(started["phase"], "waiting_for_runs");
     assert_eq!(
-        client.ok("backup.start", params.clone()).await["phase"],
-        "waiting_for_runs"
+        (&started["id"], &started["kind"]),
+        (&json!("first"), &json!("save"))
     );
     assert!(server.server.engine().agents_held());
-    client.ok("backup.cancel", json!({})).await;
+    // A form that only counts is refused meanwhile, and closing it stops nothing but its own look.
+    client.fails("backup.plan", json!({"id":"look"})).await;
+    let nobody = client.ok("backup.cancel", json!({"id":"look"})).await;
+    assert_eq!(
+        (&nobody["id"], &nobody["phase"]),
+        (&json!(""), &json!("idle"))
+    );
+    assert!(!client.fails("backup.cancel", json!({})).await.is_empty());
+    let goes_on = client.ok("backup.status", json!({"id":"first"})).await;
+    assert_eq!(goes_on["phase"], "waiting_for_runs");
+    client.ok("backup.cancel", json!({"id":"first"})).await;
     tokio::time::timeout(Duration::from_secs(30), async {
-        while client.ok("backup.status", json!({})).await["phase"] != "cancelled" {
+        while client.ok("backup.status", json!({"id":"first"})).await["phase"] != "cancelled" {
             tokio::task::yield_now().await;
         }
     })
@@ -170,12 +250,14 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     assert!(!file.exists());
     assert_eq!(server.server.engine().runs_going(), 1);
     params["stop_runs"] = true.into();
+    params["id"] = "second".into();
     client.ok("backup.start", params).await;
     tokio::time::timeout(Duration::from_secs(180), async {
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         loop {
             tick.tick().await;
-            let status = client.ok("backup.status", json!({})).await;
+            let status = client.ok("backup.status", json!({"id":"second"})).await;
+            assert_eq!(status["id"], "second", "{status}");
             assert!(!status.to_string().contains(&password));
             assert_ne!(status["phase"], "failed", "{status}");
             if status["phase"] == "done" {
@@ -188,5 +270,30 @@ async fn export_waits_cancels_and_can_stop_the_running_agent() {
     assert!(file.is_file());
     assert_eq!(server.server.engine().runs_going(), 0);
     assert!(!server.server.engine().agents_held());
+    // Whoever asks late hears about their own one, also after others.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        // It lets go a moment after it said that it is done.
+        while client
+            .call("backup.plan", json!({"id":"look"}))
+            .await
+            .is_err()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for (id, phase) in [("first", "cancelled"), ("second", "done"), ("look", "idle")] {
+        let status = client.ok("backup.status", json!({"id":id})).await;
+        assert_eq!(
+            (&status["id"], &status["phase"]),
+            (&json!(id), &json!(phase))
+        );
+    }
+    let unknown = client.ok("backup.status", json!({"id":"never"})).await;
+    assert_eq!(
+        (&unknown["id"], &unknown["phase"]),
+        (&json!(""), &json!("idle"))
+    );
     server.stop().await;
 }

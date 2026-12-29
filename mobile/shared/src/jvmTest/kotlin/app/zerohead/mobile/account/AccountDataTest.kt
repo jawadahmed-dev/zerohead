@@ -2,6 +2,7 @@ package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.crypto.P256
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.platform.HostOffer
@@ -10,6 +11,9 @@ import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.screens.data.NotReached
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.HostRecord
+import app.zerohead.mobile.trust.toHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -27,6 +31,9 @@ class AccountDataTest {
     private class Beside(private val service: StandInConnect) : ServerBeside {
         var server = "server-a"
         var epoch = 1L
+
+        /** Each place in the list wants a key that was in none before. */
+        var turn = 1
         var computerId: String? = null
         var fails = false
         var detached = 0
@@ -53,7 +60,7 @@ class AccountDataTest {
         override suspend fun offer(service: String, app: String?, anew: Boolean): HostOffer {
             val id = computerId
             if (id != null && app != null) this.service.vouched[id] = app
-            return HostOffer(server, P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) }), epoch, "Office PC", "linux", id)
+            return HostOffer(server, P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) }.also { it[31] = turn.toByte() }), epoch, "Office PC", "linux", id)
         }
         override suspend fun withdraw(service: String, anew: Boolean): Unit = error("nothing here ends a request without an answer")
         var trusted: Pair<String, String>? = null
@@ -166,6 +173,29 @@ class AccountDataTest {
         assertEquals(false, service.list!!.removedHosts[before])
         // It was registered once, or the credential of the one in the list would be lost.
         assertEquals(listOf(host.computerId), service.computers.map { it.id })
+    }
+
+    /** The computer that had the agents last is gone for good, and this one has them again. */
+    @Test
+    fun theAgentsComeBackToThisComputer() = signedIn { service, beside, account, data ->
+        data.letIn(computer)
+        val member = assertNotNull(account.member)
+        val before = assertNotNull(service.list).hosts.single().record
+        val key = P256.publicKey(ByteArray(32) { 9 })
+        val laptop = service.register("New laptop", key.toBase64Url(), "server-a")
+        member.change("Move") { list -> if (list.host(laptop.id) == null) listOf(Body.Host(HostRecord("server-a", key.toHex(), laptop.id, before.epoch + 1, "New laptop", "linux", null))) else emptyList() }
+        assertEquals("New laptop", assertNotNull(service.list).hosts.single().record.name)
+        // As the zerohead here says it then: a new key, no place in the list, and the next number.
+        beside.turn = 2
+        beside.computerId = null
+        beside.epoch = before.epoch + 2
+        data.letIn(computer)
+        val now = assertNotNull(service.list).hosts.single().record
+        assertEquals("Office PC", now.name)
+        assertEquals(before.epoch + 2, now.epoch)
+        assertEquals(now.computerId, beside.computerId)
+        assertEquals(before.app, now.app)
+        assertTrue(now.computerId !in listOf(before.computerId, laptop.id))
     }
 
     @Test

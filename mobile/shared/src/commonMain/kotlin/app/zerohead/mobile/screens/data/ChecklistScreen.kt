@@ -151,7 +151,7 @@ private fun StartHereSheet(here: Here, left: RestoreChecklist, onClose: () -> Un
     ConfirmSheet(
         "Start your agents here?",
         listOfNotNull(
-            stillRunning(left.computer) + " Close it there first.",
+            offThere(left.computer),
             "${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on here at once.".takeIf { left.waitingTasks > 0 },
             before?.let { "The zerohead that was here before the file leaves your account, where it is called $it. This one takes its place." },
         ).joinToString(" "),

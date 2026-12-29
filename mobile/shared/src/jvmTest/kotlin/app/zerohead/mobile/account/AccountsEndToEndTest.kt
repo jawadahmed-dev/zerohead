@@ -12,6 +12,7 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
+import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.rpc.start
 import app.zerohead.mobile.trust.keyId
 import java.nio.file.Files
@@ -1272,10 +1273,24 @@ class AccountsEndToEndTest {
         pc.start()
         later("the old computer to stand back") { pc.holds() == listOf("elsewhere") }
         assertTrue(pc.account().yes("runs_elsewhere"))
-        pc.isOnHold(company, "elsewhere")
+        val waitsHere = pc.isOnHold(company, "elsewhere")
         works(here, here.give("Ada", "At the new one"))
         assertEquals(listOf("Acme"), phone.opens(new).companies().map { it.name })
         agree(office, phone, new)
+
+        // "Run them here again" on the old one, as when the new one broke. Then the new one stands back.
+        AccountData(office.account, pc).letIn(pc.computer)
+        pc.account().let {
+            assertEquals("attached", it.text("state"))
+            assertFalse(it.yes("runs_elsewhere"))
+            assertEquals(3, it.number("epoch"))
+        }
+        assertEquals(emptyList(), pc.holds())
+        works(company, waitsHere)
+        later("the new computer to stand back") { new.holds() == listOf("elsewhere") }
+        new.isOnHold(here, "elsewhere")
+        assertEquals(listOf("Office PC"), office.state.list.hosts.map { it.record.name })
+        agree(office, phone, pc)
     }
 
     /**

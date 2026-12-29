@@ -26,6 +26,7 @@ import app.zerohead.mobile.data.ConnectorChanges
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.connectors
 import app.zerohead.mobile.data.install
+import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.data.yourData
@@ -42,7 +43,6 @@ import app.zerohead.mobile.parts.Choice
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Field
-import app.zerohead.mobile.parts.Fold
 import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.MainButton
@@ -81,9 +81,11 @@ internal fun SaveSheet(computer: Computer, place: String, onClose: () -> Unit) {
     val mine = data.of(place)
     val saving = mine.saving
     LaunchedEffect(saving, saving?.going) { saving?.watch(computer) }
+    // One that was finished before this was opened is not news, and may be weeks old.
+    val before = remember { mine.saving?.takeIf { it.done } }
     when {
         saving?.going == true -> SaveGoesOn(computer, saving, onClose)
-        saving?.done == true -> SaveIsDone(computer, saving, onClose)
+        saving?.done == true -> SaveIsDone(computer, saving, saving !== before, onClose)
         else -> SaveForm(computer, place, data, mine, onClose)
     }
 }
@@ -96,20 +98,24 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
     var tries by remember { mutableIntStateOf(0) }
     LaunchedEffect(api, tries) {
         problem = null
+        val look = newKey()
         var over = false
         try {
-            // One can go on that was started before this app was opened.
-            val found = Saving.found(api.status())
-            if (found != null) mine.saving = found else plan = whenFree { api.plan() }
+            // One can go on that was started before this app was opened, or by somebody else.
+            Saving.found(api.status())?.let { throw AnotherSave(it) }
+            plan = whenFree(api, patient = true) { api.plan(look) }
             over = true
         } catch (error: CancellationException) {
             throw error
+        } catch (other: AnotherSave) {
+            over = true
+            mine.saving = other.saving
         } catch (error: Exception) {
             over = true
             problem = error.words()
         } finally {
             // Closed while it still counts. Nobody needs the answer.
-            if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel() } }
+            if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel(look) } }
         }
     }
 
@@ -144,8 +150,12 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
         if (plan == null || chosen == null || wrongFile != null || wrongWord != null || wrongAgain != null) return
         work.run {
             val next = Saving(chosen, word)
-            next.begin(api, stop)
-            mine.saving = next
+            mine.saving = try {
+                next.begin(api, stop)
+                next
+            } catch (other: AnotherSave) {
+                other.saving
+            }
         }
     }
 
@@ -197,7 +207,7 @@ private fun SaveGoesOn(computer: Computer, saving: Saving, onClose: () -> Unit) 
     Sheet(
         if (saving.waits) "Waiting for running work" else "Saving everything", onClose, busy = work.busy, error = work.error,
         out = { PlainButton("Close", enabled = !work.busy, onClick = onClose) },
-        main = { OnlyByPressing { OutlineButton("Stop saving", enabled = !work.busy) { work.run { val _ = api.cancel() } } } },
+        main = { OnlyByPressing { OutlineButton("Stop saving", enabled = !work.busy) { work.run { saving.stop(api) } } } },
     ) {
         if (saving.waits) {
             val running = rememberLive(computer, "your-data/at-work", RunChanges::list, every = 10.seconds) { api.atWork() }
@@ -209,7 +219,13 @@ private fun SaveGoesOn(computer: Computer, saving: Saving, onClose: () -> Unit) 
                 Note("What it did so far stays.", Modifier.padding(top = 6.dp))
             }
         } else {
-            TicketText(if (status.phase == "checking") "Reading the file back, to be sure that it is whole." else "Writing the file. New work waits until it is done.")
+            TicketText(
+                when (status.phase) {
+                    "checking" -> "Reading the file back, to be sure that it is whole."
+                    "copying" -> "Writing the file. New work waits until it is done."
+                    else -> "Still saving. New work waits until it is done."
+                },
+            )
             HowFar(status, if (status.phase == "checking") "checked" else "saved", saving.left?.let(::leftWords))
         }
         saving.file?.let { Note("To ${it.shown}", Modifier.padding(top = 12.dp)) }
@@ -238,9 +254,10 @@ private fun AtWorkList(all: List<AtWork>) {
 }
 
 @Composable
-private fun SaveIsDone(computer: Computer, saving: Saving, onClose: () -> Unit) {
+private fun SaveIsDone(computer: Computer, saving: Saving, news: Boolean, onClose: () -> Unit) {
     val report = saving.status.report
-    Sheet("Everything is saved", onClose, large = true, out = null, main = { MainButton("Done", onClick = onClose) }) {
+    Sheet(if (news) "Everything is saved" else "What is not in the file", onClose, large = true, out = null, main = { MainButton("Done", onClick = onClose) }) {
+        TicketText("Saved on ${dateWords(saving.savedAt)}." + if (news) "" else " Work since then is not in it.")
         saving.file?.let { file -> SelectionContainer { TicketText(file.shown) } }
         if (report != null) TicketText("${sizeWords(report.bytes)}, read back and checked. Keep the password in another place than the file.")
         else TicketText("Keep the password in another place than the file.")
@@ -258,12 +275,7 @@ internal fun ColumnScope.NotInTheFile(computer: Computer, report: RestoreCheck) 
         computer.companies().flatMap { computer.company(it.id).connectors.list() }.filter { it.signIn != null }.map { it.name }.distinct()
     }
     val out = leftOut(report.excluded, names.value.orEmpty())
-    if (out.unexpected.isNotEmpty()) {
-        Label("Could not be taken along")
-        Lines(out.unexpected.take(12))
-        if (out.unexpected.size > 12) Note("And ${out.unexpected.size - 12} more, in the list below.")
-        Note("They could not be read, or are none of zerohead's. Copy them yourself if you need them.", Modifier.padding(top = 6.dp))
-    }
+    Missing(out, "Copy them yourself if you need them.")
     if (report.foldersOutside.isNotEmpty() || report.linkedSkills.isNotEmpty()) {
         Label("Folders outside zerohead")
         Note("Copy these yourself, or get them from Git again.")
@@ -290,8 +302,5 @@ internal fun ColumnScope.NotInTheFile(computer: Computer, report: RestoreCheck) 
     }
     if (out.madeAgain > 0) Note("${counted(out.madeAgain, "folder")} with packages stayed behind. Your agents' tools make them again.", Modifier.padding(top = 14.dp))
     if (out.ofThisComputer) Note("What belongs to this computer alone stayed too: its sign-in, logs, updates, voice programs and browser.", Modifier.padding(top = 6.dp))
-    if (out.all.isNotEmpty()) {
-        var open by remember { mutableStateOf(false) }
-        Fold("Everything that stayed, by name (${out.all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { SelectionContainer { Lines(out.all) } }
-    }
+    ByName(out)
 }
