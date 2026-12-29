@@ -181,8 +181,13 @@ enum Kind {
 /// What a name in the data folder is, when zerohead gives that name.
 fn ours(name: &str) -> Option<Kind> {
     let half_written = |name: &str| {
-        name.strip_suffix(".tmp")
-            .is_some_and(|whole| FILES.contains(&whole) || whole.starts_with(".connect-remotes."))
+        name.strip_suffix(".tmp").is_some_and(|whole| {
+            FILES.contains(&whole)
+                || whole.starts_with(".connect-remotes.")
+                || whole.rsplit_once('.').is_some_and(|(file, number)| {
+                    FILES.contains(&file) && is_number_of_a_try(number)
+                })
+        })
     };
     if FOLDERS.contains(&name) || name.starts_with(".saving-") || is_replaced_data(name) {
         Some(Kind::Folder)
@@ -191,6 +196,12 @@ fn ours(name: &str) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// `<process>-<count>`, between the name of a file and `.tmp` while it is written.
+fn is_number_of_a_try(number: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (number.split_once('-')).is_some_and(|(process, count)| digits(process) && digits(count))
 }
 
 /// The companies that a restore replaced: `before-restore-<date>-<time>`, and a number after it
@@ -491,6 +502,7 @@ mod tests {
                 "app.json",
                 "app-seen.json",
                 "access.json.tmp",
+                "connect-link.json.4711-3.tmp",
                 "skills-index.sqlite-wal",
                 "logs/zerohead.log",
                 "updates/0.1.0/instance.sqlite",
