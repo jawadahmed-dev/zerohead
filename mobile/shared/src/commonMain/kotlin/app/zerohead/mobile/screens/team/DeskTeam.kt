@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -370,6 +371,12 @@ private fun AgentLine(here: Here, agent: Agent, about: List<String>, inset: Dp, 
     val ink = Zh.colors.text
     val talks = agent.adapter !in listOf("http", "process")
     DisposableEffect(agent.id) { onDispose { moves.rows -= agent.id } }
+    // It stays while the list moves on under the mouse, or the mouse would lose it.
+    val container = LocalPinnableContainer.current
+    if (moves.held?.id == agent.id) DisposableEffect(container) {
+        val pin = container?.pin()
+        onDispose { pin?.release() }
+    }
     val acts = buildList {
         if (talks) add(Act("Talk to ${agent.name}", Lucide.MessagesSquare) {
             val chat = here.all.bots.value?.bots?.find { it.agentId == agent.id }?.taskId

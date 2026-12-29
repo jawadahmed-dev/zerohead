@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.TwoParts
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.CostRow
@@ -25,7 +26,8 @@ fun CostsScreen(here: Here) {
     val byAgent = if (period == "this_month") here.all.costs else
         rememberLive(here.computer, here.key("costs/agent/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to) }
     val byDay = rememberLive(here.computer, here.key("costs/day/$from/$to"), SpendingChanges::costs) { here.api.spending.costs(from, to, "day") }
-    Screen(spendingBack(here)) {
+    val desk = Zh.desk
+    Screen(spendingBack(here), wide = if (desk) Wide.LIST else Wide.WORDS) {
         item {
             SpendingTabs(here, "costs")
             SpendingHeading("Costs", "What agents spent, by agent and by day. Days and months are UTC.")
@@ -54,17 +56,21 @@ fun CostsScreen(here: Here) {
                                 tone = AlertTone.WARNING)
                         }
                     }
-                    item {
+                    val agentTable: @Composable () -> Unit = {
                         CostTable("By agent", "Agent", agents) { row ->
                             val id = row.agentId
                             if (id != null) here.all.nameOf(id).takeUnless { it == "An agent" } ?: "Agent ${id.take(8)}"
                             else if (row.source == "operator") "Operator" else "No agent"
                         }
                     }
-                    item {
+                    val dayTable: @Composable () -> Unit = {
                         CostTable("By day (UTC)", "Day", days.sortedByDescending { it.day }) { row ->
                             (row.day ?: "Unknown day") + if (row.source == "operator") " · Operator" else ""
                         }
+                    }
+                    if (desk) item { TwoParts(least = 420.dp, gap = 28.dp, one = { agentTable() }) { dayTable() } } else {
+                        item { agentTable() }
+                        item { dayTable() }
                     }
                 }
             }
