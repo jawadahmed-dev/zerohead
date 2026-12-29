@@ -1,6 +1,7 @@
 package app.zerohead.mobile.screens.memory
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -15,9 +16,15 @@ import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
+/** The fields of a form, further from each other in a window. */
+@Composable
+internal fun Form(fields: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(if (Zh.desk) 14.dp else 0.dp)) { fields() }
+
 @Composable
 internal fun NewSkillScreen(here: Here, personal: Boolean, agent: String?) = Screen(here.onBack, "Skills") {
-    item { SkillEditor(here, personal, agent, null, here::back) { here.replace(if (personal) SkillRoute(it) else CompanySkillRoute(it, agent)) } }
+    item {
+        Form { SkillEditor(here, personal, agent, null, here::back) { here.replace(if (personal) SkillRoute(it) else CompanySkillRoute(it, agent)) } }
+    }
 }
 
 @Composable

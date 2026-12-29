@@ -92,7 +92,7 @@ class KnowledgeDeskTest {
     fun theLibraryIsTilesAndAPageOpensBesideThem() {
         everyWindow("library", KNOWLEDGE) {
             place("Library")
-            see("What the shops said")
+            see("Paper for the notebook")
             waitFor("the picture") { has("Open image: The cover in cream") }
         }
         everyWindow("library-page", KNOWLEDGE) {
@@ -203,14 +203,14 @@ class KnowledgeDeskTest {
         place("Library")
         press("Prices for the notebook")
         scrollLast("Round the price")
-        press("Show changes")
+        press("Show changes") // The one on the last row.
         see("Removed: We sell it for 23.50 euros.")
         see("Added: We sell it for 24 euros")
         picture("memory-diff")
         press("Undo")
         see("Undo this change?")
         press("Undo")
-        assertEquals("ch2", sent("memory.undo").word("change_id"))
+        assertEquals("ch1", sent("memory.undo").word("change_id"))
     }
 
     @Test

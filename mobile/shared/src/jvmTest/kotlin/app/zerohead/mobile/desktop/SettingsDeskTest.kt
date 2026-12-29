@@ -38,7 +38,7 @@ class SettingsDeskTest {
     @Test
     fun theSectionsStandBesideWhatIsInThem() {
         for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Phone and other devices" to "Remote access")) {
-            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); see(words.take(6)) }
+            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollTo(words) }
         }
         openDesk(answers) {
             settings()

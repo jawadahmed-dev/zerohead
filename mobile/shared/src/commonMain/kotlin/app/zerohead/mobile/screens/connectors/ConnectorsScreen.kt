@@ -13,17 +13,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.WithActs
+import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
-import kotlin.time.Duration.Companion.seconds
-import app.zerohead.mobile.desktop.Act
-import app.zerohead.mobile.desktop.WithActs
-import app.zerohead.mobile.icons.Lucide
 
 // The web shows these supported apps while Composio's live catalog is unavailable.
 private val featuredApps = listOf(
@@ -78,7 +79,7 @@ internal fun ConnectorsScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Say("Connectors", "The apps your bots can use.")
-            Input(query, { query = it }, "Search apps", placeholder = "Search apps")
+            Input(query, { query = it }, "Search apps", Modifier.apart(), placeholder = "Search apps")
             Trouble(changing.error)
         }
         live(here.all.connectors, "Loading your apps…") {

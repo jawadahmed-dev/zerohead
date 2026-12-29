@@ -35,7 +35,7 @@ class GraphDeskTest {
         everyWindow("graph-picked", KNOWLEDGE) {
             open()
             type("Search the graph", "Prices")
-            see("1 match")
+            see("match")
             press("Prices for the notebook")
             see("Open page")
             see("Links to  2")

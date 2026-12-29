@@ -8,6 +8,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.apart
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.MemoryAuthor
 import app.zerohead.mobile.parts.*
@@ -53,7 +54,7 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                 if (current.isEmpty()) Say(title, sub)
                 else Say(underlined("", title.substringBefore(" for your review."), " for your review."), sub)
                 MemoryReadOnly(here, agent)
-                if (here.canWriteMemory(agent)) Actions {
+                if (here.canWriteMemory(agent)) Actions(Modifier.apart()) {
                     PlainButton("Skills") { here.go(CompanySkillsRoute(agent)) }
                     OutlineButton("New page") { here.go(NewMemoryPageRoute(agent)) }
                 }
@@ -75,7 +76,7 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                         }
                     },
                 )
-                Input(query, { query = it }, "Search memory", placeholder = "Search memory")
+                Input(query, { query = it }, "Search memory", Modifier.apart(10.dp), placeholder = "Search memory")
             }
             if (query.isNotBlank()) {
                 item { MemorySearchResults(here, agent, query) }

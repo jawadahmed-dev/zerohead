@@ -146,13 +146,16 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     /** Scrolls the list on the screen to [text], which may not be there before. */
     fun scrollTo(text: String) {
-        val list = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
+        // A window can have several beside each other.
+        val lists = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
         ui.waitUntil("“$text” in the list", 10_000) {
-            try {
-                list.performScrollToNode(hasText(text, substring = true))
-                true
-            } catch (_: AssertionError) {
-                false
+            lists.fetchSemanticsNodes().indices.any { at ->
+                try {
+                    lists[at].performScrollToNode(hasText(text, substring = true))
+                    true
+                } catch (_: AssertionError) {
+                    false
+                }
             }
         }
     }

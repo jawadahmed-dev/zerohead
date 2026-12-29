@@ -1,19 +1,20 @@
 package app.zerohead.mobile.screens.connectors
 
-import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.zerohead.mobile.theme.Zh
-import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.apart
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.*
 
 @Composable
@@ -45,7 +46,7 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
             else {
                 item {
                     Say(connector.name, connector.stateWords())
-                    Actions {
+                    Actions(Modifier.apart()) {
                         if (app != null) {
                             OutlineButton("Sign in again") { direct = "again" }
                             OutlineButton("Add another account") { direct = "add" }
@@ -74,7 +75,7 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
                     Note(if (connector.approval.type == "always") "Every call needs your approval."
                         else if (connector.approval.type == "never") "Calls do not ask for approval."
                         else "Some calls need your approval.")
-                    if (toolkit == null && canChange) OutlineButton(if (work.busy) "Checking…" else "Test connection", enabled = !work.busy) {
+                    if (toolkit == null && canChange) OutlineButton(if (work.busy) "Checking…" else "Test connection", Modifier.apart(10.dp), enabled = !work.busy) {
                         work.run { tested = api.test(id) }
                     }
                     if (tested?.ok == false) Alert("Could not connect to ${connector.name}.")
@@ -150,7 +151,7 @@ private fun ConnectorTools(here: Here, connector: Connector, result: ConnectorTo
     if (verified && result.ok) Note("Connected. ${result.tools.size} tools found.")
     if (result.skippedTotal > 0) Note("${result.skippedTotal} tools were skipped.")
     if (result.tools.isEmpty()) return
-    Input(filter, { filter = it }, "Search tools", placeholder = "Search tools")
+    Input(filter, { filter = it }, "Search tools", Modifier.apart(10.dp), placeholder = "Search tools")
     Check("Show descriptions", descriptions, { descriptions = it })
     if (canChange) Actions {
         OutlineButton("Enable all", enabled = !work.busy && names.any { it in disabled }) { update(disabled - names) }

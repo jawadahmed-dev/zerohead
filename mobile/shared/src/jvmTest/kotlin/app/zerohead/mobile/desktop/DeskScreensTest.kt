@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.ANSWERS
@@ -118,7 +119,7 @@ class DeskScreensTest {
         see("In review")
         picture("desk-board")
         check("the board")
-        val card = place("Compare the prices of three suppliers")
+        val card = ui.onAllNodes(hasText("Compare the prices of three suppliers")).onLast().fetchSemanticsNode().boundsInRoot.center
         val column = place("In review")
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
             moveTo(card); press(); moveTo(card + Offset(20f, 8f)); moveTo(Offset(column.x, card.y + 30f)); moveTo(Offset(column.x + 4f, card.y + 34f))

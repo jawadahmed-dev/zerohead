@@ -215,7 +215,7 @@ internal fun GraphScreen(here: Here) {
             },
             map = {
                 if (showNodes) Screen(wide = Wide.WORDS) {
-                    items(visible, key = { it.key }) { one -> ListRow(one.label, "${one.kindWords()} · ${words(one)}", { leave(one.key) }) }
+                    items(visible, key = { it.key }) { one -> ListRow(one.label, listOf(one.kindWords(), words(one)).distinct().joinToString(" · "), { leave(one.key) }) }
                 } else DeskCanvas(here.company.name, visible, edges, selected, reset, graph::degree, tone, words, leave) {
                     hidden = setOf("task")
                     linksOff = emptySet()
@@ -304,7 +304,7 @@ private fun Results(found: List<CompanyNode>, words: (CompanyNode) -> String, pi
                 if (found.isEmpty()) "Nothing here has that name." else if (found.size > 8) "The first 8 of ${found.size} matches" else "${found.size} ${if (found.size == 1) "match" else "matches"}",
                 Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
-            found.take(8).forEach { ListRow(it.label, "${it.kindWords()} · ${words(it)}", { pick(it.key) }, line = false) }
+            found.take(8).forEach { ListRow(it.label, listOf(it.kindWords(), words(it)).distinct().joinToString(" · "), { pick(it.key) }, line = false) }
         }
     }
 }

@@ -17,8 +17,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.parts.Wide
 import app.zerohead.mobile.parts.deskSides
+import app.zerohead.mobile.theme.Zh
 
 private val GAP = 16.dp
+
+/** Room over buttons or a field that follow words, in a window. A phone keeps its own. */
+@Composable
+internal fun Modifier.apart(by: Dp = 12.dp): Modifier = if (Zh.desk) padding(top = by) else this
 
 /** Says how many tiles, each at least [least] wide, stand beside each other in a wide `Screen` here. */
 @Composable
