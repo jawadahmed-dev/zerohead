@@ -141,7 +141,7 @@ class SettingsFlowsTest {
             press("Advanced")
             scrollTo("zerohead does not know this program.")
             assertFalse(has("cannot install"))
-            scrollTo("Behind the path")
+            scrollTo("What stands behind the path")
             type("Full path", " /home/studio/bin/agent ")
             type("Behind the path", "acp --stdio")
             picture("settings-tool-other")
