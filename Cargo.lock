@@ -4671,6 +4671,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "unicode-width",
  "ureq",
  "zerohead-browser",
  "zerohead-client",
