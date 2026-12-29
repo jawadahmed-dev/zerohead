@@ -95,7 +95,7 @@ class KnowledgeDeskTest {
             place("Library")
             press("Prices for the notebook")
             see("Three shops asked")
-            see("Links to")
+            scrollLast("This page links to")
         }
     }
 

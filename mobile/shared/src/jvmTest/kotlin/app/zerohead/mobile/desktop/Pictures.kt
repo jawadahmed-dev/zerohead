@@ -25,6 +25,7 @@ internal fun everyWindow(name: String, answers: Map<String, String>, open: TestP
 
 /** What stands beside a list, or beside the sections, is the last thing that scrolls. */
 internal fun TestPhone.scrollLast(text: String) = waitFor("“$text” in the page") {
+    if (has(text)) return@waitFor true
     val lists = ui.onAllNodes(hasScrollToNodeAction())
     try {
         lists[lists.fetchSemanticsNodes().lastIndex].performScroll(text)
