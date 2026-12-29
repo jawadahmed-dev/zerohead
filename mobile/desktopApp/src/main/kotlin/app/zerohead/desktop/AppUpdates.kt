@@ -35,7 +35,7 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     init {
         if (DesktopProduct.shipping && installed != null && helper != null) {
             thread(isDaemon = true, name = "clean desktop updates") {
-                runCatching {
+                val _ = runCatching {
                     ProcessBuilder(listOfNotNull(helper.toString(), "--clean", target?.toString())).directory(home.toFile()).start().waitFor()
                 }
             }
@@ -73,9 +73,11 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
                 if (worker !== child || answer.isEmpty()) return@invokeLater
                 if (result.startsWith("ready ") && child.isAlive) {
                     Runtime.getRuntime().addShutdownHook(Thread {
-                        if (child.isAlive) runCatching {
-                            child.outputStream.write(answer.toByteArray())
-                            child.outputStream.flush()
+                        if (child.isAlive) {
+                            val _ = runCatching {
+                                child.outputStream.write(answer.toByteArray())
+                                child.outputStream.flush()
+                            }
                         }
                     })
                     notice = AppUpdate.Ready {
@@ -88,7 +90,7 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
                 } else if (result.startsWith("package ") && attempts.offer(service, release)) {
                     val kind = if (Files.exists(Path.of("/etc/debian_version"))) "deb" else "rpm"
                     notice = AppUpdate.Package(release, download = {
-                        runCatching { Desktop.getDesktop().browse(URI("https://zerohead.app/download/desktop/linux-$kind")) }
+                        val _ = runCatching { Desktop.getDesktop().browse(URI("https://zerohead.app/download/desktop/linux-$kind")) }
                     }, later = {
                         attempts.later(release)
                         notice = null
