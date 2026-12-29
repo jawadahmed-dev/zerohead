@@ -31,6 +31,7 @@ import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.RemoveCall
 import app.zerohead.mobile.screens.data.askToRemove
+import app.zerohead.mobile.shell.placeOf
 import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.EventQueue
@@ -40,14 +41,13 @@ import org.jetbrains.skia.Image
 
 /**
  * A place in the app, from `zerohead-trial://tasks/<id>` or `--open /tasks/<id>`. It only shows
- * something: no link does anything by itself.
+ * something: no link does anything by itself, and one to nowhere only brings the window forward.
  */
 internal fun linkOf(args: List<String>): String? {
-    val said = args.indexOf("--open").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) } ?: args.firstOrNull { it.startsWith(SCHEME) }?.removePrefix(SCHEME)?.let { "/" + it.trim('/') }
-    return said?.takeIf { it.length < 500 && it.startsWith("/") && !it.startsWith("//") }
+    val scheme = "${DesktopProduct.SCHEME}://"
+    val said = if ("--open" in args) args.getOrNull(args.indexOf("--open") + 1) else args.firstOrNull { it.startsWith(scheme, ignoreCase = true) }?.drop(scheme.length)?.let { "/$it" }
+    return said?.takeIf { it.startsWith("/") }?.let(::placeOf)
 }
-
-private val SCHEME = if (DesktopProduct.shipping) "zerohead://" else "zerohead-trial://"
 
 /**
  * With `--hidden` it starts in the tray, as at login. With `--check` it proves that what was packed is
@@ -91,10 +91,11 @@ fun main(args: Array<String>) {
     val gate = SignedIn(platform, state, CarriedServer.find(), onSetUp = { AppRecord.setUpHere(platform.settings) })
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
-    application {
+    application(exitProcessOnExit = false) {
         val place = remember { readPlace(platform.settings) }
         DesktopBackground(desk, state, gate)
         LaunchedEffect(over) { if (over) exitApplication() }
+        LaunchedEffect(place) { snapshotFlow { shown && !place.isMinimized }.collect { desk.seen.set(it) } }
         LaunchedEffect(Unit) {
             only.listen(::open)
             if (Os.now == Os.MAC) Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
@@ -122,7 +123,7 @@ fun main(args: Array<String>) {
     system.close()
     if (removed) RemoveCall.answer(folder, true)
     only.close()
-    if (removes) exitProcess(if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
+    exitProcess(if (!removes) 0 else if (removed) RemoveCall.REMOVED else RemoveCall.KEPT)
 }
 
 private const val TOLD = "zerohead.tray_told"

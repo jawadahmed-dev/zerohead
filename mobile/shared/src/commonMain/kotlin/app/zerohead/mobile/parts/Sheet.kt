@@ -64,6 +64,7 @@ import app.zerohead.mobile.desktop.LocalMainKey
 import app.zerohead.mobile.desktop.MainKey
 import app.zerohead.mobile.desktop.OverTheDesk
 import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.StillSeen
 import app.zerohead.mobile.desktop.dialogKeys
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.platform.OverTheApp
@@ -159,7 +160,7 @@ fun Sheet(
                 val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
                 PlainPanel(title, lead, close, busy, error, out, decides, onboarding,
                     Modifier.align(if (Zh.desk) Alignment.Center else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
-                    content,
+                    { StillSeen { content() } },
                 )
                 return@BoxWithConstraints
             }
@@ -172,7 +173,7 @@ fun Sheet(
                 Ticket(
                     title, lead, tone, large, sky, scrolls = true, out, more, error, decides,
                     Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
-                    content,
+                    { StillSeen { content() } },
                 )
             }
         }

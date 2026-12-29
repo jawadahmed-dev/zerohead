@@ -213,7 +213,7 @@ class LocalChannelTest {
     @Test
     fun theDataFolderIsWhereZeroheadHasIt() {
         val home = Path.of("/home/jo")
-        fun folder(os: Os, vararg set: Pair<String, String>) = dataFolder(mapOf(*set)::get, os, home)?.toString()
+        fun folder(os: Os, vararg set: Pair<String, String>) = dataFolder(mapOf(*set)::get, os, home)?.toString()?.replace('\\', '/')
         assertEquals("/data", folder(Os.LINUX, "ZEROHEAD_HOME" to "/data"))
         assertEquals("/home/jo/.local/share/zerohead", folder(Os.LINUX))
         assertEquals("/x/zerohead", folder(Os.LINUX, "XDG_DATA_HOME" to "/x"))
