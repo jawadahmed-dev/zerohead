@@ -361,8 +361,8 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     });
 
     /**
-     * The layout of a screen only the hosted app has: nothing wider than the screen, fields at
-     * 16 px (no zoom on a phone), and, on a phone, every button, tab and field at least 44 px tall.
+     * The layout of a screen only the hosted app has: nothing wider than the screen, and,
+     * on a phone, fields at 16 px (no zoom) and every button, tab and field at least 44 px tall.
      */
     async function audit(name: string, target: Page = page) {
       const found = await target.evaluate((isPhone: boolean) => {
@@ -377,7 +377,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
           const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
           if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
           if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
+          if (isPhone && found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
         }
         return issues;
       }, viewport.name === "phone");

@@ -179,7 +179,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       const buffer = await page.screenshot({ fullPage: false });
       for (const dir of SCREENSHOT_DIRS) fs.writeFileSync(path.join(dir, `pair-code-${viewport.name}-${name}.png`), buffer);
     };
-    /** Nothing sideways, fields at 16 px, and on a phone every control at least 44 px tall. */
+    /** Nothing sideways, and on a phone fields at 16 px (no zoom) and every control at least 44 px tall. */
     const audit = async (page: Page, name: string) => {
       const found = await page.evaluate((isPhone: boolean) => {
         const issues: string[] = [];
@@ -193,7 +193,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
           const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
           if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
           if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
+          if (isPhone && found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
         }
         return issues;
       }, viewport.name === "phone");
