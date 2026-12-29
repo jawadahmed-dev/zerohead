@@ -1996,3 +1996,102 @@ async fn a_choice_outlives_signing_out_and_in() {
     a.server.stop().await;
     assert_eq!(now["state"], "attached", "the person has to choose again");
 }
+
+/// A database that got somebody else's list as a second version, before that was refused. The list
+/// of this computer is as true as it was.
+#[tokio::test]
+async fn another_list_in_an_older_database_keeps_nobody_out_in_silence() {
+    let a = Account::new().await;
+    let stranger = TestApp::new("Stranger");
+    let start = stranger.start_entry(a.service.user_id(), &a.service.service());
+    let store = a.server.server.store().clone();
+    store.keep_branch(0, &[start]).unwrap();
+    drop(store);
+    let Account {
+        service,
+        server,
+        phone,
+        ..
+    } = a;
+    let (server, mut client) = restart(server).await;
+    until_online(&service, &mut client).await;
+    let now = status(&mut client).await;
+    let comes_in = answers(&service, &phone.device).await;
+    let stranger_in = answers(&service, &stranger.device).await;
+    server.stop().await;
+    assert!(!stranger_in && now["branches"] == json!([]), "{now}");
+    assert!(
+        comes_in || now["state"] != "attached" || !now["link_problem"].is_null(),
+        "the phone comes in: {comes_in}, and the app reads: {}, problem {}",
+        now["state"],
+        now["link_problem"]
+    );
+}
+
+/// A version that is real is one also when it is long, comes in parts and begins far back.
+#[tokio::test]
+async fn a_long_version_that_comes_in_parts_is_still_one() {
+    let mut a = Account::new().await;
+    let tablet = TestApp::new("Tablet");
+    a.service.let_in(&a.phone, &tablet, false);
+    a.catches_up().await;
+    let common = a.service.trust_entries();
+    let longer = |mut entries: Vec<Vec<u8>>, first: bool, count: usize| {
+        let mut list = list_of(&entries);
+        let mut may = first;
+        for number in 0..count {
+            // The first one makes the difference, and the rest is only long.
+            let body = if number == 0 && !first {
+                device(&TestApp::new("Helper"), false)
+            } else {
+                Body::Right {
+                    device: tablet.id(),
+                    may_approve: may,
+                }
+            };
+            if number > 0 || first {
+                may = !may;
+            } else {
+                may = true;
+            }
+            let entry = a.phone.sign(&list, body);
+            list.add(&entry).unwrap();
+            entries.push(entry);
+        }
+        entries
+    };
+    let ours = longer(common.clone(), true, 60);
+    let theirs = longer(common.clone(), false, 260);
+    a.service.show_list(ours.clone());
+    a.service.tell_account();
+    a.is("head", head_of(&ours)).await;
+    a.service.show_list(theirs.clone());
+    a.service.tell_account();
+    a.is("state", "branch").await;
+    a.is("head", head_of(&ours)).await;
+    let count = |now: &Value| now["branches"][1]["count"].clone();
+    tokio::time::timeout(PATIENCE, async {
+        while count(&status(&mut a.client).await) != json!(theirs.len()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("only a part of it is here");
+    // Both have the phone, and that stays so when the server begins again.
+    assert!(answers(&a.service, &a.phone.device).await);
+    let (server, mut client) = restart(a.server).await;
+    until_online(&a.service, &mut client).await;
+    assert_eq!(status(&mut client).await["state"], "branch");
+    assert!(answers(&a.service, &a.phone.device).await);
+    let choice = json!({ "head": head_of(&theirs) });
+    let now = client.ok("account.choose_branch", choice).await;
+    assert_eq!(
+        (&now["state"], &now["head"]),
+        (&json!("attached"), &json!(head_of(&theirs)))
+    );
+    let (server, mut client) = restart(server).await;
+    until_online(&a.service, &mut client).await;
+    assert_eq!(status(&mut client).await["head"], head_of(&theirs));
+    assert!(answers(&a.service, &a.phone.device).await);
+    server.stop().await;
+}

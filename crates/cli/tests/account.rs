@@ -1088,3 +1088,64 @@ async fn the_command_that_turns_a_device_away_works_as_it_is_printed() {
         "`zerohead {command}` ended well: {ok}, and the device is still in"
     );
 }
+
+/// The computer is still in the account of whoever had it before. The person here signs in to
+/// another one, says yes to it, and the number matches.
+#[tokio::test]
+async fn signing_in_moves_a_computer_out_of_the_account_it_is_still_in() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let server = TestServer::start_unconnected().await;
+    let address = service.service();
+    let before = TestApp::new("Before");
+    let start = before.start_entry("earlier", &address);
+    let list = TrustList::start(&start).unwrap();
+    let offer = call(&server, "account.host_offer", json!({ "service": address })).await;
+    let text = |field: &str| offer[field].as_str().unwrap().to_owned();
+    let host = HostRecord {
+        server_id: text("server_id"),
+        host_key: account::from_base64url(&text("host_key"))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        computer_id: "there".into(),
+        epoch: 1,
+        name: text("name"),
+        platform: text("platform"),
+        app: None,
+    };
+    let added = before.sign(&list, Body::Host(host.clone()));
+    let params = json!({
+        "service": address, "account_id": "earlier", "email": "before@example.test",
+        "computer_id": "there", "credential": "zhc_there",
+        "entries": [account::base64url(&start), account::base64url(&added)],
+    });
+    let now = call(&server, "account.attach", params).await;
+    assert_eq!(now["account_id"], "earlier");
+
+    let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+    let person = async {
+        talk.hear("was used with another account before").await;
+        talk.hear("Trust this list?").await;
+        talk.say("y").await;
+        talk.hear("Do they match?").await;
+        talk.say("y").await;
+        talk.end().await
+    };
+    let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+    let now = status(&server).await;
+    let listed = service.trust_list();
+    let same_key = listed
+        .hosts()
+        .iter()
+        .any(|there| there.record.host_key == host.host_key);
+    server.stop().await;
+    assert!(
+        ok && now["account_id"] == service.user_id() && !same_key,
+        "it is in {}, the new list has it: {}, with the key of the account before: {same_key}. It said: {said}",
+        now["account_id"],
+        !listed.hosts().is_empty()
+    );
+}
