@@ -48,6 +48,8 @@ class WholeStartTest {
             }
         }
         assertEquals(emptyList(), computer.refused.distinct(), "the computer refuses these")
-        for (folder in listOf(app, data)) val _ = folder.toFile().deleteRecursively()
+        for (folder in listOf(app, data)) {
+            val _ = folder.toFile().deleteRecursively()
+        }
     }
 }
