@@ -53,6 +53,8 @@ The token is new at each start and is only in memory otherwise. `auth.login { "t
 | **P5** Data | D1, D2: the lasting hold, `server_id` and `epoch`, export and restore | `crates/backup` (new), `crates/engine` (hold), `crates/store` (their part) | §2 |
 | **P6** Shared code | B1: `contract/`, `crates/client` | `contract/` (new), `crates/client` (new), `crates/tui/src/client*`, `.cargo/config.toml` | – |
 | **P7** Approval key on a desktop | Windows Hello, Touch ID, approval password: a signing key that needs the person for every use | `crates/presence` (new), new files in `mobile/shared/src/jvmMain/…/presence/` | §17 |
+| **P8** Commands | D4, D5: the owner's commands, and `zerohead bridge` | `crates/cli/src/owner/` (new) | `crates/client` |
+| **P9** ACP | I1, I2: one adapter for every tool that speaks the Agent Client Protocol (the plan, §16) | `crates/runner/src/acp*` (new), `harness*`, `crates/fake-agent`, one new `AdapterKind` with its company migration, Agent tools in `mobile/shared` | P2 and P5 merged: they change the same core types and migrations |
 
 After these: the rest of the desktop screens (C), commands that read and act (D4, D5), removing itself and the installers (C13, D3), the website and docs (E1), and the removal (F). F waits on its own branch until the owner has used the new app.
 
