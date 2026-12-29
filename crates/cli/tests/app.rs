@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 use zerohead_runner::platform::app_place::{self, Seen};
-use zerohead_runner::platform::service::Service;
+use zerohead_runner::platform::service::{HelperCommand, Service};
 use zerohead_store::Store;
 
 const REAL: &str = env!("CARGO_BIN_EXE_zerohead");
@@ -397,9 +397,25 @@ fn an_app_that_is_gone_takes_its_service_with_it_and_leaves_the_data() {
     helper();
     assert_ne!(place.service.main_pid().unwrap(), 0, "the app is here");
 
+    // Now as a job of its own, because it ends the service that starts it.
     std::fs::remove_dir(&app).unwrap();
-    helper();
-    assert!(!unit_file(&place).exists() && !place.installed().exists());
+    let env = [
+        ("HOME", place.path("home").into()),
+        ("PATH", std::env::var_os("PATH").unwrap()),
+    ];
+    let job = HelperCommand {
+        program: place.installed(),
+        args: zerohead_server::update::remover_args(&place.service, &place.data()),
+        env: env.map(|(name, value)| (name.to_owned(), value)).to_vec(),
+        log: Some(place.service.remover_log_file(&place.data())),
+    };
+    place.service.start_remover(&job).unwrap();
+    let started = std::time::Instant::now();
+    while unit_file(&place).exists() || place.installed().exists() {
+        let log = std::fs::read_to_string(job.log.as_ref().unwrap());
+        assert!(started.elapsed().as_secs() < 90, "not removed: {log:?}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     assert_eq!(place.service.main_pid().unwrap(), 0);
     assert!(place.data().join("instance.sqlite").is_file());
     assert!(!place.data().join("app.json").exists());

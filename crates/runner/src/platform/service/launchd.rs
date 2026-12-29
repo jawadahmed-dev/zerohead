@@ -77,6 +77,7 @@ pub(super) fn helper_plist_text(
         .collect::<io::Result<Vec<_>>>()?;
     if service.runtime
         && let Some(home) = home
+        && !env.iter().any(|(name, _)| name == "HOME")
     {
         env.push(("HOME".into(), home.to_owned()));
     }
