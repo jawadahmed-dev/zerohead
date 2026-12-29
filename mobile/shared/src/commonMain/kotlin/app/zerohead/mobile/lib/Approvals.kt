@@ -33,6 +33,33 @@ fun externalLine(approval: Approval): String? = approval.external?.let {
     }
 }
 
+/** Where an outside call stands (`externalState`). Only an approved one that is neither used nor too old still counts. */
+fun externalStanding(approval: Approval, now: Long): String? {
+    val external = approval.external?.takeIf { it.connectorId != TOOL_ACTION } ?: return null
+    val words = external.connectorId == THREAD_WORDS
+    val expires = external.expiresAt
+    return when {
+        approval.status == "rejected" -> if (words) "Rejected. Nothing was sent." else "Rejected. Nothing was called."
+        external.usedAt != null -> if (words) "No longer usable: it was sent, or the thread was ended." else "No longer usable: it was used, or the connector changed or was removed."
+        approval.status == "pending" -> if (words) "Waiting for your decision. Nothing has been sent." else "Waiting for your decision. Nothing has been called."
+        expires != null && expires <= now -> if (words) "Expired. It was not sent in time, so it can no longer be sent." else "Expired. It was not used in time, so it authorises nothing."
+        else -> (if (words) "Approved. The agent is told to send exactly this text, once." else "Approved. The agent is told to run exactly this call, once.") +
+            expires?.let { " Good until ${clockTime(it, now)}." }.orEmpty()
+    }
+}
+
+/** The note a call was made from, when its path can only be a note of company memory. */
+fun sourceNote(path: String?): String? = path?.takeIf { note ->
+    note.startsWith("notes/") && note.endsWith(".md") && note.none { it.isISOControl() || it in "\\<>:\"|?*" } &&
+        note.split('/').all { it.isNotEmpty() && !it.startsWith('.') && !it.endsWith(' ') && !it.endsWith('.') }
+}
+
+/**
+ * Whether everything in a request that an agent worded itself is in its title and details. An agent may
+ * give it any name, so the name alone says nothing. What a newer computer adds does.
+ */
+fun plainRequest(approval: Approval): Boolean = approval.unknown.isEmpty() && !approval.runId.isNullOrBlank()
+
 /** "Bo, for Ada, who works for Cora". */
 fun askedBy(approval: Approval, bot: String): String {
     val names = approval.handoff?.askedBy.orEmpty().map { it.name }
@@ -100,7 +127,7 @@ fun approvalKind(kind: String): String = when (kind) {
     "delete_agent" -> "Delete an agent"
     "automation_change" -> "Automatic work"
     "tracker_write" -> "Tracker update"
-    "ask_bot" -> "Ask a bot"
+    "ask_bot" -> "Asks another agent"
     "plan" -> "Plan"
     "approval" -> "Approval"
     else -> kind

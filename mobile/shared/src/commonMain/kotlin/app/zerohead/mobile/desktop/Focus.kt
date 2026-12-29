@@ -64,10 +64,11 @@ internal fun Modifier.arrowsThrough(): Modifier {
 
 /**
  * A dialog on a computer: the focus starts on its first field, or for a question on the way out, and
- * Ctrl+Enter presses its main button from anywhere in it. Esc is the dialog's own.
+ * Ctrl+Enter presses its main button from anywhere in it. Esc is the dialog's own, and [more] are
+ * the keys of what it shows.
  */
 @Composable
-internal fun Modifier.dialogKeys(main: MainKey): Modifier {
+internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> = emptyMap()): Modifier {
     val keys = LocalDesk.current?.keys ?: return this
     val focus = LocalFocusManager.current
     val here = remember { FocusRequester() }
@@ -85,7 +86,9 @@ internal fun Modifier.dialogKeys(main: MainKey): Modifier {
         }
     }
     return onPreviewKeyEvent { event ->
-        if (!keys.pressed(Shortcut.CONFIRM, event)) false
+        val own = more.entries.firstOrNull { keys.pressed(it.key, event) }?.value
+        if (own != null) true.also { own() }
+        else if (!keys.pressed(Shortcut.CONFIRM, event)) false
         else true.also { main.press?.invoke() }
     }.onFocusChanged { inside = it.hasFocus }.focusRequester(here).focusable()
 }

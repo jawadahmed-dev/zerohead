@@ -235,6 +235,7 @@ internal fun GraphScreen(here: Here) {
                     GraphPanel(node.label, node.kindWords(), { leave(null) }) {
                         StateWords(tone(node), words(node))
                         if (node.kind == "agent" && node.detail.isNotBlank()) Note(node.detail)
+                        node.notes.forEach { Note(it) }
                         if (node.kind == "memory") Note(listOfNotNull(node.id, node.tags.takeIf { it.isNotEmpty() }?.joinToString(", ", "Tags: ")).joinToString("\n"))
                         Actions(Modifier.padding(top = 12.dp)) {
                             when (node.kind) {
@@ -316,6 +317,7 @@ private fun GraphDetails(
 ) {
     Card {
         Say(node.label, node.detail.ifBlank { node.kind })
+        node.notes.forEach { Note(it) }
         Actions {
             when (node.kind) {
                 "agent" -> OutlineButton("Open agent") { here.go(AgentRoute(node.id)) }

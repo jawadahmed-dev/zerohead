@@ -59,6 +59,18 @@ class KnowledgeRulesTest {
     }
 
     @Test
+    fun aGraphSaysWhatIsLinkedAndNotHere() {
+        val graph = companyConstellation("c", "Acme", listOf(Agent("a", "Ada", reportsTo = "gone", projectIds = listOf("x", "y"))), listOf(Team("g", "Workshop")),
+            emptyList(), listOf(
+                Task("t", 3, "Print proof", status = "todo", assigneeTeamId = "g", askedAgentId = "a"),
+                Task("s", 4, "Choose paper", status = "todo", assigneeAgentId = "gone", blockedBy = listOf("b"))), null)
+        assertEquals(listOf("Its manager is not available here.", "2 attached projects are not available here."), graph.node("agent/a")?.notes)
+        assertEquals(listOf("Ada was asked to pick who does this. It is not assigned to Ada."), graph.node("task/t")?.notes)
+        assertEquals(listOf("It is assigned, but its assignee is not available here.", "One task that blocks it is not available here."), graph.node("task/s")?.notes)
+        assertEquals(emptyList(), graph.node("team/g")?.notes)
+    }
+
+    @Test
     fun aHandoffSaysWhereItCameFrom() {
         val agents = listOf(Agent("a", "Ada"), Agent("b", "Bo"))
         val given = handoffs(listOf(

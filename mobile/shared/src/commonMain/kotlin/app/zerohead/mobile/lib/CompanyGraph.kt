@@ -18,6 +18,8 @@ internal data class CompanyNode(
     val open: Boolean = false,
     val unassigned: Boolean = false,
     val updated: Long = 0,
+    /** What a link would not say: whom a team task was given to for a choice, and what it is linked to that is not here. */
+    val notes: List<String> = emptyList(),
 ) {
     val key get() = "$kind/$id"
     val label get() = number?.let { "#$it $title" } ?: title
@@ -108,6 +110,11 @@ internal data class CompanyConstellation(val nodes: List<CompanyNode>, val links
     }
 }
 
+/** A link whose other end is not loaded, so that it is never read as "none". */
+private fun missing(there: Boolean, words: String) = words.takeUnless { there }
+
+private fun missing(count: Int, one: String, more: String) = when (count) { 0 -> null; 1 -> one; else -> "$count $more" }
+
 internal fun companyConstellation(
     id: String,
     name: String,
@@ -119,13 +126,35 @@ internal fun companyConstellation(
 ): CompanyConstellation {
     val root = CompanyNode("company", id, name)
     val work = tasks.filter { it.kind != "personal" && it.kind != "chat" }
+    val names = agents.associate { it.id to it.name }
+    val teamIds = teams.mapTo(mutableSetOf()) { it.id }
+    val projectIds = projects.mapTo(mutableSetOf()) { it.id }
+    val taskIds = work.mapTo(mutableSetOf()) { it.id }
     val nodes = buildList {
         add(root)
-        addAll(teams.map { CompanyNode("team", it.id, it.name) })
-        addAll(agents.map { CompanyNode("agent", it.id, it.name, it.title) })
+        addAll(teams.map { team ->
+            CompanyNode("team", team.id, team.name, notes = listOfNotNull(
+                missing(team.parentAgentId == null || team.parentAgentId in names, "The agent it sits under is not available here."),
+                missing(team.parentTeamId == null || team.parentTeamId in teamIds, "The team it sits inside is not available here."),
+            ))
+        })
+        addAll(agents.map { agent ->
+            CompanyNode("agent", agent.id, agent.name, agent.title, notes = listOfNotNull(
+                missing(agent.reportsTo == null || agent.reportsTo in names, "Its manager is not available here."),
+                missing(agent.teamId == null || agent.teamId in teamIds, "Its team is not available here."),
+                missing(agent.projectIds.count { it !in projectIds }, "One attached project is not available here.", "attached projects are not available here."),
+            ))
+        })
         addAll(projects.map { CompanyNode("project", it.id, it.name) })
         addAll(work.map {
-            CompanyNode("task", it.id, it.title, it.status, it.number, open = it.open, unassigned = it.assigneeAgentId == null && it.assigneeTeamId == null, updated = it.updatedAt)
+            CompanyNode("task", it.id, it.title, it.status, it.number, open = it.open, unassigned = it.assigneeAgentId == null && it.assigneeTeamId == null, updated = it.updatedAt, notes = listOfNotNull(
+                it.askedAgentId?.takeIf { _ -> it.assigneeAgentId == null }?.let(names::get)?.let { asked -> "$asked was asked to pick who does this. It is not assigned to $asked." },
+                askedForBy(it)?.let(names::get)?.let { by -> "$by asked for this." },
+                missing((it.assigneeAgentId == null || it.assigneeAgentId in names) && (it.assigneeTeamId == null || it.assigneeTeamId in teamIds), "It is assigned, but its assignee is not available here."),
+                missing(it.projectId == null || it.projectId in projectIds, "Its project is not available here."),
+                missing(it.parentTaskId == null || it.parentTaskId in taskIds, "Its parent task is not available here."),
+                missing(it.blockedBy.distinct().count { blocker -> blocker !in taskIds }, "One task that blocks it is not available here.", "tasks that block it are not available here."),
+            ))
         })
         addAll(memory?.pages.orEmpty().map { CompanyNode("memory", it.path, it.title.ifBlank { it.path }, it.role.orEmpty(), folder = it.folder.ifBlank { it.path.substringBefore('/') }, tags = it.tags, updated = it.changedAt ?: 0) })
     }

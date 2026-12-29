@@ -73,7 +73,7 @@ class AskAndWriteTest {
         key(at, Key.Enter)
         val _ = sent("operator.ask")
         computer.event("operator.completed", plan.replace("\"paused\":true", "\"paused\":true,\"until\":\"Monday\""))
-        see("This app does not know every part of this plan")
+        see("Update zerohead to answer this.")
         // All of it is there, also what the app has no words for.
         see("Monday")
         assertFalse(presses("Apply 2 changes"))
