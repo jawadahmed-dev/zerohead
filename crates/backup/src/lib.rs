@@ -31,6 +31,10 @@ use zerohead_store::Store;
 pub enum Error {
     #[error("{0} does not have a zerohead database layout. Choose another copy.")]
     Schema(String),
+    #[error("Could not check the data for {0}. Repair it or choose another copy.")]
+    Company(String),
+    #[error("Git is missing. Install Git on this computer and try again.")]
+    MissingGit,
     #[error("Could not save {0}. Check that it is readable and try again.")]
     Source(String),
     #[error("This computer already has data. Review what will be replaced and confirm first.")]
@@ -49,7 +53,9 @@ pub enum Error {
     Damaged,
     #[error("A newer zerohead made this file. Update zerohead before opening it.")]
     Newer,
-    #[error("This file has too many entries or is too large to open safely.")]
+    #[error(
+        "This copy exceeds the size or file count limit. Move large folders out of the agent folders and try again."
+    )]
     Limit,
     #[error("This copy contains a link or an unsafe file name.")]
     Unsafe,

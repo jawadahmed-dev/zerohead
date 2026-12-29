@@ -147,7 +147,20 @@ pub fn prepare_replacing(
     fs::create_dir(&next)?;
     zerohead_runner::platform::private::make_private(&next)?;
     fs::create_dir(dir.path().join("old"))?;
-    let info = archive::read(&File::open(path)?, password, Some(&next), progress)?;
+    let info = archive::read(&File::open(path)?, password, &next, true, progress)?;
+    validate(&next, &info, progress)?;
+    sync_tree(&next)?;
+    progress.poll()?;
+    File::create_new(dir.path().join("taking"))?.sync_all()?;
+    if !store.publish_restore(dir.path())? {
+        return Err(Error::Companies);
+    }
+    crate::sync_folder(home)?;
+    Ok(info)
+}
+
+/// The exact same checks run on the decrypted, finished export and on restore.
+pub(crate) fn validate(next: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let key = next.join("connector.key");
     if key.try_exists()? {
         zerohead_connectors::SecretKey::load_or_create(&key).map_err(|_| Error::Damaged)?;
@@ -168,15 +181,26 @@ pub fn prepare_replacing(
             }
         }
     }
-    database::migrate(&next, &info, progress)?;
-    crate::sync_folder(&next)?;
-    progress.poll()?;
-    File::create_new(dir.path().join("taking"))?.sync_all()?;
-    if !store.publish_restore(dir.path())? {
-        return Err(Error::Companies);
+    database::migrate(next, info, progress)
+}
+
+fn sync_tree(root: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::fs::syncfs(File::open(root)?).map_err(std::io::Error::from)?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for item in fs::read_dir(&dir)? {
+                let item = item?;
+                if item.file_type()?.is_dir() {
+                    dirs.push(item.path());
+                }
+            }
+            crate::sync_folder(&dir)?;
+        }
     }
-    crate::sync_folder(home)?;
-    Ok(info)
+    Ok(())
 }
 
 pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
@@ -250,7 +274,14 @@ pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
             .env("GIT_WORK_TREE", ".")
             .stdout(std::process::Stdio::null())
             .args(args)
-            .status()?
+            .status()
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    Error::MissingGit
+                } else {
+                    err.into()
+                }
+            })?
             .success())
     };
     if !run(&["fsck", "--full", "--no-dangling"])?

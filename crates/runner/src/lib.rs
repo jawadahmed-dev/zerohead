@@ -17,6 +17,7 @@ mod cursor_config;
 pub mod cursor_stream;
 pub mod env;
 pub mod harness;
+pub use zerohead_git as git;
 pub mod http;
 mod mcp_file;
 pub mod models;

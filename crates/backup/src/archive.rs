@@ -99,10 +99,11 @@ pub fn export(
             continue;
         }
         let source = if file.copied { &job.copies } else { &job.home };
-        let mut input = if catalog::ordinary(&file.name) {
+        let mut input = if catalog::optional(&file.name) {
             match stable_agent_file(source, &file, job.temp.path(), progress) {
                 Ok(input) => input,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(e @ (Error::Space(_) | Error::Source(_))) => return Err(e),
                 Err(_) => {
                     manifest.info.excluded.push(file.name);
                     manifest.info.bytes -= file.bytes;
@@ -153,9 +154,13 @@ pub fn export(
     part.as_file_mut().rewind()?;
     drop(manifest.files);
     drop(data);
-    if read(part.as_file(), password, None, progress)? != manifest.info {
+    let review = crate::private_dir(store.root())?;
+    let root = review.path().canonicalize()?;
+    let checked = read(part.as_file(), password, &root, false, progress)?;
+    if checked != manifest.info {
         return Err(Error::Damaged);
     }
+    crate::restore::validate(&root, &checked, progress)?;
     progress.poll()?;
     part.persist_noclobber(target)
         .map_err(|e| Error::Io(e.error))?;
@@ -194,7 +199,15 @@ fn stable_agent_file(
         reader.read_exact(&mut buf)?;
         Box::new(io::Cursor::new(buf))
     } else {
-        let mut tmp = tempfile::tempfile_in(temp)?;
+        let disk = || temp.parent().unwrap_or(temp).display().to_string();
+        let writing = |err: io::Error| match err.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::Space(disk()),
+            _ => Error::Source(format!("{} in {}", file.name, disk())),
+        };
+        if fs2::available_space(temp).map_err(writing)? < file.bytes {
+            return Err(Error::Space(disk()));
+        }
+        let mut tmp = tempfile::tempfile_in(temp).map_err(writing)?;
         let mut buf = vec![0; CHUNK];
         while reader.limit() > 0 {
             progress.poll()?;
@@ -202,9 +215,9 @@ fn stable_agent_file(
             if n == 0 {
                 return Err(Error::Damaged);
             }
-            tmp.write_all(&buf[..n])?;
+            tmp.write_all(&buf[..n]).map_err(writing)?;
         }
-        tmp.rewind()?;
+        tmp.rewind().map_err(writing)?;
         Box::new(tmp)
     };
     let after = input.metadata()?;
@@ -247,16 +260,22 @@ pub fn check(
     password: &SecretString,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    read(&File::open(path)?, password, None, progress)
+    let temp = tempfile::tempdir()?;
+    private::make_private(temp.path())?;
+    let root = temp.path().canonicalize()?;
+    let info = read(&File::open(path)?, password, &root, false, progress)?;
+    crate::restore::validate(&root, &info, progress)?;
+    Ok(info)
 }
 
 pub(crate) fn read(
     input: &File,
     password: &SecretString,
-    staging: Option<&Path>,
+    root: &Path,
+    restoring: bool,
     progress: &Progress<'_>,
 ) -> Result<RestoreCheck> {
-    let phase = if staging.is_some() {
+    let phase = if restoring {
         BackupPhase::Restoring
     } else {
         BackupPhase::Checking
@@ -303,7 +322,7 @@ pub(crate) fn read(
         })?;
     unpack(
         BufReader::with_capacity(CHUNK, stream),
-        staging,
+        Some(root),
         progress,
         phase,
         total,
@@ -392,6 +411,10 @@ fn unpack(
         if !catalog::allowed(&name, directory) || !seen.insert(name.to_lowercase()) {
             return Err(Error::Unsafe);
         }
+        // Read and hash every file. Only the installation, company databases and managed
+        // repositories need to be materialised for the same migration and Git checks.
+        let staging =
+            staging.filter(|_| phase == BackupPhase::Restoring || !catalog::optional(&name));
         if directory {
             if let Some(root) = staging {
                 fs::create_dir_all(root.join(name))?;

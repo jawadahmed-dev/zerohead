@@ -227,32 +227,65 @@ fn verified(path: &Path) -> Result<Connection> {
 fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> Result<()> {
     for rename in &info.renamed {
         let path = rename.saved_as.split('/').collect::<Vec<_>>();
-        let Some(original) = rename.original.rsplit('/').next() else {
+        let Some((_, original)) = rename.original.split_once("/attachments/") else {
+            continue;
+        };
+        let Some((_, saved)) = rename.saved_as.split_once("/attachments/") else {
             continue;
         };
         match (company, path.as_slice()) {
-            (Some(id), ["companies", owner, "attachments", .., saved]) if id == *owner => {
+            (Some(id), ["companies", owner, "attachments", ..]) if id == *owner => {
                 db.execute(
                     "UPDATE attachments SET file_name=?1 WHERE file_name=?2",
-                    [*saved, original],
+                    [saved, original],
                 )?;
             }
-            (None, ["chats", chat, "attachments", .., saved]) => {
-                db.execute("UPDATE standalone_chat_attachments SET file_name=?1 WHERE file_name=?2 AND chat_id=?3", [*saved,original,*chat])?;
+            (None, ["chats", chat, "attachments", ..]) => {
+                db.execute("UPDATE standalone_chat_attachments SET file_name=?1 WHERE file_name=?2 AND chat_id=?3", [saved,original,*chat])?;
             }
             _ => (),
         }
     }
     let names = if company.is_some() {
-        "SELECT id FROM agents UNION ALL SELECT id FROM tasks UNION ALL SELECT id FROM runs
-         UNION ALL SELECT file_name FROM attachments WHERE file_name IS NOT NULL"
+        "SELECT id FROM agents UNION ALL SELECT id FROM tasks UNION ALL SELECT id FROM runs"
     } else {
-        "SELECT id FROM standalone_chats UNION ALL SELECT file_name FROM standalone_chat_attachments WHERE file_name IS NOT NULL"
+        "SELECT id FROM standalone_chats"
     };
     let mut stmt = db.prepare(names)?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         if !safe(&row.get::<_, String>(0)?) {
+            return Err(Error::Unsafe);
+        }
+    }
+    let table = if company.is_some() {
+        "attachments"
+    } else {
+        "standalone_chat_attachments"
+    };
+    let mut stmt = db.prepare(&format!(
+        "SELECT kind,file_name FROM {table} WHERE file_name IS NOT NULL"
+    ))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        let leaf = match name.split_once('/') {
+            None => name.as_str(),
+            Some((folder, leaf))
+                if matches!(
+                    (kind.as_str(), folder),
+                    ("image", "images")
+                        | ("video", "videos")
+                        | ("audio", "audio")
+                        | ("document", "documents")
+                ) =>
+            {
+                leaf
+            }
+            _ => return Err(Error::Unsafe),
+        };
+        if !safe(leaf) || leaf.contains("..") {
             return Err(Error::Unsafe);
         }
     }
@@ -264,7 +297,7 @@ fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> R
 pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let instance = root.join("instance.sqlite");
     zerohead_store::check_backup_schema(&instance, false)
-        .map_err(|_| Error::Schema("instance.sqlite".into()))?;
+        .map_err(|_| Error::Schema("The installation".into()))?;
     let db = Connection::open_with_flags(&instance, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let ids = strings(&db, "SELECT id FROM companies")?;
     if ids.is_empty() {
@@ -275,11 +308,16 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
             return Err(Error::Unsafe);
         }
         let name = format!("companies/{id}/company.sqlite");
+        let display: String =
+            db.query_row("SELECT name FROM companies WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?;
         zerohead_store::check_backup_schema(&root.join(&name), true)
-            .map_err(|_| Error::Schema(name))?;
+            .map_err(|_| Error::Schema(display.clone()))?;
+        drop(verified(&root.join(&name)).map_err(|_| Error::Company(display))?);
     }
     drop(db);
-    drop(verified(&instance)?);
+    drop(verified(&instance).map_err(|_| Error::Company("The installation".into()))?);
     let store = Store::open(root)?;
     let identity = store.server_identity()?;
     if identity.server_id != info.server_id || identity.epoch != info.epoch {
