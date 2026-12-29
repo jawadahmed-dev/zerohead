@@ -126,7 +126,9 @@ ranges, another unit) comes back from R2 as the whole file, which the Worker ans
 
 Archive downloads are counted in D1 by who asked, from the `User-Agent`: `zerohead-install`
 (`install.sh`, `install.ps1`) is an install, `zerohead` an update, a person's browser a direct
-download. Plain `curl`, scripts and crawlers count as nothing. `/api/downloads` is the public total.
+download. Plain `curl`, scripts and crawlers count as nothing. Many crawlers call themselves a browser,
+so a direct download also needs `Sec-Fetch-Mode: navigate` and the system the file is for. A press on the
+site's button is counted once, at `/download/desktop/*` or `/download/android`. `/api/downloads` is the public total.
 `/stats` and its data `/api/stats` are the owner's: the Cloudflare Access application "zerohead
 download stats" asks for an email code, and the Worker checks Access's token again with
 `ACCESS_TEAM` and `ACCESS_AUD` (`wrangler.jsonc`). A new Access application has a new `ACCESS_AUD`.
