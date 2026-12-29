@@ -12,6 +12,7 @@
 mod archive;
 mod catalog;
 mod database;
+pub mod names;
 mod restore;
 
 use std::path::Path;

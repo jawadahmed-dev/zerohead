@@ -54,7 +54,7 @@ pub fn sweep(home: &Path) -> Result<()> {
     Ok(())
 }
 
-fn describe(path: &Path) -> Result<BackupPart> {
+pub(crate) fn describe(path: &Path) -> Result<BackupPart> {
     let mut part = BackupPart {
         name: path
             .file_name()

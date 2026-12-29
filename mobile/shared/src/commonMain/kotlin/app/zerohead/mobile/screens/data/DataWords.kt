@@ -77,11 +77,11 @@ internal class LeftOut(
 )
 
 /** Files and folders of zerohead that belong to one computer (`plan/61` §11, "Out"). */
-private val OWN = setOf(
-    "access.json", "app.json", "browser", "cli-device.json", "composio", "connect-link.json", "connect-remotes.json", "logs", "sandbox-staging", "tmp",
-    "tui-device.json", "updates", "voice",
-)
-private val OF_A_COMPANY = setOf("browser", "worktrees", "tmp", "sandbox-staging")
+private fun localNames(scope: String) = DATA_NAMES.lines().map { it.split(' ') }
+    .filter { it.first() == scope && it[2] == "local" && it[1] != "prefix" }
+    .flatMap { it.drop(3) }.toSet()
+private val OWN = localNames("home")
+private val OF_A_COMPANY = localNames("company")
 private val MADE_AGAIN = setOf("node_modules", "target", ".venv")
 
 /** [names] are zerohead's own, such as `companies/<id>/browser`. [companies] are their names by ID. */

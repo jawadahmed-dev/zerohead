@@ -8,6 +8,9 @@
 //!   the lock first and keeps it to the end.
 //! * Only names that zerohead gives are deleted ([`ours`]), which are those `crates/backup`'s
 //!   catalog has and what stands beside them for a moment. Everything else is left and named.
+//! * When something else is in the folder too, it is a folder of the person's, such as the one of a
+//!   project. Then what has a name that anybody could use ([`common`]) may be the person's as
+//!   well, and is left and named.
 //! * No link is followed. Folders are opened one inside the other and never by their whole path,
 //!   so a link that takes the place of a folder in between leads nowhere either. A disk that is
 //!   mounted somewhere inside is left, with all that is on it.
@@ -22,7 +25,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
 use etcetera::base_strategy::{BaseStrategy as _, choose_native_strategy};
 use rusqlite::{Connection, OpenFlags};
-use zerohead_store::Store;
+use zerohead_backup::names::{Kind, common, ours, ours_of_company};
 
 /// Only a folder that has it is a data folder, so it is the last thing to go.
 const DATABASE: &str = "instance.sqlite";
@@ -128,119 +131,36 @@ fn lock(folder: &Path, patience: Duration) -> Result<File> {
     }
 }
 
-/// Folders of the data folder that are zerohead's as a whole, and its files.
-const FOLDERS: [&str; 13] = [
-    "skills",
-    "skills-pending",
-    "chats",
-    "patches",
-    "updates",
-    "tmp",
-    "logs",
-    "voice",
-    "browser",
-    // Uploads of old chats, and a restore that is on its way.
-    ".chat-uploads",
-    ".restore-ready",
-    ".restore-installed",
-    "companies",
-];
-const FILES: [&str; 10] = [
-    Store::RESTORE_HOLD,
-    ".restore-failed",
-    "connector.key",
-    "connect-link.json",
-    "connect-remotes.json",
-    "access.json",
-    "app.json",
-    "app-seen.json",
-    "tui-device.json",
-    "cli-device.json",
-];
-const DATABASES: [&str; 2] = [DATABASE, "skills-index.sqlite"];
-
-/// The same in the folder of one company.
-const COMPANY_FOLDERS: [&str; 8] = [
-    "agents",
-    "memory",
-    "memory-pending",
-    "runs",
-    "attachments",
-    "browser",
-    "tmp",
-    "worktrees",
-];
-const COMPANY_DATABASES: [&str; 2] = ["company.sqlite", "memory-index.sqlite"];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Folder,
-    File,
+/// What a system puts into every folder that somebody opened, and says nothing about whose it is.
+fn harmless(name: &str) -> bool {
+    matches!(
+        name,
+        ".DS_Store" | ".localized" | ".directory" | "Thumbs.db" | "desktop.ini" | "Desktop.ini"
+    )
 }
 
-/// What a name in the data folder is, when zerohead gives that name.
-fn ours(name: &str) -> Option<Kind> {
-    let half_written = |name: &str| {
-        name.strip_suffix(".tmp").is_some_and(|whole| {
-            FILES.contains(&whole)
-                || whole.starts_with(".connect-remotes.")
-                || whole.rsplit_once('.').is_some_and(|(file, number)| {
-                    FILES.contains(&file) && is_number_of_a_try(number)
-                })
-        })
+/// Whether zerohead has the folder for itself.
+fn is_shared(root: &Dir) -> Result<bool> {
+    let strange = |name: &OsString, known: &dyn Fn(&str) -> bool| {
+        !name
+            .to_str()
+            .is_some_and(|name| known(name) || harmless(name))
     };
-    if FOLDERS.contains(&name) || name.starts_with(".saving-") || is_replaced_data(name) {
-        Some(Kind::Folder)
-    } else if FILES.contains(&name) || half_written(name) || is_database(name, &DATABASES) {
-        Some(Kind::File)
-    } else {
-        None
+    let own = |name: &str| name == "server.lock" || ours(name).is_some();
+    if names(root)?.iter().any(|name| strange(name, &own)) {
+        return Ok(true);
     }
-}
-
-/// `<process>-<count>`, between the name of a file and `.tmp` while it is written.
-fn is_number_of_a_try(number: &str) -> bool {
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    (number.split_once('-')).is_some_and(|(process, count)| digits(process) && digits(count))
-}
-
-/// The companies that a restore replaced: `before-restore-<date>-<time>`, and a number after it
-/// when there were two in one second.
-fn is_replaced_data(name: &str) -> bool {
-    let Some(when) = name.strip_prefix("before-restore-") else {
-        return false;
-    };
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    let parts: Vec<&str> = when.split('-').collect();
-    let lengths: Vec<usize> = parts.iter().take(4).map(|part| part.len()).collect();
-    lengths == [4, 2, 2, 6] && parts.len() <= 5 && parts.iter().all(|part| digits(part))
-}
-
-fn ours_of_company(name: &str) -> Option<Kind> {
-    if COMPANY_FOLDERS.contains(&name) {
-        Some(Kind::Folder)
-    } else {
-        is_database(name, &COMPANY_DATABASES).then_some(Kind::File)
-    }
-}
-
-/// A database, or what SQLite keeps beside it.
-fn is_database(name: &str, databases: &[&str]) -> bool {
-    let file = ["-wal", "-shm", "-journal"]
-        .iter()
-        .find_map(|end| name.strip_suffix(end))
-        .unwrap_or(name);
-    databases.contains(&file)
+    // A link in its place is left as it is.
+    let meta = root.symlink_metadata("companies");
+    Ok(meta.is_ok_and(|meta| meta.is_dir())
+        && names(&root.open_dir("companies")?)?
+            .iter()
+            .any(|name| strange(name, &is_company)))
 }
 
 /// The folder of a company is named by its ID, and one that is being made is marked.
 fn is_company(name: &str) -> bool {
-    let id = name.strip_prefix(".staging-").unwrap_or(name);
-    id.len() == 36
-        && id.char_indices().all(|(at, c)| match at {
-            8 | 13 | 18 | 23 => c == '-',
-            _ => c.is_ascii_digit() || ('a'..='f').contains(&c),
-        })
+    zerohead_backup::names::id(name.strip_prefix(".staging-").unwrap_or(name))
 }
 
 /// Deletes the data in a folder that [`check`] allowed. Answers what is left of it, by names
@@ -257,24 +177,24 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
         left: Vec::new(),
         failed: None,
     };
+    // Decided before anything goes.
+    let shared = is_shared(&root)?;
+    let deletes = |name: &str, kind| ours(name) == Some(kind) && !(shared && common(name));
     for name in names(&root)? {
         match name.to_str() {
             // Last of all: it keeps a server away from what is half deleted.
             Some("server.lock") => {}
             // Each company by itself, and before the database that names them all.
             Some("companies") => job.companies(&root),
-            Some(known) if ours(known) == Some(Kind::Folder) => job.entry(&root, &name, known),
-            Some(known) if ours(known) == Some(Kind::File) => {}
+            Some(known) if deletes(known, Kind::Folder) => job.entry(&root, &name, known),
+            Some(known) if deletes(known, Kind::File) => {}
             _ => job.left.push(name.to_string_lossy().into_owned()),
         }
     }
     // Each step only when the one before did all of its work, so that a second try finds what the
     // first one could not delete.
     let mut files = names(&root)?;
-    files.retain(|name| {
-        name.to_str()
-            .is_some_and(|name| ours(name) == Some(Kind::File))
-    });
+    files.retain(|name| name.to_str().is_some_and(|name| deletes(name, Kind::File)));
     files.sort_by_key(|name| name == DATABASE);
     for name in files {
         job.no_failure(&folder)?;
@@ -294,7 +214,7 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
 }
 
 struct Job {
-    disk: u64,
+    disk: Disk,
     /// What zerohead does not know, what is a link where a folder or a file of its own should be,
     /// and other disks.
     left: Vec<String>,
@@ -406,7 +326,14 @@ impl Job {
             let done = unlink(parent, name, &meta);
             return self.note(shown, done);
         }
-        make_writable(parent, name, &meta);
+        // Not on a folder that is only mounted here.
+        let elsewhere = parent
+            .open_dir(name)
+            .and_then(|dir| disk(&dir))
+            .is_ok_and(|disk| disk != self.disk);
+        if !elsewhere {
+            make_writable(parent, name, &meta);
+        }
         let Some((dir, inside)) = self.folder(parent, name, shown) else {
             return;
         };
@@ -435,17 +362,52 @@ fn names(dir: &Dir) -> std::io::Result<Vec<OsString>> {
     dir.entries()?.map(|entry| Ok(entry?.file_name())).collect()
 }
 
-/// The number of the disk. Windows shows a disk that is mounted in a folder as a link.
-fn disk(dir: &Dir) -> std::io::Result<u64> {
+/// The disk that a folder is on, and where it was mounted: a folder can be mounted inside another
+/// one of the same disk, and then only the second tells them apart. Windows shows what is mounted
+/// in a folder as a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Disk {
+    number: u64,
+    mount: Vec<u8>,
+}
+
+fn disk(dir: &Dir) -> std::io::Result<Disk> {
     #[cfg(unix)]
-    {
-        use cap_std::fs::MetadataExt as _;
-        Ok(dir.dir_metadata()?.dev())
-    }
+    let number = cap_std::fs::MetadataExt::dev(&dir.dir_metadata()?);
     #[cfg(not(unix))]
-    {
-        dir.dir_metadata().map(|_| 0)
-    }
+    let number = dir.dir_metadata().map(|_| 0)?;
+    Ok(Disk {
+        number,
+        mount: mount(dir)?,
+    })
+}
+
+/// The kernel's number of the mount. `statx` has the same one, but only since Linux 5.8.
+#[cfg(target_os = "linux")]
+fn mount(dir: &Dir) -> std::io::Result<Vec<u8>> {
+    use std::os::fd::AsRawFd as _;
+    let about = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", dir.as_raw_fd()))?;
+    about
+        .lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))
+        .map(|id| id.trim().as_bytes().to_vec())
+        .ok_or_else(|| std::io::Error::other("this system does not say what is mounted where"))
+}
+
+/// The folder it is mounted on. A mount of macOS may show the disk number of what is below it.
+#[cfg(target_os = "macos")]
+fn mount(dir: &Dir) -> std::io::Result<Vec<u8>> {
+    let on = rustix::fs::fstatfs(dir)?.f_mntonname;
+    Ok(on
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| c.cast_unsigned())
+        .collect())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn mount(_: &Dir) -> std::io::Result<Vec<u8>> {
+    Ok(Vec::new())
 }
 
 /// Some tools make their folders read-only, and then nothing in them can be deleted.
@@ -483,6 +445,7 @@ fn unlink(parent: &Dir, name: &OsStr, meta: &Metadata) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use zerohead_store::Store;
 
     use super::*;
 
@@ -602,6 +565,20 @@ mod tests {
     }
 
     #[test]
+    fn recovery_copies_markers_and_sandbox_staging_go_as_well() {
+        let place = Place::new();
+        for name in [
+            "before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455/next/connector.key",
+            ".restore-accepted",
+            &format!("{COMPANY}/sandbox-staging/0197f0c2-4444-7abc-8def-001122334455/plan"),
+        ] {
+            place.write(name);
+        }
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+        place.untouched();
+    }
+
+    #[test]
     fn only_the_exact_name_of_replaced_data_is_ours() {
         for (name, known) in [
             ("before-restore-2026-12-29-101500", true),
@@ -630,19 +607,58 @@ mod tests {
         let left = delete(&place.data()).unwrap();
         let invoice = format!("{COMPANY}/invoice.pdf");
         let expected = [
+            "app.json",
             "companies/0197F0C2-1111-7abc-8def-001122334455x",
             invoice.as_str(),
             "companies/plans.txt",
+            "logs",
             "notes.txt",
             "photos",
+            "updates",
         ];
         assert_eq!(left, expected);
         assert!(place.data().join("photos/cat.jpg").exists());
         assert!(place.data().join(COMPANY).join("invoice.pdf").exists());
-        for gone in ["instance.sqlite", "connector.key", "server.lock", "logs"] {
+        for gone in [
+            "instance.sqlite",
+            "connector.key",
+            "server.lock",
+            ".saving-x",
+        ] {
             assert!(!place.data().join(gone).exists(), "{gone}");
         }
         assert!(!place.data().join(COMPANY).join("company.sqlite").exists());
+    }
+
+    /// `zerohead serve --home .` in the folder of a project: some names of zerohead are ordinary
+    /// words, and nobody can tell whose they are then.
+    #[test]
+    fn in_a_folder_of_the_person_a_name_that_anybody_could_use_is_left() {
+        for mine in ["package.json", "companies/Acme/contract.pdf"] {
+            let place = Place::new();
+            for name in [mine, "patches/left-pad+1.3.0.patch", "tmp/draft.md"] {
+                place.write(name);
+            }
+            let left = delete(&place.data()).unwrap();
+            for name in ["patches", "tmp", "logs", "updates", "app.json"] {
+                assert!(left.iter().any(|left| left == name), "{name}: {left:?}");
+                assert!(place.data().join(name).exists(), "{name}");
+            }
+            assert_eq!(left.len(), 6, "{left:?}");
+            assert!(place.data().join(mine).exists());
+            assert!(!place.data().join(COMPANY).exists());
+            assert!(!place.data().join(DATABASE).exists());
+        }
+    }
+
+    #[test]
+    fn what_a_system_puts_into_every_folder_changes_nothing() {
+        let place = Place::new();
+        place.write(".DS_Store");
+        place.write("companies/Thumbs.db");
+        let left = delete(&place.data()).unwrap();
+        assert_eq!(left, [".DS_Store", "companies/Thumbs.db"]);
+        assert!(!place.data().join("logs").exists());
     }
 
     #[test]
@@ -745,7 +761,10 @@ mod tests {
         let company = company.unwrap();
         let mut job = Job {
             // As if everything in the folder were on another one.
-            disk: disk(&company).unwrap() + 1,
+            disk: Disk {
+                number: disk(&company).unwrap().number + 1,
+                ..disk(&company).unwrap()
+            },
             left: Vec::new(),
             failed: None,
         };
@@ -756,6 +775,80 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn ran(program: &str, words: &[&OsStr]) -> bool {
+        let done = std::process::Command::new(program).args(words).output();
+        eprintln!("{program} {words:?}: {done:?}");
+        done.is_ok_and(|done| done.status.success())
+    }
+
+    /// Not another disk, and so the same number. Only root can make one, so this passes where the
+    /// person who runs the tests cannot become root without a password, but never on GitHub.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_is_mounted_inside_is_left_with_all_that_is_in_it() {
+        let place = Place::new();
+        let mine = place.path("mine");
+        let at = place.data().join(COMPANY).join("agents/a/photos");
+        fs::create_dir(&at).unwrap();
+        let mount = ["-n", "mount", "--bind"].map(OsStr::new);
+        if !ran(
+            "sudo",
+            &[&mount[..], &[mine.as_ref(), at.as_ref()]].concat(),
+        ) {
+            // GitHub's computers let everybody.
+            assert!(std::env::var_os("GITHUB_ACTIONS").is_none());
+            return;
+        }
+        let left = delete(&place.data());
+        assert!(ran(
+            "sudo",
+            &["-n".as_ref(), "umount".as_ref(), at.as_ref()]
+        ));
+        assert_eq!(left.unwrap(), [format!("{COMPANY}/agents/a/photos")]);
+        place.untouched();
+    }
+
+    /// A disk image, which anybody can mount.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_disk_that_is_mounted_inside_is_left_with_all_that_is_on_it() {
+        let place = Place::new();
+        let (image, at) = (
+            place.path("disk.dmg"),
+            place.data().join(COMPANY).join("agents/a/photos"),
+        );
+        fs::create_dir(&at).unwrap();
+        let create = [
+            "create",
+            "-size",
+            "10m",
+            "-fs",
+            "HFS+",
+            "-volname",
+            "zerohead-test",
+        ];
+        let create = create.map(OsStr::new);
+        assert!(ran("hdiutil", &[&create[..], &[image.as_ref()]].concat()));
+        let attach = ["attach", "-nobrowse", "-mountpoint"].map(OsStr::new);
+        let attach = [&attach[..], &[at.as_ref(), image.as_ref()]].concat();
+        assert!(ran("hdiutil", &attach));
+        fs::write(at.join("cat.jpg"), "cat").unwrap();
+        let open = |path: &Path| disk(&Dir::open_ambient_dir(path, ambient_authority()).unwrap());
+        let (inside, outside) = (open(&at).unwrap(), open(&place.data()).unwrap());
+        let left = delete(&place.data());
+        let there = fs::read(at.join("cat.jpg"));
+        assert!(ran(
+            "hdiutil",
+            &["detach".as_ref(), at.as_ref(), "-force".as_ref()]
+        ));
+        assert_eq!(left.unwrap(), [format!("{COMPANY}/agents/a/photos")]);
+        assert_eq!(there.unwrap(), b"cat");
+        // Told apart by the place too, and not by the number alone.
+        assert_ne!(inside.mount, outside.mount);
+        assert!(outside.mount.starts_with(b"/"));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn read_only_folders_go_and_a_failure_keeps_the_database_for_another_try() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -763,7 +856,10 @@ mod tests {
         let project = place.data().join(COMPANY).join("agents/a/project");
         fs::set_permissions(&project, fs::Permissions::from_mode(0o555)).unwrap();
         let mut job = Job {
-            disk: 0,
+            disk: Disk {
+                number: 0,
+                mount: Vec::new(),
+            },
             left: Vec::new(),
             failed: None,
         };

@@ -5334,6 +5334,7 @@ dependencies = [
  "ring",
  "rpassword",
  "rusqlite",
+ "rustix",
  "semver",
  "serde",
  "serde_json",
