@@ -124,7 +124,7 @@ fun Throwable.accountTrouble(): String = when (this) {
         "no_list" -> "This account has no list of devices yet. Sign in on the computer you used it with."
         "entry_refused" if refused == "computer_did_not_agree" -> "The zerohead on that computer did not confirm this app. Try again on that computer."
         "entry_refused" if refused == "list_full" -> "This list of devices is full. Devices can still be removed. For anything else, start again with a new list: sign in and choose “I cannot use any of my other devices”."
-        "entry_refused" if refused == "clock" -> "The date on this device is wrong, so no list of devices was begun. Set the date and time, and try again."
+        "entry_refused" if refused == "clock" -> "The date on this device is wrong. Set it right and try again."
         "entry_refused", "entry_not_here" -> "zerohead Connect does not take this change. Look at the list of your devices again."
         "list_moved" -> "The list of your devices changed in between. Try again."
         "device_removed" -> "This device was signed out of your account."

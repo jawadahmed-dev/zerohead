@@ -491,43 +491,74 @@ class AccountTest {
         assertNull(again.member)
     }
 
-    /** The key of the zerohead beside an app is shown together with those of the app, so the same holds for it. */
+    /** The key of the zerohead beside an app is offered together with those of the app, so the same holds for it. */
     @Test
     fun afterANoTheKeyOfTheComputerIsNeverUsedAgain() = world {
         val (platform, phone) = first()
         val pc = Beside("server-b", "Laptop", service)
-        val (_, laptop) = device("Laptop", "windows", beside = pc)
+        val (theirs, laptop) = device("Laptop", "windows", beside = pc)
         laptop.signIn(EMAIL, PASSWORD)
-        laptop.entering().withComputer = true
-        laptop.entering().askAgain()
-        // Nobody has seen anything yet, so the key stays.
-        val waits = laptop.joiner()
-        waits.until(JoinStep.WAITING)
-        waits.giveUp()
-        assertEquals(0, pc.withdrawn)
-        laptop.entering().askAgain()
-        val joiner = laptop.joiner()
-        joiner.until(JoinStep.WAITING)
-        phone.look(phone.member!!)
-        phone.openRequest()
-        joiner.until(JoinStep.COMPARE)
-        val shown = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).host)
-        joiner.theyDiffer()
+        suspend fun Account.asks(): Joiner {
+            entering().withComputer = true
+            entering().askAgain()
+            return joiner().also { it.until(JoinStep.WAITING) }
+        }
+        // The service saw it when the computer got its place.
+        laptop.asks().giveUp()
         assertEquals(1, pc.withdrawn)
         assertTrue(service.computers.isEmpty())
-        assertNotEquals(shown.hostKey, pc.key.toHex())
 
-        // The zerohead did not hear of it, and the service has put the key into the list since.
-        pc.withdrawn = 0
+        suspend fun Joiner.compares(): HostRecord {
+            phone.look(phone.member!!)
+            phone.openRequest()
+            until(JoinStep.COMPARE)
+            return checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).host)
+        }
+        val differs = laptop.asks()
+        val shown = differs.compares()
+        differs.theyDiffer()
+        assertEquals(2, pc.withdrawn)
+        assertNotEquals(shown.hostKey, pc.key.toHex())
         phone.request(RequestStep.OVER)
         phone.approver!!.close()
+
+        // The app is closed over it, and nobody sees the end.
+        laptop.asks().compares()
+        watching.forEach { it.cancelAndJoin() }
+        assertEquals(2, pc.withdrawn)
+        val again = account(theirs).also { it.start() }
+        again.asks().giveUp()
+        assertEquals(4, pc.withdrawn)
+
+        // The service put a key into the list that nobody here said yes to.
+        pc.withdrawn = 1
         val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Host(shown.copy(app = null))).sign(checkNotNull(platform.signingKeys.load("test")))
         service.put(entry)
-        laptop.entering().askAgain()
-        val last = laptop.joiner()
-        last.until(JoinStep.WAITING)
-        assertEquals(1, pc.withdrawn)
-        assertNotEquals(shown.hostKey, service.computers.single().key.fromBase64Url().toHex())
+        again.asks()
+        assertEquals(2, pc.withdrawn)
+        assertNotEquals(shown.hostKey, service.computers.last().key.fromBase64Url().toHex())
+    }
+
+    /** Its record and its key are of the list that it is in. */
+    @Test
+    fun aComputerOfAnotherAccountIsNotOffered() = world {
+        val pc = Beside("server-b", "Laptop", service).also { it.computerId = "computer-of-somebody" }
+        val (_, laptop) = device("Laptop", "windows", beside = pc)
+        laptop.signUp(EMAIL, PASSWORD)
+        laptop.entering().confirmEmail("123456")
+        assertEquals(NOT_THIS_ACCOUNT, assertFailsWith<AccountProblem> { laptop.addThisComputer() }.message)
+
+        val (_, other) = device("Desk", "windows", beside = pc)
+        other.signIn(EMAIL, PASSWORD)
+        other.entering().withComputer = true
+        other.entering().askAgain()
+        val joiner = other.joiner()
+        joiner.until(JoinStep.OVER)
+        assertEquals(NOT_THIS_ACCOUNT, joiner.state.value.words)
+        assertFalse(joiner.state.value.alarm)
+        assertTrue(service.computers.isEmpty())
+        assertNull(service.approval)
+        assertEquals(0, pc.withdrawn)
     }
 
     /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */

@@ -129,7 +129,7 @@ class Joiner internal constructor(
 
     private suspend fun look() {
         try {
-            val ticket = compared?.ticket ?: promise?.ticket ?: ask()
+            val ticket = compared?.ticket ?: promise?.ticket ?: ask() ?: return
             follow(ticket, service.myApproval(ticket))
             lost = null
             if (goesOn) _state.update { it.copy(words = null) }
@@ -245,7 +245,8 @@ class Joiner internal constructor(
     private suspend fun read(token: String): SoundList =
         soundList(service, token).also { if (own != null && (it.list.id != own.id || !it.list.knows(own.head))) untrue() }
 
-    private suspend fun ask(): String {
+    /** Null when there is nothing to ask for, and it is over. */
+    private suspend fun ask(): String? {
         val sound = read(token)
         val me = service.me(token)
         val id = keyId(device.signKey.fromHex())
@@ -260,15 +261,23 @@ class Joiner internal constructor(
             null
         }
         val known = said?.let { joined(sound.list, it) }
-        // The list has this key, and nobody here said that a number matched for it.
-        val offered = said?.hostKey?.toHex()
-        if (beside != null && known == null && offered != null && sound.list.hosts.any { it.record.hostKey == offered && it.record.app != id }) {
-            beside.withdraw(service.address)
-            said = beside.offer(service.address, id)
+        if (withComputer && beside != null && said != null && known == null) {
+            if (said.computerId != null) {
+                over(NOT_THIS_ACCOUNT)
+                return null
+            }
+            // Offered in a request that nobody here saw the end of, or in the list although nobody here said
+            // that a number matched.
+            val key = said.hostKey.toHex()
+            if (platform.secrets.get(OFFERED) != null || sound.list.hosts.any { it.record.hostKey == key && it.record.app != id }) {
+                platform.takeBack(beside, service.address)
+                said = beside.offer(service.address, id)
+            }
         }
         val host = when {
             known != null -> known.copy(app = id)
             said != null && withComputer -> {
+                platform.secrets.set(OFFERED, service.address)
                 val made = service.registerComputer(token, said.serverId, said.hostKey, recordName(said.name))
                 computer = SavedAttach(made.id, made.credential)
                 HostRecord(said.serverId, said.hostKey.toHex(), made.id, said.epoch, recordName(said.name), said.platform, id)
@@ -280,7 +289,7 @@ class Joiner internal constructor(
         val asked = try {
             service.askApproval(token, commitment(offer, random), if (isNew) "device" else "host", device.name, device.platform)
         } catch (error: ServiceError) {
-            discard(computer)
+            drop(computer)
             throw error
         }
         promise = Promise(asked.ticket, offer, random, asked.expiresAt, if (isNew) newCredential() else null, computer, sound.accountId)
@@ -348,29 +357,29 @@ class Joiner internal constructor(
             (!isNew || sound.signer { it is Body.Device && it.device == device } == join.answer.approver) &&
             (host == null || (list.host(host.computerId)?.record?.copy(epoch = host.epoch) == host && sound.signer { it is Body.Host && it.host.computerId == host.computerId } == join.answer.approver))
         if (!holds) untrue()
+        if (join.computer != null) platform.secrets.set(OFFERED, null)
         onJoined(Joined(list, sound.entries, sound.accountId, join.credential, id, join.computer))
         promise = null
         _state.update { it.copy(step = JoinStep.DONE) }
     }
 
     private suspend fun over(why: String, alarm: Boolean = false) {
-        val computer = promise?.computer ?: compared?.computer
-        discard(computer)
-        // The service was shown the key of the zerohead beside this app, and no list may have it from now on.
-        if (computer != null && spent) {
-            val _ = runCatching { platform.beside?.withdraw(service.address) }
-        }
+        drop(promise?.computer ?: compared?.computer)
         promise = null
         compared = null
         keep(null)
         _state.update { it.copy(step = JoinStep.OVER, words = why, number = null, alarm = alarm) }
     }
 
-    /** A computer that was registered for a request that is over would only wait for a day. */
-    private suspend fun discard(computer: SavedAttach?) {
-        if (computer != null) {
-            val _ = runCatching { service.discardComputer(computer.credential) }
-        }
+    /**
+     * What a computer had for a request that is over: its place, which would only wait for a day, and its
+     * key, which the service has seen. No list may have that key from now on.
+     */
+    private suspend fun drop(computer: SavedAttach?) {
+        if (computer == null) return
+        val _ = runCatching { service.discardComputer(computer.credential) }
+        // One that does not answer is asked again before it offers anything.
+        val _ = runCatching { platform.beside?.let { platform.takeBack(it, service.address) } }
     }
 
     private companion object {

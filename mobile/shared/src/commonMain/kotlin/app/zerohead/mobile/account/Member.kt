@@ -249,7 +249,14 @@ class Member internal constructor(
      * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
      */
     suspend fun addComputer(beside: ServerBeside) {
-        val offer = beside.offer(service.address, self)
+        var offer = beside.offer(service.address, self)
+        if (offer.computerId == null && platform.secrets.get(OFFERED) != null) {
+            platform.takeBack(beside, service.address)
+            offer = beside.offer(service.address, self)
+        }
+        // It can know a newer list than this app.
+        if (offer.computerId != null && joined(state.value.list, offer) == null) sync()
+        if (offer.computerId != null && joined(state.value.list, offer) == null) throw AccountProblem(NOT_THIS_ACCOUNT)
         if (joined(state.value.list, offer) != null) {
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
@@ -494,6 +501,18 @@ internal fun hostEntry(list: TrustList, record: HostRecord): Body.Host {
     val there = list.host(record.computerId)?.record?.takeIf { it.hostKey == record.hostKey }
     return Body.Host(record.copy(epoch = there?.epoch ?: list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
 }
+
+/** Kept while a request offers the zerohead beside this app: the service that sees its key. */
+internal const val OFFERED = "offered_computer"
+
+/** The key that the zerohead beside this app showed is over for good. No list may have it from now on. */
+internal suspend fun Platform.takeBack(beside: ServerBeside, service: String) {
+    beside.withdraw(service)
+    secrets.set(OFFERED, null)
+}
+
+/** The zerohead beside this app said where it is, and that is not in this list. So its key is not for this list either. */
+internal const val NOT_THIS_ACCOUNT = "zerohead on this computer belongs to another account. Say on this computer that yours may use it, then try again."
 
 /** The record of a zerohead that is in the list already, by all that names it. An app beside it joins it. */
 internal fun joined(list: TrustList, offer: HostOffer): HostRecord? =
