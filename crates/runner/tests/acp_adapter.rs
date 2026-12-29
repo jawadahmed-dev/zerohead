@@ -1003,6 +1003,30 @@ async fn the_words_around_a_question_are_zeroheads_own() {
     );
 }
 
+/// A key of several lines, or one with a quotation mark, is written in another way in JSON and on
+/// one line.
+#[tokio::test]
+async fn a_secret_is_hidden_in_a_question_however_it_is_written_there() {
+    let dir = folder();
+    let secret = ["made\"up", "secret of", "the run"].join("\n");
+    let mut spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Log in",
+            "rawInput": {"command": format!("login {secret}"), "timeout": 5}}}}]),
+    );
+    spec.config["secrets"] = json!([secret]);
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    go_asking(spec, desk.clone()).await;
+    let asked = desk.asked.lock().unwrap();
+    let command = &asked[0].parts[0].1;
+    assert_eq!(command, "login [redacted]");
+    let mut shown: Vec<_> = asked[0].parts.iter().collect();
+    let title = ("Title".to_owned(), asked[0].title.clone());
+    shown.push(&title);
+    shown.retain(|(_, text)| text.contains("secret of"));
+    assert!(shown.is_empty(), "{shown:?}");
+}
+
 /// What this process keeps in memory now, in megabytes.
 #[cfg(target_os = "linux")]
 fn memory() -> u64 {
