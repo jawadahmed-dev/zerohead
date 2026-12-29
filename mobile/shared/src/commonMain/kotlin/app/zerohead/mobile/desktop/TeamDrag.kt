@@ -115,8 +115,8 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
         moving = here.all.agentList.firstOrNull { it.id == id }
     }
 
-    fun move(by: Offset) {
-        mouse += by
+    fun move(at: Offset) {
+        mouse = list.topLeft + at
     }
 
     fun letGo() {
@@ -241,9 +241,10 @@ internal fun Modifier.takesTeammates(drag: TeamDrag?): Modifier {
     val now by rememberUpdatedState(drag)
     if (drag == null) return this
     return onGloballyPositioned { now?.place = it }.pointerInput(drag) {
-        detectDragGestures({ drag.take(it) }, { drag.drop() }, { drag.letGo() }) { change, by ->
+        detectDragGestures({ drag.take(it) }, { drag.drop() }, { drag.letGo() }) { change, _ ->
             if (drag.moving != null) change.consume()
-            drag.move(by)
+            // Where it is and not how far it came: the first step is told twice.
+            drag.move(change.position)
         }
     }
 }
