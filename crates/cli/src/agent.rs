@@ -14,7 +14,7 @@ use std::time::Duration;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-const SESSION_VAR: &str = "ZEROHEAD_AGENT_SESSION";
+pub(crate) const SESSION_VAR: &str = "ZEROHEAD_AGENT_SESSION";
 
 /// As long as a tool may take: a connector call reaches an outside service.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);

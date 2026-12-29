@@ -103,6 +103,10 @@ Apply `migrations/0009_trust.sql` before running the Worker. Accounts with a lis
 
 The account emails use the same `RESEND_API_KEY` and `RESEND_FROM` as §15. A self-hosted service without mail can set `ALLOW_UNCONFIRMED_EMAIL=1` for first trust. This does not enable email recovery, or work on `zerohead.app` or its subdomains. Keep the five-minute Cron Trigger enabled: it applies pending restarts and deletions, retries disconnects and expires reservations, requests, codes and old credential hashes. Tests: `pnpm --dir connect exec vitest run test/trust.test.ts test/trust-account.test.ts`.
 
+The Worker counts password sign-ins in D1 independently of `NODE_ENV` (30 per network address and 8 per email address per minute), and reset attempts (4 per network address per minute). Use the platform's `CF-Connecting-IP`. A direct sign-in is required to close the account immediately. A password reset cancels any waiting restart and open approval. On an older account, check the linked computers before first trust. After migration, fix forward: earlier Workers do not enforce the waiting and rejoining states.
+
+An app and one host share one installation; each extra host counts separately. Before joining an already listed host, have that computer call `POST /v1/computers/me/app` with the app's key ID (§18.5). The list stops accepting ordinary additions at 1,000 entries; removal, recovery and closing remain available. Regression tests: `pnpm --dir connect exec vitest run test/trust-lifecycle.test.ts`.
+
 ## Pairing by code
 
 A linked computer shows a short code (Settings → Pair a device in the app it serves). A person types it at this service on another device and that device becomes a device of that computer, with no account and no sign-in (PROTOCOL.md §10, revision 2). The pieces here:

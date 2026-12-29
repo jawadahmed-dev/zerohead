@@ -34,8 +34,6 @@ const HOUR_MS: i64 = 60 * MINUTE_MS;
 /// A due time is kept this long after it passes. A pass that comes later than this (the
 /// computer slept, or the server could not check) treats it as missed: nothing is made up.
 pub const ROUTINE_LATE_MS: i64 = 15 * MINUTE_MS;
-/// What a routine due during an update says.
-const UPDATING_WORDS: &str = "zerohead was updating.";
 
 /// The next time `schedule` is due strictly after `after` (Unix ms). Clock times are read in
 /// `zone`; a time that does not exist that day (a daylight-saving gap) resolves the way `jiff`
@@ -442,9 +440,9 @@ impl Engine {
         Ok(())
     }
 
-    /// The scheduler's part: each routine due at `now` is decided once. `held` is the update
-    /// hold (or the trial after one): then nothing is made and the routine says so.
-    pub(crate) fn run_routines(&self, now: i64, held: bool) {
+    /// The scheduler's part: each routine due at `now` is decided once. While no run may start,
+    /// `held` says why: then nothing is made and the routine says so.
+    pub(crate) fn run_routines(&self, now: i64, held: Option<&str>) {
         let companies = match self.inner.store.list_companies() {
             Ok(companies) => companies,
             Err(error) => {
@@ -470,7 +468,7 @@ impl Engine {
         company_id: &CompanyId,
         db: &CompanyDb,
         now: i64,
-        held: bool,
+        held: Option<&str>,
     ) -> Result<()> {
         // A routine deleted or changed after this list was read is left alone: the store finds
         // it gone or changed and writes nothing, and the pass goes on to the next one.
@@ -489,8 +487,8 @@ impl Engine {
                 }
                 continue;
             }
-            let block = if held {
-                Some(UPDATING_WORDS.to_owned())
+            let block = if let Some(why) = held {
+                Some(why.to_owned())
             } else if zone.is_none() {
                 Some(format!(
                     "zerohead no longer knows the time zone \"{}\".",

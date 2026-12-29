@@ -430,9 +430,8 @@ pub async fn open_computer(
     let (client, login, events, flags) = match target {
         None => RpcClient::connect_local(home, addr).await?,
         Some(id) => {
-            let token = auth::load_device(home)?
-                .ok_or_else(|| TuiError::Protocol("this terminal is not signed in".into()))?
-                .token;
+            let token = auth::local_token(home, addr)?
+                .ok_or_else(|| TuiError::Protocol("this terminal is not signed in".into()))?;
             RpcClient::connect_bound(addr, &token, Some(id))
                 .await
                 .map_err(|error| problem_of_error(error, None))?

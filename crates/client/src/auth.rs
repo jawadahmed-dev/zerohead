@@ -12,6 +12,8 @@ use zerohead_store::Store;
 
 use crate::ClientError;
 
+/// Written by the server at each start.
+pub const ACCESS_FILE: &str = "access.json";
 pub const CREDENTIAL_FILE: &str = "tui-device.json";
 const TEMPORARY_FILE: &str = "tui-device.json.tmp";
 const LOCAL_PAIR_CODE_TTL: Duration = Duration::from_secs(60);
@@ -126,6 +128,40 @@ pub fn default_device_name() -> String {
         None => "Terminal".to_owned(),
     };
     raw.chars().take(100).collect()
+}
+
+/// What the running server left for programs of this user on this computer (`access.json`).
+#[derive(Deserialize)]
+pub struct Access {
+    url: String,
+    pub token: String,
+}
+
+impl Access {
+    /// Where that server listens.
+    pub fn address(&self) -> Option<SocketAddr> {
+        self.url.strip_prefix("http://")?.parse().ok()
+    }
+}
+
+/// `None` when no server runs with this data directory, or one from before this file.
+pub fn load_access(home: &Path) -> Option<Access> {
+    serde_json::from_slice(&std::fs::read(home.join(ACCESS_FILE)).ok()?).ok()
+}
+
+/// The token of the access file, when it is the one of the server at `addr`. It is never sent
+/// anywhere else.
+pub(crate) fn access_token(home: &Path, addr: SocketAddr) -> Option<String> {
+    let access = load_access(home)?;
+    (access.address() == Some(addr)).then_some(access.token)
+}
+
+/// What signs this program in at the server at `addr`, as far as it is known.
+pub fn local_token(home: &Path, addr: SocketAddr) -> Result<Option<String>, ClientError> {
+    if let Some(token) = access_token(home, addr) {
+        return Ok(Some(token));
+    }
+    Ok(load_device(home)?.map(|device| device.token))
 }
 
 fn http_agent() -> ureq::Agent {

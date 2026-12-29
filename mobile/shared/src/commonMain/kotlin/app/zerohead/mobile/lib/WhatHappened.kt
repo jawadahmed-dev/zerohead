@@ -470,7 +470,7 @@ fun describeRun(entries: List<RunLogEntry>, context: StoryContext = StoryContext
             work = mutableListOf()
             passages.add(StoryPassage(item.entry.seq, item.entry.at, text, work))
             lastWords = text.takeUnless { item.acted }
-            lastStep = text.replace(Regex("\\s+"), " ")
+            lastStep = plainLine(text).ifEmpty { null }
         }
         is Call -> {
             val ok = item.ok

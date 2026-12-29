@@ -261,6 +261,7 @@ impl Drawer {
         let bound = inspector::Listener::bind(inspector_port).await?;
         let id = RunId::new();
         let turn_id = id.to_string();
+        let mut stop_for_export = state.backup.stop_operators.subscribe();
         let turn = state
             .engine
             .reserve_operator(c.clone(), &company_id, turn_id.clone())
@@ -299,8 +300,9 @@ impl Drawer {
         tokio::spawn(async move {
             let _guard = cancel.clone().drop_guard();
             let prompt = format!("{context}\nOwner question:\n{}", p.prompt);
-            let answer = turn
-                .run(endpoint, prompt, cancel, |text| {
+            let stop = cancel.clone();
+            let answer = {
+                let run = turn.run(endpoint, prompt, cancel, |text| {
                     let event = InstallEvent::OperatorDelta(OperatorDeltaEvent {
                         session_id: session_id.clone(),
                         turn_id: turn_id.clone(),
@@ -312,8 +314,13 @@ impl Drawer {
                         plans: vec![],
                         prompt: String::new(),
                     });
-                })
-                .await;
+                });
+                tokio::pin!(run);
+                tokio::select! {
+                    result = &mut run => result,
+                    _ = stop_for_export.changed() => { stop.cancel(); run.await }
+                }
+            };
             let _ = listener.await;
             let plans = inspector.take();
             let event = match answer {

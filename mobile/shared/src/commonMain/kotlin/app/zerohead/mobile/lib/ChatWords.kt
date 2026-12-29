@@ -1,9 +1,11 @@
 package app.zerohead.mobile.lib
 
+import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.BotRun
 import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.OldChat
+import app.zerohead.mobile.model.Team
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
@@ -24,6 +26,27 @@ internal fun orderedBots(bots: List<BotRow>) = bots.sortedWith(compareBy<BotRow>
         else -> 2
     }
 }.thenByDescending { it.lastAt ?: 0L })
+
+/** A part of the Team tab. [title] is the name over it, or null for those who need none. [id] is the team's. */
+internal class BotSection(val id: String, val title: String?, val bots: List<BotRow>)
+
+/**
+ * The Team tab: the lead and the pinned ones, those in no team, then each team under its name with the
+ * teams it sits inside, as the web's sidebar has them. Everybody stands in the owner's order when the
+ * computer keeps one ([arranged]), else by what was said last. One team alone needs no name over it.
+ */
+internal fun botSections(bots: List<BotRow>, agents: List<Agent>, teams: List<Team>, arranged: Boolean): List<BotSection> {
+    val (archived, here) = orderedBots(bots).partition { it.state == "archived" }
+    val (first, others) = here.partition { it.lead || it.pinned }
+    val parts = agentsByTeam(agents, teams)
+    val place = parts.flatMap { it.agents }.withIndex().associate { (at, agent) -> agent.id to at }
+    val rest = if (arranged) others.sortedBy { place[it.agentId] ?: Int.MAX_VALUE } else others
+    if (parts.count { it.team != null } < 2) return listOf(BotSection("", null, first + rest + archived))
+    val teamOf = parts.flatMap { part -> part.agents.map { it.id to part.team } }.toMap()
+    return (listOf(BotSection("", null, first + rest.filter { teamOf[it.agentId] == null })) +
+        parts.mapNotNull { it.team }.map { team -> BotSection(team.id, teamPath(team, teams), rest.filter { teamOf[it.agentId] == team }) } +
+        BotSection("archived", "Archived", archived)).filter { it.bots.isNotEmpty() }
+}
 
 internal fun orderedThreads(threads: List<BotThread>) = threads.sortedWith(compareBy<BotThread> {
     when (it.state) {

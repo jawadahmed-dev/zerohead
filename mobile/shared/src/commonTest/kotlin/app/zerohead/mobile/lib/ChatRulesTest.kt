@@ -1,8 +1,10 @@
 package app.zerohead.mobile.lib
 
+import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.BotLivePart
 import app.zerohead.mobile.model.BotRow
 import app.zerohead.mobile.model.BotThread
+import app.zerohead.mobile.model.Team
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -60,5 +62,37 @@ class ChatRulesTest {
         assertFailsWith<IllegalArgumentException> { mediaKind("photo.svg", "image/png", 42) }
         assertFailsWith<IllegalArgumentException> { mediaKind("photo.png", "image/png", 10 * MIB + 1) }
         assertEquals("_some_file.jpg", fileName("../some/file", "image/jpeg"))
+    }
+
+    private val people = listOf(
+        Agent("ada", "Ada"), Agent("bo", "Bo", teamId = "design"), Agent("cy", "Cy", teamId = "web"), Agent("dee", "Dee"), Agent("eve", "Eve", teamId = "design"),
+        Agent("fay", "Fay", teamId = "design"), Agent("gus", "Gus", independent = true),
+    )
+    private val design = Team("design", "Design", createdAt = 1)
+    private val web = Team("web", "Web", parentTeamId = "design", createdAt = 2)
+
+    /** The later in the list, the newer what was said. */
+    private val rows = people.mapIndexed { at, agent -> BotRow(agent.id, agent.name, state = "idle", lastAt = at.toLong(), lead = agent.id == "dee", pinned = agent.id == "fay") }
+
+    private fun sections(teams: List<Team>, arranged: Boolean = true, bots: List<BotRow> = rows) =
+        botSections(bots, people, teams, arranged).map { part -> part.title to part.bots.joinToString(" ") { it.name } }
+
+    @Test
+    fun theTeamTabShowsWhereATeamBegins() {
+        assertEquals(listOf(null to "Dee Fay Ada Gus", "Design" to "Bo Eve", "Design › Web" to "Cy"), sections(listOf(design, web)))
+        assertEquals(listOf(null to "Dee Fay Gus Ada", "Design" to "Eve Bo", "Design › Web" to "Cy"), sections(listOf(design, web), arranged = false))
+    }
+
+    @Test
+    fun oneTeamOrNoneHasNoName() {
+        assertEquals(listOf<Pair<String?, String>>(null to "Dee Fay Ada Cy Gus Bo Eve"), sections(listOf(design)))
+        assertEquals(listOf<Pair<String?, String>>(null to "Dee Fay Ada Bo Cy Eve Gus"), sections(emptyList()))
+        assertEquals(listOf<Pair<String?, String>>(null to "Dee Fay Gus Eve Cy Bo Ada"), sections(emptyList(), arranged = false))
+    }
+
+    @Test
+    fun archivedOnesComeLastAndWhoIsNotKnownYetIsNotLost() {
+        val more = rows.map { if (it.name == "Bo") it.copy(state = "archived") else it } + BotRow("new", "New", state = "idle")
+        assertEquals(listOf(null to "Dee Fay Ada Gus New", "Design" to "Eve", "Design › Web" to "Cy", "Archived" to "Bo"), sections(listOf(design, web), bots = more))
     }
 }

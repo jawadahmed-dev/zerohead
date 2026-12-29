@@ -40,6 +40,16 @@ class HomeTest {
     }
 
     @Test
+    fun whatFinishedAndWhatIsSaidNowHaveNoMarkdown() = openApp(WORKING + mapOf(
+        "runs.list" to WORKING.getValue("runs.list").replace("The letters are 18 px now,", "**The letters** are `18 px` now,"),
+        "runs.log" to """{"entries":[{"seq":1,"at":$NOW,"event":{"type":"text","text":"**Two** suppliers left:\n\n- Nordic\n- Alpine"}}]}""",
+    ), height = 1000) {
+        see("The letters are 18 px now, with more room")
+        see("Two suppliers left: Nordic Alpine")
+        assertFalse(has("**"))
+    }
+
+    @Test
     fun quiet() = everyLook("home-quiet", QUIET) {
         see("All quiet.")
         see("Nothing has finished today.")

@@ -151,7 +151,7 @@ describe("a run's state in words", () => {
 
 describe("a run's second line", () => {
   it("is the question it ended on, the answer, or the first line of why it failed", () => {
-    expect(runSub(run("a", "succeeded", { result_text: "Fixed.\n\nAll 14 tests pass." }), null)).toBe(
+    expect(runSub(run("a", "succeeded", { result_text: "**Fixed.**\n\nAll `14` tests pass." }), null)).toBe(
       "Fixed. All 14 tests pass.",
     );
     expect(runSub(run("a", "succeeded", { result_text: "Fixed." }), { title: "Run the migration" })).toBe(

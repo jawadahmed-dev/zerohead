@@ -1,8 +1,10 @@
 //! The zerohead server: the client protocol over a WebSocket at `/ws`, pairing and health over
 //! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
 
+mod account;
 mod app_sign_in;
 mod attachments;
+mod backup;
 mod bot_chats;
 mod bot_files;
 mod browser;
@@ -41,6 +43,7 @@ pub mod voice;
 mod voice_install;
 mod ws;
 
+pub use account::access::FILE as ACCESS_FILE;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
@@ -127,6 +130,8 @@ pub const DEFAULT_CONNECT_URL: &str = "https://connect.zerohead.app";
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
     #[error(transparent)]
+    Restore(#[from] zerohead_backup::Error),
+    #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
     Engine(#[from] EngineError),
@@ -142,6 +147,7 @@ pub enum ServerError {
 /// What every request handler can reach.
 #[derive(Clone)]
 pub(crate) struct AppState {
+    pub backup: Arc<backup::Jobs>,
     pub store: Arc<Store>,
     pub engine: Engine,
     /// Devices that were just revoked, so their open connections close.
@@ -177,6 +183,8 @@ pub(crate) struct AppState {
     pub looking: Arc<StdMutex<bot_chats::Looking>>,
     /// zerohead Connect: the link, its sessions and its devices.
     pub connect: Arc<connect::Connect>,
+    /// The account this server belongs to, its list, and the token of the access file.
+    pub account: Arc<account::Account>,
     /// The agent harnesses on this computer.
     pub harnesses: Arc<harness::Harnesses>,
     /// Updating this program: the daily check, the hold, the `update.*` methods.
@@ -238,6 +246,7 @@ pub struct Server {
     state: AppState,
     serving: JoinHandle<()>,
     connect: JoinHandle<()>,
+    account: JoinHandle<()>,
     updating: JoinHandle<()>,
     sweeping: JoinHandle<()>,
     syncing_composio: JoinHandle<()>,
@@ -348,7 +357,7 @@ impl Server {
         if let Some(path) = config.composio_cli.program.clone() {
             connectors.gateway.set_composio_cli_program(path);
         }
-        let store = Arc::new(Store::open(&config.home)?);
+        // The port first: when something else has it, nothing in the data directory is touched.
         let requested = SocketAddr::new(config.bind, config.port);
         let bind_error = |source| ServerError::Bind {
             address: requested,
@@ -359,6 +368,7 @@ impl Server {
 
         // Binding a different port must not let a second server recover live
         // work. Ordinary Store opens (including CLI readers) need no lock.
+        std::fs::create_dir_all(&config.home).map_err(StoreError::Io)?;
         let server_lock = Arc::new(
             std::fs::File::options()
                 .create(true)
@@ -375,6 +385,11 @@ impl Server {
             std::fs::TryLockError::Error(e) => StoreError::Io(e),
         })?;
 
+        // The data directory is this server's from here on, and nothing in it is open yet.
+        zerohead_backup::apply_pending(&config.home)?;
+        let store = Arc::new(Store::open(&config.home)?);
+        // Owning server.lock proves that the export from the previous process is over.
+        store.release_hold(zerohead_core::HoldReason::Export)?;
         let app_state_slot: Arc<std::sync::OnceLock<AppState>> =
             Arc::new(std::sync::OnceLock::new());
         let mcp_bridges: Arc<tokio::sync::Mutex<HashMap<IpAddr, mcp_bridge::McpBridge>>> =
@@ -533,7 +548,9 @@ impl Server {
             browser_config,
         ));
         let connect_store = store.clone();
+        let account = Arc::new(account::Account::open(&store)?);
         let state = AppState {
+            backup: Arc::default(),
             store,
             engine,
             revoked: broadcast::channel(16).0,
@@ -571,6 +588,7 @@ impl Server {
                     .clone()
                     .unwrap_or_else(|| DEFAULT_CONNECT_URL.to_owned()),
             )),
+            account,
             harnesses,
             updates: updates.clone(),
             telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
@@ -634,22 +652,41 @@ impl Server {
         let live_state = state.clone();
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
+        let account = tokio::spawn(account::keep_in_step(state.clone()));
         let app = router(state.clone(), config.web_dir.as_deref());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
         let serving = tokio::spawn(async move {
             let _lock = serving_lock;
-            let serve = axum::serve(listener, app).with_graceful_shutdown(stop.cancelled_owned());
+            let serve = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(stop.cancelled_owned());
             if let Err(error) = serve.await {
                 tracing::error!(%error, "the server stopped");
             }
         });
+        // From here on it answers, so this is when a program on this computer may find it.
+        state
+            .account
+            .access
+            .write(
+                &config.home,
+                &format!("http://{}", local_address(address)),
+                &state.store.server_identity()?.server_id,
+            )
+            .map_err(StoreError::Io)?;
+        if let Err(error) = zerohead_backup::completed_start(&config.home) {
+            tracing::warn!(%error, "could not remove the previous data after restore");
+        }
         Ok(Self {
             server_lock,
             address,
             state,
             serving,
             connect,
+            account,
             updating,
             sweeping,
             syncing_composio,
@@ -813,13 +850,16 @@ impl Server {
 
     /// Stops listening, closes client connections, cancels every run and waits for all of it.
     pub async fn shutdown(self) {
+        account::access::remove(&self.state.connect.home);
         self.state.shutdown.cancel();
+        self.state.backup.shutdown().await;
         self.state.voice.cancel_active_install();
         self.state.captures.shutdown();
         self.state.standalone_chat.cancel_all();
         let _ = self.serving.await;
         // Closes the relay connection and every Connect session.
         let _ = self.connect.await;
+        let _ = self.account.await;
         let _ = self.updating.await;
         let _ = self.sweeping.await;
         let _ = self.syncing_composio.await;

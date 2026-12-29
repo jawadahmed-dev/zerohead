@@ -29,10 +29,12 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn upgrade(
     State(state): State<AppState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let session = Session {
+        local: peer.ip().is_loopback(),
         here: loopback_host(&headers),
         ..Session::default()
     };
@@ -190,6 +192,8 @@ impl Drop for UnauthenticatedSocket {
 /// One connection's state.
 #[derive(Default)]
 pub(crate) struct Session {
+    /// The peer address, never the Host header, establishes loopback.
+    local: bool,
     operator: crate::operator::Drawer,
     /// Set by a successful `auth.login`.
     device: Option<DeviceId>,
@@ -200,6 +204,8 @@ pub(crate) struct Session {
     /// A session that came through the relay, from another device. It may not mint access
     /// (a code, an account link): that is done on the computer itself.
     remote: bool,
+    /// Signed in with the access file of this computer, so it may change the account.
+    local: bool,
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
     here: Option<&'static str>,
@@ -684,6 +690,7 @@ async fn serve_inner<T: Transport>(
             }
             event = install_events.recv() => match event {
                 Ok(ev) => {
+                    if matches!(ev, InstallEvent::BackupChanged { .. }) && (!session.local || session.remote) { continue; }
                     let Some(device) = &session.device else { continue };
                     if !still_there(state, device, &mut checked_at).await {
                         return Stop::Ended(Ended::Revoked);
@@ -853,6 +860,12 @@ async fn run_slow(
     here: Option<&'static str>,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> zerohead_core::Response {
+    let Ok(_access) = state.backup.access.try_read() else {
+        return zerohead_core::Response::failure(
+            request.id,
+            RpcError::conflict("Wait for zerohead to finish saving your data."),
+        );
+    };
     match request.method.as_str() {
         "app_sign_in.start" => {
             let raw = request.params.unwrap_or_default();
@@ -1183,11 +1196,11 @@ async fn bind_remote(state: &AppState, text: &str) -> Bind {
     };
     let device = match blocking({
         let state = state.clone();
-        move || Ok(state.store.device_for_token(&token)?)
+        move || Ok(state.account.access.sign_in(&state.store, &token)?)
     })
     .await
     {
-        Ok(Some(device)) => device,
+        Ok(Some((device, _))) => device,
         Ok(None) => {
             return Bind::Answer(zerohead_core::Response::failure(
                 id,
@@ -1319,8 +1332,9 @@ async fn handle(
             return Err(RpcError::unauthenticated("log in first with auth.login").into());
         }
         let AuthLoginParams { token, remote_id } = params(raw)?;
-        let device = blocking(move || Ok(state.store.device_for_token(&token)?)).await?;
-        let Some(device) = device else {
+        let signed_in =
+            blocking(move || Ok(state.account.access.sign_in(&state.store, &token)?)).await?;
+        let Some((device, local)) = signed_in else {
             return Err(RpcError::unauthenticated("unknown or revoked device token").into());
         };
         // `bind_remote` dials when `remote_id` is set. This is the backstop: never sign in locally
@@ -1329,6 +1343,7 @@ async fn handle(
             return Err(RpcError::not_found(crate::connect::remotes::NOT_IN_LIST).into());
         }
         session.device = Some(device.id.clone());
+        session.local = local;
         return rpc::result(AuthLoginResult {
             device,
             server: Some(crate::server_info()),
@@ -1336,6 +1351,18 @@ async fn handle(
         });
     };
 
+    if method.starts_with("backup.") || method.starts_with("restore.") {
+        if session.remote || !session.local {
+            return Err(RpcError::conflict("Do this on the computer itself.").into());
+        }
+        still_known(&state, &device).await?;
+        return crate::backup::dispatch(&state, &method, raw).await;
+    }
+    let backup = state.backup.clone();
+    let _access = backup
+        .access
+        .try_read()
+        .map_err(|_| RpcError::conflict("Wait for zerohead to finish saving your data."))?;
     match method.as_str() {
         "auth.login" => Err(RpcError::invalid("already logged in").into()),
         "events.subscribe" => {
@@ -1387,6 +1414,10 @@ async fn handle(
                     rpc::result(zerohead_core::NoticesStatus { alerts, listening })
                 }
             }
+        }
+        method if crate::account::handles(method) => {
+            still_known(&state, &device).await?;
+            crate::account::dispatch(&state, method, raw, session.local).await
         }
         // The owner's Connect calls that wait on the service.
         "connect.account"

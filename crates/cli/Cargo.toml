@@ -36,6 +36,8 @@ test-openrouter = ["zerohead-server/test-openrouter"]
 test-app-sign-in = ["zerohead-server/test-app-sign-in"]
 
 [dependencies]
+zerohead-backup.workspace = true
+rpassword = "7"
 zerohead-browser.workspace = true
 zerohead-client.workspace = true
 zerohead-connectors.workspace = true
@@ -46,6 +48,7 @@ zerohead-runner.workspace = true
 zerohead-server.workspace = true
 zerohead-store.workspace = true
 zerohead-tui.workspace = true
+zerohead-trust.workspace = true
 zerohead-update.workspace = true
 anyhow.workspace = true
 clap.workspace = true
@@ -55,8 +58,11 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 semver = "1"
+serde.workspace = true
 serde_json.workspace = true
 unicode-width = "0.2"
+getrandom.workspace = true
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 ureq.workspace = true
 
 [dev-dependencies]

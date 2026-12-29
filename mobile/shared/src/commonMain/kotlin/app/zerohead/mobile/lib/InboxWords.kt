@@ -87,8 +87,7 @@ fun inboxPreview(body: String, title: String, needs: Boolean): InboxPreview {
     val prose = lines.takeWhile { !it.trimStart().startsWith("```") && !it.trimStart().startsWith("~~~") }
         .dropWhile { it.isBlank() || it.trim().trimStart('#', ' ').equals(title.trim(), ignoreCase = true) }
         .let { if (needs) it.take(6) else it.takeWhile(String::isNotBlank).take(4) }
-        .joinToString(" ").trim().replace(Regex("\\s+"), " ")
-        .replace(Regex("""\[([^]]+)]\([^)]+\)"""), "$1").replace("**", "").replace("`", "")
+        .joinToString("\n").let(::plainLine)
     val limit = if (needs) 240 else 160
     val cut = prose.take(limit)
     val preview = when {

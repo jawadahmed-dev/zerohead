@@ -1,4 +1,4 @@
-import { Check, Plus } from "lucide-react";
+import { Check } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
@@ -28,8 +28,11 @@ const regular = (routine: Routine) =>
   `${scheduleWords(routine.schedule)}${routine.schedule.kind !== "every_hours" && routine.time_zone !== browserZone() ? ` (${routine.time_zone.replace(/_/g, " ")} time)` : ""}`;
 const PAST = { made: "Done", open: "Not finished yet", skipped: "Left out this time" } as const;
 
-/** Tasks, Every week (plan/56): what the team does by itself on each of the next seven days. */
-export function WeekView({ companyId }: { companyId: CompanyId }) {
+/**
+ * Tasks, Every week (plan/56): what the team does by itself on each of the next seven days. The button
+ * that sets `creating` stands with the page's other choices.
+ */
+export function WeekView({ companyId, creating, onCreating }: { companyId: CompanyId; creating: boolean; onCreating: (open: boolean) => void }) {
   const routines = useRoutines(companyId);
   const agents = useAgents(companyId).data ?? [];
   const known = useKnownAgents(companyId).data;
@@ -39,7 +42,6 @@ export function WeekView({ companyId }: { companyId: CompanyId }) {
   const runNow = useRunRoutineNow();
   const navigate = useNavigate();
   const now = useNow(true, 30_000);
-  const [creating, setCreating] = useState(false);
   const [asking, setAsking] = useState<Routine | null>(null);
   const [said, setSaid] = useState<{ words: string; task?: string; bad?: boolean } | null>(null);
   // Pause and Resume are sent once per press.
@@ -71,23 +73,16 @@ export function WeekView({ companyId }: { companyId: CompanyId }) {
     }
   }
 
-  if (routines.isError) {
-    return <ErrorState message="Could not load what is regular." onRetry={() => void routines.refetch()} />;
-  }
   return (
-    <>
-      <div className="week-acts">
-        <button type="button" className="btn" onClick={() => setCreating(true)}>
-          <Plus className="icon" aria-hidden="true" />
-          Add something regular
-        </button>
-      </div>
+    <div className="week-view">
       {said ? (
         <p className="week-said" role={said.bad ? "alert" : "status"}>
           {said.words} {said.task ? <Link to={`/tasks/${said.task}`}>Open</Link> : null}
         </p>
       ) : null}
-      {!list ? (
+      {routines.isError ? (
+        <ErrorState message="Could not load what is regular." onRetry={() => void routines.refetch()} />
+      ) : !list ? (
         <p className="home-note">Loading.</p>
       ) : list.length === 0 ? (
         <p className="home-note">
@@ -174,16 +169,16 @@ export function WeekView({ companyId }: { companyId: CompanyId }) {
       />
       <NewRoutineSheet
         open={creating}
-        onOpenChange={setCreating}
+        onOpenChange={onCreating}
         companyId={companyId}
         agents={agents}
         onCreate={(params) => create.mutateAsync(params)}
         onCreated={(routine) => {
-          setCreating(false);
+          onCreating(false);
           void navigate(`/routines/${routine.id}`);
         }}
       />
-    </>
+    </div>
   );
 }
 
