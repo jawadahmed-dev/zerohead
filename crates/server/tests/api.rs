@@ -621,7 +621,9 @@ async fn bad_frames_get_an_error_and_the_socket_stays_usable() {
 async fn every_method_in_the_design_is_implemented() {
     let server = TestServer::start().await;
     let mut client = server.connect().await;
-    let token = server.pair("Laptop").await;
+    // The access file, because some methods are only for the app beside the server.
+    let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
+    let token = serde_json::from_slice::<Value>(&access).unwrap()["token"].clone();
     for method in METHODS {
         if method == "auth.login" {
             client.ok(method, json!({"token": token})).await;
@@ -637,6 +639,10 @@ async fn every_method_in_the_design_is_implemented() {
                 | "push.unsubscribe"
                 | "connect.status"
                 | "connect.pair_cancel"
+                | "account.status"
+                | "account.sync"
+                | "trust.entries"
+                | "agents.hold_status"
                 | "remotes.list"
                 | "harness.list"
                 | "harness.models"
@@ -689,7 +695,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 295);
+    assert_eq!(METHODS.len(), 307);
     server.stop().await;
 }
 
