@@ -517,7 +517,8 @@ mod tests {
         {
             let made = std::process::Command::new("cmd")
                 .args(["/c", "mklink", "/J"])
-                .args([at, to])
+                // It takes a slash for a switch.
+                .args([at, to].map(|path| path.components().collect::<PathBuf>()))
                 .output()
                 .unwrap();
             assert!(made.status.success(), "{made:?}");
