@@ -26,6 +26,10 @@ val zerohead = providers.fileContents(rootProject.layout.projectDirectory.file("
     .map { checkNotNull(Regex("""(?m)^version = "(\d+\.\d+\.\d+)"""").find(it)) { "no version in Cargo.toml" }.groupValues[1] }
 
 val icons = rootProject.layout.projectDirectory.dir("../desktop/icons")
+val production = providers.gradleProperty("desktopShipping").orNull == "true"
+val windowsHost = System.getProperty("os.name").startsWith("Windows")
+val identity = if (production) "app.zerohead.desktop" else "app.zerohead.trial"
+val scheme = if (production) "zerohead" else "zerohead-trial"
 
 if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
 
@@ -33,19 +37,21 @@ tasks.processResources { from(icons.file("icon.png")) }
 
 compose.desktop.application {
     mainClass = "app.zerohead.desktop.MainKt"
+    if (production) jvmArgs("-Dzerohead.shipping=true")
     // It is open all day beside other things, so it gives memory back instead of keeping it.
     jvmArgs("-Xmx1g", "-XX:+UseSerialGC", "-XX:MinHeapFreeRatio=15", "-XX:MaxHeapFreeRatio=30", "-Dzerohead.version=${zerohead.get()}")
 
     nativeDistributions {
         // Its own name while it stands beside the app of desktop/ (DesktopProduct in shared/).
-        packageName = "zerohead trial"
+        packageName = if (!production) "zerohead trial" else if (windowsHost) "zerohead-desktop" else "zerohead"
         packageVersion = zerohead.get()
         description = "Your team of AI agents"
         vendor = "zerohead"
         licenseFile = rootProject.layout.projectDirectory.file("../LICENSE")
         targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
         // `--check` starts what is packed with only these. jdk.accessibility is for screen readers on Windows.
-        modules("java.desktop", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.unsupported", "jdk.accessibility")
+        modules("java.desktop", "java.logging", "java.naming", "jdk.crypto.ec", "jdk.unsupported", "java.net.http", "java.management", "java.sql", "jdk.charsets", "jdk.zipfs", "jdk.security.auth", "java.security.jgss")
+        if (windowsHost) modules("jdk.accessibility")
         appResourcesRootDir = layout.projectDirectory.dir("helpers")
 
         windows {
@@ -58,16 +64,16 @@ compose.desktop.application {
         }
         macOS {
             iconFile = icons.file("icon.icns")
-            bundleID = "app.zerohead.trial"
+            bundleID = identity
             // A Mac takes no version that starts with 0. The app itself shows the real one.
             packageVersion = zerohead.get().replaceFirst(Regex("^0\\."), "1.")
             infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>zerohead listens while you dictate.</string>" +
-                "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.zerohead.trial</string>" +
-                "<key>CFBundleURLSchemes</key><array><string>zerohead-trial</string></array></dict></array>" }
+                "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>$identity</string>" +
+                "<key>CFBundleURLSchemes</key><array><string>$scheme</string></array></dict></array>" }
         }
         linux {
             iconFile = icons.file("icon.png")
-            packageName = "zerohead-trial"
+            packageName = scheme
             menuGroup = "Office"
         }
     }

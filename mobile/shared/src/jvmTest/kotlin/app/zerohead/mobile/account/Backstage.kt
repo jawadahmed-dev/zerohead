@@ -1,41 +1,30 @@
 package app.zerohead.mobile.account
 
-import app.zerohead.mobile.connect.ChannelClosed
-import app.zerohead.mobile.connect.MessageChannel
-import app.zerohead.mobile.crypto.fromBase64Url
-import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.NewTask
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.FileAccess
+import app.zerohead.mobile.desktop.LocalServer
+import app.zerohead.mobile.desktop.Place
+import app.zerohead.mobile.desktop.localHttp
+import app.zerohead.mobile.desktop.openLocal
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
-import app.zerohead.mobile.platform.HostOffer
 import app.zerohead.mobile.platform.ServerBeside
-import app.zerohead.mobile.rpc.RpcClient
-import app.zerohead.mobile.rpc.start
+import app.zerohead.mobile.rpc.ConnectionState
+import app.zerohead.mobile.rpc.Problem
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
-import io.ktor.websocket.CloseReason
-import io.ktor.websocket.Frame
-import io.ktor.websocket.close
-import io.ktor.websocket.readText
 import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import java.nio.file.Files
 import java.nio.file.Path
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -83,15 +72,25 @@ internal class LiveCommand(private val stage: Backstage, private val id: String)
     }
 }
 
-/**
- * A real `zerohead serve`, as the app on the same computer has it (`plan/61-build-plan.md` §2): it
- * reads the access file, has the server prove that it wrote it, and only then signs in with its token.
- */
-internal class LiveServer(val name: String, private val stage: Backstage, private val home: Path, private val agent: String, scope: CoroutineScope) : ServerBeside {
-    private val http = HttpClient(OkHttp) { install(WebSockets) }
-    private val rpc = RpcClient { open() }
+/** A real `zerohead serve`, through the very classes with which the desktop app has the one on its computer. */
+internal class LiveServer(
+    val name: String,
+    private val stage: Backstage,
+    private val home: Path,
+    private val agent: String,
+    scope: CoroutineScope,
+    private val http: HttpClient = localHttp(),
+    private val local: LocalServer = LocalServer(Place("here", name) { openLocal(FileAccess(home), http) }),
+) : ServerBeside by local {
+    private val rpc = local.rpc
     val computer = Computer(rpc)
-    private val connection = rpc.start(scope)
+    private val connection = scope.launch { local.run() }
+
+    /** Why the app does not reach it now. */
+    val problem: Problem? get() = (rpc.state.value as? ConnectionState.Waiting)?.problem
+
+    /** As the person does it with **Try now**, because the waits in between grow. */
+    fun tryNow() = rpc.retryNow()
 
     fun close() {
         connection.cancel()
@@ -102,49 +101,6 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
 
     /** A place on the same computer that is not in the data folder. */
     fun outside(name: String): Path = home.resolveSibling(name)
-
-    private suspend fun open(): MessageChannel {
-        // Not there while the server is off, which the client tries again after.
-        val access = Json.parseToJsonElement(Files.readString(file("access.json"))).jsonObject
-        val url = checkNotNull(access.text("url"))
-        val socket = http.webSocketSession("${url.replaceFirst("http", "ws")}/ws")
-        val nonce = freshRandom().toBase64Url()
-        val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(checkNotNull(access.text("proof_key")).encodeToByteArray(), "HmacSHA256")) }
-        val right = mac.doFinal("zerohead-access-v1\n$url\n$nonce".encodeToByteArray()).joinToString("") { "%02x".format(it) }
-        if (socket.first("auth.challenge", of("nonce" to nonce))?.text("proof") != right) {
-            socket.close()
-            error("somebody else is at $url")
-        }
-        checkNotNull(socket.first("auth.login", of("token" to access.text("token")))) { "$name does not take its own token" }
-        return LocalSocket(socket)
-    }
-
-    /** One request before the client takes over. Null when it was refused. */
-    private suspend fun DefaultClientWebSocketSession.first(method: String, params: JsonObject): JsonObject? {
-        send(Frame.Text(of("id" to method, "method" to method, "params" to params).toString()))
-        for (frame in incoming) {
-            val message = Json.parseToJsonElement((frame as? Frame.Text)?.readText() ?: continue).jsonObject
-            if (message.text("id") == method) return if (message.yes("ok")) message["result"] as? JsonObject ?: JsonObject(emptyMap()) else null
-        }
-        return null
-    }
-
-    private class LocalSocket(private val socket: DefaultClientWebSocketSession) : MessageChannel {
-        override suspend fun send(text: String) = socket.send(Frame.Text(text))
-        override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
-            try {
-                for (frame in socket.incoming) if (frame is Frame.Text) onMessage(frame.readText())
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // The server ended.
-            }
-            return ChannelClosed(ChannelClosed.DROPPED, "network")
-        }
-        override suspend fun close() {
-            val _ = runCatching { socket.close(CloseReason(CloseReason.Codes.NORMAL, "")) }
-        }
-    }
 
     // What only the person at this computer may do
 
@@ -158,37 +114,11 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
     /** Why its agents are on hold. */
     suspend fun holds(): List<String> = read("agents.hold_status").all("holds").map { checkNotNull(it.text("reason")) }
 
-    override suspend fun offer(service: String, app: String?): HostOffer = read("account.host_offer", *listOfNotNull("service" to service, app?.let { "app" to it }).toTypedArray()).let {
-        HostOffer(checkNotNull(it.text("server_id")), checkNotNull(it.text("host_key")).fromBase64Url(), checkNotNull(it.number("epoch")), checkNotNull(it.text("name")), checkNotNull(it.text("platform")), it.text("computer_id"))
-    }
-
-    override suspend fun withdraw(service: String) {
-        change("account.withdraw_offer", "service" to service)
-    }
-
-    override suspend fun linkCredential(service: String): String? {
-        val now = account()
-        if (now.text("state") != "none" || now.text("computer_id") == null || now.text("service") != service) return null
-        return read("account.link_credential").text("credential")
-    }
-
-    override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
-        change("account.attach", "service" to service, "account_id" to accountId, "email" to email, "computer_id" to computerId, "credential" to credential, "entries" to entries)
-    }
-
-    override suspend fun detach(stopAgents: Boolean) {
-        change("account.detach", "stop_agents" to stopAgents)
-    }
-
-    /** The agent tool of this computer, which every test's agents run on. */
-    suspend fun connectTool() {
-        change("harness.connect", "harness" to "claude_code", "path" to agent)
-    }
-
     // The computer itself
 
     suspend fun start() {
         stage.ask("start", "server" to name)
+        tryNow()
     }
 
     suspend fun stop(killed: Boolean = false) {

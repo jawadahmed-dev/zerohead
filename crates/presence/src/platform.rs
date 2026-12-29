@@ -7,8 +7,8 @@ use std::io;
 /// taken in as a file because `zerohead-runner` as a dependency would bring a web client and an
 /// async runtime into a program that should stay small.
 #[path = "../../runner/src/platform/private.rs"]
-// On Unix `file.rs` makes the open file private itself.
-#[cfg_attr(unix, allow(dead_code))]
+// On Unix `file.rs` makes the open file private itself, and nothing is restored here.
+#[allow(dead_code)]
 pub(crate) mod private;
 
 /// `private.rs` asks for the user here, as it does in the runner.
