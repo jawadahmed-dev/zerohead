@@ -89,35 +89,51 @@ if (Test-Path $app) { $problems += "The login repair brings back an app that was
 Remove-ItemProperty $once 'zerohead-repair' -ErrorAction SilentlyContinue
 Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
-# The person presses Uninstall in Windows Settings, and then "Keep it" (Esc) in the app's own question.
-Run-App $setup '/S'
+# The app's own question when somebody uninstalls. Esc is "Keep it", Ctrl+Enter is "Remove" and then "Close".
 Add-Type -AssemblyName System.Windows.Forms
 $shell = New-Object -ComObject WScript.Shell
 $asked = $false
-Start-Process "$app\uninstall.exe"
-$answered = Until 180 {
-    $open = Get-Process zerohead-desktop -ErrorAction SilentlyContinue
-    $window = $open | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-    if ($window) {
-        $script:asked = $true
-        if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') }
-        Start-Sleep -Milliseconds 700
+function Answer($keys, $programs) {
+    $script:asked = $false
+    Start-Process "$app\uninstall.exe"
+    $answered = Until 180 {
+        $open = @(Get-Process zerohead-desktop -ErrorAction SilentlyContinue)
+        $window = $open | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($window -and $open.Count -ge $programs) { $script:asked = $true }
+        if ($window -and $asked) {
+            Start-Sleep -Seconds 2
+            try { if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait($keys) } } catch { Write-Host "No keys: $_" }
+        }
+        $asked -and !$open.Count
     }
-    $asked -and !$open
+    Write-Host "Asked: $asked. Answered with ${keys}: $answered"
+    $gone = $answered -and (Until 30 { !(Test-Path "$app\zerohead-desktop.exe") })
+    $over = @(Get-Process | Where-Object { $_.Name -eq 'zerohead-desktop' -or $_.Path -like "$env:TEMP\~nsu*" })
+    if ($over) { $over | Stop-Process -Force -ErrorAction SilentlyContinue; $over | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue }
+    if (!$answered) { return 'no answer' } elseif ($gone) { return 'gone' } else { return 'there' }
 }
-Write-Host "The app asked: $asked. It was answered: $answered"
-if ($answered -and (Until 30 { !(Test-Path "$app\zerohead-desktop.exe") })) { $problems += 'The person said Keep it, and the app was taken away all the same' }
-Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
-Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+Run-App $setup '/S'
+$kept = Answer '{ESC}' 1
+Write-Host "Keep it: the app is $kept"
+if ($kept -eq 'gone') { $problems += 'The person said Keep it, and the app was taken away all the same' }
+# The usual case: the app is in the tray, so the open one asks. The launcher and the app are two programs.
+Run-App $setup '/S'
+Start-Process "$app\zerohead-desktop.exe"
+$there = Until 90 { Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } }
+$removed = Answer '^{ENTER}' 3
+Write-Host "The app was open: $there. Remove: the app is $removed"
+if ($removed -eq 'there') { $problems += 'The person said Remove while the app was open, and the app stays' }
 
 # A browser that was opened from the app stands in the folder the app stands in, and keeps it from being moved.
 Run-App $setup '/S'
 $folder = $shell.CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk").WorkingDirectory
-Write-Host "The app starts in $folder"
-$browser = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory $folder -PassThru -WindowStyle Hidden
-try { Rename-Item $app 'moved'; Rename-Item "$env:LOCALAPPDATA\Programs\moved" 'zerohead-desktop' }
-catch { $problems += 'No update can be put in place while a program is open that was started from the app' }
-$browser.Kill(); $browser.WaitForExit()
+Write-Host "The app starts in: $folder"
+if ($folder) {
+    $browser = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory $folder -PassThru -WindowStyle Hidden
+    try { Rename-Item $app 'moved'; Rename-Item "$env:LOCALAPPDATA\Programs\moved" 'zerohead-desktop' }
+    catch { $problems += 'No update can be put in place while a program is open that was started from the app' }
+    $browser.Kill(); $browser.WaitForExit()
+}
 
 # The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person.
 Run-App $setup '/S'
