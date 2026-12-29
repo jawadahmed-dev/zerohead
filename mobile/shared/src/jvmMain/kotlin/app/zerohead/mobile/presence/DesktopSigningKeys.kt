@@ -50,8 +50,9 @@ class DesktopSigningKeys(
     private val helper: PresenceHelper,
     /** `DesktopWindow::handle`: Windows Hello asks in front of this window. 0 while there is none. */
     private val window: () -> Long = { 0 },
+    /** The screens draw one, so two stores of an app share it. */
+    override val password: ApprovalPassword = ApprovalPassword(),
 ) : SigningKeyStore {
-    override val password = ApprovalPassword()
     private val file = file.toAbsolutePath()
     private val path = JsonPrimitive(this.file.toString())
     private val lock = Mutex()
@@ -115,6 +116,24 @@ class DesktopSigningKeys(
             }
         }
         Unit
+    }
+
+    override suspend fun changePassword(now: String, new: String) = lock.withLock {
+        problemOf(new)?.let { throw SigningRefused.failed(it) }
+        val key = status().key?.publicKey ?: throw SigningRefused.gone()
+        // One that could never be a password is not sent, and it is not the right one either.
+        if (problemOf(now) != null) throw SigningRefused.failed("That is not the approval password. Nothing was changed.")
+        val answer = helper.use {
+            val asked = request("change_password", asksPerson = false, "file" to path, "public_key" to JsonPrimitive(key))
+            if (asked.need == "passwords") passwords(now.encodeToByteArray(), new.encodeToByteArray()) else asked
+        }
+        val wait = answer.waitSeconds?.takeIf { it > 0 }?.let { " ${waitWords(it)}" }.orEmpty()
+        when (answer.outcome) {
+            "ok" -> Unit
+            "wrong_password" -> throw SigningRefused.failed("That is not the approval password. Nothing was changed.$wait")
+            "locked" -> throw SigningRefused.failed("There were too many wrong tries.$wait")
+            else -> throw answer.refused(Confirmation.PASSWORD)
+        }
     }
 
     private suspend fun status(): Answer = helper.use { request("status", asksPerson = false, "file" to path) }.also { if (it.outcome != "ok") throw it.refused(null) }

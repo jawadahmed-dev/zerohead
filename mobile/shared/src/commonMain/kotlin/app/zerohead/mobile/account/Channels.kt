@@ -7,6 +7,7 @@ import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.closeOf
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.trust.fromHex
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -40,7 +41,7 @@ internal class Channels(private val platform: Platform, private val member: Memb
             throw closeOf(error)
         }
         val hello = Hello(pass, state.list.head, state.saved.entries.takeIf { whole })
-        val channel = relay.open(member.credential, state.saved.deviceId, computerId, platform.accountKeys.loadOrCreate(), host.hostKey.fromHex(), hello)
+        val channel = relay.open(member.credential, state.saved.deviceId, computerId, platform.keys(state.saved.spare).agree.loadOrCreate(), host.hostKey.fromHex(), hello)
         return object : MessageChannel by channel {
             override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
                 val closed = channel.receive {

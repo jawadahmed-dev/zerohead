@@ -61,7 +61,7 @@ internal fun openDesk(
         val window = TestPhone(this, computer, 1f, width, finger = 28)
         setContent {
             window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
-            DesktopBackground(desk, state)
+            DesktopBackground(desk, state, gate)
             CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
         }
         window.test(TestDesk(desk, platform, files, state))

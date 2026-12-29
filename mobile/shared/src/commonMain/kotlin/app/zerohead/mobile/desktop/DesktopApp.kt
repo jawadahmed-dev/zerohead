@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -65,10 +66,28 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     var looking by mutableStateOf(true)
         private set
 
+    /** The owner works with another computer, so nothing is looked for here. */
+    var elsewhere: Boolean
+        get() = settings.get(ELSEWHERE) != null
+        set(value) = settings.set(ELSEWHERE, if (value) "yes" else null)
+
+    internal var turn by mutableIntStateOf(0)
+        private set
+
+    /** Something was set up here. */
+    fun lookAgain() {
+        elsewhere = false
+        turn++
+    }
+
     /** Looks once, and then every few seconds until there is one. */
     suspend fun look() {
+        if (elsewhere) {
+            looking = false
+            return
+        }
+        looking = true
         while (true) {
-            looking = true
             val last = chosen?.let(finder::remembered)
             var found = emptyList<Place>()
             finder.look { places ->
@@ -89,6 +108,9 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         return if (last == null || all.any { it.id == last.id }) all else all + (before[last.id] ?: last)
     }
 
+    /** The zerohead on this computer that the account is about: the one the owner opens, or the first. */
+    internal val here: Place? get() = local.firstOrNull { it.here && it.id == chosen } ?: local.firstOrNull { it.here }
+
     fun show(place: Place) {
         chosen = place.id
         settings.set(CHOSEN, place.id)
@@ -99,19 +121,28 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
 
     private companion object {
         const val CHOSEN = "zerohead.computer"
+        const val ELSEWHERE = "zerohead.agents_elsewhere"
     }
 }
 
 /** What the switcher in the sidebar shows. */
-internal class Places(val all: List<Place>, val now: Place?, val manage: (() -> Unit)?, val show: (Place) -> Unit)
+internal class Places(
+    val all: List<Place>,
+    val now: Place?,
+    val manage: (() -> Unit)?,
+    /** Sets up the one that is shown again. Null where this app cannot. */
+    val repair: (suspend () -> Unit)?,
+    val show: (Place) -> Unit,
+)
 
 /**
  * What goes on while the window is closed: looking for zerohead, and passing on its notices. It
  * stands beside the window and not in it, because a window that is not seen draws nothing.
  */
 @Composable
-fun DesktopBackground(desk: Desk, state: DesktopState) {
-    LaunchedEffect(state) { state.look() }
+fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet) {
+    LaunchedEffect(state, state.turn) { state.look() }
+    gate.Background(desk)
     // The one that is shown, or else the first: all of them at once could say the same thing twice.
     (state.local.firstOrNull { it.id == state.chosenId } ?: state.local.firstOrNull())?.let { ListenToNotices(it, desk, state::show) }
 }
@@ -127,7 +158,7 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
         CompositionLocalProvider(LocalDesk provides desk) {
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
-                    gate.Gate(state.local.firstOrNull { it.here }) { Opened(platform, appearance, state, gate) }
+                    gate.Gate(state.here) { Opened(platform, appearance, state, gate) }
                 }
             }
         }
@@ -144,8 +175,8 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
     // are kept until it is opened again, and nothing of one is ever seen in another.
     key(now.id) {
         kept.SaveableStateProvider(now.id) {
-            val phone = rememberLocalPhone(platform, now, appearance)
-            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, state::show)) { Shell(phone) }
+            val phone = rememberLocalPhone(platform, now, appearance, gate.owner)
+            CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.repair(now), state::show)) { Shell(phone) }
         }
     }
 }
