@@ -39,6 +39,7 @@ import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.telemetry
+import app.zerohead.mobile.desktop.DesktopCompany
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
@@ -101,13 +102,18 @@ fun Shell(phone: Phone) {
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
-        key(company.id) { CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it } }
+        key(company.id) {
+            if (Zh.desk) DesktopCompany(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+            else CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+        }
         return
     }
     if (all != null) {
         if (company == null && sections.now == Section.SETTINGS) {
             // The computer's own settings, such as connecting a tool, need no company.
-            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection, levels, telemetry) {}
+            val none = Company("", phone.stage.computer.name)
+            if (Zh.desk) DesktopCompany(phone, none, emptyList(), sections, connection, levels, telemetry) {}
+            else CompanyShell(phone, none, emptyList(), sections, connection, levels, telemetry) {}
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 TelemetryNotice(computer, levels, telemetry, sections)

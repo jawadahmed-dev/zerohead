@@ -20,5 +20,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "zerohead-mobile"
-include(":shared", ":androidApp")
+include(":shared", ":androidApp", ":desktopApp")
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")

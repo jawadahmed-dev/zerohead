@@ -1,5 +1,7 @@
 package app.zerohead.mobile.parts
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,14 +12,24 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.theme.Zh
 
 /** The room on both sides of a screen (`.home-body` on a phone). */
 val Sides = 16.dp
+
+/** The same for what is docked under one. On a computer it lines up with the column over it. */
+internal val LocalSides = compositionLocalOf { Sides }
+
+/** How wide a screen's column gets on a computer: words, or a list with several columns of its own. */
+enum class Wide(internal val most: Dp) { WORDS(760.dp), LIST(1240.dp) }
 
 /**
  * One screen: a list that scrolls, and a [dock] that stays under it. [onBack] draws the way back
@@ -29,8 +41,10 @@ fun Screen(
     backTo: String = "Back",
     state: LazyListState = rememberLazyListState(),
     dock: (@Composable ColumnScope.() -> Unit)? = null,
+    wide: Wide = Wide.WORDS,
     content: LazyListScope.() -> Unit,
 ) {
+    if (Zh.desk) return DeskScreen(onBack, backTo, state, dock, wide, content)
     Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(), state,
@@ -40,6 +54,27 @@ fun Screen(
             content()
         }
         dock?.invoke(this)
+    }
+}
+
+/** The same in a window: a column in the middle, as far from the edges as there is room. */
+@Composable
+private fun DeskScreen(
+    onBack: (() -> Unit)?, backTo: String, state: LazyListState, dock: (@Composable ColumnScope.() -> Unit)?, wide: Wide, content: LazyListScope.() -> Unit,
+) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val least = if (maxWidth < 640.dp) 20.dp else 44.dp
+    val sides = maxOf(least, (maxWidth - wide.most) / 2)
+    CompositionLocalProvider(LocalSides provides sides) {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(sides, if (onBack != null) 14.dp else 26.dp, sides, if (dock != null) 14.dp else 40.dp)) {
+                    if (onBack != null) item(key = "back") { BackLink(backTo, onBack) }
+                    content()
+                }
+                Bar(state)
+            }
+            dock?.invoke(this)
+        }
     }
 }
 
