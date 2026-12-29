@@ -41,6 +41,8 @@ It is the single contract for:
 
 | Auth Type | How it is sent | Who uses it |
 |---|---|---|
+| **Account device** | `Authorization: Bearer zhd_…` (made by the app; §18.1) | The listed app itself. Only the methods in §18; never a Better Auth session or a computer credential |
+| **Approval ticket** | `Authorization: Bearer zhr_…` | Only the `/v1/approvals/mine` routes of §18.5 |
 | **Account Session** | Better Auth session cookie (`Cookie`) **or** `Authorization: Bearer <session_token>` | Browser/phone PWA; computer during initial linking right after device-code flow |
 | **Computer Credential** | `Authorization: Bearer <credential>` (prefix `zhc_`, returned once by `POST /v1/computers`) | Computer for relay socket, `GET` and `DELETE /v1/computers/me`, `GET /v1/computers/me/devices`, `POST /v1/push/send`, and the pairing routes of §10.1 |
 | **Device Credential** | `Authorization: Bearer <credential>` (prefix `zhd_`, returned once by `POST /v1/pairing/redeem`), or, in a browser, the `HttpOnly` cookie `zh_device` (`__Host-zh_device` over https) that the same call sets | A device paired to one computer with a code (§10): the access pass and relay socket for that computer, its own push subscription, `GET /v1/pairing/session` and `DELETE /v1/devices/me`. Nothing else: never an account route, never another computer |
@@ -198,17 +200,17 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 ### 4.2 Account & Plan
 
 #### `GET /v1/me`
-- **Auth:** Account Session
+- **Auth:** Account Session or Account device
 - **Response `200`:**
   ```json
   {
     "user": { "id": "...", "email": "alice@example.com", "name": "Alice", "email_confirmed": true },
-    "plan": { "id": "free", "max_computers": 1, "max_devices": 1 },
-    "usage": { "computers": 1, "devices": 1 }
+     "plan": { "id": "free", "max_computers": 1, "max_devices": 3, "max_trusted": 3 },
+     "usage": { "computers": 1, "devices": 1, "trusted": 1 }
   }
   ```
 
-**Plans:** `free` (1 computer, 1 account device; every account starts on it) and `unlimited` (1,000,000 of each, `migrations/0004_unlimited_plan.sql`). An account's plan is its row in `account_plans`, set by hand in the database; no route changes it. A device paired to a computer by code (§10) counts toward neither.
+**Plans:** `free` (3 installations; every account starts on it) and `unlimited` (1,000,000, `migrations/0004_unlimited_plan.sql`). Without a list, `free` permits 1 computer and 3 account devices. With a list, only installations count (§18.4); `max_computers` no longer applies. Both plans permit at most 3 approvers. An account's plan is its row in `account_plans`, set by hand in the database; no route changes it. A device paired by code (§10) counts toward neither.
 
 **Plan limit error (`403`):** Exceeding `max_computers` on `POST /v1/computers` or `max_devices` on `POST /v1/devices` returns:
 ```json
@@ -230,7 +232,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 ### 4.3 Computers
 
 #### `POST /v1/computers`
-- **Auth:** Account Session
+- **Auth:** Account Session or Account device. For an account with a list, include `server_id`; registration reserves a waiting computer only (§18.5).
 - **Request:**
   ```json
   {
@@ -258,7 +260,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Errors:** `400 invalid_json` / `invalid_request` / `invalid_public_key`, `401 unauthenticated`, `403 plan_limit_exceeded`.
 
 #### `GET /v1/computers`
-- **Auth:** Account Session
+- **Auth:** Account Session or Account device. Only active computers are listed.
 - **Response `200`:**
   ```json
   {
@@ -309,7 +311,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Errors:** `400 invalid_request`, `401 unauthenticated`, `404 computer_not_found`.
 
 #### `DELETE /v1/computers/:computerId`
-- **Auth:** Account Session (must own `computerId`)
+- **Auth:** Account Session (must own `computerId`), only before first trust. After that see §18.4.
 - **Behavior:** Deletes the computer from D1 (invalidating its credential and freeing its plan slot) and immediately invokes the computer's Durable Object to close the computer socket and all connected device sockets with close code `4003` (`computer_unlinked`).
 - **Response `200`:** `{"unlinked": true, "computer_id": "uuid"}`
 - **Errors:** `401 unauthenticated`, `404 computer_not_found`.
@@ -317,7 +319,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 ### 4.4 Devices
 
 #### `POST /v1/devices`
-- **Auth:** Account Session
+- **Auth:** Account Session. With a list this returns `409 approval_needed` (§18.5).
 - **Request:**
   ```json
   {
@@ -345,11 +347,11 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Errors:** `400 invalid_request` / `invalid_public_key`, `401 unauthenticated`, `403 plan_limit_exceeded`.
 
 #### `GET /v1/devices`
-- **Auth:** Account Session
+- **Auth:** Account Session or Account device (the latter also sees devices from before, §18.4).
 - **Response `200`:** `{"devices": [ ... ]}`: the account's own devices. A device paired to a computer with a code (§10) is not listed and does not count against `max_devices`.
 
 #### `DELETE /v1/devices/:deviceId`
-- **Auth:** Account Session (must own `deviceId`)
+- **Auth:** Account Session (must own `deviceId`), only for devices from before. Listed devices need a signed entry (§18.4).
 - **Behavior:** Deletes the device and its push subscription from D1, and immediately notifies all of the account's computer Durable Objects to close any active sockets for `deviceId` with close code `4004` (`device_removed`).
 - **Response `200`:** `{"removed": true, "device_id": "uuid"}`
 - **Errors:** `401 unauthenticated`, `404 device_not_found`.
@@ -357,7 +359,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 ### 4.5 Access Passes
 
 #### `POST /v1/computers/:computerId/access-pass`
-- **Auth:** Account Session (must own both `computerId` and `device_id`), **or** the Device Credential of the device named by `device_id` (§10), which is accepted for that device's own computer only
+- **Auth:** Account device for itself and an active computer of the account, Account Session for a device from before (must own both `computerId` and `device_id`), or a paired Device Credential for its own device and computer only (§10).
 - **Request:** `{"device_id": "uuid"}`
 - **Response `200`** (`Cache-Control: no-store`):
   ```json
@@ -462,6 +464,8 @@ One Cloudflare Durable Object (`ComputerRelay`) is instantiated per `computer_id
 
 ### 6.2 Device Connection
 
+The same credential and membership checks as §4.5 apply, including §18.1 for listed devices.
+
 - **URL:** `GET /v1/relay/device/:computerId?device_id=<device_id>` (WebSocket upgrade, `wss://...`)
   - Non-browser clients may alternatively pass `X-Zerohead-Device-Id: <device_id>`.
 - **Auth:** Account Session (`Cookie` or `Authorization: Bearer <session_token>`), or the Device Credential of the device named by `device_id` (`Authorization: Bearer zhd_...`, or the device cookie in a browser; §10).
@@ -495,6 +499,7 @@ Every binary WebSocket message uses a **5-byte big-endian header**:
 |---|---|---|---|
 | `0x01` | `OPEN` | Relay → Computer | UTF-8 bytes of `device_id` (e.g. 36-byte UUID). Sent once when a device socket opens. Computer MUST NOT send `OPEN`. |
 | `0x02` | `DATA` | Bidirectional | Opaque binary E2EE frame forwarded verbatim to/from device socket `conn_id`. |
+| `0x06` | `ACCOUNT` | Relay → Computer | Empty, `conn_id` 1. Only when the computer sent `X-Zerohead-Account: 1`. Read the list (§18.8). A computer sending this frame is a protocol error. |
 | `0x03` | `CLOSE` | Bidirectional | Optional: `[code: u16 big-endian][reason: UTF-8, max 123 bytes]`. Empty payload means code `1000`, empty reason. Relay → Computer notifies device closure (sent at most once per `conn_id`, and not echoed when the computer itself sent `CLOSE`); Computer → Relay instructs relay to close device socket `conn_id`. |
 
 `conn_id` is always `>= 1`. A computer frame whose header cannot be decoded, whose `conn_id` is `0`, or whose `type` is `OPEN` (the computer must not send `OPEN`) is malformed and closes that computer socket with `1002`. A `DATA` or `CLOSE` frame for a `conn_id` that has no live device socket is not malformed: the relay drops it and leaves the computer socket open. The computer does the same for a `DATA` frame whose `conn_id` is unknown or already closed, so one stale frame does not drop every other device.
@@ -1334,7 +1339,7 @@ Everything here is JSON over the routes of §4, with `Cache-Control: no-store`. 
 - **Device credential of an account.** The app makes it itself: `zhd_` and 32 random bytes in base64url. It gives the service only `credential_hash`, the hex SHA-256 of the whole string, at the moment it is let in. So no answer ever carries it and a lost answer loses nothing. Send it in `Authorization: Bearer`, never as a cookie. It works for `GET /v1/me`, `GET /v1/computers`, access passes and relay sockets of its account, its own push address, and the routes below that explicitly take it. It does not expire. A changed password does not touch it.
 - **Ticket** (`zhr_…`): what an approval request is followed with. Returned once.
 - For an account with a list, `POST /v1/devices` and new pairing codes answer `409 approval_needed`, and outstanding pairing codes cannot be redeemed. A listed device needs its own credential for passes, relay and its push address. The old session and paired-device paths keep working for devices from before, using their existing keys until removed; a computer still applies §17.6 independently. Only a signed entry can change a listed device or host's membership. `DELETE /v1/computers/me` may discard a waiting reservation or unlink a computer from before; it cannot delete a listed host.
-- **Signed-out and removed.** A credential of a device that was removed answers `401` with the code `device_removed`. The credential of a computer that was removed works only for `GET /v1/trust`, for 400 days, so that it learns whether its agents stop.
+- **Signed-out and removed.** A credential of a device that was removed answers `401` with the code `device_removed`. Removal also ends the account session the device joined with. A removed computer's credential works only for `GET /v1/trust`, for 400 days. Its list, head and entries end at the entry that removed or replaced it, even if the account later starts again or closes. It sees no pending account changes.
 
 ### 18.2 Reading the list
 
@@ -1345,7 +1350,9 @@ Everything here is JSON over the routes of §4, with `Cache-Control: no-store`. 
   "restart": null, "deletion": null }
 ```
 
-`list` is `null` when the account has none. `count` includes entry 0. At most 200 entries come at once. A waiting or detached computer may read this route with its credential. When the list ID changes, read from entry 0 without using the old `after`. `restart` and `deletion` are `{ "at": <when it happens>, "asked_at": …, "device_name": <name or null> }` while one waits (§18.6, §18.7); `device_name` is null when the caller was only a session. For a deleted account a computer or device gets `410 account_closed` here with `details: { "entry": <the close entry, or null> }`, for 400 days. A `null` or an answer that does not verify is no order: the computer treats it as an outage.
+`list` is `null` when the account has none. `count` includes entry 0. At most 200 entries come at once. A waiting or detached computer may read this route with its credential. When the list ID changes, read from entry 0 without using the old `after`. `restart` and `deletion` are `{ "at": <when it happens>, "asked_at": …, "device_name": <name or null> }` while one waits (§18.6, §18.7); `device_name` is null when the caller was only a session. N reads the list with its account session **before revealing**, and checks the list ID, head and approving key against it.
+
+For 400 days after deletion a computer or device gets `410 account_closed` with `details: { "entries": [ … ], "more": false }`, paged by `after` just as above. A signed deletion ends in `close`. To acknowledge receipt after verifying it, a computer reads once more with `after` equal to the number of `close`. Once every computer still in that list has acknowledged, only `close` is retained. An unsigned deletion gives an empty array. Missing or unverifiable entries are no order: the computer treats that like an outage.
 
 ### 18.3 The first device
 
@@ -1357,16 +1364,20 @@ Everything here is JSON over the routes of §4, with `Cache-Control: no-store`. 
 
 ### 18.4 Entries
 
-**`POST /v1/trust/entries`** (device credential): `{ "entries": [1 to 4] }` → `{ "list": … }`, or `409 list_moved` with the newest `list` in `details.list` when they do not follow the newest one: the app reads on and signs again. All or none are added. The signer has to be the calling device. `400 entry_refused` has the reason of §17.3 in `details.reason`. Allowed here: `host` (for a waiting reservation made by the calling device, or the existing computer that proved first trust), `right`, `remove`, `recovery`. Other hosts join via approval. A `device` comes only through an approval, `recover` and `close` through their own routes (`400 entry_not_here`). A host entry must match the registered account and public key, and the registered `server_id` when non-null. On a legacy computer without `server_id`, the first signed host entry sets it.
+**Check before signing.** `POST /v1/trust/check` with the same credential as the intended change, `{ "for": "entries" | "approve" | "recover" | "close", "approval_id"?, "payloads": [ … ], "session_token"? }`. Send the base64url payloads without the final 64 signature bytes, `approval_id` for `approve`, and the fresh `session_token` for `close`. `recover` may also supply `credential_hash` to check availability. Checks the proposed change with the same rules except signature verification. Returns `200 { "ok": true }` or the intended route's error; stores no proposal, makes no reservation and uses no recovery try. A signed entry refused later could still be published: check first, then sign exactly those bytes. The actual request repeats every check.
+
+**`POST /v1/trust/entries`** (device credential): `{ "entries": [1 to 8] }` → `{ "list": … }`, or `409 list_moved` with the newest `list` in `details.list` when they do not follow the newest one: the app reads on and signs again. All or none are added. The signer has to be the calling device. `400 entry_refused` has the reason of §17.3 in `details.reason`. Allowed here: `host` (for a waiting reservation made by the calling device, or the existing computer that proved first trust), `right`, `remove`, `recovery`. Other hosts join via approval. A `device` comes only through an approval, `recover` and `close` through their own routes (`400 entry_not_here`). A host entry must match the registered account and public key, and the registered `server_id` when non-null. On a legacy computer without `server_id`, the first signed host entry sets it.
 
 - `remove` of a device ends its credential, its sockets (`4004`) and its push address at once. `remove` of a host closes its sockets (`4003`).
 - **The limit** counts installations when one is added: an app and the hosts whose `app` it is are one, a host whose `app` is empty or gone is one. `403 plan_limit_exceeded` with `resource: "device"`, `limit` and `current`. An entry that adds nothing, or puts one in the place of another, always passes. `GET /v1/me` has `usage.devices`, `usage.trusted` and `plan.max_trusted` (3). `free` has `max_devices` 3. `max_computers` is no longer checked for an account with a list.
 
 **`GET /v1/devices`** also takes a device credential and answers, for the list, `devices: [{ id, key_id, name, last_seen_at, from_before, may_approve, … }]`, including the legacy paired devices when the caller has an account device credential. **`PATCH /v1/devices/me`** (account device credential, `{ "name": "…" }` → `{ "device": … }`) and the names in the list are separate things: a name in the list is what was approved. **`DELETE /v1/devices/me`** signs the last approver out of the service without an entry (`409 entry_needed` for other listed devices). This revokes its credential and drops its push address, but the signed entry remains in the list.
 
+The app then wipes its own keys. Signing out alone does not withdraw a key's rights at a computer. Only `remove` or `recover` does that.
+
 ### 18.5 Being let in
 
-**`POST /v1/computers`** also takes a device credential. For an account with a list, include `server_id` (visible ASCII, 1–128 bytes). The response is §4.3 with `computer.server_id`, `computer.attached_device_id` and `computer.state` (`waiting`, `active` or `rejoin`). A new computer waits: it opens no relay socket (`403 approval_needed`) until a `host` entry names it, and goes after 24 hours. At most 5 wait (`409 too_many_waiting_computers`). A reserved computer's credential can read the list, ask for host approval or discard the reservation, but cannot use the relay, push, hooks or app sign-in until approved. Computers left by a restart have `state: "rejoin"` with the same restrictions but do not expire. Lists of reachable computers omit both states.
+**`POST /v1/computers`** also takes a device credential. For an account with a list, include `server_id` (visible ASCII, 1–128 bytes). The response is §4.3 with `computer.server_id`, `computer.attached_device_id` and `computer.state` (`waiting`, `active` or `rejoin`). A new computer waits: it opens no relay socket (`403 approval_needed`) until a `host` entry names it, and goes after 24 hours. At most 5 wait **per requester** (`409 too_many_waiting_computers`). A device that may approve can see just the waiting reservations with `GET /v1/computers?waiting=1` and discard one with `DELETE /v1/computers/:id`. A reserved computer's credential can read the list, ask for host approval or discard the reservation, but cannot use the relay, push, hooks or app sign-in until approved. Computers left by a restart have `state: "rejoin"` with the same restrictions but do not expire. Lists of reachable computers omit both states.
 
 | Route | Who | What |
 |---|---|---|
@@ -1380,21 +1391,23 @@ Everything here is JSON over the routes of §4, with `Cache-Control: no-store`. 
 | `POST /v1/approvals/:id/approve` `{ entries }` | The device that opened it | `device` and `host` entries, all or none, with the rules of §18.4 → `{ "list": … }`. `409 not_confirmed` before N's press |
 | `POST /v1/approvals/:id/refuse` | Device that may approve | **This was not me** |
 
-States, in order: `waiting`, `opened`, `revealed`, `confirmed`, `approved`, and at any point `refused`, `cancelled` or `expired`. A request lives 10 minutes. An account has one at a time (`409 approval_waiting` with `details.expires_at`; the same session, device or computer that asks again replaces its own) and 5 in an hour (`429 rate_limited`). Whoever waits for the other side asks again every 2 seconds.
+States, in order: `waiting`, `opened`, `revealed`, `confirmed`, `approved`, and at any point `refused`, `cancelled` or `expired`. A request lives 10 minutes. An account has one at a time (`409 approval_waiting` with `details.expires_at`). The same session, device or computer replaces its own, and a device or computer may replace one made by a session. `refuse` also ends the asking session. Limit: 5 per hour for each requester and 20 per hour for all sessions of an account together (`429 rate_limited`); device and computer requests do not spend the 20. Whoever waits for the other side asks again every 2 seconds. Each `random` is exactly 32 bytes and an offer is at most 2048 bytes. Commitment, both random values, list ID, head and approver are immutable once set.
 
 Use `Authorization: Bearer <ticket>` on `/mine`. The other ticket routes and `open`/`refuse` return the same `approval` envelope as their respective reads. Unknown tickets answer `401`, other accounts' request IDs `404 approval_not_found`, out-of-order transitions `409 approval_state`, and ticket writes after expiry `409 approval_expired`. A mismatched reveal answers `400 commitment_mismatch` and ends that request. A `device` request offers a new app and optionally its host; a `host` request offers a host and optionally an existing app. For a host request with an existing app, N authenticates with that app's credential and supplies no `credential_hash`. Only a new device supplies `credential_hash`. A computer credential may ask only to add that computer. The entries must match the offer, including names, platform and keys (`400 entry_refused`, `details.reason: "offer_mismatch"`); for `host`, the epoch may be corrected as in §17.5. If the head moved within the same list, the opener may read on and sign against the newest head if still allowed. A restart invalidates all outstanding approvals.
 
 ### 18.6 Getting back in
 
 - **`POST /v1/me/code`** (session with a confirmed address) `{ "purpose": "restart" | "delete" }` → `{ "sent": true }`, sends 8 digits by email under the limits of §15. The code is good for 10 minutes and 5 tries, for that purpose alone. Codes never sign anyone in.
-- **`POST /v1/trust/recover`** (session with a confirmed address) `{ "entries": [recover, then at most one host], "credential_hash" }` → `{ "device": …, "list": … }`, with the rules and errors of §18.4. Any host must be attached to the recovered app and reserved by that session. 10 tries a day.
+- **`POST /v1/trust/recover`** (session with a confirmed address) `{ "entries": [recover, then up to seven host or remove entries], "credential_hash" }` → `{ "device": …, "list": … }`, with the rules and errors of §18.4. The recovered device signs all following entries. Each host must be attached to that app and be a waiting reservation of that account made by that session. 10 correctly signed attempts per session a day; an invalid signature never uses one.
 - **`POST /v1/trust/restart`** (session with a confirmed address) `{ "code", "entry": <a new start>, "credential_hash" }` → `200 { "restart": { "at", … } | null }`. It happens at once when no device of the list was seen in the last 30 days, and otherwise after 24 hours. Until then **`DELETE /v1/trust/restart`** (a device that may approve, or the session that asked) stops it and returns `{ "cancelled": <bool> }`. A second pending request answers `409 restart_waiting`. When it happens the new list takes the place of the old one and old devices, including legacy devices, are signed out. Computers keep their credential and refuse the new list until a person at the computer accepts it. They then join with an approval of the kind `host`; a host in `rejoin` must request approval with its own computer credential. Read the new device record with `GET /v1/devices` using the new credential, matching the key ID from `start`.
+
+Without a list `restart` answers `409 no_list`, except if the account has had a linked computer but no computer left that can prove first trust. In that case a confirmed session and restart code request the first list after **7 days**, with the same notices and cancellation route.
 
 ### 18.7 Deleting the account
 
 - **`DELETE /v1/me`** (device credential of one that may approve) `{ "session_token", "entry": <close> }` → `{ "deleted": true }`: at once. The session has to be of this account and at most 10 minutes old (`403 fresh_session_needed`).
 - **`POST /v1/me/deletion`** (session with a confirmed address) `{ "code" }` → `{ "deletion": { "at", … } | null }`: for someone without a trusted device. After 7 days, in which **`DELETE /v1/me/deletion`** (any device of the list, or an account session) stops it and returns `{ "cancelled": <bool> }`. At once when the account has no list and no history of linked computers. A second pending request answers `409 deletion_waiting`.
-- What stays for 400 days: the hashes of the credentials and the `close` entry, so that computers learn of it. Everything else goes.
+- The calling device must have signed `close`. Check only the session supplied in the body, never a cookie. Every session ends with the account. Credential hashes and `close` stay for 400 days. To let computers verify the order, keep the signed chain (including device names) until all the computers in it acknowledge the end (§18.2), at most 400 days. A previously removed computer has only its own earlier prefix (§18.1), never the later chain.
 
 ### 18.8 Being told
 
