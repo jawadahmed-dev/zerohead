@@ -58,8 +58,26 @@ import org.junit.runners.MethodSorters
 class AccountsEndToEndTest {
     private val stage = System.getenv("ZEROHEAD_LIVE_STAGE")?.let(::Backstage)
 
-    /** The app on one device, with what it keeps. */
-    private class Device(val name: String, val platform: MemoryPlatform, var account: Account) {
+    /** The app on one device, with what it keeps. It runs in [life], which ends when the app is closed. */
+    private class Device(val name: String, val platform: MemoryPlatform, private val scope: CoroutineScope) {
+        var life = begin()
+            private set
+        var account = app()
+            private set
+
+        private fun begin() = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+
+        // More often than the app itself asks, and under the service's limit of 240 a minute.
+        private fun app() = Account(platform, life, pace = 400.milliseconds)
+
+        /** The app is closed and started again, with what it keeps. */
+        suspend fun restart() {
+            life.coroutineContext[Job]!!.cancelAndJoin()
+            life = begin()
+            account = app()
+            account.start()
+        }
+
         val member: Member get() = assertNotNull(account.member, "$name is not in the list: ${account.stage}")
         val state: MemberState get() = member.state.value
         val id: Hex get() = state.saved.keyId
@@ -83,19 +101,8 @@ class AccountsEndToEndTest {
             return LiveServer(name, backstage, Path.of(checkNotNull(made.text("home"))), checkNotNull(made.text("agent")), scope).also { servers += it }
         }
 
-        fun device(name: String, system: String = "android", beside: LiveServer? = null): Device {
-            val platform = MemoryPlatform(service, deviceName = name, system = system, beside = beside)
-            return Device(name, platform, app(platform))
-        }
-
-        // More often than the app itself asks, and under the service's limit of 240 a minute.
-        private fun app(platform: MemoryPlatform) = Account(platform, scope, pace = 400.milliseconds)
-
-        /** The app is closed and started again, with what it keeps. */
-        suspend fun Device.restart() {
-            account = app(platform)
-            account.start()
-        }
+        fun device(name: String, system: String = "android", beside: LiveServer? = null) =
+            Device(name, MemoryPlatform(service, deviceName = name, system = system, beside = beside), scope)
 
         suspend fun digits(what: String): String = checkNotNull(ask("digits", "email" to email, "what" to what).text("digits"))
 
@@ -121,7 +128,7 @@ class AccountsEndToEndTest {
             return code
         }
 
-        fun Device.joiner(): Joiner = assertIs<EnterStep.Approve>(account.entering().step.value).joiner.also { scope.launch { it.run() } }
+        fun Device.joiner(): Joiner = assertIs<EnterStep.Approve>(account.entering().step.value).joiner.also { life.launch { it.run() } }
 
         /** Signs in on [new], up to where it waits for somebody. [withComputer]: the zerohead beside it comes too. */
         suspend fun signIn(new: Device, withComputer: Boolean = false): Joiner {
@@ -171,7 +178,7 @@ class AccountsEndToEndTest {
         }
 
         /** The person compares the number of [command] with the one on [on], and says yes on both. */
-        suspend fun match(on: Device, command: LiveCommand, decision: Decision = Decision(), look: (RequestState) -> Unit = {}) {
+        suspend fun match(on: Device, command: LiveCommand, decision: Decision = Decision(), look: (RequestState) -> Unit = { }) {
             command.hear("approve this computer.")
             on.account.look(on.member)
             on.account.openRequest()
@@ -781,7 +788,6 @@ class AccountsEndToEndTest {
         secret(assertNotNull(entering.takeCode()))
         entering.codeShown(kept = true)
         assertTrue("Someone asked to start a new list of devices for your zerohead account." in ask("letters", "email" to email)["subjects"].toString())
-        assertFailsWith<AccountProblem> { office.member.confirmSame().also { throw AccountProblem("nothing changed so far") } }
 
         // One of the devices sees it and stops it.
         office.account.look(office.member)
@@ -1047,3 +1053,242 @@ class AccountsEndToEndTest {
             works(company, task)
         }
     }
+
+    /** Lets something go wrong at the next request that [at] names, and nobody gets through after it. */
+    private suspend fun World.outage(at: String, arrives: Boolean) {
+        ask("fault", "at" to at, "arrives" to arrives, "down" to true)
+    }
+
+    private suspend fun World.isBack() {
+        assertEquals("[]", ask("faults_over")["left"].toString(), "the outage never began")
+        ask("service", "down" to false)
+    }
+
+    @Test
+    fun step11anOutageAtTheFirstEntry() = world("11. An outage right after the first entry, and while the computer is added") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val office = device("Office PC", "linux", pc)
+        office.account.start()
+        office.account.signUp(email, password)
+        office.account.entering().sendEmailCode()
+        val digits = digits("confirm")
+        outage("POST /v1/trust/start", arrives = true)
+        office.account.entering().confirmEmail(digits)
+        assertIs<EnterStep.Failed>(office.account.entering().step.value)
+        assertEquals(1, installations())
+        // Closed and opened again while nobody answers.
+        office.restart()
+        assertIs<EnterStep.Failed>(office.account.entering().step.value)
+        isBack()
+        office.account.entering().begin()
+        assertNotNull(office.account.member, "it stands at ${(office.account.stage as? Stage.Entering)?.entering?.step?.value}")
+        assertEquals(1, installations())
+        // Nobody saw its recovery code, so the app asks for a new one at once.
+        assertNull(office.account.newCode)
+        assertTrue(office.state.remindOfRecovery(System.currentTimeMillis()))
+        secret(office.member.newRecoveryCode())
+
+        for (arrives in listOf(true, false)) {
+            outage("POST /v1/trust/entries", arrives)
+            assertFails { office.account.addThisComputer() }
+            isBack()
+            assertEquals("none", pc.state())
+            // What the app does by itself every minute.
+            office.account.look(office.member)
+            office.account.look(office.member)
+            assertEquals("attached", pc.state(), "the entry arrived: $arrives")
+            assertEquals(1, installations())
+            agree(office, pc)
+            office.member.remove(emptySet(), setOf(pc.computerId()), stopAgents = false)
+            later("the computer to be out") { pc.state() == "removed" }
+        }
+        assertEquals(listOf("Office PC"), atConnect().all("devices").map { it.text("name") })
+        assertEquals(emptyList(), atConnect().all("computers"), "a place that nobody uses is left")
+        works(company, company.give("Ada", "Open the window"))
+    }
+
+    @Test
+    fun step11bAnOutageDuringAnApproval() = world("11b. An outage during an approval, on both sides") {
+        val office = device("Office PC", "linux")
+        signUp(office)
+        ask("plan", "email" to email, "plan" to "unlimited")
+        for ((name, arrives) in listOf("Pixel 9" to true, "Tablet" to false)) {
+            val phone = device(name)
+            val joiner = signIn(phone)
+            open(office, joiner)
+            val number = joiner.state.value.number
+            joiner.theyMatch()
+            outage("POST /v1/approvals/[^/]+/approve", arrives)
+            office.approver.theyMatch(Decision())
+            eventually("the trouble to be said") { office.approver.state.value?.words != null }
+            val dropped = ask("dropped").number("requests")!!
+            later("both to ask for nothing") { ask("dropped").number("requests")!! > dropped + 4 }
+            assertEquals(JoinStep.MATCHED, joiner.state.value.step)
+            assertEquals(number, joiner.state.value.number)
+            // The one that was let in is closed and opened again in between.
+            phone.restart()
+            isBack()
+            phone.joiner()
+            office.account.look(office.member)
+            later("$name to be in", 30.seconds) { phone.account.member != null }
+            later("the office to know it", 30.seconds) { office.approver.state.value?.waits != true }
+            assertEquals(RequestStep.DONE, office.approver.state.value?.step, office.approver.state.value?.words)
+            office.approver.close()
+            agree(office, phone)
+        }
+        assertEquals(listOf("Office PC", "Pixel 9", "Tablet"), office.state.list.devices.map { it.record.name })
+
+        // The same for a computer that signs in with the commands.
+        val laptop = server("Laptop")
+        val command = signInCommand(laptop)
+        command.hear("approve this computer.")
+        ask("service", "down" to true)
+        val dropped = ask("dropped").number("requests")!!
+        later("the command to ask for nothing") { ask("dropped").number("requests")!! > dropped + 1 }
+        ask("service", "down" to false)
+        office.account.look(office.member)
+        office.account.openRequest()
+        office.account.request(RequestStep.COMPARE)
+        command.hear("Is it ")
+        assertEquals(office.approver.state.value?.number, command.hear("?").filter(Char::isDigit))
+        command.say("y")
+        office.approver.theyMatch(Decision())
+        office.account.request(RequestStep.DONE)
+        command.ends()
+        agree(office, laptop)
+    }
+
+    @Test
+    fun step11cAnOutageDuringARemovalAndA401() = world("11c. An outage during a removal, and a 401 that deletes nothing") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val office = device("Office PC", "linux", pc)
+        signUp(office)
+        office.account.addThisComputer()
+        ask("plan", "email" to email, "plan" to "unlimited")
+        for (arrives in listOf(true, false)) {
+            val phone = device("Pixel 9")
+            approve(office, phone)
+            phone.opens(pc)
+            outage("POST /v1/trust/entries", arrives)
+            assertFails { office.member.remove(setOf(phone.id)) }
+            assertNotNull(office.state.saved.sent)
+            // The app is closed in between, and finds what it had signed.
+            office.restart()
+            isBack()
+            office.account.look(office.member)
+            assertNull(office.state.saved.sent)
+            assertEquals(listOf("Office PC"), office.state.list.devices.map { it.record.name })
+            agree(office, pc)
+            val connection = assertIs<Stage.Open>(phone.account.stage).api.rpc
+            withTimeout(60.seconds) { connection.state.first { it is ConnectionState.Blocked } }
+        }
+
+        // The service does not know anybody for a moment: the app, and the computer when it comes back to the relay.
+        val phone = device("Pixel 9")
+        approve(office, phone)
+        for (at in listOf("GET /v1/trust", "GET /v1/account/changes", "GET /v1/devices", "SOCKET /v1/relay/computer")) ask("fault", "at" to at, "status" to 401, "code" to "unauthenticated", "times" to 3)
+        for (one in listOf(office, phone)) {
+            val _ = runCatching { one.account.look(one.member) }
+            assertEquals(Standing.SIGNED_OUT, one.state.standing)
+            assertFalse(one.state.saidRemoved)
+            assertNotNull(one.platform.secrets.get(MEMBERSHIP))
+            assertNotNull(one.platform.signingKeys.load("test"))
+        }
+        ask("service", "down" to true)
+        later("the computer to lose the relay") { pc.link().text("relay") != "online" }
+        ask("service", "down" to false)
+        later("the relay to refuse the computer") { "Connect does not know this computer right now" in pc.link().text("detail").orEmpty() }
+        assertEquals("attached", pc.state())
+        assertEquals(emptyList(), pc.holds())
+        assertTrue(Files.exists(pc.file("connect-link.json")))
+        works(company, company.give("Ada", "Feed the cat"))
+        ask("faults_over")
+        for (one in listOf(office, phone)) {
+            one.account.look(one.member)
+            one.member.sync()
+            assertEquals(Standing.IN, one.state.standing)
+        }
+        // It tries again by itself, after a minute.
+        assertEquals(listOf("Acme"), phone.opens(pc).companies().map { it.name })
+        agree(office, phone, pc)
+    }
+
+    @Test
+    fun step12savingAndRestoring() = world("12. Everything is saved on one computer and set up on the other") {
+        val pc = server("Office PC")
+        val company = pc.company("Acme")
+        val done = company.give("Ada", "Before the move")
+        works(company, done)
+        val office = device("Office PC", "linux", pc)
+        signUp(office)
+        office.account.addThisComputer()
+        val phone = device("Pixel 9")
+        approve(office, phone, Decision(mayApprove = true))
+        val new = server("New PC")
+        val first = signInCommand(new)
+        match(phone, first)
+        first.ends()
+        val place = new.computerId()
+        assertEquals(3, installations())
+
+        val file = pc.file("everything.zerohead").toString()
+        val locked = checkNotNull(pc.read("backup.suggest_password").text("password"))
+        pc.change("backup.start", "path" to file, "password" to locked, "stop_runs" to true)
+        later("the file to be written") { pc.read("backup.status").text("phase").also { assertNotEquals("failed", it) } == "done" }
+        assertEquals(emptyList(), pc.holds())
+
+        val seen = new.read("restore.check", "path" to file, "password" to locked)
+        assertEquals("Office PC", seen.text("computer"))
+        assertTrue("Acme" in seen["companies"].toString())
+        new.change("restore.start", "path" to file, "password" to locked, "replace" to true)
+        later("the data to be ready") { new.read("backup.status").text("phase").also { assertNotEquals("failed", it) } == "restart_needed" }
+        new.stop()
+        new.start()
+
+        // Everything is there, on hold, and the other one goes on.
+        assertEquals(listOf("Acme"), new.computer.companies().map { it.name })
+        val here = new.computer.company(company.id)
+        assertTrue(here.tasks.list().any { it.id == done.id && it.status == "done" })
+        val waits = new.isOnHold(here, "restored")
+        new.account().let {
+            assertEquals("attached", it.text("state"))
+            assertTrue(it.yes("runs_elsewhere"))
+            assertEquals(place, it.text("computer_id"))
+        }
+        assertFailsWith<ApiError> { new.change("restore.start_here", "confirmed" to true) }
+        assertEquals(listOf("restored"), new.holds())
+        works(company, company.give("Ada", "Still at the old one"))
+        assertEquals(emptyList(), pc.holds())
+
+        // The old one is off while the agents move. The new one was in the account already, so its old place goes.
+        pc.stop()
+        val command = signInCommand(new, "Move them to this computer?" to "y")
+        match(phone, command, Decision(replaces = place)) {
+            assertEquals("Office PC", it.moves)
+            assertNull(it.joins)
+        }
+        command.ends()
+        new.account().let {
+            assertEquals("attached", it.text("state"))
+            assertFalse(it.yes("runs_elsewhere"))
+            assertEquals(2, it.number("epoch"))
+        }
+        assertEquals(listOf("New PC"), phone.state.list.hosts.map { it.record.name })
+        assertEquals(3, installations())
+        assertEquals(listOf("restored"), new.holds())
+        assertEquals(emptyList(), here.runsOf(waits))
+        new.change("restore.start_here", "confirmed" to true)
+        works(here, waits)
+
+        // The old one comes back, and starts nothing.
+        pc.start()
+        later("the old computer to stand back") { pc.holds() == listOf("elsewhere") }
+        assertTrue(pc.account().yes("runs_elsewhere"))
+        pc.isOnHold(company, "elsewhere")
+        works(here, here.give("Ada", "At the new one"))
+        assertEquals(listOf("Acme"), phone.opens(new).companies().map { it.name })
+        agree(office, phone, new)
+    }
+}

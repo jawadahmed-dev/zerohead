@@ -54,6 +54,10 @@ on:
         description: The real Connect service, computer and browser together (pnpm --dir connect interop)
         type: boolean
         default: false
+      interop_accounts:
+        description: 'Accounts end to end (pnpm --dir connect interop:accounts): true, or how the names of the steps begin (example: step07)'
+        type: string
+        default: ""
       site:
         description: The website's types, tests, export, links and policy
         type: boolean
@@ -385,6 +389,59 @@ jobs:
           path: |
             ${{ runner.temp }}/pictures
             connect/interop-screenshots
+          retention-days: 3
+          if-no-files-found: ignore
+
+  # The apps' account code, `zerohead serve` with its commands and the service, together.
+  interop-accounts:
+    name: Accounts end to end
+    if: inputs.interop_accounts != '' && inputs.interop_accounts != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-interop
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: connect/pnpm-lock.yaml
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        env:
+          STEPS: ${{ inputs.interop_accounts }}
+        run: |
+          pnpm --dir connect install --frozen-lockfile
+          [ "$STEPS" != true ] || STEPS=""
+          read -ra words <<<"$STEPS"
+          pnpm --dir connect interop:accounts "${words[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: accounts
+          path: mobile/shared/build/reports/tests
           retention-days: 3
           if-no-files-found: ignore
 
