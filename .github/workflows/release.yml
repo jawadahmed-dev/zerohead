@@ -55,15 +55,13 @@
 #
 # Only the `sign_…` jobs use that environment, so no other job or workflow can read the key.
 #
-# The desktop app's updater has a key of its own, made with `tauri signer generate`: in the same
+# Only the transition from Tauri needs its original key: in the same
 # environment the secrets
 #
 #   TAURI_SIGNING_PRIVATE_KEY            the private key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
 #
-# and the public key as the repository variable ZEROHEAD_DESKTOP_UPDATE_KEY, which is built into the app.
-# Until that variable is set, a release has no desktop app: one built without the key could never update
-# itself. With the variable and no private key, the installers are published and no app is offered an update.
+# and its public key as ZEROHEAD_DESKTOP_UPDATE_KEY. The new app uses RELEASE_SIGNING_KEY like the server.
 #
 # Nothing published is ever replaced, and the installer is never moved back to an older version
 # (scripts/release-upload.sh has the rules, scripts/test-release-upload.sh tests them). Running a
@@ -310,7 +308,6 @@ jobs:
   desktop_linux:
     name: Desktop Linux
     needs: [plan, build_linux]
-    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -319,7 +316,6 @@ jobs:
   desktop_macos:
     name: Desktop macOS
     needs: [plan, build_macos]
-    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -328,7 +324,6 @@ jobs:
   desktop_windows:
     name: Desktop Windows
     needs: [plan, build_windows]
-    if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
     uses: ./.github/workflows/desktop-build.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -360,7 +355,8 @@ jobs:
         run: scripts/release-sign.sh dist "desktop-$SYSTEM"
 
       # A wrong key here must not keep the installers back: they are published without an update.
-      - name: Sign for the app's updater
+      - name: Sign the transition for installed Tauri apps
+        if: vars.ZEROHEAD_DESKTOP_UPDATE_KEY != ''
         continue-on-error: true
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

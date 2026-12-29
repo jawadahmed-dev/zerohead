@@ -5,7 +5,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import app.zerohead.mobile.desktop.DesktopApp
-import app.zerohead.mobile.desktop.DesktopBackground
 import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
@@ -47,7 +46,7 @@ internal fun check(folder: Path): Int = try {
     val desk = desktopDesk(platform.settings)
     val state = DesktopState(LocalFinder(), platform.settings)
     application(exitProcessOnExit = false) {
-        DesktopBackground(desk, state)
+        // Do not search for a service: on Windows that would start WSL at quit.
         Window(::exitApplication, title = "zerohead") {
             DesktopApp(platform, desk, state)
             LaunchedEffect(Unit) {
@@ -60,6 +59,7 @@ internal fun check(folder: Path): Int = try {
     }
     platform.close()
     check(frames == 60) { "The window was not drawn." }
+    Files.writeString(folder.parent.resolve("ready"), version())
     println("check passed: version ${version()}, java ${System.getProperty("java.version")}, window ${if (handle != 0L) "with" else "without"} a handle, ${Files.list(folder).use { it.count() }} files kept")
     0
 } catch (error: Throwable) {
