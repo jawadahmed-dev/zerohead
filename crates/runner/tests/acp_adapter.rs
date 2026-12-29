@@ -1350,3 +1350,42 @@ async fn open_questions_with_long_answers_do_not_fill_the_memory() {
     }
     assert!(kept.is_some_and(|more| more < 100), "in MB: {kept:?}");
 }
+
+/// He allowed the first, and it is going. The second one waits too long, and that ends the run.
+#[tokio::test]
+async fn what_he_allowed_is_not_cut_in_the_middle_without_a_word_when_another_question_lets_go() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let dir = folder();
+    let file = dir.path().join("moved");
+    let call = |id: &str, command: &str| {
+        json!({"toolCallId": id, "kind": "execute", "title": "Move", "rawInput": {"command": command}})
+    };
+    let is = |status: &str| {
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": status}})
+    };
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": call("a", "move the database")}},
+            is("in_progress"),
+            {"ask": {"toolCall": call("b", "tidy up")}, "wait": false},
+            // Longer than a tool has to end by itself.
+            {"pause": 8000},
+            {"write": file},
+            is("completed"),
+        ]),
+    );
+    let ended = go_asking(spec, Arc::new(First)).await;
+    let said = format!("{:?} {:?} {:?}", ended.outcome, ended.result, ended.error);
+    assert!(file.exists() || said.contains("in the middle"), "{said}");
+}
