@@ -84,7 +84,7 @@ import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
-import { account, accountDevice, bearer as extractBearerToken, credentialDevice, session, unauthenticated } from "./trust/access.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, networkLimit, session, unauthenticated } from "./trust/access.js";
 import { trustRoutes, signOut } from "./trust/routes.js";
 import { display } from "./trust/store.js";
 import { MAX_TRUSTED } from "./trust/list.js";
@@ -764,6 +764,7 @@ export function createApp(options: AppOptions = {}) {
   // --- Computers (linking, listing, renaming, unlinking) ---
 
   app.post("/v1/computers", async (c) => {
+    await networkLimit(c);
     const { user, requester } = await account(c);
     const body = await parseJsonBody(c);
     const { computer, credential } = await registerComputer(c.env.DB, {

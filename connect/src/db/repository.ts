@@ -157,10 +157,11 @@ export async function registerComputer(
   const insertResult = await db
     .prepare(
       `INSERT INTO computers (id, user_id, name, public_key, credential_hash, created_at, updated_at,
-                              state, server_id, reserved_by, first_trust_proof)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9,
-              ?7 = 'active' AND NOT EXISTS (SELECT 1 FROM trust_legacy_accounts WHERE user_id = ?2)
+                              state, server_id, reserved_by)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9
        WHERE (?7 = 'waiting') = EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)
+         AND NOT EXISTS (SELECT 1 FROM devices WHERE credential_hash = ?5)
+         AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?5)
          AND (SELECT count(*) FROM computers WHERE user_id = ?2 AND state = ?7
            AND (?7 != 'waiting' OR (reserved_by = ?9 AND created_at > ?6 - 86400000))) < ?10`,
     )

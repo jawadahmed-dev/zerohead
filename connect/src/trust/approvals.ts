@@ -110,7 +110,7 @@ async function ticketRow(c: Ctx) {
 export async function mine(c: Ctx) {
   const row = await ticketRow(c);
   const { id, kind, expires_at, approver, approver_name, head, list_id, computer_id } = row;
-  const state = expires_at <= Date.now() ? "expired" : row.state;
+  const state = row.state !== "approved" && expires_at <= Date.now() ? "expired" : row.state;
   if (state === "expired") return { id, kind, expires_at, state };
   const record = state === "approved" && row.device_id ? await getDeviceForUser(c.env.DB, row.user_id, row.device_id) : null;
   return { id, kind, expires_at, state,
@@ -145,8 +145,12 @@ export async function ticketAction(c: Ctx, action: "reveal" | "confirm" | "cance
     if (row.requester.startsWith("computer:") && row.requester !== `computer:${offer.host?.computerId}`) refused("offer_mismatch");
     if (offer.host?.app && offer.host.app !== offer.device?.id) refused("offer_mismatch");
     result = await db.prepare(`UPDATE trust_approvals SET state = 'revealed', offer = ?, random = ?, credential_hash = ?
-      WHERE id = ? AND state = 'opened' AND ${ACTIVE}`).bind(base64UrlEncode(raw), base64UrlEncode(random),
+      WHERE id = ? AND state = 'opened' AND ${ACTIVE}
+      AND NOT EXISTS (SELECT 1 FROM computers WHERE credential_hash = ?3)
+      AND NOT EXISTS (SELECT 1 FROM devices WHERE credential_hash = ?3)
+      AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?3)`).bind(base64UrlEncode(raw), base64UrlEncode(random),
       row.kind === "device" ? digest(body.credential_hash) : null, row.id, Date.now()).run();
+    if (!result.meta.changes && (await ticketRow(c)).state === "opened") refused("used_before");
   } else if (action === "confirm") {
     result = await db.prepare(`UPDATE trust_approvals SET state = 'confirmed' WHERE id = ? AND state = 'revealed' AND ${ACTIVE}`)
       .bind(row.id, Date.now()).run();

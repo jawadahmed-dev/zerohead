@@ -144,7 +144,8 @@ export class Change {
     const id = crypto.randomUUID();
     const key = hexDecode(device.agreeKey);
     this.require(`NOT EXISTS (SELECT 1 FROM devices WHERE credential_hash = ?)
-      AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?)`, hash, hash);
+      AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?)
+      AND NOT EXISTS (SELECT 1 FROM computers WHERE credential_hash = ?)`, hash, hash, hash);
     this.write(`INSERT INTO devices (id, user_id, key_id, name, public_key, public_key_hash, sign_public_key,
         credential_hash, from_before, may_approve, created_at, updated_at, last_seen_at, joined_session)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, (SELECT id FROM session WHERE id = ? AND userId = ?) WHERE 1`,
