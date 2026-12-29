@@ -50,6 +50,7 @@ if ($LASTEXITCODE) { throw 'App update failed' }
 Window
 Run-App "$app\uninstall.exe" '/S'
 if ((Test-Path $key) -or (Test-Path $app) -or (State) -cne $before) { throw 'Removal failed' }
+if (Test-Path "$env:LOCALAPPDATA\zerohead-desktop\*.exe") { throw 'Programs left behind' }
 
 # What a person is left with when something goes wrong. All of them are tried, and the run fails at the end.
 $problems = @()
@@ -65,6 +66,74 @@ function Until($seconds, $test) {
     return $false
 }
 
+# The last update of the Tauri app, which starts by itself while the window is closed, and the computer is
+# switched off in the middle. Whenever that is, the old app is there, or the next login or setup repairs it.
+$once = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+$beside = "$env:LOCALAPPDATA\Programs\.zerohead-setup1"
+$menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk"
+$shell = New-Object -ComObject WScript.Shell
+function From($folder) { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
+function Files { (Get-ChildItem $app -File -Recurse | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
+function Login {
+    $said = (Get-ItemProperty $once -ErrorAction SilentlyContinue).'zerohead-repair'
+    if (!$said) { return }
+    Remove-ItemProperty $once 'zerohead-repair'
+    Start-Process cmd.exe "/d /s /c `"$said`"" -Wait -WindowStyle Hidden
+}
+Run-App "$work\old.exe" '/S'
+$old = Files
+function Cut($point, $reached) {
+    $process = Start-Process $setup '/P /UPDATE' -PassThru
+    $there = Until 180 { $process.HasExited -or (& $reached) }
+    if (!$there -or $process.HasExited) { throw "Not cut short: $point" }
+    taskkill /F /T /PID $process.Id | Out-Null
+    $process.WaitForExit()
+    if (!(Until 30 { !(From $beside) })) { throw 'The new app still runs' }
+    Write-Host "Cut short $point. The app is there: $(Test-Path $app)"
+}
+Cut 'while it unpacks' { Test-Path "$beside\new\runtime" }
+if ((Files) -cne $old) { $problems += 'A setup that was cut short while it unpacked changed the old app' }
+Cut 'while the new app is tried' { From "$beside\new" }
+if ((Files) -cne $old) { $problems += 'A setup that was cut short while it tried the new app changed the old one' }
+# Something that stands in the new folder keeps it from being moved, so the setup waits between the two moves.
+foreach ($repair in 'login','setup') {
+    $script:holds = $null
+    Cut "between the two moves, before the next $repair" {
+        if (!$script:holds -and (From "$beside\new")) { $script:holds = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory "$beside\new\app" -PassThru -WindowStyle Hidden }
+        !(Test-Path $app)
+    }
+    $holds.Kill(); $holds.WaitForExit()
+    if (Test-Path $app) { throw 'Not between the two moves' }
+    if ($repair -eq 'login') {
+        Login
+        if (!(Test-Path $app) -or (Files) -cne $old) { $problems += 'The next login does not bring the old app back' }
+        if ((Test-Path $beside) -or $shell.CreateShortcut($menu).TargetPath -notlike '*\zerohead.exe') { $problems += 'The next login leaves something behind' }
+    } else {
+        Run-App $setup '/P /UPDATE'
+        Window
+        if ((Test-Path $beside) -or (Test-Path "$app\zerohead.exe") -or (Get-ItemProperty $once).'zerohead-repair') { $problems += 'The next setup leaves something behind' }
+    }
+}
+# And when only Windows was not told yet: its menu still names the program of before.
+$link = $shell.CreateShortcut($menu); $link.TargetPath = "$app\zerohead.exe"; $link.Save()
+Set-ItemProperty $key DisplayVersion '0.41.0'
+if (!(Test-Path $once)) { New-Item $once | Out-Null }
+Set-ItemProperty $once 'zerohead-repair' "`"$env:LOCALAPPDATA\zerohead-desktop\$($index.version)-zerohead-app-update.exe`" --repair `"$beside`""
+Login
+if ($shell.CreateShortcut($menu).TargetPath -ne "$app\zerohead-desktop.exe" -or (Get-ItemProperty $key).DisplayVersion -ne $index.version) { $problems += 'After a login the menu still names the old app' }
+Window
+
+# Links in the app's folder and in the place of the old app's data. What they point to is somebody else's.
+$else = (New-Item -Type Directory "$work\somebody else's").FullName
+Set-Content "$else\page.md" 'keep me'
+New-Item -Type Junction "$app\app\linked" -Target $else | Out-Null
+New-Item -Type Junction "$env:APPDATA\app.zerohead.desktop" -Target $else | Out-Null
+New-Item -Type Directory "$env:LOCALAPPDATA\app.zerohead.desktop\EBWebView" -Force | Out-Null
+Run-App "$app\uninstall.exe" '/S'
+if ((Get-Content "$else\page.md" -ErrorAction SilentlyContinue) -ne 'keep me') { $problems += 'The uninstaller deleted what a link points to' }
+foreach ($path in $app,"$env:LOCALAPPDATA\app.zerohead.desktop","$env:APPDATA\app.zerohead.desktop") { if (Test-Path $path) { $problems += "Left behind: $path" } }
+if ((State) -cne $before) { throw 'Changed the data' }
+
 # A virus scanner took the updater out of the new app. The check that decides whether an update stays must see it.
 Run-App $setup '/S'
 Remove-Item "$app\app\resources\zerohead-app-update.exe"
@@ -73,7 +142,6 @@ Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue
 
 # An update was cut short while it was tried, and the person removes the app before the next login.
 Run-App $setup '/S'
-$once = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 $left = "$env:LOCALAPPDATA\Programs\.zerohead-abc123"
 $helper = "$work\zerohead-desktop\helper.exe"
 New-Item -Type Directory "$left\previous","$work\zerohead-desktop" | Out-Null
@@ -91,7 +159,6 @@ Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
 # The app's own question when somebody uninstalls. Esc is "Keep it", Ctrl+Enter is "Remove" and then "Close".
 Add-Type -AssemblyName System.Windows.Forms
-$shell = New-Object -ComObject WScript.Shell
 $asked = $false
 function Answer($keys, $programs) {
     $script:asked = $false
@@ -113,6 +180,15 @@ function Answer($keys, $programs) {
     if (!$answered) { return 'no answer' } elseif ($gone) { return 'gone' } else { return 'there' }
 }
 Run-App $setup '/S'
+$process = Start-Process "$app\zerohead-desktop.exe" '--remove' -PassThru
+$null = $process.Handle
+$answered = Until 120 {
+    $window = Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($window) { Start-Sleep -Seconds 2; try { if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') } } catch { Write-Host "No keys: $_" } }
+    $process.HasExited
+}
+Write-Host "Keep it, asked without the uninstaller: $answered, exit code $(if ($answered) { $process.ExitCode })"
+if (!$answered) { Get-Process zerohead-desktop | Stop-Process -Force }
 $kept = Answer '{ESC}' 1
 Write-Host "Keep it: the app is $kept"
 if ($kept -eq 'gone') { $problems += 'The person said Keep it, and the app was taken away all the same' }
@@ -126,7 +202,7 @@ if ($removed -eq 'there') { $problems += 'The person said Remove while the app w
 
 # A browser that was opened from the app stands in the folder the app stands in, and keeps it from being moved.
 Run-App $setup '/S'
-$folder = $shell.CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk").WorkingDirectory
+$folder = $shell.CreateShortcut($menu).WorkingDirectory
 Write-Host "The app starts in: $folder"
 if ($folder) {
     $browser = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory $folder -PassThru -WindowStyle Hidden
@@ -135,22 +211,19 @@ if ($folder) {
     $browser.Kill(); $browser.WaitForExit()
 }
 
-# The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person.
+# The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person, who is
+# asked, and the answer is Yes.
 Run-App $setup '/S'
 Copy-Item "$env:SystemRoot\System32\where.exe" "$app\zerohead-desktop.exe" -Force
 Start-Process "$app\uninstall.exe"
-if (!(Until 60 { !(Test-Path "$app\uninstall.exe") })) { $problems += 'An app that does not start cannot be removed' }
+$removed = Until 60 {
+    try { if ($shell.AppActivate('zerohead Uninstall')) { [System.Windows.Forms.SendKeys]::SendWait('y') } } catch { Write-Host "No keys: $_" }
+    Start-Sleep -Milliseconds 500
+    !(Test-Path "$app\uninstall.exe")
+}
+if (!$removed) { $problems += 'An app that does not start cannot be removed' }
+if ((State) -cne $before) { throw 'Changed the data' }
 Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
 Remove-Item $app,$key -Recurse -Force -ErrorAction SilentlyContinue
 
-# The last update of the Tauri app, which starts by itself while the window is closed, and the computer is switched off.
-Run-App "$work\old.exe" '/S'
-$process = Start-Process $setup '/P /UPDATE' -PassThru
-if (!(Until 120 { $process.HasExited -or !(Test-Path "$app\zerohead.exe") })) { throw 'The new setup did nothing' }
-if ($process.HasExited) { throw 'Too quick to cut short' }
-$process.Kill(); $process.WaitForExit()
-Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue
-if (!(Test-Path "$app\zerohead.exe") -and (!(Test-Path "$app\zerohead-desktop.exe") -or (Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -ne 0)) {
-    $problems += 'A setup that was cut short leaves neither the old app nor the new one'
-}
 if ($problems) { throw ($problems -join '. ') }

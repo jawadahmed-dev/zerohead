@@ -32,11 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lock.lock()?;
     }
     #[cfg(windows)]
-    if ceiling == "--repair" {
-        let dir = PathBuf::from(args.next().ok_or("missing working folder")?);
-        let app = windows_app()?;
-        desktop::repair(&app, &dir)?;
-        return Ok(());
+    if let Some(step @ ("--repair" | "--setup-begin" | "--setup")) = ceiling.to_str() {
+        return windows_step(step, args.next());
     }
     if ceiling == "--clean" {
         if let Some(path) = args.next() {
@@ -88,10 +85,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     arrange_repair(staged.directory())?;
     let result = staged.replace();
     #[cfg(windows)]
-    if desktop::launcher(&app).is_file() {
-        let _ = registry()
-            .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
-            .status();
+    if desktop::starts(&app) {
+        forget_repair();
         if result.is_ok() {
             let _ = registry()
                 .args([
@@ -164,6 +159,55 @@ fn registry() -> Command {
     let mut command = Command::new("reg.exe");
     command.stdout(Stdio::null()).creation_flags(0x08000000); // CREATE_NO_WINDOW
     command
+}
+
+/// What the setup program and the next login after a cut need. The setup is bundle/installer.nsi.
+#[cfg(windows)]
+fn windows_step(
+    step: &str,
+    word: Option<std::ffi::OsString>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::windows::process::CommandExt;
+    let app = windows_app()?;
+    match step {
+        "--repair" => {
+            desktop::repair(&app, &PathBuf::from(word.ok_or("missing working folder")?))?;
+            // The setup can have been cut short before Windows knew the app by its new names.
+            let uninstaller = app.join("uninstall.exe");
+            if desktop::launcher(&app).is_file() && uninstaller.is_file() {
+                // NSIS takes the folder only without quotes and as the last word.
+                Command::new(uninstaller)
+                    .args(["/S", "/REGISTER"])
+                    .raw_arg(format!("_?={}", app.display()))
+                    .status()?;
+            }
+        }
+        "--setup-begin" => desktop::setup::begin(&app)?,
+        _ => {
+            let version = word.ok_or("missing version")?;
+            let version = version.to_str().ok_or("invalid version")?;
+            match desktop::setup::finish(&app, version, arrange_repair) {
+                // The setup says these two in different words.
+                Ok(false) => std::process::exit(2),
+                // The login looks again until the setup has told Windows about the app.
+                Ok(true) => {}
+                Err(error) => {
+                    if desktop::starts(&app) {
+                        forget_repair();
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn forget_repair() {
+    let _ = registry()
+        .args(["delete", RUN_ONCE, "/v", "zerohead-repair", "/f"])
+        .status();
 }
 
 #[cfg(windows)]

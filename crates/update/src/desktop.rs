@@ -48,7 +48,8 @@ impl Updater {
         self
     }
 
-    /// Download into a fresh sibling. No installed file changes before `replace`.
+    /// Download into a fresh sibling, and see there that it opens. No installed file changes before
+    /// `replace`, so a computer that is switched off meanwhile still has the app it had.
     pub fn stage_app(&self, release: &Release, app: &Path) -> io::Result<Staged> {
         let suffix = suffixes(PLATFORM).and_then(|s| s.last());
         if self.platform != format!("desktop-{PLATFORM}")
@@ -89,12 +90,13 @@ impl Updater {
         if !launcher(&new).is_file() || !is_ours(&new)? {
             return Err(io::Error::other("missing launcher"));
         }
+        let before = launcher(app).metadata()?.modified()?;
+        probe(&new, &release.version.to_string())?;
         Ok(Staged {
             work,
             new,
             app: app.to_owned(),
-            before: launcher(app).metadata()?.modified()?,
-            version: release.version.to_string(),
+            before,
         })
     }
 }
@@ -135,7 +137,6 @@ pub struct Staged {
     new: PathBuf,
     app: PathBuf,
     before: std::time::SystemTime,
-    version: String,
 }
 
 const OWNER: &str = "zerohead-staging-v1";
@@ -151,8 +152,7 @@ fn belongs(dir: &Path, app: &Path) -> bool {
         && fs::read(dir.join(OWNER)).is_ok_and(|bytes| bytes == app.as_os_str().as_encoded_bytes())
 }
 
-/// Only under the helper lock. A name alone never authorizes deletion, and a
-/// backup that could not be restored is left for manual recovery.
+/// Only under the helper lock. A name alone never authorizes deletion.
 pub fn clean(app: &Path) -> io::Result<()> {
     if app.is_symlink() || !launcher(app).is_file() {
         return Err(io::Error::other("missing app"));
@@ -160,25 +160,73 @@ pub fn clean(app: &Path) -> io::Result<()> {
     let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
     for entry in fs::read_dir(parent)?.flatten() {
         let path = entry.path();
-        if belongs(&path, app) && !path.join("keep").try_exists().unwrap_or(true) {
+        if belongs(&path, app) {
             let _ = fs::remove_dir_all(path);
         }
     }
     Ok(())
 }
 
+/// Puts the app back that was moved away when the computer was switched off.
 #[cfg(windows)]
 pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
     let previous = dir.join("previous");
-    if !app.try_exists()?
-        && belongs(dir, app)
-        && !previous.is_symlink()
-        && launcher(&previous).is_file()
-    {
+    if !app.try_exists()? && belongs(dir, app) && !previous.is_symlink() && starts(&previous) {
         fs::rename(previous, app)?;
         let _ = fs::remove_dir_all(dir);
     }
     Ok(())
+}
+
+/// The app of before was made with Tauri, and its program has another name.
+#[cfg(windows)]
+pub fn starts(app: &Path) -> bool {
+    launcher(app).is_file() || app.join("zerohead.exe").is_file()
+}
+
+/// The setup program for Windows works beside the app too, in a folder that `clean` knows.
+#[cfg(windows)]
+pub mod setup {
+    use super::*;
+
+    fn folder(app: &Path) -> PathBuf {
+        app.with_file_name(".zerohead-setup1")
+    }
+
+    /// Repairs what an earlier setup left when it was cut short, and makes room to unpack into.
+    pub fn begin(app: &Path) -> io::Result<()> {
+        let work = folder(app);
+        repair(app, &work)?;
+        if work.is_symlink() {
+            fs::remove_dir(&work)?;
+        } else if work.try_exists()? {
+            fs::remove_dir_all(&work)?;
+        }
+        fs::create_dir_all(&work)?;
+        fs::write(work.join(OWNER), app.as_os_str().as_encoded_bytes())
+    }
+
+    /// False when the new app does not open here. Nothing was moved then. `arrange` gets the folder
+    /// that the next login has to look at, right before the first move.
+    pub fn finish(
+        app: &Path,
+        version: &str,
+        arrange: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<bool> {
+        let work = folder(app);
+        let new = work.join("new");
+        if !belongs(&work, app) || new.is_symlink() {
+            return Err(io::Error::other("not unpacked by this setup"));
+        }
+        if probe(&new, version).is_err() {
+            let _ = fs::remove_dir_all(work);
+            return Ok(false);
+        }
+        arrange(&work)?;
+        swap(app, &new, &work.join("previous"))?;
+        let _ = fs::remove_dir_all(work);
+        Ok(true)
+    }
 }
 
 impl Staged {
@@ -192,44 +240,36 @@ impl Staged {
         if launcher(&self.app).metadata()?.modified()? != self.before || !is_ours(&self.app)? {
             return Err(io::Error::other("the app changed while waiting"));
         }
-        let work = self.work.keep();
-        let check = || probe(&self.app, &self.version);
         #[cfg(unix)]
-        let result = {
+        {
             use rustix::fs::{CWD, RenameFlags, renameat_with};
             // An interrupted exchange always leaves one complete app at the original path.
-            let exchange = || renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE);
-            exchange()?;
-            let result = check();
-            if result.is_err()
-                && let Err(err) = exchange()
-            {
-                let _ = fs::write(work.join("keep"), b"rollback failed");
-                return Err(err.into());
-            }
-            result
-        };
+            renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE)?;
+        }
         #[cfg(windows)]
-        let result = {
-            let old = work.join("previous");
-            move_folder(&self.app, &old)?;
-            if let Err(error) = move_folder(&self.new, &self.app) {
-                move_folder(&old, &self.app)?;
-                return Err(error);
-            }
-            let result = check();
-            if result.is_err() {
-                if let Err(error) = move_folder(&self.app, &self.new) {
-                    let _ = fs::write(work.join("keep"), b"rollback failed");
-                    return Err(error);
-                }
-                move_folder(&old, &self.app)?;
-            }
-            result
-        };
-        let _ = fs::remove_dir_all(work);
-        result
+        {
+            // Between the two moves there is no app, and `repair` needs this folder then.
+            let work = self.work.keep();
+            swap(&self.app, &self.new, &work.join("previous"))?;
+            let _ = fs::remove_dir_all(work);
+        }
+        Ok(())
     }
+}
+
+/// `previous` is the only copy of the old app between the two moves, and stays when it cannot be put back.
+#[cfg(windows)]
+fn swap(app: &Path, new: &Path, previous: &Path) -> io::Result<()> {
+    let had = app.try_exists()?;
+    if had {
+        move_folder(app, previous)?;
+    }
+    move_folder(new, app).or_else(|error| {
+        if had {
+            move_folder(previous, app)?;
+        }
+        Err(error)
+    })
 }
 
 #[cfg(windows)]

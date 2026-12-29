@@ -55,6 +55,51 @@ fn interrupted_move_is_repaired_once_and_never_over_an_installed_app() {
     assert!(!work.exists());
 }
 
+/// The setup unpacks beside the app, so what was there starts until the very end, and also when the
+/// computer was switched off between the two moves. The app of before is called `zerohead.exe`.
+#[cfg(windows)]
+#[test]
+fn a_setup_that_was_cut_short_leaves_the_app_that_was_there() {
+    use zerohead_update::desktop::{repair, setup};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead-desktop");
+    let work = root.path().join(".zerohead-setup1");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("zerohead.exe"), "old").unwrap();
+    let old = || fs::read_to_string(app.join("zerohead.exe")).unwrap() == "old";
+    let unpack = || {
+        setup::begin(&app).unwrap();
+        fs::create_dir(work.join("new")).unwrap();
+        fs::write(work.join("new/part"), "half").unwrap();
+    };
+
+    // While it unpacks. The next setup starts afresh.
+    unpack();
+    assert!(old());
+    unpack();
+    // Between the moves. The next login puts it back, and so does the next setup.
+    for next_setup in [false, true] {
+        fs::rename(&app, work.join("previous")).unwrap();
+        if next_setup {
+            setup::begin(&app).unwrap();
+            assert!(work.exists() && !work.join("new").exists());
+        } else {
+            repair(&app, &work).unwrap();
+            assert!(!work.exists());
+            unpack();
+        }
+        assert!(old());
+    }
+    // What does not open is thrown away, and nothing was moved for it.
+    unpack();
+    assert!(!setup::finish(&app, "1.2.3", |_| panic!("moved")).unwrap());
+    assert!(old() && !work.exists());
+    // A folder that this setup did not make is none of its business.
+    fs::create_dir_all(work.join("new")).unwrap();
+    assert!(setup::finish(&app, "1.2.3", |_| Ok(())).is_err());
+    assert!(old() && work.exists());
+}
+
 fn publish(bucket: &Bucket, system: &str, version: &str, payload: &[u8]) -> PathBuf {
     let platform = format!("desktop-{system}");
     let mut latest = format!("version={version}\napp_version={version}\n");
@@ -116,7 +161,7 @@ fn only_the_signed_update_payload_of_this_system() {
 }
 
 /// Only in desktop-build.yml. Apply the actual installer twice. A signed release whose
-/// window reports the wrong version must give us back the exact original installation.
+/// window reports the wrong version must not touch the installation.
 #[test]
 #[ignore = "needs a packaged app and a display on a clean runner"]
 fn installed_app() {
@@ -136,17 +181,13 @@ fn installed_app() {
             panic!()
         };
         let before = app.metadata().unwrap().modified().unwrap();
-        let staged = updater.stage_app(&found, &app).unwrap();
+        let staged = updater.stage_app(&found, &app);
         assert_eq!(app.metadata().unwrap().modified().unwrap(), before);
-        let result = staged.replace();
         if target == version {
-            result.unwrap();
+            staged.unwrap().replace().unwrap();
         } else {
-            assert_eq!(
-                result.unwrap_err().to_string(),
-                "the new window did not open"
-            );
-            assert_eq!(app.metadata().unwrap().modified().unwrap(), before);
+            let error = staged.err().unwrap().to_string();
+            assert_eq!(error, "the new window did not open");
         }
         fs::write(file, b"bad download").unwrap();
         assert!(updater.stage_app(&found, &app).is_err());
