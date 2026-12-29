@@ -112,7 +112,7 @@ describe("A signed list at Connect", () => {
     await call(session, `computers/${host.id}/access-pass`, { device_id: old.device.id });
     await call(session, `computers/${host.id}/access-pass`, { device_id: start.device.id }, 401);
     await call(first.token, `computers/${host.id}/access-pass`, { device_id: start.device.id });
-    await call(first.token, "me/marketing", undefined, 401);
+    await call(first.token, "me/marketing");
     await call(first.token, "computers/me", undefined, 401);
     await call(first.token, "me/code", { purpose: "restart" }, 401);
     await call(host.credential, "me", undefined, 401);

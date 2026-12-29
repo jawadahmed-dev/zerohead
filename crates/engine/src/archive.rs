@@ -144,6 +144,16 @@ impl Engine {
     /// company. It only deletes. A company that cannot be read is logged and skipped. Returns how
     /// many were deleted.
     pub fn sweep_archived_at(&self, now: i64) -> Result<usize> {
+        if self.inner.store.restore_marked()
+            || self
+                .inner
+                .store
+                .agent_holds()?
+                .iter()
+                .any(|hold| hold.reason == zerohead_core::HoldReason::Restored)
+        {
+            return Ok(0);
+        }
         let mut deleted = 0;
         for company in self.inner.store.list_companies()? {
             let due = match self

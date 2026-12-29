@@ -5,9 +5,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -15,6 +18,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalFocusManager
@@ -68,18 +72,25 @@ internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> 
     val keys = LocalDesk.current?.keys ?: return this
     val focus = LocalFocusManager.current
     val here = remember { FocusRequester() }
+    var inside by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         withFrameNanos {}
-        val _ = here.requestFocus()
-        // With the mouse in use only a field takes it, and with the keyboard the first thing there is.
-        val _ = focus.moveFocus(FocusDirection.Next)
+        val level = keys.dialogs
+        // Again when another dialog over this one took the focus with it, or its keys would reach nobody.
+        snapshotFlow { keys.dialogs }.collect { open ->
+            withFrameNanos {}
+            if (open != level || inside) return@collect
+            val _ = here.requestFocus()
+            // With the mouse in use only a field takes it, and with the keyboard the first thing there is.
+            val _ = focus.moveFocus(FocusDirection.Next)
+        }
     }
     return onPreviewKeyEvent { event ->
         val own = more.entries.firstOrNull { keys.pressed(it.key, event) }?.value
         if (own != null) true.also { own() }
         else if (!keys.pressed(Shortcut.CONFIRM, event)) false
         else true.also { main.press?.invoke() }
-    }.focusRequester(here).focusable()
+    }.onFocusChanged { inside = it.hasFocus }.focusRequester(here).focusable()
 }
 
 /** Pasting files or a picture gives them to [onFile]. Text goes on into the field. */

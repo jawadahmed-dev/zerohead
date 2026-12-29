@@ -359,7 +359,9 @@ async fn signed_in(
     ask_to_move(status, holds, &list)?;
 
     let mut trusted = device.filter(|device| device.right_in(&list) == Some(true));
-    let mut offer = host_offer(local, &address).await?;
+    // A link from before lists may be of another account. That one keeps its place and its key.
+    let anew = (status.account_id.as_ref()).is_some_and(|before| *before != me.id);
+    let mut offer = host_offer(local, &address, anew).await?;
     let key = |offer: &AccountHostOffer| {
         from_base64url(&offer.host_key).context("the offer cannot be read")
     };
@@ -373,8 +375,8 @@ async fn signed_in(
             let link = link_credential(local).await?;
             return attach(local, address, &me, link, &entries, accepts, holds).await;
         }
-        withdraw(local, &address).await?;
-        offer = host_offer(local, &address).await?;
+        withdraw(local, &address, anew).await?;
+        offer = host_offer(local, &address, anew).await?;
     }
     // A computer that the service knows with this key goes on as the same one.
     let known = status.service.as_deref() == Some(&address)
@@ -414,7 +416,7 @@ async fn signed_in(
         Ok(entries) => entries,
         Err(error) => {
             // The service has seen what it could put into a list. No list may have it from now on.
-            if shown && let Err(error) = withdraw(local, &address).await {
+            if shown && let Err(error) = withdraw(local, &address, anew).await {
                 println!(
                     "zerohead here could not take back what it offered: {}.",
                     safe(&error.to_string())
@@ -498,9 +500,10 @@ async fn link_credential(local: &Local) -> Result<(String, String)> {
     Ok((link.computer_id.clone(), link.credential.clone()))
 }
 
-async fn withdraw(local: &Local, service: &str) -> Result<()> {
+async fn withdraw(local: &Local, service: &str, anew: bool) -> Result<()> {
     let over = AccountWithdrawOfferParams {
         service: service.to_owned(),
+        anew: anew.then_some(true),
     };
     let Empty {} = local.call("account.withdraw_offer", &over).await?;
     Ok(())
@@ -529,11 +532,12 @@ fn ask_to_move(status: &AccountStatus, holds: &[AgentsHold], list: &TrustList) -
     Ok(())
 }
 
-async fn host_offer(local: &Local, service: &str) -> Result<AccountHostOffer> {
+async fn host_offer(local: &Local, service: &str, anew: bool) -> Result<AccountHostOffer> {
     let ask = AccountHostOfferParams {
         service: service.to_owned(),
         // The commands are no app that joins the computer.
         app: None,
+        anew: anew.then_some(true),
     };
     local.call("account.host_offer", &ask).await
 }

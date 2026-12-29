@@ -184,6 +184,20 @@ impl Engine {
         self.view_locked(company_id, &db, agent_id)
     }
 
+    /// One of them alone. A file holds at most 256 KiB, so its text always fits
+    /// [`OBSERVED_MAX_BYTES`]. Only the diff may be left out.
+    pub fn bot_file(
+        &self,
+        company_id: &CompanyId,
+        agent_id: &AgentId,
+        file: BotFile,
+    ) -> Result<BotFilesView> {
+        let guard = self.bot_lock(company_id, agent_id);
+        let _guard = lock(&guard);
+        let db = self.inner.store.company(company_id)?;
+        self.view_of(company_id, &db, agent_id, Some(file))
+    }
+
     /// Approves a text: the owner's own, or one its author may set without asking. It is used from
     /// now on, also when the file cannot be written.
     pub fn save_bot_file(
@@ -483,12 +497,25 @@ impl Engine {
         db: &CompanyDb,
         agent_id: &AgentId,
     ) -> Result<BotFilesView> {
+        self.view_of(company_id, db, agent_id, None)
+    }
+
+    fn view_of(
+        &self,
+        company_id: &CompanyId,
+        db: &CompanyDb,
+        agent_id: &AgentId,
+        only: Option<BotFile>,
+    ) -> Result<BotFilesView> {
         let agent = db.get_agent(agent_id)?;
         let checked = self.compare_locked(company_id, db, &agent)?;
         let reviews = db.bot_file_reviews(agent_id)?;
         let mut left = OBSERVED_MAX_BYTES;
         let mut files = Vec::new();
         for checked in checked {
+            if only.is_some_and(|only| only != checked.file) {
+                continue;
+            }
             let approved = db.bot_file(agent_id, text_of(checked.file))?.text;
             files
                 .push(self.file_info(company_id, agent_id, checked, approved, &reviews, &mut left));
