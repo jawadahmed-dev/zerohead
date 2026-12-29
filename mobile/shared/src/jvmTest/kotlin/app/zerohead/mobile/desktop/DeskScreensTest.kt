@@ -159,7 +159,7 @@ class DeskScreensTest {
 
     private fun TestPhone.findField() =
         ui.onAllNodes(hasContentDescription("Find in this chat") and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).onFirst()
-            .fetchSemanticsNode().boundsInRoot
+            .fetchSemanticsNode().boundsInRoot.let { it.left to it.right }
 
     private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).fetchSemanticsNodes().last().boundsInRoot.center
 

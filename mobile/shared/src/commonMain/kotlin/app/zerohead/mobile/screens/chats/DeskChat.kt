@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
@@ -163,7 +164,7 @@ internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: D
                 }
             },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 40.dp), Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { Input(query, { query = it }, "Find in this chat", Modifier.focusRequester(field), placeholder = "Find in this chat") }
             // As wide with any words, so that the field stays as it is while somebody types.
             Note(
