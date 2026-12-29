@@ -89,7 +89,26 @@ class RemovalTest {
             assertTrue(chosen.there && (chosen.free ?: 0) > 0)
             assertEquals(file.toString(), chosen.path)
             assertFalse(computer.chosenFile("here", folder.resolve("b.zerohead")).there)
-            assertEquals("/data", DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/data\"}"), Os.WINDOWS) {}.home("wsl/Ubuntu"))
+            val windows = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/home/jo/data\"}"), Os.WINDOWS) {}
+            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.home("wsl/Ubuntu"))
+            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.remove("wsl/Ubuntu", false).home)
+        }
+    }
+
+    @Test
+    fun anotherComputerIsNeverTakenForThisOne() = runBlocking {
+        DesktopPlatform(folder, "0.42.0").use { platform ->
+            platform.settings.set("kept", "yes")
+            val computer = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/data\"}"), Os.LINUX) {}
+            for (away in listOf("computer-of-the-account", "", "Here")) {
+                assertFailsWith<IllegalArgumentException> { computer.remove(away, true) }
+                assertFailsWith<IllegalArgumentException> { computer.home(away) }
+                assertFailsWith<IllegalArgumentException> { computer.target(away, "a.zerohead") }
+                assertFailsWith<IllegalArgumentException> { computer.source(away) }
+                assertFailsWith<IllegalArgumentException> { computer.forget(away, true, true) }
+            }
+            assertTrue(asked.isEmpty())
+            assertEquals("yes", platform.settings.get("kept"))
         }
     }
 

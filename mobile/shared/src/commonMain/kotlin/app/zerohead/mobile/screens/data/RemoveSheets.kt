@@ -20,6 +20,7 @@ import app.zerohead.mobile.desktop.Desk
 import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.Place
+import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.AlertTone
@@ -40,9 +41,6 @@ import app.zerohead.mobile.rpc.start
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
-
-/** The zerohead of this system itself, and not one in Linux on Windows (`LocalFinder`). */
-private const val THIS_SYSTEM = "here"
 
 /** Asked from outside the app, by an uninstaller. [end] is told once whether zerohead was removed. */
 fun Desk.askToRemove(end: (removed: Boolean) -> Unit) {
@@ -100,11 +98,11 @@ private fun RemoveSheets(desk: Desk, removal: Removal, place: Place?, others: Li
     if (saves && computer != null) return SaveSheet(computer, removal.place) { saves = false }
     when (removal.step) {
         Removal.Step.ASK -> Ask(
-            removal, home, companies, asked, computer, mine, data.account, others, ::close,
+            removal, home, companies, asked, computer, mine, data.account, others, { close() },
             save = { mine.saving = mine.saving?.takeIf { it.going || it.done }; saves = true },
         ) { if (removal.data) removal.step = Removal.Step.SURE else go() }
         Removal.Step.SURE -> Sure(companies, mine, { removal.step = Removal.Step.ASK }) { go() }
-        Removal.Step.ACCOUNT -> AccountTrouble(removal, ::close) { go(withoutAccount = true) }
+        Removal.Step.ACCOUNT -> AccountTrouble(removal, { close() }) { go(withoutAccount = true) }
         Removal.Step.WORKING -> Sheet("Removing zerohead", {}, tone = SheetTone.CALM, busy = true) { Loading("Stopping it and taking it away…") }
         Removal.Step.DONE -> Gone(removal, desk) {
             // Without its zerohead this app has nothing to show. One in Linux was not the only one.
@@ -239,6 +237,10 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
             SelectionContainer { Lines(left) }
         }
         removal.accountLeft?.let { Alert("Your account $it still names this computer, because it could not be told. Take it off from another device of yours, under Account and devices.", Modifier.padding(top = 14.dp), AlertTone.WARNING) }
+        // The app is signed in for the zerohead beside it, so it cannot sign for another one.
+        desk.data.account?.email?.takeIf { removal.place != THIS_SYSTEM }?.let {
+            Alert("If your account $it names this one too, take it off under Account and devices.", Modifier.padding(top = 14.dp), AlertTone.WARNING)
+        }
         val last = if (removal.bySystem) "The app itself goes next." else desk.data.computer.lastStep.takeIf { removal.place == THIS_SYSTEM }
         if (last != null) TicketText(last)
     }

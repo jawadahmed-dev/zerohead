@@ -116,7 +116,7 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
         // It can be closed while the file is read, which stops that.
         error = work.error ?: going?.problem,
         out = { PlainButton("Cancel", onClick = onClose) },
-        main = { MainButton(if (work.busy) "Opening…" else "Open the file", enabled = !work.busy, onClick = ::look) },
+        main = { MainButton(if (work.busy) "Opening…" else "Open the file", enabled = !work.busy) { look() } },
     ) {
         val choosing = rememberWork()
         Field("File", error = choosing.error ?: "Choose the file.".takeIf { tried && chosen == null }) {
@@ -131,7 +131,7 @@ private fun SetUpSheet(computer: Computer, place: String, mine: PlaceData, onClo
             }
         }
         Field("Its password", error = wrongPassword ?: "Type the password of the file.".takeIf { tried && password.text.isEmpty() }) {
-            PasswordInput(password, "Its password", enabled = !work.busy, onGo = ::look)
+            PasswordInput(password, "Its password", enabled = !work.busy) { look() }
         }
         if (work.busy) {
             Note("Reading all of it, to be sure that it is whole. A large file takes a few minutes.", Modifier.padding(top = 14.dp))

@@ -324,6 +324,23 @@ it("rejects old starts, ends other sessions and lets only an approver discard a 
   await f.call(h.credential, "trust", undefined, 401);
 });
 
+it("lets a computer that a restart left behind give up its own place, and never a listed one", async () => {
+  const f = await fixture();
+  await f.begin();
+  const h = await f.host(f.first.token);
+  const link = await f.first.sign(3, h.record, f.list);
+  await f.call(f.first.token, "trust/entries", { entries: [link.entry] });
+  await f.call(h.credential, "computers/me/hook", {}, 201);
+  expect((await f.call(h.credential, "computers/me", undefined, 409, "DELETE")).error.code).toBe("approval_needed");
+  const next = await candidate(f.user);
+  const wait = await f.call(f.session, "trust/restart", { ...next.input, code: await f.code("restart") });
+  await runTrustCron(env, wait.restart.at);
+  await f.call(h.credential, "computers/me", undefined, 200, "DELETE");
+  expect(await f.call(next.first.token, "computers?waiting=1")).toMatchObject({ computers: [] });
+  expect(await db.prepare(`SELECT 1 FROM hooks WHERE computer_id = ?`).bind(h.id).first()).toBeNull();
+  await f.call(h.credential, "computers/me", undefined, 401);
+});
+
 it("returns a committed approval to a late poll before and after cleanup", async () => {
   const f = await fixture();
   await f.begin();

@@ -153,7 +153,7 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
         "Save everything to a file", onClose, "All your companies in one locked file: to keep, or to take to another computer.", busy = work.busy,
         error = work.error ?: mine.saving?.problem,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = onClose) },
-        main = { MainButton(if (work.busy) "Starting…" else "Save", enabled = plan != null && !work.busy && !choosing.busy, onClick = ::save) },
+        main = { MainButton(if (work.busy) "Starting…" else "Save", enabled = plan != null && !work.busy && !choosing.busy) { save() } },
     ) {
         val counted = plan
         val trouble = problem
@@ -163,7 +163,7 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
             TicketText("${counted.companies.joinToString(", ")}. The file will be about ${sizeWords(counted.bytes)}.")
             Field("Where", error = choosing.error ?: wrongFile?.takeIf { tried || chosen != null }, hint = "A USB disk or a folder that is copied elsewhere is safest.") {
                 if (chosen != null) SelectionContainer { Text(chosen.shown, Modifier.padding(vertical = 6.dp)) }
-                OutlineButton(if (chosen == null) "Choose a place…" else "Choose another place…", enabled = !work.busy && !choosing.busy, onClick = ::choose)
+                OutlineButton(if (chosen == null) "Choose a place…" else "Choose another place…", enabled = !work.busy && !choosing.busy) { choose() }
             }
             Field("Password", error = wrongWord?.takeIf { tried }, hint = "At least $LEAST_PASSWORD characters.", action = {
                 PlainButton("Suggest one", enabled = !work.busy && !choosing.busy) {
@@ -180,7 +180,7 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
                 Note("Write it down, or keep it in a password manager.", Modifier.padding(vertical = 6.dp))
                 CopySetting("Copy it", it)
             }
-            Field("Password again", error = wrongAgain?.takeIf { tried }) { PasswordInput(second, "Password again", enabled = !work.busy, onGo = ::save) }
+            Field("Password again", error = wrongAgain?.takeIf { tried }) { PasswordInput(second, "Password again", enabled = !work.busy) { save() } }
             Alert(WITHOUT_THE_PASSWORD, Modifier.padding(top = 14.dp), AlertTone.WARNING)
             Label("If an agent is at work", top = 18.dp)
             Choice("Let running work finish", "New work waits until the file is written.", !stop, !work.busy) { stop = false }

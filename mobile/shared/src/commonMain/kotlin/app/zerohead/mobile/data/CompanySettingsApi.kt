@@ -21,12 +21,13 @@ class CompanySettingsApi internal constructor(private val company: CompanyApi) {
     suspend fun saveFallback(chain: List<FallbackTarget>): CompanySettings =
         save { put("default_fallback_chain", WireJson.encodeToJsonElement(chain)) }
 
-    suspend fun export(dryRun: Boolean, handoffs: Boolean, templates: Boolean, strict: Boolean): CompanyExport =
+    suspend fun export(dryRun: Boolean, handoffs: Boolean, templates: Boolean, strict: Boolean, /** Where the computer writes it. Only for an app on that computer. */ to: String? = null): CompanyExport =
         company.read("companies.export") {
             put("dry_run", dryRun)
             put("include_handoffs", handoffs)
             put("include_task_templates", templates)
             put("strict", strict)
+            to?.let { put("out_path", it) }
         }.whole()
 
     suspend fun handoffs(): HandoffSettings = company.read("handoffs.settings").whole()

@@ -281,7 +281,7 @@ private fun ToolSettingSheet(agent: Agent, config: JsonObject, field: ToolSettin
     }
     Sheet(field.label, close, busy = work.busy, error = problem ?: work.error,
         out = { PlainButton("Cancel", enabled = !work.busy, onClick = close) },
-        main = { MainButton("Save", enabled = !work.busy, onClick = ::update) },
+        main = { MainButton("Save", enabled = !work.busy, onClick = { update() }) },
     ) {
         Note(field.hint)
         when (field.input) {

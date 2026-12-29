@@ -3,10 +3,8 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.performScrollToNode
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.model.AgentsHold
 import app.zerohead.mobile.screens.ANSWERS
@@ -17,6 +15,7 @@ import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.data.ChosenFile
 import app.zerohead.mobile.screens.data.DataAccount
 import app.zerohead.mobile.screens.data.NotReached
+import app.zerohead.mobile.screens.data.Removal
 import app.zerohead.mobile.screens.data.RemoveFailed
 import app.zerohead.mobile.screens.data.Removed
 import app.zerohead.mobile.screens.data.ThisComputer
@@ -43,6 +42,7 @@ internal class GivenComputer : ThisComputer {
     var fails: String? = null
     var left: List<String> = emptyList()
     val removed = mutableListOf<Boolean>()
+    val places = mutableListOf<String>()
     val forgot = mutableListOf<Boolean>()
     var quits = 0
     var keysGone: Boolean? = null
@@ -52,6 +52,7 @@ internal class GivenComputer : ThisComputer {
     override suspend fun remove(place: String, data: Boolean): Removed {
         fails?.let { throw RemoveFailed(it) }
         removed += data
+        places += place
         return Removed("/home/jo/.local/share/zerohead", left)
     }
     override fun forget(place: String, data: Boolean, keys: Boolean) {
@@ -115,29 +116,26 @@ private const val PASSWORD = "a long password"
 
 class DataScreensTest {
     private fun inEveryLook(answers: Map<String, String>, local: () -> GivenComputer = ::GivenComputer, gate: () -> AccountGate = { NoAccountYet }, test: TestPhone.(TestDesk, GivenComputer, (String) -> Unit) -> Unit) {
-        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) {
+        // The windows of `everyWindow`, which knows of one picture for each and not of a whole way through.
+        fun one(width: Int, height: Int, look: TestLook, design: String) {
             val computer = local()
-            openDesk(answers, look, chosen = mapOf("zerohead.design" to design), local = computer, gate = gate()) { at ->
+            openDesk(answers, look, width, height, mapOf("zerohead.design" to design), local = computer, gate = gate()) { at ->
                 test(at, computer) { name ->
-                    picture("$name-$design-${look.file}")
-                    check("$name, $design ${look.file}")
+                    val words = "$name-$width-$design-${look.file}"
+                    picture(words)
+                    check(words)
                 }
             }
         }
+        for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) one(1280, 800, look, design)
+        one(1000, 700, TestLook.LIGHT, "ashfall")
+        one(1920, 1080, TestLook.DARK, "photocopy")
     }
 
     private fun TestPhone.openYourData() {
         press("Settings")
         see("Theme, run limits")
-        down("Remove zerohead from this computer…")
-    }
-
-    /** Scrolls to [text] in whichever list has it: the sidebar is one too. */
-    private fun TestPhone.down(text: String) {
-        val lists = ui.onAllNodes(hasScrollToNodeAction())
-        ui.waitUntil("“$text” in a list", 10_000) {
-            lists.fetchSemanticsNodes().indices.any { at -> runCatching { lists[at].performScrollToNode(hasText(text)) }.isSuccess }
-        }
+        scrollLast("Remove zerohead from this computer…")
     }
 
     private fun TestPhone.openSave() {
@@ -559,6 +557,44 @@ class DataScreensTest {
             press("Remove it anyway")
             see("zerohead is removed")
         }
+    }
+
+    @Test
+    fun oneInLinuxGoesAloneAndTheAccountIsNamed() {
+        val account = GivenAccount()
+        val local = GivenComputer()
+        val linux = Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { error("it does not run") }
+        openDesk(DATA, local = local, gate = GateWith(account), more = listOf(linux), chosen = mapOf("zerohead.computer" to "here")) { at ->
+            see("need you")
+            main { at.desk.data.removal = Removal("wsl/Ubuntu", bySystem = false) }
+            see("Remove zerohead from this computer?")
+            assertFalse(has("taken off your account"), "this app cannot do that for it")
+            waitFor("the button") { presses("Remove") && enabled("Remove") }
+            press("Remove")
+            see("zerohead is removed")
+            see("If your account jo@acme.example names this one too")
+            picture("remove-linux")
+            check("one in Linux is removed")
+            assertEquals(listOf("wsl/Ubuntu"), local.places)
+            assertEquals(0, account.left)
+            press("Close")
+            gone("zerohead is removed")
+            assertEquals(0, local.quits)
+        }
+    }
+
+    @Test
+    fun ctrlEnterSavesWhatIsWrittenNow() = openDesk(DATA, local = GivenComputer()) { at ->
+        openSave()
+        fill()
+        computer.answers["backup.status"] = computer.answers.getValue("backup.start")
+        key(at, Key.Enter, control = true)
+        see("Waiting for running work")
+        assertEquals("/media/usb/zerohead 2026-12-29.zerohead", sent("backup.start").word("path"))
+        // Still held: neither "Stop saving" nor stopping the work is pressed by it.
+        key(at, Key.Enter, control = true)
+        assertTrue(computer.params("backup.cancel").isEmpty())
+        assertEquals(1, computer.params("backup.start").size)
     }
 
     @Test

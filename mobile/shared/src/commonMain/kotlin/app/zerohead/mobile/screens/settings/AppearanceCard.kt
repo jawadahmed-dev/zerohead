@@ -31,7 +31,7 @@ fun AppearanceCard(appearance: Appearance) = SettingsCard("Appearance", Lucide.C
         }
     }
     Beside {
-        Note("Kept on this phone only.")
+        Note(if (Zh.desk) "Kept on this computer only." else "Kept on this phone only.")
         Check("Follow system", follows, { appearance.chooseTheme(if (it) ThemeChoice.SYSTEM else if (dark) ThemeChoice.DARK else ThemeChoice.LIGHT) })
     }
 }

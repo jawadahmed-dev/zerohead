@@ -4,21 +4,29 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTransferAction
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.draganddrop.DragAndDropTransferable
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.input.pointer.PointerIcon
 import app.zerohead.mobile.lib.MAX_MEDIA_BYTES
 import app.zerohead.mobile.lib.MEDIA_SELECTION_LIMIT
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.platform.SystemViewer
+import app.zerohead.mobile.platform.chooseFiles
+import app.zerohead.mobile.platform.chooseTarget
 import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.Cursor
+import java.awt.GraphicsEnvironment
 import java.awt.Image
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -98,5 +106,36 @@ private object ClipboardAndDrops : DeskFiles {
         // The names can only be read while the drop goes on, and the files whenever there is time.
         val files = runCatching { event.awtTransferable.files() }
         return { files.fold({ readFiles(it) }, { listOf(Result.failure(it)) }) }
+    }
+
+    override suspend fun keep(file: PhoneFile): Kept = withContext(Dispatchers.IO) {
+        Given(SystemViewer.write(file), file.mime in listOf("image/png", "image/jpeg", "image/gif"))
+    }
+
+    override fun copiedText(): String? = runCatching { content()?.takeIf { it.has(DataFlavor.stringFlavor) }?.getTransferData(DataFlavor.stringFlavor) as? String }.getOrNull()
+
+    override fun copy(file: Kept) = clipboard.setContents(file as Given, null)
+
+    override fun drag(file: Kept) = DragAndDropTransferData(DragAndDropTransferable(file as Given), listOf(DragAndDropTransferAction.Copy))
+
+    override val asks get() = !GraphicsEnvironment.isHeadless()
+
+    override suspend fun folder(title: String, from: String?): String? = chooseFolder(title, from)
+
+    override suspend fun file(title: String, endings: List<String>): String? = chooseFiles(title, endings, several = false).firstOrNull()?.path
+
+    override suspend fun target(title: String, name: String): String? = chooseTarget(title, name)?.path
+}
+
+/** A file for another program, and a picture also as the picture itself, for a document or a chat that wants that. */
+internal class Given(private val file: File, private val picture: Boolean) : Kept, Transferable {
+    override fun getTransferDataFlavors(): Array<DataFlavor> = listOfNotNull(DataFlavor.javaFileListFlavor, DataFlavor.imageFlavor.takeIf { picture }).toTypedArray()
+
+    override fun isDataFlavorSupported(flavor: DataFlavor) = flavor in transferDataFlavors
+
+    override fun getTransferData(flavor: DataFlavor): Any = when {
+        flavor == DataFlavor.javaFileListFlavor -> listOf(file)
+        flavor == DataFlavor.imageFlavor && picture -> ImageIO.read(file) ?: throw UnsupportedFlavorException(flavor)
+        else -> throw UnsupportedFlavorException(flavor)
     }
 }

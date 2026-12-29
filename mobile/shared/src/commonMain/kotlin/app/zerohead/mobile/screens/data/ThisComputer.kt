@@ -27,8 +27,10 @@ class RemoveFailed(message: String) : Exception(message)
 
 /**
  * What only an app on the computer itself can do about somebody's data. [place] is the `id` of a
- * `Place`: the zerohead of this system, or one in Linux on Windows. `jvmMain/…/removal/` has the
- * real one, and a test gives its own, so that nothing real is ever removed.
+ * `Place`: the zerohead of this system, or one in Linux on Windows. Any other is refused. Elsewhere
+ * `Here.onThisDisk` is asked before a dialog or a path. Here one in Linux may have them too, because
+ * each path is turned into the one that side knows. `jvmMain/…/removal/` has the real one, and a test
+ * gives its own, so that nothing real is ever removed.
  */
 interface ThisComputer {
     /** The system's dialog for where to save. Null when nothing was chosen. Fails in words when that place cannot be used. */
@@ -37,7 +39,7 @@ interface ThisComputer {
     /** The system's dialog for a file that was saved. */
     suspend fun source(place: String): ChosenFile?
 
-    /** The folder with the companies. Null when nobody knows it. */
+    /** The folder with the companies, as this system shows it. Null when nobody knows it. */
     suspend fun home(place: String): String?
 
     /** Removes the service and its program, and with [data] the companies too. Fails with [RemoveFailed]. */

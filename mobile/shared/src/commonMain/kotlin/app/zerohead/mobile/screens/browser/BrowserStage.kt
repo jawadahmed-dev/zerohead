@@ -2,6 +2,8 @@ package app.zerohead.mobile.screens.browser
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -25,18 +28,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +59,10 @@ import app.zerohead.mobile.data.BrowserChanges
 import app.zerohead.mobile.data.BrowserFrame
 import app.zerohead.mobile.data.browser
 import app.zerohead.mobile.data.words
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.PageKeys
+import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.mouse
 import app.zerohead.mobile.lib.PageInput
 import app.zerohead.mobile.lib.PageView
 import app.zerohead.mobile.model.BrowserSession
@@ -62,6 +74,8 @@ import app.zerohead.mobile.parts.Sides
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlin.io.encoding.Base64
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -76,8 +90,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.decodeToImageBitmap
-import kotlin.io.encoding.Base64
-import kotlin.math.roundToInt
 
 /** What came last, and how. */
 private class Picture(val image: ImageBitmap, val page: Size)
@@ -132,13 +144,31 @@ internal fun BrowserStage(here: Here, session: BrowserSession, modifier: Modifie
     val use by rememberUpdatedState(send)
     val haptics = LocalHapticFeedback.current
     val stage = Zh.colors.hover
+    val desk = LocalDesk.current
+    val held = remember(desk) { desk?.let { PageKeys(it.keys.mac, it.files::copiedText) } }
+    val keyboard = remember { FocusRequester() }
+    var typing by remember { mutableStateOf(false) }
+    if (desk != null) {
+        LaunchedEffect(typing) { desk.keys.lent = typing }
+        DisposableEffect(desk) { onDispose { desk.keys.lent = false } }
+    }
+    val focus = LocalFocusManager.current
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(stage), Alignment.Center) {
             val shown = picture
             Canvas(
                 Modifier.fillMaxSize().onSizeChanged { view.value = view.value.with(stage = it.toSize()) }
                     .semantics { contentDescription = if (session.mine) "Interactive managed browser viewport. Press or type to control." else "Live managed browser viewport" }
-                    .pointerInput(session.mine) { fingers(view, session.mine, haptics) { use(it) } },
+                    .then(
+                        if (desk == null || held == null) Modifier.pointerInput(session.mine) { fingers(view, session.mine, haptics) { use(it) } }
+                        else if (!session.mine) Modifier
+                        else Modifier.pointerInput(desk) { mouse({ view.value }, desk.keys.mac, { val _ = keyboard.requestFocus() }) { use(it) } }
+                            .onPreviewKeyEvent { event ->
+                                // Esc is the way out for who has no mouse. The menu sends one to the page.
+                                if (desk.keys.pressed(Shortcut.CLOSE, event)) focus.clearFocus() else held.take(event)?.let(use)
+                                true
+                            }.focusRequester(keyboard).onFocusChanged { typing = it.isFocused }.focusable()
+                    ),
             ) {
                 val now = view.value
                 if (shown != null && now.scale > 0f) drawImage(
@@ -153,12 +183,14 @@ internal fun BrowserStage(here: Here, session: BrowserSession, modifier: Modifie
                 how != null -> "Waiting for the next browser frame…"
                 else -> "Connecting to live browser stream…"
             }, Modifier.padding(Sides))
+            if (typing) Box(Modifier.matchParentSize().border(2.dp, Zh.colors.text))
             if (view.value.zoom > 1f) Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).background(Zh.colors.raised, ControlShape)) {
                 PlainButton("Whole page") { view.value = view.value.copy(zoom = 1f, shift = Offset.Zero) }
             }
         }
         if (!flat) Note(
-            if (session.mine) "Two fingers zoom. Hold, then move, to drag something."
+            if (session.mine && desk != null) if (typing) "Your keyboard is in the page. Esc gives it back to the app." else "Press the page to use it with your mouse and keyboard."
+            else if (session.mine) "Two fingers zoom. Hold, then move, to drag something."
             else listOfNotNull(how?.let { "Up to ${it.fps} pictures a second" }, "${session.watchers} ${if (session.watchers == 1) "viewer" else "viewers"}").joinToString(" · "),
             Modifier.padding(horizontal = Sides, vertical = 6.dp).then(if (session.mine) Modifier else Modifier.navigationBarsPadding()),
         )

@@ -26,5 +26,10 @@ internal class WslPaths(private val distribution: String, private val runner: Ru
         return there.trimEnd('/') + "/" + name
     }
 
+    companion object {
+        /** A path of that Linux as Windows shows it, which its Explorer opens. */
+        fun outside(distribution: String, path: String): String = "\\\\wsl.localhost\\$distribution" + path.replace('/', '\\')
+    }
+
     private fun unreachable() = "zerohead in $distribution cannot reach that place. Choose a folder on a disk of this computer."
 }

@@ -61,13 +61,15 @@ fun Screen(
     }
 }
 
+/** How far a screen's column stays from the edges of a place that is [room] wide. */
+internal fun deskSides(room: Dp, wide: Wide): Dp = maxOf(if (room < 640.dp) 20.dp else 44.dp, (room - wide.most) / 2)
+
 /** The same in a window: a column in the middle, as far from the edges as there is room. */
 @Composable
 private fun DeskScreen(
     onBack: (() -> Unit)?, backTo: String, state: LazyListState, dock: (@Composable ColumnScope.() -> Unit)?, wide: Wide, content: LazyListScope.() -> Unit,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    val least = if (maxWidth < 640.dp) 20.dp else 44.dp
-    val sides = maxOf(least, (maxWidth - wide.most) / 2)
+    val sides = deskSides(maxWidth, wide)
     CompositionLocalProvider(LocalSides provides sides) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {

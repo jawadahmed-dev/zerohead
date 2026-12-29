@@ -21,6 +21,9 @@ import kotlinx.serialization.Serializable
 @Serializable data object SkillsRoute
 @Serializable data class SkillRoute(val path: String)
 
+/** In a window a new skill is written beside the list. */
+@Serializable data class NewSkillRoute(val personal: Boolean, val agent: String? = null)
+
 fun NavGraphBuilder.memoryScreens(here: Here) {
     screen<MemoryRoute> { MemoryScreen(here, it.toRoute<MemoryRoute>().agent) }
     screen<MemoryPageRoute> {
@@ -37,5 +40,9 @@ fun NavGraphBuilder.memoryScreens(here: Here) {
         SkillDetailScreen(here, route.path, false, route.agent)
     }
     screen<SkillsRoute> { SkillsScreen(here, false, null) }
+    screen<NewSkillRoute> {
+        val route = it.toRoute<NewSkillRoute>()
+        NewSkillScreen(here, route.personal, route.agent)
+    }
     screen<SkillRoute> { SkillDetailScreen(here, it.toRoute<SkillRoute>().path, true, null) }
 }
