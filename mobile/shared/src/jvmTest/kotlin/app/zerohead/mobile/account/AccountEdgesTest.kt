@@ -166,6 +166,7 @@ class AccountEdgesTest {
         assertEquals(RequestStep.COMPARE, approver.state.value?.step)
         approver.refuse()
         assertEquals(RequestStep.REFUSED, approver.state.value?.step)
+        service.lie = null
         service.refuseWith = null
         service.force(checkNotNull(signed).single().fromBase64Url(), "Laptop")
         unless { laptop.member != null }
@@ -349,19 +350,21 @@ class AccountEdgesTest {
         val _ = runCatching { laptop.look(laptop.member!!) }
         laptop.signInAgain()
         laptop.signIn(EMAIL, PASSWORD)
-        val again = laptop.joiner()
-        again.until(JoinStep.WAITING)
+        laptop.joiner().until(JoinStep.WAITING)
         assertEquals(old.keyId, keyId(checkNotNull(platform.signingKeys.load("test")).publicKey))
         // Closed in between, it goes on with asking and not with what it had.
-        assertIs<Stage.Entering>(account(platform).also { it.start() }.stage)
+        val reopened = account(platform).also { it.start() }
+        val again = reopened.joiner()
+        again.until(JoinStep.WAITING)
+        assertEquals(old.keyId, keyId(checkNotNull(platform.signingKeys.load("test")).publicKey))
         phone.look(phone.member!!)
         phone.openRequest()
         again.until(JoinStep.COMPARE)
         phone.request(RequestStep.COMPARE)
         again.theyMatch()
         phone.approver!!.theyMatch(Decision())
-        eventually("the laptop to be in again") { laptop.member != null }
-        val now = laptop.member!!.state.value.saved
+        eventually("the laptop to be in again") { reopened.member != null }
+        val now = reopened.member!!.state.value.saved
         assertTrue(now.spare)
         assertNotEquals(old.keyId, now.keyId)
         assertEquals(now.keyId, keyId(checkNotNull(platform.spareKeys.sign.load("test")).publicKey))
