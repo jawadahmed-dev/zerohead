@@ -429,7 +429,7 @@ internal fun ChatApproval(here: Here, id: String, fallback: String, refresh: () 
         } else {
             val exact = rememberExact(here, request)
             val bot = here.all.nameOf(request.agentId)
-            ApprovalBody(request, bot, here.all.task(request.taskId), here.all.now, exact)
+            ApprovalBody(here, request, bot, exact)
             if (request.ask != null) {
                 AskAnswers(here, request, bot) { decided = it; refresh() }
             } else {

@@ -33,7 +33,7 @@ class KnowledgeActionsTest {
         "routines.list" to """{"routines":[]}""",
         "operator.config_get" to """{"config":{"enabled":true,"adapter":"pi","model":"openrouter/vendor/model"}}""",
         "operator.ask" to """{"session_id":"s1","turn_id":"t1"}""",
-        "operator.apply_plan" to """{"block":{"id":"p1","kind":"action_proposal","status":"resolved","payload":{},"resolution":{"action":"apply","result":{"steps":[{"index":0,"status":"succeeded","entity":null,"approval_id":null,"message":null}]}}},"drifted":false}""",
+        "operator.apply_plan" to """{"block":{"id":"p1","kind":"action_proposal","status":"resolved","payload":{},"resolution":{"action":"apply","result":{"steps":[{"index":0,"status":"succeeded","entity":{"kind":"team","id":"new"},"approval_id":null,"message":null}]}}},"drifted":false}""",
     )) {
         press("Search workspace")
         press("Ask / Plan")
@@ -52,5 +52,27 @@ class KnowledgeActionsTest {
         press("Apply 1 change")
         assertEquals("p1", sent("operator.apply_plan").word("plan_id"))
         see("Applied 1 change")
+    }
+
+    @Test
+    fun aStepThatThisAppDoesNotKnowCanOnlyBeDismissed() = openApp(ANSWERS + mapOf(
+        "routines.list" to """{"routines":[]}""",
+        "operator.config_get" to """{"config":{"enabled":true,"adapter":"pi","model":"openrouter/vendor/model"}}""",
+        "operator.ask" to """{"session_id":"s1","turn_id":"t1"}""",
+    )) {
+        press("Search workspace")
+        press("Ask / Plan")
+        type("Ask or plan with operator", "Plan it")
+        press("Ask")
+        val _ = sent("operator.ask")
+        computer.event("operator.completed", """{"company_id":"c1","session_id":"s1","turn_id":"t1","text":"","blocks":[{
+            "id":"p1","kind":"action_proposal","status":"active","payload":{"title":"Move the shop",
+              "operations":[{"op":"create_team","name":"Print team"},{"op":"move_company","address":"Harbour 4"}]}
+        }]}""")
+        see("Update zerohead to answer this.")
+        assertTrue(has("Harbour 4"))
+        assertTrue(!has("Apply 2 changes"))
+        press("Dismiss plan")
+        see("Proposal dismissed")
     }
 }

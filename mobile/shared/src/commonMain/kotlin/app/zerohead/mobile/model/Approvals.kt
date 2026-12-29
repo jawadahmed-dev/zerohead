@@ -2,6 +2,7 @@ package app.zerohead.mobile.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -62,6 +63,8 @@ data class Approval(
     @SerialName("created_at") val createdAt: Long,
     @SerialName("decided_by") val decidedBy: String? = null,
     @SerialName("decided_at") val decidedAt: Long? = null,
+    /** What a newer computer says about it and this app has no words for. */
+    @Transient val unknown: Set<String> = emptySet(),
 )
 
 @Serializable

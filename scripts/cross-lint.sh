@@ -14,7 +14,8 @@ rc=0
 for target in aarch64-apple-darwin x86_64-pc-windows-msvc; do
   env_name="${target//-/_}"
   log="$(mktemp)"
-  if env "CC_${env_name}=/bin/true" "AR_${env_name}=${here}/fake-ar.sh" \
+  # Without colours, which would hide the errors from the filter below.
+  if env CARGO_TERM_COLOR=never "CC_${env_name}=/bin/true" "AR_${env_name}=${here}/fake-ar.sh" \
       cargo clippy --workspace --all-targets --target "$target" -- -D warnings >"$log" 2>&1; then
     echo "PASS clippy $target"
   else

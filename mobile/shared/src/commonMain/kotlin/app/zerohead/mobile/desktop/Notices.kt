@@ -26,6 +26,9 @@ import kotlinx.serialization.json.put
  */
 @Stable
 interface DeskSystem {
+    /** A local service connected. True asks its own updater to catch up once. */
+    fun service(version: String): Boolean = false
+
     /** What the agents are doing, on the icon. */
     fun say(board: BoardWords)
 
@@ -151,6 +154,10 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                         else try {
                             Computer(rpc).change("notices.listen")
                             desk.say(board.words(), { go(it) })
+                            val version = state.server.version
+                            if (place.here && version != null && desk.system.service(version)) {
+                                Computer(rpc).change("update.apply")
+                            }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {

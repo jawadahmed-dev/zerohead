@@ -21,6 +21,7 @@
 //!
 //! The calls are blocking; an async caller runs them on a blocking thread.
 
+pub mod desktop;
 pub mod keys;
 mod statement;
 
@@ -423,49 +424,7 @@ impl Updater {
             why: error.to_string(),
         };
 
-        let url = format!(
-            "{}/releases/{}/{}",
-            self.base, release.version, release.file
-        );
-        let response = self
-            .agent(self.tuning.archive_total)
-            .get(&url)
-            .call()
-            .map_err(|_| self.unreachable())?;
-        if response.status().as_u16() != 200 {
-            return Err(self.unreachable());
-        }
-        let max = self.tuning.max_archive;
-        let mut response = response;
-        let too_large = || skip("the archive is over the size limit");
-        if response.body().content_length().is_some_and(|n| n > max) {
-            return Err(too_large());
-        }
-        let mut reader = response.body_mut().as_reader().take(max + 1);
-        let mut file = File::create(&archive_path).map_err(disk)?;
-        let mut hash = Sha256::new();
-        let mut size = 0u64;
-        let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-            // A body cut short or a timeout is the network's: tried again later.
-            let n = reader.read(&mut chunk).map_err(|_| self.unreachable())?;
-            if n == 0 {
-                break;
-            }
-            size += n as u64;
-            if size > max {
-                return Err(too_large());
-            }
-            hash.update(&chunk[..n]);
-            file.write_all(&chunk[..n]).map_err(disk)?;
-        }
-        file.sync_all().map_err(disk)?;
-        drop(file);
-        if hex(&hash.finalize()) != release.sha256 {
-            return Err(Failure::NotSigned {
-                version: release.version.clone(),
-            });
-        }
+        self.fetch_archive(release, &archive_path)?;
 
         let inside = inside_name(&release.version.to_string(), &self.platform);
         match unpack(
@@ -491,6 +450,60 @@ impl Updater {
             version: release.version.clone(),
             program: program_path,
         })
+    }
+
+    fn fetch_archive(&self, release: &Release, archive_path: &Path) -> Result<(), Failure> {
+        let disk = |error: io::Error| Failure::Disk {
+            why: error.to_string(),
+        };
+        let url = format!(
+            "{}/releases/{}/{}",
+            self.base, release.version, release.file
+        );
+        let response = self
+            .agent(self.tuning.archive_total)
+            .get(&url)
+            .call()
+            .map_err(|_| self.unreachable())?;
+        if response.status().as_u16() != 200 {
+            return Err(self.unreachable());
+        }
+        let max = self.tuning.max_archive;
+        let mut response = response;
+        let too_large = || Failure::BadRelease {
+            version: release.version.clone(),
+            why: "the archive is over the size limit".to_owned(),
+        };
+        if response.body().content_length().is_some_and(|n| n > max) {
+            return Err(too_large());
+        }
+        let mut reader = response.body_mut().as_reader().take(max + 1);
+        let mut file = File::create_new(archive_path).map_err(disk)?;
+        let mut hash = Sha256::new();
+        let mut size = 0u64;
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            // A body cut short or a timeout is the network's: tried again later.
+            let n = reader.read(&mut chunk).map_err(|_| self.unreachable())?;
+            if n == 0 {
+                break;
+            }
+            size += n as u64;
+            if size > max {
+                return Err(too_large());
+            }
+            hash.update(&chunk[..n]);
+            file.write_all(&chunk[..n]).map_err(disk)?;
+        }
+        file.sync_all().map_err(disk)?;
+        drop(file);
+        if hex(&hash.finalize()) != release.sha256 {
+            return Err(Failure::NotSigned {
+                version: release.version.clone(),
+            });
+        }
+
+        Ok(())
     }
 
     fn unreachable(&self) -> Failure {
@@ -680,6 +693,9 @@ struct Latest {
 impl Latest {
     fn parse(bytes: &[u8], platform: &str) -> Option<Latest> {
         let text = std::str::from_utf8(bytes).ok()?;
+        if let Some(system) = platform.strip_prefix("desktop-") {
+            return desktop::latest(text, system);
+        }
         let (mut version, mut file, mut sha256) = (None, None, None);
         for line in text.lines().filter(|line| !line.is_empty()) {
             let (name, value) = line.split_once('=')?;

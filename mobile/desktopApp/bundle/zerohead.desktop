@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=zerohead
+Exec=zerohead-desktop %u
+Icon=zerohead
+Type=Application
+Categories=Office;
+MimeType=x-scheme-handler/zerohead;
+Terminal=false

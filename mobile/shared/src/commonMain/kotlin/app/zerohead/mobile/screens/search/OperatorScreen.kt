@@ -4,26 +4,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
-import app.zerohead.mobile.lib.ProposalNames
-import app.zerohead.mobile.lib.describeStep
-import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.OperatorBlock
 import app.zerohead.mobile.model.OperatorTurnId
+import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.rpc.ConnectionState
-import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.rpc.ServerEvent
 import app.zerohead.mobile.screens.settings.SettingsRoute
-import app.zerohead.mobile.shared.PlanChanged
-import app.zerohead.mobile.shared.PlanResult
-import app.zerohead.mobile.shared.PlanSteps
-import app.zerohead.mobile.shared.ReadBlock
-import app.zerohead.mobile.shared.applyWords
-import app.zerohead.mobile.shared.objects
-import app.zerohead.mobile.shared.words
+import app.zerohead.mobile.shared.PlanAnswer
+import app.zerohead.mobile.shared.PlanCard
+import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
 
 internal const val OPERATOR_UNAVAILABLE = "Connect an operator model in Settings → Apps and tools to ask questions or plan changes"
 
@@ -207,66 +200,20 @@ internal fun OperatorScreen(here: Here, initial: String, submit: Boolean = false
     }
 }
 
+/** What the operator made: a plan waits for the owner here, and anything else is only read. */
 @Composable
 private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
     if (block.kind != "action_proposal") {
-        if (!ReadBlock(here, block.kind, block.payload)) {
-            block.payload.text("title")?.let { Label(it) }
-            Exact(block.payload.words())
-        }
+        UiBlocks(here, listOf(UiBlock(block.id, kind = block.kind, status = block.status, payload = block.payload, resolution = block.resolution)), old = true)
         return
     }
-    val operations = block.payload.objects("operations")
-    // Each step has to be readable, because it is approved here and nowhere else.
-    val readable = operations.isNotEmpty() && operations.size == (block.payload["operations"] as? JsonArray)?.size &&
-        operations.all { describeStep(it, ProposalNames()) != null }
-    var selected by remember { mutableStateOf(operations.indices.toSet()) }
-    var drift by remember { mutableStateOf<JsonObject?>(null) }
-    var applied by remember { mutableStateOf<OperatorBlock?>(null) }
-    var uncertain by remember { mutableStateOf(false) }
-    var dismissed by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    val work = rememberWork()
-    val permitted = valid && readable && block.status == "active" && applied == null && !dismissed && !uncertain
-    suspend fun apply(force: Boolean) {
-        try {
-            val result = here.api.search.apply(block.id, selected, force)
-            if (result.drifted) drift = result.drift ?: JsonObject(emptyMap())
-            else {
-                drift = null
-                applied = result.block
-            }
-            confirm = false
-        } catch (lost: LostError) {
-            uncertain = lost.mayBeSaved
-            if (uncertain) confirm = false
-            else throw lost
-        }
-    }
-    block.payload.text("title")?.let { Label(it) }
-    block.payload.text("rationale")?.let { Text(it) }
-    PlanSteps(here, operations, selected, permitted && !work.busy, if (applied != null || dismissed) null else ({ at, on ->
-        selected = if (on) selected + at else selected - at
-        drift = null
-    }))
-    (block.payload["impact_notes"] as? JsonArray).orEmpty().forEach { Note(it.words()) }
-    if (!readable) Note("This app does not know every part of this plan, so it cannot be applied here.")
-    drift?.let { PlanChanged(it) }
-    applied?.let { PlanResult((it.resolution?.get("result")) as? JsonObject) }
-    if (!valid && applied == null && !dismissed) Note("This plan is unavailable.")
-    if (dismissed) Note("Dismissed.")
-    if (uncertain) Alert("The selected changes may have been saved. Check your company before applying another plan.")
-    Trouble(work.error)
-    if (permitted) Actions {
-        PlainButton("Dismiss plan", enabled = !work.busy) { dismissed = true }
-        OutlineButton(applyWords(selected.size, anyway = drift != null), enabled = !work.busy && selected.isNotEmpty()) {
-            if (drift == null) work.run { apply(false) } else confirm = true
-        }
-    }
-    if (confirm && permitted) ConfirmSheet(
-        "Apply despite these changes?",
-        "The selected steps will be applied using the current company state.", "Apply anyway", { confirm = false },
-    ) {
-        apply(true)
-    }
+    PlanCard(
+        here, block.id, block.payload, block.status, block.resolution, null, open = valid,
+        apply = { steps, force ->
+            val said = here.api.search.apply(block.id, steps.toSet(), force)
+            PlanAnswer(if (said.drifted) said.drift ?: JsonObject(emptyMap()) else null, said.block.status, said.block.resolution)
+        },
+        dismiss = {},
+        closedWords = "This plan is unavailable.",
+    )
 }

@@ -66,6 +66,11 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     PANEL("Chats", "Show or hide the panel", true, command(Key.J, "J")),
     LATEST("Chats", "The newest message", true, command(Key.MoveEnd, "End")),
 
+    MODEL_1("Choosing a model", "The first pinned one", false, command(Key.One, "1")),
+    MODEL_2("Choosing a model", "The second", false, command(Key.Two, "2")),
+    MODEL_3("Choosing a model", "The third", false, command(Key.Three, "3")),
+    MODEL_4("Choosing a model", "The fourth", false, command(Key.Four, "4")),
+
     CARD_LEFT("The board", "Move the card one column to the left", false, Chord(Key.DirectionLeft, "←", alt = true)),
     CARD_RIGHT("The board", "Move the card one column to the right", false, Chord(Key.DirectionRight, "→", alt = true)),
 

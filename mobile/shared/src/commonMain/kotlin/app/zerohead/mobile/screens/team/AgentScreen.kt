@@ -27,6 +27,7 @@ import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.approvals.ApprovalsRoute
+import app.zerohead.mobile.screens.memory.MemoryProposalsRoute
 import app.zerohead.mobile.screens.memory.MemoryRoute
 import app.zerohead.mobile.screens.spending.BudgetSheet
 import app.zerohead.mobile.screens.spending.SpendingRoute
@@ -63,7 +64,7 @@ fun AgentScreen(here: Here, id: String) {
         here.api.agents.files(id)
     }
     val routerKey = rememberLive(here.computer, "openrouter", InstallChanges::openRouter) { here.computer.install.openRouter() }
-    val work = rememberWork()
+    val work = rememberWork { runRefusal(it, here.all.now) }
     var asking by remember(here.api, id) { mutableStateOf<String?>(null) }
     var notice by remember(here.api, id) { mutableStateOf<String?>(null) }
     var stopping by remember(here.api, id) { mutableStateOf<Run?>(null) }
@@ -126,17 +127,21 @@ fun AgentScreen(here: Here, id: String) {
             none = if (introductionUnderway(agent, itsWork, liveRuns.value.orEmpty(), held = waitingFor(agent, here.all.tools.value) != null || agent.holds.isNotEmpty()))
                 "${agent.name} is reading ${memoryOf(agent)} and writing its instructions."
             else "No instructions yet. ${agent.name} works from the task and from what is in memory.")
-        if (agent.deletedAt == null) Loaded(files, "Loading files…") { view ->
-            BotFiles(here, agent.name, view, retired) { notice = it; files.refresh() }
-        }
+        if (agent.deletedAt == null) Loaded(files, "Loading files…") {}
         if (agent.deletedAt == null) {
             FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, { saved(it) })
             Label("Memory")
-            Note(if (agent.independent || agent.trust == "low") "${agent.name} has a memory of its own. Only ${agent.name} reads it."
-                else "${agent.name} uses company memory.")
-            TextLink(if (agent.independent || agent.trust == "low") "Open its memory" else "Open company memory") {
-                here.go(MemoryRoute(id.takeIf { agent.independent || agent.trust == "low" }))
-            }
+            Note("${agent.name} has a memory of its own. Only ${agent.name} reads it. " + when {
+                agent.archivedAt != null -> "It is kept for you to read, and nothing writes to it until you restore ${agent.name}."
+                !agent.independent -> "It uses company memory as well."
+                files.value?.companyRead == true -> "You let it read company memory as well."
+                else -> "It does not read company memory."
+            })
+            TextLink("Open its memory") { here.go(MemoryRoute(id)) }
+            val review = here.all.ownProposalsOf(id)
+            if (review > 0) TextLink("$review ${if (review == 1) "page waits" else "pages wait"} for your review") { here.go(MemoryProposalsRoute(id)) }
+            if (!agent.independent) TextLink("Open company memory") { here.go(MemoryRoute()) }
+            Note(PRIVATE_FILES_WARNING)
         }
         PlainButton("Details") { details = !details }
         if (details) Facts(listOf(Fact("ID", id), Fact("Created", utcWords(agent.createdAt)), Fact("Status", capitalize(agent.status))))
@@ -261,6 +266,7 @@ fun AgentScreen(here: Here, id: String) {
                             if (agent.adapter in listOf("http", "process")) "" else " What it says is in its chat.",
                         Modifier.padding(top = 12.dp),
                     )
+                    files.value?.let { FileQuestions(here, agent.name, it) { said -> notice = said; files.refresh() } }
                     for (hold in agentHolds(agent, here.all.now)) {
                         val way = {
                             here.go(when (hold.place) {

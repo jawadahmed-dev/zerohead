@@ -37,6 +37,7 @@ import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.screens.settings.CopySetting
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -74,6 +75,8 @@ internal fun TaskWorktreePanel(here: Here, task: Task, refresh: () -> Unit) {
                 Note("${summary.text("ahead") ?: "0"} ahead · ${summary.text("behind") ?: "0"} behind · ${summary.text("dirty_count") ?: "0"} uncommitted")
             }
             Actions {
+                CopySetting("Copy branch", tree.branch)
+                tree.path?.let { CopySetting("Copy path", it) }
                 PlainButton(if (expanded) "Hide changes" else "Show changes") { expanded = !expanded }
                 if (canMutate) {
                     OutlineButton("Merge into ${tree.baseBranch}", enabled = !work.busy) { merging = !merging }

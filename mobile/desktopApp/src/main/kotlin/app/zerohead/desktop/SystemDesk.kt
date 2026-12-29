@@ -29,6 +29,8 @@ import kotlin.concurrent.thread
  * Linux desktops) closing the window ends the app, because nobody could find it again.
  */
 internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit) : DeskSystem {
+    private val updates = AppUpdates()
+    override fun service(version: String): Boolean = updates.follow(version)
     private val login = LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")
@@ -160,20 +162,23 @@ internal class LoginEntry(
     /** Runs `reg` and gives how it ended. */
     private val reg: (List<String>) -> Int = ::runReg,
 ) {
+    // Installed, it is the entry the app before this one made, so that there is only one.
+    private val name = if (DesktopProduct.shipping) "zerohead" else DesktopProduct.ID
+
     /** Null on Windows, which keeps it in its registry. */
     val file: Path? = when (os) {
-        Os.MAC -> home.resolve("Library/LaunchAgents/${DesktopProduct.ID}.plist")
-        Os.LINUX -> (config ?: home.resolve(".config")).resolve("autostart/${DesktopProduct.ID}.desktop")
+        Os.MAC -> home.resolve("Library/LaunchAgents/$name.plist")
+        Os.LINUX -> (config ?: home.resolve(".config")).resolve("autostart/$name.desktop")
         Os.WINDOWS -> null
     }
 
-    val on: Boolean get() = file?.let { Files.exists(it) } ?: (registry("query", "/v", DesktopProduct.ID) == 0)
+    val on: Boolean get() = file?.let { Files.exists(it) } ?: (registry("query", "/v", name) == 0)
 
     fun set(wanted: Boolean) {
         val _ = runCatching {
             if (file == null) {
-                if (wanted) registry("add", "/v", DesktopProduct.ID, "/t", "REG_SZ", "/d", "\\\"$program\\\" $HIDDEN", "/f")
-                else registry("delete", "/v", DesktopProduct.ID, "/f")
+                if (wanted) registry("add", "/v", name, "/t", "REG_SZ", "/d", "\\\"$program\\\" $HIDDEN", "/f")
+                else registry("delete", "/v", name, "/f")
             } else if (wanted) {
                 Files.createDirectories(file.parent)
                 Files.writeString(file, if (os == Os.MAC) plist(program) else entry(program))
@@ -187,7 +192,11 @@ internal class LoginEntry(
         const val HIDDEN = "--hidden"
 
         /** Null in a run from source, which has no program that could be started. */
-        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { LoginEntry(it) }
+        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { path ->
+            LoginEntry(if (Os.now == Os.LINUX) System.getenv("APPIMAGE") ?: path else path).also {
+                if (DesktopProduct.shipping && it.on) it.set(true)
+            }
+        }
 
         private fun runReg(said: List<String>): Int = runCatching {
             ProcessBuilder(listOf("reg") + said).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
