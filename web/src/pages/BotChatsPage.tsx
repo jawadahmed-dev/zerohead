@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from "react-router";
 import { newChatKey, useBotChats, useBotSettings, useCreateThread, useOpenBotChat } from "../api/botChats";
 import { hearBot } from "../api/events";
@@ -33,7 +33,7 @@ import { AskedOpen } from "./chats/AskedOpen";
 import { Conversation, Gone } from "./chats/Conversation";
 import { ArchivedOver, ResultsOver } from "./chats/Over";
 import { Panel } from "./chats/Panel";
-import { PanelEdge, usePanelWidth } from "./chats/PanelEdge";
+import { DragEdge, sizedProps, useKeptWidth, type SizedPart } from "../components/DragEdge";
 import { linkTo, type GoTo } from "./chats/places";
 import { SearchHits } from "./chats/SearchHits";
 import { useBotModel } from "./chats/useBotModel";
@@ -56,6 +56,9 @@ export function BotChatsPage() {
 }
 
 const PANEL = "zerohead.bot_panel";
+const PANEL_SIZE: SizedPart = {
+  key: "zerohead.bot_panel_width", variable: "--panel-width", label: "Width of the panel", min: 264, max: 720, rest: 380, side: "right",
+};
 const SEARCH_MS = 300;
 
 /** Whether the panel stands beside the chat on this device. Open, until he closes it. */
@@ -220,7 +223,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
   );
 
   const [panelChoice, setPanelChoice] = usePanelChoice();
-  const [panelWidth, setPanelWidth] = usePanelWidth();
+  const [panelWidth, setPanelWidth] = useKeptWidth(PANEL_SIZE);
   // What he opened in the panel stays open with the next bot.
   const [folds, setFolds] = useState<readonly PanelFold[]>([]);
   // The work of another bot stands where the panel does, and that one comes back with Back.
@@ -424,8 +427,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
       /> : null}
       <div
         className="chats-main"
-        data-sized={panelWidth === null ? undefined : ""}
-        style={panelWidth === null ? undefined : ({ "--panel-width": `${panelWidth}px` } as CSSProperties)}
+        {...sizedProps(PANEL_SIZE, panelWidth)}
       >
         <div className="chats-middle">
           {middle()}
@@ -438,7 +440,7 @@ function Chats({ companyId }: { companyId: CompanyId }) {
           {bot && view === "results" ? <ResultsOver {...over} bot={bot} /> : null}
           {bot && view === "archived" ? <ArchivedOver {...over} bot={bot} /> : null}
         </div>
-        {!narrow && (panelOpen || (bot && work)) ? <PanelEdge width={panelWidth} onWidth={setPanelWidth} /> : null}
+        {!narrow && (panelOpen || (bot && work)) ? <DragEdge part={PANEL_SIZE} width={panelWidth} onWidth={setPanelWidth} /> : null}
         {bot && work ? (
           <AskedOpen
             companyId={companyId}

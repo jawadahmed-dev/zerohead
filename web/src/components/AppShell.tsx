@@ -49,6 +49,7 @@ import { AgentFace, CastContext } from "./AgentFace";
 import { canChat, newWith } from "../lib/botChats/links";
 import { castOf } from "../lib/botChats/mood";
 import { CompanySwitcher } from "./CompanySwitcher";
+import { DragEdge, sizedProps, useKeptWidth, type SizedPart } from "./DragEdge";
 import { ComputerSwitcher } from "./ComputerSwitcher";
 import { WorkspaceBar } from "./WorkspaceBar";
 import { MoreMenu } from "./MoreMenu";
@@ -63,6 +64,10 @@ import { MonthlySpend } from "./MonthlySpend";
 import { memoryScreenPath } from "../lib/memoryScope";
 import { chatPath, isChatsPath } from "../lib/botChats/address";
 import { useKeptScroll } from "./useKeptScroll";
+
+const SIDEBAR: SizedPart = {
+  key: "zerohead.sidebar_width", variable: "--side-width", label: "Width of the sidebar", min: 200, max: 440, rest: 380, side: "left",
+};
 
 /** The mark: two peaks holding a dot. The dot is water while any agent runs. */
 export function Mark({ running }: { running: boolean }) {
@@ -109,6 +114,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
     reconnectNow,
   } = useApi();
   const [pwaUpdate, setPwaUpdate] = useState(() => getPwaUpdateState());
+  const [sideWidth, setSideWidth] = useKeptWidth(SIDEBAR);
   const [setupOpen, setSetupOpen] = useState(false);
   const [addComputerOpen, setAddComputerOpen] = useState(false);
   const location = useLocation();
@@ -327,7 +333,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
   return (
     <UnsavedGuardProvider>
       <CastContext.Provider value={cast}>
-      <div data-chat={inChat || undefined} className={isChats ? "shell shell-bots" : isStandaloneChat ? "shell shell-chat" : "shell"}>
+      <div {...sizedProps(SIDEBAR, sideWidth)} data-chat={inChat || undefined} className={isChats ? "shell shell-bots" : isStandaloneChat ? "shell shell-chat" : "shell"}>
         <a href="#content" className="skip-link">
           Skip to content
         </a>
@@ -444,7 +450,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
                             >
                               <AgentFace id={agent.id} name={agent.name} ring={line.ring} />
                               <span className="agent-text">
-                                <span className="agent-name">
+                                <span className="agent-name" data-lead={bot?.lead || undefined} title={tag ? `${agent.name}, ${tag}` : agent.name}>
                                   <span>{agent.name}</span>
                                   {tag ? <span className="role-tag">{tag}</span> : null}
                                 </span>
@@ -509,6 +515,7 @@ export function AppShell({ companies }: { companies: Company[] }) {
             </Link>
           </div>
         </aside>
+        <DragEdge part={SIDEBAR} width={sideWidth} onWidth={setSideWidth} />
 
         <div className="main" data-settings={/^\/settings(\/|$)/.test(location.pathname) || undefined}>
           {showConnectionBanner ? (

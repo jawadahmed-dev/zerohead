@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { botEntry, botRun, type FakeBotChats } from "../src/test/botChats";
-import { answer, company, serveApp, working, type Computer } from "./chatsSite";
+import { ADA, answer, company, serveApp, working, type Computer } from "./chatsSite";
 import { assertNothingCut, assertTouch, box, drag, entry, fromEnd, jump, pane, reading, settle, top, wheelBack } from "./chatChecks";
 import { installLoopbackConnectCspSimulation } from "./connectCsp";
 import { APPEARANCES, ensureScreenshotDirs, lookFor, saveScreenshot, setAppearance, watchPage } from "./helpers";
@@ -382,6 +382,51 @@ test.describe("on a computer", () => {
     // The chat keeps its room, whatever he asks for.
     await edge.press("Home");
     expect((await page.locator(".chats-middle").boundingBox())!.width).toBeGreaterThanOrEqual(379);
+    await edge.dblclick();
+    await expect.poll(wide).toBe(before);
+    await context.close();
+  });
+
+  test("the sidebar is as wide as he drags it, and a role is never cut", async ({ browser }) => {
+    const { page, context, computer, open } = await start(browser, { width: 1280, height: 800 });
+    computer.rest["agents.list"] = (params) => ({
+      agents: params.archived || params.deleted ? [] : [
+        { ...ADA, name: "Integrations and Packages Lead Developer" },
+        { ...ADA, id: "bo", name: "Copilot-Backend-Developer", title: "Copilot" },
+        { ...ADA, id: "cy", name: "CTO", title: "CTO" },
+      ],
+    });
+    await open("/chats/ada");
+    const side = sidebar(page);
+    const wide = async () => (await side.boundingBox())!.width;
+    /** For each role: whether all of it, or nothing of it, is in the line of its name. */
+    const roles = () => side.locator(".role-tag").evaluateAll((tags) => tags.map((tag) => {
+      const [a, line] = [tag.getBoundingClientRect(), tag.parentElement!.getBoundingClientRect()];
+      if (a.top >= line.bottom) return "hidden";
+      return a.right <= line.right + 0.5 && tag.scrollWidth <= tag.clientWidth ? "whole" : "cut";
+    }));
+    await expect.poll(roles).toEqual(["whole", "hidden", "whole"]);
+    const before = await wide();
+    const edge = page.getByRole("separator", { name: "Width of the sidebar" });
+    const at = (await edge.boundingBox())!;
+    await page.mouse.move(at.x + 5, 400);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 155, 400, { steps: 5 });
+    await page.mouse.up();
+    expect(await wide()).toBeCloseTo(before + 150, -1);
+    expect(await roles()).toEqual(["whole", "whole", "whole"]);
+    await page.reload();
+    await expect.poll(wide).toBeCloseTo(before + 150, -1);
+    await edge.press("ArrowLeft");
+    expect(await wide()).toBeCloseTo(before + 126, -1);
+    await edge.press("End");
+    expect(await wide()).toBe(440);
+    // A smaller window keeps room for the page, and a phone has no sidebar to size.
+    await page.setViewportSize({ width: 700, height: 800 });
+    expect(await wide()).toBe(320);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(edge).toBeHidden();
+    await page.setViewportSize({ width: 1280, height: 800 });
     await edge.dblclick();
     await expect.poll(wide).toBe(before);
     await context.close();
