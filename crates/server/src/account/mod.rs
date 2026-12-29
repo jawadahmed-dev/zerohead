@@ -173,7 +173,17 @@ impl Account {
             let list = TrustList::verify(entries.iter().map(Vec::as_slice))
                 .ok()
                 .filter(|list| hex(&list.id()) == row.list_id);
-            let branch = store.trust_branch()?;
+            let mut branch = store.trust_branch()?;
+            if let Some(list) = &list
+                && versions::of_this_list(list, &branch).is_err()
+            {
+                // Stored before `versions.rs` refused it. The list here is as true as it was.
+                tracing::warn!(
+                    "another list was stored as a version of this account's; it is dropped"
+                );
+                store.keep_branch(0, &[])?;
+                branch.clear();
+            }
             let other = if branch.is_empty() {
                 None
             } else {
@@ -760,6 +770,10 @@ async fn offer_host(state: &AppState, p: AccountHostOfferParams) -> Outcome<Acco
         ),
         None => None,
     };
+    if app.is_some() && p.anew == Some(true) {
+        // The service knows this computer only in the account before.
+        return Err(RpcError::invalid("app and anew do not go together").into());
+    }
     let (offer, link) = blocking(state, move |state| {
         let link = stored::load(&state.connect.home).map_err(file_problem)?;
         Ok((host_offer(state, p)?, link))
@@ -797,6 +811,16 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
     let identity = state.store.server_identity()?;
     let restored = is_restored(&state.store)?;
     let home = &state.connect.home;
+    if p.anew == Some(true) {
+        // Beside the link of the account before, which stays as it is. A list that does not know
+        // this server takes any epoch, so it needs none after the one in that account.
+        let keys = stored::host_key(home, &service).map_err(file_problem)?;
+        return Ok(new_host(
+            &keys,
+            identity.server_id,
+            lowest_epoch(&state.store)?,
+        ));
+    }
     let link = stored::load(home)
         .map_err(file_problem)?
         .filter(|link| link.service_url == service && !restored)
@@ -843,14 +867,20 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
         None => stored::host_key(home, &service).map_err(file_problem)?,
     };
     let next = list.and_then(|list| list.next_epoch(&identity.server_id));
-    Ok(AccountHostOffer {
-        server_id: identity.server_id,
+    let epoch = next.unwrap_or(1).max(lowest_epoch(&state.store)?);
+    Ok(new_host(&keys, identity.server_id, epoch))
+}
+
+/// The offer of a server that has no place in the list yet.
+fn new_host(keys: &ComputerKeys, server_id: String, epoch: u32) -> AccountHostOffer {
+    AccountHostOffer {
+        server_id,
         computer_id: None,
         host_key: base64url(&keys.public_key),
-        epoch: next.unwrap_or(1).max(lowest_epoch(&state.store)?),
+        epoch,
         name: record_name(&zerohead_runner::platform::computer_name()),
         platform: std::env::consts::OS.to_owned(),
-    })
+    }
 }
 
 fn withdraw_offer(state: &AppState, p: AccountWithdrawOfferParams) -> Outcome<Empty> {
@@ -858,6 +888,7 @@ fn withdraw_offer(state: &AppState, p: AccountWithdrawOfferParams) -> Outcome<Em
     let ask = AccountHostOfferParams {
         service: service.clone(),
         app: None,
+        anew: p.anew,
     };
     let offer = host_offer(state, ask)?;
     if offer.computer_id.is_some() {
@@ -1034,11 +1065,7 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         let gone = match attached {
             Ok(gone) => gone,
             Err(error) => {
-                let back = match &link {
-                    Some(link) => stored::save(home, link),
-                    None => stored::clear(home),
-                };
-                if let Err(error) = back {
+                if let Err(error) = stored::put_back(home, link.as_ref(), &next) {
                     tracing::error!(%error, "could not put the link file back");
                 }
                 return Err(error.into());
