@@ -517,6 +517,8 @@ class SignedInTest {
         opens(desktop(), found, old, table = pc.table) {
             signIn()
             press("Update")
+            type("The 6 digits", "123456")
+            press("Go on")
             see("Do you know these computers?")
         }
         assertEquals(0, old.installed)
@@ -959,7 +961,7 @@ class SignedInTest {
     @Test
     fun aComputerThatIsStillInAnotherAccountCanBeAddedAfterAYes() = world {
         val pc = LocalZerohead(service, "server-a", "Laptop")
-        val before = World(drawn)
+        val before = World(drawn).also { it.service.accountId = "somebody-else" }
         try {
             val owner = before.phone()
             before.does {

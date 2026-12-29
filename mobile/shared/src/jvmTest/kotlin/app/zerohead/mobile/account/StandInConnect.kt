@@ -73,7 +73,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     private class Refused(val status: Int, val code: String, val details: JsonObject? = null) : Exception(code)
 
     private val lock = Mutex()
-    val accountId = "user-1"
+    var accountId = "user-1"
     var email: String? = null
     var password = ""
     var confirmed = false
