@@ -433,8 +433,10 @@ impl<'a> Helper<'a> {
     }
 }
 
+type Password = Zeroizing<Vec<u8>>;
+
 /// The old and the new password, when the new one may be one.
-fn two_passwords(line: &[u8]) -> Option<(Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>)> {
+fn two_passwords(line: &[u8]) -> Option<(Password, Password)> {
     let mut words = line
         .split(|&byte| byte == b' ')
         .map(|word| Bytes::from_text(word).map(|word| Zeroizing::new(word.0)));
