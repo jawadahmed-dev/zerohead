@@ -103,7 +103,7 @@ describe("Email about zerohead: the choice", () => {
     expect((await view(cookie)).status).toBe("off");
   });
 
-  it("answers only an account session: nobody, and a paired device's credential, get 401", async () => {
+  it("answers nobody without a session or a listed device: a device paired with a code gets 401", async () => {
     expect((await apiFetch("/v1/me/marketing")).status).toBe(401);
     expect((await apiFetch("/v1/me/marketing", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ opt_in: true }) })).status).toBe(401);
 

@@ -60,12 +60,12 @@ private const val PASSWORD = "correct horse"
 
 /** What a person sees from the first start to a second device, on a phone and in a window of 1000. */
 class AccountScreensTest {
-    private class World(val dark: Boolean) {
+    private class World(val dark: Boolean, val design: String = "ashfall") {
         val scope = CoroutineScope(Dispatchers.Swing + Job())
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android", beside: ServerBeside? = null) = MemoryPlatform(SERVICE, beside = beside, chosen = mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android", beside: ServerBeside? = null) = MemoryPlatform(SERVICE, beside = beside, chosen = mapOf("zerohead.theme" to if (dark) "dark" else "light", "zerohead.design" to design), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -263,6 +263,76 @@ class AccountScreensTest {
             see("Tablet")
             see("Attic")
             check("remove")
+        }
+    }
+
+    @Test
+    fun newsByEmailIsAskedForConfirmedAndTurnedOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        shows("account-news", width, phone, platform, scale) {
+            val box = "Email me news about zerohead"
+            press("Account and devices")
+            see(box)
+            see("you can unsubscribe at any time")
+            assertEquals("off", service.news)
+            press(box)
+            see("Check your email to confirm.")
+            check("news waits")
+            picture("account-news-waits-$width-x$scale")
+            press("Send it again")
+            see("Sent. Check your email to confirm.")
+            service.newsEmail = "limited"
+            press("Send it again")
+            see("Too many confirmation emails. Try again later.")
+            // Confirmed in the browser: there is nothing to send any more.
+            service.news = "on"
+            press("Send it again")
+            gone("Send it again")
+            press(box)
+            waitFor("news to be off") { service.news == "off" }
+            service.newsEmail = "unavailable"
+            press(box)
+            see("The confirmation email can’t be sent yet. Your choice is kept.")
+            check("news")
+        }
+        assertEquals(3, service.asked.count { it == "PUT /v1/me/marketing" })
+    }
+
+    @Test
+    fun newsByEmailInTheOtherLook() {
+        for (dark in listOf(true, false)) {
+            val world = World(dark, "photocopy")
+            try {
+                with(world) {
+                    val platform = device("Pixel 9")
+                    val phone = first(account(platform))
+                    onPhone(if (dark) TestLook.DARK else TestLook.LIGHT, 1000, 900, 1f, 1f, content = { ZeroheadApp(platform, phone, Dispatchers.Unconfined) }) {
+                        press("Account and devices")
+                        press("Email me news about zerohead")
+                        see("Check your email to confirm.")
+                        picture("account-news-photocopy-${if (dark) "dark" else "light"}")
+                        check("news in Photocopy")
+                    }
+                }
+            } finally {
+                world.scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun aChoiceThatCannotBeReadIsNoOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        service.block = "GET /v1/me/marketing"
+        shows("account-news-unread", width, phone, platform, scale) {
+            press("Account and devices")
+            see("It could not be read.")
+            assertFalse(has("Email me news about zerohead"))
+            service.block = null
+            press("Try again")
+            see("Email me news about zerohead")
         }
     }
 

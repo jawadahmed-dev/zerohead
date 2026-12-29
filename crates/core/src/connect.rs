@@ -217,7 +217,8 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// `steps.of_task`, `steps.go_on`, and the `steps_stopped` Inbox kind; `plan/59`).
 /// 90: accounts with a list of trusted devices (`account.*`, `trust.entries`, `account.changed`,
 /// `agents.hold_status`, `agents.release_hold`, and the access file; `plan/61`). Most of it only
-/// from a session that signed in with the access file.
+/// from a session that signed in with the access file. Also `path` of `bot_files.get`: one of a
+/// bot's own files alone, with all of its text.
 pub const API_LEVEL: u32 = 90;
 pub const ACCOUNT_API_LEVEL: u32 = 90;
 pub const STEPS_API_LEVEL: u32 = 89;

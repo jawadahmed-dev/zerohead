@@ -87,6 +87,10 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     var approval: Approval? = null
     var restart: Triple<Long, String, String>? = null
     var deletion: Long? = null
+
+    /** The choice about news by email, and what becomes of the next confirmation email. */
+    var news = "off"
+    var newsEmail = "sent"
     private val resets = mutableListOf<String>()
     var deleted = false
     val asked = mutableListOf<String>()
@@ -403,6 +407,16 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                     "plan" to of("id" to "free", "max_devices" to maxDevices, "max_trusted" to 3),
                     "usage" to of("devices" to (list?.let(::installations) ?: 0), "trusted" to (list?.trusted ?: 0)),
                 )
+            }
+            "GET /v1/me/marketing", "PUT /v1/me/marketing", "POST /v1/me/marketing/resend" -> {
+                if (token !in sessions) member(token)
+                val on = (body["opt_in"] as? JsonPrimitive)?.content
+                val again = path.startsWith("POST")
+                if (again && news != "pending") throw Refused(409, "not_pending")
+                if (again && newsEmail == "limited") throw Refused(429, "rate_limited")
+                val due = again || on == "true" && news == "off"
+                if (on == "false") news = "off" else if (due) news = "pending"
+                of("marketing" to of("status" to news, "changed_at" to now, "can_send" to (newsEmail != "unavailable")), "confirmation" to newsEmail.takeIf { due })
             }
             "GET /v1/trust" -> {
                 if (deleted) throw Refused(410, "account_closed", of("entries" to entries.drop((after ?: -1) + 1), "more" to false))

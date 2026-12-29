@@ -15,7 +15,12 @@ use crate::AppState;
 use crate::rpc::Outcome;
 
 pub(crate) fn get(state: &AppState, p: BotFilesGetParams) -> Outcome<BotFilesView> {
-    Ok(state.engine.bot_files(&p.company_id, &p.agent_id)?)
+    let Some(path) = p.path else {
+        return Ok(state.engine.bot_files(&p.company_id, &p.agent_id)?);
+    };
+    let file = BotFile::from_path(&path)
+        .ok_or_else(|| RpcError::invalid("path must be soul.md or memory.md"))?;
+    Ok(state.engine.bot_file(&p.company_id, &p.agent_id, file)?)
 }
 
 pub(crate) fn resolve(state: &AppState, p: BotFilesResolveParams) -> Outcome<BotFilesView> {

@@ -66,32 +66,14 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
     for item in fs::read_dir(&root)? {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();
-        if !matches!(
-            name.as_str(),
-            "instance.sqlite"
-                | "server.lock"
-                | "access.json"
-                | "connect-link.json"
-                | "connect-remotes.json"
-                | "tui-device.json"
-                | "cli-device.json"
-                | "updates"
-                | "logs"
-                | "voice"
-                | "tmp"
-                | "browser"
-                | "companies"
-                | "skills"
-                | "skills-pending"
-                | "chats"
-                | "connector.key"
-                | "patches"
-        ) && !name.starts_with("instance.sqlite-")
-            && !name.starts_with("skills-index.sqlite")
-            && !name.starts_with("before-restore-")
-            && !name.starts_with(".restore-")
-            && item.path() != job.temp.path()
-        {
+        if crate::names::previous(&name) {
+            let size = crate::restore::describe(&item.path())
+                .map(|part| format!("{} bytes", part.bytes))
+                .unwrap_or_else(|_| "size unknown".into());
+            job.plan
+                .excluded
+                .push(format!("Previous data: {name} ({size})"));
+        } else if name != "server.lock" && crate::names::ours(&name).is_none() {
             job.plan.excluded.push(name);
         }
     }
@@ -102,13 +84,10 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         }
     }
     job.copied("instance.sqlite", "Databases")?;
-    for name in [
-        "skills",
-        "skills-pending",
-        "chats",
-        "connector.key",
-        "patches",
-    ] {
+    for name in crate::names::saved(false)
+        .into_iter()
+        .chain(["connector.key"])
+    {
         job.walk(Path::new(name), name, false, progress)?;
     }
     for id in company_ids {
@@ -116,26 +95,13 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         let base = format!("companies/{id}");
         let path = format!("{base}/company.sqlite");
         job.copied(&path, "Databases")?;
-        for name in ["agents", "memory", "memory-pending", "runs", "attachments"] {
+        for name in crate::names::saved(true) {
             let path = format!("{base}/{name}");
             job.walk(Path::new(&path), &path, false, progress)?;
         }
         for item in fs::read_dir(root.join(&base))? {
             let name = item?.file_name().to_string_lossy().into_owned();
-            if !matches!(
-                name.as_str(),
-                "agents"
-                    | "memory"
-                    | "memory-pending"
-                    | "runs"
-                    | "attachments"
-                    | "company.sqlite"
-                    | "worktrees"
-                    | "tmp"
-                    | "browser"
-            ) && !name.starts_with("company.sqlite-")
-                && !name.starts_with("memory-index.sqlite")
-            {
+            if crate::names::ours_of_company(&name).is_none() {
                 job.plan.excluded.push(format!("{base}/{name}"));
             }
         }
