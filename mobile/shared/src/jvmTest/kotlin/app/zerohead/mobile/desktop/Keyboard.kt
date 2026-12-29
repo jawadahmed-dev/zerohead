@@ -28,6 +28,8 @@ internal class Shown(val at: Opening, val open: TestPhone.() -> Unit)
 /** Not pressed on the walk, because what they open is not the app's. */
 private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "Attach media", "Choose a file", "Choose file", "Import file")
 
+private val NUMBER = Regex("\\d+")
+
 /** Only a way out of a dialog, which Esc tries for each of them. */
 private val WAYS_OUT = setOf("Cancel", "Close", "Go back", "Not now", "Done", "Back")
 
@@ -110,6 +112,13 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     /** Tab through all of the top layer, once around. Gives the names of all that is in it. */
     fun around(where: String): Set<String> {
         ui.waitForIdle()
+        val all = linkedSetOf<String>()
+        val _ = rolled<Unit> {
+            layers().last().used().filter(::inside).mapTo(all, ::name)
+            null
+        }
+        // Back to the start.
+        val _ = rolled { Unit.takeIf { layers().last().all().none { node -> inside(node) && node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.let { it.value() > 0f && SemanticsActions.ScrollToIndex in node.config } == true } } }
         val used = layers().last().used().filter(::inside)
         for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
         val seen = linkedMapOf<Int, String>()
@@ -147,8 +156,9 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         val names = seen.values.toSet()
         val there = layers().last().all().map { it.id }.toSet()
         for (node in used) if (node.id in there && node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
-        // What is further down was scrolled to.
-        return used.map(::name).toSet() + seen.filterKeys { it in mineSeen }.values - "a link"
+        val plain = names.map { it.replace(NUMBER, "") }.toSet()
+        for (name in all) if (name.isNotEmpty() && name.replace(NUMBER, "") !in plain && used.none { name(it) == name }) wrong += "$where: Tab never reaches “$name”, further down"
+        return all + seen.filterKeys { it in mineSeen }.values - "a link"
     }
 
     private fun place() = "${here.sections.now} ${here.nav.currentBackStackEntry?.destination?.route} ${here.nav.currentBackStackEntry?.id}"
@@ -170,22 +180,23 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
 
     private fun find(name: String, nth: Int = 0): SemanticsNode? = layers().last().used().filter { name(it) == name && inside(it) }.getOrNull(nth)
 
-    /** The same also further down: in a list only what is near is there at all. */
-    private fun reach(name: String): SemanticsNode? {
-        find(name)?.let { return it }
-        layers().last().all().firstOrNull { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config && !it.isLink() && name(it) == name && inside(it) }?.let { return it }
-        // From the end of a list Tab goes on behind it, and what is above is reached the other way round.
-        for (up in listOf(false, true)) {
-            val seen = mutableSetOf<Int>()
-            var steps = 0
-            while (steps++ < 300) {
-                send(Key.Tab, shift = up)
-                val node = focused() ?: continue
-                if (name(node) == name && inside(node)) return node
-                if (!seen.add(node.id)) break
-            }
+    /** Rolls every list on top from its start to its end, until [look] gives something. */
+    private fun <T : Any> rolled(look: () -> T?): T? {
+        look()?.let { return it }
+        for (list in layers().last().all().filter { SemanticsActions.ScrollToIndex in it.config && inside(it) }.toList()) for (at in 0..400) {
+            var there = false
+            phone.main { there = runCatching { list.config[SemanticsActions.ScrollToIndex].action?.invoke(at) == true }.getOrDefault(false) }
+            if (!there) break
+            ui.waitForIdle()
+            look()?.let { return it }
         }
         return null
+    }
+
+    /** The same also further down: in a list only what is near is there at all. */
+    private fun reach(name: String): SemanticsNode? = rolled { find(name) } ?: name.replace(NUMBER, "").let { plain ->
+        // "1 min ago" may be "2 min ago" by now.
+        if (plain == name) null else rolled { layers().last().used().firstOrNull { name(it).replace(NUMBER, "") == plain && inside(it) } }
     }
 
     private fun take(node: SemanticsNode): Boolean {
@@ -210,7 +221,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
             if (deep > 0 && name in WAYS_OUT) continue
             if (layers().size != floor) back()
-            val node = if (nth > 0) find(name, nth) else reach(name) ?: run { back(); reach(name) }
+            val node = if (nth > 0) find(name, nth) else find(name) ?: run { back(); reach(name) }
             if (node == null) {
                 if (deep == 0 && nth == 0) missed += name
                 continue
@@ -286,13 +297,14 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         val over = layers().size > floor
         if (over) opened += title(layers().last())
         mine = { it.boundsInWindow.left >= SIDEBAR.usual.value - 1 }
+        val began = System.currentTimeMillis()
         val names = only ?: (around(where) - but)
         press(where, names, if (over) 1 else 0, over) {
             while (layers().size > floor) esc()
             open(opening)
         }
         while (layers().size > floor) esc()
-        println("walked $where: ${names.size} things, ${wrong.size} wrong so far")
+        println("walked $where: ${names.size} things in ${(System.currentTimeMillis() - began) / 1000} s, ${wrong.size} wrong so far, not found again: $missed")
         return names
     }
 
