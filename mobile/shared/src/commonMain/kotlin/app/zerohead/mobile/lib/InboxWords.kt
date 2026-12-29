@@ -83,20 +83,60 @@ fun inboxMatches(query: String, title: String, body: String, who: String?): Bool
 
 data class InboxPreview(val text: String, val more: Boolean)
 
+private const val LABEL = "(?:tl\\s*;?\\s*dr|summary|status|update|result|overview|note|takeaway|details|context|background|recap|progress|fyi)"
+private val onlyLabel = Regex("$LABEL\\s*[:–—-]?", RegexOption.IGNORE_CASE)
+private val labelPrefix = Regex("^$LABEL(?:\\s*:\\s*|\\s+[–—-]\\s*)", RegexOption.IGNORE_CASE)
+private val abbreviation = Regex("""\b(?:e\.g|i\.e|etc|vs)\.$""", RegexOption.IGNORE_CASE)
+
+private fun previewLead(text: String, needs: Boolean): String {
+    val limit = if (needs) 180 else 120
+    var left = if (needs) 2 else 1
+    var end = 0
+    var last = 0
+    var count = 0
+    while (end < text.length && count < limit) {
+        val c = text[end++]
+        if (c.isHighSurrogate() && text.getOrNull(end)?.isLowSurrogate() == true) end++
+        if (++count < 20 || c !in ".!?" || text.getOrNull(end)?.isWhitespace() == false) continue
+        if (c == '.' && (text[end - 2] == '.' || abbreviation.containsMatchIn(text.take(end)))) continue
+        last = end
+        if (--left == 0) return text.take(end)
+    }
+    if (end == text.length) return text
+    if (last > 0) return text.take(last)
+    val cut = text.take(end).trimEnd()
+    val space = cut.lastIndexOf(' ')
+    return (if (space > cut.length * .6) cut.take(space) else cut).trimEnd(',', ':', ';', '.', '-', '–', '—') + "…"
+}
+
 fun inboxPreview(body: String, title: String, needs: Boolean): InboxPreview {
     if (body.isBlank() || body.trim().equals(title.trim(), ignoreCase = true)) return InboxPreview("", false)
-    val lines = body.lines()
-    val prose = lines.takeWhile { !it.trimStart().startsWith("```") && !it.trimStart().startsWith("~~~") }
-        .dropWhile { it.isBlank() || it.trim().trimStart('#', ' ').equals(title.trim(), ignoreCase = true) }
-        .let { if (needs) it.take(6) else it.takeWhile(String::isNotBlank).take(4) }
-        .joinToString("\n").let(::plainLine)
-    val limit = if (needs) 240 else 160
-    val cut = prose.take(limit)
-    val preview = when {
-        prose.length > limit -> (cut.substringBeforeLast(' ', cut).trimEnd('.') + "…")
-        prose.isEmpty() && lines.firstOrNull()?.trimStart()?.startsWith("```diff") == true -> "Diff"
-        prose.isEmpty() && (body.contains("```") || body.contains("~~~")) -> "Code snippet"
-        else -> prose
+    fun key(value: String) = value.trimEnd { it in ".!?:;…—–-" }.trim().lowercase()
+    val heading = key(plainLine(title))
+    val parts = mutableListOf<String>()
+    var hasBody = false
+    for (raw in body.lineSequence()) {
+        val line = raw.trim()
+        if (line.startsWith("```") || line.startsWith("~~~")) {
+            if (parts.isEmpty()) return InboxPreview(if (line.drop(3).startsWith("diff")) "Diff" else "Code snippet", true)
+            break
+        }
+        val header = line.startsWith('#')
+        if (hasBody && (header || (!needs && line.isEmpty()))) break
+        var words = plainLine(line)
+        if (words.isEmpty()) continue
+        if (parts.isEmpty()) {
+            if (onlyLabel.matches(words) && body.trim() != raw.trim()) continue
+            words = words.replaceFirst(labelPrefix, "")
+            if (heading.isNotEmpty()) {
+                if (key(words) == heading || (header && key(words).startsWith("$heading — "))) continue
+                if (words.startsWith("$heading:", ignoreCase = true)) words = words.drop(heading.length + 1).trim()
+            }
+        }
+        parts += words
+        if (!header) hasBody = true
+        if (parts.size >= (if (needs) 6 else 4)) break
     }
-    return InboxPreview(preview, preview != body.trim())
+    val preview = previewLead(parts.joinToString(" "), needs)
+    return InboxPreview(preview, preview != body.trim() && (preview.isNotEmpty() || '\n' in body))
 }
