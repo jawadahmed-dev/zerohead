@@ -637,7 +637,7 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 |---|---|---|
 | I1 | The shared adapter in `crates/runner`, with a stand-in ACP agent | Every line of "What the adapter does" in §16 against the stand-in. The tests of the six adapters of today are unchanged |
 | I2 | The tools as buttons under Agent tools and in the New agent steps, in the desktop and phone apps, `zerohead harness` and the docs | Kotlin tests. Install, sign-in and check with the stand-in |
-| I3 | One real run for each tool on the list, by the owner or with his yes, because it spends his plan | A tool that was not tried is not on the list |
+| I3 | The list of tools: how each is installed, started and signed in to, from the registry and the maker's own docs. **No real run is needed before a release** (the owner, 2026-12-29) | The stand-in, started the way each tool on the list is |
 
 **Stage E: the changeover**
 
@@ -690,8 +690,8 @@ The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agen
 ### For the person
 
 - **Agent tools** gets more tools in the same list, each with **Install**, **Sign in** and **Connect**. No key, command or protocol name is on that way.
-- The list comes with zerohead. It is made from the public ACP registry and has only tools that we tried. zerohead does not fetch the registry while it runs, so no new address is contacted and nobody else can put a program into the list.
-- Under **Advanced**, any other program that speaks ACP can be connected by its path. It says that we have not tried it.
+- The list comes with zerohead. It is made from the public ACP registry and the makers' docs. zerohead does not fetch the registry while it runs, so no new address is contacted and nobody else can put a program into the list.
+- Under **Advanced**, any other program that speaks ACP can be connected by its path. It says that zerohead does not know this program.
 - What a tool cannot do is said before it is chosen: "Gemini CLI does not tell zerohead what a run costs. zerohead then counts an estimate."
 
 ### What the adapter does
@@ -718,9 +718,10 @@ The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agen
 
 A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: streams, asks, resumes, reports a cost or none or credits, answers with another version, ignores a stop, dies in the middle, sends nonsense and very long lines. No test or CI job starts a real tool. The official Rust library (`agent-client-protocol`, 5.10 on 2026-12-29) is looked at first: licence, size, and whether its types alone can be used.
 
-### Open
+### Decided by the owner on 2026-12-29
 
-- Which tools are on the first list. Proposed: Gemini CLI, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe and Grok Build, as far as each passes I3. **For the owner to say which plans he has to try them with.**
+- **The first list:** Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code and Mistral Vibe. He has accounts for Gemini and Grok only.
+- **No tool waits for a real run.** The list ships on the registry, the makers' docs and the stand-in. So a first real run can still show something they do not say. It must then end with a plain message and never start again by itself. A tool whose docs do not say how to install it, start it or sign in stays off the list.
 
 ## Sources
 
