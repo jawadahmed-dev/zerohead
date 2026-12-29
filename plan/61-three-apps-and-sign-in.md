@@ -158,7 +158,7 @@ Removing a computer that runs agents asks: "If it comes online again, should its
 
 | | What it gives back | What it does not do |
 |---|---|---|
-| **Forgot password** (we email 6 digits) | Your sign-in | Approve a device |
+| **Forgot password** (we email 8 digits) | Your sign-in | Approve a device |
 | **Google's own account recovery** | Your Google account, and so your sign-in | Approve a device. We have no part in it |
 | **Recovery code** | A trusted device | Replace the sign-in. You need both |
 
@@ -396,7 +396,7 @@ A request lives 10 minutes. There can be one at a time per account and 5 an hour
 ### Signing in
 
 - **Sessions are only for signing in and account changes.** A device gets a credential of its own when it is approved, as paired devices have today (`zhd_…`), but for the account and not for one computer. It gets passes, reads the list and sends push addresses with it. It does not expire and ends with the device. That is what makes "sign in once" true for phones too. A password reset ends all sessions and touches no device.
-- **Codes in emails, not links:** 6 digits for confirming and for reset, 10 minutes, 5 tries, limits per address and per network. Typed into the app, so no web page and no app links are needed for them.
+- **Codes in emails, not links:** 6 digits for confirming and 8 for a reset, 10 minutes, 5 tries, limits per address and per network. Typed into the app, so no web page and no app links are needed for them.
 - **Google goes through Connect.** The app opens the system browser at Connect, Connect does the exchange with Google, and the browser comes back with a one-time code that only works with a secret the app kept (PKCE).
   - Desktop: back to `http://127.0.0.1:<port>`, which the app opens for this. Phones: Custom Tabs with a verified link on Android, `ASWebAuthenticationSession` on the iPhone. Never a web view, which Google refuses.
   - The way back is bound to the same device on purpose. A sign-in that is finished on another device could be started by someone else and sent to you as a link.
@@ -445,7 +445,7 @@ Installers and updates come from another place and carry their own signatures. W
 
 ### Protocol and database
 
-- **`PROTOCOL.md` revision 6:** a new section for the list and approvals. §2, §3, §4.2, §4.4, §5 (only who may ask for a pass), §7.3, §7.7 and §9.2 change. §9.3's owner rules lose `connect.account`, `connect.pair_start` and `remotes.*`, and gain "only a local session may attach this server to an account, trust a new list, or restore". §10 goes. §10.5 forbade a device from afar to let others in. That is now allowed for trusted ones, and the removal page covers the case it was about. §8.1's browser push goes, §8.3 stays.
+- **`PROTOCOL.md` revision 7** (A1 and A2 used 6): a new section for the list and approvals. §2, §3, §4.2, §4.4, §5 (only who may ask for a pass), §7.3, §7.7 and §9.2 change. §9.3's owner rules lose `connect.account`, `connect.pair_start` and `remotes.*`, and gain "only a local session may attach this server to an account, trust a new list, or restore". §10 goes. §10.5 forbade a device from afar to let others in. That is now allowed for trusted ones, and the removal page covers the case it was about. §8.1's browser push goes, §8.3 stays.
 - **Connect:** a D1 migration for the list, approval requests, `devices.sign_public_key`, one row for each key, `computers.attached_device_id`, and `plans`. The table `pairing_attempts` and its helpers stay, because email limits use them.
 - **Server:** an instance migration for the list and the account, and a new API level. No company migration.
 
@@ -571,7 +571,7 @@ Each line is one pull request, unless it says otherwise. "Checked" names the rel
 |---|---|---|
 | A1 | Account email: confirm, reset, change password. Codes, limits. Sign-in pages of today keep working | Connect tests with the Resend stand-in. One real email to the owner |
 | A2 | Google through Connect. `/device` with it. Returns for desktop, Android, iPhone | Connect tests with a stand-in. One real sign-in |
-| A3 | `PROTOCOL.md` revision 6 and `crates/trust`, Kotlin and TypeScript versions, vectors. **Read by someone who knows encryption, if possible here** | Vectors in all three. Mutation tests of the rules |
+| A3 | `PROTOCOL.md` revision 7 (§17, §18) and `crates/trust`, Kotlin and TypeScript versions, vectors. **Read by someone who knows encryption, if possible here** | Vectors in all three. Mutation tests of the rules |
 | A4 | Connect keeps the list, requests, device credentials, the limits, deletion. Owner's account to `unlimited` first | Connect tests: two entries at once, full account, swap, over the limit |
 | A5 | Server: account, list, new check for devices, first trust from an existing link, `zerohead sign-in` and `sign-out`, access file | `cargo test -p zerohead-server --test connect` and a new `account` test: every row of "Threats" that a server can see |
 | A6 | Phones: sign up, sign in, approve, Account and devices, recovery code, start again, delete | `:shared:jvmTest`, `interop:mobile` |

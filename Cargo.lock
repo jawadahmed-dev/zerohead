@@ -4933,6 +4933,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerohead-trust"
+version = "0.41.0"
+dependencies = [
+ "hex",
+ "hkdf 0.12.4",
+ "p256 0.13.2",
+ "rand 0.8.8",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
 name = "zerohead-tui"
 version = "0.41.0"
 dependencies = [
