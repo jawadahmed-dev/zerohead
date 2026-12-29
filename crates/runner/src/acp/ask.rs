@@ -159,11 +159,13 @@ fn parts_of(call: &Call) -> Vec<(&'static str, String)> {
     parts
 }
 
-/// The folder as the system knows it. One that is not there is only written in the usual way.
+/// The folder as the system knows it. One that is not there only loses a slash at its end.
 fn resolved(folder: &str) -> String {
-    let real = crate::platform::canonicalize(folder)
-        .unwrap_or_else(|_| std::path::Path::new(folder).components().collect());
-    real.to_string_lossy().into_owned()
+    if let Ok(real) = crate::platform::canonicalize(folder) {
+        return real.to_string_lossy().into_owned();
+    }
+    let short = folder.trim_end_matches(std::path::is_separator);
+    if short.is_empty() { folder } else { short }.to_owned()
 }
 
 /// Gemini CLI sends no input. The command is its title, and beside it stands "[current working
