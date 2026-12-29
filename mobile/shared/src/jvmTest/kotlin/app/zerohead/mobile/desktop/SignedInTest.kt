@@ -287,8 +287,10 @@ class SignedInTest {
             press("Add this computer")
             see("Tasks")
             waitFor("it to be in") { pc.state == "attached" }
-            there = false
-            pc.table.stop()
+        }
+        there = false
+        pc.table.stop()
+        opens(platform, found, setUp, table = pc.table) {
             see("Start zerohead on this computer.")
             assertTrue(presses("Repair zerohead"))
         }
