@@ -25,6 +25,7 @@ import app.zerohead.mobile.parts.AlertTone
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
 import app.zerohead.mobile.parts.Card
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Inset
 import app.zerohead.mobile.parts.Note
@@ -70,10 +71,13 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     val work = rememberWork { it.accountTrouble() }
     var options by remember { mutableStateOf(SignInOptions()) }
     var hasOld by remember { mutableStateOf(false) }
+    var unfinished by remember { mutableStateOf<String?>(null) }
+    var givingUp by remember { mutableStateOf(false) }
     // Not saved: a password is never written to the device's storage.
     val password = remember { TextFieldState() }
     LaunchedEffect(account) {
         hasOld = account.hasOld()
+        unfinished = account.unfinished()
         try {
             options = account.connect.options()
         } catch (error: CancellationException) {
@@ -94,6 +98,19 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         }
     }
     account.notice?.let { Alert(it, tone = AlertTone.WARNING) }
+    unfinished?.let {
+        Alert("Signing in as $it is not finished on this ${platform.noun}. Sign in with that account to go on.", tone = AlertTone.WARNING)
+        TextLink("Give it up") { givingUp = true }
+        if (givingUp) ConfirmSheet(
+            "Give up signing in as $it?",
+            "If your account already has this ${platform.noun} in its list of devices, this ${platform.noun} can no longer use that. Without another device you then need your recovery code.",
+            "Give it up", { givingUp = false }, calm = true,
+        ) {
+            account.giveUpUnfinished()
+            unfinished = null
+            givingUp = false
+        }
+    }
     Card(pad = 20.dp) {
         Head(
             if (new) "Create your account" else "Sign in",
@@ -106,15 +123,17 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
                     account.signInWithGoogle()
                 }
             }
+            // A desktop cannot see that the page was closed.
+            platform.browser?.stop?.let { stop -> if (work.busy) TextLink("Stop waiting for the browser", onClick = stop) }
             Note("or with your email", Modifier.fillMaxWidth(), align = TextAlign.Center)
         }
         Inset(listOf(Option(NEW, "New account"), Option(KNOWN, "I have one")), if (new) NEW else KNOWN, { work.error = null; go(it) }, raised = true)
         Field("Email") { EmailInput(email, onEmail, !work.busy) }
         Field("Password", hint = "At least 8 letters or digits.".takeIf { new }) {
-            PasswordInput(password, "Password", Modifier.semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password }, enabled = !work.busy, onGo = ::send)
+            PasswordInput(password, "Password", Modifier.semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password }, enabled = !work.busy, onGo = { send() })
         }
         work.error?.let { Alert(it) }
-        Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, ::send)
+        Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, { send() })
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
@@ -150,17 +169,17 @@ internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String)
     }
     if (!sent) {
         Head("Set a new password", "We email you 8 digits. They change only the password. Your devices stay as they are.")
-        if (onEmail != null) Field("Email") { EmailInput(email, onEmail, !work.busy, last = true, onGo = ::ask) } else Note("The digits go to $email.")
+        if (onEmail != null) Field("Email") { EmailInput(email, onEmail, !work.busy, last = true, onGo = { ask() }) } else Note("The digits go to $email.")
         work.error?.let { Alert(it) }
-        Button("Email me the digits", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Mail, work.busy, ::ask)
+        Button("Email me the digits", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Mail, work.busy, { ask() })
     } else {
         Head("Look at your email", "If there is an account for $email, 8 digits are on their way. They work for 10 minutes. Use the ones of the newest email, and look in the spam folder too.")
-        Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::change) }
+        Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, { change() }) }
         Field("New password", hint = "At least 8 letters or digits.") {
-            PasswordInput(password, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = ::change)
+            PasswordInput(password, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = { change() })
         }
         work.error?.let { Alert(it) }
-        Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::change)
-        PlainButton("Send the digits again", enabled = !work.busy, onClick = ::ask)
+        Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { change() })
+        PlainButton("Send the digits again", enabled = !work.busy, onClick = { ask() })
     }
 }

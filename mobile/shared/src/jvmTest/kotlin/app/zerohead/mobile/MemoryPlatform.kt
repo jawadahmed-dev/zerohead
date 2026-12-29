@@ -3,6 +3,7 @@ package app.zerohead.mobile
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.platform.AccountKeys
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.Confirmation
@@ -38,6 +39,8 @@ internal class MemoryPlatform(
     override val deviceKeys = MemoryKeys()
     override val accountKeys = MemoryKeys()
     override val signingKeys = MemorySigningKeys()
+    private val spareSigning = MemorySigningKeys(signingKeys.person)
+    override val spareKeys = AccountKeys(MemoryKeys(), spareSigning)
     override val secrets = object : SecretStore {
         private val values = mutableMapOf<String, String>()
         override suspend fun get(name: String) = values[name]
@@ -57,23 +60,34 @@ internal class MemoryPlatform(
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = if (service != null) HttpClient(service) { configure() } else HttpClient(OkHttp) { configure() }
 }
 
-/** Signs without asking anybody, unless [refuse] says how the phone answers. */
-class MemorySigningKeys : SigningKeyStore {
-    private var key: SigningKey? = null
+/** Who sits at the device, and how it asks them. Both places for keys have the same one. */
+class Person {
     var refuse: SigningRefused? = null
-
-    /** A desktop asks in another way, and its store may ask when the key is made too. */
     var with = Confirmation.SCREEN_LOCK
     var refuseMaking: SigningRefused? = null
     var made = 0
+    val asked = mutableListOf<String>()
+    var password: ApprovalPassword? = null
+    var changed: Pair<String, String>? = null
+}
+
+/** Signs without asking anybody, unless [refuse] says how the phone answers. */
+class MemorySigningKeys(internal val person: Person = Person()) : SigningKeyStore {
+    private var key: SigningKey? = null
+    var refuse by person::refuse
+
+    /** A desktop asks in another way, and its store may ask when the key is made too. */
+    var with by person::with
+    var refuseMaking by person::refuseMaking
+    var made by person::made
 
     /** One for each question to the person, however much was signed with it. */
-    val asked = mutableListOf<String>()
+    val asked get() = person.asked
 
     override suspend fun asks() = with
 
     /** What a store with an approval password has for the screens. */
-    override var password: ApprovalPassword? = null
+    override var password by person::password
 
     override suspend fun load(why: String): SigningKey? = key?.let { asking(it, why) }
 
@@ -94,6 +108,12 @@ class MemorySigningKeys : SigningKeyStore {
                 return held.signAll(messages)
             }
         }
+    }
+
+    var changed by person::changed
+
+    override suspend fun changePassword(now: String, new: String) {
+        changed = now to new
     }
 
     override suspend fun delete() {

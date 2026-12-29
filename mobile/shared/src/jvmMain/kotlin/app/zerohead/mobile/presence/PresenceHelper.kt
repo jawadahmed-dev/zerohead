@@ -16,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.coroutines.resume
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -93,6 +94,14 @@ class PresenceHelper(
             exchange(password, checking, asksPerson = false, secret = true)
         } finally {
             password.fill(0)
+        }
+
+        /** Two passwords in one line, for the program to change the one into the other. Both are wiped. */
+        suspend fun passwords(now: ByteArray, new: ByteArray): Answer {
+            val words = listOf(now, new).map { word -> Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encodeToByteArray(word).also { word.fill(0) } }
+            val line = words[0] + ' '.code.toByte() + words[1]
+            for (word in words) word.fill(0)
+            return password(line)
         }
 
         /** Another line that belongs to the request before, and is no secret. */

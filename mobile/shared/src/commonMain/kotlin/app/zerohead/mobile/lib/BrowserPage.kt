@@ -15,18 +15,24 @@ import kotlin.math.roundToInt
 sealed interface PageInput {
     data class Click(val at: Offset) : PageInput
 
-    data class Down(val at: Offset) : PageInput
+    /** [held] are the keys held with it: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift. */
+    data class Down(val at: Offset, val button: String = "left", val clicks: Int = 1, val held: Int = 0) : PageInput
 
-    data class Move(val at: Offset) : PageInput
+    data class Move(val at: Offset, val buttons: Int = 1, val held: Int = 0) : PageInput
 
-    data class Up(val at: Offset) : PageInput
+    data class Up(val at: Offset, val button: String = "left", val clicks: Int = 1, val held: Int = 0) : PageInput
 
     /** How far the page moves on, so a finger that goes up gives a [by] that goes down. */
-    data class Scroll(val at: Offset, val by: Offset) : PageInput
+    data class Scroll(val at: Offset, val by: Offset, val held: Int = 0) : PageInput
 
     data class Type(val text: String) : PageInput
 
     data class Press(val key: String) : PageInput
+
+    /** A key of a real keyboard. [text] is what it writes. */
+    data class KeyDown(val key: String, val text: String?, val held: Int) : PageInput
+
+    data class KeyUp(val key: String, val held: Int) : PageInput
 
     data class Go(val url: String) : PageInput
 
@@ -38,14 +44,19 @@ sealed interface PageInput {
             put("x", place.x.roundToInt())
             put("y", place.y.roundToInt())
         }
+        fun held(keys: Int) {
+            if (keys != 0) put("modifiers", keys)
+        }
         when (val input = this@PageInput) {
             is Click -> { put("type", "click"); at(input.at); put("button", "left"); put("click_count", 1) }
-            is Down -> { put("type", "mouse_down"); at(input.at); put("button", "left"); put("click_count", 1) }
-            is Move -> { put("type", "mouse_move"); at(input.at); put("buttons", 1) }
-            is Up -> { put("type", "mouse_up"); at(input.at); put("button", "left"); put("click_count", 1) }
-            is Scroll -> { put("type", "wheel"); at(input.at); put("delta_x", input.by.x.roundToInt()); put("delta_y", input.by.y.roundToInt()) }
+            is Down -> { put("type", "mouse_down"); at(input.at); put("button", input.button); put("click_count", input.clicks); held(input.held) }
+            is Move -> { put("type", "mouse_move"); at(input.at); put("buttons", input.buttons); held(input.held) }
+            is Up -> { put("type", "mouse_up"); at(input.at); put("button", input.button); put("click_count", input.clicks); held(input.held) }
+            is Scroll -> { put("type", "wheel"); at(input.at); put("delta_x", input.by.x.roundToInt()); put("delta_y", input.by.y.roundToInt()); held(input.held) }
             is Type -> { put("type", "char"); put("text", input.text) }
             is Press -> { put("type", "press"); put("key", input.key) }
+            is KeyDown -> { put("type", "key_down"); put("key", input.key); input.text?.let { put("text", it) }; held(input.held) }
+            is KeyUp -> { put("type", "key_up"); put("key", input.key); held(input.held) }
             is Go -> { put("type", "navigate"); put("url", input.url) }
             is Turn -> put("type", input.way)
         }
@@ -62,8 +73,8 @@ class PageInputs {
     fun add(input: PageInput) {
         val last = waiting.lastOrNull()
         when {
-            input is PageInput.Scroll && last is PageInput.Scroll -> waiting[waiting.lastIndex] = PageInput.Scroll(input.at, last.by + input.by)
-            input is PageInput.Move && last is PageInput.Move -> waiting[waiting.lastIndex] = input
+            input is PageInput.Scroll && last is PageInput.Scroll && input.held == last.held -> waiting[waiting.lastIndex] = input.copy(by = last.by + input.by)
+            input is PageInput.Move && last is PageInput.Move && input.buttons == last.buttons -> waiting[waiting.lastIndex] = input
             else -> waiting += input
         }
     }

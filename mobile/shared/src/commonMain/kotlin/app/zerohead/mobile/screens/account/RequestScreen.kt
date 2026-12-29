@@ -36,6 +36,7 @@ import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.trust.MAX_TRUSTED
@@ -71,9 +72,9 @@ fun RequestScreen(account: Account, platform: Platform, member: Member, approver
                     Alert(it)
                     Button("Try again", icon = Lucide.RefreshCw) { opening.run { account.stay { account.openRequest() } } }
                 }
-                NotMe(approver, work.busy) { work.run { approver.refuse() } }
+                NotMe(approver, work.busy) { approver.refuse() }
             }
-            RequestStep.COMPARE, RequestStep.MATCHED, RequestStep.SIGNING -> Compare(platform, member, approver, name, request.step, work.busy) { differ -> work.run { approver.refuse(differ) } }
+            RequestStep.COMPARE, RequestStep.MATCHED, RequestStep.SIGNING -> Compare(platform, member, approver, name, request.step, work.busy) { differ -> approver.refuse(differ) }
             RequestStep.DONE -> {
                 Card(pad = 20.dp) { Head("${request.name} is in", "It sees your computers by itself. You can remove it under Account and devices at any time.") }
                 request.words?.let { Alert(it) }
@@ -85,6 +86,7 @@ fun RequestScreen(account: Account, platform: Platform, member: Member, approver
                         Head("Someone may be between your devices")
                         Alert("The numbers were different, so nothing was let in and that sign-in was ended. Do not try again until you know why, and change your password now.")
                     } else Head("It was refused", "It has nothing of yours, and its sign-in was ended. But whoever it was knew your password, so change it now.")
+                    request.words?.let { Alert(it, tone = AlertTone.WARNING) }
                     ChangePassword(account, member, onDone = close)
                 }
                 PlainButton("Not now", onClick = close)
@@ -120,7 +122,7 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
     var stop by remember(request.id) { mutableStateOf(true) }
     var gone by remember(request.id) { mutableStateOf(true) }
     val open = step == RequestStep.COMPARE
-    val asks by produceState<Confirmation?>(null, platform) { value = platform.signingKeys.asks() }
+    val asks by produceState<Confirmation?>(null, platform) { value = platform.keys(account.saved.spare).sign.asks() }
     // This one signs, so it cannot be the one that goes.
     val others = account.installations.filter { it.device?.id != account.saved.keyId }
     val full = account.me?.full == true && request.oneMore
@@ -140,6 +142,7 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
         }
         if (open && request.moves != null) Alert("This zerohead was on ${request.moves} until now. ${request.name} takes its place, and ${request.moves} can no longer be opened.", tone = AlertTone.WARNING)
         if (open && request.instead != null) Alert("It takes the place of ${request.instead}, which is on the same computer.", tone = AlertTone.WARNING)
+        if (open && request.stay.isNotEmpty()) Note("${request.instead} also set up ${request.stay.joinToString(", ")}. ${if (request.stay.size == 1) "It stays" else "They stay"} in your account, and the agents there go on. Under Account and devices you can remove what you do not know.")
         if (full && open) {
             Head("Which one does it replace?", "Your account has ${account.me?.plan?.maxDevices} devices, the most it can have.")
             Column(Modifier.selectableGroup()) {

@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Installation
 import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.MemberState
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
@@ -120,11 +121,20 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
         PasswordInput(now, "Password now", Modifier.semantics { contentType = ContentType.Password }, enabled = !work.busy, go = ImeAction.Next) {}
     }
     Field("New password", hint = "At least 8 letters or digits.") {
-        PasswordInput(new, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = ::go)
+        PasswordInput(new, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = { go() })
     }
     work.error?.let { Alert(it) }
-    Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::go)
+    Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { go() })
     TextLink("I do not know it") { byEmail = true }
+}
+
+/** Everything that [one] let in, and what those let in after it. Not this device. */
+private fun letInBy(state: MemberState, one: Installation): List<Installation> {
+    val by = mutableSetOf(one.device?.id ?: return emptyList())
+    do {
+        val more = state.list.devices.filter { it.addedBy in by }.map { it.id }
+    } while (by.addAll(more))
+    return state.installations.filter { it.device != null && it.device.id in by && it.device.id != state.saved.keyId && it.key != one.key }
 }
 
 @Composable
@@ -133,7 +143,7 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
     val name = shown(one.name)
     val state = member.state.value
     // For a stolen device: what it let in may be the thief's.
-    val approved = state.installations.filter { it.device != null && it.device.addedBy == one.device?.id && it.device.id != state.saved.keyId && it.key != one.key }
+    val approved = letInBy(state, one)
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
     // A zerohead that goes on without its app counts as a device of its own.
@@ -157,11 +167,15 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
             Check("That computer is gone as well", computers, { computers = it }, hint = "The zerohead on it leaves your account too. Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
         }
         if (removed.isNotEmpty()) {
+            Note("Out of your account: " + state.list.hosts.filter { it.record.computerId in removed }.joinToString(", ") { shown(it.record.name) } + ".")
             Check("If it comes online again, its agents should stop", stop, { stop = it }, hint = "This is right for a computer that is lost, stolen or sold. Its files stay on it: they cannot be deleted from here.", enabled = !work.busy)
         }
         if (approved.isNotEmpty()) {
-            TicketText("$name let these in. If it was stolen, tick the ones you do not know, and they go with it.")
-            for (other in approved) Check(shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy)
+            TicketText("$name let these in, or one of them did. If it was stolen, tick the ones you do not know, and they go with it.")
+            for (other in approved) Check(
+                shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy,
+                hint = other.hosts.takeIf { it.isNotEmpty() }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
+            )
         }
         if (one.device != null && state.list.hosts.any { it.record.computerId !in removed }) {
             Alert("If someone else may have used it, also renew the trusted computers it could reach. To renew one, remove it here and sign in on it again.", tone = AlertTone.WARNING)
@@ -320,9 +334,9 @@ internal fun DeleteByEmail(onSend: suspend () -> Unit, onDelete: suspend (String
         Alert("The account is deleted on ${dayWords(it.at, time = true)}. Until then each of your devices can stop it.", tone = AlertTone.WARNING)
         return@Card
     }
-    if (sent) Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::go) }
+    if (sent) Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, { go() }) }
     else Note("We email you 8 digits. After that it takes 7 days, in which each of your devices is told and can stop it.")
     work.error?.let { Alert(it) }
-    if (sent) Button("Delete the account", enabled = !work.busy, busy = work.busy, onClick = ::go)
+    if (sent) Button("Delete the account", enabled = !work.busy, busy = work.busy, onClick = { go() })
     else Button("Email me the digits", enabled = !work.busy, icon = Lucide.Mail, busy = work.busy) { send() }
 }

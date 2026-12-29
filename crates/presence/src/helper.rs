@@ -58,6 +58,8 @@ pub(crate) struct Helper<'a> {
 /// What the app has to send in a line of its own.
 pub(crate) enum Need<'a> {
     Password,
+    /// The one of now and the new one, in one line.
+    Passwords,
     /// For the first entry of a list, with the key that was just made.
     RecoveryKey(&'a Bytes),
 }
@@ -67,6 +69,9 @@ type AskApp<'a> = &'a mut dyn FnMut(Need<'_>) -> Result<Zeroizing<Vec<u8>>, Fail
 
 /// The app writes spaces over a password that it sent, and they come in front of its next line.
 const MAX_RECOVERY_LINE: usize = password::MAX_BYTES + 256;
+
+/// Two passwords as base64url and what stands between them.
+const MAX_PASSWORDS_LINE: usize = 2 * password::MAX_BYTES.div_ceil(3) * 4 + 16;
 
 impl<'a> Helper<'a> {
     pub(crate) fn new(system: Option<&'a dyn SystemKeys>, cost: Cost) -> Self {
@@ -102,6 +107,10 @@ impl<'a> Helper<'a> {
                             Need::Password => {
                                 let limit = password::MAX_BYTES;
                                 (Answer::password(id), limit, Detail::BadPassword)
+                            }
+                            Need::Passwords => {
+                                let limit = MAX_PASSWORDS_LINE;
+                                (Answer::passwords(id), limit, Detail::BadPassword)
                             }
                             Need::RecoveryKey(key) => {
                                 let question = Answer::recovery_key(id, key);
@@ -162,6 +171,9 @@ impl<'a> Helper<'a> {
                 let signatures = signatures.iter().map(|one| Bytes(one.to_vec())).collect();
                 Ok(Extra::Signed { signatures })
             }
+            Request::ChangePassword {
+                file, public_key, ..
+            } => self.change_password(file, public_key, ask),
             Request::Forget { file, .. } => self.forget(file),
         }
     }
@@ -328,11 +340,46 @@ impl<'a> Helper<'a> {
         };
         self.not_locked(tries)?;
         let password = ask(Need::Password)?;
+        self.unlocked(path, expected, &password, |key, _| {
+            Ok(sealed::sign(key, messages))
+        })
+    }
 
+    /// Locks the key with another password. Both come in one line: when the new one came after
+    /// the old one had been taken, another program could send its own in that moment.
+    fn change_password(
+        &self,
+        path: &Path,
+        expected: &Bytes,
+        ask: AskApp<'_>,
+    ) -> Result<Extra, Failure> {
+        let file = file::read(path)?;
+        expected_key(&file, expected)?;
+        let Protection::Password { tries, .. } = &file.protection else {
+            return Err(Failure::Failed(Detail::BadRequest));
+        };
+        self.not_locked(tries)?;
+        let line = ask(Need::Passwords)?;
+        let (old, new) = two_passwords(&line).ok_or(Failure::Failed(Detail::BadPassword))?;
+        self.unlocked(path, expected, &old, |key, file| {
+            *file = password::lock(key, &new, self.cost)?;
+            Ok(Extra::Nothing)
+        })
+    }
+
+    /// Opens the key with the password that was typed and gives it to `done`, which may change
+    /// the file. A wrong password is counted.
+    fn unlocked<T>(
+        &self,
+        path: &Path,
+        expected: &Bytes,
+        password: &[u8],
+        done: impl FnOnce(&SigningKey, &mut KeyFile) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         // The person typed for a while, so everything is read again, now with nobody beside us.
         let _lock = file::lock(path)?;
         let mut file = file::read(path)?;
-        expected_key(&file, expected)?;
+        let public_key = expected_key(&file, expected)?;
         let before = *tries_of(&mut file)?;
         self.not_locked(&before)?;
         // Counted before the password is tried: stopping this program in between gains nothing.
@@ -340,19 +387,24 @@ impl<'a> Helper<'a> {
         *tries_of(&mut file)? = counted;
         file::write(path, &file)?;
 
-        let signed = password::sign(&file.protection, &public_key, &password, messages);
-        *tries_of(&mut file)? = match &signed {
+        let result = match password::open(&file.protection, &public_key, password) {
             Ok(None) => {
                 return Err(Failure::WrongPassword {
                     wait_seconds: counted.seconds_left((self.now)()),
                 });
             }
-            Ok(Some(_)) => Tries::default(),
-            // Not the person's mistake, so it does not count.
-            Err(_) => before,
+            Ok(Some(key)) => {
+                *tries_of(&mut file)? = Tries::default();
+                done(&key, &mut file)
+            }
+            Err(failure) => {
+                // Not the person's mistake, so it does not count.
+                *tries_of(&mut file)? = before;
+                Err(failure)
+            }
         };
         file::write(path, &file)?;
-        signed.map(|signatures| signatures.unwrap_or_default())
+        result
     }
 
     fn not_locked(&self, tries: &Tries) -> Result<(), Failure> {
@@ -379,6 +431,16 @@ impl<'a> Helper<'a> {
         std::fs::remove_file(path).map_err(|_| Failure::Failed(Detail::File))?;
         Ok(Extra::Nothing)
     }
+}
+
+/// The old and the new password, when the new one may be one.
+fn two_passwords(line: &[u8]) -> Option<(Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>)> {
+    let mut words = line
+        .split(|&byte| byte == b' ')
+        .map(|word| Bytes::from_text(word).map(|word| Zeroizing::new(word.0)));
+    let (old, new) = (words.next()??, words.next()??);
+    (words.next().is_none() && new.len() <= password::MAX_BYTES && password::acceptable(&new))
+        .then_some((old, new))
 }
 
 /// Whether it is a point is for the entry to say, which is read before it is signed.
@@ -762,6 +824,83 @@ mod tests {
             assert_eq!(answers[0]["detail"], "bad_request", "{name}");
         }
         assert!(!desk.file().exists());
+    }
+
+    /// The answers to a change from `old` to `new`.
+    fn change(desk: &Desk, key: &Value, old: &str, new: &str) -> Vec<Value> {
+        let request = json!({
+            "id": 5, "command": "change_password", "file": desk.file(), "public_key": key,
+        });
+        let word = |text: &str| {
+            let text = serde_json::to_string(&Bytes(text.as_bytes().to_vec())).unwrap();
+            text.trim_matches('"').to_owned()
+        };
+        talk(None, &request, &[&format!("{} {}", word(old), word(new))])
+    }
+
+    #[test]
+    fn another_password_opens_the_same_key() {
+        let desk = Desk::new();
+        let made = desk.create(None, &[RIGHT]);
+        let key = &made["public_key"];
+        let new = "  ein anderes Wört";
+        let done = change(&desk, key, RIGHT, new);
+        let need = json!({"id": 5, "need": "passwords"});
+        assert_eq!(done, [need, json!({"id": 5, "outcome": "ok"})]);
+        assert_eq!(desk.sign(None, key, &[RIGHT])["outcome"], "wrong_password");
+        assert!(signed(&desk.sign(None, key, &[new]), key));
+        assert_eq!(desk.status(None)["key"]["wait_seconds"], 0);
+    }
+
+    #[test]
+    fn a_password_changes_only_for_who_knows_it() {
+        let desk = Desk::new();
+        let made = desk.create(None, &[RIGHT]);
+        let key = &made["public_key"];
+        let before = std::fs::read(desk.file()).unwrap();
+        for new in ["short", "with a\ttab in it", &"x".repeat(1025)] {
+            let no = change(&desk, key, RIGHT, new).pop().unwrap();
+            assert_eq!(no["detail"], "bad_password", "{new:?}");
+        }
+        assert_eq!(
+            std::fs::read(desk.file()).unwrap(),
+            before,
+            "nothing counted"
+        );
+        let request = json!({
+            "id": 5, "command": "change_password", "file": desk.file(), "public_key": key,
+        });
+        for line in ["YQ", "YQ YQ YQ", "not base64! YQ"] {
+            let no = talk(None, &request, &[line]).pop().unwrap();
+            assert_eq!(no["detail"], "bad_password", "{line:?}");
+        }
+        assert_eq!(
+            talk(None, &request, &[""]).pop().unwrap()["outcome"],
+            "cancelled"
+        );
+        // Wrong ones count as they do when it signs.
+        for wait in [0, 0, 0, 0, 30] {
+            let no = change(&desk, key, "a wrong password", "another password").pop();
+            let wrong = json!({"id": 5, "outcome": "wrong_password", "wait_seconds": wait});
+            assert_eq!(no.unwrap(), wrong);
+        }
+        let locked = json!({"id": 5, "outcome": "locked", "wait_seconds": 30});
+        assert_eq!(talk(None, &request, &[]), [locked]);
+        NOW.set(NOW.get() + 30);
+        assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
+    }
+
+    #[test]
+    fn a_key_of_the_system_has_no_password_to_change() {
+        let desk = Desk::new();
+        let keys = HelloKeys::new(hello::tests::StandIn::default());
+        let made = desk.create(Some(&keys), &[]);
+        let request = json!({
+            "id": 5, "command": "change_password", "file": desk.file(),
+            "public_key": made["public_key"],
+        });
+        let no = json!({"id": 5, "outcome": "failed", "detail": "bad_request"});
+        assert_eq!(talk(Some(&keys), &request, &[]), [no]);
     }
 
     #[test]

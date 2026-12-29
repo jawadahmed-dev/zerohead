@@ -11,6 +11,9 @@ val Computer.start get() = CompanyStartApi(this)
 sealed interface CompanyBundle {
     data class Template(val id: String) : CompanyBundle
     class Archive(val name: String, val base64: String) : CompanyBundle
+
+    /** A file the computer reads itself, for an app that runs on it. */
+    class File(val path: String) : CompanyBundle
 }
 
 data class CompanyMapping(val default: String? = null, val agents: Map<String, String> = emptyMap())
@@ -49,6 +52,10 @@ class CompanyStartApi internal constructor(private val computer: Computer) {
                 is CompanyBundle.Template -> {
                     put("kind", "template")
                     put("template_id", bundle.id)
+                }
+                is CompanyBundle.File -> {
+                    put("kind", "path")
+                    put("path", bundle.path)
                 }
                 is CompanyBundle.Archive -> {
                     put("kind", "archive_base64")

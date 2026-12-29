@@ -70,6 +70,24 @@ fun dayWords(at: Long, time: Boolean = false, year: Boolean = false): String {
 /** Why the service did not take an entry (PROTOCOL.md §17.3 and §18.4). */
 private val ServiceError.refused: String? get() = (details?.get("reason") as? JsonPrimitive)?.contentOrNull
 
+/** A no with one of these names is about what was sent. */
+private val ANSWERS = setOf(
+    "approval_not_found", "approval_expired", "approval_needed", "plan_limit_exceeded", "not_allowed", "fresh_session_needed", "email_not_confirmed",
+    "computer_credential_needed", "device_not_registered",
+)
+
+/**
+ * The service looked at what was sent and said no to it. A plain "I do not know you" or "there is no such
+ * thing" says nothing about it, and neither does an outage: it may have been taken all the same (PROTOCOL.md
+ * §17.3), so nothing is given up for those.
+ */
+internal val ServiceError.definite: Boolean
+    get() = when (status) {
+        401, 403, 404 -> code in ANSWERS
+        408, 429 -> false
+        else -> status in 400..499
+    }
+
 /** What went wrong with an account, for people who are not developers. */
 fun Throwable.accountTrouble(): String = when (this) {
     is AccountProblem, is SigningRefused -> message.orEmpty()
@@ -106,6 +124,7 @@ fun Throwable.accountTrouble(): String = when (this) {
         "no_list" -> "This account has no list of devices yet. Sign in on the computer you used it with."
         "entry_refused" if refused == "computer_did_not_agree" -> "The zerohead on that computer did not confirm this app. Try again on that computer."
         "entry_refused" if refused == "list_full" -> "This list of devices is full. Devices can still be removed. For anything else, start again with a new list: sign in and choose “I cannot use any of my other devices”."
+        "entry_refused" if refused == "clock" -> "The date on this device is wrong. Set it right and try again."
         "entry_refused", "entry_not_here" -> "zerohead Connect does not take this change. Look at the list of your devices again."
         "list_moved" -> "The list of your devices changed in between. Try again."
         "device_removed" -> "This device was signed out of your account."

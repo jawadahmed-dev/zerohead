@@ -10,6 +10,7 @@ import app.zerohead.mobile.model.MemoryProposal
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 @Composable
 internal fun MemoryChangesScreen(here: Here, agent: String?) {
@@ -22,6 +23,9 @@ internal fun MemoryChangesScreen(here: Here, agent: String?) {
     }
 }
 
+/** Changes of one page before "Show all". */
+private const val HISTORY_SHOWN = 5
+
 @Composable
 internal fun MemoryHistory(here: Here, agent: String?, path: String?) {
     val api = here.api.memory(agent)
@@ -33,7 +37,24 @@ internal fun MemoryHistory(here: Here, agent: String?, path: String?) {
         val more = rememberWork()
         if (path != null) Label("Page history")
         if (rows.isEmpty()) Note("No changes yet.")
-        rows.forEach { change ->
+        if (Zh.desk) {
+            var open by remember { mutableStateOf<String?>(null) }
+            var all by remember { mutableStateOf(path == null) }
+            var undoing by remember { mutableStateOf<MemoryChange?>(null) }
+            (if (all) rows else rows.take(HISTORY_SHOWN)).forEach { change ->
+                key(change.id) {
+                    DeskChange(here, agent, change, path, open == change.id, { open = change.id.takeIf { _ -> it } }, ({ undoing = change }).takeIf { here.canWriteMemory(agent) })
+                }
+            }
+            if (!all && rows.size > HISTORY_SHOWN) PlainButton("Show all ${rows.size}") { all = true }
+            undoing?.let { change ->
+                ConfirmSheet("Undo this change?", "This reverts “${change.message}” and writes the undo into the history as a change of its own.", "Undo", { undoing = null }, calm = true) {
+                    api.undo(change.id)
+                    history.refresh()
+                    undoing = null
+                }
+            }
+        } else rows.forEach { change ->
             ListRow(change.message, "${change.authorName} · ${agoWords(change.changedAt, here.all.now)}", { selected = change }, trailing = { Chevron() })
         }
         val next = if (older == null) first.older else older?.older
@@ -104,7 +125,7 @@ internal fun MemoryProposalsScreen(here: Here, agent: String?) {
                 }
             }
             val writable = here.canWriteMemory(agent)
-            Sheet("Review change", { selected = null }, busy = work.busy, error = work.error,
+            Sheet("Review change", { selected = null }, large = Zh.desk, busy = work.busy, error = work.error,
                 out = { PlainButton("Close", enabled = !work.busy) { selected = null } },
                 main = {
                     if (writable) Actions {

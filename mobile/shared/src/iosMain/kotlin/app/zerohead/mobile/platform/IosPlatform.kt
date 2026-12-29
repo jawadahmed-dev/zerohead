@@ -40,6 +40,7 @@ import platform.Security.SecAccessControlCreateWithFlags
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
+import platform.Security.SecItemUpdate
 import platform.Security.SecKeyCopyExternalRepresentation
 import platform.Security.SecKeyCopyKeyExchangeResult
 import platform.Security.SecKeyCopyPublicKey
@@ -86,7 +87,8 @@ class IosPlatform : Platform {
     override val system = "ios"
     override val deviceKeys: DeviceKeyStore = IosDeviceKeys("app.zerohead.device")
     override val accountKeys: DeviceKeyStore = IosDeviceKeys("app.zerohead.account.agree")
-    override val signingKeys: SigningKeyStore = IosSigningKeys()
+    override val signingKeys: SigningKeyStore = IosSigningKeys("app.zerohead.account.sign")
+    override val spareKeys = AccountKeys(IosDeviceKeys("app.zerohead.account.agree.2"), IosSigningKeys("app.zerohead.account.sign.2"))
     override val browser: BrowserSignIn = IosBrowserSignIn()
     override val secrets: SecretStore = IosSecrets()
     override val settings: SettingsStore = IosSettings()
@@ -249,14 +251,20 @@ private class IosSecrets : SecretStore {
     }
 
     override suspend fun set(name: String, value: String?) {
-        remove(kSecAttrAccount to name)
-        if (value == null) return
+        if (value == null) return remove(kSecAttrAccount to name)
+        // Changed in its place, so that the value before is never gone without the new one being there.
+        val data = value.encodeToByteArray().toData()
+        val changed = query(kSecClass to kSecClassGenericPassword, kSecAttrService to service, kSecAttrAccount to name) { which ->
+            query(kSecValueData to data) { SecItemUpdate(which, it) }
+        }
+        if (changed == errSecSuccess) return
+        check(changed == errSecItemNotFound) { "The Keychain answered $changed." }
         val status = query(
             kSecClass to kSecClassGenericPassword,
             kSecAttrService to service,
             kSecAttrAccount to name,
             kSecAttrAccessible to kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData to value.encodeToByteArray().toData(),
+            kSecValueData to data,
         ) { SecItemAdd(it, null) }
         check(status == errSecSuccess) { "The Keychain answered $status." }
     }

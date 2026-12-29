@@ -22,6 +22,9 @@ import app.zerohead.mobile.trust.fromHex
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.toHex
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +89,7 @@ class Joiner internal constructor(
     /** Offers the zerohead on this computer too. One that is in the list already is always offered. */
     private val withComputer: Boolean,
     private val pace: Duration,
+    private val now: () -> Long,
     saved: SavedJoin?,
     private val keep: suspend (SavedJoin?) -> Unit,
     private val onJoined: suspend (Joined) -> Unit,
@@ -100,6 +104,9 @@ class Joiner internal constructor(
     /** The number stands. Only [compare] makes one, and it is never made again. */
     private var compared: SavedJoin? = saved
     private var matched = saved != null
+
+    /** Since when the service says that it does not know the request any more. */
+    private var lost: TimeMark? = null
     private val _state = MutableStateFlow(if (saved == null) JoinState() else JoinState(JoinStep.MATCHED, approver = shown(saved.answer.name), since = saved.answer.since, number = saved.number, expiresAt = saved.expiresAt))
     val state: StateFlow<JoinState> = _state.asStateFlow()
 
@@ -122,8 +129,9 @@ class Joiner internal constructor(
 
     private suspend fun look() {
         try {
-            val ticket = compared?.ticket ?: promise?.ticket ?: ask()
+            val ticket = compared?.ticket ?: promise?.ticket ?: ask() ?: return
             follow(ticket, service.myApproval(ticket))
+            lost = null
             if (goesOn) _state.update { it.copy(words = null) }
         } catch (error: CancellationException) {
             throw error
@@ -132,6 +140,7 @@ class Joiner internal constructor(
                 // Somebody was faster on the way. The next look says how it is.
                 error.code == "approval_state" -> Unit
                 error.code == "commitment_mismatch" -> end(UNTRUE, alarm = true)
+                matched && !error.definite && error.status in 401..404 -> lookInList()
                 error.status == 401 && (promise != null || compared != null) -> over("The request is over. Start it again.")
                 error.status < 500 && error.status != 429 -> end(error.accountTrouble())
                 else -> _state.update { it.copy(words = error.accountTrouble()) }
@@ -143,6 +152,47 @@ class Joiner internal constructor(
         } catch (error: Exception) {
             _state.update { it.copy(words = error.accountTrouble()) }
         }
+    }
+
+    /**
+     * The request is not known any more, and the other side may have signed by then. So the list decides, read
+     * with this device's own credential. It is asked again for as long as a request can last.
+     */
+    private suspend fun lookInList() {
+        try {
+            if (arrived()) return
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: AccountProblem) {
+            return end(error.message, alarm = true)
+        } catch (_: TrustException) {
+            return end(UNTRUE, alarm = true)
+        } catch (error: Exception) {
+            return _state.update { it.copy(words = error.accountTrouble()) }
+        }
+        val since = lost ?: TimeSource.Monotonic.markNow().also { lost = it }
+        if (since.elapsedNow() > 10.minutes || now() > checkNotNull(compared).expiresAt + 60_000) over("The request is over. Start it again.")
+        else _state.update { it.copy(words = "zerohead Connect does not know the request at the moment. This ${platform.noun} goes on asking.") }
+    }
+
+    /** Whether the list has what was asked for, and then it is done. Only after **They match** here. */
+    private suspend fun arrived(): Boolean {
+        val join = compared ?: return false
+        val sound = try {
+            read(join.credential ?: token)
+        } catch (error: ServiceError) {
+            // The service does not know the credential, so nobody approved it as far as it says.
+            if (error.status == 401 && join.credential != null) return false
+            throw error
+        }
+        if (join.credential == null && Offer.parse(join.offer.fromBase64Url()).host?.let { sound.list.host(it.computerId) } == null) return false
+        finish(join, sound)
+        return true
+    }
+
+    /** What the service says of the end is believed only when the list does not say otherwise. */
+    private suspend fun overUnlessIn(why: String) {
+        if (!matched || !arrived()) over(why)
     }
 
     /** **They match**, on this side. */
@@ -170,8 +220,18 @@ class Joiner internal constructor(
     /** **They are different.** */
     suspend fun theyDiffer() = turn.withLock { if (goesOn) end("The other device showed another number, so nothing was joined. On that device press “This was not me”, and change your password.", alarm = true) }
 
-    /** The person changed their mind. */
-    suspend fun giveUp() = turn.withLock { if (goesOn) end("You stopped it.") }
+    /** The person changed their mind. When the other side was faster, this device is in, and [onJoined] was called. */
+    suspend fun giveUp() = turn.withLock {
+        if (!goesOn) return@withLock
+        val isIn = matched && try {
+            arrived()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        if (!isIn) end("You stopped it.")
+    }
 
     private suspend fun end(why: String?, alarm: Boolean = false) {
         val ticket = compared?.ticket ?: promise?.ticket
@@ -185,13 +245,14 @@ class Joiner internal constructor(
     private suspend fun read(token: String): SoundList =
         soundList(service, token).also { if (own != null && (it.list.id != own.id || !it.list.knows(own.head))) untrue() }
 
-    private suspend fun ask(): String {
+    /** Null when there is nothing to ask for, and it is over. */
+    private suspend fun ask(): String? {
         val sound = read(token)
         val me = service.me(token)
         val id = keyId(device.signKey.fromHex())
         var computer: SavedAttach? = null
         val beside = platform.beside
-        val said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
+        var said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
             beside?.offer(service.address, id)
         } catch (error: CancellationException) {
             throw error
@@ -200,9 +261,23 @@ class Joiner internal constructor(
             null
         }
         val known = said?.let { joined(sound.list, it) }
+        if (withComputer && beside != null && said != null && known == null) {
+            if (said.computerId != null) {
+                over(NOT_THIS_ACCOUNT)
+                return null
+            }
+            // Offered in a request that nobody here saw the end of, or in the list although nobody here said
+            // that a number matched.
+            val key = said.hostKey.toHex()
+            if (platform.secrets.get(OFFERED) != null || sound.list.hosts.any { it.record.hostKey == key && it.record.app != id }) {
+                platform.takeBack(beside, service.address)
+                said = beside.offer(service.address, id)
+            }
+        }
         val host = when {
             known != null -> known.copy(app = id)
             said != null && withComputer -> {
+                platform.secrets.set(OFFERED, service.address)
                 val made = service.registerComputer(token, said.serverId, said.hostKey, recordName(said.name))
                 computer = SavedAttach(made.id, made.credential)
                 HostRecord(said.serverId, said.hostKey.toHex(), made.id, said.epoch, recordName(said.name), said.platform, id)
@@ -214,7 +289,7 @@ class Joiner internal constructor(
         val asked = try {
             service.askApproval(token, commitment(offer, random), if (isNew) "device" else "host", device.name, device.platform)
         } catch (error: ServiceError) {
-            discard(computer)
+            drop(computer)
             throw error
         }
         promise = Promise(asked.ticket, offer, random, asked.expiresAt, if (isNew) newCredential() else null, computer, sound.accountId)
@@ -240,11 +315,11 @@ class Joiner internal constructor(
                 _state.update { it.copy(step = if (matched) JoinStep.MATCHED else JoinStep.COMPARE, number = join.number, approver = shown(join.answer.name), since = join.answer.since, expiresAt = view.expiresAt) }
                 if (matched && view.state == "revealed") service.confirm(ticket)
                 // Nobody can approve before the press here. A service that says so is not to be believed.
-                if (view.state == "approved") if (matched) finish(join) else untrue()
+                if (view.state == "approved") if (matched) finish(join, read(join.credential ?: token)) else untrue()
             }
-            "refused" -> over("This ${platform.noun} was refused on ${_state.value.approver ?: "another device"}.")
-            "expired" -> over("Nobody approved it within 10 minutes.")
-            else -> over("The request is over.")
+            "refused" -> overUnlessIn("This ${platform.noun} was refused on ${_state.value.approver ?: "another device"}.")
+            "expired" -> overUnlessIn("Nobody approved it within 10 minutes.")
+            else -> overUnlessIn("The request is over.")
         }
     }
 
@@ -271,8 +346,7 @@ class Joiner internal constructor(
     private fun same(first: SavedAnswer, view: ApprovalView) =
         view.random?.bytesOrNull()?.toHex() == first.random && view.listId == first.listId && view.head == first.head && view.approver == first.approver
 
-    private suspend fun finish(join: SavedJoin) {
-        val sound = read(join.credential ?: token)
+    private suspend fun finish(join: SavedJoin, sound: SoundList) {
         val list = sound.list
         val offer = Offer.parse(join.offer.fromBase64Url())
         val device = checkNotNull(offer.device)
@@ -283,24 +357,29 @@ class Joiner internal constructor(
             (!isNew || sound.signer { it is Body.Device && it.device == device } == join.answer.approver) &&
             (host == null || (list.host(host.computerId)?.record?.copy(epoch = host.epoch) == host && sound.signer { it is Body.Host && it.host.computerId == host.computerId } == join.answer.approver))
         if (!holds) untrue()
+        if (join.computer != null) platform.secrets.set(OFFERED, null)
         onJoined(Joined(list, sound.entries, sound.accountId, join.credential, id, join.computer))
         promise = null
         _state.update { it.copy(step = JoinStep.DONE) }
     }
 
     private suspend fun over(why: String, alarm: Boolean = false) {
-        discard(promise?.computer ?: compared?.computer)
+        drop(promise?.computer ?: compared?.computer)
         promise = null
         compared = null
         keep(null)
         _state.update { it.copy(step = JoinStep.OVER, words = why, number = null, alarm = alarm) }
     }
 
-    /** A computer that was registered for a request that is over would only wait for a day. */
-    private suspend fun discard(computer: SavedAttach?) {
-        if (computer != null) {
-            val _ = runCatching { service.discardComputer(computer.credential) }
-        }
+    /**
+     * What a computer had for a request that is over: its place, which would only wait for a day, and its
+     * key, which the service has seen. No list may have that key from now on.
+     */
+    private suspend fun drop(computer: SavedAttach?) {
+        if (computer == null) return
+        val _ = runCatching { service.discardComputer(computer.credential) }
+        // One that does not answer is asked again before it offers anything.
+        val _ = runCatching { platform.beside?.let { platform.takeBack(it, service.address) } }
     }
 
     private companion object {

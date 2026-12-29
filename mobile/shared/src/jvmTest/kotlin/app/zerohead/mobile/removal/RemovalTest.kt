@@ -1,0 +1,171 @@
+package app.zerohead.mobile.removal
+
+import app.zerohead.mobile.desktop.DesktopPlatform
+import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.privateFolder
+import app.zerohead.mobile.screens.data.RemoveFailed
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** Everything around the window. No command here is ever started: a [Runner] of the test answers. */
+class RemovalTest {
+    private val folder: Path = privateFolder(Files.createTempDirectory("removal-test"))
+    private val asked = mutableListOf<List<String>>()
+
+    @AfterTest
+    fun clean() {
+        val _ = folder.toFile().deleteRecursively()
+    }
+
+    private fun answers(code: Int, out: String?) = Runner { command, _ ->
+        asked += command
+        out?.let { Said(code, it) }
+    }
+
+    @Test
+    fun theAnswerIsTheLastLine() = runBlocking {
+        val removed = Service(listOf("/app/zerohead"), null, answers(0, "Removed the service.\n{\"ok\":true,\"home\":\"/data\",\"left\":[\"mine.txt\"]}\n")).uninstall(true, 1.seconds)
+        assertEquals("/data", removed.home)
+        assertEquals(listOf("mine.txt"), removed.left)
+        assertEquals(listOf("/app/zerohead", "service", "uninstall", "--from-app", "--delete-data", "--json"), asked.single())
+        asked.clear()
+        assertTrue(Service(listOf("/app/zerohead"), null, answers(0, "{\"ok\":true,\"home\":\"/data\"}")).uninstall(false, 1.seconds).left.isEmpty())
+        assertFalse("--delete-data" in asked.single())
+    }
+
+    @Test
+    fun onlyAYesIsAYes() = runBlocking {
+        suspend fun why(data: Boolean, code: Int, out: String?) = assertFailsWith<RemoveFailed> { Service(listOf("zerohead"), null, answers(code, out)).uninstall(data, 1.seconds) }.message
+        assertEquals("The service could not be stopped.", why(false, 1, "{\"ok\":false,\"error\":\"The service could not be stopped.\"}"))
+        assertEquals("zerohead could not be removed. Try again.", why(false, 0, "Something else"))
+        assertEquals("zerohead could not be removed. Try again.", why(false, 1, "{\"ok\":true,\"home\":\"/data\"}"))
+        assertTrue(why(false, 0, null).orEmpty().startsWith("zerohead did not say"))
+        // A program from before knows no --delete-data, and has done nothing.
+        assertTrue("nothing was removed" in why(true, 2, "").orEmpty())
+    }
+
+    @Test
+    fun oneInLinuxIsRemovedByItsOwnProgram() = runBlocking {
+        val _ = Service(emptyList(), "Ubuntu", answers(0, "{\"ok\":true,\"home\":\"/home/jo/.local/share/zerohead\"}")).uninstall(false, 1.seconds)
+        val command = asked.single()
+        assertEquals(listOf("wsl.exe", "-d", "Ubuntu", "-e", "sh", "-lc"), command.dropLast(1))
+        assertTrue(command.last().endsWith("exec ~/.local/bin/zerohead service uninstall --from-app --json"))
+        assertFalse('$' in command.last() || '"' in command.last() || '\'' in command.last())
+    }
+
+    @Test
+    fun aFileOfWindowsHasAnotherNameInLinux() = runBlocking {
+        val paths = WslPaths("Ubuntu", answers(0, "/mnt/d/Backups\n"))
+        assertEquals("/mnt/d/Backups/zerohead 1.zerohead", paths.inside("D:\\Backups\\zerohead 1.zerohead"))
+        assertEquals(listOf("wsl.exe", "-d", "Ubuntu", "-e", "wslpath", "-u", "D:/Backups"), asked.single())
+        assertEquals("/home/jo/a.zerohead", paths.inside("\\\\wsl.localhost\\Ubuntu\\home\\jo\\a.zerohead"))
+        assertEquals("/home/jo/a.zerohead", paths.inside("\\\\wsl$\\ubuntu\\home\\jo\\a.zerohead"))
+        assertEquals(1, asked.size)
+        for (far in listOf("\\\\nas\\share\\a.zerohead", "\\\\wsl.localhost\\Debian\\home\\a.zerohead")) {
+            assertTrue("zerohead in Ubuntu cannot reach that place" in assertFailsWith<IllegalArgumentException> { paths.inside(far) }.message.orEmpty())
+        }
+        asked.clear()
+        assertEquals("/mnt/c/a.zerohead", WslPaths("Ubuntu", answers(0, "/mnt/c/\n")).inside("C:\\a.zerohead"))
+        assertEquals("C:/", asked.single().last())
+        assertFailsWith<IllegalArgumentException> { WslPaths("Ubuntu", answers(1, "")).inside("X:\\a.zerohead") }
+        Unit
+    }
+
+    @Test
+    fun aChosenFileSaysItsRoomAndWhetherItIsThere() = runBlocking {
+        DesktopPlatform(folder, "0.42.0").use { platform ->
+            val computer = DesktopComputer(platform, answers(0, ""), Os.LINUX) {}
+            val file = Files.writeString(folder.resolve("a.zerohead"), "x")
+            val chosen = computer.chosenFile("here", file)
+            assertTrue(chosen.there && (chosen.free ?: 0) > 0)
+            assertEquals(file.toString(), chosen.path)
+            assertFalse(computer.chosenFile("here", folder.resolve("b.zerohead")).there)
+            val windows = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/home/jo/data\"}"), Os.WINDOWS) {}
+            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.home("wsl/Ubuntu"))
+            assertEquals("\\\\wsl.localhost\\Ubuntu\\home\\jo\\data", windows.remove("wsl/Ubuntu", false).home)
+        }
+    }
+
+    @Test
+    fun anotherComputerIsNeverTakenForThisOne() = runBlocking {
+        DesktopPlatform(folder, "0.42.0").use { platform ->
+            platform.settings.set("kept", "yes")
+            val computer = DesktopComputer(platform, answers(0, "{\"ok\":true,\"home\":\"/data\"}"), Os.LINUX) {}
+            for (away in listOf("computer-of-the-account", "", "Here")) {
+                assertFailsWith<IllegalArgumentException> { computer.remove(away, true) }
+                assertFailsWith<IllegalArgumentException> { computer.home(away) }
+                assertFailsWith<IllegalArgumentException> { computer.target(away, "a.zerohead") }
+                assertFailsWith<IllegalArgumentException> { computer.source(away) }
+                assertFailsWith<IllegalArgumentException> { computer.forget(away, true, true) }
+            }
+            assertTrue(asked.isEmpty())
+            assertEquals("yes", platform.settings.get("kept"))
+        }
+    }
+
+    @Test
+    fun deletingTheDataForgetsWhatWasWritten() = runBlocking {
+        DesktopPlatform(folder, "0.42.0").use { platform ->
+            platform.settings.set("zerohead.draft.c1/chat", "Half a thought")
+            platform.secrets.set("token", "secret")
+            val key = platform.accountKeys.loadOrCreate().publicKey
+            platform.forget(keys = false)
+            assertNull(platform.settings.get("zerohead.draft.c1/chat"))
+            assertEquals("secret", platform.secrets.get("token"))
+            assertTrue(platform.accountKeys.loadOrCreate().publicKey.contentEquals(key))
+            platform.forget(keys = true)
+            assertNull(platform.secrets.get("token"))
+            assertFalse(platform.accountKeys.loadOrCreate().publicKey.contentEquals(key))
+        }
+        assertTrue(Files.list(folder).use { all -> all.noneMatch { Files.isRegularFile(it) && "Half a thought" in Files.readString(it) } })
+    }
+
+    @Test
+    fun whereTheAppIs() {
+        fun find(os: Os, launcher: String?, image: String? = null, debian: Boolean = true) = AppRecord.find(os, { if (it == "APPIMAGE") image else null }, launcher, debian)
+        assertEquals(AppPlace(1, "mac_app", "/Applications/zerohead.app"), find(Os.MAC, "/Applications/zerohead.app/Contents/MacOS/zerohead"))
+        assertNull(find(Os.MAC, "/private/var/folders/x/AppTranslocation/1/d/zerohead.app/Contents/MacOS/zerohead"))
+        assertEquals(AppPlace(1, "deb", "/opt/zerohead/bin/zerohead-desktop"), find(Os.LINUX, "/opt/zerohead/bin/zerohead-desktop"))
+        assertEquals("rpm", find(Os.LINUX, "/opt/zerohead/bin/zerohead-desktop", debian = false)?.kind)
+        assertEquals(AppPlace(1, "appimage", "/home/jo/zerohead.AppImage"), find(Os.LINUX, "/tmp/.mount_x/usr/bin/zerohead", "/home/jo/zerohead.AppImage"))
+        assertNull(find(Os.LINUX, null))
+        assertNull(find(Os.LINUX, "/home/jo/build/zerohead"))
+        assertNull(find(Os.WINDOWS, "C:\\Users\\jo\\AppData\\Local\\Programs\\zerohead-desktop\\zerohead-desktop.exe"))
+    }
+
+    @Test
+    fun theRecordIsWrittenOnlyWhereThereIsDataAndOnlyForItsUser() {
+        AppRecord.write(folder.resolve("not there"), AppPlace(1, "deb", "/opt/zerohead/bin/zerohead"))
+        assertFalse(Files.exists(folder.resolve("not there")))
+        AppRecord.write(folder, null)
+        assertFalse(Files.exists(folder.resolve("app.json")))
+        AppRecord.write(folder, AppPlace(1, "mac_app", "/Applications/zerohead.app"))
+        assertEquals("""{"version":1,"kind":"mac_app","path":"/Applications/zerohead.app"}""", Files.readString(folder.resolve("app.json")))
+        if (Os.now != Os.WINDOWS) assertEquals(setOf("OWNER_READ", "OWNER_WRITE"), Files.getPosixFilePermissions(folder.resolve("app.json")).map { it.name }.toSet())
+    }
+
+    @Test
+    fun theUninstallerWaitsUntilTheAppIsClosed() {
+        var turns = 0
+        RemoveCall.answer(folder, true)
+        assertEquals(RemoveCall.REMOVED, RemoveCall.wait(folder, { turns++ < 3 }) {})
+        assertEquals(4, turns)
+        RemoveCall.answer(folder, false)
+        assertEquals(RemoveCall.KEPT, RemoveCall.wait(folder, { true }) {})
+        // It ended and said nothing, as when it was quit in the middle of the question.
+        assertEquals(RemoveCall.KEPT, RemoveCall.wait(folder, { false }) {})
+        RemoveCall.answer(folder, true)
+        RemoveCall.clear(folder)
+        assertEquals(RemoveCall.KEPT, RemoveCall.wait(folder, { false }) {})
+        assertFalse(RemoveCall.WORD.startsWith("/"), "no link can say it")
+    }
+}

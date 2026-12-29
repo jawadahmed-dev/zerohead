@@ -60,9 +60,9 @@ internal expect val simulator: Boolean
  * or the passcode once for each signing, also when it has several messages. Without a passcode there is no
  * such key.
  */
-internal class IosSigningKeys : SigningKeyStore {
+internal class IosSigningKeys(name: String) : SigningKeyStore {
     private val lock = Mutex()
-    private val tag = "app.zerohead.account.sign".encodeToByteArray().toData()
+    private val tag = name.encodeToByteArray().toData()
 
     override suspend fun asks() = Confirmation.SCREEN_LOCK
 

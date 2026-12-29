@@ -17,6 +17,7 @@ import app.zerohead.mobile.platform.HostOffer
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.HostRecord
@@ -196,14 +197,22 @@ class Member internal constructor(
         if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
     }
 
+    /** The code of a change that was refused. It is only here, so that the next try signs no second one for the same place. */
+    private var refusedCode: FreshCode? = null
+
     /** Makes a new recovery code. The one before stops working. Gives the new one, which is kept nowhere. */
     suspend fun newRecoveryCode(): String {
-        val code = freshCode(state.value.saved.accountId, state.value.list.firstDevice)
+        val code = refusedCode ?: freshCode(state.value.saved.accountId, state.value.list.firstDevice).also { refusedCode = it }
         // When the answer is lost for long, nobody sees this code. So it is asked for again at once then.
         change("Make a new recovery code", recovery = SavedRecovery(code.key, now(), remindAt = now())) { if (it.recoveryKey == code.key) emptyList() else listOf(Body.Recovery(code.key)) }
+        refusedCode = null
         remindOfRecoveryLater()
+        putTurnedUpAway { it.recovery != null }
         return code.words
     }
+
+    /** The person read that something refused is in the list after all. */
+    suspend fun putTurnedUpAway(which: (SavedSent) -> Boolean = { true }) = lock.withLock { keep { it.copy(turnedUp = it.turnedUp.filterNot(which)) } }
 
     suspend fun recoverySaved() = lock.withLock { keep { it.copy(recovery = it.recovery?.copy(savedAt = now())) } }
 
@@ -226,8 +235,8 @@ class Member internal constructor(
                 if (list.device(self) == null) emptyList() else left.take(MOST - 1) + if (left.size < MOST) listOf(Body.RemoveDevice(self)) else emptyList()
             }
         } catch (error: ServiceError) {
-            // The answer was lost, and by now the service no longer takes this device.
-            if (error.status != 401) throw error
+            // The answer was lost, and by now the service no longer takes this device. A plain 401 says less.
+            if (error.code != "device_removed") throw error
         }
     }
 
@@ -240,7 +249,14 @@ class Member internal constructor(
      * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
      */
     suspend fun addComputer(beside: ServerBeside) {
-        val offer = beside.offer(service.address, self)
+        var offer = beside.offer(service.address, self)
+        if (offer.computerId == null && platform.secrets.get(OFFERED) != null) {
+            platform.takeBack(beside, service.address)
+            offer = beside.offer(service.address, self)
+        }
+        // It can know a newer list than this app.
+        if (offer.computerId != null && joined(state.value.list, offer) == null) sync()
+        if (offer.computerId != null && joined(state.value.list, offer) == null) throw AccountProblem(NOT_THIS_ACCOUNT)
         if (joined(state.value.list, offer) != null) {
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
@@ -296,6 +312,13 @@ class Member internal constructor(
             val before = state.value.list
             val wanted = bodies(before).take(MOST)
             if (wanted.isEmpty()) return@withLock
+            // Refused before and still good at this place: the same bytes, and never a second entry beside them.
+            val same = state.value.saved.refused.firstOrNull { one -> one.number == before.size && one.approvalId == approvalId && one.entries.map { readEntry(it.fromBase64Url()).entry.body } == wanted }
+            if (same != null) {
+                keep { it.copy(sent = same.copy(session = session, recovery = recovery ?: same.recovery), refused = it.refused - same) }
+                send()
+                continue
+            }
             var planned = before
             val payloads = wanted.map { body -> planned.next(self, now(), body).also { planned = planned.propose(it) }.payload() }
             val way = if (approvalId != null) "approve" else if (session != null) "close" else "entries"
@@ -308,7 +331,7 @@ class Member internal constructor(
                 if (state.value.list.head == before.head) throw error
                 continue
             }
-            val key = platform.signingKeys.load(why)?.takeIf { keyId(it.publicKey) == self } ?: throw SigningRefused.gone()
+            val key = platform.keys(state.value.saved.spare).sign.load(why)?.takeIf { keyId(it.publicKey) == self } ?: throw SigningRefused.gone()
             val signed = key.signPayloads(payloads)
             // A key that signs wrongly is found here, and not by the others.
             check(signed.fold(before) { list, entry -> list.add(entry) }.head == planned.head)
@@ -332,9 +355,9 @@ class Member internal constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            val refused = error is ServiceError && error.status in 400..499 && error.status != 408 && error.status != 429
-            if (refused && error.code != "list_moved") {
-                keep { it.copy(sent = null) }
+            if (error is ServiceError && error.definite && error.code != "list_moved") {
+                // It stays valid at its place, so it is not forgotten: the service could put it there later.
+                keep { it.copy(sent = null, refused = it.refused + sent) }
                 throw error
             }
             // It may have been taken all the same, or another one has its place. The list says which.
@@ -425,7 +448,7 @@ class Member internal constructor(
             val sent = now.sent?.takeIf { list.size > it.number } ?: return@let now
             val mine = list.knows(readEntry(sent.entries.last().fromBase64Url()).hash)
             now.copy(sent = null, recovery = sent.recovery.takeIf { mine } ?: now.recovery)
-        }
+        }.settled(list)
         // Kept before it is used, so this device never goes back to an older one.
         platform.save(MEMBERSHIP, saved)
         _state.update { judged(it.copy(saved = saved, list = list)) }
@@ -453,9 +476,43 @@ class Member internal constructor(
     }
 }
 
+/**
+ * What was refused and is in [list] all the same is told to the person, and what has lost its place to another
+ * entry is forgotten. A recovery key that counts now was seen by nobody, so a new code is asked for.
+ */
+internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
+    if (refused.isEmpty()) return this
+    val (there, open) = refused.partition { one -> one.entries.any { list.knows(readEntry(it.fromBase64Url()).hash) } }
+    val unseen = there.mapNotNull { it.recovery }.firstOrNull { it.key == list.recoveryKey }?.copy(savedAt = null, remindAt = 0)
+    return copy(refused = open.filter { list.size <= it.number }, turnedUp = turnedUp + there, recovery = unseen ?: recovery)
+}
+
+/** The name of the device or the computer that these entries put into the list, if they do. */
+internal suspend fun SavedSent.letIn(): String? = entries.firstNotNullOfOrNull {
+    when (val body = readEntry(it.fromBase64Url()).entry.body) {
+        is Body.Device -> body.device.name
+        is Body.Host -> body.host.name
+        else -> null
+    }
+}
+
 /** The epoch is the list's to say when it knows the server, and the server's otherwise (§17.5). */
-internal fun hostEntry(list: TrustList, record: HostRecord) =
-    Body.Host(if (list.host(record.computerId)?.record?.hostKey == record.hostKey) record else record.copy(epoch = list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
+internal fun hostEntry(list: TrustList, record: HostRecord): Body.Host {
+    val there = list.host(record.computerId)?.record?.takeIf { it.hostKey == record.hostKey }
+    return Body.Host(record.copy(epoch = there?.epoch ?: list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
+}
+
+/** Kept while a request offers the zerohead beside this app: the service that sees its key. */
+internal const val OFFERED = "offered_computer"
+
+/** The key that the zerohead beside this app showed is over for good. No list may have it from now on. */
+internal suspend fun Platform.takeBack(beside: ServerBeside, service: String) {
+    beside.withdraw(service)
+    secrets.set(OFFERED, null)
+}
+
+/** The zerohead beside this app said where it is, and that is not in this list. So its key is not for this list either. */
+internal const val NOT_THIS_ACCOUNT = "zerohead on this computer belongs to another account. Say on this computer that yours may use it, then try again."
 
 /** The record of a zerohead that is in the list already, by all that names it. An app beside it joins it. */
 internal fun joined(list: TrustList, offer: HostOffer): HostRecord? =

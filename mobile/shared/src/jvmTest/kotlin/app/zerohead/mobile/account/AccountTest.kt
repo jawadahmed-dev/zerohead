@@ -2,10 +2,12 @@ package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.AccountService
 import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.AskedApproval
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.ConnectHttp
 import app.zerohead.mobile.connect.RegisteredComputer
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
@@ -31,6 +33,7 @@ import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.commitment
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
@@ -52,12 +55,14 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
@@ -124,10 +129,14 @@ class AccountTest {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(coroutineContext + Job())
             val world = World(scope)
-            world.test()
-            // Whatever was signed, the service had been asked about it first.
-            assertEquals(emptyList(), world.service.unchecked)
-            scope.coroutineContext[Job]!!.cancelAndJoin()
+            // Also after a failure, or what still asks every few milliseconds keeps the test from ending.
+            try {
+                world.test()
+                // Whatever was signed, the service had been asked about it first.
+                assertEquals(emptyList(), world.service.unchecked)
+            } finally {
+                withContext(NonCancellable) { scope.coroutineContext[Job]!!.cancelAndJoin() }
+            }
         }
     }
 
@@ -168,6 +177,23 @@ class AccountTest {
         again.start()
         assertEquals(state.list, again.member?.state?.value?.list)
         assertNull(again.newCode)
+    }
+
+    /** The first entry says when the list began, so Connect takes none from a device with a wrong clock. */
+    @Test
+    fun aDeviceWithAWrongDateIsToldSo() = world {
+        val platform = MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")
+        var ahead = 2 * 86_400_000L
+        val account = Account(platform, scope, computers, 5.milliseconds, { service.now() + ahead })
+        account.signUp(EMAIL, PASSWORD)
+        account.entering().confirmEmail("123456")
+        assertTrue("The date on this device is wrong" in assertIs<EnterStep.Failed>(account.entering().step.value).words)
+        assertNull(service.list)
+        // Set right, and tried again with new keys.
+        ahead = 0
+        account.entering().begin()
+        assertEquals(service.list, assertNotNull(account.member).state.value.list)
+        assertNotNull(account.newCode)
     }
 
     @Test
@@ -282,7 +308,7 @@ class AccountTest {
         assertEquals(JoinStep.OVER, joiner.state.value.step)
         assertTrue(joiner.state.value.alarm)
         phone.request(RequestStep.OVER)
-        assertEquals("It was stopped on the other device.", phone.approver!!.state.value?.words)
+        assertEquals("The request is over. If it was you, start it again there.", phone.approver!!.state.value?.words)
         assertEquals(1, service.list?.size)
         assertNull(laptop.member)
         assertNull(platform.saved<SavedEntering>(ENTERING)?.join)
@@ -469,6 +495,76 @@ class AccountTest {
         assertNotEquals(shown.signKey, offered.signKey)
         assertNotEquals(shown.agreeKey, offered.agreeKey)
         assertNull(again.member)
+    }
+
+    /** The key of the zerohead beside an app is offered together with those of the app, so the same holds for it. */
+    @Test
+    fun afterANoTheKeyOfTheComputerIsNeverUsedAgain() = world {
+        val (platform, phone) = first()
+        val pc = Beside("server-b", "Laptop", service)
+        val (theirs, laptop) = device("Laptop", "windows", beside = pc)
+        laptop.signIn(EMAIL, PASSWORD)
+        suspend fun Account.asks(): Joiner {
+            entering().withComputer = true
+            entering().askAgain()
+            return joiner().also { it.until(JoinStep.WAITING) }
+        }
+        // The service saw it when the computer got its place.
+        laptop.asks().giveUp()
+        assertEquals(1, pc.withdrawn)
+        assertTrue(service.computers.isEmpty())
+
+        suspend fun Joiner.compares(): HostRecord {
+            phone.look(phone.member!!)
+            phone.openRequest()
+            until(JoinStep.COMPARE)
+            return checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).host)
+        }
+        val differs = laptop.asks()
+        val shown = differs.compares()
+        differs.theyDiffer()
+        assertEquals(2, pc.withdrawn)
+        assertNotEquals(shown.hostKey, pc.key.toHex())
+        phone.request(RequestStep.OVER)
+        phone.approver!!.close()
+
+        // The app is closed over it, and nobody sees the end.
+        laptop.asks().compares()
+        watching.forEach { it.cancelAndJoin() }
+        assertEquals(2, pc.withdrawn)
+        val again = account(theirs).also { it.start() }
+        again.asks().giveUp()
+        assertEquals(4, pc.withdrawn)
+
+        // The service put a key into the list that nobody here said yes to.
+        pc.withdrawn = 1
+        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Host(shown.copy(app = null))).sign(checkNotNull(platform.signingKeys.load("test")))
+        service.put(entry)
+        again.asks()
+        assertEquals(2, pc.withdrawn)
+        assertNotEquals(shown.hostKey, service.computers.last().key.fromBase64Url().toHex())
+    }
+
+    /** Its record and its key are of the list that it is in. */
+    @Test
+    fun aComputerOfAnotherAccountIsNotOffered() = world {
+        val pc = Beside("server-b", "Laptop", service).also { it.computerId = "computer-of-somebody" }
+        val (_, laptop) = device("Laptop", "windows", beside = pc)
+        laptop.signUp(EMAIL, PASSWORD)
+        laptop.entering().confirmEmail("123456")
+        assertEquals(NOT_THIS_ACCOUNT, assertFailsWith<AccountProblem> { laptop.addThisComputer() }.message)
+
+        val (_, other) = device("Desk", "windows", beside = pc)
+        other.signIn(EMAIL, PASSWORD)
+        other.entering().withComputer = true
+        other.entering().askAgain()
+        val joiner = other.joiner()
+        joiner.until(JoinStep.OVER)
+        assertEquals(NOT_THIS_ACCOUNT, joiner.state.value.words)
+        assertFalse(joiner.state.value.alarm)
+        assertTrue(service.computers.isEmpty())
+        assertNull(service.approval)
+        assertEquals(0, pc.withdrawn)
     }
 
     /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */
@@ -887,7 +983,9 @@ class AccountTest {
 
     /** The zerohead beside a desktop app. */
     private class Beside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
-        val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
+        /** How often an offer was taken back. Each time there is another key. */
+        var withdrawn = 0
+        val key get() = P256.publicKey(ByteArray(32) { (1 + withdrawn).toByte() }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
         var computerId: String? = null
         var attached: List<String>? = null
         var detached: Boolean? = null
@@ -899,6 +997,9 @@ class AccountTest {
             val id = computerId
             if (id != null && app != null && agrees) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
+        }
+        override suspend fun withdraw(service: String) {
+            withdrawn++
         }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")
@@ -960,6 +1061,63 @@ class AccountTest {
         desktop.signOut(stopAgents = true)
         assertEquals(true, beside.detached)
         assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    /** Only the answer is lost, or the approval itself. Either way the page does not say that it failed. */
+    @Test
+    fun anApprovalWithoutAnAnswerIsStillAnApproval() {
+        for (arrives in listOf(true, false)) world {
+            val (platform, phone) = first()
+            val (_, laptop, joiner) = ask(phone, "Laptop")
+            val before = platform.signingKeys.asked.size
+            val at = "POST /v1/approvals/${service.approval!!.id}/approve"
+            if (arrives) service.lie = { path, answer ->
+                if (path == at) {
+                    service.lie = null
+                    service.down = true
+                    throw java.io.IOException("no network")
+                }
+                answer
+            } else service.block = at
+            joiner.theyMatch()
+            phone.approver!!.theyMatch(Decision())
+            eventually("the trouble to be said") { phone.approver!!.state.value?.words != null }
+            service.block = null
+            service.down = false
+            phone.request(RequestStep.DONE)
+            eventually("the laptop to be in") { laptop.member != null }
+            assertEquals(before + 1, platform.signingKeys.asked.size)
+            assertEquals(service.list, phone.member!!.state.value.list)
+            assertNull(phone.member!!.state.value.saved.sent)
+        }
+    }
+
+    /** A zerohead that was in the list before starts to count at one again, and the list knows better (PROTOCOL.md §17.5). */
+    @Test
+    fun aComputerThatComesBackIsApprovedOnce() = world {
+        val (_, phone) = first()
+        repeat(2) { round ->
+            // The computer signs in without an app, as `zerohead sign-in` does it.
+            val asks = AccountService(ConnectHttp(MemoryPlatform(SERVICE, service = service.engine)))
+            val token = service.session()
+            val key = Crypto.ephemeralKey().publicKey
+            val made = asks.registerComputer(token, "server-a", key, "Laptop")
+            val offer = Offer(null, HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "linux", null)).encode()
+            val random = freshRandom()
+            val asked = asks.askApproval(token, commitment(offer, random), "host", "Laptop", "linux")
+            phone.look(phone.member!!)
+            phone.openRequest()
+            asks.reveal(asked.ticket, offer, random, null)
+            phone.request(RequestStep.COMPARE)
+            asks.confirm(asked.ticket)
+            phone.approver!!.theyMatch(Decision())
+            eventually("the end") { phone.approver!!.state.value!!.step.let { it == RequestStep.DONE || it == RequestStep.OVER } }
+            assertEquals(RequestStep.DONE, phone.approver!!.state.value?.step, phone.approver!!.state.value?.words)
+            assertEquals(round + 1L, service.list!!.hosts.single().record.epoch)
+            assertEquals(2 + 2 * round, service.list!!.size)
+            phone.approver!!.close()
+            if (round == 0) phone.member!!.remove(emptySet(), setOf(made.id))
+        }
     }
 
     /** PC A and PC B, each with its app and its agents, and one phone are three. */
@@ -1071,12 +1229,13 @@ class AccountTest {
         assertEquals(Standing.IN, phone.member!!.state.value.standing)
         assertEquals(service.list, phone.member!!.state.value.list)
 
-        // Said to be removed, there is nothing to come back to.
+        // Said to be removed, and no device of the account ordered it: that is only the service's word too.
         service.devices.single().gone = true
         assertFailsWith<Exception> { phone.look(phone.member!!) }
         assertTrue(phone.member!!.state.value.saidRemoved)
         phone.signInAgain()
-        assertNull(platform.secrets.get(MEMBERSHIP))
+        assertEquals(saved, platform.secrets.get(MEMBERSHIP))
+        assertContentEquals(key, checkNotNull(platform.signingKeys.load("test")).publicKey)
     }
 
     @Test
@@ -1426,18 +1585,40 @@ class AccountTest {
     fun anAccountFromBeforeWorksAsBefore() = world {
         service.email = EMAIL
         service.password = PASSWORD
-        service.register("Studio Mac", "key")
-        service.register("Attic", "key")
+        val studio = service.register("Studio Mac", "key")
+        val attic = service.register("Attic", "key")
         val (platform, phone) = device("Pixel 9")
-        phone.signIn(EMAIL, PASSWORD)
-        assertEquals(EMAIL, assertIs<Stage.Computers>(phone.stage).signIn.email)
-        assertNull(phone.member)
-        assertNull(platform.secrets.get(ENTERING))
-        assertEquals(2, phone.computers((phone.stage as Stage.Computers).signIn).size)
+        val session = service.session()
+        val mine = ConnectComputer(studio.id, "Studio Mac")
+        platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(SignIn(session, EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), mine)))
+        platform.secrets.set("pin:${studio.id}", "key")
+        phone.start()
+        assertEquals(studio.id, assertIs<Stage.Open>(phone.stage).computer.id)
         // It asks to be let in, and there is no list yet.
         phone.joinTheList()
-        eventually("the way back") { phone.stage is Stage.Computers }
+        eventually("the way back") { phone.stage is Stage.Open }
         assertNotNull(phone.notice)
+        assertTrue(session in service.sessions)
+        assertNull(platform.secrets.get(ENTERING))
+
+        // One that it never opened is only a name from the service.
+        phone.leaveComputer()
+        phone.open(assertIs<Stage.Computers>(phone.stage).signIn, ConnectComputer(attic.id, "Attic"))
+        assertEquals(EnterStep.NeedsComputer, phone.entering().step.value)
+        phone.stopEntering()
+        assertIs<Stage.Computers>(phone.stage)
+    }
+
+    @Test
+    fun aPhoneThatIsNewToAnOlderAccountOpensNothing() = world {
+        service.email = EMAIL
+        service.password = PASSWORD
+        service.register("Studio Mac", "key")
+        val (platform, phone) = device("Pixel 9")
+        phone.signIn(EMAIL, PASSWORD)
+        assertEquals(EnterStep.NeedsComputer, phone.entering().step.value)
+        assertNull(platform.secrets.get(Account.SIGN_IN))
+        assertTrue(service.asked.none { "access-pass" in it })
     }
 
     @Test
