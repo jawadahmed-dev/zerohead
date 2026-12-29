@@ -2,24 +2,47 @@ package app.zerohead.mobile.screens.tasks
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.character.AgentFace
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.desktop.idOf
+import app.zerohead.mobile.desktop.standsBeside
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.OUT_OF_TIME_CONTINUING
+import app.zerohead.mobile.lib.RawRunLine
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.RunStory
 import app.zerohead.mobile.lib.StoryContext
@@ -37,12 +60,14 @@ import app.zerohead.mobile.lib.rawLines
 import app.zerohead.mobile.lib.runAnswer
 import app.zerohead.mobile.lib.spanWords
 import app.zerohead.mobile.lib.text
+import app.zerohead.mobile.model.AgentFallback
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.fell
 import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CenterLine
 import app.zerohead.mobile.parts.ConfirmSheet
+import app.zerohead.mobile.parts.Dock
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
@@ -59,18 +84,25 @@ import app.zerohead.mobile.parts.Say
 import app.zerohead.mobile.parts.Screen
 import app.zerohead.mobile.parts.Select
 import app.zerohead.mobile.parts.StateWords
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Tone
+import app.zerohead.mobile.parts.Wide
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.underlined
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.browser.BrowserNow
 import app.zerohead.mobile.screens.inbox.InboxAnswer
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
+import app.zerohead.mobile.screens.team.AgentRoute
+import app.zerohead.mobile.screens.team.fallbackLabel
 import app.zerohead.mobile.shared.Gallery
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 
@@ -219,6 +251,7 @@ private fun RunList(here: Here, width: Dp) {
             }
         }
     }
+    stopping?.let { StopRun(here, it) { stopping = null } }
 }
 
 /** A number or a time in a row of a window, under those of the other rows. */
@@ -273,7 +306,12 @@ private fun RawRow(line: RawRunLine) = SelectionContainer {
             line.result?.takeIf(String::isNotBlank)?.let { Text(it, style = mono, color = Zh.colors.textMuted) }
         }
         val took = line.took?.takeIf { it >= 2000 }?.let { spanWords(0, it) }
-        val words = if (line.outcome == "failed") listOfNotNull("failed", took).joinToString(", ") else took.orEmpty()
+        val words = when (line.outcome) {
+            "failed" -> listOfNotNull("failed", took).joinToString(", ")
+            "going" -> "going"
+            "unanswered" -> "no answer"
+            else -> took.orEmpty()
+        }
         if (words.isNotEmpty()) Text(words, style = mono, color = Zh.colors.textMuted, maxLines = 1)
     }
 }
@@ -293,7 +331,23 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
 
     MarkInboxTarget(here, run = id)
     MarkFailedSeen(here, listOfNotNull(found)) { run.refresh() }
-    Screen(here.onBack) {
+    val desk = Zh.desk
+    val list = rememberLazyListState()
+    // In a window the raw log goes on with its newest line until the owner scrolls back.
+    var follow by remember { mutableStateOf(true) }
+    val following = desk && tab == "raw" && found?.going == true
+    if (following) {
+        LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.drop(1).collect { if (!it) follow = !list.canScrollForward } }
+        LaunchedEffect(log.value?.size) { if (follow) list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) }
+    }
+    val scope = rememberCoroutineScope()
+    val newest: (@Composable ColumnScope.() -> Unit)? = if (!following || follow) null else ({
+        Dock { PlainButton("Go to the newest line", icon = Lucide.ArrowDown) {
+            follow = true
+            scope.launch { list.scrollToItem(maxOf(0, list.layoutInfo.totalItemsCount - 1)) }
+        } }
+    })
+    Screen(here.onBack, state = list, dock = newest) {
         live(run, "Loading run…", "run") { value ->
             val task = here.all.task(value.taskId)
             val chat = here.all.chatOf(value.taskId)
@@ -327,6 +381,7 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                     }
                     if (value.status == "running") PlainButton("Stop") { stopping = true }
                 }
+                if (desk) modelNote(value, here.all.agentList.firstOrNull { it.id == value.agentId }?.adapter)?.let { Note(it, Modifier.padding(top = 4.dp)) }
             }
             item("browser") { BrowserNow(here, name) }
             val answer = runAnswer(value, story)
@@ -351,7 +406,14 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
                     }
                     value.fell -> {
                         Note(if (value.status == "timed_out") "The run ran out of time." else "The run failed. ${errorFirst(story.error ?: value.error)}")
+                        val whole = (story.error ?: value.error)?.trim()?.lines().orEmpty().filter(String::isNotBlank)
+                        if (desk && whole.size > 1) Exact(whole.takeLast(12).joinToString("\n"))
                         Note("It will not be retried automatically.")
+                        if (desk) value.taskId?.let { taskId ->
+                            TextLink("Write to $name ${if (chat == null) "on the task" else "in the chat"} to have it try again") {
+                                if (chat == null) here.go(TaskRoute(taskId)) else here.openChat(taskId, name)
+                            }
+                        }
                     }
                     value.status == "cancelled" -> Note("The run was stopped before it finished.")
                     value.status == "succeeded" && answer != null -> MarkdownText(answer)
@@ -361,7 +423,9 @@ fun RunScreen(here: Here, id: String, firstRaw: Boolean = false) {
             if (!value.going) item { RunFeedback(here, id, value.agentId, task?.title, answer) }
             item { Filters(listOf(Filter("words", "In words"), Filter("raw", "Raw log")), tab, { tab = it }) }
             live(log, "Loading the run log…") {
+                if (tab == "raw" && raw.lines.isEmpty()) item { Note(if (value.going) "Nothing in the log yet." else "This run wrote nothing to its log.") }
                 if (tab == "raw") items(raw.lines, key = { it.seq }) { line ->
+                    if (desk) return@items RawRow(if (line.name.isBlank()) line.copy(name = name) else line)
                     Note(listOfNotNull(logTime(line.at), line.name.takeIf(String::isNotBlank), line.outcome,
                         line.took?.let { "${it} ms" }).joinToString(" · "))
                     if (line.text.isNotBlank()) Exact(line.text)

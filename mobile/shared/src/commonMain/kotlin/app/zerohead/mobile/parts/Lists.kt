@@ -163,7 +163,19 @@ fun Fold(title: String, open: Boolean, onOpen: (Boolean) -> Unit, modifier: Modi
 /** One thing that can be changed: its name small, what it is now, and a pencil when it can be pressed (`.line`). */
 @Composable
 fun EditRow(label: String, value: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, note: String? = null) = Column(modifier) {
-    Row(
+    val desk = Zh.desk
+    // In a window a short one is one line: its name, and at the right of it what it is now.
+    if (desk && value.length <= 80 && '\n' !in value) Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).heightIn(min = 38.dp).padding(horizontal = 6.dp, vertical = 7.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(0.42f), Zh.type.small, Zh.colors.textMuted)
+        Column(Modifier.weight(0.58f)) {
+            Text(value, style = Zh.type.body.copy(fontSize = 14.sp, lineHeight = 20.sp))
+            if (!note.isNullOrBlank()) Text(note, style = Zh.type.small, color = Zh.colors.textMuted)
+        }
+        if (onClick != null) Icon(Lucide.Pencil, size = 14.dp, color = Zh.colors.textMuted)
+    } else Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(onClick = onClick) else Modifier).heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 10.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,

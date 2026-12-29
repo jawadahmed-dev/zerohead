@@ -2,20 +2,39 @@ package app.zerohead.mobile.screens.work
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.character.AgentFace
+import app.zerohead.mobile.character.Mood
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.Room
+import app.zerohead.mobile.desktop.idOf
+import app.zerohead.mobile.desktop.standsBeside
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.NextStep
 import app.zerohead.mobile.model.Routine
+import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.parts.*
+import app.zerohead.mobile.screens.tasks.Cell
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.OccasionSteps
@@ -23,6 +42,7 @@ import app.zerohead.mobile.shared.StepsField
 import app.zerohead.mobile.shared.stepsHint
 import app.zerohead.mobile.shared.stepsText
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.datetime.TimeZoneContext
 import kotlinx.serialization.json.*
 
@@ -37,8 +57,41 @@ internal fun rememberRoutines(here: Here) = rememberLive(here.computer, here.key
     here.api.projects.routines()
 }
 
+/** Asks, and then gives the routine's agent its task once. The words are the same everywhere it can be pressed. */
 @Composable
-fun RoutinesScreen(here: Here) {
+internal fun RunRoutineNow(here: Here, routine: Routine, close: () -> Unit, made: (Task) -> Unit) {
+    val who = here.all.nameOf(routine.agentId)
+    ConfirmSheet(
+        "Give $who this task now?",
+        "It makes one task, \"${routine.title}\", and wakes $who once. Nothing is made while the last one is still open, or within an hour of it.",
+        "Make the task", close,
+    ) {
+        val task = here.api.projects.run(routine.id)
+        close()
+        made(task)
+    }
+}
+
+@Composable
+internal fun DeleteRoutine(here: Here, routine: Routine, close: () -> Unit, done: () -> Unit) =
+    ConfirmSheet("Delete \"${routine.title}\"?", "It makes no more tasks. The tasks it made stay.", "Delete", close, calm = true) {
+        here.api.projects.deleteRoutine(routine.id)
+        close()
+        done()
+    }
+
+@Composable
+fun RoutinesScreen(here: Here) = Room { RoutineList(here, it) }
+
+@Composable
+private fun RoutineList(here: Here, width: Dp) {
+    val desk = Zh.desk
+    val beside = here.standsBeside()
+    val opened = beside.idOf<RoutineRoute> { it.id }
+    val work = rememberWork()
+    var running by remember { mutableStateOf<Routine?>(null) }
+    var deleting by remember { mutableStateOf<Routine?>(null) }
+    var made by remember { mutableStateOf<Pair<String, Task>?>(null) }
     val routines = rememberRoutines(here)
     var creating by remember { mutableStateOf(false) }
     var show by rememberSaveable(here.company.id) { mutableStateOf("all") }
@@ -55,11 +108,25 @@ fun RoutinesScreen(here: Here) {
         count == 0 -> "No routines yet."
         else -> "$count ${if (count == 1) "routine" else "routines"}${if (paused > 0) ", $paused paused" else ""}."
     }
-    Screen(here.onBack) {
-        item {
-            Say(title, "A routine gives an agent the same task on a schedule: one at a time, never more than one an hour.") {
-                MainButton("New routine", Modifier.padding(top = 16.dp)) { creating = true }
+    Screen(here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
+        if (beside != null) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Routines", Modifier.weight(1f).semantics { heading() }, Zh.type.label)
+                IconButton(Lucide.Plus, "New routine") { creating = true }
             }
+        } else item {
+            Top(title, "A routine gives an agent the same task on a schedule: one at a time, never more than one an hour.") {
+                MainButton("New routine") { creating = true }
+            }
+        }
+        if (desk) item {
+            made?.let { (who, task) ->
+                Row(Modifier.padding(top = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Note("$who has it now, as task ${task.number}.")
+                    TextLink("Open") { here.go(TaskRoute(task.id)) }
+                }
+            }
+            Trouble(work.error)
         }
         live(routines, "Loading your routines.") { all ->
             if (all.isEmpty()) item {
@@ -73,7 +140,11 @@ fun RoutinesScreen(here: Here) {
                         if (changed) PlainButton("Reset", onClick = reset)
                     }
                     MoreFilters(more, agent.isNotEmpty() || order != "list") { more = it }
-                    if (more) {
+                    if (more && desk && beside == null) Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+                        val ids = (all.map { it.agentId } + agent).filter(String::isNotBlank).distinct()
+                        Select("Filter by agent", listOf(Option("", "Any agent")) + ids.map { Option(it, here.all.nameOf(it)) }.sortedBy { it.label }, agent, { agent = it }, Modifier.width(240.dp))
+                        Select("Order routines", listOf(Option("list", "As listed"), Option("due", "Soonest due first")), order, { order = it }, Modifier.width(240.dp))
+                    } else if (more) {
                         val ids = (all.map { it.agentId } + agent).filter(String::isNotBlank).distinct()
                         Field("Agent") {
                             Select("Filter by agent", listOf(Option("", "Any agent")) + ids.map { Option(it, here.all.nameOf(it)) }.sortedBy { it.label }, agent, { agent = it })
@@ -89,13 +160,52 @@ fun RoutinesScreen(here: Here) {
                     Note("No routines match these filters.")
                     PlainButton("Show all routines", onClick = reset)
                 }
-                items(shown, key = { it.id }) { RoutineRow(here, it) }
+                items(shown, key = { it.id }) { routine ->
+                    if (!desk) return@items RoutineRow(here, routine)
+                    val columns = beside == null && width >= 760.dp
+                    val who = here.all.nameOf(routine.agentId)
+                    val next = nextWords(routine, here.all.now)
+                    DeskRow(
+                        AnnotatedString(routine.title), { here.go(RoutineRoute(routine.id)) },
+                        note = if (columns) scheduleWords(routine.schedule) else listOfNotNull(scheduleWords(routine.schedule), next).joinToString(" · "),
+                        acts = listOf(
+                            Act("Run now", Lucide.Play) { running = routine },
+                            Act(if (routine.paused) "Resume" else "Pause", if (routine.paused) Lucide.Repeat else Lucide.Moon, enabled = !work.busy) {
+                                work.run {
+                                    if (routine.paused) here.api.projects.resume(routine.id) else here.api.projects.pause(routine.id)
+                                    routines.refresh()
+                                }
+                            },
+                            Act("Delete", Lucide.Trash2) { deleting = routine },
+                        ),
+                        on = opened == routine.id, alone = beside == null,
+                        leading = { AgentFace(routine.agentId, who, mood = if (routine.paused) Mood.SLEEP else Mood.IDLE, size = 32.dp) },
+                        columns = if (!columns) null else ({
+                            Text(who, Modifier.width(110.dp), Zh.type.small, Zh.colors.textSecondary, maxLines = 1)
+                            Text(next, Modifier.width(170.dp), Zh.type.small, Zh.colors.textSecondary, maxLines = 2)
+                            Text(routine.lastNote.orEmpty(), Modifier.width(if (width >= 1100.dp) 240.dp else 150.dp), Zh.type.small, Zh.colors.textMuted, maxLines = 2)
+                        }),
+                    )
+                }
             }
         }
     }
     if (creating) NewRoutineSheet(here, onClose = { creating = false }) {
         routines.refresh()
         here.go(RoutineRoute(it.id))
+    }
+    running?.let { routine ->
+        RunRoutineNow(here, routine, { running = null }) {
+            made = here.all.nameOf(routine.agentId) to it
+            routines.refresh()
+        }
+    }
+    deleting?.let { routine ->
+        DeleteRoutine(here, routine, { deleting = null }) {
+            routines.refresh()
+            // What stands beside the list is this one.
+            if (opened == routine.id) here.back()
+        }
     }
 }
 
@@ -202,8 +312,7 @@ fun RoutineScreen(here: Here, id: String) {
         } else {
             val agentName = here.all.nameOf(routine.agentId)
             item {
-                Say(routine.title, "${scheduleWords(routine.schedule)} · $agentName · ${nextWords(routine, here.all.now)}")
-                Actions(Modifier.padding(top = 12.dp)) {
+                Top(routine.title, "${scheduleWords(routine.schedule)} · $agentName · ${nextWords(routine, here.all.now)}", gap = 12.dp) {
                     OutlineButton("Run now", enabled = !work.busy) { asking = "run" }
                     PlainButton(if (routine.paused) "Resume" else "Pause", enabled = !work.busy) {
                         notice = null
@@ -242,6 +351,8 @@ fun RoutineScreen(here: Here, id: String) {
             live(tasks, "Loading its tasks.") { made ->
                 if (made.isEmpty()) item { Note("None yet.") }
                 items(made, key = { it.id }) { task ->
+                    if (Zh.desk) return@items DeskRow(AnnotatedString(task.title), { here.go(TaskRoute(task.id)) }, note = "Task ${task.number}",
+                        columns = { Cell(taskStatus(task.status), 100.dp) })
                     ListRow(task.title, "Task ${task.number} · ${taskStatus(task.status)}", { here.go(TaskRoute(task.id)) }, noteLines = Int.MAX_VALUE, line = false)
                     Hairline()
                 }
@@ -256,20 +367,12 @@ fun RoutineScreen(here: Here, id: String) {
                 routines.refresh()
             }
         }
-        if (asking == "run") ConfirmSheet(
-            "Give $agentName this task now?",
-            "It makes one task, \"${routine.title}\", and wakes $agentName once. Nothing is made while the last one is still open, or within an hour of it.",
-            "Make the task", { asking = null },
-        ) {
-            val task = here.api.projects.run(id)
-            asking = null
-            notice = "Made task ${task.number} for $agentName."
+        if (asking == "run") RunRoutineNow(here, routine, { asking = null }) {
+            notice = "Made task ${it.number} for $agentName."
             tasks.refresh()
             routines.refresh()
         }
-        if (asking == "delete") ConfirmSheet("Delete \"${routine.title}\"?", "It makes no more tasks. The tasks it made stay.", "Delete", { asking = null }, calm = true) {
-            here.api.projects.deleteRoutine(id)
-            asking = null
+        if (asking == "delete") DeleteRoutine(here, routine, { asking = null }) {
             routines.refresh()
             here.back()
         }
