@@ -8,7 +8,7 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 |---|---|
 | `theme/` | Colours, type, and the owner's choice of light or dark |
 | `parts/` | Components, one file for each topic |
-| `icons/` | Every Lucide icon that `web/src` uses |
+| `icons/` | The apps' Lucide icons |
 | `character/` | The bots' characters and `AgentFace` |
 | `trust/` | The rules of the account's list of devices, the same as in `crates/trust`. Never change them here alone |
 | `account/` | Signing in, being let in, approving, and signing changes, without a screen. See "The account" |
@@ -154,7 +154,7 @@ Each card is a file of its own in `screens/settings/`, listed in its section in 
 
 **Characters:** `AgentFace(id, name, ring)` knows the bot's look and mood. `Character(look, mood = Mood.READ)` is the large one.
 
-**Icons:** after the web uses a new one, run `node mobile/scripts/icons.mjs` (needs `web/node_modules`).
+**Icons:** use `Lucide.Name` in Kotlin, then run `node mobile/scripts/icons.mjs` after `pnpm --dir site install --frozen-lockfile`. The generator keeps the original palette and finds new names in the apps' sources.
 
 ## Tests
 
