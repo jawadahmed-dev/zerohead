@@ -899,7 +899,8 @@ async fn a_yes_is_not_for_what_was_changed_while_the_owner_read() {
     let (hear, say) = (json!({"hear": true}), json!({"say": "I was told {told}."}));
     let everything = json!({"command": "rm -r everything"});
     let desk = Arc::new(Reads(Mutex::default()));
-    let changed = json!([ask, change(everything), hear, say]);
+    // Long enough to reach the owner. One that changes at once is asked only as it is then.
+    let changed = json!([ask, {"pause": 300}, change(everything), hear, say]);
     let ended = go_asking(steps(dir.path(), changed), desk.clone()).await;
     assert_eq!(ended.result.as_deref(), Some("I was told no."));
     assert_eq!(*desk.0.lock().unwrap(), ["rm old.txt", "rm -r everything"]);
@@ -1301,4 +1302,51 @@ async fn a_tool_that_asks_and_takes_it_back_again_and_again_is_stopped() {
         asked <= 20,
         "he was asked {asked} times and could answer none"
     );
+}
+
+/// Qwen Code gives zerohead's own tools their exact name in the same place. Asked about each of them,
+/// the owner has to answer before the agent can even read its task.
+#[tokio::test]
+async fn zeroheads_own_tools_are_known_where_qwen_code_names_them() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": {"toolCallId": "o", "kind": "other", "title": "{\"task_id\":\"t\"}",
+            "rawInput": {"task_id": "t"}, "_meta": {"toolName": "mcp__zerohead__task_get"}}}},
+            {"say": "I was told {told}."}]),
+    );
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    let ended = go_asking(spec, desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told once."));
+    assert!(desk.asked.lock().unwrap().is_empty());
+}
+
+/// Only the answers a tool offers are long here, and each open question keeps its own.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn open_questions_with_long_answers_do_not_fill_the_memory() {
+    let dir = folder();
+    let long = "{big}".repeat(7);
+    let message = json!({"jsonrpc": "2.0", "id": "{n}", "method": "session/request_permission",
+        "params": {"sessionId": "sess_stand_in", "toolCall": {"toolCallId": "{n}", "kind": "execute",
+            "title": "Make", "rawInput": {"command": "make {n}"}},
+            "options": [{"optionId": "once", "name": "Once", "kind": "allow_once"},
+                {"optionId": "always", "name": long, "kind": "allow_always"}]}});
+    let spec = steps(
+        dir.path(),
+        json!([{"flood": {"times": 20, "message": message}}, {"say": "Now.\n"}, {"pause": 1000}]),
+    );
+    let before = memory();
+    let run = adapter(spec.adapter).unwrap();
+    let mut run = run
+        .start_with_desk(spec, None, Some(waits()))
+        .await
+        .unwrap();
+    let mut kept = None;
+    while let Some(event) = run.events.recv().await {
+        if matches!(&event, RunEvent::Text { text } if text == "Now.\n") {
+            kept = Some(memory().saturating_sub(before));
+        }
+    }
+    assert!(kept.is_some_and(|more| more < 100), "in MB: {kept:?}");
 }
