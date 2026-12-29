@@ -19,7 +19,7 @@ use zerohead_link::{
     AccountInfo, AccountSession, ConnectConfig, generate_computer_keys, register_computer,
 };
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_trust::{HostRecord, Offer};
+use zerohead_trust::{Body, DeviceRecord, HostRecord, Offer, TrustList};
 
 const SESSION: &str = "account-session-secret";
 
@@ -122,6 +122,65 @@ fn spaced(number: &str) -> String {
     format!("{} {}", &number[..3], &number[3..])
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_work_can_be_started_with_commands_alone() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let mut server = TestServer::start_unconnected().await;
+    let address = service.service();
+    for restored in [false, true] {
+        let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+        let person = async {
+            talk.hear("Do they match?").await;
+            talk.say("y").await;
+            talk.end().await
+        };
+        let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+        assert!(ok, "{said}");
+        if !restored {
+            let source = std::sync::Arc::new(
+                zerohead_store::Store::open(server.dir.path().join("source")).unwrap(),
+            );
+            source.create_company("Example").unwrap();
+            let file = server.dir.path().join("copy.age");
+            let password = zerohead_store::new_token();
+            let progress = zerohead_backup::Progress {
+                cancelled: &std::sync::atomic::AtomicBool::new(false),
+                report: &|_| {},
+            };
+            zerohead_backup::export(
+                &zerohead_backup::ExportHold::take(source).unwrap(),
+                &file,
+                &password.clone().into(),
+                &progress,
+            )
+            .unwrap();
+            let TestServer { server: old, dir } = server;
+            old.shutdown().await;
+            let data = dir.path().join("data");
+            zerohead_backup::prepare_replacing(
+                &zerohead_store::Store::open(&data).unwrap(),
+                &file,
+                &password.into(),
+                &progress,
+                true,
+            )
+            .unwrap();
+            server = TestServer::start_unconnected_with(|c| c.home = data).await;
+            server.dir = dir;
+        }
+        let mut talk = Talk::start(&server, &["restore", "--start-here"]);
+        talk.say("yes").await;
+        talk.say("yes").await;
+        let (ok, said) = talk.end().await;
+        assert_eq!(ok, restored, "{said}");
+    }
+    assert!(!server.server.engine().agents_held());
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_phone_lets_this_computer_in_and_it_signs_out_again() {
     let service = FakeService::start().await;
@@ -195,10 +254,8 @@ async fn a_number_that_does_not_match_changes_nothing() {
     server.stop().await;
 }
 
-/// The first trusted device of an account from before is the command line, until an app is there.
-#[tokio::test]
-async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
-    let service = FakeService::start().await;
+/// A server that is linked the way it was before accounts had lists.
+async fn linked_before(service: &FakeService) -> (TestServer, StoredLink) {
     let cfg = ConnectConfig::new(service.url.clone()).unwrap();
     let session = AccountSession {
         token: SESSION.into(),
@@ -217,17 +274,373 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
             name: "Owner".into(),
         },
         linked_at: 1,
+        list_id: None,
     };
-    let computer_id = link.computer.computer_id.clone();
     let server = TestServer::start_unconnected_with(|config| {
         connect_link::save(&config.home, &link).unwrap();
     })
     .await;
+    (server, link)
+}
+
+/// Up to the moment in which the person proves that the recovery code is written down. What the
+/// person types then.
+async fn up_to_the_code(talk: &mut Talk) -> String {
+    talk.hear("Are they all yours?").await;
+    talk.say("y").await;
+    talk.hear("This is your recovery code.").await;
+    talk.hear("\n\n  ").await;
+    let code = talk.hear("\n").await;
+    talk.hear("last five characters:").await;
+    code[code.len() - 5..].to_owned()
+}
+
+/// `sign-in` as the first trusted device of an account from before, to its end.
+async fn first_trust(server: &TestServer) -> String {
+    let mut talk = Talk::start(server, &["sign-in"]);
+    let last = up_to_the_code(&mut talk).await;
+    talk.say(&last).await;
+    let (ok, said) = talk.end().await;
+    assert!(ok, "{said}");
+    said
+}
+
+/// A list that a stranger began, with the public keys of these commands in it as a trusted device.
+fn false_list(service: &FakeService, evil: &TestApp, commands: &DeviceRecord) -> Vec<Vec<u8>> {
+    let start = evil.start_entry(service.user_id(), &service.service());
+    let list = TrustList::verify([start.as_slice()]).unwrap();
+    let second = Body::Device {
+        device: commands.clone(),
+        may_approve: true,
+        replaces: None,
+    };
+    vec![start, evil.sign(&list, second)]
+}
+
+/// The thief's side of an approval, up to the number. The computer that was shown to it.
+async fn shown_to(cfg: &ConnectConfig, service: &FakeService, evil: &TestApp) -> HostRecord {
+    let credential = evil.keys.credential();
+    let every = Duration::from_millis(20);
+    let asked = loop {
+        match account::waiting_approval(cfg, credential).await.unwrap() {
+            Some(asked) => break asked,
+            None => tokio::time::sleep(every).await,
+        }
+    };
+    let list = service.trust_list();
+    let (id, head) = (list.id(), list.head());
+    account::open_approval(cfg, credential, &asked.id, &[9; 32], &id, &head)
+        .await
+        .unwrap();
+    loop {
+        let asked = account::waiting_approval(cfg, credential).await.unwrap();
+        match asked.and_then(|asked| asked.revealed()) {
+            Some((offer, _)) => return Offer::parse(&offer).unwrap().host.unwrap(),
+            None => tokio::time::sleep(every).await,
+        }
+    }
+}
+
+/// `sign-in` until it shows a number, which a person says no to.
+async fn says_no(
+    cfg: &ConnectConfig,
+    service: &FakeService,
+    evil: &TestApp,
+    server: &TestServer,
+) -> HostRecord {
+    let talk = Talk::start(server, &["sign-in", "--url", &service.service()]);
+    no_to_the_number(cfg, service, evil, talk).await
+}
+
+async fn no_to_the_number(
+    cfg: &ConnectConfig,
+    service: &FakeService,
+    evil: &TestApp,
+    mut talk: Talk,
+) -> HostRecord {
+    let (seen, was_seen) = tokio::sync::oneshot::channel::<()>();
+    let thief = async {
+        let host = shown_to(cfg, service, evil).await;
+        seen.send(()).unwrap();
+        host
+    };
+    let person = async {
+        talk.hear("Do they match?").await;
+        was_seen.await.unwrap();
+        talk.say("n").await;
+        talk.end().await
+    };
+    let (host, (ok, said)) = tokio::join!(thief, person);
+    assert!(!ok, "{said}");
+    host
+}
+
+/// The person said that the numbers do not match. Whatever the service shows the next time, only
+/// another number counts, for a computer that is new and for one that was linked before.
+#[tokio::test]
+async fn a_no_is_not_asked_around() {
+    for linked in [false, true] {
+        let service = FakeService::start().await;
+        let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+        let server = if linked {
+            linked_before(&service).await.0
+        } else {
+            TestServer::start_unconnected().await
+        };
+        let evil = TestApp::new("Pixel 9");
+        service.start_list(&evil);
+        let first = says_no(&cfg, &service, &evil, &server).await;
+        // The computer gave its place back, which does not keep such a service from this.
+        let added = evil.sign(&service.trust_list(), Body::Host(first.clone()));
+        service.show_list([service.trust_entries(), vec![added]].concat());
+        let second = says_no(&cfg, &service, &evil, &server).await;
+        assert_ne!(second.host_key, first.host_key, "that key is over");
+        let now = status(&server).await;
+        assert_eq!(
+            (&now["state"], &now["list_id"]),
+            (&json!("none"), &Value::Null)
+        );
+        server.stop().await;
+    }
+}
+
+/// The program ends while the number is on the screen, so nobody said yes to it.
+#[tokio::test]
+async fn a_sign_in_that_was_cut_off_at_the_number_begins_again() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let server = TestServer::start_unconnected().await;
+    let address = service.service();
+    let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+    let (host, ()) = tokio::join!(shown_to(&cfg, &service, &phone), async {
+        talk.hear("Do they match?").await;
+    });
+    drop(talk);
+    service.sign(&phone, Body::Host(host.clone()));
+    let first = account::waiting_approval(&cfg, phone.keys.credential())
+        .await
+        .unwrap()
+        .unwrap();
+    account::refuse_approval(&cfg, phone.keys.credential(), &first.id)
+        .await
+        .unwrap();
+
+    let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+    let person = async {
+        talk.hear("Is it ").await;
+        let number = talk.hear("? Do they match?").await;
+        talk.say("y").await;
+        (number, talk.end().await)
+    };
+    let (shown, (number, (ok, said))) =
+        tokio::join!(answer_approval(&cfg, &service, &phone), person);
+    assert!(ok, "{said}");
+    assert_eq!(number, spaced(&shown));
+    let now = status(&server).await;
+    assert_eq!(now["state"], "attached");
+    assert_ne!(now["host_key"], account::base64url(&host.host_key));
+    server.stop().await;
+}
+
+/// The first sign-in is cut off after its entry was sent. Then the service shows a list that
+/// somebody else began, and the right one.
+#[tokio::test]
+async fn after_an_outage_only_the_own_list_needs_no_number() {
+    let service = FakeService::start().await;
+    let (server, link) = linked_before(&service).await;
+    let mut talk = Talk::start(&server, &["sign-in"]);
+    let last = up_to_the_code(&mut talk).await;
+    service.set_silent(true);
+    talk.say(&last).await;
+    tokio::time::timeout(PATIENCE, async {
+        while !service.has_list() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the entry never came");
+    drop(talk);
+    let real = service.trust_entries();
+    let commands = service.trust_list().devices()[0].record.clone();
+    let evil = TestApp::new("Pixel 9");
+    service.show_list(false_list(&service, &evil, &commands));
+    service.set_silent(false);
+    let mut talk = Talk::start(&server, &["sign-in"]);
+    talk.hear("begun by another device").await;
+    talk.hear("approve this computer.").await;
+    drop(talk);
+    assert_eq!(status(&server).await["list_id"], Value::Null);
+
+    // The same recovery code still counts, and no number is needed for what it signed itself.
+    service.show_list(real);
+    let said = ran(&server, &["sign-in"]).await;
+    assert!(
+        !said.contains("recovery code.") && !said.contains("match"),
+        "{said}"
+    );
+    let now = status(&server).await;
+    assert_eq!(now["state"], "attached");
+    assert_eq!(now["computer_id"], *link.computer.computer_id);
+    assert_eq!(now["commands_may_approve"], true);
+    server.stop().await;
+}
+
+/// It signed itself in, and only the last step did not happen.
+#[tokio::test]
+async fn a_sign_in_that_these_commands_signed_is_finished_without_a_number() {
+    let service = FakeService::start().await;
+    let (server, link) = linked_before(&service).await;
+    first_trust(&server).await;
+    let entries = service.trust_entries();
+    let TestServer { server, dir } = server;
+    server.shutdown().await;
+    let data = dir.path().join("data");
+    let conn = rusqlite::Connection::open(data.join("instance.sqlite")).unwrap();
+    conn.execute_batch(
+        "DELETE FROM account; DELETE FROM trust_entries; DELETE FROM account_last;
+         DELETE FROM had_list;",
+    )
+    .unwrap();
+    drop(conn);
+    connect_link::save(&data, &link).unwrap();
+    let mut server = TestServer::start_unconnected_with(|config| config.home = data).await;
+    server.dir = dir;
+    assert_eq!(status(&server).await["state"], "none");
+    let said = ran(&server, &["sign-in"]).await;
+    assert!(!said.contains("match"), "{said}");
+    assert_eq!(status(&server).await["state"], "attached");
+    assert_eq!(service.trust_entries(), entries, "nothing more to sign");
+    server.stop().await;
+}
+
+/// Somebody began the account's list again. Trusting it is one question, the number another one.
+#[tokio::test]
+async fn a_new_list_needs_a_number_too() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let server = TestServer::start_unconnected().await;
+    let address = service.service();
+    let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+    let person = async {
+        talk.hear("Do they match?").await;
+        talk.say("y").await;
+        talk.end().await
+    };
+    let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+    assert!(ok, "{said}");
+    let list_id = status(&server).await["list_id"].clone();
+
+    let thief = TestApp::new("Thief");
+    service.restart_list(&thief);
+    call(&server, "account.sync", json!({})).await;
+    assert_eq!(status(&server).await["state"], "new_list");
+    let mut talk = Talk::start(&server, &["sign-in"]);
+    talk.hear("Thief (android)").await;
+    talk.hear("Trust this list?").await;
+    talk.say("y").await;
+    no_to_the_number(&cfg, &service, &thief, talk).await;
+    let now = status(&server).await;
+    assert_eq!(now["state"], "new_list");
+    assert_eq!(now["list_id"], list_id, "it goes on with its own");
+    server.stop().await;
+}
+
+/// The service shows the commands a list that somebody else began, with their keys in it.
+#[tokio::test]
+async fn the_commands_approve_nobody_into_a_list_they_did_not_begin() {
+    let service = FakeService::start().await;
+    let (server, _) = linked_before(&service).await;
+    let said = first_trust(&server).await;
+    assert!(
+        said.contains("Every program you run here could do it too"),
+        "{said}"
+    );
+    let real = service.trust_entries();
+    let commands = service.trust_list().devices()[0].record.clone();
+    let evil = TestApp::new("PC (commands)");
+    service.show_list(false_list(&service, &evil, &commands));
+    let args = ["devices", "approve", "--may-approve"];
+    let (ok, said) = Talk::start(&server, &args).end().await;
+    assert!(!ok && said.contains("another list of devices"), "{said}");
+    assert!(!said.contains("Waiting for a device"), "{said}");
+
+    // An older version of the right one is no better.
+    service.show_list(real[..1].to_vec());
+    let (ok, said) = Talk::start(&server, &args).end().await;
+    assert!(!ok && said.contains("older list"), "{said}");
+    let devices = ran(&server, &["devices"]).await;
+    assert!(
+        devices.contains("so could every program you run here"),
+        "{devices}"
+    );
+    server.stop().await;
+}
+
+/// Something else has the port of a server that was killed. It gets no token and nothing else.
+#[tokio::test]
+async fn nothing_is_sent_to_a_program_that_is_not_our_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let file = json!({
+        "version": 1, "url": format!("http://{address}"),
+        "token": "zha_the-secret-token", "proof_key": "the-proof-key", "server_id": "s",
+    });
+    std::fs::write(dir.path().join("access.json"), file.to_string()).unwrap();
+    let other = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
+        let mut heard = String::new();
+        while let Some(Ok(message)) = futures_util::StreamExt::next(&mut socket).await {
+            let Ok(text) = message.into_text() else { break };
+            heard += &text;
+            if let Ok(ask) = serde_json::from_str::<Value>(&text) {
+                let answer =
+                    json!({"id": ask["id"], "ok": true, "result": {"proof": "0".repeat(64)}});
+                let answer = tokio_tungstenite::tungstenite::Message::text(answer.to_string());
+                let _ = futures_util::SinkExt::send(&mut socket, answer).await;
+            }
+        }
+        heard
+    });
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerohead"))
+        .arg("--home")
+        .arg(dir.path())
+        .arg("devices")
+        .env_remove("ZEROHEAD_AGENT_SESSION")
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("nothing was sent to it"), "{said}");
+    let heard = other.await.unwrap();
+    assert!(heard.contains("auth.challenge"), "{heard}");
+    assert!(
+        !heard.contains("secret-token") && !heard.contains("proof-key"),
+        "{heard}"
+    );
+}
+
+/// The first trusted device of an account from before is the command line, until an app is there.
+#[tokio::test]
+async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let (server, link) = linked_before(&service).await;
+    let computer_id = link.computer.computer_id.clone();
 
     service.set_email_confirmed(false);
     let mut talk = Talk::start(&server, &["sign-in"]);
     talk.hear("The digits:").await;
     talk.say("123456").await;
+    talk.hear("  PC\n").await;
+    talk.hear("Are they all yours?").await;
+    talk.say("y").await;
     talk.hear("This is your recovery code.").await;
     talk.hear("\n\n  ").await;
     let code = talk.hear("\n").await;
@@ -252,6 +665,10 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
         !file.contains(code.trim()),
         "the recovery code is kept nowhere"
     );
+
+    let narrowed =
+        zerohead_runner::platform::private::make_private(&home(&server).join("cli-device.json"));
+    assert!(!narrowed.unwrap(), "others could read the keys");
 
     // The service says without a signature that this device is gone, also while an entry of it is
     // on the way. Its keys stay.
@@ -318,7 +735,7 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
     account::confirm_approval(&cfg, asked.ticket())
         .await
         .unwrap();
-    talk.hear("Your app does it now.").await;
+    talk.hear("cannot approve devices any more.").await;
     let (ok, said) = talk.end().await;
     assert!(ok, "{said}");
     let mine = account::my_approval(&cfg, asked.ticket()).await.unwrap();
@@ -337,8 +754,13 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
     // The list says that they were removed, so a copy of the keys goes too.
     std::fs::write(&path, &file).unwrap();
     call(&server, "account.sync", json!({})).await;
-    ran(&server, &["devices"]).await;
-    assert!(!path.exists());
+    tokio::time::timeout(PATIENCE, async {
+        while path.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the keys stayed");
     server.stop().await;
 }
 

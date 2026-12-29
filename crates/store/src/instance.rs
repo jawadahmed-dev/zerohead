@@ -60,6 +60,28 @@ impl Store {
         !matches!(self.root.join(Self::RESTORE_HOLD).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
     }
 
+    /// A second choice of file is possible only while the original restore is untouched.
+    /// A later account hold must never make a running installation replaceable again.
+    pub fn can_restore(&self) -> Result<bool> {
+        self.can_restore_in(&self.conn())
+    }
+
+    fn can_restore_in(&self, db: &Connection) -> Result<bool> {
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM companies)", [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            return Ok(true);
+        }
+        Ok(self.root.join(Self::RESTORE_HOLD).is_file()
+            && db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_holds WHERE reason='restored')
+             AND EXISTS(SELECT 1 FROM settings WHERE key='restore_checklist')
+             AND NOT EXISTS(SELECT 1 FROM settings WHERE key='restore_started')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+    }
+
     fn check_pending(root: &Path) -> Result<()> {
         if root.join(".restore-ready").try_exists()? {
             return Err(StoreError::Conflict(
@@ -216,9 +238,7 @@ impl Store {
         self.writable()?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if tx.query_row("SELECT EXISTS(SELECT 1 FROM companies)", [], |r| {
-            r.get::<_, bool>(0)
-        })? {
+        if !self.can_restore_in(&tx)? {
             return Ok(false);
         }
         std::fs::rename(dir, self.root.join(".restore-ready"))?;
@@ -231,6 +251,7 @@ impl Store {
         self.writable()?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::check_pending(&self.root)?;
         if tx.query_row("SELECT EXISTS(SELECT 1 FROM account)", [], |r| {
             r.get::<_, bool>(0)
         })? {
@@ -247,6 +268,7 @@ impl Store {
         } else {
             tx.execute("UPDATE server_identity SET epoch=max(epoch,?1)", [next])?;
         }
+        tx.execute("INSERT OR IGNORE INTO settings(key,value,created_at,updated_at) VALUES ('restore_started','yes',?1,?1)",[now_ms()])?;
         tx.execute("DELETE FROM agent_holds WHERE reason='restored'", [])?;
         tx.commit()?;
         Ok(true)

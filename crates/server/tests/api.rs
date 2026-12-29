@@ -624,14 +624,21 @@ async fn every_method_in_the_design_is_implemented() {
     // The access file, because some methods are only for the app beside the server.
     let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
     let token = serde_json::from_slice::<Value>(&access).unwrap()["token"].clone();
+    client.ok("auth.login", json!({"token": token})).await;
+    // An export of nothing is refused.
+    client.ok("companies.create", json!({"name": "Acme"})).await;
     for method in METHODS {
         if method == "auth.login" {
-            client.ok(method, json!({"token": token})).await;
             continue;
         }
         let expects_success = matches!(
             method,
-            "devices.list"
+            "backup.suggest_password"
+                | "backup.plan"
+                | "backup.status"
+                | "backup.cancel"
+                | "restore.checklist"
+                | "devices.list"
                 | "companies.list"
                 | "usage.windows"
                 | "connectors.presets"
@@ -695,7 +702,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 307);
+    assert_eq!(METHODS.len(), 318);
     server.stop().await;
 }
 

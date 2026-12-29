@@ -557,10 +557,10 @@ pub(crate) fn entries(
         .unwrap_or(CHAT_PAGE_ENTRIES)
         .clamp(1, CHAT_PAGE_MAX_ENTRIES);
     let revision = state.engine.chat_revision();
-    let page = db.chat_entries(&p.task_id, cursor, limit as usize)?;
+    let page = db.chat_page(&p.task_id, cursor, limit as usize)?;
     let chat = conversation(state, &db, &p.company_id, &p.task_id)?;
-    let mut entries: std::collections::VecDeque<(usize, BotEntry)> = db
-        .entry_views(&page.chat, page.entries)?
+    let mut entries: std::collections::VecDeque<(usize, BotEntry)> = page
+        .entries
         .into_iter()
         .map(|view| {
             let entry = entry(state, &db, &p.company_id, view, remote);
@@ -838,8 +838,8 @@ fn one_entry(
     seq: i64,
     remote: bool,
 ) -> Outcome<BotEntry> {
-    let page = db.chat_entries(chat, ChatCursor::After(seq - 1), 1)?;
-    db.entry_views(&page.chat, page.entries)?
+    db.chat_page(chat, ChatCursor::After(seq - 1), 1)?
+        .entries
         .pop()
         .map(|view| entry(state, db, company, view, remote))
         .ok_or_else(|| RpcError::not_found(format!("message {seq} not found")).into())

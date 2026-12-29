@@ -284,6 +284,13 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     );
     assert!(matches!(start_here(&restored, false), Err(Error::Confirm)));
     let started = start_here(&restored, true).unwrap();
+    restored.hold_agents(HoldReason::SignedOut, None).unwrap();
+    assert!(!restored.can_restore().unwrap());
+    assert!(matches!(
+        prepare_replacing(&restored, &target, &password, &progress, true),
+        Err(Error::Companies)
+    ));
+    restored.release_hold(HoldReason::SignedOut).unwrap();
     assert!(!started.held);
     assert_eq!(started.epoch, info.epoch + 1);
     assert_eq!(started.server_id, info.server_id);

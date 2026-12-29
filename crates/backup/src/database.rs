@@ -17,10 +17,8 @@ pub(crate) fn contains_data(path: &Path) -> Result<bool> {
     for table in [
         "standalone_chats",
         "personal_skill_sources",
-        "harness_connections",
         "openrouter_config",
         "voice_config",
-        "browser_config",
         "composio_config",
         "chat_bridges",
         "operator_config",
@@ -49,9 +47,7 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
         [saved.to_str().ok_or(Error::Unsafe)?],
     )?;
     let tx = db.transaction()?;
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| {
-        r.get::<_, bool>(0)
-    })? {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| r.get::<_,bool>(0))? && !(old.join(Store::RESTORE_HOLD).is_file() && tx.query_row("SELECT EXISTS(SELECT 1 FROM here.agent_holds WHERE reason='restored') AND EXISTS(SELECT 1 FROM here.settings WHERE key='restore_checklist') AND NOT EXISTS(SELECT 1 FROM here.settings WHERE key='restore_started')",[],|r|r.get::<_,bool>(0))?) {
         return Err(Error::Companies);
     }
     for table in [
@@ -64,13 +60,49 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
         "connect_devices",
         "push_subscriptions",
         "pairing_codes",
+        "harness_connections",
+        "harness_paths",
+        "harness_details",
+        "harness_commands",
+        "model_catalogs",
+        "browser_config",
     ] {
         tx.execute_batch(&format!(
             "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM here.{table};"
         ))?;
     }
-    tx.execute_batch("INSERT OR REPLACE INTO main.settings SELECT * FROM here.settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%';
+    // Never erase the fact that either installation had a list. The destination's
+    // account wins when both did, even if its owner has since signed out.
+    tx.execute_batch("INSERT OR REPLACE INTO main.had_list SELECT * FROM here.had_list;
+        INSERT OR REPLACE INTO main.settings SELECT * FROM here.settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%';
+        INSERT OR IGNORE INTO main.voice_config(id,mode,provider,whisper_path,whisper_model_path,updated_at)
+           SELECT id,'off',provider,whisper_path,whisper_model_path,updated_at FROM here.voice_config;
+        UPDATE main.voice_config SET whisper_path=(SELECT whisper_path FROM here.voice_config),
+          whisper_model_path=(SELECT whisper_model_path FROM here.voice_config),
+          mode=CASE WHEN EXISTS(SELECT 1 FROM here.voice_config WHERE mode='local') THEN 'local' ELSE mode END;
+        UPDATE main.chat_bridges AS b SET config_json=json_set(b.config_json,'$.whisper_path',
+          (SELECT json_extract(h.config_json,'$.whisper_path') FROM here.chat_bridges h WHERE h.platform=b.platform));
         INSERT OR REPLACE INTO main.agent_holds SELECT * FROM here.agent_holds WHERE reason IN ('removed','closed','signed_out','elsewhere');")?;
+    let mut list: RestoreChecklist = serde_json::from_str(&tx.query_row(
+        "SELECT value FROM main.settings WHERE key='restore_checklist'",
+        [],
+        |r| r.get::<_, String>(0),
+    )?)
+    .map_err(|_| Error::Damaged)?;
+    let connected = strings(&tx, "SELECT harness FROM main.harness_connections")?;
+    list.ai_tools.retain(|kind| !connected.contains(kind));
+    let tools = strings(
+        &tx,
+        "SELECT c.path || ' ' || coalesce(d.args,'[]') FROM main.harness_connections c LEFT JOIN main.harness_details d USING(harness)",
+    )?;
+    list.programs.extend(tools);
+    list.programs.extend(strings(&tx,"SELECT binary_path FROM main.browser_config WHERE binary_path IS NOT NULL UNION SELECT whisper_path FROM main.voice_config WHERE whisper_path IS NOT NULL UNION SELECT json_extract(config_json,'$.whisper_path') FROM main.chat_bridges WHERE json_extract(config_json,'$.whisper_path') IS NOT NULL")?);
+    list.programs.sort();
+    list.programs.dedup();
+    tx.execute(
+        "UPDATE main.settings SET value=?1 WHERE key='restore_checklist'",
+        [serde_json::to_string(&list).map_err(|_| Error::Damaged)?],
+    )?;
     tx.commit()?;
     db.execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE); DETACH DATABASE here;")?;
     Ok(())
@@ -85,7 +117,12 @@ const PRIVATE: &str = "
     DELETE FROM account_last;
     DELETE FROM trust_entries;
     DELETE FROM agent_holds;
-    DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key='restore_checklist';
+    DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key IN ('restore_checklist','restore_started');
+    DELETE FROM harness_details; DELETE FROM harness_paths; DELETE FROM harness_commands; DELETE FROM model_catalogs;
+    UPDATE harness_connections SET path='',settings_file=NULL;
+    UPDATE browser_config SET binary_path=NULL;
+    UPDATE voice_config SET whisper_path=NULL,whisper_model_path=NULL;
+    UPDATE chat_bridges SET config_json=json_remove(config_json,'$.whisper_path');
     INSERT OR REPLACE INTO update_state(id,mode) SELECT id,mode FROM update_state;
     UPDATE settings SET value=json_remove(value,'$.install_id','$.sent_at') WHERE key='telemetry' AND json_valid(value);
     UPDATE standalone_chats SET harness_session_id=NULL;
@@ -103,6 +140,31 @@ fn clear_local_data(db: &Connection) -> Result<()> {
     for table in ["trust_branch", "trust_rejected"] {
         if db.table_exists(Some("main"), table)? {
             db.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+    }
+    Ok(())
+}
+
+fn address(label: &str, raw: &str) -> String {
+    let Ok(mut url) = url::Url::parse(raw) else {
+        return format!("{label}: Check this address before starting.");
+    };
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    if url.query().is_some() {
+        url.set_query(Some("…"));
+    }
+    url.set_fragment(None);
+    format!("{label}: {url}")
+}
+
+fn destinations(db: &Connection, sql: &str, list: &mut RestoreChecklist) -> Result<()> {
+    let mut stmt = db.prepare(sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let label: String = row.get(0)?;
+        if let Some(raw) = row.get::<_, Option<String>>(1)?.filter(|s| !s.is_empty()) {
+            list.addresses.push(address(&label, &raw));
         }
     }
     Ok(())
@@ -227,32 +289,65 @@ fn verified(path: &Path) -> Result<Connection> {
 fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> Result<()> {
     for rename in &info.renamed {
         let path = rename.saved_as.split('/').collect::<Vec<_>>();
-        let Some(original) = rename.original.rsplit('/').next() else {
+        let Some((_, original)) = rename.original.split_once("/attachments/") else {
+            continue;
+        };
+        let Some((_, saved)) = rename.saved_as.split_once("/attachments/") else {
             continue;
         };
         match (company, path.as_slice()) {
-            (Some(id), ["companies", owner, "attachments", .., saved]) if id == *owner => {
+            (Some(id), ["companies", owner, "attachments", ..]) if id == *owner => {
                 db.execute(
                     "UPDATE attachments SET file_name=?1 WHERE file_name=?2",
-                    [*saved, original],
+                    [saved, original],
                 )?;
             }
-            (None, ["chats", chat, "attachments", .., saved]) => {
-                db.execute("UPDATE standalone_chat_attachments SET file_name=?1 WHERE file_name=?2 AND chat_id=?3", [*saved,original,*chat])?;
+            (None, ["chats", chat, "attachments", ..]) => {
+                db.execute("UPDATE standalone_chat_attachments SET file_name=?1 WHERE file_name=?2 AND chat_id=?3", [saved,original,*chat])?;
             }
             _ => (),
         }
     }
     let names = if company.is_some() {
-        "SELECT id FROM agents UNION ALL SELECT id FROM tasks UNION ALL SELECT id FROM runs
-         UNION ALL SELECT file_name FROM attachments WHERE file_name IS NOT NULL"
+        "SELECT id FROM agents UNION ALL SELECT id FROM tasks UNION ALL SELECT id FROM runs"
     } else {
-        "SELECT id FROM standalone_chats UNION ALL SELECT file_name FROM standalone_chat_attachments WHERE file_name IS NOT NULL"
+        "SELECT id FROM standalone_chats"
     };
     let mut stmt = db.prepare(names)?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         if !safe(&row.get::<_, String>(0)?) {
+            return Err(Error::Unsafe);
+        }
+    }
+    let table = if company.is_some() {
+        "attachments"
+    } else {
+        "standalone_chat_attachments"
+    };
+    let mut stmt = db.prepare(&format!(
+        "SELECT kind,file_name FROM {table} WHERE file_name IS NOT NULL"
+    ))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        let leaf = match name.split_once('/') {
+            None => name.as_str(),
+            Some((folder, leaf))
+                if matches!(
+                    (kind.as_str(), folder),
+                    ("image", "images")
+                        | ("video", "videos")
+                        | ("audio", "audio")
+                        | ("document", "documents")
+                ) =>
+            {
+                leaf
+            }
+            _ => return Err(Error::Unsafe),
+        };
+        if !safe(leaf) || leaf.contains("..") {
             return Err(Error::Unsafe);
         }
     }
@@ -264,7 +359,7 @@ fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> R
 pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let instance = root.join("instance.sqlite");
     zerohead_store::check_backup_schema(&instance, false)
-        .map_err(|_| Error::Schema("instance.sqlite".into()))?;
+        .map_err(|_| Error::Schema("The installation".into()))?;
     let db = Connection::open_with_flags(&instance, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let ids = strings(&db, "SELECT id FROM companies")?;
     if ids.is_empty() {
@@ -275,11 +370,16 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
             return Err(Error::Unsafe);
         }
         let name = format!("companies/{id}/company.sqlite");
+        let display: String =
+            db.query_row("SELECT name FROM companies WHERE id=?1", [id], |row| {
+                row.get(0)
+            })?;
         zerohead_store::check_backup_schema(&root.join(&name), true)
-            .map_err(|_| Error::Schema(name))?;
+            .map_err(|_| Error::Schema(display.clone()))?;
+        drop(verified(&root.join(&name)).map_err(|_| Error::Company(display))?);
     }
     drop(db);
-    drop(verified(&instance)?);
+    drop(verified(&instance).map_err(|_| Error::Company("The installation".into()))?);
     let store = Store::open(root)?;
     let identity = store.server_identity()?;
     if identity.server_id != info.server_id || identity.epoch != info.epoch {
@@ -313,6 +413,11 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
     list.ai_tools = strings(&db, "SELECT harness FROM harness_connections")?;
     list.linked_skills = strings(&db, "SELECT path FROM personal_skill_sources")?;
     list.chat_bridges = strings(&db, "SELECT platform FROM chat_bridges")?;
+    destinations(
+        &db,
+        "SELECT 'Voice',api_url FROM voice_config UNION ALL SELECT platform,json_extract(config_json,'$.voice_api_url') FROM chat_bridges",
+        &mut list,
+    )?;
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM composio_config WHERE calls_via='cli')",
         [],
@@ -348,6 +453,13 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         )?;
         list.routines
             .extend(strings(&db, "SELECT title FROM routines WHERE paused=0")?);
+        list.routines.extend(strings(&db,"SELECT name || ': every ' || heartbeat_interval_s || ' seconds' FROM agents WHERE heartbeat_interval_s>0 AND status='active'")?);
+        destinations(
+            &db,
+            "SELECT name,url FROM connectors WHERE url<>''",
+            &mut list,
+        )?;
+        list.addresses.extend(strings(&db,"SELECT name || ': SSH ' || json_extract(environment_config,'$.host') || coalesce(':' || json_extract(environment_config,'$.port'),'') FROM projects WHERE environment='ssh' AND json_extract(environment_config,'$.host') IS NOT NULL")?);
         let mut agents =
             db.prepare("SELECT name,adapter,adapter_config FROM agents WHERE status<>'deleted'")?;
         let mut rows = agents.query([])?;
@@ -361,20 +473,18 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
                     .extend(env.keys().map(|key| format!("{name}: {key}")));
             }
             if adapter == "process" {
-                let program = config["command"]
-                    .as_str()
-                    .or_else(|| config["command"][0].as_str())
-                    .unwrap_or("Custom program");
+                let program = match &config["command"] {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Array(words) if words.iter().all(|s| s.is_string()) => {
+                        config["command"].to_string()
+                    }
+                    _ => return Err(Error::Company(company.name.clone())),
+                };
                 list.programs.push(format!("{name}: {program}"));
             }
             if adapter == "http" {
-                // Credentials, query parameters and path components may contain secrets.
-                let address = config["url"]
-                    .as_str()
-                    .and_then(|s| url::Url::parse(s).ok())
-                    .map(|url| url.origin().ascii_serialization())
-                    .unwrap_or_else(|| "Custom address".into());
-                list.addresses.push(format!("{name}: {address}"));
+                list.addresses
+                    .push(address(&name, config["url"].as_str().unwrap_or_default()));
             }
         }
         list.apps.extend(strings(
@@ -397,7 +507,7 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
             "DELETE FROM task_worktrees; DELETE FROM skill_sources;
             UPDATE agents SET adapter_config=json_remove(adapter_config,'$.command')
                 WHERE adapter NOT IN ('http','process') AND json_valid(adapter_config);
-            UPDATE projects SET path=''; UPDATE connector_sign_ins SET needs_sign_in=1,renewing=0;
+            UPDATE projects SET path='',environment_config=json_remove(environment_config,'$.identity_file','$.extra_mounts'); UPDATE connector_sign_ins SET needs_sign_in=1,renewing=0;
             UPDATE triggers SET paused=1; UPDATE tracker_integrations SET webhook_enabled=0;
             UPDATE runs SET runtime_handle=NULL,pid=NULL,process_started_at=NULL;",
         )?;

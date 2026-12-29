@@ -5420,11 +5420,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.29.0",
- "tracing",
- "ureq",
  "zerohead-core",
  "zerohead-engine",
- "zerohead-runner",
  "zerohead-server",
  "zerohead-store",
 ]
@@ -5510,6 +5507,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zerohead-git"
+version = "0.41.0"
+
+[[package]]
 name = "zerohead-link"
 version = "0.1.0"
 dependencies = [
@@ -5546,6 +5547,7 @@ dependencies = [
  "sha2 0.11.2",
  "tempfile",
  "thiserror 2.0.21",
+ "zerohead-git",
 ]
 
 [[package]]
@@ -5588,6 +5590,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "zerohead-core",
  "zerohead-fake-agent",
+ "zerohead-git",
  "zerohead-runner",
  "zeroize",
 ]

@@ -19,12 +19,6 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
-tracing.workspace = true
-ureq.workspace = true
-
-# Windows: the access list that keeps a key file this user's alone.
-[target.'cfg(windows)'.dependencies]
-zerohead-runner.workspace = true
 
 [dev-dependencies]
 zerohead-store = { workspace = true, features = ["test-support"] }
