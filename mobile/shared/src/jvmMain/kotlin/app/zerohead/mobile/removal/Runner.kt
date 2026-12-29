@@ -26,7 +26,7 @@ internal fun interface Runner {
 
     object Real : Runner {
         /** An AppImage's launcher sets these for the app alone. A program that starts others may not have them. */
-        private val ours = listOf("LD_LIBRARY_PATH", "ARGV0", "OWD")
+        internal val ours = listOf("LD_LIBRARY_PATH", "ARGV0", "OWD")
 
         override suspend fun run(command: List<String>, limit: Duration): Said? = withContext(Dispatchers.IO) {
             val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)

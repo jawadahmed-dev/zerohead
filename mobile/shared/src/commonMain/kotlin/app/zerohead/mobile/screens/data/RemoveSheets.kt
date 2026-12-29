@@ -1,5 +1,6 @@
 package app.zerohead.mobile.screens.data
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
@@ -7,6 +8,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,7 +36,9 @@ import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Sheet
 import app.zerohead.mobile.parts.SheetTone
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TicketText
+import app.zerohead.mobile.parts.Work
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
@@ -46,17 +50,23 @@ import kotlin.time.Duration.Companion.seconds
 /** Asked from outside the app, by an uninstaller. [end] is told once whether zerohead was removed. */
 fun Desk.askToRemove(end: (removed: Boolean) -> Unit) {
     val open = data.removal
-    if (open != null && open.step == Removal.Step.DONE) return end(true)
-    (open ?: Removal(THIS_SYSTEM, bySystem = true).also { data.removal = it }).waiting += end
+    // What is about one in Linux, or about an earlier removal, says nothing about the zerohead asked for here.
+    val same = open?.takeIf { it.place == THIS_SYSTEM && !it.again }
+    if (same == null && open?.step == Removal.Step.WORKING) return end(false)
+    if (same?.step == Removal.Step.DONE) return end(true)
+    if (same == null) open?.end(false)
+    (same ?: Removal(THIS_SYSTEM, bySystem = true).also { data.removal = it }).waiting += end
 }
 
 /** Around the whole app, also around its sign-in, so that zerohead can be removed when nothing of it works. */
 @Composable
 internal fun DataLayer(desk: Desk, state: DesktopState, gate: AccountGate, app: @Composable () -> Unit) {
     desk.data.account = gate.data
+    LaunchedEffect(desk) { desk.remindOfLeft() }
     app()
     val removal = desk.data.removal ?: return
-    RemoveSheets(desk, removal, state.local.firstOrNull { it.id == removal.place }, state.local.filter { it.here && it.id != removal.place && it.id != THIS_SYSTEM })
+    // Another one asks everything anew.
+    key(removal) { RemoveSheets(desk, removal, state.local.firstOrNull { it.id == removal.place }, state.local.filter { it.here && it.id != removal.place && it.id != THIS_SYSTEM }) }
 }
 
 /** Where there is no Settings to open: zerohead is not running. */
@@ -113,7 +123,7 @@ private fun RemoveSheets(desk: Desk, removal: Removal, place: Place?, others: Li
         Removal.Step.SURE -> Sure(removal.home, companies, mine, whole, canSave, { removal.step = Removal.Step.ASK }, { save() }) { go() }
         Removal.Step.ACCOUNT -> AccountTrouble(removal, { close() }) { go(withoutAccount = true) }
         Removal.Step.WORKING -> Sheet("Removing zerohead", {}, tone = SheetTone.CALM, busy = true) { Loading("Stopping it and taking it away…") }
-        Removal.Step.DONE -> Gone(removal, desk) {
+        Removal.Step.DONE -> if (removal.again) LeftAgain(removal, desk) else Gone(removal, desk) {
             // Without its zerohead this app has nothing to show. One in Linux was not the only one.
             if (removal.place == THIS_SYSTEM) data.computer.quit() else data.removal = null
         }
@@ -143,8 +153,8 @@ private suspend fun remove(desk: Desk, removal: Removal, withoutAccount: Boolean
         }
     }
     if (withoutAccount) removal.accountLeft = email
-    try {
-        removal.result = data.computer.remove(removal.place, removal.data, removal.home)
+    val removed = try {
+        data.computer.remove(removal.place, removal.data, removal.home)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -156,6 +166,12 @@ private suspend fun remove(desk: Desk, removal: Removal, withoutAccount: Boolean
     }
     if (removal.place == THIS_SYSTEM && desk.system.startsAtLogin == true) desk.system.startsAtLogin = false
     data.computer.forget(removal.place, removal.data, keys = removal.accountLeft == null)
+    val home = removed.home
+    // Forgetting takes away what this app put there itself.
+    val left = home?.let { data.computer.stillThere(it, removed.left) } ?: removed.left
+    removal.result = Removed(home, left)
+    // Kept after everything else was forgotten. Not when the app goes next: then nobody would read it.
+    if (home != null && toLookAt(left).isNotEmpty() && !removal.bySystem && removal.waiting.isEmpty()) keepLeft(desk.settings, LeftNote(removal.place, home, left))
     removal.step = Removal.Step.DONE
     removal.end(true)
 }
@@ -253,10 +269,13 @@ private fun AccountTrouble(removal: Removal, onClose: () -> Unit, onAnyway: () -
 @Composable
 private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
     val result = removal.result
-    val left = result?.left.orEmpty()
+    val left = toLookAt(result?.left.orEmpty())
+    val ready = afterAMoment()
+    val quit = closing(ready, onQuit)
+    val opening = rememberWork()
     Sheet(
-        "zerohead is removed", onQuit, tone = SheetTone.CALM, large = left.isNotEmpty(),
-        main = { MainButton(if (removal.bySystem) "Finish" else if (removal.place == THIS_SYSTEM) "Quit" else "Close", onClick = onQuit) },
+        "zerohead is removed", quit, tone = SheetTone.CALM, large = left.isNotEmpty(), error = opening.error,
+        main = { MainButton(if (removal.bySystem) "Finish" else if (removal.place == THIS_SYSTEM) "Quit" else "Close", enabled = ready, onClick = quit) },
     ) {
         val home = result?.home
         SelectionContainer {
@@ -266,11 +285,7 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
                 else "Your companies are still on this computer. Install zerohead again, and everything is as it was.",
             )
         }
-        if (left.isNotEmpty()) {
-            Label("Left in ${home ?: "the folder"}", top = 18.dp)
-            Note("These are none of zerohead's, so they were not touched.")
-            SelectionContainer { Lines(left) }
-        }
+        if (left.isNotEmpty()) WhatWasLeft(home, left, desk, opening)
         removal.accountLeft?.let { Alert("Your account $it still names this computer, because it could not be told. Take it off from another device of yours, under Account and devices.", Modifier.padding(top = 14.dp), AlertTone.WARNING) }
         // The app is signed in for the zerohead beside it, so it cannot sign for another one.
         desk.data.account?.email?.takeIf { removal.place != THIS_SYSTEM }?.let {
@@ -279,4 +294,36 @@ private fun Gone(removal: Removal, desk: Desk, onQuit: () -> Unit) {
         val last = if (removal.bySystem) "The app itself goes next." else desk.data.computer.lastStep.takeIf { removal.place == THIS_SYSTEM }
         if (last != null) TicketText(last)
     }
+}
+
+/** After a restart of the app, until the person says that they looked. */
+@Composable
+private fun LeftAgain(removal: Removal, desk: Desk) {
+    val opening = rememberWork()
+    fun close() {
+        desk.data.removal = null
+    }
+    Sheet(
+        "Some things were left here", { close() }, tone = SheetTone.CALM, large = true, error = opening.error,
+        out = { PlainButton("Later") { close() } },
+        main = {
+            OutlineButton("I have looked through them") {
+                keepLeft(desk.settings, null)
+                close()
+            }
+        },
+    ) {
+        TicketText("zerohead was removed from this computer, and your companies were deleted.")
+        WhatWasLeft(removal.result?.home, toLookAt(removal.result?.left.orEmpty()), desk, opening)
+    }
+}
+
+@Composable
+private fun ColumnScope.WhatWasLeft(home: String?, left: List<String>, desk: Desk, opening: Work) {
+    Label("Left in ${home ?: "the folder"}", top = 18.dp)
+    Text("These were left, because other things are in this folder and they may be yours. Look through them and delete what you do not need.")
+    val lines = left.map { stayedLine(it) }
+    SelectionContainer { Lines(lines.take(MOST)) }
+    if (lines.size > MOST) Names("All of them", lines)
+    if (home != null) OutlineButton("Open the folder", Modifier.padding(top = 12.dp), enabled = !opening.busy) { opening.run { desk.data.computer.openFolder(home) } }
 }

@@ -172,6 +172,51 @@ class RemovalTest {
         if (Os.now != Os.WINDOWS) assertEquals(setOf("OWNER_READ", "OWNER_WRITE"), Files.getPosixFilePermissions(folder.resolve("app.json")).map { it.name }.toSet())
     }
 
+    /** A project of the person's can have an `app.json` of its own, and the data can be in its folder. */
+    @Test
+    fun aFileOfTheSameNameIsNotTouched() = runBlocking {
+        DesktopPlatform(privateFolder(folder.resolve("app")), "0.42.0").use { platform ->
+            val file = folder.resolve("app.json")
+            val theirs = """{"expo":{"name":"Shop"}}"""
+            Files.writeString(file, theirs)
+            AppRecord.write(folder, AppPlace(1, "deb", "/opt/zerohead/bin/zerohead"))
+            AppRecord.forget(platform.settings, folder)
+            assertEquals(theirs, Files.readString(file))
+            Files.writeString(file, """{"version":2,"kind":"deb","path":"/opt/a","since":1}""")
+            AppRecord.write(folder, AppPlace(1, "deb", "/opt/b"))
+            assertTrue("/opt/b" in Files.readString(file))
+            AppRecord.forget(platform.settings, folder)
+            assertFalse(Files.exists(file))
+        }
+    }
+
+    @Test
+    fun whatWasLeftIsLookedForAndItsFolderIsShown() = runBlocking {
+        DesktopPlatform(privateFolder(folder.resolve("app")), "0.42.0").use { platform ->
+            val shown = mutableListOf<Path>()
+            var shows = true
+            val computer = DesktopComputer(platform, answers(0, ""), Os.LINUX, { shown += it; shows }) {}
+            val home = Files.createDirectories(folder.resolve("data"))
+            Files.createDirectories(home.resolve("companies/c1"))
+            for (name in listOf("chats", "companies/c1/mine.txt")) Files.writeString(home.resolve(name), "x")
+            val names = listOf("chats", "skills", "companies/c1/mine.txt", "odd \uFFFD")
+            assertEquals(names - "skills", computer.stillThere(home.toString(), names))
+            // zerohead is there again, so these are its own.
+            Files.writeString(home.resolve("instance.sqlite"), "x")
+            assertEquals(emptyList(), computer.stillThere(home.toString(), names))
+            assertEquals(listOf("instance.sqlite"), computer.stillThere(home.toString(), listOf("instance.sqlite")), "one that was left itself")
+            assertEquals(emptyList(), computer.stillThere(folder.resolve("deleted").toString(), names))
+            assertNull(computer.stillThere(folder.resolve("no disk/data").toString(), names))
+
+            computer.openFolder(home.toString())
+            assertEquals(listOf(home), shown)
+            assertTrue("not there any more" in assertFailsWith<IllegalStateException> { computer.openFolder(home.resolve("chats").toString()) }.message.orEmpty(), "a file is never started")
+            shows = false
+            assertTrue(home.toString() in assertFailsWith<IllegalStateException> { computer.openFolder(home.toString()) }.message.orEmpty())
+            assertEquals(2, shown.size)
+        }
+    }
+
     @Test
     fun theUninstallerWaitsUntilTheAppIsClosed() {
         var turns = 0

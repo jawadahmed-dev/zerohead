@@ -289,6 +289,8 @@ internal class Removal(
     val place: String,
     /** The system removes the app itself after this. */
     val bySystem: Boolean,
+    /** It was removed before this app was opened, and only what was left is shown once more. */
+    val again: Boolean = false,
 ) {
     enum class Step { ASK, SURE, ACCOUNT, WORKING, DONE }
 

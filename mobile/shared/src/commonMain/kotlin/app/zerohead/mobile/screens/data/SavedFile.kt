@@ -61,12 +61,16 @@ internal fun ColumnScope.Missing(out: LeftOut, then: String) {
     Note(then, Modifier.padding(top = 6.dp))
 }
 
-private const val MOST = 12
+internal const val MOST = 12
 
 /** All of it, also what was expected. */
 @Composable
 internal fun ColumnScope.ByName(out: LeftOut) {
-    if (out.all.isEmpty()) return
+    if (out.all.isNotEmpty()) Names("Everything that is not in it, by name", out.all)
+}
+
+@Composable
+internal fun ColumnScope.Names(title: String, all: List<String>) {
     var open by remember { mutableStateOf(false) }
-    Fold("Everything that is not in it, by name (${out.all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { SelectionContainer { Lines(out.all) } }
+    Fold("$title (${all.size})", open, { open = it }, Modifier.padding(top = 14.dp)) { SelectionContainer { Lines(all) } }
 }

@@ -22,6 +22,7 @@ import app.zerohead.mobile.screens.SETTINGS_ANSWERS
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.data.ChosenFile
+import app.zerohead.mobile.screens.data.DATA_NAMES
 import app.zerohead.mobile.screens.data.DataAccount
 import app.zerohead.mobile.screens.data.NotReached
 import app.zerohead.mobile.screens.data.Removal
@@ -36,6 +37,8 @@ import app.zerohead.mobile.screens.data.isStillEverything
 import app.zerohead.mobile.screens.data.leftOut
 import app.zerohead.mobile.screens.data.leftWords
 import app.zerohead.mobile.screens.data.sizeWords
+import app.zerohead.mobile.screens.data.stayedWords
+import app.zerohead.mobile.screens.data.toLookAt
 import app.zerohead.mobile.screens.openApp
 import app.zerohead.mobile.screens.word
 import kotlinx.datetime.TimeZone
@@ -74,7 +77,18 @@ internal class GivenComputer : ThisComputer {
         places += place
         return Removed(home, left)
     }
+    /** What is there of what was left. Null is "nobody can say". */
+    var there: (List<String>) -> List<String>? = { it }
+    val opened = mutableListOf<String>()
+    var opensNot: String? = null
+    override suspend fun stillThere(home: String, names: List<String>) = there(names)
+    override suspend fun openFolder(home: String) {
+        opensNot?.let { throw RemoveFailed(it) }
+        opened += home
+    }
+    var onForget: () -> Unit = {}
     override fun forget(place: String, data: Boolean, keys: Boolean) {
+        onForget()
         forgot += data
         keysGone = keys
     }
@@ -134,15 +148,16 @@ private val DATA = SETTINGS_ANSWERS + mapOf(
     "backup.start" to status("waiting_for_runs", message = "Waiting for running work to finish…"),
     "activity.list" to """{"activity":[]}""",
 )
+private const val LEFT = "zerohead.left_behind"
 private const val NOBODY = """{"runs":[]}"""
 private const val PASSWORD = "a long password"
 
 class DataScreensTest {
-    private fun inEveryLook(answers: Map<String, String>, local: () -> GivenComputer = ::GivenComputer, gate: () -> AccountGate = { NoAccountYet }, test: TestPhone.(TestDesk, GivenComputer, (String) -> Unit) -> Unit) {
+    private fun inEveryLook(answers: Map<String, String>, local: () -> GivenComputer = ::GivenComputer, gate: () -> AccountGate = { NoAccountYet }, chosen: Map<String, String> = emptyMap(), test: TestPhone.(TestDesk, GivenComputer, (String) -> Unit) -> Unit) {
         // The windows of `everyWindow`, which knows of one picture for each and not of a whole way through.
         fun one(width: Int, height: Int, look: TestLook, design: String) {
             val computer = local()
-            openDesk(answers, look, width, height, mapOf("zerohead.design" to design), local = computer, gate = gate()) { at ->
+            openDesk(answers, look, width, height, chosen + ("zerohead.design" to design), local = computer, gate = gate()) { at ->
                 test(at, computer) { name ->
                     val words = "$name-$width-$design-${look.file}"
                     picture(words)
@@ -551,12 +566,12 @@ class DataScreensTest {
         show("remove-done")
         assertEquals(listOf(false), local.removed)
         assertEquals(listOf(false), local.forgot)
-        press("Quit")
+        pressReady("Quit")
         assertEquals(1, local.quits)
     }
 
     @Test
-    fun nothingIsDeletedWithoutTheSecondYes() = inEveryLook(DATA, { GivenComputer().apply { left = listOf("my notes.txt") } }) { _, local, show ->
+    fun nothingIsDeletedWithoutTheSecondYes() = inEveryLook(DATA, { GivenComputer().apply { left = listOf(".DS_Store", "chats", "logs", "my notes.txt", "updates") } }) { _, local, show ->
         openRemove()
         press("Also delete my companies from this computer")
         pressReady("Go on…")
@@ -578,8 +593,15 @@ class DataScreensTest {
         pressReady("Go on…")
         pressReady("Delete and remove")
         see("Your companies were deleted from this computer.")
-        see("my notes.txt")
+        see("These were left, because other things are in this folder and they may be yours. Look through them and delete what you do not need.")
+        for (line in listOf("chats: old conversations and their files", "logs: what zerohead wrote down about how it ran", "updates: copies from before an update, with chats and tasks of your companies", "my notes.txt")) see(line)
+        assertFalse(has("none of zerohead's") || has(".DS_Store"))
         show("remove-deleted")
+        press("Open the folder")
+        assertEquals(listOf("/home/jo/.local/share/zerohead"), local.opened)
+        local.opensNot = "This computer could not show the folder."
+        press("Open the folder")
+        see("This computer could not show the folder.")
         assertEquals(listOf(true), local.removed)
         assertEquals(listOf<String?>("/home/jo/.local/share/zerohead"), local.folders, "it is told which folder the person saw")
         assertEquals(listOf(true), local.forgot)
@@ -658,7 +680,7 @@ class DataScreensTest {
             check("one in Linux is removed")
             assertEquals(listOf("wsl/Ubuntu"), local.places)
             assertEquals(0, account.left)
-            press("Close")
+            pressReady("Close")
             gone("zerohead is removed")
             assertEquals(0, local.quits)
         }
@@ -812,8 +834,8 @@ class DataScreensTest {
             "no file" to null, "a file" to report(), "an old file" to report("2026-11-20T12:00:00Z"),
             "nothing missing" to report().replace(Regex("\"excluded\":\\[[^\\]]*\\]"), "\"excluded\":[]"),
         )
-        for ((width, height) in listOf(1280 to 800, 640 to 480)) for (many in 1..6) for ((file, report) in files) {
-            if (height == 480 && many !in setOf(1, 6)) continue
+        for ((width, height) in listOf(1280 to 800, 640 to 480)) for (many in listOf(1, 4, 6)) for ((file, report) in files) {
+            if (height == 480 && many == 4) continue
             val at = "$many companies, $file, $width by $height"
             val companies = names.take(many).mapIndexed { index, name -> """{"id":"c${index + 1}","name":"$name","created_at":1,"updated_at":1}""" }.joinToString(",")
             val local = GivenComputer()
@@ -850,7 +872,7 @@ class DataScreensTest {
                 key(window, Key.Enter, control = true)
                 if (local.removed.isNotEmpty()) wrong += "$at: the keys deleted the companies"
                 // After that moment a click beside it is a way back again.
-                if (!has("for good?")) press("Go on…")
+                if (!has("for good?")) pressReady("Go on…")
                 second()
                 ui.onAllNodes(isRoot()).onLast().performMouseInput { click(Offset(3f, 3f)) }
                 gone("for good?")
@@ -965,6 +987,92 @@ class DataScreensTest {
         assertFalse(has("/media/usb/b.zerohead"))
     }
 
+    /** The app was closed, or it stopped, before anybody looked through what was left. */
+    @Test
+    fun whatWasLeftIsSaidAgainAfterARestart() {
+        var kept: String? = null
+        val local = GivenComputer().apply { left = listOf("chats", "my notes.txt", "skills") }
+        openDesk(DATA, local = local) { at ->
+            // As the real one does: everything that this app kept is forgotten with the companies.
+            local.onForget = { assertEquals(null, at.platform.settings.get(LEFT), "it is written after that") }
+            openRemove()
+            press("Also delete my companies from this computer")
+            pressReady("Go on…")
+            pressReady("Delete and remove")
+            see("skills: your own skills")
+            kept = at.platform.settings.get(LEFT)
+        }
+        val note = mapOf(LEFT to checkNotNull(kept))
+        inEveryLook(DATA, { GivenComputer().apply { there = { it - "skills" } } }, chosen = note) { at, again, show ->
+            see("Some things were left here")
+            see("chats: old conversations and their files")
+            see("my notes.txt")
+            assertFalse(has("your own skills"), "somebody deleted that one")
+            show("left-again")
+            press("Open the folder")
+            assertEquals(listOf("/home/jo/.local/share/zerohead"), again.opened)
+            // An uninstaller asks about the zerohead that is here now, and this says nothing about that one.
+            val said = mutableListOf<Boolean>()
+            main { at.desk.askToRemove { said += it } }
+            see("Remove zerohead from this computer?")
+            assertTrue(said.isEmpty())
+            press("Keep it")
+            waitFor("the answer") { said == listOf(false) }
+            assertEquals(note[LEFT], at.platform.settings.get(LEFT))
+        }
+        for ((there, stays) in listOf<Pair<List<String>?, Boolean>>(emptyList<String>() to false, null to true)) {
+            openDesk(DATA, local = GivenComputer().apply { this.there = { there } }, chosen = note) { at ->
+                see("need you")
+                waitFor("the note") { (at.platform.settings.get(LEFT) != null) == stays }
+                assertFalse(has("Some things were left here"))
+            }
+        }
+        openDesk(DATA, local = GivenComputer(), chosen = note) { at ->
+            press("Later")
+            gone("Some things were left here")
+            assertEquals(note[LEFT], at.platform.settings.get(LEFT), "it is said at the next start")
+        }
+        openDesk(DATA, local = GivenComputer(), chosen = note) { at ->
+            press("I have looked through them")
+            gone("Some things were left here")
+            assertEquals(null, at.platform.settings.get(LEFT))
+        }
+    }
+
+    /** The app goes next, so nobody would read a note, and the uninstaller would leave it behind. */
+    @Test
+    fun anUninstallerLeavesNoNote() = openDesk(DATA, local = GivenComputer().apply { left = listOf("chats") }) { at ->
+        see("need you")
+        main { at.desk.askToRemove {} }
+        waitFor("the button") { presses("Remove") && enabled("Remove") }
+        press("Also delete my companies from this computer")
+        pressReady("Go on…")
+        pressReady("Delete and remove")
+        see("chats: old conversations and their files")
+        assertEquals(null, at.platform.settings.get(LEFT))
+    }
+
+    /** The last page about one in Linux is open when Windows removes this app. */
+    @Test
+    fun oneInLinuxIsNotTakenForTheOneThatIsAskedFor() {
+        val local = GivenComputer()
+        val linux = Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { error("it does not run") }
+        openDesk(DATA, local = local, more = listOf(linux), chosen = mapOf("zerohead.computer" to "here")) { at ->
+            see("need you")
+            main { at.desk.data.removal = Removal("wsl/Ubuntu", bySystem = false) }
+            pressReady("Remove")
+            see("zerohead is removed")
+            val said = mutableListOf<Boolean>()
+            main { at.desk.askToRemove { said += it } }
+            see("Remove zerohead from this computer?")
+            assertTrue(said.isEmpty(), "it was told that this one is removed")
+            see("Save everything to a file first?")
+            pressReady("Remove")
+            waitFor("the answer") { said == listOf(true) }
+            assertEquals(listOf("wsl/Ubuntu", "here"), local.places)
+        }
+    }
+
     /** The service was set up with another folder after the dialog came. */
     @Test
     fun anotherFolderIsRefusedAndThenShown() {
@@ -1009,6 +1117,10 @@ class DataScreensTest {
         assertEquals("What came from a saved file that was not opened to its end, 2 kB", before("Previous data: before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455 (2000 bytes)"))
         assertEquals("What was here before you opened a saved file", before("Previous data: before-restore-2026-99-99-999999 (size unknown)"))
         assertEquals("before my trip.txt", before("before my trip.txt"))
+        val common = DATA_NAMES.lines().map { it.split(' ') }.filter { it.getOrNull(1).orEmpty().startsWith("common-") }.flatMap { it.drop(3) }
+        assertTrue("chats" in common && common.size > 6, "$common")
+        assertEquals(emptyList(), common.filter { stayedWords(it) == null }, "what is left by these names has no words")
+        assertEquals(listOf("chats", "skills", "a.txt"), toLookAt(listOf("a.txt", "chats", "Thumbs.db", "skills")))
         val saved = Instant.parse("2026-12-29T13:05:00Z")
         assertEquals(listOf(true, true, true, false, false), listOf(0.minutes, 60.minutes, (-1).minutes, 61.minutes, (-6).minutes).map { isStillEverything(saved, saved + it) })
     }

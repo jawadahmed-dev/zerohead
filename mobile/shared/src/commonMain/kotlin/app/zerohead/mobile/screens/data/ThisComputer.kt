@@ -18,7 +18,7 @@ class ChosenFile(
 class Removed(
     /** The folder with the companies. */
     val home: String?,
-    /** What was in it and is none of zerohead's, so it was not deleted. */
+    /** What is still in it: it may be the person's, although zerohead gives some of these names too. */
     val left: List<String> = emptyList(),
 )
 
@@ -49,6 +49,15 @@ interface ThisComputer {
     suspend fun remove(place: String, data: Boolean, home: String?): Removed
 
     /**
+     * Which of [names] are still in the folder [home], as [remove] named the two. None when zerohead is in
+     * that folder again, and null when nobody can say.
+     */
+    suspend fun stillThere(home: String, names: List<String>): List<String>?
+
+    /** Shows the folder in the system's own program for files. Fails in words. */
+    suspend fun openFolder(home: String)
+
+    /**
      * What this app kept about it. With [data] also what the person wrote and chose. [keys] are those of
      * this app in the account: they stay while the account still names it, or nobody could sign in with it.
      */
@@ -65,6 +74,8 @@ interface ThisComputer {
         override suspend fun source(place: String): ChosenFile? = null
         override suspend fun home(place: String): String? = null
         override suspend fun remove(place: String, data: Boolean, home: String?): Removed = throw RemoveFailed("This window cannot remove zerohead.")
+        override suspend fun stillThere(home: String, names: List<String>): List<String>? = null
+        override suspend fun openFolder(home: String) = throw RemoveFailed("This window cannot open a folder.")
         override fun forget(place: String, data: Boolean, keys: Boolean) = Unit
         override val lastStep: String? = null
         override fun quit() = Unit
