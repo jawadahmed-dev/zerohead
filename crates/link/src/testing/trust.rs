@@ -317,7 +317,9 @@ pub async fn answer_approval(
         list.add(entries.last().unwrap()).unwrap();
     }
     if let Some(mut host) = offer.host {
-        if list.next_epoch(&host.server_id) != Some(1) {
+        // An app that joins a computer of the list names it again with the epoch it has.
+        let known = list.host(&host.computer_id).is_some();
+        if !known && list.next_epoch(&host.server_id) != Some(1) {
             host.epoch = list.next_epoch(&host.server_id).unwrap();
         }
         entries.push(app.sign(&list, Body::Host(host)));

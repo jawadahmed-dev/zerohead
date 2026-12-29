@@ -727,9 +727,18 @@ async fn add_own_computer(
     bail!("{MOVES}")
 }
 
-/// The epoch the list asks for, or the one that was offered to a list that does not know the
-/// server.
+/// The epoch of the entry for this computer: its own when it is only named again, for an app that
+/// joins it, else the one the list asks for, or the offered one in a list that does not know the
+/// server (PROTOCOL.md §17.3, §17.5).
 fn epoch_for(list: &TrustList, host: &HostRecord) -> Result<u32> {
+    if list.host_of_server(&host.server_id).is_some_and(|known| {
+        let known = &known.record;
+        known.computer_id == host.computer_id
+            && known.host_key == host.host_key
+            && known.epoch == host.epoch
+    }) {
+        return Ok(host.epoch);
+    }
     let next = list
         .next_epoch(&host.server_id)
         .context("this computer cannot be added any more")?;
@@ -909,6 +918,12 @@ pub fn devices(home: &Path) -> Result<()> {
             AccountState::Attached | AccountState::None => {}
         }
         print_devices(&list, status.computer_id.as_deref());
+        if let Some(device) = CommandDevice::load(home)?
+            && let Err(error) = make_way(home, device).await
+        {
+            // It is tried again the next time.
+            println!("Connect could not be asked about your devices: {error}.");
+        }
         Ok(())
     })
 }
@@ -1047,18 +1062,32 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
         if let_in.is_err() && device.signed.is_none() {
             let _ = service::refuse_approval(&cfg, &credential, &asked.id).await;
         }
-        let platform = let_in?;
-
-        let (list, _) = device.list(&cfg).await?;
-        let desktop = matches!(platform.as_deref(), Some("windows" | "macos" | "linux"));
-        if desktop && list.trusted() > 1 {
-            // The desktop app is here now. This is what the command line held the place for.
-            leave(home, &cfg, &mut device, None).await?;
-            CommandDevice::forget(home)?;
-            println!("The commands on this computer cannot approve devices any more. Your app does it now.");
-        }
-        Ok(())
+        let_in?;
+        make_way(home, device).await
     })
+}
+
+/// The command line holds the place of a trusted device only until a desktop app is there. Then it
+/// takes itself out of the list, as long as somebody else may approve.
+async fn make_way(home: &Path, mut device: CommandDevice) -> Result<()> {
+    let cfg = config(&device.service)?;
+    if !device.settle(home, &cfg).await? {
+        return CommandDevice::forget(home);
+    }
+    let (list, _) = device.list(&cfg).await?;
+    let own = device.keys.id();
+    let mut others = list
+        .devices()
+        .iter()
+        .filter(|other| Some(other.record.id()) != own);
+    let desktop = others
+        .clone()
+        .any(|other| matches!(&*other.record.platform, "windows" | "macos" | "linux"));
+    if desktop && others.any(|other| other.may_approve) && leave(home, &cfg, &mut device, None).await? {
+        CommandDevice::forget(home)?;
+        println!("The commands on this computer cannot approve devices any more. Your app does it now.");
+    }
+    Ok(())
 }
 
 /// Waits until the account's one request says what is waited for.
@@ -1083,7 +1112,6 @@ async fn wait_for_request<T>(
     bail!("nothing happened for ten minutes. Run the command again")
 }
 
-/// The platform of the device that came in, when there was one.
 async fn let_in(
     home: &Path,
     cfg: &ConnectConfig,
@@ -1092,7 +1120,7 @@ async fn let_in(
     id: &str,
     promised: &[u8; 32],
     may_approve: bool,
-) -> Result<Option<String>> {
+) -> Result<()> {
     let credential = device.keys.credential().to_owned();
     let mut random = [0u8; 32];
     getrandom::fill(&mut random)?;
@@ -1141,12 +1169,20 @@ async fn let_in(
         println!("It is {} ({}).", plain(&new.name), plain(&new.platform));
     }
     if let Some(host) = &offer.host {
-        println!(
-            "It adds a computer that runs agents: {} ({}).",
-            plain(&host.name),
-            plain(&host.platform)
-        );
-        if let Some(old) = list.host_of_server(&host.server_id) {
+        let known = list.host_of_server(&host.server_id);
+        if known.is_some_and(|known| known.record.computer_id == host.computer_id) {
+            println!(
+                "It is the app of {}, which is in your account already.",
+                plain(&host.name)
+            );
+        } else {
+            println!(
+                "It adds a computer that runs agents: {} ({}).",
+                plain(&host.name),
+                plain(&host.platform)
+            );
+        }
+        if let Some(old) = known.filter(|old| old.record.computer_id != host.computer_id) {
             println!("It takes the place of {}.", plain(&old.record.name));
         }
     }
@@ -1190,7 +1226,7 @@ async fn let_in(
         let what = Change::Approve(id.to_owned());
         if device.publish(home, cfg, what, &list, bodies).await? {
             println!("It is in.");
-            return Ok(offer.device.map(|new| new.platform));
+            return Ok(());
         }
     }
     bail!("{MOVES}")

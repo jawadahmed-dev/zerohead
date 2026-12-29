@@ -550,33 +550,60 @@ fn branch(list: &TrustList) -> AccountBranch {
     }
 }
 
+/// The lowest epoch with which this server may come into a list. Data from a saved file may still
+/// run where it was saved, so it takes the epoch after the one it was saved with.
+fn lowest_epoch(store: &Store) -> zerohead_store::Result<u32> {
+    let epoch = store.server_identity()?.epoch;
+    Ok(if is_restored(store)? {
+        epoch.saturating_add(1)
+    } else {
+        epoch
+    })
+}
+
+fn is_restored(store: &Store) -> zerohead_store::Result<bool> {
+    let holds = store.agent_holds()?;
+    Ok(holds.iter().any(|hold| hold.reason == HoldReason::Restored))
+}
+
 fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHostOffer> {
     let service = service_address(&p.service)?;
     let identity = state.store.server_identity()?;
+    let restored = is_restored(&state.store)?;
     let home = &state.connect.home;
-    let link = stored::load(home).map_err(file_problem)?;
+    let link = stored::load(home)
+        .map_err(file_problem)?
+        .filter(|link| link.service_url == service && !restored);
     let list = state.account.current().and_then(|current| current.list);
-    let entries = state.store.trust_entries()?;
-    // The key of the link there is goes on, unless the list has let go of it.
-    let linked = link
-        .filter(|link| link.service_url == service)
-        .filter(|link| {
-            let key = &link.keys.public_key;
-            !was_host_key(&entries, key)
-                || list.as_ref().is_some_and(|list| {
-                    let mut hosts = list.hosts().iter();
-                    hosts.any(|host| host.record.host_key[..] == key[..])
-                })
+    if let Some(link) = &link
+        && let Some(host) = list
+            .as_ref()
+            .and_then(|list| list.host_of_server(&identity.server_id))
+        && host.record.computer_id == link.computer.computer_id
+        && host.record.host_key[..] == link.keys.public_key[..]
+    {
+        let host = host.record.clone();
+        return Ok(AccountHostOffer {
+            server_id: host.server_id,
+            computer_id: Some(host.computer_id),
+            host_key: base64url(&host.host_key),
+            epoch: host.epoch,
+            name: host.name,
+            platform: host.platform,
         });
-    let keys = match linked {
+    }
+    // The key of a link from before goes on, unless a list has let go of it.
+    let entries = state.store.trust_entries()?;
+    let keys = match link.filter(|link| !was_host_key(&entries, &link.keys.public_key)) {
         Some(link) => link.keys.clone(),
         None => stored::host_key(home, &service).map_err(file_problem)?,
     };
     let next = list.and_then(|list| list.next_epoch(&identity.server_id));
     Ok(AccountHostOffer {
         server_id: identity.server_id,
+        computer_id: None,
         host_key: base64url(&keys.public_key),
-        epoch: next.unwrap_or(1).max(identity.epoch),
+        epoch: next.unwrap_or(1).max(lowest_epoch(&state.store)?),
         name: record_name(&zerohead_runner::platform::computer_name()),
         platform: std::env::consts::OS.to_owned(),
     })
@@ -642,6 +669,8 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         }
 
         let identity = state.store.server_identity()?;
+        // While the data comes from a saved file, only the epoch it was offered with counts. That it
+        // attaches does not start the agents.
         let own = link
             .as_ref()
             .filter(|link| {
@@ -782,7 +811,7 @@ fn trust_new_list(state: &AppState, p: AccountTrustNewListParams) -> Outcome<Acc
 fn link_credential(state: &AppState) -> Outcome<AccountLinkCredential> {
     let link = stored::load(&state.connect.home)
         .map_err(file_problem)?
-        .ok_or_else(|| refuse("This computer is not linked to an account."))?;
+        .ok_or_else(|| RpcError::invalid("This computer is not linked to an account."))?;
     Ok(AccountLinkCredential {
         service: link.service_url.clone(),
         account_id: link.account.id.clone(),
@@ -848,10 +877,13 @@ fn hold_status(state: &AppState) -> Outcome<AgentsHoldStatus> {
 
 fn release_hold(state: &AppState, p: AgentsReleaseHoldParams) -> Outcome<AgentsHoldStatus> {
     match p.reason {
-        HoldReason::SignedOut
-        | HoldReason::Removed
-        | HoldReason::Closed
-        | HoldReason::Restored => {}
+        HoldReason::SignedOut | HoldReason::Removed | HoldReason::Closed => {}
+        HoldReason::Restored => {
+            return Err(refuse(
+                "This data came from a saved file. Choose \"Start the agents here\", which first asks whether the old computer still runs them.",
+            )
+            .into());
+        }
         HoldReason::Elsewhere => {
             return Err(refuse(
                 "Another computer runs these agents now. Sign in here again to move them back.",
@@ -859,7 +891,9 @@ fn release_hold(state: &AppState, p: AgentsReleaseHoldParams) -> Outcome<AgentsH
             .into());
         }
         HoldReason::Export => {
-            return Err(refuse("The agents go on by themselves when the file is written.").into());
+            return Err(refuse(
+                "The agents go on by themselves when the file is written. Stop saving it if they should go on now.",
+            ).into());
         }
     }
     if state.engine.release_hold(p.reason)? {

@@ -353,17 +353,9 @@ impl Server {
         if let Some(path) = config.composio_cli.program.clone() {
             connectors.gateway.set_composio_cli_program(path);
         }
-        let store = Arc::new(Store::open(&config.home)?);
-        let requested = SocketAddr::new(config.bind, config.port);
-        let bind_error = |source| ServerError::Bind {
-            address: requested,
-            source,
-        };
-        let listener = TcpListener::bind(requested).await.map_err(bind_error)?;
-        let address = listener.local_addr().map_err(bind_error)?;
-
         // Binding a different port must not let a second server recover live
         // work. Ordinary Store opens (including CLI readers) need no lock.
+        std::fs::create_dir_all(&config.home).map_err(StoreError::Io)?;
         let server_lock = Arc::new(
             std::fs::File::options()
                 .create(true)
@@ -379,6 +371,17 @@ impl Server {
             }
             std::fs::TryLockError::Error(e) => StoreError::Io(e),
         })?;
+
+        // The data directory is this server's from here on, and nothing in it is open yet.
+
+        let store = Arc::new(Store::open(&config.home)?);
+        let requested = SocketAddr::new(config.bind, config.port);
+        let bind_error = |source| ServerError::Bind {
+            address: requested,
+            source,
+        };
+        let listener = TcpListener::bind(requested).await.map_err(bind_error)?;
+        let address = listener.local_addr().map_err(bind_error)?;
 
         let app_state_slot: Arc<std::sync::OnceLock<AppState>> =
             Arc::new(std::sync::OnceLock::new());

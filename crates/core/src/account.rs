@@ -90,11 +90,14 @@ pub struct AccountHostOfferParams {
     pub service: String,
 }
 
-/// What a trusted device signs for this server, but for the `computer_id`.
+/// What a trusted device signs for this server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AccountHostOffer {
     pub server_id: String,
+    /// Only when this server is in the list already. An app that comes later signs this same
+    /// record with itself as the `app`, and both count as one device.
+    pub computer_id: Option<String>,
     /// The 65-byte public key, base64url.
     pub host_key: String,
     pub epoch: u32,
