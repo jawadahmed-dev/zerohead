@@ -4,6 +4,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use ts_rs::TS;
 
+use crate::account::*;
 use crate::attachments::*;
 use crate::chat::*;
 use crate::composio::*;
@@ -143,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 295] = [
+pub const METHODS: [&str; 305] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -174,6 +175,8 @@ pub const METHODS: [&str; 295] = [
     "agents.update",
     "agents.run_now",
     "agents.arrange",
+    "agents.hold_status",
+    "agents.release_hold",
     "tasks.list",
     "tasks.get",
     "tasks.create",
@@ -246,6 +249,14 @@ pub const METHODS: [&str; 295] = [
     "connect.pair_start",
     "connect.pair_cancel",
     "connect.remove_device",
+    "account.status",
+    "account.host_offer",
+    "account.attach",
+    "account.detach",
+    "account.trust_new_list",
+    "account.link_credential",
+    "account.sync",
+    "trust.entries",
     "remotes.list",
     "remotes.add_by_code",
     "remotes.rename",
@@ -1712,6 +1723,10 @@ pub struct Methods {
     pub agents_delete: MethodDef<AgentsGetParams, Empty>,
     #[ts(rename = "agents.arrange")]
     pub agents_arrange: MethodDef<AgentsArrangeParams, AgentsArrangeResult>,
+    #[ts(rename = "agents.hold_status")]
+    pub agents_hold_status: MethodDef<Empty, AgentsHoldStatus>,
+    #[ts(rename = "agents.release_hold")]
+    pub agents_release_hold: MethodDef<AgentsReleaseHoldParams, AgentsHoldStatus>,
     #[ts(rename = "tasks.list")]
     pub tasks_list: MethodDef<TasksListParams, TasksListResult>,
     #[ts(rename = "tasks.get")]
@@ -1856,6 +1871,22 @@ pub struct Methods {
     pub connect_pair_cancel: MethodDef<Empty, ConnectStatusResult>,
     #[ts(rename = "connect.remove_device")]
     pub connect_remove_device: MethodDef<ConnectDeviceParams, ConnectStatusResult>,
+    #[ts(rename = "account.status")]
+    pub account_status: MethodDef<Empty, AccountStatus>,
+    #[ts(rename = "account.host_offer")]
+    pub account_host_offer: MethodDef<AccountHostOfferParams, AccountHostOffer>,
+    #[ts(rename = "account.attach")]
+    pub account_attach: MethodDef<AccountAttachParams, AccountStatus>,
+    #[ts(rename = "account.detach")]
+    pub account_detach: MethodDef<AccountDetachParams, AccountStatus>,
+    #[ts(rename = "account.trust_new_list")]
+    pub account_trust_new_list: MethodDef<AccountTrustNewListParams, AccountStatus>,
+    #[ts(rename = "account.link_credential")]
+    pub account_link_credential: MethodDef<Empty, AccountLinkCredential>,
+    #[ts(rename = "account.sync")]
+    pub account_sync: MethodDef<Empty, AccountStatus>,
+    #[ts(rename = "trust.entries")]
+    pub trust_entries: MethodDef<TrustEntriesParams, TrustEntriesResult>,
     #[ts(rename = "remotes.list")]
     pub remotes_list: MethodDef<Empty, RemotesListResult>,
     #[ts(rename = "remotes.add_by_code")]

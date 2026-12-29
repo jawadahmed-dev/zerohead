@@ -244,6 +244,7 @@ pub fn wait_hold(wait: &BotWait, bot: &str, clock: Clock<'_>) -> Hold {
         BotWait::Updating => {
             Hold::new("zerohead is being updated. It starts by itself after that.")
         }
+        BotWait::OnHold => Hold::new("The agents of this computer are on hold."),
         BotWait::Paused => Hold::paused(bot),
         BotWait::LaneBusy { .. } => Hold::new(format!(
             "Waiting for what {bot} does before it. It starts by itself."
@@ -334,6 +335,7 @@ pub fn wait_line(wait: &BotWait, clock: Clock<'_>) -> String {
         BotWait::RunLimit { .. } => "Stopped at its limit, waiting on you".into(),
         BotWait::UnknownStart => "Waiting on you".into(),
         BotWait::Updating => "Waits for the update".into(),
+        BotWait::OnHold => "On hold".into(),
         BotWait::Paused => "Paused".into(),
         BotWait::LaneBusy { .. } => "Waits for its turn".into(),
         BotWait::ThreadsBusy { .. } | BotWait::ComputerFull { .. } => "Waits for room".into(),

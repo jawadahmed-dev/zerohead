@@ -4808,6 +4808,7 @@ dependencies = [
  "url",
  "web-push-native",
  "zerohead-link",
+ "zerohead-trust",
  "zeroize",
 ]
 

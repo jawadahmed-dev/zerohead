@@ -1,0 +1,185 @@
+//! The account a zerohead server belongs to (`plan/61`), as the app beside it sees it, and what
+//! keeps every agent of the server from starting.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// `closed` and `removed` only after an entry that verifies says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum AccountState {
+    /// No list. The server may still have a link from before, whose account is shown then.
+    None,
+    Attached,
+    /// A trusted device took this computer out of the account.
+    Removed,
+    /// The service has another list for the account. This server goes on with its own until a
+    /// person at the computer accepts the new one (`account.trust_new_list`).
+    NewList,
+    /// The account was deleted.
+    Closed,
+}
+
+/// The account, and the list of it when there was one, that the data here was used with last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountBelongsTo {
+    pub account_id: String,
+    pub list_id: Option<String>,
+}
+
+/// Answer of `account.status` and of every method that changes the account. Hashes are hex, keys
+/// base64url.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountStatus {
+    pub state: AccountState,
+    pub service: Option<String>,
+    pub account_id: Option<String>,
+    pub email: Option<String>,
+    pub list_id: Option<String>,
+    /// The newest entry this server has.
+    pub head: Option<String>,
+    pub computer_id: Option<String>,
+    pub server_id: String,
+    pub host_key: Option<String>,
+    pub name: String,
+    pub platform: String,
+    pub epoch: u32,
+    /// The list says that another computer runs this data now.
+    pub runs_elsewhere: bool,
+    /// Agents start nothing. `agents.hold_status` says why.
+    pub agents_held: bool,
+    /// The list the service has instead, while `state` is `new_list`.
+    pub new_list_id: Option<String>,
+    /// Attaching to another account or list needs `account.trust_new_list` first.
+    pub belongs_to: Option<AccountBelongsTo>,
+    /// When somebody last showed this server a list that contradicts its own. A warning.
+    pub branch_seen_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountHostOfferParams {
+    pub service: String,
+}
+
+/// What a trusted device signs for this server, but for the `computer_id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountHostOffer {
+    pub server_id: String,
+    /// The 65-byte public key, base64url.
+    pub host_key: String,
+    pub epoch: u32,
+    pub name: String,
+    pub platform: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountAttachParams {
+    pub service: String,
+    pub account_id: String,
+    pub email: String,
+    pub computer_id: String,
+    /// The computer's `zhc_…`. Kept in the server's private file and never sent back.
+    pub credential: String,
+    /// The whole list from its start, base64url.
+    pub entries: Vec<String>,
+}
+
+impl std::fmt::Debug for AccountAttachParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountAttachParams")
+            .field("service", &self.service)
+            .field("account_id", &self.account_id)
+            .field("computer_id", &self.computer_id)
+            .field("entries", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountDetachParams {
+    pub stop_agents: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountTrustNewListParams {
+    pub account_id: String,
+    pub list_id: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountLinkCredential {
+    pub service: String,
+    pub account_id: String,
+    pub computer_id: String,
+    pub credential: String,
+}
+
+impl std::fmt::Debug for AccountLinkCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountLinkCredential")
+            .field("computer_id", &self.computer_id)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, optional_fields)]
+pub struct TrustEntriesParams {
+    /// The number of the newest entry the caller has. Left out for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustEntriesResult {
+    /// At most 200, base64url.
+    pub entries: Vec<String>,
+    pub more: bool,
+}
+
+/// Why no agent of this server starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum HoldReason {
+    SignedOut,
+    Removed,
+    Closed,
+    /// Another computer runs this data now.
+    Elsewhere,
+    /// Set up from a saved file, and nobody started the agents here yet.
+    Restored,
+    /// A file with everything is being written.
+    Export,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentsHold {
+    pub reason: HoldReason,
+    pub since: i64,
+    pub detail: Option<String>,
+}
+
+/// Answer of `agents.hold_status` and `agents.release_hold`. Agents start when it is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentsHoldStatus {
+    pub holds: Vec<AgentsHold>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentsReleaseHoldParams {
+    pub reason: HoldReason,
+}

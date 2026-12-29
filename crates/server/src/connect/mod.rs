@@ -31,8 +31,8 @@ use zerohead_core::{
     RemoteComputer, RemoteId, RpcError, now_ms,
 };
 use zerohead_link::{
-    ComputerLink, ConnectConfig, DevicePins, Link, LinkStatus, PushKeys, PushOutcome, Session,
-    SessionCloser, Urgency,
+    ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, DevicePins, Judgement, Link,
+    LinkStatus, PushKeys, PushOutcome, Session, SessionCloser, Urgency,
 };
 use zerohead_store::{Store, StoredSubscription, UNNAMED_CONNECT_DEVICE};
 
@@ -52,6 +52,9 @@ const CLOSE_WAIT: Duration = Duration::from_secs(1);
 const ENTRIES_SETTING: &str = "connect_entries_for";
 /// How long the name lookup after a new device's first session may take.
 const NAME_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// A computer in an account is let go only by a signed entry. When the service just does not know
+/// it, the link is tried again this often.
+const KNOCK_EVERY: Duration = Duration::from_secs(60);
 /// Where a running server leaves its Connect status for `zerohead connect status`.
 pub const STATUS_SETTING: &str = "connect_status";
 const PUSH_TTL: u32 = 86_400;
@@ -64,6 +67,9 @@ struct Active {
 
 struct Live {
     connect_device_id: String,
+    public_key: Vec<u8>,
+    /// Pinned before this computer had a list of trusted devices.
+    from_before: bool,
     closer: Option<SessionCloser>,
 }
 
@@ -83,7 +89,7 @@ struct Inner {
 
 /// The install's Connect state, shared by the supervisor, the sessions and the methods.
 pub(crate) struct Connect {
-    home: PathBuf,
+    pub(crate) home: PathBuf,
     /// The service the app offers to link to (`Config::connect_url`).
     default_url: String,
     /// Held while the app links this computer (`connect.account`).
@@ -220,7 +226,7 @@ impl Connect {
     }
 
     /// Asks for a `connect.changed` (and a record for the CLI); a burst makes one.
-    fn publish_blocking(&self) {
+    pub(crate) fn publish_blocking(&self) {
         self.dirty.notify_one();
     }
 
@@ -269,6 +275,17 @@ impl Connect {
             }
         }
         closed
+    }
+
+    /// Closes every open session of a device that the account does not take any more.
+    pub(crate) fn close_unlisted(&self, account: &crate::account::Account) {
+        for live in self.lock().sessions.values_mut() {
+            if !account.takes(&live.public_key, live.from_before)
+                && let Some(closer) = live.closer.take()
+            {
+                closer.close(4401, DEVICE_NOT_APPROVED);
+            }
+        }
     }
 
     /// The link is running (the computer is linked to a service), whether or not its socket is
@@ -344,14 +361,19 @@ impl Connect {
 /// The link's view of this computer's devices: pins kept in the database (and a copy here),
 /// and the refusals.
 struct Pins {
-    keys: Mutex<HashMap<String, Vec<u8>>>,
+    state: AppState,
+    pinned: Pinned,
     refused: Arc<Mutex<HashSet<String>>>,
+}
+
+struct Pinned {
+    keys: Mutex<HashMap<String, Vec<u8>>>,
     /// New pins, written to the database by another task: the link calls `pin` on its socket
     /// task, which must not wait on the database.
     writes: mpsc::UnboundedSender<(String, Vec<u8>)>,
 }
 
-impl DevicePins for Pins {
+impl Pinned {
     fn get(&self, device_id: &str) -> Option<Vec<u8>> {
         self.keys
             .lock()
@@ -370,6 +392,33 @@ impl DevicePins for Pins {
         let _ = self
             .writes
             .send((device_id.to_owned(), public_key.to_vec()));
+    }
+}
+
+impl DevicePins for Pins {
+    /// With a list of trusted devices only that list counts, and the devices from before it.
+    fn judge(self: Arc<Self>, hello: DeviceHello) -> Judgement {
+        let pin = self.get(&hello.device_id);
+        match self.state.account.judge_at_once(&hello, pin.as_deref()) {
+            Some(verdict) => Box::pin(std::future::ready(verdict)),
+            None => {
+                Box::pin(async move { crate::account::judge(&self.state, hello, pin).await })
+            }
+        }
+    }
+
+    fn account_changed(&self) {
+        self.state.account.look_at_service();
+    }
+
+    fn get(&self, device_id: &str) -> Option<Vec<u8>> {
+        self.pinned.get(device_id)
+    }
+
+    fn pin(&self, device_id: &str, public_key: &[u8]) {
+        if !self.state.account.has_list() {
+            self.pinned.pin(device_id, public_key);
+        }
     }
 
     fn is_refused(&self, device_id: &str) -> bool {
@@ -403,6 +452,8 @@ pub(crate) async fn supervise(state: AppState) {
     // What the link file said last time: the service and computer, or why it could not be used.
     let mut identity: Option<String> = None;
     let mut first = true;
+    // When a link that the service does not know is tried again.
+    let mut knock_at: Option<tokio::time::Instant> = None;
     let mut tick = tokio::time::interval(RECONCILE_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -418,7 +469,15 @@ pub(crate) async fn supervise(state: AppState) {
         let home = connect.home.clone();
         let loaded = tokio::task::spawn_blocking(move || stored::load(&home))
             .await
-            .unwrap_or_else(|error| Err(format!("could not read the link file: {error}")));
+            .unwrap_or_else(|error| Err(format!("could not read the link file: {error}")))
+            .and_then(|link| match link.as_ref().and_then(|link| state.account.blocks(link)) {
+                Some(why) => Err(why.to_owned()),
+                None => Ok(link),
+            });
+        if knock_at.is_some_and(|at| at <= tokio::time::Instant::now()) {
+            knock_at = None;
+            identity = None;
+        }
         let next = match &loaded {
             Ok(None) => None,
             Ok(Some(link)) => Some(format!(
@@ -447,6 +506,7 @@ pub(crate) async fn supervise(state: AppState) {
         if next != identity {
             identity = next;
             changed = true;
+            knock_at = None;
             if let Some(previous) = running.take() {
                 previous.stop().await;
             }
@@ -503,6 +563,24 @@ pub(crate) async fn supervise(state: AppState) {
             }
         }
 
+        if let Some(current) = &running
+            && current.link.status() == LinkStatus::Unlinked
+            && state.account.has_list()
+        {
+            // Only a signed entry says so. If there is one, the look at the service finds it.
+            state.account.look_at_service();
+            knock_at = Some(tokio::time::Instant::now() + KNOCK_EVERY);
+            if let Some(stopped) = running.take() {
+                stopped.stop().await;
+            }
+            connect.set_relay(
+                RelayState::Offline,
+                Some("Connect does not know this computer right now".to_owned()),
+                Some((now_ms() + KNOCK_EVERY.as_millis() as i64) / 1000 * 1000),
+            );
+            changed = true;
+        }
+
         if let Some(current) = &running {
             let (relay, detail, retry_at) = match current.link.status() {
                 LinkStatus::Connecting => (RelayState::Connecting, None, None),
@@ -526,6 +604,9 @@ pub(crate) async fn supervise(state: AppState) {
             };
             // An offline link's retry time moves with every attempt; only a state change counts.
             let state_changed = connect.lock().relay != relay;
+            if state_changed && relay == RelayState::Online {
+                state.account.look_at_service();
+            }
             if connect.set_relay(relay, detail, retry_at) && state_changed {
                 changed = true;
             }
@@ -636,9 +717,12 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
         }
     });
     let pins = Arc::new(Pins {
-        keys: Mutex::new(keys),
+        state: state.clone(),
+        pinned: Pinned {
+            keys: Mutex::new(keys),
+            writes,
+        },
         refused: connect.refused.clone(),
-        writes,
     });
     let (handle, mut sessions, mut hooks) =
         Link::start_with_hooks(cfg.clone(), link.computer.clone(), link.keys.clone(), pins);
@@ -724,13 +808,18 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
         closer.close(4401, zerohead_link::DEVICE_REFUSED);
         return;
     }
+    let public_key = parts.public_key.clone();
+    let listed = state.account.listed(&public_key);
+    let from_before = listed.is_none();
     let store = state.store.clone();
     let id = connect_device_id.clone();
     let computer_id = active.computer.computer_id.clone();
-    let device =
-        match tokio::task::spawn_blocking(move || store.connect_session_opened(&id, &computer_id))
-            .await
-        {
+    let key = public_key.clone();
+    let opened = tokio::task::spawn_blocking(move || match listed {
+        Some(name) => store.listed_session_opened(&id, &computer_id, &name, &key),
+        None => store.connect_session_opened(&id, &computer_id),
+    });
+    let device = match opened.await {
             Ok(Ok(Some(device))) => device,
             Ok(Ok(None)) => {
                 closer.close(4401, zerohead_link::DEVICE_REFUSED);
@@ -754,6 +843,8 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
             id,
             Live {
                 connect_device_id: connect_device_id.clone(),
+                public_key,
+                from_before,
                 closer: Some(closer),
             },
         );
@@ -763,6 +854,8 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
     if connect.refused().contains(&connect_device_id) {
         connect.close_sessions_of(&connect_device_id, 4401, zerohead_link::DEVICE_REFUSED);
     }
+    // The same for one that left the list meanwhile.
+    connect.close_unlisted(&state.account);
     connect.publish().await;
     if device.name == UNNAMED_CONNECT_DEVICE {
         tokio::spawn(look_up_names(connect.clone(), active));
@@ -1019,9 +1112,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(dir.path()).unwrap());
         let (writes, mut pending) = mpsc::unbounded_channel();
-        let pins = Pins {
+        let pins = Pinned {
             keys: Mutex::new(HashMap::new()),
-            refused: Arc::new(Mutex::new(HashSet::new())),
             writes,
         };
         pins.pin("phone", &[4, 1, 2]);

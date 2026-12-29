@@ -92,9 +92,14 @@ impl Engine {
         lock(&self.inner.gate).trial = on;
     }
 
-    /// Whether the scheduler claims nothing now: an update holds it, or the server is on trial.
-    pub(crate) fn start_blocked(&self) -> bool {
+    /// An update holds new runs, or the server is on trial after one.
+    pub(crate) fn updating(&self) -> bool {
         lock(&self.inner.gate).blocked()
+    }
+
+    /// Whether the scheduler claims nothing now: an update, or every agent is on hold.
+    pub(crate) fn start_blocked(&self) -> bool {
+        self.updating() || self.agents_held()
     }
 
     /// For `run_now`: the gate stays locked for as long as the guard lives, so a hold cannot be
@@ -103,6 +108,10 @@ impl Engine {
         let gate = lock(&self.inner.gate);
         if gate.blocked() {
             return Err(EngineError::Conflict(UPDATING.into()));
+        }
+        // One that comes right after this check leaves the wake-up waiting, which is all it asks.
+        if self.agents_held() {
+            return Err(EngineError::Conflict(crate::holds::ON_HOLD.into()));
         }
         Ok(gate)
     }

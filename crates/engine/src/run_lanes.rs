@@ -29,6 +29,8 @@ pub enum RunWait {
     UnknownStart,
     /// zerohead is updating.
     Updating,
+    /// Every agent is on hold (`holds.rs`).
+    OnHold,
     Paused,
     /// This run is the one before it: in the same conversation, on the same task, or in the bot's
     /// other work.
@@ -286,8 +288,11 @@ impl Engine {
         if input.root_held && !input.final_answer {
             return Ok(Some(RunWait::RunLimit { root }));
         }
-        if self.start_blocked() {
+        if self.updating() {
             return Ok(Some(RunWait::Updating));
+        }
+        if self.agents_held() {
+            return Ok(Some(RunWait::OnHold));
         }
         let mut agent = db.get_agent(&wakeup.agent_id)?;
         // The stored stamp is as old as the last pass, and a full computer has none.

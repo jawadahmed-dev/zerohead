@@ -25,12 +25,13 @@ pub struct StoredConnectDevice {
 }
 
 impl Store {
-    /// Every pinned device key, by Connect device ID.
+    /// Every pinned device key, by Connect device ID. The key of a device that was ever in a trust
+    /// list is no pin: that list decides about it.
     pub fn connect_pins(&self) -> Result<HashMap<String, Vec<u8>>> {
         let conn = self.conn();
         let mut statement = conn.prepare(
             "SELECT connect_device_id, public_key FROM connect_devices
-             WHERE public_key IS NOT NULL",
+             WHERE public_key IS NOT NULL AND listed_key IS NULL",
         )?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

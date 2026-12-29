@@ -60,6 +60,7 @@ describe("why there is no answer", () => {
     [{ why: "run_limit", root }, true, "Stopped at its limit, waiting on you", /worked 12 times .* Continue allows 12 more/],
     [{ why: "unknown_start" }, true, "Waiting on you", /Write to Ada again/],
     [{ why: "updating" }, false, "Waits for the update", /being updated/],
+    [{ why: "on_hold" }, false, "On hold", /on hold/],
     [{ why: "paused" }, false, "Paused", /Ada is paused/],
     [{ why: "lane_busy", run_id: "r" }, false, "Waits for its turn", /what Ada does before it/],
     [{ why: "threads_busy", threads: ["a"] }, false, "Waits for room", /three threads/],

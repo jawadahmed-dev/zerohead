@@ -1,6 +1,7 @@
 //! The zerohead server: the client protocol over a WebSocket at `/ws`, pairing and health over
 //! plain HTTP, the agent tool endpoint at `/mcp`, and the web app at everything else.
 
+mod account;
 mod app_sign_in;
 mod attachments;
 mod bot_chats;
@@ -41,6 +42,7 @@ pub mod voice;
 mod voice_install;
 mod ws;
 
+pub use account::access::FILE as ACCESS_FILE;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
@@ -177,6 +179,8 @@ pub(crate) struct AppState {
     pub looking: Arc<StdMutex<bot_chats::Looking>>,
     /// zerohead Connect: the link, its sessions and its devices.
     pub connect: Arc<connect::Connect>,
+    /// The account this server belongs to, its list, and the token of the access file.
+    pub account: Arc<account::Account>,
     /// The agent harnesses on this computer.
     pub harnesses: Arc<harness::Harnesses>,
     /// Updating this program: the daily check, the hold, the `update.*` methods.
@@ -238,6 +242,7 @@ pub struct Server {
     state: AppState,
     serving: JoinHandle<()>,
     connect: JoinHandle<()>,
+    account: JoinHandle<()>,
     updating: JoinHandle<()>,
     sweeping: JoinHandle<()>,
     syncing_composio: JoinHandle<()>,
@@ -533,6 +538,7 @@ impl Server {
             browser_config,
         ));
         let connect_store = store.clone();
+        let account = Arc::new(account::Account::open(&store)?);
         let state = AppState {
             store,
             engine,
@@ -571,6 +577,7 @@ impl Server {
                     .clone()
                     .unwrap_or_else(|| DEFAULT_CONNECT_URL.to_owned()),
             )),
+            account,
             harnesses,
             updates: updates.clone(),
             telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
@@ -634,6 +641,7 @@ impl Server {
         let live_state = state.clone();
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
+        let account = tokio::spawn(account::keep_in_step(state.clone()));
         let app = router(state.clone(), config.web_dir.as_deref());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
@@ -644,12 +652,23 @@ impl Server {
                 tracing::error!(%error, "the server stopped");
             }
         });
+        // From here on it answers, so this is when a program on this computer may find it.
+        state
+            .account
+            .access
+            .write(
+                &config.home,
+                &format!("http://{}", local_address(address)),
+                &state.store.server_identity()?.server_id,
+            )
+            .map_err(StoreError::Io)?;
         Ok(Self {
             server_lock,
             address,
             state,
             serving,
             connect,
+            account,
             updating,
             sweeping,
             syncing_composio,
@@ -813,6 +832,7 @@ impl Server {
 
     /// Stops listening, closes client connections, cancels every run and waits for all of it.
     pub async fn shutdown(self) {
+        account::access::remove(&self.state.connect.home);
         self.state.shutdown.cancel();
         self.state.voice.cancel_active_install();
         self.state.captures.shutdown();
@@ -820,6 +840,7 @@ impl Server {
         let _ = self.serving.await;
         // Closes the relay connection and every Connect session.
         let _ = self.connect.await;
+        let _ = self.account.await;
         let _ = self.updating.await;
         let _ = self.sweeping.await;
         let _ = self.syncing_composio.await;

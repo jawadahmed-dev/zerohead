@@ -10,6 +10,7 @@
 //! `zerohead disconnect`); a running server re-reads it every half second, so linking and
 //! unlinking reach it without a message from the CLI.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,10 @@ use url::Url;
 use zerohead_link::{AccountInfo, ComputerKeys, ComputerLink};
 
 const FILE: &str = "connect-link.json";
-const TEMPORARY: &str = "connect-link.json.tmp";
+
+/// The keys this server offered to a service and has no link with yet (`account.host_offer`), by
+/// its address. In the same file as `host_keys`, beside the link or alone.
+type HostKeys = BTreeMap<String, ComputerKeys>;
 
 /// Everything the server needs to run the link.
 #[derive(Clone, Serialize, Deserialize)]
@@ -49,49 +53,99 @@ pub fn path(home: &Path) -> PathBuf {
 /// The stored link, `None` when the install is not linked. A file that cannot be read or
 /// parsed is an error: the server reports it and makes no connection.
 pub fn load(home: &Path) -> Result<Option<StoredLink>, String> {
+    Ok(read(home)?.0)
+}
+
+fn read(home: &Path) -> Result<(Option<StoredLink>, HostKeys), String> {
     // Windows: the access list is checked on every read (the server reads every half second; the
     // check is two system calls, no process) and narrowed when it is wider; a failure refuses it.
     #[cfg(windows)]
     match zerohead_runner::platform::private::make_private(&path(home)) {
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
         Err(error) => return Err(format!("could not read {FILE}: {error}")),
     }
     let bytes = match std::fs::read(path(home)) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Default::default());
+        }
         Err(error) => return Err(format!("could not read {FILE}: {error}")),
     };
-    let link: StoredLink =
-        serde_json::from_slice(&bytes).map_err(|error| format!("{FILE} is not valid: {error}"))?;
+    // The place of a fault and never the words of `serde_json`, which can quote a value.
+    let broken = |error: serde_json::Error| format!("{FILE} is not valid (line {})", error.line());
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&bytes).map_err(broken)?;
+    let host_keys = match fields.remove("host_keys") {
+        Some(keys) => serde_json::from_value(keys).map_err(broken)?,
+        None => HostKeys::new(),
+    };
+    if fields.is_empty() && !host_keys.is_empty() {
+        return Ok((None, host_keys));
+    }
+    let link: StoredLink = serde_json::from_value(fields.into()).map_err(broken)?;
     service_url(&link.service_url).map_err(|error| format!("{FILE}: {error}"))?;
-    Ok(Some(link))
+    Ok((Some(link), host_keys))
 }
 
-/// Writes the link, replacing any other one.
+/// Writes the link, replacing any other one. A key that was offered to its service is not needed
+/// any more.
 pub fn save(home: &Path, link: &StoredLink) -> std::io::Result<()> {
-    std::fs::create_dir_all(home)?;
-    let temporary = home.join(TEMPORARY);
-    let _ = std::fs::remove_file(&temporary);
-    #[cfg(not(windows))]
-    let mut file = {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options.open(&temporary)?
+    let mut host_keys = read(home).map(|(_, keys)| keys).unwrap_or_default();
+    host_keys.remove(&link.service_url);
+    write(home, Some(link), &host_keys)
+}
+
+/// The key this server offers to a service before it has a link with it. It stays the same until
+/// it is used or [`forget_host_key`] drops it, so that what was signed for it can still be taken.
+pub(crate) fn host_key(home: &Path, service: &str) -> Result<ComputerKeys, String> {
+    let (link, mut host_keys) = read(home)?;
+    if let Some(keys) = host_keys.get(service) {
+        return Ok(keys.clone());
+    }
+    let keys = zerohead_link::generate_computer_keys();
+    host_keys.insert(service.to_owned(), keys.clone());
+    write(home, link.as_ref(), &host_keys)
+        .map_err(|error| format!("could not write {FILE}: {error}"))?;
+    Ok(keys)
+}
+
+/// The next offer to this service gets a new key.
+pub(crate) fn forget_host_key(home: &Path, service: &str) -> Result<(), String> {
+    let (link, mut host_keys) = read(home)?;
+    if host_keys.remove(service).is_none() {
+        return Ok(());
+    }
+    write(home, link.as_ref(), &host_keys)
+        .map_err(|error| format!("could not write {FILE}: {error}"))
+}
+
+fn write(home: &Path, link: Option<&StoredLink>, host_keys: &HostKeys) -> std::io::Result<()> {
+    let mut fields = match link {
+        Some(link) => serde_json::to_value(link).map_err(std::io::Error::other)?,
+        None => serde_json::json!({}),
     };
-    // Windows: created with an access list for this user alone, before anything is written.
-    #[cfg(windows)]
+    if !host_keys.is_empty() {
+        fields["host_keys"] = serde_json::to_value(host_keys).map_err(std::io::Error::other)?;
+    }
+    write_private(home, FILE, &fields)
+}
+
+/// Replaces a file in the data directory through a temporary one that is this user's only from
+/// the moment it exists.
+pub fn write_private(
+    home: &Path,
+    name: &str,
+    json: &serde_json::Value,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(home)?;
+    let temporary = home.join(format!("{name}.tmp"));
+    let _ = std::fs::remove_file(&temporary);
     let mut file = zerohead_runner::platform::private::create_private(&temporary)?;
-    let json = serde_json::to_vec_pretty(link).map_err(std::io::Error::other)?;
-    file.write_all(&json)?;
+    file.write_all(&serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&temporary, path(home))
+    std::fs::rename(&temporary, home.join(name))
 }
 
 /// Deletes the link. `false` if there was none.
@@ -197,8 +251,21 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        // A key that was offered lives beside the link, or alone.
+        let offered = host_key(dir.path(), "https://other.example").unwrap();
+        let again = host_key(dir.path(), "https://other.example").unwrap();
+        assert_eq!(offered.public_key, again.public_key);
+        assert!(load(dir.path()).unwrap().is_some());
+        remove(dir.path()).unwrap();
+        host_key(dir.path(), "https://connect.example").unwrap();
+        assert!(load(dir.path()).unwrap().is_none());
+        save(dir.path(), &link).unwrap();
+        assert!(read(dir.path()).unwrap().1.is_empty(), "it is in use now");
+
         std::fs::write(path(dir.path()), b"{").unwrap();
         assert!(load(dir.path()).is_err());
+        std::fs::write(path(dir.path()), br#"{"credential":"zhc_secret"}"#).unwrap();
+        assert!(!load(dir.path()).unwrap_err().contains("zhc_secret"));
         assert!(remove(dir.path()).unwrap());
         assert!(!remove(dir.path()).unwrap());
     }

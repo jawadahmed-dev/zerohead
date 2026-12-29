@@ -857,3 +857,6 @@ export const STEPS_API_LEVEL = 89;
 export function hasSteps(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= STEPS_API_LEVEL;
 }
+
+/** Accounts with a list of trusted devices (`account.*`, `plan/61`). The new apps use it, not this one. */
+export const ACCOUNT_API_LEVEL = 90;

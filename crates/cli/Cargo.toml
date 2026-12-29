@@ -45,6 +45,7 @@ zerohead-runner.workspace = true
 zerohead-server.workspace = true
 zerohead-store.workspace = true
 zerohead-tui.workspace = true
+zerohead-trust.workspace = true
 zerohead-update.workspace = true
 anyhow.workspace = true
 clap.workspace = true
@@ -54,7 +55,9 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 semver = "1"
+serde.workspace = true
 serde_json.workspace = true
+getrandom.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
