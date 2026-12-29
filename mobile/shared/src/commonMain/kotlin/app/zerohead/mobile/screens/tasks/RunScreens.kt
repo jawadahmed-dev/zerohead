@@ -124,7 +124,14 @@ private fun runTitle(here: Here, run: Run): String {
 }
 
 @Composable
-fun RunsScreen(here: Here) {
+fun RunsScreen(here: Here) = Room { RunList(here, it) }
+
+@Composable
+private fun RunList(here: Here, width: Dp) {
+    val desk = Zh.desk
+    val beside = here.standsBeside()
+    val opened = beside.idOf<RunRoute> { it.id }
+    var stopping by remember { mutableStateOf<Run?>(null) }
     var scope by rememberSaveable { mutableStateOf("all") }
     var more by rememberSaveable { mutableStateOf(false) }
     var agent by rememberSaveable { mutableStateOf("") }
@@ -135,7 +142,7 @@ fun RunsScreen(here: Here) {
     }
     val feed = if (filtered) extra else here.all.runs
     val approvals = here.all.approvals.value.orEmpty().associateBy { it.runId }
-    Screen(here.onBack) {
+    Screen(here.onBack, wide = if (desk) Wide.LIST else Wide.WORDS) {
         live(feed, "Loading your runs.") { runs ->
             val going = runs.count { it.going }
             val failed = runs.count { it.fell }
@@ -144,7 +151,8 @@ fun RunsScreen(here: Here) {
             val today = Instant.fromEpochMilliseconds(here.all.now).toLocalDateTime(zone).date
             val finished = runs.count { run -> run.status == "succeeded" && run.id !in approvals &&
                 run.finishedAt?.let { Instant.fromEpochMilliseconds(it).toLocalDateTime(zone).date == today } == true }
-            item {
+            if (beside != null) item { Text("Runs", Modifier.semantics { heading() }, Zh.type.label) }
+            else item {
                 val goingWords = if (going == 0) "No run is going." else
                     "${capitalize(countWord(going))} ${if (going == 1) "run is" else "runs are"} going."
                 val finishedWords = if (finished == 0) "Nothing has finished today." else "${capitalize(countWord(finished))} finished today."
@@ -158,7 +166,11 @@ fun RunsScreen(here: Here) {
             item {
                 Filters(listOf(Filter("all", "All", runs.size), Filter("going", "Going", going), Filter("failed", "Failed", failed)), scope, { scope = it })
                 MoreFilters(more, filtered) { more = it }
-                if (more) {
+                if (more && desk && width >= 560.dp) Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it }, Modifier.weight(1f, fill = false).widthIn(max = 260.dp))
+                    Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it }, Modifier.weight(1f, fill = false).widthIn(max = 380.dp))
+                    if (filtered) PlainButton("Clear filters") { task = ""; agent = "" }
+                } else if (more) {
                     Select("Agent", listOf(Option("", "Any agent")) + here.all.agentList.map { Option(it.id, it.name) }, agent, { agent = it })
                     Select("Task", listOf(Option("", "Any task")) + here.all.tasks.value.orEmpty().map { Option(it.id, it.title) }, task, { task = it })
                     if (filtered) PlainButton("Clear filters") { task = ""; agent = "" }
@@ -181,15 +193,87 @@ fun RunsScreen(here: Here) {
                     else -> null
                 }
                 val state = runState(run, here.all.now, approval != null)
+                val tone = if (approval != null || run.fell) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE
+                if (desk) {
+                    val columns = beside == null && width >= 760.dp
+                    val at = clockTime(run.startedAt ?: run.createdAt, here.all.now)
+                    return@items DeskRow(
+                        AnnotatedString(runTitle(here, run)), { here.go(RunRoute(run.id)) }, note = detail, noteColor = if (approval != null) Zh.colors.light else Zh.colors.textSecondary,
+                        acts = runActs(here, run) { stopping = run }, on = opened == run.id, alone = beside == null,
+                        leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null, size = 32.dp) },
+                        under = if (columns) null else ({ StateWords(tone, state, end = listOfNotNull(runCost(run), at).joinToString(" · ")) }),
+                        columns = if (!columns) null else ({
+                            StateWords(tone, state, Modifier.width(190.dp))
+                            Cell(runCost(run).orEmpty(), 118.dp)
+                            Cell(at, 92.dp)
+                        }),
+                    )
+                }
                 ListRow(runTitle(here, run), detail,
                     { here.go(RunRoute(run.id)) }, noteLines = 3,
                     under = {
-                        StateWords(if (approval != null || run.fell) Tone.YOU else if (run.status == "running") Tone.ALIVE else Tone.NONE,
-                            state, end = listOfNotNull(runCost(run), clockTime(run.startedAt ?: run.createdAt, here.all.now)).joinToString(" · "))
+                        StateWords(tone, state, end = listOfNotNull(runCost(run), clockTime(run.startedAt ?: run.createdAt, here.all.now)).joinToString(" · "))
                     },
                     leading = { AgentFace(run.agentId, here.all.nameOf(run.agentId), ring = if (run.status == "running") Ring.WORKING else if (approval != null) Ring.YOU else null) })
             }
         }
+    }
+}
+
+/** A number or a time in a row of a window, under those of the other rows. */
+@Composable
+internal fun Cell(text: String, width: Dp) = Text(text, Modifier.width(width), Zh.type.small, Zh.colors.textMuted, TextAlign.End, maxLines = 1)
+
+/** What can be done with a run from a list. Stop asks first. */
+internal fun runActs(here: Here, run: Run, stop: () -> Unit): List<Act> {
+    val chat = here.all.chatOf(run.taskId)
+    return listOfNotNull(
+        run.taskId?.let { task ->
+            Act(if (chat != null) "Open the chat" else "Open the task", if (chat != null) Lucide.MessagesSquare else Lucide.ListChecks) {
+                if (chat != null) here.openChat(task, here.all.nameOf(chat.agentId)) else here.go(TaskRoute(task))
+            }
+        },
+        Act("Open ${here.all.nameOf(run.agentId)}", Lucide.Bot) { here.go(AgentRoute(run.agentId)) },
+        Act("Stop", Lucide.Square, does = stop).takeIf { run.status == "running" },
+    )
+}
+
+@Composable
+internal fun StopRun(here: Here, run: Run, close: () -> Unit) =
+    ConfirmSheet("Stop ${here.all.nameOf(run.agentId)}’s run?", "It ends now. What it changed so far stays.", "Stop the run", close, calm = true) {
+        here.api.runs.cancel(run.id)
+        close()
+        here.all.runs.refresh()
+    }
+
+/** What a run was answered by, when that was not the agent's own model (`formatFallbackRunSentence`). */
+private fun modelNote(run: Run, primary: String?): String? {
+    val ran = fallbackLabel(AgentFallback(run.effectiveAdapter ?: primary ?: "claude_code", run.effectiveModel, effort = run.effectiveEffort))
+    val own = primary?.let(::adapterLabel) ?: "its primary tool"
+    if (run.modelSource == "task_override") return "Ran on $ran from the task's override instead of $own."
+    if (run.modelSource != null && run.modelSource != "fallback" || run.effectiveAdapter == null || run.fallbackReason == null) return null
+    return "Ran on $ran instead of $own " + when (run.fallbackReason) {
+        "usage_window" -> "because $own's usage window was full."
+        "auth_expired" -> "because $own was signed out."
+        "quota_overloaded" -> "because $own was rate-limited."
+        else -> "because $own was unavailable."
+    }
+}
+
+/** The raw log in a window: when, who or what, and what it was, in columns. How it went is at the end. */
+@Composable
+private fun RawRow(line: RawRunLine) = SelectionContainer {
+    val mono = Zh.type.code.copy(fontSize = 12.5.sp, lineHeight = 18.sp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), Arrangement.spacedBy(12.dp)) {
+        Text(logTime(line.at), Modifier.width(62.dp), mono, Zh.colors.textMuted, maxLines = 1)
+        Text(line.name, Modifier.width(108.dp), mono, Zh.colors.textSecondary, maxLines = 1)
+        Column(Modifier.weight(1f)) {
+            Text(line.text, style = mono)
+            line.result?.takeIf(String::isNotBlank)?.let { Text(it, style = mono, color = Zh.colors.textMuted) }
+        }
+        val took = line.took?.takeIf { it >= 2000 }?.let { spanWords(0, it) }
+        val words = if (line.outcome == "failed") listOfNotNull("failed", took).joinToString(", ") else took.orEmpty()
+        if (words.isNotEmpty()) Text(words, style = mono, color = Zh.colors.textMuted, maxLines = 1)
     }
 }
 

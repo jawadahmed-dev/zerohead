@@ -12,6 +12,10 @@ data class AgentHold(
     /** Of a budget: `company`, `team` or `agent`. */
     val scope: String? = null,
     @SerialName("budget_id") val budgetId: String? = null,
+    val adapter: String? = null,
+    /** Which of the tool's usage windows is full. */
+    val label: String? = null,
+    val reasons: List<String> = emptyList(),
     @SerialName("resets_at") val resetsAt: Long? = null,
     @SerialName("earliest_retry_at") val earliestRetryAt: Long? = null,
 )

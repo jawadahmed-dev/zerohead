@@ -175,8 +175,10 @@ private fun ListAndDetail(here: Here, nav: NavHostController, list: @Composable 
     val first = remember(at) { nav.previousBackStackEntry?.destination?.hasRoute<NothingRoute>() != false }
     val pane = Pane(whole || !both, if (both) ({ whole = !whole }) else null, first) { nav.popBackStack(NothingRoute, inclusive = false) }
     val beside = remember(here) { here.beside(NothingRoute) }
+    // In a narrow window it goes away while something is open, and comes back as it was.
+    val kept = rememberSaveableStateHolder()
     Row(Modifier.fillMaxSize()) {
-        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { list(beside) }
+        if (!open || (both && !whole)) Box(if (open) Modifier.width(width.now(room)).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) { kept.SaveableStateProvider("list") { list(beside) } }
         if (open && both && !whole) Edge(LIST_PANE, width, room, line = true)
         // Always there, because it is what a press in the list opens something in.
         Box(if (open) Modifier.weight(1f).fillMaxHeight() else Modifier.width(0.dp)) {

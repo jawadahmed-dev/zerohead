@@ -16,6 +16,7 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.actorWords
 import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.decisionPage
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Actions
@@ -37,6 +38,7 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.live
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 /** One request of an agent, with everything it would allow. */
 @Composable
@@ -74,6 +76,9 @@ fun ApprovalScreen(here: Here, id: String) {
                                 Fact("When", request.decidedAt?.let { agoWords(it, here.all.now) } ?: "—"),
                                 Fact("Reason", request.reason ?: "No reason given.", long = true),
                             ))
+                            if (Zh.desk) decisionPage(id, here.all.pages.value.orEmpty().map { it.path })?.let { page ->
+                                TextLink("Decision page in company memory") { here.go(MemoryPageRoute(page)) }
+                            }
                         }
                         decided != null -> Unit
                         request.ask != null -> AskAnswers(here, request, bot) {
