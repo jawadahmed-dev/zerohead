@@ -63,6 +63,12 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         Retry.NEVER,
     ),
     NOT_RUNNING("zerohead is not running", "Start zerohead on this computer. This connects by itself as soon as it runs.", Retry.HERE),
+    NOT_OURS(
+        "Something else answers in place of zerohead",
+        "Another program is where zerohead should be on this computer, so it was sent nothing. Restart zerohead. This tries again by itself.",
+        Retry.SLOW,
+    ),
+    NO_PROOF("zerohead on this computer is too old", "Update zerohead on this computer, or start it again. This connects by itself after that.", Retry.SLOW),
     NOT_LET_IN("zerohead did not let this app in", "Restart zerohead on this computer. This tries again by itself.", Retry.SLOW),
     RESTARTING("zerohead on the computer is restarting", "This tries again by itself.", Retry.SLOW),
     NETWORK("Connection lost", "Reconnecting.", Retry.NORMAL),
@@ -79,6 +85,8 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
             ChannelClosed.DROPPED -> NETWORK
             ChannelClosed.NOT_RUNNING -> NOT_RUNNING
             ChannelClosed.NOT_LET_IN -> NOT_LET_IN
+            ChannelClosed.NOT_OURS -> NOT_OURS
+            ChannelClosed.NO_PROOF -> NO_PROOF
             4002 -> COMPUTER_OFFLINE
             4001, 4005 -> COMPUTER_REPLACED
             4008, 4009, 4010 -> LIMIT

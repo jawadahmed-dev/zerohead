@@ -20,6 +20,12 @@ class ChannelClosed(val code: Int, val reason: String = "") : Exception("channel
         // The desktop app's own, for the zerohead on the same computer.
         const val NOT_RUNNING = 4910
         const val NOT_LET_IN = 4911
+
+        /** It cannot prove that it is the zerohead that wrote the access file, so it was told nothing. */
+        const val NOT_OURS = 4912
+
+        /** It is from before there was such a proof. */
+        const val NO_PROOF = 4913
     }
 }
 
