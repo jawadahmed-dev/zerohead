@@ -142,11 +142,13 @@ for (const viewport of VIEWPORTS) {
 test("Every week fits its window at every width", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, reducedMotion: "reduce", timezoneId: "UTC" });
   const page = await context.newPage();
-  // A Wednesday in about two months, so that what is due next is said with its month. The date alone stands still.
-  const wednesday = new Date(Date.now() + 60 * 86_400_000);
-  wednesday.setUTCDate(wednesday.getUTCDate() + ((3 - wednesday.getUTCDay() + 7) % 7));
-  wednesday.setUTCHours(8, 0, 0, 0);
-  await page.clock.setFixedTime(wednesday);
+  /** The first Wednesday from so many days on. The date alone stands still. */
+  const wednesday = (days: number) => {
+    const at = new Date(Date.now() + days * 86_400_000);
+    at.setUTCDate(at.getUTCDate() + ((3 - at.getUTCDay() + 7) % 7));
+    at.setUTCHours(8, 0, 0, 0);
+    return at;
+  };
   const main = page.getByRole("main");
   try {
     const company_id = await server.enter(page, "The Fieldnotes and Letterpress Printing Company of Northern Kuala Lumpur");
@@ -159,10 +161,15 @@ test("Every week fits its window at every width", async ({ browser }) => {
       await rpc(page, "routines.create", { company_id, title, instructions: "Do it.", agent_id, schedule, time_zone: "America/Argentina/Buenos_Aires" });
     }
     await page.goto(`${server.baseUrl}/tasks?view=week`);
-    for (const sidebar of [null, 440]) {
+    // Two months early what is due next is said with its month. Two months late every day has all three.
+    for (const [sidebar, days] of [[null, -60], [440, 60]] as const) {
+      await page.clock.setFixedTime(wednesday(days));
       await page.evaluate((width) => (width ? localStorage.setItem("zerohead.sidebar_width", String(width)) : localStorage.removeItem("zerohead.sidebar_width")), sidebar);
       await page.reload();
-      await expect(main.getByRole("list", { name: "The next seven days" }).getByRole("link", { name: /Every 6 h/ })).toHaveCount(7);
+      const days7 = main.getByRole("list", { name: "The next seven days" });
+      await expect(days7.getByRole("link", { name: /Morning inbox check/ })).toHaveCount(7);
+      if (days > 0) await expect(days7.getByRole("link", { name: /Every 6 h/ })).toHaveCount(7);
+      else await expect(main.getByRole("region", { name: "Next up" })).toContainText(/\d{1,2} [A-Z][a-z]+ at \d\d:\d\d/);
       for (const width of [360, 412, 600, 700, 820, 980, 1100, 1280, 1600]) {
         await page.setViewportSize({ width, height: 900 });
         await settle(page);
