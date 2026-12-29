@@ -50,3 +50,61 @@ if ($LASTEXITCODE) { throw 'App update failed' }
 Window
 Run-App "$app\uninstall.exe" '/S'
 if ((Test-Path $key) -or (Test-Path $app) -or (State) -cne $before) { throw 'Removal failed' }
+
+# What a person is left with when something goes wrong. All of them are tried, and the run fails at the end.
+$problems = @()
+function Ends($program, $arguments, $seconds) {
+    # A launcher that finds no Java waits behind a message, so nothing here waits for ever.
+    $process = Start-Process $program -ArgumentList $arguments -PassThru
+    if (!$process.WaitForExit($seconds * 1000)) { taskkill /F /T /PID $process.Id | Out-Null; return 'never' }
+    return $process.ExitCode
+}
+function Until($seconds, $test) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if (& $test) { return $true }; Start-Sleep -Milliseconds 50 }
+    return $false
+}
+
+# A virus scanner took the updater out of the new app. The check that decides whether an update stays must see it.
+Run-App $setup '/S'
+Remove-Item "$app\app\resources\zerohead-app-update.exe"
+if ((Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -eq 0) { $problems += 'An app without its updater passes the check, and would never be updated again' }
+Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue
+
+# An update was cut short while it was tried, and the person removes the app before the next login.
+Run-App $setup '/S'
+$once = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+$left = "$env:LOCALAPPDATA\Programs\.zerohead-abc123"
+$helper = "$work\zerohead-desktop\helper.exe"
+New-Item -Type Directory "$left\previous","$work\zerohead-desktop" | Out-Null
+Copy-Item "$app\app\resources\zerohead-app-update.exe" $helper
+Copy-Item "$app\zerohead-desktop.exe" "$left\previous"
+[IO.File]::WriteAllText("$left\zerohead-staging-v1", $app)
+if (!(Test-Path $once)) { New-Item $once | Out-Null }
+Set-ItemProperty $once 'zerohead-repair' "`"$helper`" --repair `"$left`""
+Run-App "$app\uninstall.exe" '/S'
+if (Test-Path $app) { throw 'Removal failed' }
+if ((Get-ItemProperty $once).'zerohead-repair') { $repaired = Ends $helper "--repair `"$left`"" 60 }
+if (Test-Path $app) { $problems += "The login repair brings back an app that was removed ($repaired)" }
+Remove-ItemProperty $once 'zerohead-repair' -ErrorAction SilentlyContinue
+Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
+
+# The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person.
+Run-App $setup '/S'
+Copy-Item "$env:SystemRoot\System32\where.exe" "$app\zerohead-desktop.exe" -Force
+Start-Process "$app\uninstall.exe"
+if (!(Until 60 { !(Test-Path "$app\uninstall.exe") })) { $problems += 'An app that does not start cannot be removed' }
+Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+Remove-Item $app,$key -Recurse -Force -ErrorAction SilentlyContinue
+
+# The last update of the Tauri app, which starts by itself while the window is closed, and the computer is switched off.
+Run-App "$work\old.exe" '/S'
+$process = Start-Process $setup '/P /UPDATE' -PassThru
+if (!(Until 120 { $process.HasExited -or !(Test-Path "$app\zerohead.exe") })) { throw 'The new setup did nothing' }
+if ($process.HasExited) { throw 'Too quick to cut short' }
+$process.Kill(); $process.WaitForExit()
+Remove-Item "$env:ZEROHEAD_APP_HOME\ready" -ErrorAction SilentlyContinue
+if (!(Test-Path "$app\zerohead.exe") -and (!(Test-Path "$app\zerohead-desktop.exe") -or (Ends "$app\zerohead-desktop.exe" '--check --offscreen' 120) -ne 0)) {
+    $problems += 'A setup that was cut short leaves neither the old app nor the new one'
+}
+if ($problems) { throw ($problems -join '. ') }
