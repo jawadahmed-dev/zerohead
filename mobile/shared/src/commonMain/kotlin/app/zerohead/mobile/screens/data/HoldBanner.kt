@@ -56,14 +56,14 @@ internal fun HoldBanner(computer: Computer, levels: Levels, sections: Sections, 
             Row(Modifier.padding(end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Icon(Lucide.PauseCircle, size = 16.dp, color = Zh.colors.textSecondary)
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(holdWords(hold), style = Zh.type.small.copy(fontSize = 12.5.sp))
-                    if (!beside && (mayRelease(hold) || hold.reason == "restored")) Note("You can start them in zerohead on that computer.")
+                    Text(holdWords(hold, beside), style = Zh.type.small.copy(fontSize = 12.5.sp))
+                    if (!beside && mayRelease(hold)) Note("You can let them work again in zerohead on that computer.")
                 }
             }
             if (beside) when {
                 mayRelease(hold) -> Button("Let them work…") { ending = hold }
-                hold.reason == "restored" -> Button("What is left to do") { sections.open(Section.SETTINGS, ChecklistRoute) }
-                hold.reason == "export" -> Button("Show") { sections.open(Section.SETTINGS, SettingsRoute("general", "your-data")) }
+                hold.reason == "restored" -> Button("What is left to do") { sections.start(Section.SETTINGS, ChecklistRoute) }
+                hold.reason == "export" -> Button("Show") { sections.start(Section.SETTINGS, SettingsRoute("general", "your-data")) }
             }
         }
         Hairline(Modifier.fillMaxWidth())

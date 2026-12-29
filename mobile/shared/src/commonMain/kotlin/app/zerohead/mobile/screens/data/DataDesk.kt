@@ -118,7 +118,8 @@ internal class Saving(
     val problem: String? get() = when {
         going || done -> null
         status.phase == "cancelled" -> "You stopped it. Nothing was saved."
-        else -> status.message.ifBlank { "It did not work. Nothing was saved." }
+        "Nothing was saved" in status.message || "nothing was saved" in status.message -> status.message
+        else -> "${status.message.ifBlank { "It did not work." }} Nothing was saved."
     }
 
     /** Only while it waits, and only the app that has the password can start it again. */
@@ -302,7 +303,7 @@ internal fun FollowData(computer: Computer, sections: Sections, inCompany: Boole
     val open = inCompany && setting?.done == true
     LaunchedEffect(open) {
         if (!open) return@LaunchedEffect
-        sections.open(Section.SETTINGS, ChecklistRoute)
+        sections.start(Section.SETTINGS, ChecklistRoute)
         mine.settingUp = null
     }
 }

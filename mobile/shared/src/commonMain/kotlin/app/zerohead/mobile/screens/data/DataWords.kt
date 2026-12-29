@@ -50,13 +50,13 @@ internal fun leftWords(left: Duration): String = when {
 
 internal fun counted(count: Int, one: String, many: String = "${one}s"): String = if (count == 1) "1 $one" else "$count $many"
 
-/** Why no agent starts, in a sentence or two. One this app does not know says so. */
-internal fun holdWords(hold: AgentsHold): String = when (hold.reason) {
+/** Why no agent starts, in a sentence or two. One this app does not know says so. [here] is for the app on the same computer. */
+internal fun holdWords(hold: AgentsHold, here: Boolean = true): String = when (hold.reason) {
     "signed_out" -> "Your agents are on hold, because this computer was signed out of your account."
     "removed" -> "Your agents are on hold, because this computer was removed from your account."
     "closed" -> "Your agents are on hold, because your account was deleted."
-    "elsewhere" -> "Your agents are on hold here, because your companies now run on ${hold.detail?.takeIf(String::isNotBlank) ?: "another computer"}. So nothing is done, and paid for, twice."
-    "restored" -> "Your companies came from a saved file. Your agents are on hold until you start them here."
+    "elsewhere" -> "Your agents are on hold ${if (here) "here" else "on this computer"}, because your companies now run on ${hold.detail?.takeIf(String::isNotBlank) ?: "another computer"}. So nothing is done, and paid for, twice."
+    "restored" -> "Your companies came from a saved file. Your agents are on hold until you start them ${if (here) "here" else "in zerohead on that computer"}."
     "export" -> "Everything is being saved to a file. New work waits until it is done."
     else -> "Your agents are on hold. Update this app to see why."
 }

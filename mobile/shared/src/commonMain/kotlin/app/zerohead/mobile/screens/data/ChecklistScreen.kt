@@ -83,11 +83,10 @@ private fun ToDoRow(one: ToDo, line: Boolean) = ListRow(
 
 @Composable
 private fun WhatStarts(left: RestoreChecklist) {
-    val words = listOfNotNull(
-        counted(left.waitingTasks, "task").takeIf { left.waitingTasks > 0 },
-        counted(left.routines.size, "routine").takeIf { left.routines.isNotEmpty() },
-    ).joinToString(" and ")
-    if (words.isNotEmpty()) Note("Then ${if (left.waitingTasks > 0) "$words go on at once" else "$words run at their times again"}.", Modifier.padding(top = 10.dp))
+    val tasks = "${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on at once".takeIf { left.waitingTasks > 0 }
+    val routines = left.routines.size.let { "${counted(it, "routine")} ${if (it == 1) "runs at its times" else "run at their times"} again".takeIf { _ -> it > 0 } }
+    val both = listOfNotNull(tasks, routines).joinToString(", and ")
+    if (both.isNotEmpty()) Note("Then $both.", Modifier.padding(top = 10.dp))
 }
 
 private fun toDo(here: Here, left: RestoreChecklist, tools: List<HarnessInfo>, things: List<CompanyThings>): List<Pair<String, List<ToDo>>> {

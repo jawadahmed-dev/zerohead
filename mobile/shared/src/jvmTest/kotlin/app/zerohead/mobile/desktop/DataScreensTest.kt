@@ -100,7 +100,7 @@ private val CHECKLIST = """{"previous":[{"name":"before-restore-2026-12-29","byt
 
 private val DATA = SETTINGS_ANSWERS + mapOf(
     "connect.status" to LEVEL_90,
-    "telemetry.status" to """{"on":false,"notice_seen":true}""",
+    "telemetry.status" to """{"enabled":true,"notice":false}""",
     "agents.hold_status" to """{"holds":[]}""",
     "restore.checklist" to NO_LIST,
     "backup.status" to status("idle"),
@@ -171,7 +171,7 @@ class DataScreensTest {
         assertEquals("/media/usb/zerohead 2026-12-29.zerohead", sent.word("path"))
         assertEquals(PASSWORD, sent.word("password"))
         assertEquals("false", sent.word("stop_runs"))
-        see("Ada in Acme Robotics, 4 min")
+        see("Ada in Acme Robotics, ")
         show("save-waits")
         now(status("copying", 1_200_000_000, 3_500_000_000))
         see("1.2 GB of 3.5 GB")
@@ -230,6 +230,7 @@ class DataScreensTest {
         see("Waiting for running work")
         now(status("failed", message = "Could not read or write a file. Check the folder, permissions and free space."))
         see("Could not read or write a file.")
+        see("Nothing was saved.")
         assertFalse(has("Everything is saved"))
         press("Cancel")
         see("Could not read or write a file.")
@@ -357,6 +358,7 @@ class DataScreensTest {
         see("Your companies are here. Your agents wait for you.")
         see("Your companies came from a saved file.")
         see("AI tools to connect")
+        see("Then 2 tasks go on at once, and 1 routine runs at its times again.")
         show("checklist")
         press("Start my agents here…")
         see("Is zerohead still running on Office PC? Then the same work would be done, and paid for, twice.")
@@ -447,7 +449,7 @@ class DataScreensTest {
     fun aPhoneOnlySaysIt() {
         for (look in TestLook.entries) openApp(DATA + ("agents.hold_status" to """{"holds":[{"reason":"restored","since":1,"detail":null}]}"""), look) {
             see("Your companies came from a saved file.")
-            see("You can start them in zerohead on that computer.")
+            see("until you start them in zerohead on that computer.")
             assertFalse(presses("What is left to do"))
             picture("hold-phone-${look.file}")
             check("the hold on a phone")

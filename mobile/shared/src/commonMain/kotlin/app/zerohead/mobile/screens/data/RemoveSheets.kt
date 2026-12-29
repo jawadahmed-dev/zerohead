@@ -161,7 +161,7 @@ private fun Ask(
     val connected = computer?.rpc?.state?.value is ConnectionState.Connected
     LaunchedEffect(saving, saving?.going) { if (computer != null) saving?.watch(computer) }
     Sheet(
-        "Remove zerohead from this computer?", onClose, "Your agents stop, and zerohead starts no more.", tone = SheetTone.CALM, error = removal.problem,
+        "Remove zerohead from this computer?", onClose, "Your agents stop, and zerohead no longer starts with this computer.", tone = SheetTone.CALM, error = removal.problem,
         out = { PlainButton("Keep it", onClick = onClose) },
         main = {
             OnlyByPressing { OutlineButton(if (removal.data) "Go on…" else "Remove", enabled = asked && saving?.going != true, onClick = onRemove) }
