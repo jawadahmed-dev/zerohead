@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,17 +30,23 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.Offer
+import app.zerohead.mobile.desktop.Offers
+import app.zerohead.mobile.desktop.offerKeys
+import app.zerohead.mobile.desktop.pasteFiles
+import app.zerohead.mobile.desktop.sendOnEnter
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.insertDictation
 import app.zerohead.mobile.lib.insertSlash
 import app.zerohead.mobile.lib.slashToken
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.parts.corner
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.IconButton
-import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.Option
 import app.zerohead.mobile.parts.Text
@@ -65,6 +69,7 @@ internal fun ChatComposer(
     busy: Boolean,
     quote: String?,
     clearQuote: () -> Unit,
+    sides: Dp,
     send: (String) -> Unit,
 ) {
     val enabled = chat != null && !busy
@@ -92,45 +97,51 @@ internal fun ChatComposer(
         "harness" -> here.all.tools.value.orEmpty().filter { it.state == "connected" && !it.missing }.map { Option(it.harness, it.label) }
         else -> emptyList()
     }.filter { "${it.label} ${it.value}".contains(text.substringAfter(' ', ""), ignoreCase = true) }
+    val offers: List<Offer> = when {
+        !enabled || dismissed == text -> emptyList()
+        choices.isNotEmpty() -> choices.map { choice ->
+            Offer(choice.label, choice.value.takeUnless { it == choice.label }) {
+                val updated = "/$command ${choice.value}"
+                draft.edit { replace(0, this.length, updated); selection = TextRange(updated.length) }
+                dismissed = updated
+            }
+        }
+        token != null -> {
+            val currentCommand = matches.value.orEmpty().any { it.command == command || it.qualifiedName == command }
+            matches.value.orEmpty().filter {
+                (!token.inline || (it.kind == "skill" && !currentCommand)) &&
+                    listOf(it.command, it.label, it.description).any { words -> words.contains(token.query, ignoreCase = true) }
+            }.sortedWith(compareByDescending<app.zerohead.mobile.model.ChatSlash> { it.command.equals(token.query, ignoreCase = true) }
+                .thenByDescending { it.command.startsWith(token.query, ignoreCase = true) }).map { entry ->
+                Offer("/${entry.command}", entry.description.ifBlank { entry.label }) {
+                    if (!token.inline && entry.runsWithoutArgs && entry.picker == null && files.empty) send("/${entry.command}")
+                    else {
+                        val (updated, caret) = insertSlash(text, token, entry.command)
+                        draft.edit { replace(0, this.length, updated); selection = TextRange(caret) }
+                        dismissed = updated
+                    }
+                }
+            }
+        }
+        else -> emptyList()
+    }
+    val picking = choices.isNotEmpty()
+    // The one that Enter takes. A new letter starts at the best one again.
+    var at by remember(text) { mutableStateOf(0) }
     val length = text.count { !it.isLowSurrogate() }
     val ready = enabled && !files.busy && !files.failed && length <= 64_000 && (text.isNotBlank() || !files.empty)
     val shape = corner(10.dp)
     val colors = Zh.colors
-    Column(Modifier.fillMaxWidth().background(colors.page).navigationBarsPadding().imePadding().padding(12.dp),
+    Column(Modifier.fillMaxWidth().background(colors.page).navigationBarsPadding().imePadding().padding(start = sides, end = sides, top = if (Zh.desk) 6.dp else 12.dp, bottom = if (Zh.desk) 20.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PickedFiles(files)
         if (quote != null) Row(verticalAlignment = Alignment.CenterVertically) {
             Note("Replying to “$quote”", Modifier.weight(1f))
             IconButton(Lucide.X, "Remove reply") { clearQuote() }
         }
-        if (enabled && dismissed != text && choices.isNotEmpty()) {
-            Note("Choose $picker")
-            Column(Modifier.heightIn(max = 156.dp).verticalScroll(rememberScrollState())) {
-                for (choice in choices) ListRow(choice.label, choice.value.takeUnless { it == choice.label }, {
-                    val updated = "/$command ${choice.value}"
-                    draft.edit { replace(0, this.length, updated); selection = TextRange(updated.length) }
-                    dismissed = updated
-                }, line = false)
-            }
-        } else if (token != null && enabled && dismissed != text) {
-            val currentCommand = matches.value.orEmpty().any { it.command == command || it.qualifiedName == command }
-            val suggestions = matches.value.orEmpty().filter {
-                (!token.inline || (it.kind == "skill" && !currentCommand)) &&
-                    listOf(it.command, it.label, it.description).any { words -> words.contains(token.query, ignoreCase = true) }
-            }.sortedWith(compareByDescending<app.zerohead.mobile.model.ChatSlash> { it.command.equals(token.query, ignoreCase = true) }
-                .thenByDescending { it.command.startsWith(token.query, ignoreCase = true) })
-            if (suggestions.isNotEmpty()) {
-                Column(Modifier.heightIn(max = 156.dp).verticalScroll(rememberScrollState())) {
-                    for (entry in suggestions) ListRow("/${entry.command}", entry.description.ifBlank { entry.label }, {
-                        if (!token.inline && entry.runsWithoutArgs && entry.picker == null && files.empty) send("/${entry.command}")
-                        else {
-                            val (updated, caret) = insertSlash(text, token, entry.command)
-                            draft.edit { replace(0, this.length, updated); selection = TextRange(caret) }
-                            dismissed = updated
-                        }
-                    }, noteLines = 2, line = false)
-                }
-            }
+        if (offers.isNotEmpty()) {
+            if (picking) Note("Choose $picker")
+            Offers(offers, at) { it.take() }
         }
         if (length > 64_000) Trouble("Messages can be at most 64,000 characters.")
         Row(
@@ -140,14 +151,17 @@ internal fun ChatComposer(
             AddFilesButton(files, enabled)
             BasicTextField(
                 state = draft,
-                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).focusRequester(focus).semantics { contentDescription = label },
+                modifier = Modifier.weight(1f).align(Alignment.CenterVertically).focusRequester(focus).pasteFiles(enabled, files::select)
+                    .offerKeys(offers.size, at, { at = it }, { offers[at.coerceIn(offers.indices)].take() }) { dismissed = text }
+                    // While a letter is still put together, Enter belongs to that.
+                    .sendOnEnter { if (ready && draft.composition == null) send(draft.text.toString()) }.semantics { contentDescription = label },
                 enabled = enabled,
                 textStyle = Zh.type.field.copy(color = colors.text),
                 cursorBrush = SolidColor(colors.text),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (Zh.desk) 12 else 6),
                 decorator = { inner ->
-                    Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 5.dp, vertical = 9.dp), Alignment.CenterStart) {
+                    Box(Modifier.heightIn(min = Finger).padding(horizontal = 5.dp, vertical = if (Zh.desk) 6.dp else 9.dp), Alignment.CenterStart) {
                         if (draft.text.isEmpty()) Text(label, Modifier.semantics { hideFromAccessibility() }, Zh.type.field, colors.textMuted, maxLines = 1)
                         inner()
                     }

@@ -39,6 +39,7 @@ import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.telemetry
+import app.zerohead.mobile.desktop.DesktopCompany
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.parts.Button
@@ -101,13 +102,18 @@ fun Shell(phone: Phone) {
     val company = all?.let { list -> list.firstOrNull { it.id == chosen } ?: list.firstOrNull() }
     if (company != null && !startingFirst) {
         // Another company is another shell: no screen, list or draft of the one before stays.
-        key(company.id) { CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it } }
+        key(company.id) {
+            if (Zh.desk) DesktopCompany(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+            else CompanyShell(phone, company, all, sections, connection, levels, telemetry) { chosen = it }
+        }
         return
     }
     if (all != null) {
         if (company == null && sections.now == Section.SETTINGS) {
             // The computer's own settings, such as connecting a tool, need no company.
-            CompanyShell(phone, Company("", phone.stage.computer.name), emptyList(), sections, connection, levels, telemetry) {}
+            val none = Company("", phone.stage.computer.name)
+            if (Zh.desk) DesktopCompany(phone, none, emptyList(), sections, connection, levels, telemetry) {}
+            else CompanyShell(phone, none, emptyList(), sections, connection, levels, telemetry) {}
         } else {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 TelemetryNotice(computer, levels, telemetry, sections)
@@ -152,7 +158,7 @@ private fun CompanyShell(
         kept.SaveableStateProvider(section.name) {
             // Each section has a way back of its own, which is still there when it is opened again.
             val nav = rememberNavController()
-            val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, onCompany) }
+            val here = remember(company, companies, all, levels, nav) { Here(phone, company, companies, api, levels, all, sections, nav, choose = onCompany) }
             val at by nav.currentBackStackEntryAsState()
             val first = at != null && nav.previousBackStackEntry == null
             val notice = rememberNotice(connection)

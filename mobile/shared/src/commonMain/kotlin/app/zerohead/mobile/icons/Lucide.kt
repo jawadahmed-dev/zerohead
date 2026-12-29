@@ -793,6 +793,24 @@ object Lucide {
         )
     }
 
+    val Maximize2: ImageVector by lazy {
+        lucide(
+            "M15 3h6v6",
+            "M21 3l-7 7",
+            "M3 21l7 -7",
+            "M9 21h-6v-6",
+        )
+    }
+
+    val Minimize2: ImageVector by lazy {
+        lucide(
+            "M14 10l7 -7",
+            "M20 10h-6v-6",
+            "M3 21l7 -7",
+            "M4 14h6v6",
+        )
+    }
+
     val PanelRight: ImageVector by lazy {
         lucide(
             "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2z",
