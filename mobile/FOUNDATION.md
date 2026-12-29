@@ -60,6 +60,9 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 - A route that is only a `Sheet` stands over the open screen: both functions of `desktop/Over.kt`.
 - Every key is in `Shortcut` (`desktop/Keys.kt`), which is also the list the owner sees with Ctrl+/. Take one with `OnKey(Shortcut.X) { … }`, which gives false to pass it on, or name it on an `IconButton(key = …)`. In a box to write in, `sendOnEnter`, `pasteFiles`, `dropFiles` and `offerKeys` (`desktop/Focus.kt`, `Offers.kt`).
 - What is written and not sent goes through `LocalDesk.current?.drafts`, so that it is there after a restart.
+- In a window `LocalLifecycleOwner` is `desk.seen`: resumed while the window is on the screen, with or without the keyboard, and stopped in the tray. A dialog keeps it through `StillSeen`. Use it for what only goes on while somebody looks.
+- What the sidebar holds lives longer than a section, and each section has its own `Here`. Never `remember(here)` there what has to last.
+- A link from outside goes through `placeOf` (`shell/Links.kt`). A new place in `findLink` goes into `PLACES` too. A link only shows something.
 - Test with `openDesk { … }` (`jvmTest/…/desktop/DeskHarness.kt`). `key(…)` presses a key and `escape()` is Esc.
 
 ## `Here`

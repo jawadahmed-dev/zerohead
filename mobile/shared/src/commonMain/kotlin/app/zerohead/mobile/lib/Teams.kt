@@ -86,9 +86,21 @@ fun stepped(agents: List<Agent>, teams: List<Team>, agent: Agent, by: Int): List
     val section = sections.first { part -> part.agents.any { it.id == agent.id } }
     val mates = section.agents.filter { it.independent == agent.independent && (section.team != null || boss(it) == boss(agent)) }
     val target = mates.getOrNull(mates.indexOfFirst { it.id == agent.id } + by) ?: return null
-    val order = sections.flatMap { part -> part.agents.map(Agent::id) }.filter { it != agent.id }.toMutableList()
-    order.add(order.indexOf(target.id) + if (by > 0) 1 else 0, agent.id)
-    return order
+    return placeBeside(sections.flatMap { part -> part.agents.map(Agent::id) }, agent.id, target.id, after = by > 0)
+}
+
+/** [order] with [id] taken out and put right before or after [target]. */
+fun placeBeside(order: List<String>, id: String, target: String, after: Boolean): List<String> {
+    val rest = order - id
+    val at = rest.indexOf(target)
+    return if (at < 0) order else rest.take(if (after) at + 1 else at) + id + rest.drop(if (after) at + 1 else at)
+}
+
+/** Whether [agent] can go to [team], or out of every team for null. Never into one it is itself above of, and never one that works on its own. */
+fun canJoin(agent: Agent, team: Team?, teams: List<Team>): Boolean = when {
+    agent.independent || agent.teamId == team?.id -> false
+    team == null -> teams.any { it.id == agent.teamId }
+    else -> agentAboveTeam(team.id, teams) != agent.id
 }
 
 /** A team's name with the teams it sits inside: "Developers › Frontend". */
