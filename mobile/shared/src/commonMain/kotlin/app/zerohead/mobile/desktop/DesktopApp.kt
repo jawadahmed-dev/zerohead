@@ -125,9 +125,14 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     /** The one to show of [all], or null while the owner has to say or there is none. Without a word it is the only one on this computer. */
     internal fun now(all: List<Place>): Place? = all.firstOrNull { it.id == chosen } ?: (local.singleOrNull() ?: all.singleOrNull()).takeIf { !looking }
 
-    private companion object {
-        const val CHOSEN = "zerohead.computer"
-        const val ELSEWHERE = "zerohead.agents_elsewhere"
+    internal companion object {
+        private const val CHOSEN = "zerohead.computer"
+        private const val ELSEWHERE = "zerohead.agents_elsewhere"
+
+        /** The zerohead at the place [id] was removed. The app no longer waits for it, and offers to set one up. */
+        fun forget(settings: SettingsStore, id: String) {
+            if (settings.get(CHOSEN) == id) settings.set(CHOSEN, null)
+        }
     }
 }
 

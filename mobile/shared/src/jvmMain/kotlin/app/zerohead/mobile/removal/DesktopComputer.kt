@@ -2,6 +2,7 @@ package app.zerohead.mobile.removal
 
 import app.zerohead.mobile.desktop.DesktopHelpers
 import app.zerohead.mobile.desktop.DesktopPlatform
+import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.THIS_SYSTEM
@@ -86,6 +87,7 @@ class DesktopComputer internal constructor(
     override fun forget(place: String, data: Boolean, keys: Boolean) {
         if (distribution(place) != null) return
         AppRecord.forget(platform.settings, dataFolder(os = os))
+        DesktopState.forget(platform.settings, place)
         if (data) platform.forget(keys)
     }
 

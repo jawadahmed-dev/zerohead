@@ -221,6 +221,21 @@ class SignedInTest {
         }
     }
 
+    /** Removed and opened again: nobody can start it, so the app must not wait for it. */
+    @Test
+    fun aRemovedComputerIsNotWaitedFor() {
+        val settings = MemoryPlatform().settings
+        val here = Place("here", "This computer") { error("nobody opens it") }
+        fun app() = DesktopState(Found(here), settings)
+        app().show(here)
+        assertEquals("here", app().chosenId)
+        DesktopState.forget(settings, "another")
+        assertEquals("here", app().chosenId)
+        DesktopState.forget(settings, "here")
+        assertNull(app().chosenId)
+        assertEquals(emptyList(), app().local)
+    }
+
     @Test
     fun aSecondComputerUsesTheFirst() = world {
         val phone = phone()
