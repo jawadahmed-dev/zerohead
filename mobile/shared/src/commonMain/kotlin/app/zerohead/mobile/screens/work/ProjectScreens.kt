@@ -7,8 +7,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -30,13 +35,26 @@ import kotlinx.serialization.json.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ProjectsScreen(here: Here) {
+fun ProjectsScreen(here: Here, show: String? = null) {
     val projects = here.all.projects
     val settings = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
     var editing by remember(here.api) { mutableStateOf<Project?>(null) }
     var open by remember(here.api) { mutableStateOf(false) }
     val create = { editing = null; open = true }
-    if (Zh.desk) Screen(here.onBack, wide = Wide.LIST) {
+    val list = rememberLazyListState()
+    // The one it was opened for comes into view and has the focus. Nothing opens.
+    val shown = remember { FocusRequester() }
+    var looked by rememberSaveable { mutableStateOf(show == null) }
+    val rows = projects.value
+    if (Zh.desk && !looked && rows != null) LaunchedEffect(Unit) {
+        looked = true
+        val at = rows.indexOfFirst { it.id == show }
+        if (at < 0) return@LaunchedEffect
+        list.scrollToItem(at)
+        withFrameNanos {}
+        val _ = runCatching { shown.requestFocus(FocusDirection.Enter) }
+    }
+    if (Zh.desk) Screen(here.onBack, state = list, wide = Wide.LIST) {
         item {
             Top("Projects", "Folders on this computer that your agents work in.", Modifier.padding(bottom = 14.dp)) {
                 MainButton("New project", icon = Lucide.Plus, onClick = create)
@@ -52,7 +70,7 @@ fun ProjectsScreen(here: Here) {
                 val edit = { editing = project; open = true }
                 Room { width ->
                     DeskRow(
-                        AnnotatedString(project.name), edit, leading = { Icon(Lucide.FolderGit2, size = 18.dp, color = Zh.colors.textMuted) },
+                        AnnotatedString(project.name), edit, if (project.id == show) Modifier.focusRequester(shown) else Modifier, leading = { Icon(Lucide.FolderGit2, size = 18.dp, color = Zh.colors.textMuted) },
                         under = {
                             Text(project.path, style = Zh.type.code, color = Zh.colors.textSecondary)
                             if (width < 760.dp) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { Kinds(project) }

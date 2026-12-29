@@ -182,4 +182,14 @@ class WorkScreensTest {
         assertTrue(computer.params("approvals.decide").isEmpty(), "it is asked once more")
         picture("approve")
     }
+
+    @Test
+    fun aProjectOpenedFromActivityHasTheFocus() = openDesk(OFFICE) { at ->
+        place("Activity")
+        press("Website")
+        see("/home/jo/work/website")
+        waitFor("the project to have the focus") { "Website" in focused() }
+        key(at, Key.Enter)
+        see("Edit Website")
+    }
 }

@@ -267,7 +267,7 @@ fun AgentScreen(here: Here, id: String) {
                                 HoldPlace.SPENDING -> SpendingRoute
                                 HoldPlace.USAGE -> UsageRoute
                                 HoldPlace.RUNS -> RunsRoute
-                                HoldPlace.PROJECTS -> ProjectsRoute
+                                HoldPlace.PROJECTS -> ProjectsRoute()
                             })
                         }
                         // One that ends by itself is only said.

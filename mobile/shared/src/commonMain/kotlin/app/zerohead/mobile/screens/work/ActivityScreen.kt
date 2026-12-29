@@ -102,7 +102,7 @@ private fun ActivityEntryRow(here: Here, entry: ActivityEntry) {
         "task" -> TaskRoute(id)
         "agent" -> AgentRoute(id)
         "run" -> RunRoute(id)
-        "project" -> ProjectsRoute
+        "project" -> ProjectsRoute(id)
         "memory" -> if ('/' in id && entry.action != "memory.deleted") MemoryPageRoute(id) else MemoryChangesRoute()
         else -> null
     }

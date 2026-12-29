@@ -71,7 +71,7 @@ enum class Section(val label: String, val icon: ImageVector, val root: Any) {
     GRAPH("Graph", Lucide.Waypoints, GraphRoute),
     ROUTINES("Routines", Lucide.Repeat, RoutinesRoute),
     VIEWS("Views", Lucide.PanelsTopLeft, ViewsRoute),
-    PROJECTS("Projects", Lucide.FolderGit2, ProjectsRoute),
+    PROJECTS("Projects", Lucide.FolderGit2, ProjectsRoute()),
     RUNS("Runs", Lucide.Play, RunsRoute),
     SPENDING("Spending", Lucide.Wallet, SpendingRoute),
     CONNECTORS("Connectors", Lucide.Plug, ConnectorsRoute),
