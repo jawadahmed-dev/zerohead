@@ -54,7 +54,7 @@ If you allow it, Google Analytics sets two cookies, `_ga` and one that starts wi
 
 Change your mind at any time with **Cookie settings** at the bottom of every page. Saying no there also deletes the cookies and stops the measuring. Something you did in the seconds before may still be sent. Your choice is kept in your browser, not by us. If your browser sends Do Not Track or Global Privacy Control, the site does not ask and uses no analytics cookies.
 
-This is about the website only. The zerohead you install, the phone apps and zerohead Connect have no Google Analytics.
+This is about the website only. The zerohead you install, the phone apps and zerohead Connect have no Google Analytics. Because Connect's address is part of zerohead.app, your browser sends it these cookies too. Connect does not use or keep them.
 
 ::end-if
 ::if-desktop

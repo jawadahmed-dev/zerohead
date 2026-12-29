@@ -23,6 +23,7 @@ export function CookieChoice({ id }: { id: string }) {
     }
     const answer = savedAnswer()
     if (answer === 'yes') startAnalytics(id)
+    else stopAnalytics(id)
     if (!answer) setOpen(true)
     return onAnswerElsewhere(answer => {
       if (answer === 'yes') startAnalytics(id)
