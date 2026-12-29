@@ -7,10 +7,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.settings
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.platform.rememberShareFile
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -23,7 +25,7 @@ internal fun ExportCompanyCard(here: Here) {
         Button("Export company…", icon = Lucide.Download) { shared = null; open = true }
     }) {
         Note("Download ${here.company.name} as a portable .zerohead.tar.gz template bundle (teams, agents, instructions, routines, budgets, skills, and memory). All secrets, connectors, local paths, and run history are stripped.")
-        shared?.let { Note("Prepared $it.") }
+        shared?.let { Note(if (Zh.desk) "Saved $it." else "Prepared $it.") }
     }
     if (!open) return
     var handoffs by remember { mutableStateOf(false) }
@@ -34,14 +36,25 @@ internal fun ExportCompanyCard(here: Here) {
     }
     val share = rememberShareFile()
     val work = rememberWork()
+    val files = LocalDesk.current?.files?.takeIf { it.asks && here.onThisDisk }
     val blocked = strict && preview.value?.warnings?.isNotEmpty() == true
     Sheet("Export company bundle", { open = false }, busy = work.busy, error = work.error,
         out = { PlainButton("Cancel", enabled = !work.busy) { open = false } },
         main = {
-            MainButton(if (work.busy) "Preparing…" else "Share .zerohead.tar.gz",
+            MainButton(if (work.busy) "Preparing…" else if (Zh.desk) "Save the file…" else "Share .zerohead.tar.gz",
                 enabled = !work.busy && !blocked && preview.value != null && preview.error == null,
             ) {
                 work.run {
+                    // On this disk the computer writes it itself, as large as it is.
+                    if (files != null) {
+                        val name = checkNotNull(preview.value).filename
+                        val to = files.target("Save the company", name) ?: return@run
+                        val path = if (to.endsWith(".tar.gz")) to else "$to.zerohead.tar.gz"
+                        here.api.settings.export(dryRun = false, handoffs, templates, strict, path)
+                        shared = path
+                        open = false
+                        return@run
+                    }
                     val result = here.api.settings.export(dryRun = false, handoffs, templates, strict)
                     val bytes = Base64.decode(checkNotNull(result.archive) { "The computer did not send a company bundle." })
                     try { share(result.filename, bytes) } finally { bytes.fill(0) }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.input.pointer.PointerIcon
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.platform.Pressed
@@ -42,7 +43,10 @@ class Desk internal constructor(
 
 val LocalDesk = staticCompositionLocalOf<Desk?> { null }
 
-/** Files that come from another program. */
+/** A file that lies on this computer for a while, so that another program can take it. */
+internal interface Kept
+
+/** Files that come from another program or go to one. */
 internal interface DeskFiles {
     /** Files or a picture are on the clipboard, and no text. Quick, because a key waits for it. */
     fun canPaste(): Boolean
@@ -53,6 +57,29 @@ internal interface DeskFiles {
 
     /** To call while the drop is going on. What it gives reads the files later. */
     fun drop(event: DragAndDropEvent): suspend () -> List<Result<PhoneFile>>
+
+    /** Null where nothing can be given to another program. */
+    suspend fun keep(file: PhoneFile): Kept? = null
+
+    fun copy(file: Kept) = Unit
+
+    /** The words on the clipboard. */
+    fun copiedText(): String? = null
+
+    /** What is dragged out of the window. */
+    fun drag(file: Kept): DragAndDropTransferData? = null
+
+    /** There is a system here that can be asked for a folder or a file. */
+    val asks: Boolean get() = false
+
+    /** The system's dialog for a folder. Null when none was chosen. Ask `Here.onThisDisk` first. */
+    suspend fun folder(title: String, from: String?): String? = null
+
+    /** The path of one file with one of these [endings]. */
+    suspend fun file(title: String, endings: List<String>): String? = null
+
+    /** Where to write a file called [name]. The system asks before it takes one that is there. */
+    suspend fun target(title: String, name: String): String? = null
 }
 
 /** Under a dialog no key of the app does anything. Called by every dialog. */

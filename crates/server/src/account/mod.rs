@@ -775,10 +775,17 @@ fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHos
         .filter(|link| state.account.unfit(link).is_none());
     let current = state.account.current();
     let list = current.as_ref().and_then(|current| current.list.clone());
-    // While the service has another list for the account, the offer is for that one.
-    let same_list = current.is_none_or(|current| current.row.other_list.is_none());
+    // The offer is for another list when the account was deleted, when the service has another one
+    // for it, and when the person here accepted another one.
+    let accepted = state.store.account_last()?.accepted;
+    let list_counts = current.is_none_or(|current| {
+        let row = current.row;
+        row.state == AccountRowState::Attached
+            && row.other_list.is_none()
+            && accepted.is_none_or(|accepted| accepted == (row.account_id, row.list_id))
+    });
     if let Some(link) = &link
-        && same_list
+        && list_counts
         && let Some(host) = list
             .as_ref()
             .and_then(|list| list.host_of_server(&identity.server_id))
