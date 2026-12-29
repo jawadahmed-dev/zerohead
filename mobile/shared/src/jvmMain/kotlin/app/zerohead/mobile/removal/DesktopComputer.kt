@@ -77,10 +77,10 @@ class DesktopComputer internal constructor(
         Path.of(System.getProperty("user.home"), ".local", "bin", "zerohead").takeIf { os != Os.WINDOWS },
     )
 
-    override fun forget(place: String, data: Boolean) {
+    override fun forget(place: String, data: Boolean, keys: Boolean) {
         if (distribution(place) != null) return
         AppRecord.forget(platform.settings, dataFolder(os = os))
-        if (data) platform.forget()
+        if (data) platform.forget(keys)
     }
 
     override val lastStep: String? by lazy {

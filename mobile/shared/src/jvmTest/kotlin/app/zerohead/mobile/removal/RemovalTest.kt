@@ -98,10 +98,14 @@ class RemovalTest {
         DesktopPlatform(folder, "0.42.0").use { platform ->
             platform.settings.set("zerohead.draft.c1/chat", "Half a thought")
             platform.secrets.set("token", "secret")
-            val _ = platform.deviceKeys.loadOrCreate()
-            platform.forget()
+            val key = platform.accountKeys.loadOrCreate().publicKey
+            platform.forget(keys = false)
             assertNull(platform.settings.get("zerohead.draft.c1/chat"))
+            assertEquals("secret", platform.secrets.get("token"))
+            assertTrue(platform.accountKeys.loadOrCreate().publicKey.contentEquals(key))
+            platform.forget(keys = true)
             assertNull(platform.secrets.get("token"))
+            assertFalse(platform.accountKeys.loadOrCreate().publicKey.contentEquals(key))
         }
         assertTrue(Files.list(folder).use { all -> all.noneMatch { Files.isRegularFile(it) && "Half a thought" in Files.readString(it) } })
     }

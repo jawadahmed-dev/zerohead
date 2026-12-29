@@ -45,6 +45,7 @@ internal class GivenComputer : ThisComputer {
     val removed = mutableListOf<Boolean>()
     val forgot = mutableListOf<Boolean>()
     var quits = 0
+    var keysGone: Boolean? = null
     override suspend fun target(place: String, name: String) = target
     override suspend fun source(place: String) = source
     override suspend fun home(place: String) = "/home/jo/.local/share/zerohead"
@@ -53,8 +54,9 @@ internal class GivenComputer : ThisComputer {
         removed += data
         return Removed("/home/jo/.local/share/zerohead", left)
     }
-    override fun forget(place: String, data: Boolean) {
+    override fun forget(place: String, data: Boolean, keys: Boolean) {
         forgot += data
+        keysGone = keys
     }
     override val lastStep = "To remove this app too, quit it and remove zerohead in your system's software program."
     override fun quit() {
@@ -539,10 +541,12 @@ class DataScreensTest {
     @Test
     fun withoutInternetItGoesAndSaysWhatStays() {
         val account = GivenAccount().apply { fails = NotReached() }
-        openDesk(DATA, local = GivenComputer(), gate = GateWith(account)) {
+        val offline = GivenComputer()
+        openDesk(DATA, local = offline, gate = GateWith(account)) {
             openRemove()
             press("Remove")
             see("Your account jo@acme.example still names this computer")
+            assertEquals(false, offline.keysGone, "the account still knows this app by them")
         }
         account.fails = IllegalStateException("Someone may be interfering.")
         val local = GivenComputer()

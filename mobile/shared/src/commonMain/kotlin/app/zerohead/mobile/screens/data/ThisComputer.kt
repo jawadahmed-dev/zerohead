@@ -43,8 +43,11 @@ interface ThisComputer {
     /** Removes the service and its program, and with [data] the companies too. Fails with [RemoveFailed]. */
     suspend fun remove(place: String, data: Boolean): Removed
 
-    /** What this app kept about it. With [data] also what the person wrote and the keys. */
-    fun forget(place: String, data: Boolean)
+    /**
+     * What this app kept about it. With [data] also what the person wrote and chose. [keys] are those of
+     * this app in the account: they stay while the account still names it, or nobody could sign in with it.
+     */
+    fun forget(place: String, data: Boolean, keys: Boolean)
 
     /** How the person removes the app itself afterwards. Null where nothing is installed. */
     val lastStep: String?
@@ -57,7 +60,7 @@ interface ThisComputer {
         override suspend fun source(place: String): ChosenFile? = null
         override suspend fun home(place: String): String? = null
         override suspend fun remove(place: String, data: Boolean): Removed = throw RemoveFailed("This window cannot remove zerohead.")
-        override fun forget(place: String, data: Boolean) = Unit
+        override fun forget(place: String, data: Boolean, keys: Boolean) = Unit
         override val lastStep: String? = null
         override fun quit() = Unit
     }

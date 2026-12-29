@@ -146,7 +146,7 @@ private suspend fun remove(desk: Desk, removal: Removal, withoutAccount: Boolean
         return
     }
     if (removal.place == THIS_SYSTEM && desk.system.startsAtLogin == true) desk.system.startsAtLogin = false
-    data.computer.forget(removal.place, removal.data)
+    data.computer.forget(removal.place, removal.data, keys = removal.accountLeft == null)
     removal.step = Removal.Step.DONE
     removal.end(true)
 }

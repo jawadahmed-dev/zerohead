@@ -112,10 +112,11 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Writes what is not written yet. */
     override fun close() = kept.close()
 
-    /** Everything this app kept: choices, unsent words and keys. For who deletes zerohead's data too. */
-    fun forget() {
+    /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
+    fun forget(keys: Boolean) {
         kept.forget()
-        for (name in listOf("settings.json", "secrets.json", "device-key.json")) Files.deleteIfExists(folder.resolve(name))
+        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json") else listOf("settings.json")
+        for (name in names) Files.deleteIfExists(folder.resolve(name))
     }
 }
 
