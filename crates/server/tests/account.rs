@@ -1234,8 +1234,9 @@ async fn answers(service: &FakeService, device: &FakeDevice) -> bool {
     let mut channel = service.connect(device);
     let ask = json!({"id": "1", "method": "companies.create", "params": {"name": "Owned"}});
     channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
-    // Closed, or nothing at all when the computer is gone.
-    channel.recv(Duration::from_millis(500)).await.is_ok()
+    // Closed, or nothing at all when the computer is gone. The first company of a process takes a
+    // while when many tests run at once.
+    channel.recv(Duration::from_secs(3)).await.is_ok()
 }
 
 async fn companies(client: &mut Client) -> usize {
@@ -1928,19 +1929,7 @@ async fn a_device_from_before_never_gets_the_name_or_key_of_another_one() {
     let away = json!({ "connect_device_id": laptop.id });
     client.ok("connect.refuse", away).await;
     let laptop_in = answers(&service, &laptop).await;
-    let mut said = Err((0, String::new()));
-    for method in ["companies.create", "companies.create", "companies.list"] {
-        let begun = std::time::Instant::now();
-        let mut channel = service.connect(&phone.device);
-        let ask = json!({"id": "1", "method": method, "params": {"name": "Owned"}});
-        channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
-        said = channel.recv(Duration::from_secs(10)).await;
-        let words = said
-            .as_ref()
-            .map(|said| String::from_utf8_lossy(said).into_owned());
-        eprintln!("DEBUG {method} after {:?}: {words:?}", begun.elapsed());
-    }
-    let phone_in = said.is_ok();
+    let phone_in = answers(&service, &phone.device).await;
     server.stop().await;
     assert!(
         shown != "Phone" && !laptop_in && phone_in,
