@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::owner::safe;
 use anyhow::{Result, bail};
 use serde_json::json;
-use zerohead_backup::{self as backup, ExportHold, ExposeSecret, Progress, SecretString};
+use zerohead_backup::{self as backup, ExposeSecret, Progress, SecretString};
 use zerohead_client::RpcClient;
 use zerohead_core::{BackupPhase, BackupStatus, HoldReason, RestoreCheck, RestoreChecklist};
 use zerohead_store::Store;
@@ -87,14 +87,13 @@ pub fn run(
                 bail!("Restart zerohead to finish restoring your data.");
             }
             backup::sweep(home)?;
-            let store = Arc::new(Store::open(home)?);
-            store.release_hold(HoldReason::Export)?;
             if stop.is_some() {
-                let hold = ExportHold::take(store)?;
-                let info = backup::export(&hold, &file, &password, &progress)?;
+                let info = backup::export_offline(home, &file, &password, &progress)?;
                 describe(&info);
                 println!("Your file is saved and checked.");
             } else {
+                let store = Store::open(home)?;
+                store.release_hold(HoldReason::Export)?;
                 let info = backup::preview(&store, &file, &password, &progress)?;
                 confirm_restore(&info, yes)?;
                 backup::prepare_replacing(

@@ -78,7 +78,7 @@ fn plain_file(path: &Path) -> io::Result<bool> {
     }
 }
 
-fn check_config(path: &Path, program: &Path) -> io::Result<()> {
+fn check_config(path: &Path, program: &Path, submodule: bool) -> io::Result<()> {
     if !plain_file(path)? {
         return Ok(());
     }
@@ -153,11 +153,14 @@ fn check_config(path: &Path, program: &Path) -> io::Result<()> {
                 | "extensions.refstorage"
                 | "extensions.worktreeconfig"
                 | "index.version"
-        ) || (key.starts_with("remote.")
-            && matches!(
-                key.rsplit('.').next(),
-                Some("url" | "pushurl" | "fetch" | "tagopt")
-            ))
+        ) || (submodule && key == "core.worktree")
+            || (key.starts_with("submodule.")
+                && matches!(key.rsplit('.').next(), Some("active" | "url")))
+            || (key.starts_with("remote.")
+                && matches!(
+                    key.rsplit('.').next(),
+                    Some("url" | "pushurl" | "fetch" | "tagopt")
+                ))
             || (key.starts_with("branch.")
                 && matches!(
                     key.rsplit('.').next(),
@@ -199,14 +202,40 @@ pub fn check(repo: &Path, program: &Path, managed: bool) -> io::Result<()> {
         if managed {
             return Err(refused());
         }
-        check_config(&dir.join("config.worktree"), program)?;
+        check_config(&dir.join("config.worktree"), program, false)?;
         dir = pointer(&common, "")?;
     }
     if !dir.symlink_metadata()?.is_dir() {
         return Err(refused());
     }
-    check_config(&dir.join("config"), program)?;
-    check_config(&dir.join("config.worktree"), program)
+    check_config(&dir.join("config"), program, false)?;
+    check_config(&dir.join("config.worktree"), program, false)
+}
+
+/// A submodule's repository normally lives in the parent's Git directory. Ignore its
+/// core.worktree setting: only inspect the folder the caller checked.
+pub fn inspect_submodule(repo: &Path, program: &Path) -> io::Result<Command> {
+    let marker = repo.join(".git");
+    let dir = if marker.symlink_metadata()?.is_file() {
+        pointer(&marker, "gitdir: ")?
+    } else {
+        marker
+    };
+    if !dir.symlink_metadata()?.is_dir() || plain_file(&dir.join("commondir"))? {
+        return Err(refused());
+    }
+    check_config(&dir.join("config"), program, true)?;
+    check_config(&dir.join("config.worktree"), program, true)?;
+    let mut cmd = Command::new(program);
+    isolate(&mut cmd);
+    cmd.current_dir(repo)
+        .env("GIT_DIR", dir)
+        .env("GIT_WORK_TREE", ".")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    Ok(cmd)
 }
 
 /// Never descend into a submodule or a second work tree as part of managed memory.

@@ -115,6 +115,9 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         fs::create_dir_all(agent.join(directory)).unwrap();
         fs::write(agent.join(directory).join("out"), "ignore").unwrap();
     }
+    fs::write(agent.join("package.json"), "{}").unwrap();
+    fs::write(agent.join("sub/Cargo.toml"), "[workspace]").unwrap();
+    fs::write(agent.join(".venv/pyvenv.cfg"), "home = python").unwrap();
     fs::write(agent.join("work"), vec![31; 200_000]).unwrap();
     #[cfg(unix)]
     {
