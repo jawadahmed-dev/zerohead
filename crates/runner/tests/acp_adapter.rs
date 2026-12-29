@@ -1367,12 +1367,8 @@ async fn what_he_allowed_is_not_cut_in_the_middle_without_a_word_when_another_qu
     }
     let dir = folder();
     let file = dir.path().join("moved");
-    let call = |id: &str, command: &str| {
-        json!({"toolCallId": id, "kind": "execute", "title": "Move", "rawInput": {"command": command}})
-    };
-    let is = |status: &str| {
-        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": status}})
-    };
+    let call = |id: &str, command: &str| json!({"toolCallId": id, "kind": "execute", "title": "Move", "rawInput": {"command": command}});
+    let is = |status: &str| json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": status}});
     let spec = steps(
         dir.path(),
         json!([
