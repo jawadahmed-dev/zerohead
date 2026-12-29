@@ -3,7 +3,6 @@ package app.zerohead.mobile.parts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +20,11 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
@@ -53,13 +54,17 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import app.zerohead.mobile.icons.Lucide
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import app.zerohead.mobile.desktop.LocalMainKey
+import app.zerohead.mobile.desktop.MainKey
+import app.zerohead.mobile.desktop.OverTheDesk
+import app.zerohead.mobile.desktop.dialogKeys
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.platform.OverTheApp
 import app.zerohead.mobile.platform.overTheApp
 import app.zerohead.mobile.theme.Ease
@@ -135,18 +140,22 @@ fun Sheet(
 ) {
     val overlay = Zh.colors.overlay
     val close = { if (!busy) onClose() }
+    OverTheDesk()
+    val mainKey = remember { MainKey() }
+    // Ctrl+Enter presses its last button, wherever the focus is.
+    val decides: (@Composable () -> Unit)? = main?.let { { CompositionLocalProvider(LocalMainKey provides mainKey) { it() } } }
     Dialog(close, overTheApp()) {
         OverTheApp()
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
+            Modifier.dialogKeys(mainKey).fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
             Alignment.Center,
         ) {
             val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             if (tone == SheetTone.PICKER || tone == SheetTone.ONBOARDING) {
                 val onboarding = tone == SheetTone.ONBOARDING
                 val panel = if (onboarding) Modifier.fillMaxSize() else Modifier.heightIn(max = if (typing) maxHeight else maxHeight * 0.72f)
-                PlainPanel(title, lead, close, busy, error, out, main, onboarding,
-                    Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
+                PlainPanel(title, lead, close, busy, error, out, decides, onboarding,
+                    Modifier.align(if (Zh.desk) Alignment.Center else Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).widthIn(max = 560.dp).then(panel),
                     content,
                 )
                 return@BoxWithConstraints
@@ -158,7 +167,7 @@ fun Sheet(
             }
             Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp), Alignment.Center) {
                 Ticket(
-                    title, lead, tone, large, sky, scrolls = true, out, more, error, main,
+                    title, lead, tone, large, sky, scrolls = true, out, more, error, decides,
                     Modifier.widthIn(max = if (large) 560.dp else 430.dp).heightIn(max = 720.dp).pointerInput(Unit) { detectTapGestures {} },
                     content,
                 )
@@ -175,15 +184,19 @@ private fun PlainPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Zh.colors
-    val shape = if (onboarding || Zh.look.printed) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
+    // On a computer it stands in the middle of the window, so all of its corners show.
+    val desk = Zh.desk
+    val foot = if (desk) 14.dp else 0.dp
+    val shape = if (onboarding || Zh.look.printed) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(14.dp, 14.dp, foot, foot)
     Column(modifier.fillMaxWidth().clip(shape)
         .background(if (onboarding) colors.page else colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
-        if (!onboarding) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
+        if (!onboarding && !desk) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)
             .width(36.dp).height(3.dp).background(colors.line, RoundedCornerShape(3.dp)))
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
             else Box(Modifier.weight(1f))
-            IconButton(Lucide.X, if (onboarding) "Close" else "Close model picker", enabled = !busy, onClick = close)
+            // The keyboard starts on what is asked for and not here. It has Esc, and the button below.
+            IconButton(Lucide.X, if (onboarding || desk) "Close" else "Close model picker", Modifier.focusProperties { canFocus = !desk }, enabled = !busy, onClick = close)
         }
         Hairline()
         Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())

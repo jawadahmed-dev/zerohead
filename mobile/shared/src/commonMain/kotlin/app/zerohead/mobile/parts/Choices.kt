@@ -254,9 +254,9 @@ class Filter<out T>(val value: T, val label: String, val count: Int? = null, val
 
 /** The filters over a list (`.filter`), each with how many there are. One line, which moves sideways when it is too long. */
 @Composable
-fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> Filters(filters: List<Filter<T>>, value: T, onValue: (T) -> Unit, modifier: Modifier = Modifier, over: Dp = 18.dp) {
     val sideways = rememberSideways()
-    Row(modifier.padding(top = 18.dp).horizontalScroll(sideways.scroll).selectableGroup(), Arrangement.spacedBy(4.dp)) {
+    Row(modifier.padding(top = over).horizontalScroll(sideways.scroll).selectableGroup(), Arrangement.spacedBy(4.dp)) {
         for (filter in filters) {
             Chip(filter.label, filter.value == value, Modifier.keepInSight(sideways, filter.value == value), count = filter.count, needsYou = filter.needsYou) { onValue(filter.value) }
         }
