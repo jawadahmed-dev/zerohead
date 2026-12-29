@@ -503,7 +503,9 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
 /** Everything that [devices] let in, and what those let in after them. */
 internal fun TrustList.letInBy(devices: Set<Hex>): Set<Hex> {
     val by = devices.toMutableSet()
-    while (by.addAll(this.devices.filter { it.addedBy in by }.map { it.id })) Unit
+    do {
+        val more = by.addAll(this.devices.filter { it.addedBy in by }.map { it.id })
+    } while (more)
     return by - devices
 }
 

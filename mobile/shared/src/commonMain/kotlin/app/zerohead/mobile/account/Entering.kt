@@ -299,7 +299,8 @@ class Entering internal constructor(
         saved.refused?.let { last ->
             val same = mine.sign.load("Get back into your account")?.let { keyId(it.publicKey) } == last.keyId && readEntry(last.entries.first().fromBase64Url()).entry.previous == sameList().head
             if (same) try {
-                return sent { goOn(last.copy(devices = lost.toList(), stopAgents = stopAgents)) }
+                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId }
+                return sent { goOn(last.copy(devices = lost.toList(), computers = last.computers + theirs, stopAgents = stopAgents)) }
             } catch (error: ServiceError) {
                 if (!error.definite) throw error
             }
@@ -513,7 +514,7 @@ class Entering internal constructor(
         var left = false
         if (begun != null) {
             val devices = begun.devices.filterTo(mutableSetOf()) { list.device(it) != null }
-            val computers = begun.computers + list.hosts.filter { it.record.app in devices }.map { it.record.computerId }
+            val computers = begun.computers.filter { list.host(it) != null }
             if (devices.isNotEmpty() || computers.isNotEmpty()) left = runCatching { member.remove(devices, computers.toSet(), begun.stopAgents) }.isFailure
         }
         onEntered(Entered(member, takeCode(), left))
