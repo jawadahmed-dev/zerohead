@@ -755,6 +755,71 @@ mod tests {
         assert!(place.data().join(COMPANY).join(deep).exists());
     }
 
+    /// A person who asked for it believes that nothing is left. These are whole copies of the
+    /// companies with their keys, and the app says of what is left that it is none of zerohead's.
+    #[test]
+    fn copies_of_the_companies_that_zerohead_made_go_as_well() {
+        let place = Place::new();
+        for ours in [
+            // A restore that did not finish (`retain_recovery`), and one that just did.
+            "before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455/next/connector.key",
+            ".restore-accepted",
+            // What an agent in a container works on.
+            &format!("{COMPANY}/sandbox-staging/0197f0c2-4444-7abc-8def-001122334455/plan"),
+        ] {
+            place.write(ours);
+        }
+        assert_eq!(delete(&place.data()).unwrap(), [""; 0]);
+    }
+
+    /// `zerohead serve --home .` in the folder of a project: zerohead's names are ordinary words.
+    #[test]
+    fn a_folder_of_the_person_with_an_ordinary_name_is_left() {
+        let place = Place::new();
+        let mine = [
+            "package.json",
+            "patches/left-pad+1.3.0.patch",
+            "tmp/draft.md",
+        ];
+        for name in mine {
+            place.write(name);
+        }
+        let left = delete(&place.data());
+        for name in mine {
+            assert!(place.data().join(name).exists(), "{name} is gone: {left:?}");
+        }
+    }
+
+    /// Not another disk, and so the same number. Only root can make one, so this passes where the
+    /// person who runs the tests cannot become root without a password.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_is_mounted_inside_is_left_with_all_that_is_in_it() {
+        let place = Place::new();
+        let at = place.data().join(COMPANY).join("agents/a/photos");
+        fs::create_dir(&at).unwrap();
+        let root = |words: &[&OsStr]| {
+            let mut sudo = std::process::Command::new("sudo");
+            sudo.arg("-n")
+                .args(words)
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let mine = place.path("mine");
+        if !root(&[
+            "mount".as_ref(),
+            "--bind".as_ref(),
+            mine.as_ref(),
+            at.as_ref(),
+        ]) {
+            eprintln!("nothing can be mounted here");
+            return;
+        }
+        let left = delete(&place.data());
+        assert!(root(&["umount".as_ref(), at.as_ref()]));
+        assert!(mine.join("letter").exists(), "deleted: {left:?}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn read_only_folders_go_and_a_failure_keeps_the_database_for_another_try() {
