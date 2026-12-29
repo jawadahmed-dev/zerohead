@@ -313,13 +313,13 @@ private fun InboxCard(here: Here, item: InboxItem, blocks: List<UiBlock>, approv
             when {
                 approval?.ask != null && item.needsYou -> {
                     val bot = approvalActor(approval, here.all::nameOf)
-                    ApprovalBody(approval, bot, here.all.task(approval.taskId), here.all.now, null)
+                    ApprovalBody(here, approval, bot, null)
                     var result by remember(approval.id) { mutableStateOf<String?>(null) }
                     if (result == null) AskAnswers(here, approval, bot) { result = it; here.all.inbox.refresh() }
                     result?.let { Note(it) }
                 }
                 open && approval != null && (rawTracker || approval.handoff != null) -> {
-                    ApprovalBody(approval, approvalActor(approval, here.all::nameOf), here.all.task(item.taskId), here.all.now, rememberExact(here, approval))
+                    ApprovalBody(here, approval, approvalActor(approval, here.all::nameOf), rememberExact(here, approval))
                 }
                 tracker != null -> Note(trackerWriteLine(tracker))
                 rawTracker -> Note("Open the approval to review details.")

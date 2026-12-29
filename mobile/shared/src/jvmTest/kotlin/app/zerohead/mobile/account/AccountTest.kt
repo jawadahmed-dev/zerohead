@@ -1001,6 +1001,10 @@ class AccountTest {
         override suspend fun withdraw(service: String) {
             withdrawn++
         }
+        var trusted: Pair<String, String>? = null
+        override suspend fun trust(accountId: String, listId: String) {
+            trusted = accountId to listId
+        }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")
             assertTrue(this.service.computers.any { it.id == computerId && it.credential == credential })
@@ -1607,6 +1611,29 @@ class AccountTest {
         assertEquals(EnterStep.NeedsComputer, phone.entering().step.value)
         phone.stopEntering()
         assertIs<Stage.Computers>(phone.stage)
+    }
+
+    /** A removal ends every session without a credential of its own. Such a phone signs in again and has what it had. */
+    @Test
+    fun anOlderSignInThatEndedGoesOnAfterTheNextOne() = world {
+        service.email = EMAIL
+        service.password = PASSWORD
+        val studio = service.register("Studio Mac", "key")
+        val (platform, phone) = device("Pixel 9")
+        val old = SignIn(service.session(), EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), ConnectComputer(studio.id, "Studio Mac"))
+        platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(old))
+        platform.secrets.set("pin:${studio.id}", "key")
+        phone.start()
+        service.sessions.clear()
+        phone.signInAgain()
+        assertEquals(Stage.SignedOut, phone.stage)
+        assertEquals(EMAIL, phone.knownEmail())
+        assertTrue(phone.hasOld())
+        assertEquals("key", platform.secrets.get("pin:${studio.id}"))
+        phone.signIn(EMAIL, PASSWORD)
+        val now = assertIs<Stage.Open>(phone.stage).signIn
+        assertTrue(now.token in service.sessions)
+        assertEquals(old.copy(token = now.token), now)
     }
 
     @Test

@@ -10,16 +10,16 @@ import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.FileQuestionKind
 import app.zerohead.mobile.lib.fileQuestion
 import app.zerohead.mobile.lib.text
+import app.zerohead.mobile.lib.textDiff
 import app.zerohead.mobile.model.InboxItem
 import app.zerohead.mobile.parts.Actions
-import app.zerohead.mobile.parts.Exact
-import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ApiError
+import app.zerohead.mobile.screens.memory.DiffText
 import app.zerohead.mobile.shell.Here
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -58,14 +58,11 @@ internal fun InboxBotFile(here: Here, item: InboxItem) {
                 deleted -> Note("The file is gone from the computer. $name keeps using the saved text until you decide.")
                 unreadable -> file.text("problem")?.let { Note(it) }
             }
-            Label("Saved $path")
-            Exact(before.ifEmpty { "(empty)" })
-            if (complete) {
-                Label(if (suggested) "What $name wants to change in $path" else "What the file holds")
-                Exact(incoming.orEmpty().ifEmpty { "(empty)" })
-            } else if (!deleted && !unreadable) {
-                Note("The change is too long to show here. Open $path on the computer before you decide.")
-            }
+            if (complete && !deleted && !unreadable) {
+                DiffText(file.text("diff")?.takeUnless { suggested } ?: textDiff(before, incoming.orEmpty()))
+                Note(if (suggested) "− is taken out, + is added. $name uses the new text only after you say so."
+                    else "− is what $name uses now, + is what the file holds. Put it back writes the saved text over the file.")
+            } else if (!deleted && !unreadable) Note("The change is too long to show here. Open $path on the computer before you decide.")
             if (deleted) Note("Put it back writes the saved text again. Leave it empty means $name has no saved text from its next run on.")
             if (unreadable && observed == null) Note("zerohead cannot replace it. Move it away on the computer, then look again.")
             fun decide(choice: String) = work.run {

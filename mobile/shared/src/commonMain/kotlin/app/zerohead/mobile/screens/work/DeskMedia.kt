@@ -10,13 +10,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -59,8 +62,12 @@ import app.zerohead.mobile.desktop.rememberCopy
 import app.zerohead.mobile.desktop.rememberHeld
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.CsvTable
+import app.zerohead.mobile.lib.PREVIEW_BYTES
 import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.csvTable
 import app.zerohead.mobile.lib.documentLabel
+import app.zerohead.mobile.lib.previewText
 import app.zerohead.mobile.model.LibraryAttachment
 import app.zerohead.mobile.model.MediaItem
 import app.zerohead.mobile.parts.CardShape
@@ -288,15 +295,35 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
     }
 }
 
-/** More than this is not text that anybody reads here. */
-private const val TEXT_BYTES = 512 * 1024
+private class Shown(val picture: ImageBitmap? = null, val text: String? = null, val table: CsvTable? = null, val cut: Boolean = false)
 
-private class Shown(val picture: ImageBitmap? = null, val text: String? = null)
+/** Rows and columns of a small table. The first row stands out, because it names the columns in nearly every file. */
+@Composable
+private fun CsvPreview(table: CsvTable, cut: Boolean) {
+    val columns = table.rows.maxOfOrNull { it.size } ?: 0
+    Note("Showing ${table.rows.size} ${if (table.rows.size == 1) "row" else "rows"}." + if (cut) " Open it with its own program for the whole table." else "")
+    SelectionContainer(Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState())) {
+        Row {
+            repeat(columns) { column ->
+                Column(Modifier.width(IntrinsicSize.Max).widthIn(max = 280.dp)) {
+                    table.rows.forEachIndexed { at, row ->
+                        Text(
+                            row.getOrNull(column).orEmpty().replace('\n', ' ').replace('\r', ' '),
+                            Modifier.fillMaxWidth().padding(end = 20.dp).padding(vertical = 5.dp), if (at == 0) Zh.type.button else Zh.type.small,
+                            color = if (at == 0) Zh.colors.text else Zh.colors.textSecondary, maxLines = 1,
+                        )
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(Zh.colors.line))
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun Stage(file: LibraryAttachment, held: HeldFile, work: Work) {
     val viewer = rememberPhoneFileViewer()
-    val text = file.mimeType in listOf("text/plain", "text/markdown", "text/csv") && (file.bytes ?: 0) <= TEXT_BYTES
+    val text = file.mimeType in listOf("text/plain", "text/markdown", "text/csv")
     // The tile's picture is there at once, and the whole one takes its place.
     val ready = held.kept != null || held.picture != null
     val shown by produceState<Shown?>(null, ready) {
@@ -305,7 +332,11 @@ private fun Stage(file: LibraryAttachment, held: HeldFile, work: Work) {
         value = withContext(Dispatchers.Default) {
             when {
                 file.kind == "image" -> Shown(picture = runCatching { bytes.decodeToImageBitmap() }.getOrNull())
-                text -> Shown(text = bytes.decodeToString())
+                text -> {
+                    val words = previewText(bytes)
+                    val table = if (file.mimeType == "text/csv") csvTable(words) else null
+                    Shown(text = words, table = table, cut = bytes.size > PREVIEW_BYTES || table?.clipped == true)
+                }
                 else -> Shown()
             }
         }
@@ -318,9 +349,12 @@ private fun Stage(file: LibraryAttachment, held: HeldFile, work: Work) {
         words != null -> Box(still.widthIn(max = 860.dp).fillMaxWidth().fillMaxHeight().clip(CardShape).background(Zh.colors.raised).verticalScroll(rememberScrollState()).padding(24.dp)) {
             when {
                 words.isBlank() -> Note("This file is empty.")
-                file.mimeType == "text/markdown" -> MarkdownText(words)
-                file.mimeType == "text/csv" -> SelectionContainer(Modifier.horizontalScroll(rememberScrollState())) { Text(words, style = Zh.type.code, softWrap = false) }
-                else -> SelectionContainer { Text(words, style = Zh.type.code) }
+                shown?.table != null -> Column { shown?.table?.let { CsvPreview(it, shown?.cut == true) } }
+                else -> Column {
+                    if (shown?.cut == true) Note("Showing the first ${PREVIEW_BYTES / 1024} KB. Open it with its own program for the whole text.", Modifier.padding(bottom = 12.dp))
+                    if (file.mimeType == "text/markdown") MarkdownText(words)
+                    else SelectionContainer { Text(words, style = Zh.type.code) }
+                }
             }
         }
         shown == null -> Loading("Loading ${file.kind}…")

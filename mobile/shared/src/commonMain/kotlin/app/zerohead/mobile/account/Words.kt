@@ -7,6 +7,7 @@ import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.Refusal
 import app.zerohead.mobile.trust.TrustException
+import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.recoveryCode
 import app.zerohead.mobile.trust.recoveryKey
 import app.zerohead.mobile.trust.toHex
@@ -17,7 +18,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** A step that ended for a reason a person has to read. */
-class AccountProblem(message: String) : Exception(message)
+open class AccountProblem(message: String) : Exception(message)
+
+/** The list has something that the person did not see when they chose. Nothing was signed, and [list] is to be shown. */
+class ListChanged(val list: TrustList) : AccountProblem("The list of your devices changed while you looked at it, so nothing was changed. Look at it again. What is new is marked.")
 
 internal class FreshCode(val words: String, val key: Hex)
 

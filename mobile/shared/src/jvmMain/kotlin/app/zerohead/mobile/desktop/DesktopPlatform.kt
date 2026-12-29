@@ -18,11 +18,6 @@ import app.zerohead.mobile.presence.PresenceHelper
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,15 +26,21 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 /**
  * What this app is called to the system. It stands beside the app of `desktop/` while it is tried, so
  * nothing of the two may be the same: not the name, not the ID and not the folder.
  */
 object DesktopProduct {
-    const val NAME = "zerohead trial"
-    const val ID = "app.zerohead.trial"
-    internal const val FOLDER = "zerohead-trial"
+    val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")
+    val NAME = if (shipping) "zerohead" else "zerohead trial"
+    val ID = if (shipping) "app.zerohead.desktop" else "app.zerohead.trial"
+    internal val FOLDER = if (shipping) "zerohead-desktop" else "zerohead-trial"
 
     /** Where the app keeps its own choices. zerohead's data is somewhere else and is never opened. */
     fun folder(os: Os = Os.now, env: (String) -> String? = System::getenv): Path {
@@ -122,7 +123,7 @@ class DesktopPlatform(private val folder: Path, override val appVersion: String)
     /** Choices and unsent words, and with [keys] also who this app is. For who deletes zerohead's data too. */
     fun forget(keys: Boolean) {
         kept.forget()
-        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json") else listOf("settings.json")
+        val names = if (keys) listOf("settings.json", "secrets.json", "device-key.json", "account-key.json", "approval-key.json", "account-key-2.json", "approval-key-2.json") else listOf("settings.json")
         for (name in names) Files.deleteIfExists(folder.resolve(name))
     }
 }

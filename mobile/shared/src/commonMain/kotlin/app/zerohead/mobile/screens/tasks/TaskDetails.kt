@@ -12,7 +12,12 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.blockersWords
+import app.zerohead.mobile.lib.openRouterModel
+import app.zerohead.mobile.lib.subtasksWords
 import app.zerohead.mobile.lib.taskDescendants
+import app.zerohead.mobile.lib.unblockedBy
+import app.zerohead.mobile.lib.unblocksWords
 import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.lib.text
@@ -34,7 +39,9 @@ import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
 import app.zerohead.mobile.parts.Select
+import app.zerohead.mobile.parts.StateWords
 import app.zerohead.mobile.parts.TextLink
+import app.zerohead.mobile.parts.Tone
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.shared.DictateButton
@@ -53,15 +60,21 @@ internal fun TaskRelations(here: Here, task: Task, all: List<Task>) {
     val parent = all.firstOrNull { it.id == task.parentTaskId }
     val children = all.filter { it.parentTaskId == task.id && it.kind != "chat" }
     val blockers = task.blockedBy.mapNotNull { id -> all.firstOrNull { it.id == id } }
-    val unblocks = all.filter { it.id != task.id && task.id in it.blockedBy && it.kind != "chat" }
-    for ((label, related) in listOf("Parent task" to listOfNotNull(parent), "Subtasks" to children, "Blocked by" to blockers, "Unblocks" to unblocks)) {
-        if (related.isNotEmpty()) {
+    val gone = task.blockedBy.filter { id -> all.none { it.id == id } }
+    val unblocks = unblockedBy(task, all)
+    val teams = here.all.teams.value.orEmpty()
+    val state = rememberTaskStates(here)
+    fun rank(other: Task) = state(other).tone.let { if (it == Tone.YOU) 0 else if (it == Tone.ALIVE) 1 else if (other.open) 2 else 3 }
+    for ((label, related) in listOf("Parent task" to listOfNotNull(parent), subtasksWords(children) to children, blockersWords(blockers, gone.size) to blockers, unblocksWords(unblocks.size) to unblocks)) {
+        val missing = if (related === blockers) gone else emptyList()
+        if (related.isNotEmpty() || missing.isNotEmpty()) {
             Label(label)
-            for (other in related) {
-                val owner = other.assigneeAgentId?.let(here.all::nameOf)
-                ListRow("#${other.number} ${other.title}", listOfNotNull(taskStatus(other.status), owner).joinToString(" · "),
-                    { here.go(TaskRoute(other.id)) })
+            for (other in related.sortedWith(compareBy({ rank(it) }, Task::number))) {
+                val owner = other.assigneeAgentId?.let(here.all::nameOf) ?: teams.firstOrNull { it.id == other.assigneeTeamId }?.name
+                val now = state(other)
+                ListRow("#${other.number} ${other.title}", owner, { here.go(TaskRoute(other.id)) }, under = { StateWords(now.tone, now.text) })
             }
+            for (id in missing) ListRow(id, "Unavailable", null)
         }
     }
 }
@@ -144,7 +157,9 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () 
                     patch {
                         assign(target)
                         val nextAgent = here.all.agentList.firstOrNull { it.id == target }
-                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process")) {
+                        // The same tool with another provider has other models too.
+                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process") ||
+                            (assignee?.let { openRouterModel(it) } == null) != (nextAgent?.let { openRouterModel(it) } == null)) {
                             if (task.modelOverride != null) put("model_override", null as String?)
                             if (task.effortOverride != null) put("effort_override", null as String?)
                         }

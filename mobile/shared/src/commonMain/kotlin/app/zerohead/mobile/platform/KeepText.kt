@@ -1,6 +1,7 @@
 package app.zerohead.mobile.platform
 
 import androidx.compose.runtime.Composable
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * What the person can do with a short text that is only on the screen, such as a recovery code. It is
@@ -13,8 +14,12 @@ class KeepText(
     val share: (suspend (text: String) -> Boolean)? = null,
     /** Why [share] is not for something secret, when the person has to know that first. */
     val shareWarns: String? = null,
+    /** Puts it on the clipboard of this device alone, and takes it off again after [COPIED_FOR]. */
+    val copy: (suspend (text: String) -> Unit)? = null,
     val print: (suspend (text: String) -> Boolean)? = null,
 )
+
+internal val COPIED_FOR = 2.minutes
 
 @Composable
 expect fun rememberKeepText(): KeepText

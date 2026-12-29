@@ -8,6 +8,7 @@ import app.zerohead.mobile.data.*
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.AgentBotFile
 import app.zerohead.mobile.model.AgentBotFiles
 import app.zerohead.mobile.model.Budget
 import app.zerohead.mobile.model.WorkSettings
@@ -140,12 +141,12 @@ internal fun AgentLines(
     fun select(key: String) { editing = key }
     Label("Instructions")
     EditableAgentRow(instructions.label, instructions.shown, !readOnly) { select(instructions.key) }
-    soul?.let { Note("soul.md · ${botFileState(it.state)}") }
+    soul?.let { FileNotes(it, agent) }
     if (notes != null) {
         Label("Notes")
         Note("What ${agent.name} must always remember, such as how you like things. It reads the first 4,000 characters in every run, and the rest when it needs them.")
         EditableAgentRow(notes.label, notes.shown, !readOnly && notesFile.state != "unavailable") { select(notes.key) }
-        Note("memory.md · ${botFileState(notesFile.state)}")
+        FileNotes(notesFile, agent)
     }
     Label("Settings")
     if (!readOnly) Note("Press a line to change it.")
@@ -434,4 +435,12 @@ private fun AgentProjectsSheet(here: Here, agent: Agent, close: () -> Unit, save
         if (here.all.projects.value.orEmpty().isEmpty()) Note("No projects yet.")
         ProjectChoices(here, selected, preferred, !work.busy, { selected = it }, { preferred = it })
     }
+}
+
+/** Where the text is kept, and what to know about it. */
+@Composable
+private fun FileNotes(file: AgentBotFile, agent: Agent) {
+    Note("${file.path} · ${fileStateWords(file, agent.name, agent.archivedAt != null)}")
+    lookalikeWords(file)?.let { Note(it) }
+    longWords(file.path, file.approved)?.let { Note(it) }
 }

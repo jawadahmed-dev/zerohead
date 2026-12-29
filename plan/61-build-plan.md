@@ -155,5 +155,9 @@ A second model compared the three verifiers byte for byte and found that they ag
 | A plain `401` or another list could delete the keys of a trusted device | Nothing is deleted before the device is in again, a removal verifies, or the person signs out |
 | A thief could date a new list back | Connect refuses a `start` that is more than 7 days old or a day ahead (§18.4) |
 | A new app in place of an old one also signed the old one's other computers out | They stay, and the page names them |
+| Any program that takes the port of a zerohead that was killed got the desktop app's token | The app asks for the proof first (§2, `auth.challenge`) |
+| Devices from before the lists came in without being shown when their computer had got a new ID | Every one that can still come in is shown, and signing out ends their access |
+| A list that begins with another start was stored as a second version of ours | Being fixed: a version of our list has our start, wherever a message puts it |
+| A tool's question in ask mode was approved without all of it on the screen, or for a call that had changed | Being fixed: the whole request first, and an answer counts only for exactly what was shown |
 
 Not reviewed or tried yet: anything on a real iPhone, Android phone, Mac or Windows PC, and all of it by a person who works in this field.

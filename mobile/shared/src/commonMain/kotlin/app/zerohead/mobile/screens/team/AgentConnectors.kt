@@ -2,8 +2,10 @@ package app.zerohead.mobile.screens.team
 
 import androidx.compose.runtime.*
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.callStatus
 import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.lib.setting
+import app.zerohead.mobile.lib.tookWords
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.AgentConnectorCalls
 import app.zerohead.mobile.model.WorkSettings
@@ -57,9 +59,7 @@ internal fun AgentConnectors(here: Here, agent: Agent, defaults: WorkSettings?) 
             if (all.isEmpty()) Note("No calls yet. Every call an agent makes to an outside tool, allowed or not, is listed here.")
             all.forEach { call ->
                 Hairline()
-                val duration = if (call.durationMs < 1000) "${call.durationMs} ms" else "${call.durationMs / 100 / 10.0} s"
-                Note("${call.status.replace('_', ' ')} · ${relativeTime(call.startedAt, here.all.now)} · $duration")
-                if (call.approved) Badge("ran on your approval")
+                Note("${callStatus(call.status, call.approved)} · ${relativeTime(call.startedAt, here.all.now)} · ${tookWords(call.durationMs)}")
                 Text(call.exposedName)
                 if (call.argumentsSummary.isNotBlank()) Note("Arguments: ${call.argumentsSummary.take(1000)}")
                 call.resultSummary?.takeIf(String::isNotBlank)?.let { Note("Result: ${it.take(1000)}") }

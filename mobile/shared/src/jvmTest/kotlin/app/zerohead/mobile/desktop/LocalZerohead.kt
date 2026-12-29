@@ -14,10 +14,10 @@ import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -48,16 +48,28 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
     var branches = emptyList<JsonObject>()
     var stopped: Boolean? = null
 
+    /** What changed the account here, in order. */
+    val changes = mutableListOf<String>()
+
+    /** It was told to take a list that does not have it. Then nobody can have compared a number for it. */
+    var early = 0
+    var fromBefore = emptyList<Pair<String, String>>()
+    var commandsMayApprove = false
+    var runsElsewhere = false
+
     fun status() = of(
         "state" to state, "service" to service.list?.service, "account_id" to list?.accountId, "email" to email, "list_id" to list?.id, "head" to list?.head,
         "computer_id" to computerId, "server_id" to serverId, "host_key" to key.toBase64Url(), "name" to name, "platform" to "windows", "epoch" to 1,
-        "runs_elsewhere" to false, "agents_held" to false, "new_list_id" to null,
+        "runs_elsewhere" to runsElsewhere, "agents_held" to false, "new_list_id" to null,
         "belongs_to" to belongs?.let { (account, list) -> of("account_id" to account, "list_id" to list, "head" to null) }, "branches" to branches,
+        "devices_from_before" to fromBefore.map { (id, name) -> of("connect_device_id" to id, "name" to name) }, "commands_may_approve" to commandsMayApprove, "link_problem" to null,
     )
 
     private fun say(method: String, params: JsonObject): JsonObject {
         fun word(name: String) = params.getValue(name).jsonPrimitive.content
+        if (method !in setOf("account.status", "account.host_offer")) changes += method
         when (method) {
+            "connect.refuse" -> fromBefore = fromBefore.filter { it.first != word("connect_device_id") }
             "account.host_offer" -> {
                 val there = list?.hostOfServer(serverId)?.record?.takeIf { it.computerId == computerId }
                 if (there != null) service.vouched[there.computerId] = word("app")
@@ -88,7 +100,10 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 // Nothing about the account, as the real one answers.
                 return JsonObject(emptyMap())
             }
-            "account.trust_new_list" -> accepted = word("account_id") to word("list_id")
+            "account.trust_new_list" -> {
+                if (service.list?.hosts?.any { it.record.hostKey == key.toHex() } != true) early++
+                accepted = word("account_id") to word("list_id")
+            }
             "account.choose_branch" -> {
                 check(branches.any { it.getValue("head").jsonPrimitive.content == word("head") })
                 state = "attached"
@@ -107,7 +122,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
             override suspend fun send(text: String) {
                 val request = Json.parseToJsonElement(text).jsonObject
                 val method = request.getValue("method").jsonPrimitive.content
-                if (!method.startsWith("account.")) return rest.send(text)
+                if (!method.startsWith("account.") && method != "connect.refuse") return rest.send(text)
                 val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
                 refusal(method, params)?.let { table.refused += it }
                 val answer = try {

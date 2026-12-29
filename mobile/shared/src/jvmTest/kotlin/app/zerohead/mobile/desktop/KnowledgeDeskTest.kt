@@ -118,6 +118,18 @@ class KnowledgeDeskTest {
     }
 
     @Test
+    fun aSmallTableIsReadHere() {
+        val words = "Shop,Price,What they said\nThe corner shop,24,\"Yes, in cream\"\nPaper & Co,22,Asks for thirty at once\nThe museum,26,\"Wants a second look, in spring\"\n"
+        val bytes = Base64.getEncoder().encodeToString(words.encodeToByteArray())
+        everyWindow("library-table", KNOWLEDGE + ("attachments.read" to """{"data_base64":"$bytes","mime_type":"text/csv","offset":0,"bytes_read":${words.length},"total_bytes":${words.length},"done":true}""")) {
+            place("Library")
+            press("Open document: Price list")
+            see("Showing 4 rows.")
+            see("Yes, in cream")
+        }
+    }
+
+    @Test
     fun aRightClickOffersWhatCanBeDone() = openDesk(KNOWLEDGE) { at ->
         place("Library")
         see("The cover in cream")

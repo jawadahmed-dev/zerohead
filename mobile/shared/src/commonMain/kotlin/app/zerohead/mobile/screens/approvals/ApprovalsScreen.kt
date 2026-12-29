@@ -187,7 +187,7 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
             Note(meta)
             Text(approval.title, Modifier.fillMaxWidth().press { here.go(ApprovalRoute(approval.id)) }.heightIn(min = Finger).wrapContentHeight(), Zh.type.strong)
             if (pending && approval.ask != null) {
-                ApprovalBody(approval, bot, task, here.all.now, null)
+                ApprovalBody(here, approval, bot, null)
                 if (answer == null) AskAnswers(here, approval, bot) { answer = it; here.all.inbox.refresh() }
                 answer?.let { Note(it) }
             }
@@ -199,7 +199,7 @@ private fun ApprovalListCard(here: Here, approval: Approval) {
             if (detail.isNotBlank()) Note(detail)
             if (tracker != null) {
                 PlainButton(if (expanded) "Hide details" else "Details") { expanded = !expanded }
-                if (expanded) ApprovalBody(approval, bot, task, here.all.now, null)
+                if (expanded) ApprovalBody(here, approval, bot, null)
             }
             if (!pending) approval.reason?.takeIf(String::isNotBlank)?.let { Note("Reason: $it") }
             val taskId = tracker?.taskId ?: approval.taskId
