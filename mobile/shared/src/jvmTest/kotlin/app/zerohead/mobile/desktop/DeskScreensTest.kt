@@ -20,6 +20,7 @@ import app.zerohead.mobile.screens.NOW
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.WORKING
+import app.zerohead.mobile.screens.taskJson
 import app.zerohead.mobile.screens.word
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +47,12 @@ private fun TestPhone.openAda() {
 private fun TestPhone.written(field: String): String =
     ui.onAllNodes(hasContentDescription(field) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).onFirst()
         .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+private fun TestPhone.insert(field: String, text: String) {
+    val box = ui.onAllNodes(hasContentDescription(field) and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsActions.InsertTextAtCursor)).onFirst().fetchSemanticsNode()
+    main { check(box.config[SemanticsActions.InsertTextAtCursor].action!!(androidx.compose.ui.text.AnnotatedString(text))) }
+    ui.waitForIdle()
+}
 
 class DeskScreensTest {
     @Test
@@ -93,8 +100,11 @@ class DeskScreensTest {
         openDesk(ANSWERS + mapOf("bot_chats.entries" to longChat(2000), "bot_chats.search" to found)) { at ->
             openAda()
             see("Answer 2000")
-            val typed = measureTime { for (letter in listOf(Key.A, Key.B, Key.C, Key.D, Key.E, Key.F, Key.G, Key.H, Key.I, Key.J)) key(at, letter) }
-            println("typing in a chat of 2,000 messages: ${typed.inWholeMilliseconds / 10} ms a letter, with the test around it")
+            // Each letter goes in as the system gives it, and the next one waits until it is drawn.
+            val words = "Is it faster now"
+            val typed = measureTime { for (letter in words) insert("Message Ada", letter.toString()) }
+            assertEquals(words, written("Message Ada"), "every letter arrived")
+            println("typing in a chat of 2,000 messages: ${typed.inWholeMilliseconds / words.length} ms a letter, with the test around it")
             key(at, Key.F, control = true)
             see("Find in this chat")
             type("Find in this chat", "Answer")
@@ -137,7 +147,7 @@ class DeskScreensTest {
     private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).fetchSemanticsNodes().last().boundsInRoot.center
 
     @Test
-    fun searchTakesTheFirstWithEnter() = openDesk { at ->
+    fun searchTakesTheFirstWithEnter() = openDesk(ANSWERS + ("tasks.get" to """{"task":${taskJson("t1", 1, "Order the parts", "blocked", "a2")}}""")) { at ->
         see("need you")
         key(at, Key.K, control = true)
         see("Type to find a screen")
@@ -146,6 +156,7 @@ class DeskScreensTest {
         assertEquals("Order the", focused(), "the box has the keys")
         key(at, Key.Enter)
         waitFor("the task to be asked for") { computer.params("tasks.get").isNotEmpty() }
+        assertEquals("t1", computer.params("tasks.get").first().word("task_id"))
         gone("Ask / Plan")
         see("Order the parts")
     }
