@@ -33,7 +33,7 @@ class CarriedServerTest {
     @Test
     fun whatIsHereAlready() = runBlocking {
         val older = Already.Older("0.41.0", "/bin/zerohead", "/data", "http://localhost:4747")
-        for ((said, there) in listOf(
+        for ((said, there) in listOf<Pair<String, Already?>>(
             """"service":"not_installed","running":false,"answers":null""" to null,
             """"service":"installed","running":true,"ours":true,"answers":"0.41.0","program":$old,"runs":$old""" to older,
             // It runs, and does not answer yet.
@@ -70,7 +70,7 @@ class CarriedServerTest {
         server(Os.LINUX, Commands.Printed(0, out)).update(older) { steps += it }
         assertEquals(UpdateStep.entries, steps)
         assertEquals(listOf("/bin/zerohead", "--home", "/data", "update"), asked.single())
-        for ((said, words) in listOf(
+        for ((said, words) in listOf<Pair<Commands.Printed?, String>>(
             Commands.Printed(0, "Up to date.\n") to "It found no newer version for this computer yet.",
             Commands.Printed(1, "", "Error: Could not reach zerohead.app.\n") to "Check your internet connection",
             Commands.Printed(1, "", "Error: The zerohead service did not answer, so nothing was changed. Is it running? (systemctl --user status zerohead)\n") to "It could not be updated. zerohead 0.41.0 runs on as before",
