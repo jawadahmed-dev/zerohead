@@ -35,6 +35,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSNumber
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.create
+import platform.LocalAuthentication.LAContext
 import platform.Security.SecAccessControlCreateWithFlags
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
@@ -69,6 +70,7 @@ import platform.Security.kSecKeyAlgorithmECDHKeyExchangeStandard
 import platform.Security.kSecPrivateKeyAttrs
 import platform.Security.kSecReturnData
 import platform.Security.kSecReturnRef
+import platform.Security.kSecUseAuthenticationContext
 import platform.Security.kSecValueData
 import platform.UIKit.UIDevice
 import platform.posix.memcpy
@@ -128,15 +130,16 @@ internal fun NSData.toBytes(): ByteArray {
     return out
 }
 
-/** The private key with this name, or null when there is none. */
-internal fun findKey(tag: NSData): SecKeyRef? = memScoped {
+/** The private key with this name, or null when there is none. [allowed] is where the person said yes. */
+internal fun findKey(tag: NSData, allowed: LAContext? = null): SecKeyRef? = memScoped {
     val found = alloc<CFTypeRefVar>()
-    val status = query(
+    val asked = arrayOf<Pair<CFTypeRef?, Any?>>(
         kSecClass to kSecClassKey,
         kSecAttrApplicationTag to tag,
         kSecAttrKeyType to kSecAttrKeyTypeECSECPrimeRandom,
         kSecReturnRef to kCFBooleanTrue,
-    ) { SecItemCopyMatching(it, found.ptr) }
+    )
+    val status = query(*(if (allowed == null) asked else asked + (kSecUseAuthenticationContext to allowed))) { SecItemCopyMatching(it, found.ptr) }
     when (status) {
         errSecSuccess -> {
             @Suppress("UNCHECKED_CAST")

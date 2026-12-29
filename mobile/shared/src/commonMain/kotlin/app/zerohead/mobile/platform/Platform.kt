@@ -1,7 +1,6 @@
 package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.AgreementKey
-import app.zerohead.mobile.crypto.SigningKey
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 
@@ -55,27 +54,6 @@ interface DeviceKeyStore {
 
     /** Forgets the key. The next [loadOrCreate] makes another one, which is another device. */
     suspend fun delete()
-}
-
-/**
- * The key that signs for this device (PROTOCOL.md §17.1). It signs entries of the trust list and
- * nothing else. On a phone it is in the key hardware and asks for the fingerprint or the screen lock
- * each time. The desktop keeps it in a file that only this user can read.
- */
-interface SigningKeyStore {
-    /** [why] stands on the phone's own question, such as "Approve Laptop". Signing throws [SigningRefused]. */
-    suspend fun loadOrCreate(why: String): SigningKey
-
-    suspend fun delete()
-}
-
-/** The phone did not sign. [message] is for the person. */
-class SigningRefused(message: String, val gone: Boolean = false) : Exception(message) {
-    companion object {
-        fun cancelled() = SigningRefused("You did not confirm that it is you, so nothing was changed.")
-        fun noLock() = SigningRefused("Set a screen lock on this phone first, then try again. zerohead asks for it before it lets another device in.")
-        fun gone() = SigningRefused("The screen lock of this phone was taken away or changed, and its key went with it. Sign out here and sign in again.", gone = true)
-    }
 }
 
 /** Signing in on a web page in the person's own browser (PROTOCOL.md §16). Never a view inside the app. */

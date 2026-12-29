@@ -306,7 +306,7 @@ class AccountTest {
     fun thePersonDoesNotConfirmOnThePhone() = world {
         val (platform, phone) = first()
         val (_, laptop, joiner) = ask(phone, "Laptop")
-        platform.signingKeys.refuse = SigningRefused.cancelled()
+        platform.signingKeys.refuse = SigningRefused.saidNo()
         joiner.theyMatch()
         phone.approver!!.theyMatch(Decision())
         eventually("the refusal") { phone.approver!!.state.value?.words != null }

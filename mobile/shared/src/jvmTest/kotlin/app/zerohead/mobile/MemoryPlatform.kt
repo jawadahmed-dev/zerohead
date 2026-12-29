@@ -4,6 +4,7 @@ import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.platform.BrowserSignIn
+import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.DeviceKeyStore
 import app.zerohead.mobile.platform.PhoneNotifications
 import app.zerohead.mobile.platform.Platform
@@ -59,16 +60,21 @@ internal class MemoryPlatform(
 class MemorySigningKeys : SigningKeyStore {
     private var key: SigningKey? = null
     var refuse: SigningRefused? = null
+
+    /** One for each question to the person, however much was signed with it. */
     val asked = mutableListOf<String>()
+
+    override suspend fun asks() = Confirmation.SCREEN_LOCK
 
     override suspend fun loadOrCreate(why: String): SigningKey {
         val made = key ?: Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }
         return object : SigningKey {
             override val publicKey = made.publicKey
-            override suspend fun sign(message: ByteArray): ByteArray {
+            override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
+            override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
                 asked += why
                 refuse?.let { throw it }
-                return made.sign(message)
+                return made.signAll(messages)
             }
         }
     }

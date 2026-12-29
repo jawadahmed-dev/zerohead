@@ -11,6 +11,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.security.keystore.UserNotAuthenticatedException
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.rawSignature
 import kotlinx.coroutines.Dispatchers
@@ -28,12 +29,19 @@ import kotlin.coroutines.resumeWithException
 
 private const val ALIAS = "zerohead.account.sign"
 
+/** How long the key signs after the person said yes. */
+private const val SECONDS = 15
+
 /**
  * The key that signs the list of devices, in the phone's own security chip where it has one. Android
- * lets it sign only right after the fingerprint, the face or the screen lock, once for each signature.
+ * lets it sign only for a few seconds after the fingerprint, the face or the screen lock, so that one
+ * question is enough for an approval with several entries. The app asks before every signing, also when
+ * the phone was unlocked a moment ago.
  */
 internal class AndroidSigningKeys(private val context: Context) : SigningKeyStore {
     private val lock = Mutex()
+
+    override suspend fun asks() = Confirmation.SCREEN_LOCK
 
     override suspend fun loadOrCreate(why: String): SigningKey = lock.withLock {
         withContext(Dispatchers.IO) {
@@ -62,7 +70,7 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
                     .setUserAuthenticationRequired(true)
-                    .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                    .setUserAuthenticationParameters(SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
                     .setIsStrongBoxBacked(strongBox)
                     .build(),
             )
@@ -74,22 +82,28 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
 private class AskedKey(private val context: Context, private val why: String, private val private: PrivateKey, public: ECPublicKey) : SigningKey {
     override val publicKey: ByteArray = byteArrayOf(0x04) + public.w.affineX.toFixed32() + public.w.affineY.toFixed32()
 
-    override suspend fun sign(message: ByteArray): ByteArray {
-        val signature = withContext(Dispatchers.IO) {
+    override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
+
+    override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
+        withContext(Dispatchers.Main) { ask() }
+        return withContext(Dispatchers.IO) {
             try {
-                Signature.getInstance("SHA256withECDSA").apply { initSign(private) }
+                messages.map { message ->
+                    rawSignature(Signature.getInstance("SHA256withECDSA").run {
+                        initSign(private)
+                        update(message)
+                        sign()
+                    })
+                }
             } catch (_: KeyPermanentlyInvalidatedException) {
                 throw SigningRefused.gone()
+            } catch (_: UserNotAuthenticatedException) {
+                throw SigningRefused.failed("The phone took too long. Try again.")
             }
-        }
-        val allowed = withContext(Dispatchers.Main) { ask(signature) }
-        return withContext(Dispatchers.IO) {
-            allowed.update(message)
-            rawSignature(allowed.sign())
         }
     }
 
-    private suspend fun ask(signature: Signature): Signature = suspendCancellableCoroutine { waiting ->
+    private suspend fun ask(): Unit = suspendCancellableCoroutine { waiting ->
         val cancel = CancellationSignal()
         waiting.invokeOnCancellation { cancel.cancel() }
         BiometricPrompt.Builder(context)
@@ -98,10 +112,10 @@ private class AskedKey(private val context: Context, private val why: String, pr
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL)
             .build()
             .authenticate(
-                BiometricPrompt.CryptoObject(signature), cancel, context.mainExecutor,
+                cancel, context.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        if (waiting.isActive) waiting.resume(result.cryptoObject?.signature ?: signature)
+                        if (waiting.isActive) waiting.resume(Unit)
                     }
 
                     // A finger that was not known is no end: the phone goes on asking.
@@ -109,9 +123,9 @@ private class AskedKey(private val context: Context, private val why: String, pr
                         if (!waiting.isActive) return
                         waiting.resumeWithException(
                             when (errorCode) {
-                                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> SigningRefused.cancelled()
+                                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> SigningRefused.saidNo()
                                 BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> SigningRefused.noLock()
-                                else -> SigningRefused("The phone could not check that it is you: $errString")
+                                else -> SigningRefused.failed("The phone could not check that it is you: $errString")
                             },
                         )
                     }

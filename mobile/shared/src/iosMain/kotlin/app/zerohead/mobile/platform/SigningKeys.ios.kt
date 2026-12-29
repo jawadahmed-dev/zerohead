@@ -13,6 +13,7 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDataRef
@@ -49,17 +50,25 @@ import platform.Security.kSecClass
 import platform.Security.kSecClassKey
 import platform.Security.kSecKeyAlgorithmECDSASignatureMessageX962SHA256
 import platform.Security.kSecPrivateKeyAttrs
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * The key that signs the list of devices, in the Secure Enclave. The iPhone asks for the face, the finger
- * or the passcode for each signature. Without a passcode there is no such key.
+ * or the passcode once for each signing, also when it has several messages. Without a passcode there is no
+ * such key.
  */
 internal class IosSigningKeys : SigningKeyStore {
     private val lock = Mutex()
     private val tag = "app.zerohead.account.sign".encodeToByteArray().toData()
 
+    // Only a simulator has no Secure Enclave, and nothing worth keeping either.
+    private val simulator = NSProcessInfo.processInfo.environment["SIMULATOR_UDID"] != null
+
+    override suspend fun asks() = Confirmation.SCREEN_LOCK
+
     override suspend fun loadOrCreate(why: String): SigningKey = lock.withLock {
-        AskedKey(findKey(tag) ?: create())
+        AskedKey(why, tag, publicHalf(findKey(tag) ?: create()), asks = !simulator)
     }
 
     override suspend fun delete() = lock.withLock {
@@ -68,8 +77,6 @@ internal class IosSigningKeys : SigningKeyStore {
     }
 
     private fun create(): SecKeyRef {
-        // Only a simulator has no Secure Enclave, and nothing worth keeping either.
-        val simulator = NSProcessInfo.processInfo.environment["SIMULATOR_UDID"] != null
         if (!simulator && !LAContext().canEvaluatePolicy(LAPolicyDeviceOwnerAuthentication, null)) throw SigningRefused.noLock()
         val access = SecAccessControlCreateWithFlags(
             null,
@@ -93,27 +100,41 @@ internal class IosSigningKeys : SigningKeyStore {
     }
 }
 
-private class AskedKey(private val private: SecKeyRef) : SigningKey {
-    override val publicKey: ByteArray = publicHalf(private)
+private class AskedKey(private val why: String, private val tag: NSData, override val publicKey: ByteArray, private val asks: Boolean) : SigningKey {
+    override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
 
-    /** It waits for the person, so not on the thread that draws. */
-    override suspend fun sign(message: ByteArray): ByteArray = withContext(Dispatchers.IO) {
-        memScoped {
-            val error = alloc<CFErrorRefVar>()
-            val data = CFBridgingRetain(message.toData())
-            @Suppress("UNCHECKED_CAST")
-            val signature = SecKeyCreateSignature(private, kSecKeyAlgorithmECDSASignatureMessageX962SHA256, data as CFDataRef, error.ptr)
-            CFRelease(data)
-            if (signature == null) {
-                // LAError: -2 the person, -4 the system, -9 the app.
-                val code = error.value?.let { (CFBridgingRelease(it) as? NSError)?.code }
-                throw when (code) {
-                    -2L, -4L, -9L, -128L -> SigningRefused.cancelled()
-                    -5L -> SigningRefused.noLock()
-                    else -> SigningRefused("The iPhone could not check that it is you. Try again.")
-                }
-            }
-            rawSignature((CFBridgingRelease(signature) as NSData).toBytes())
+    /** The answer is in the [LAContext], and the key that is found with it needs no other one. */
+    override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
+        val context = LAContext()
+        if (asks) context.ask()
+        return withContext(Dispatchers.IO) {
+            val private = findKey(tag, context.takeIf { asks }) ?: throw SigningRefused.gone()
+            messages.map { sign(private, it) }
         }
+    }
+
+    private suspend fun LAContext.ask(): Unit = suspendCancellableCoroutine { waiting ->
+        waiting.invokeOnCancellation { invalidate() }
+        evaluatePolicy(LAPolicyDeviceOwnerAuthentication, why) { yes, error ->
+            if (!waiting.isActive) return@evaluatePolicy
+            if (yes) waiting.resume(Unit) else waiting.resumeWithException(refusal(error?.code))
+        }
+    }
+
+    private fun sign(private: SecKeyRef, message: ByteArray): ByteArray = memScoped {
+        val error = alloc<CFErrorRefVar>()
+        val data = CFBridgingRetain(message.toData())
+        @Suppress("UNCHECKED_CAST")
+        val signature = SecKeyCreateSignature(private, kSecKeyAlgorithmECDSASignatureMessageX962SHA256, data as CFDataRef, error.ptr)
+        CFRelease(data)
+        if (signature == null) throw refusal(error.value?.let { (CFBridgingRelease(it) as? NSError)?.code })
+        rawSignature((CFBridgingRelease(signature) as NSData).toBytes())
+    }
+
+    /** LAError: -2 the person, -4 the system, -9 the app, -5 no passcode. */
+    private fun refusal(code: Long?) = when (code) {
+        -2L, -4L, -9L, -128L -> SigningRefused.saidNo()
+        -5L -> SigningRefused.noLock()
+        else -> SigningRefused.failed("The iPhone could not check that it is you. Try again.")
     }
 }
