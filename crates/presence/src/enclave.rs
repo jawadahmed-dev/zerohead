@@ -42,12 +42,8 @@ pub(crate) trait Enclave {
     fn create(&self) -> Result<(Vec<u8>, Key), Failure>;
 
     /// Asks the person once.
-    fn sign(
-        &self,
-        key: &[u8],
-        reason: &str,
-        messages: &[Bytes],
-    ) -> Result<Vec<Signature>, Failure>;
+    fn sign(&self, key: &[u8], reason: &str, messages: &[Bytes])
+    -> Result<Vec<Signature>, Failure>;
 }
 
 pub(crate) struct EnclaveKeys<E> {

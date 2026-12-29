@@ -24,7 +24,10 @@ const MAX_REASON: usize = 200;
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Request {
     /// The ways this computer has, and what is known about the key in `file`. Asks nobody.
-    Status { id: u64, file: Option<PathBuf> },
+    Status {
+        id: u64,
+        file: Option<PathBuf>,
+    },
     Create {
         id: u64,
         file: PathBuf,
@@ -43,7 +46,10 @@ pub(crate) enum Request {
         messages: Vec<Bytes>,
         window: Option<u64>,
     },
-    Forget { id: u64, file: PathBuf },
+    Forget {
+        id: u64,
+        file: PathBuf,
+    },
 }
 
 impl Request {
@@ -113,9 +119,8 @@ pub(crate) enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Way {
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     TouchId,
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MacPassword,
     WindowsHello,
     Password,
@@ -128,9 +133,13 @@ pub(crate) enum Failure {
     Cancelled,
     /// This computer cannot ask in this way, at least not now.
     Unavailable,
-    WrongPassword { wait_seconds: u64 },
+    WrongPassword {
+        wait_seconds: u64,
+    },
     /// Too many wrong tries. The system does not say how long its own lock lasts.
-    Locked { wait_seconds: Option<u64> },
+    Locked {
+        wait_seconds: Option<u64>,
+    },
     Failed(Detail),
 }
 
@@ -191,7 +200,9 @@ pub(crate) enum Extra {
         /// The next request, when it is `sign` for this key and comes in time, asks nobody.
         sign_once: bool,
     },
-    Signed { signatures: Vec<Bytes> },
+    Signed {
+        signatures: Vec<Bytes>,
+    },
 }
 
 /// What can be said about a key without asking the person.

@@ -25,7 +25,10 @@ pub(crate) fn new_key() -> SigningKey {
 
 pub(crate) fn public_key(key: &SigningKey) -> Key {
     let point = key.verifying_key().to_encoded_point(false);
-    point.as_bytes().try_into().expect("an uncompressed point has 65 bytes")
+    point
+        .as_bytes()
+        .try_into()
+        .expect("an uncompressed point has 65 bytes")
 }
 
 /// The nonce and the encrypted key. `bound` is from [`crate::file::Protection::bound_to`].

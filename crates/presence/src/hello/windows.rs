@@ -20,7 +20,7 @@ use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::IBuffer;
 use windows::UI::WindowId;
 use windows::Win32::System::WinRT::IBufferByteAccess;
-use windows_core::{HRESULT, HSTRING, IInspectable, IInspectable_Vtbl, Interface as _, interface};
+use windows_core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface as _, interface};
 use windows_future::IAsyncOperation;
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
 use zeroize::{Zeroize as _, Zeroizing};
@@ -32,9 +32,15 @@ use crate::protocol::{Detail, Failure};
 /// SDK 10.0.28000 (`windows.security.credentials.idl`): the calls that put Hello's prompt in front
 /// of a window. A Windows that does not have them says so when they are asked for, and one that does
 /// not take a window of another program fails without a question. The plain calls follow then.
+///
+/// The first three functions are those of `IInspectable`, the base of every such interface, because
+/// the macro knows only `IUnknown` as a base.
 /// <https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestsignforwindowasync>
 #[interface("30B1B9C9-61EF-43E8-88AC-CC433B38D1A6")]
-unsafe trait ICreateForWindow: IInspectable {
+unsafe trait ICreateForWindow: IUnknown {
+    fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
+    fn GetRuntimeClassName(&self, name: *mut *mut c_void) -> HRESULT;
+    fn GetTrustLevel(&self, level: *mut i32) -> HRESULT;
     fn RequestCreateForWindowAsync(
         &self,
         window: WindowId,
@@ -45,7 +51,10 @@ unsafe trait ICreateForWindow: IInspectable {
 }
 
 #[interface("050DEB3B-B19C-4635-9DF6-5650D66C62B1")]
-unsafe trait ISignForWindow: IInspectable {
+unsafe trait ISignForWindow: IUnknown {
+    fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
+    fn GetRuntimeClassName(&self, name: *mut *mut c_void) -> HRESULT;
+    fn GetTrustLevel(&self, level: *mut i32) -> HRESULT;
     fn RequestSignForWindowAsync(
         &self,
         window: WindowId,
@@ -179,9 +188,10 @@ unsafe fn started<T: windows_core::RuntimeType + 'static>(
 }
 
 fn encoded(credential: &KeyCredential) -> windows_core::Result<Vec<u8>> {
-    with_bytes(&credential.RetrievePublicKeyWithDefaultBlobType()?, |bytes| {
-        bytes.to_vec()
-    })
+    with_bytes(
+        &credential.RetrievePublicKeyWithDefaultBlobType()?,
+        |bytes| bytes.to_vec(),
+    )
 }
 
 /// The bytes of `buffer`, which are wiped in it.
@@ -255,8 +265,8 @@ fn failed(_: windows_core::Error) -> Failure {
 mod tests {
     use super::*;
     use crate::file::Bytes;
-    use crate::helper::{Ask, SystemKeys as _};
     use crate::hello::HelloKeys;
+    use crate::helper::{Ask, SystemKeys as _};
 
     /// Asks a person, so it never runs by itself. On a Windows PC with Hello set up:
     /// `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`

@@ -159,10 +159,7 @@ mod tests {
     #[test]
     fn the_wait_grows_and_ends() {
         let waits: Vec<u64> = (0..13).map(wait_after).collect();
-        assert_eq!(
-            waits,
-            [0, 0, 0, 0, 0, 30, 60, 120, 240, 480, 900, 900, 900]
-        );
+        assert_eq!(waits, [0, 0, 0, 0, 0, 30, 60, 120, 240, 480, 900, 900, 900]);
         assert_eq!(wait_after(u32::MAX), 900);
         let mut tries = Tries::default();
         for _ in 0..5 {

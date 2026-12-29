@@ -53,6 +53,7 @@ class PresenceHelper(
         val ways: List<String> = emptyList(),
         val key: Key? = null,
         @SerialName("public_key") val publicKey: String? = null,
+        val way: String? = null,
         @SerialName("sign_once") val signOnce: Boolean = false,
         val signatures: List<String> = emptyList(),
     )

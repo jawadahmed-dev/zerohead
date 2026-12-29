@@ -10,10 +10,10 @@ use zeroize::Zeroizing;
 
 use crate::file::{self, Bytes, Key, KeyFile, Protection, Tries};
 use crate::password::{self, Cost};
-use crate::sealed;
 use crate::protocol::{
     self, Answer, Detail, Extra, Failure, KeyStatus, Kind, Lines, MAX_LINE, Request, Signature, Way,
 };
+use crate::sealed;
 
 /// What the system's own prompt needs to know.
 pub(crate) struct Ask<'a> {
@@ -471,7 +471,9 @@ mod tests {
                 "password"
             };
             let request = json!({"id": 1, "command": "create", "file": self.file(), "way": way});
-            talk(system, &request, passwords).pop().unwrap()
+            let mut answers = talk(system, &request, passwords).into_iter();
+            // A password that nobody asked for would be a request of its own.
+            answers.find(|answer| answer["need"].is_null()).unwrap()
         }
 
         fn sign_request(&self, key: &Value) -> Value {
@@ -582,7 +584,10 @@ mod tests {
         let key = &made["public_key"];
         for _ in 0..4 {
             let wrong = desk.sign(None, key, &["a wrong password"]);
-            assert_eq!(wrong, json!({"id": 2, "outcome": "wrong_password", "wait_seconds": 0}));
+            assert_eq!(
+                wrong,
+                json!({"id": 2, "outcome": "wrong_password", "wait_seconds": 0})
+            );
         }
         // The right one starts the count again.
         assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
@@ -595,7 +600,10 @@ mod tests {
         assert_eq!(talk(None, &desk.sign_request(key), &[]), locked);
         assert_eq!(desk.status(None)["key"]["wait_seconds"], 30);
         NOW.set(NOW.get() + 30);
-        assert_eq!(desk.sign(None, key, &["a wrong password"])["wait_seconds"], 60);
+        assert_eq!(
+            desk.sign(None, key, &["a wrong password"])["wait_seconds"],
+            60
+        );
         NOW.set(NOW.get() + 60);
         assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
         assert_eq!(desk.status(None)["key"]["wait_seconds"], 0);
@@ -608,7 +616,8 @@ mod tests {
         let long = "x".repeat(password::MAX_BYTES + 1);
         let request = json!({"id": 1, "command": "create", "file": desk.file(), "way": "password"});
         let mut output = Vec::new();
-        let _ = Helper::new(None, CHEAP).serve(format!("{request}\n{long}\n").as_bytes(), &mut output);
+        let _ =
+            Helper::new(None, CHEAP).serve(format!("{request}\n{long}\n").as_bytes(), &mut output);
         assert!(String::from_utf8(output).unwrap().contains("bad_password"));
         assert_eq!(desk.create(None, &[""])["outcome"], "cancelled");
         assert!(!desk.file().exists());
@@ -620,9 +629,15 @@ mod tests {
         let mut input = desk.sign_request(key).to_string();
         input.push('\n');
         let mut output = Vec::new();
-        Helper::new(None, CHEAP).serve(input.as_bytes(), &mut output).unwrap();
+        Helper::new(None, CHEAP)
+            .serve(input.as_bytes(), &mut output)
+            .unwrap();
         assert!(String::from_utf8(output).unwrap().contains("cancelled"));
-        assert!(std::fs::read_to_string(desk.file()).unwrap().contains(r#""wrong":0"#));
+        assert!(
+            std::fs::read_to_string(desk.file())
+                .unwrap()
+                .contains(r#""wrong":0"#)
+        );
     }
 
     #[test]
@@ -632,11 +647,17 @@ mod tests {
         other.create(None, &[RIGHT]);
         std::fs::copy(other.file(), desk.file()).unwrap();
         let answers = talk(None, &desk.sign_request(&key), &[]);
-        assert_eq!(answers, [json!({"id": 2, "outcome": "failed", "detail": "other_key"})]);
+        assert_eq!(
+            answers,
+            [json!({"id": 2, "outcome": "failed", "detail": "other_key"})]
+        );
 
         std::fs::write(desk.file(), "{").unwrap();
         let answers = talk(None, &desk.sign_request(&key), &[]);
-        assert_eq!(answers, [json!({"id": 2, "outcome": "failed", "detail": "damaged"})]);
+        assert_eq!(
+            answers,
+            [json!({"id": 2, "outcome": "failed", "detail": "damaged"})]
+        );
         assert_eq!(desk.status(None)["key"]["problem"], "damaged");
         assert_eq!(desk.create(None, &[RIGHT])["detail"], "exists");
         let forget = json!({"id": 4, "command": "forget", "file": desk.file()});
@@ -675,13 +696,20 @@ mod tests {
             assert_eq!(answers[0]["outcome"], "failed", "{bad}");
             assert_eq!(answers[0]["detail"], "bad_request", "{bad}");
         }
-        let biggest = with("messages", json!(vec![Bytes([LABEL, &[1; 8192]].concat()); 8]));
+        let biggest = with(
+            "messages",
+            json!(vec![Bytes([LABEL, &[1; 8192]].concat()); 8]),
+        );
         assert!(biggest.to_string().len() < MAX_LINE);
         assert_eq!(talk(None, &biggest, &[RIGHT])[1]["outcome"], "ok");
 
         let mut output = Vec::new();
         let endless = vec![b' '; MAX_LINE + 1];
-        assert!(Helper::new(None, CHEAP).serve(endless.as_slice(), &mut output).is_err());
+        assert!(
+            Helper::new(None, CHEAP)
+                .serve(endless.as_slice(), &mut output)
+                .is_err()
+        );
         let answer: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(answer["detail"], "bad_request");
     }
@@ -696,7 +724,10 @@ mod tests {
         let key = &made["public_key"];
         assert!(signed(&desk.sign(Some(&keys), key, &[]), key));
         assert_eq!(hello.window.get(), Some(7));
-        assert_eq!(desk.status(Some(&keys))["ways"], json!(["windows_hello", "password"]));
+        assert_eq!(
+            desk.status(Some(&keys))["ways"],
+            json!(["windows_hello", "password"])
+        );
 
         for (says, outcome) in [
             (Failure::Cancelled, "cancelled"),
@@ -777,7 +808,7 @@ mod tests {
                     let last = said.split(|&b| b == b'\n').rev().nth(1).unwrap();
                     let made: Value = serde_json::from_slice(last).unwrap();
                     for line in then(&made["public_key"]) {
-                        self.0.extend(line.to_string().bytes().chain([b'\n']));
+                        self.0.extend(line.to_string().bytes().chain(*b"\n"));
                     }
                 }
                 self.0.read(out)
@@ -795,7 +826,10 @@ mod tests {
         let said = RefCell::new(Vec::new());
         let first = format!("{create}\n{RIGHT}\n");
         helper
-            .serve(Input(first.bytes().collect(), &said, Some(then)), Output(&said))
+            .serve(
+                Input(first.bytes().collect(), &said, Some(then)),
+                Output(&said),
+            )
             .unwrap();
         let said = said.into_inner();
         let answers = said.split(|&b| b == b'\n').filter(|line| !line.is_empty());
@@ -833,7 +867,10 @@ mod tests {
         // Any other request ends it.
         let desk = Desk::new();
         let answers = after_making(&desk, &helper(), true, |key| {
-            vec![json!({"id": 5, "command": "status"}), desk.sign_request(key)]
+            vec![
+                json!({"id": 5, "command": "status"}),
+                desk.sign_request(key),
+            ]
         });
         assert!(asks(&answers[2]));
 
@@ -913,7 +950,11 @@ mod tests {
                 Ok(piece.len())
             }
         }
-        let pieces = [b"a right pass".to_vec(), b"word\r\n".to_vec(), b"more than ten\n".to_vec()];
+        let pieces = [
+            b"a right pass".to_vec(),
+            b"word\r\n".to_vec(),
+            b"more than ten\n".to_vec(),
+        ];
         let mut lines = Lines::new(Pieces(Rc::new(RefCell::new(pieces.into()))));
         let password = lines.next(20).unwrap().unwrap();
         assert_eq!(password.as_slice(), RIGHT.as_bytes());
