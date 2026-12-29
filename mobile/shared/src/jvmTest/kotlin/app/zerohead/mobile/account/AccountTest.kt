@@ -22,6 +22,7 @@ import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.rpc.ConnectionState
@@ -1005,6 +1006,7 @@ class AccountTest {
         override suspend fun trust(accountId: String, listId: String) {
             trusted = accountId to listId
         }
+        override suspend fun ownPlace(accountId: String, listId: String) = computerId?.let { OwnPlace(it, server) }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")
             assertTrue(this.service.computers.any { it.id == computerId && it.credential == credential })
@@ -1122,6 +1124,29 @@ class AccountTest {
             phone.approver!!.close()
             if (round == 0) phone.member!!.remove(emptySet(), setOf(made.id))
         }
+    }
+
+    /** A data folder says which place is its own. A copy of another computer's says so too, and must not take that place. */
+    @Test
+    fun aCopiedFolderTakesNoPlaceOfAnotherComputer() = world {
+        val pc = Beside("server-a", "Office PC", service)
+        val (_, office) = device("Office PC", "windows", beside = pc)
+        office.signUp(EMAIL, PASSWORD)
+        office.entering().confirmEmail("123456")
+        office.addThisComputer()
+        val (_, laptop) = approve(office, "Laptop", decision = Decision(mayApprove = true))
+        laptop.member!!.sync()
+        val own = service.list!!.hosts.single().record
+        assertNull(office.member!!.placeBefore(pc))
+        val restored = Beside("server-from-file", "Office PC", service).apply { computerId = own.computerId }
+        assertEquals(own, office.member!!.placeBefore(restored))
+        assertNull(laptop.member!!.placeBefore(restored))
+
+        // The commands put this one in, so it is beside no app.
+        val made = service.register("Laptop", restored.key.toBase64Url(), "server-b")
+        laptop.member!!.change("Add") { list -> if (list.host(made.id) == null) listOf(Body.Host(HostRecord("server-b", restored.key.toHex(), made.id, 1, "Laptop", "windows", null))) else emptyList() }
+        restored.computerId = made.id
+        assertEquals("server-b", laptop.member!!.placeBefore(restored)?.serverId)
     }
 
     /** PC A and PC B, each with its app and its agents, and one phone are three. */

@@ -71,6 +71,7 @@ private class Beside(private val platform: Platform) : ServerBeside {
     override suspend fun offer(service: String, app: String?) = now.offer(service, app)
     override suspend fun withdraw(service: String) = now.withdraw(service)
     override suspend fun linkCredential(service: String) = now.linkCredential(service)
+    override suspend fun ownPlace(accountId: String, listId: Hex) = now.ownPlace(accountId, listId)
     override suspend fun trust(accountId: String, listId: Hex) = now.trust(accountId, listId)
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) =
         now.attach(service, accountId, email, computerId, credential, entries)

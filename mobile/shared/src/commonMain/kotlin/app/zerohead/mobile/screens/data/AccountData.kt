@@ -3,6 +3,7 @@ package app.zerohead.mobile.screens.data
 import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
+import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Computer
@@ -32,6 +33,15 @@ class AccountData(private val account: Account, private val beside: ServerBeside
             if (!member.state.value.mayApprove) throw AccountProblem("This device cannot approve others, so it cannot do this alone. On a device of yours that can, open Account and devices and choose “Let it approve others” for this one.")
             val _ = account.addThisComputer()
         }
+    }
+
+    override suspend fun placeBefore(): String? = try {
+        beside?.let { account.member?.placeBefore(it) }?.let { shown(it.name) }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // It does not answer, and then it cannot be let in either.
+        null
     }
 
     override suspend fun leave() = told {

@@ -69,6 +69,8 @@ private class GivenAccount(override val email: String? = "jo@acme.example") : Da
     var fails: Exception? = null
     var let = 0
     var left = 0
+    var before: String? = null
+    override suspend fun placeBefore() = before
     override suspend fun letIn(computer: Computer) {
         fails?.let { throw it }
         let++
@@ -419,6 +421,13 @@ class DataScreensTest {
         openDesk(held, local = GivenComputer(), gate = GateWith(account)) {
             press("What is left to do")
             press("Start my agents here…")
+            see("Close it there first.")
+            assertFalse(has("leaves your account"))
+            press("Not yet")
+            account.before = "Laptop"
+            press("Start my agents here…")
+            see("The zerohead that was here before the file leaves your account, where it is called Laptop.")
+            see("on here at once")
             press("It is off there. Start here")
             see("Your account could not be reached.")
             assertTrue(computer.params("restore.start_here").isEmpty())

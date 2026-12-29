@@ -2,6 +2,7 @@ package app.zerohead.mobile.screens.data
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Section
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One line of the list. [go] opens where it is done, and null is for what only the person can do. */
 private class ToDo(val title: String, val note: String?, val done: Boolean = false, val go: (() -> Unit)? = null)
@@ -137,9 +140,21 @@ private fun toDo(here: Here, left: RestoreChecklist, tools: List<HarnessInfo>, t
 private fun StartHereSheet(here: Here, left: RestoreChecklist, onClose: () -> Unit, started: () -> Unit) {
     val account = LocalDesk.current?.data?.account?.takeIf { it.email != null }
     val computer = here.computer
+    var before by remember { mutableStateOf<String?>(null) }
+    var looked by remember { mutableStateOf(account == null) }
+    LaunchedEffect(account) {
+        before = withTimeoutOrNull(5.seconds) { account?.placeBefore() }
+        looked = true
+    }
+    // It is not asked before everything stands there.
+    if (!looked) return
     ConfirmSheet(
         "Start your agents here?",
-        stillRunning(left.computer) + " Close it there first." + if (left.waitingTasks > 0) " ${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on here at once." else "",
+        listOfNotNull(
+            stillRunning(left.computer) + " Close it there first.",
+            "${counted(left.waitingTasks, "task")} ${if (left.waitingTasks == 1) "goes" else "go"} on here at once.".takeIf { left.waitingTasks > 0 },
+            before?.let { "The zerohead that was here before the file leaves your account, where it is called $it. This one takes its place." },
+        ).joinToString(" "),
         "It is off there. Start here", onClose, out = "Not yet",
     ) {
         // The account has to know first that they run here, so that the other computer puts its own on hold.
