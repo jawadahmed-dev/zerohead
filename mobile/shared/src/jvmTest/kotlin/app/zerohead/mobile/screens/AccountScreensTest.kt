@@ -54,12 +54,12 @@ private const val PASSWORD = "correct horse"
 
 /** What a person sees from the first start to a second device, on a phone and in a window of 1000. */
 class AccountScreensTest {
-    private class World(val dark: Boolean) {
+    private class World(val dark: Boolean, val design: String = "ashfall") {
         val scope = CoroutineScope(Dispatchers.Swing + Job())
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light", "zerohead.design" to design), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -287,6 +287,28 @@ class AccountScreensTest {
             check("news")
         }
         assertEquals(3, service.asked.count { it == "PUT /v1/me/marketing" })
+    }
+
+    @Test
+    fun newsByEmailInTheOtherLook() {
+        for (dark in listOf(true, false)) {
+            val world = World(dark, "photocopy")
+            try {
+                with(world) {
+                    val platform = device("Pixel 9")
+                    val phone = first(account(platform))
+                    onPhone(if (dark) TestLook.DARK else TestLook.LIGHT, 1000, 900, 1f, 1f, content = { ZeroheadApp(platform, phone, Dispatchers.Unconfined) }) {
+                        press("Account and devices")
+                        press("Email me news about zerohead")
+                        see("Check your email to confirm.")
+                        picture("account-news-photocopy-${if (dark) "dark" else "light"}")
+                        check("news in Photocopy")
+                    }
+                }
+            } finally {
+                world.scope.cancel()
+            }
+        }
     }
 
     @Test

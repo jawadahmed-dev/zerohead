@@ -200,6 +200,30 @@ class WorkScreensTest {
     }
 
     @Test
+    fun aLongFileIsReadInTheWindowInBothLooks() {
+        val text = List(350) { "Rule ${it + 1}." }.joinToString("\\n")
+        val waits = OFFICE + ("bot_files.get" to """{"agent_id":"a1","revision":3,"company_read":false,"files":[{"path":"memory.md","approved":"Be kind.","state":"changed","review_id":"v1","observed_hash":"h1","observed":"$text"}]}""")
+        for (design in listOf("ashfall", "photocopy")) for (look in listOf(TestLook.DARK, TestLook.LIGHT)) {
+            openDesk(waits, look, 1000, 700, chosen = mapOf("zerohead.design" to design)) {
+                team()
+                press("Ada")
+                see("Talk to")
+                scrollLast("Look at memory.md")
+                press("Look at memory.md")
+                see("Part 1 of 2")
+                assertFalse(enabled("Use it"))
+                picture("agent-file-$design-${look.file}")
+                check("a long file in $design ${look.file}")
+                press("Go on reading")
+                see("Part 2 of 2")
+                bring("This is the end.")
+                waitFor("the end to count") { enabled("Use it") }
+                check("its end in $design ${look.file}")
+            }
+        }
+    }
+
+    @Test
     fun runNowStartsOneRunForOnePress() = openDesk(OFFICE) {
         team()
         press("Bo")
