@@ -194,7 +194,7 @@ private fun PlainPanel(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
             else Box(Modifier.weight(1f))
-            IconButton(Lucide.X, if (onboarding) "Close" else "Close model picker", enabled = !busy, onClick = close)
+            IconButton(Lucide.X, if (onboarding || desk) "Close" else "Close model picker", enabled = !busy, onClick = close)
         }
         Hairline()
         Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())

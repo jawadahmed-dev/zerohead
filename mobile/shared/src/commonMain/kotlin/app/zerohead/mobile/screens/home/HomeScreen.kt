@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +43,7 @@ import app.zerohead.mobile.data.install
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.views
 import app.zerohead.mobile.icons.Icon
+import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.NEEDS_SHOWN
 import app.zerohead.mobile.lib.Need
@@ -108,8 +111,14 @@ fun HomeScreen(here: Here) {
     var sheet by remember { mutableStateOf<HomeSheet?>(null) }
     val toRead = all.inbox.value?.items.orEmpty().count { it.toRead }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        fun part(key: String, content: @Composable ColumnScope.() -> Unit) = item(key) { Column(Modifier.padding(horizontal = 12.dp), content = content) }
+    val desk = Zh.desk
+    val list = rememberLazyListState()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // In a window the scene is a picture on the page, and its two lists stand beside each other.
+    val sides = if (!desk) 0.dp else maxOf(20.dp, (maxWidth - 1240.dp) / 2)
+    val two = desk && maxWidth - sides * 2 >= 700.dp
+    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(start = sides, end = sides, top = if (desk) 16.dp else 0.dp, bottom = 24.dp)) {
+        fun part(key: String, content: @Composable ColumnScope.() -> Unit) = item(key) { Column(Modifier.padding(horizontal = if (desk) 0.dp else 12.dp), content = content) }
 
         item(key = "say") {
             val sentence = result?.let { homeSentence(it, all::nameOf, now) }
@@ -155,22 +164,27 @@ fun HomeScreen(here: Here) {
                 if (result.needs.size > NEEDS_SHOWN) PlainButton(if (showAll) "Show fewer" else "Show all ${result.needs.size}", Modifier.padding(top = 8.dp)) { showAll = !showAll }
             }
         }
-        if (result.running.isNotEmpty()) {
-            part("running") {
-                Label("Working now")
-                for (run in result.running) RunningRow(here, run)
-            }
+        val running: @Composable ColumnScope.() -> Unit = {
+            Label("Working now")
+            for (run in result.running) RunningRow(here, run)
         }
 
         // A run that is a card above is not said a second time below.
         val carded = result.needs.mapNotNull { need -> (need as? Need.FailedRun)?.run?.id ?: (need as? Need.ToApprove)?.approval?.runId }.toSet()
         val done = finishedToday(all.runs.value.orEmpty().filter { it.id !in carded }, now)
-        if (done.isNotEmpty() || (result.needs.isEmpty() && result.running.isEmpty())) {
-            part("done") {
-                Label("Finished today")
-                if (done.isEmpty()) Note("Nothing has finished today.", Modifier.padding(vertical = 8.dp))
-                for (run in done) FinishedRow(here, run)
+        val finished: @Composable ColumnScope.() -> Unit = {
+            Label("Finished today")
+            if (done.isEmpty()) Note("Nothing has finished today.", Modifier.padding(vertical = 8.dp))
+            for (run in done) FinishedRow(here, run)
+        }
+        if (two && result.running.isNotEmpty() && done.isNotEmpty()) part("work") {
+            Row(horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+                Column(Modifier.weight(1f), content = running)
+                Column(Modifier.weight(1f), content = finished)
             }
+        } else {
+            if (result.running.isNotEmpty()) part("running", running)
+            if (done.isNotEmpty() || (result.needs.isEmpty() && result.running.isEmpty())) part("done", finished)
         }
         if (toRead > 0) part("read") { TextLink("$toRead ${if (toRead == 1) "update" else "updates"} to read", style = Zh.type.button) { here.sections.open(Section.INBOX) } }
         views.value?.takeIf { it.isNotEmpty() }?.let { saved ->
@@ -179,6 +193,9 @@ fun HomeScreen(here: Here) {
                 ListCard { saved.forEachIndexed { at, view -> ListRow(view.title, null, { here.go(ViewRoute(view.id)) }, line = at < saved.lastIndex) } }
             }
         }
+    }
+
+    if (desk) Bar(list)
     }
 
     val close = { sheet = null }
@@ -201,7 +218,7 @@ internal fun Slip(say: AnnotatedString, meta: AnnotatedString, first: Boolean, a
             MarkdownText(preview)
         }
         if (first) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            MainButton(action, Modifier.weight(1f), onClick = onClick)
+            MainButton(action, if (Zh.desk) Modifier else Modifier.weight(1f), onClick = onClick)
             more?.invoke()
         } else Actions {
             OutlineButton(action, onClick = onClick)

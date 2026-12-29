@@ -118,7 +118,7 @@ class LayoutTest {
         // Under a dialog no other key of the app does anything.
         key(at, Key.N, control = true)
         assertFalse(has("Give it to"))
-        key(at, Key.Escape)
+        escape()
         gone("Type to find a screen")
         assertTrue(has("Order the parts"))
         key(at, Key.Slash, control = true)

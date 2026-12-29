@@ -44,6 +44,20 @@ internal fun Modifier.arrowKeys(): Modifier {
     }.focusRequester(here).focusable()
 }
 
+/** The arrow keys go from a box to what was found for it, also while something is typed in the box. */
+@Composable
+internal fun Modifier.arrowsThrough(): Modifier {
+    val keys = LocalDesk.current?.keys ?: return this
+    val focus = LocalFocusManager.current
+    return onPreviewKeyEvent {
+        when {
+            keys.pressed(Shortcut.DOWN, it) -> true.also { val _ = focus.moveFocus(FocusDirection.Next) }
+            keys.pressed(Shortcut.UP, it) -> true.also { val _ = focus.moveFocus(FocusDirection.Previous) }
+            else -> false
+        }
+    }
+}
+
 /**
  * A dialog on a computer: the focus starts on its first field, or for a question on the way out, and
  * Ctrl+Enter presses its main button from anywhere in it. Esc is the dialog's own.

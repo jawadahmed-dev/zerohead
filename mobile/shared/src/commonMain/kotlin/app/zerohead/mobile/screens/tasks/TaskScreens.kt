@@ -1,9 +1,18 @@
 package app.zerohead.mobile.screens.tasks
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +31,9 @@ import app.zerohead.mobile.data.rememberRunLog
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.dropFiles
+import app.zerohead.mobile.desktop.pasteFiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.RunStory
 import app.zerohead.mobile.lib.actorWords
@@ -76,9 +88,10 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.parts.rich
 import app.zerohead.mobile.screens.approvals.ApprovalRoute
 import app.zerohead.mobile.screens.approvals.ApproveSheet
-import app.zerohead.mobile.screens.inbox.InboxRow
 import app.zerohead.mobile.screens.browser.BrowserNow
+import app.zerohead.mobile.screens.chats.DropHint
 import app.zerohead.mobile.screens.inbox.InboxAnswer
+import app.zerohead.mobile.screens.inbox.InboxRow
 import app.zerohead.mobile.screens.inbox.MarkInboxTarget
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.shared.AddFilesButton
@@ -90,6 +103,7 @@ import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shared.rememberFiles
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 @Composable
 fun TaskScreen(here: Here, id: String) {
@@ -116,7 +130,9 @@ fun TaskScreen(here: Here, id: String) {
     val work = rememberWork()
     val changing = rememberWork()
     val files = rememberFiles(here, "task-comment/$id")
-    var text by rememberSaveable { mutableStateOf("") }
+    val drafts = LocalDesk.current?.drafts
+    var text by rememberSaveable { mutableStateOf(drafts?.get("task/$id").orEmpty()) }
+    if (drafts != null) LaunchedEffect(text) { drafts.set("task/$id", text) }
     var notice by rememberSaveable { mutableStateOf<String?>(null) }
     var stopping by remember { mutableStateOf<Run?>(null) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -189,6 +205,8 @@ fun TaskScreen(here: Here, id: String) {
             refresh()
         }
     }
+    var over by remember { mutableStateOf(false) }
+    WithRounds(rounds, selected, here.all.now, { roundPick = it.toString() }, Modifier.dropFiles(shown != null && !work.busy, { over = it }, files::select)) { beside ->
     Screen(here.onBack, dock = if (shown == null || shown.kind == "chat") null else ({
         Dock {
             val reopen = shown.status == "done" && assignee != null && shown.kind != "personal"
@@ -205,7 +223,7 @@ fun TaskScreen(here: Here, id: String) {
             Trouble(work.error)
             PickedFiles(files)
             WriteBox(text, { text = it; notice = null }, "Write to this task", if (assignee != null && shown.open) "Write to ${assignee.name} about this task" else "Write a comment on this task",
-                "Send", busy = work.busy || files.busy, actions = {
+                "Send", Modifier.pasteFiles(!work.busy, files::select), busy = work.busy || files.busy, actions = {
                     AddFilesButton(files, enabled = !work.busy)
                     DictateButton(here, enabled = !work.busy) { text = appendDictation(text, it) }
                 },
@@ -259,8 +277,8 @@ fun TaskScreen(here: Here, id: String) {
             }
             occasion.value?.occasion?.let { steps -> item("steps") { OccasionSteps(here, steps, id) { occasion.refresh() } } }
             if (current.kind != "personal") item("browser") { BrowserNow(here, who) }
-            if (rounds.isNotEmpty()) item {
-                Fold("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", past, { past = it }, Modifier.padding(top = 14.dp)) {
+            if (rounds.isNotEmpty() && (!beside || !newest)) item {
+                if (!beside) Fold("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", past, { past = it }, Modifier.padding(top = 14.dp)) {
                     for (at in rounds.indices.reversed()) Choice("Round ${at + 1} · ${clockTime(rounds[at].at, here.all.now)}",
                         rounds[at].request.replace(Regex("\\s+"), " ").trim().take(120).ifEmpty { null }, at == selected) {
                         roundPick = at.toString()
@@ -380,6 +398,8 @@ fun TaskScreen(here: Here, id: String) {
             }
         }
     }
+    if (over) DropHint()
+    }
     stopping?.let { run ->
         ConfirmSheet("Stop ${here.all.nameOf(run.agentId)}’s run?", "It ends now. What it changed so far stays.", "Stop the run", { stopping = null }, calm = true) {
             api.runs.cancel(run.id)
@@ -394,6 +414,27 @@ fun TaskScreen(here: Here, id: String) {
             approving = null
             approvals.refresh()
             refresh()
+        }
+    }
+}
+
+/**
+ * In a wide window the rounds stand beside the task, newest first (`.task-side`), and [content] is
+ * told so. Anywhere else it has them in its own list.
+ */
+@Composable
+private fun WithRounds(rounds: List<TaskRound>, selected: Int, now: Long, pick: (Int) -> Unit, modifier: Modifier, content: @Composable BoxScope.(beside: Boolean) -> Unit) {
+    if (!Zh.desk) return Box(Modifier.fillMaxSize()) { content(false) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth < 960.dp || rounds.isEmpty()) return@BoxWithConstraints content(false)
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f).fillMaxHeight()) { content(true) }
+            Column(Modifier.width(300.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 8.dp, end = 24.dp, top = 40.dp, bottom = 24.dp)) {
+                Label("What happened", top = 0.dp)
+                for (at in rounds.indices.reversed()) Choice(
+                    "Round ${at + 1} · ${clockTime(rounds[at].at, now)}", rounds[at].request.replace(Regex("\\s+"), " ").trim().take(120).ifEmpty { null }, at == selected,
+                ) { pick(at) }
+            }
         }
     }
 }
