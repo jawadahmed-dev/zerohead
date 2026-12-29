@@ -3,6 +3,8 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.Agent
 import app.zerohead.mobile.model.Run
 import app.zerohead.mobile.model.Task
+import app.zerohead.mobile.data.words
+import app.zerohead.mobile.rpc.ApiError
 
 /* Why an agent starts nothing, as `agentHolds` of `web/src/lib/governance.ts` says it. */
 
@@ -95,4 +97,12 @@ fun introductionUnderway(agent: Agent, tasks: List<Task>, runs: List<Run>, held:
     val its = runs.filter { it.agentId == agent.id && it.taskId == task.id }
     val going = its.count { it.status == "queued" || it.status == "running" }
     return going > 0 && (task.kind != "chat" || going == its.size)
+}
+
+/** Why a run was refused, with what ends it where a budget is the reason (`runNowErrorMessage`). */
+fun runRefusal(problem: Throwable, now: Long): String = when ((problem as? ApiError)?.code) {
+    "budget_fault" -> "Spend could not be recorded for this company, so no run can start. Open Spending to review the fault and acknowledge it. Missing spend is not reconstructed."
+    "budget_exceeded" -> "${problem.message.orEmpty().trim().ifEmpty { "A monthly budget holds this agent." }} It stays held until the month rolls over (${utcWords(utcMonthStart(now, 1))}) " +
+        "or you raise or remove the budget, or lower the amount held back per run, on Spending."
+    else -> problem.words()
 }

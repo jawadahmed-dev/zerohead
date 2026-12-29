@@ -147,6 +147,9 @@ class Overview internal constructor(
     fun proposalAgent(proposal: String): String? =
         ownProposals.value.value.orEmpty().entries.firstOrNull { (_, all) -> all.any { it.id == proposal } }?.key
 
+    /** How many pages wait for him in the memory of this agent alone. */
+    fun ownProposalsOf(agent: String): Int = ownProposals.value.value.orEmpty()[agent].orEmpty().size
+
     /** Null until everything it is made of has answered. */
     val result: AgentsStateResult? by derivedStateOf {
         if (!needed.all { it.settled } || !ownProposals.value.settled) return@derivedStateOf null
