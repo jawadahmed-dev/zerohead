@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.blockersWords
+import app.zerohead.mobile.lib.openRouterModel
 import app.zerohead.mobile.lib.subtasksWords
 import app.zerohead.mobile.lib.taskDescendants
 import app.zerohead.mobile.lib.unblockedBy
@@ -156,7 +157,9 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () 
                     patch {
                         assign(target)
                         val nextAgent = here.all.agentList.firstOrNull { it.id == target }
-                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process")) {
+                        // The same tool with another provider has other models too.
+                        if (assignee?.adapter != nextAgent?.adapter || nextAgent?.adapter in setOf("http", "process") ||
+                            (assignee?.let { openRouterModel(it) } == null) != (nextAgent?.let { openRouterModel(it) } == null)) {
                             if (task.modelOverride != null) put("model_override", null as String?)
                             if (task.effortOverride != null) put("effort_override", null as String?)
                         }
