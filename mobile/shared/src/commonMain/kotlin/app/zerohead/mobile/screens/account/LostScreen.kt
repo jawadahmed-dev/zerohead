@@ -32,6 +32,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.KeepScreenPrivate
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
@@ -76,6 +77,7 @@ internal fun LostScreen(account: Account, platform: Platform, entering: Entering
 
 @Composable
 private fun TypeCode(entering: Entering, typed: String, onTyped: (String) -> Unit, onList: (TrustList) -> Unit) = Card(pad = 20.dp) {
+    KeepScreenPrivate()
     val work = rememberWork { it.accountTrouble() }
     fun go() = work.run { onList(entering.checkCode(typed)) }
     Head("Type your recovery code", "The 30 letters and digits you saved when the account was made, or later. Large or small letters and dashes do not matter.")

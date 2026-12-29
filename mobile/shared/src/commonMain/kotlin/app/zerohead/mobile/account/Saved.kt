@@ -41,7 +41,10 @@ data class SavedMembership(
     val sent: SavedSent? = null,
     /** The zerohead beside this app is in the list, and has not been told yet. */
     val attach: SavedAttach? = null,
-)
+) {
+    // Credentials never get into a log or a crash report, here and below.
+    override fun toString() = "SavedMembership(service=$service, deviceId=$deviceId, entries=${entries.size})"
+}
 
 /** Signed entries on their way, with all that is needed to send the same bytes again (PROTOCOL.md §17.3). */
 @Serializable
@@ -55,11 +58,15 @@ data class SavedSent(
     val session: String? = null,
     /** What to remember when they make a new recovery code. */
     val recovery: SavedRecovery? = null,
-)
+) {
+    override fun toString() = "SavedSent(number=$number, entries=${entries.size})"
+}
 
 /** A computer's own credential, which the service says once. */
 @Serializable
-data class SavedAttach(val computerId: String, val credential: String)
+data class SavedAttach(val computerId: String, val credential: String) {
+    override fun toString() = "SavedAttach($computerId)"
+}
 
 /** The recovery code that was made here. [key] is its public half, so another device's new code is noticed. */
 @Serializable
@@ -90,6 +97,8 @@ internal data class Begun(
     val shown: Boolean = false,
     val savedAt: Long? = null,
 ) {
+    override fun toString() = "Begun($kind, entries=${entries.size})"
+
     enum class Kind { START, RECOVER, RESTART }
 }
 
@@ -108,7 +117,9 @@ internal data class SavedJoin(
     val computer: SavedAttach? = null,
     val accountId: String,
     val answer: SavedAnswer,
-)
+) {
+    override fun toString() = "SavedJoin(list=${answer.listId})"
+}
 
 /** What the other side said first. [name] is the list's for [approver], and [since] is when the list began. */
 @Serializable
@@ -149,7 +160,7 @@ internal class FreshDevice(val record: DeviceRecord, val key: SigningKey)
 internal suspend fun Platform.freshDevice(why: String): FreshDevice {
     accountKeys.delete()
     signingKeys.delete()
-    val key = signingKeys.loadOrCreate(why)
+    val key = signingKeys.createNew(why)
     return FreshDevice(DeviceRecord(key.publicKey.toHex(), accountKeys.loadOrCreate().publicKey.toHex(), recordName(deviceName), system), key)
 }
 

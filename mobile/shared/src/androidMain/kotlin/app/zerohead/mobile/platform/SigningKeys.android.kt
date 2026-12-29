@@ -1,5 +1,6 @@
 package app.zerohead.mobile.platform
 
+import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -10,12 +11,13 @@ import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import android.security.keystore.UserNotAuthenticatedException
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.rawSignature
+import java.lang.ref.WeakReference
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
@@ -30,7 +32,7 @@ import kotlinx.coroutines.withContext
 private const val ALIAS = "zerohead.account.sign"
 
 /** How long the key signs after the person said yes. */
-private const val SECONDS = 15
+private const val SECONDS = 5
 
 /**
  * The key that signs the list of devices, in the phone's own security chip where it has one. Android
@@ -41,22 +43,33 @@ private const val SECONDS = 15
 internal class AndroidSigningKeys(private val context: Context) : SigningKeyStore {
     private val lock = Mutex()
 
+    /** The app's own screen while it is in front. The phone asks over it and nowhere else. */
+    var front = WeakReference<Activity>(null)
+
     override suspend fun asks() = Confirmation.SCREEN_LOCK
 
-    override suspend fun loadOrCreate(why: String): SigningKey = lock.withLock {
+    override suspend fun load(why: String): SigningKey? = lock.withLock { withContext(Dispatchers.IO) { find(why) } }
+
+    override suspend fun createNew(why: String): SigningKey = lock.withLock {
         withContext(Dispatchers.IO) {
-            val store = store()
-            if (!store.containsAlias(ALIAS)) {
-                // Without a lock on the screen there is nobody the key could ask for.
-                if (!context.getSystemService(KeyguardManager::class.java).isDeviceSecure) throw SigningRefused.noLock()
-                try {
-                    make(strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE))
-                } catch (_: StrongBoxUnavailableException) {
-                    make(strongBox = false)
-                }
+            if (store().containsAlias(ALIAS)) throw SigningRefused.failed("There is a key on this phone already that zerohead did not make now. Try again.")
+            // Without a lock on the screen there is nobody the key could ask for.
+            if (!context.getSystemService(KeyguardManager::class.java).isDeviceSecure) throw SigningRefused.noLock()
+            val chip = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+            try {
+                make(strongBox = chip)
+            } catch (error: ProviderException) {
+                // Some phones name a chip that then cannot do it, or is full. The phone's other key store can.
+                if (!chip) throw error
+                make(strongBox = false)
             }
-            AskedKey(context, why, store.getKey(ALIAS, null) as PrivateKey, store.getCertificate(ALIAS).publicKey as ECPublicKey)
+            checkNotNull(find(why))
         }
+    }
+
+    private fun find(why: String): SigningKey? = store().run {
+        val private = getKey(ALIAS, null) as? PrivateKey ?: return null
+        AskedKey({ front.get() }, why, private, getCertificate(ALIAS).publicKey as ECPublicKey)
     }
 
     override suspend fun delete() = lock.withLock {
@@ -71,6 +84,8 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
                     .setDigests(KeyProperties.DIGEST_SHA256)
                     .setUserAuthenticationRequired(true)
                     .setUserAuthenticationParameters(SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                    // The screen lock is enough for it anyway, so another finger must not end a trusted phone.
+                    .setInvalidatedByBiometricEnrollment(false)
                     .setIsStrongBoxBacked(strongBox)
                     .build(),
             )
@@ -79,7 +94,7 @@ internal class AndroidSigningKeys(private val context: Context) : SigningKeyStor
     }
 }
 
-private class AskedKey(private val context: Context, private val why: String, private val private: PrivateKey, public: ECPublicKey) : SigningKey {
+private class AskedKey(private val front: () -> Activity?, private val why: String, private val private: PrivateKey, public: ECPublicKey) : SigningKey {
     override val publicKey: ByteArray = byteArrayOf(0x04) + public.w.affineX.toFixed32() + public.w.affineY.toFixed32()
 
     override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
@@ -103,7 +118,12 @@ private class AskedKey(private val context: Context, private val why: String, pr
         }
     }
 
-    private suspend fun ask(): Unit = suspendCancellableCoroutine { waiting ->
+    private suspend fun ask() {
+        val activity = front() ?: throw SigningRefused.failed("Open zerohead on this phone, then try again.")
+        ask(activity)
+    }
+
+    private suspend fun ask(context: Activity): Unit = suspendCancellableCoroutine { waiting ->
         val cancel = CancellationSignal()
         waiting.invokeOnCancellation { cancel.cancel() }
         BiometricPrompt.Builder(context)

@@ -308,8 +308,7 @@ class Member internal constructor(
                 if (state.value.list.head == before.head) throw error
                 continue
             }
-            val key = platform.signingKeys.loadOrCreate(why)
-            if (keyId(key.publicKey) != self) throw SigningRefused.gone()
+            val key = platform.signingKeys.load(why)?.takeIf { keyId(it.publicKey) == self } ?: throw SigningRefused.gone()
             val signed = key.signPayloads(payloads)
             // A key that signs wrongly is found here, and not by the others.
             check(signed.fold(before) { list, entry -> list.add(entry) }.head == planned.head)

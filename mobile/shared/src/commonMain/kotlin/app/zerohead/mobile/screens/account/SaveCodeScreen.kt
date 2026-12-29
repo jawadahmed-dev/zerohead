@@ -27,6 +27,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.KeepScreenPrivate
 import app.zerohead.mobile.platform.rememberKeepText
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.theme.Zh
@@ -37,6 +38,7 @@ import app.zerohead.mobile.theme.Zh
  */
 @Composable
 fun SaveCodeScreen(code: String, email: String, onDone: suspend (kept: Boolean) -> Unit) = Frame("zerohead", "Your recovery code") {
+    KeepScreenPrivate()
     val keep = rememberKeepText()
     val work = rememberWork { it.message ?: it.accountTrouble() }
     var kept by remember { mutableStateOf<String?>(null) }

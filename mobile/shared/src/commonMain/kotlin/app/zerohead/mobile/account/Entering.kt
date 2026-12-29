@@ -10,9 +10,11 @@ import app.zerohead.mobile.connect.newCredential
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.FirstEntry
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
@@ -123,6 +125,19 @@ class Entering internal constructor(
      */
     private suspend fun keys(why: String): FreshDevice? {
         fresh?.let { return it }
+        return if (mayMakeKeys()) platform.freshDevice(why).also { fresh = it } else null
+    }
+
+    /** The first entry of a list, signed with new keys. Null when the page that says so comes first. */
+    private suspend fun first(why: String, accountId: String, recoveryKey: Hex): FirstEntry? {
+        if (!mayMakeKeys()) return null
+        fresh = null
+        platform.accountKeys.delete()
+        val device = DeviceRecord("", platform.accountKeys.loadOrCreate().publicKey.toHex(), recordName(platform.deviceName), platform.system)
+        return platform.signingKeys.createFirst(why, now(), Body.Start(accountId, service.address, device, recoveryKey)).also { TrustList.start(it.entry) }
+    }
+
+    private suspend fun mayMakeKeys(): Boolean {
         // A sign-in this device had before ends here, and not earlier: its keys go now.
         platform.save<SavedMembership>(MEMBERSHIP, null)
         // What an earlier try left would say how the old key asks.
@@ -130,9 +145,9 @@ class Entering internal constructor(
         val with = platform.signingKeys.asks()
         if (with != Confirmation.SCREEN_LOCK && !agreed) {
             _step.value = EnterStep.Protect(with, null)
-            return null
+            return false
         }
-        return platform.freshDevice(why).also { fresh = it }
+        return true
     }
 
     private suspend fun next() {
@@ -182,13 +197,10 @@ class Entering internal constructor(
     // The first device
 
     private suspend fun start(accountId: String, proof: String?) {
-        val why = "Make this ${platform.noun} your first device"
-        val mine = keys(why) ?: return
         val made = freshCode(accountId)
-        val entry = TrustList.first(now(), Body.Start(accountId, service.address, mine.record, made.key)).sign(mine.key)
-        TrustList.start(entry)
+        val first = first("Make this ${platform.noun} your first device", accountId, made.key) ?: return
         code = made.words
-        goOn(Begun(Begun.Kind.START, listOf(entry.toBase64Url()), newCredential(), keyId(mine.key.publicKey), made.key, proof = proof))
+        goOn(Begun(Begun.Kind.START, listOf(first.entry.toBase64Url()), newCredential(), keyId(first.publicKey), made.key, proof = proof))
     }
 
     // Another device
@@ -287,11 +299,9 @@ class Entering internal constructor(
         stopAsking()
         val accountId = service.list(session.token).accountId
         val made = freshCode(accountId)
-        val mine = keys("Start your list of devices again") ?: return
-        val entry = TrustList.first(now(), Body.Start(accountId, service.address, mine.record, made.key)).sign(mine.key)
-        TrustList.start(entry)
+        val first = first("Start your list of devices again", accountId, made.key) ?: return
         code = made.words
-        sent { goOn(Begun(Begun.Kind.RESTART, listOf(entry.toBase64Url()), newCredential(), keyId(mine.key.publicKey), made.key), emailCode) }
+        sent { goOn(Begun(Begun.Kind.RESTART, listOf(first.entry.toBase64Url()), newCredential(), keyId(first.publicKey), made.key), emailCode) }
     }
 
     suspend fun stopRestart() {

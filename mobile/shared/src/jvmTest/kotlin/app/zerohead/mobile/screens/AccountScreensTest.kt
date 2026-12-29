@@ -14,6 +14,7 @@ import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.request
 import app.zerohead.mobile.account.until
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningRefused
 import kotlinx.coroutines.CoroutineScope
@@ -34,12 +35,12 @@ private const val PASSWORD = "correct horse"
 
 /** What a person sees from the first start to a second device, on a phone and in a window of 1000. */
 class AccountScreensTest {
-    private class World {
+    private class World(val dark: Boolean) {
         val scope = CoroutineScope(Dispatchers.Swing + Job())
         val service = StandInConnect()
         val computers = Computers(service)
 
-        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, service = service.engine, deviceName = name, system = system)
+        fun device(name: String, system: String = "android") = MemoryPlatform(SERVICE, mapOf("zerohead.theme" to if (dark) "dark" else "light"), service = service.engine, deviceName = name, system = system)
         fun account(platform: MemoryPlatform) = Account(platform, scope, computers, 5.milliseconds, { service.now() })
 
         /** Away from the screen, on the thread of the app. */
@@ -80,7 +81,7 @@ class AccountScreensTest {
     /** At phone width, with large letters, and in a window. */
     private fun world(test: World.(width: Int, scale: Float) -> Unit) {
         for ((width, scale) in listOf(360 to 1f, 360 to 1.6f, 1000 to 1f)) {
-            val world = World()
+            val world = World(dark = width != 1000)
             try {
                 world.test(width, scale)
             } finally {
@@ -231,6 +232,41 @@ class AccountScreensTest {
             platform.signingKeys.refuseMaking = null
             press("Go on")
             see("Save your recovery code")
+        }
+    }
+
+    @Test
+    fun anApprovalPasswordIsChosenAndAsked() = world { width, scale ->
+        val platform = device("Office PC", "windows")
+        val password = ApprovalPassword()
+        platform.signingKeys.password = password
+        val answers = mutableListOf<String>()
+        fun ask(new: Boolean) = scope.launch { answers += runCatching { password.ask("Approve Laptop", new) }.getOrElse { (it as SigningRefused).reason.name } }
+        shows("account-password", width, account(platform), platform, scale) {
+            see("Create your account")
+            val _ = ask(new = true)
+            see("At least 10 characters.")
+            check("choose")
+            // Nine, though the last one has two halves.
+            type("Approval password", "12345678\uD83D\uDE00")
+            press("Use this one")
+            see("It needs at least 10 characters.")
+            type("Approval password", "correct horse")
+            press("Use this one")
+            see("The two are not the same.")
+            type("Once more", "correct horse")
+            press("Use this one")
+            waitFor("the answer") { answers == listOf("correct horse") }
+            val _ = ask(new = false)
+            see("Type the approval password of this computer.")
+            press("Go back")
+            waitFor("the no") { answers.last() == "SAID_NO" }
+            val _ = ask(new = false)
+            press("I forgot it")
+            see("Nobody can reset the approval password")
+            check("forgot")
+            press("Close")
+            waitFor("the end of the key") { answers.last() == "GONE" }
         }
     }
 

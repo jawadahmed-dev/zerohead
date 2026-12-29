@@ -30,7 +30,10 @@ data class SignInOptions(val password: Boolean = true, val google: Boolean = fal
 
 /** Somebody who has signed in: enough to be let in and to change the account, and for nothing else. */
 @Serializable
-data class AccountSession(val token: String, val email: String, val google: Boolean = false)
+data class AccountSession(val token: String, val email: String, val google: Boolean = false) {
+    // A credential never gets into a log or a crash report, here and below.
+    override fun toString() = "AccountSession(google=$google)"
+}
 
 @Serializable
 data class AccountUser(val email: String, @SerialName("email_confirmed") val emailConfirmed: Boolean = false)
@@ -96,13 +99,17 @@ data class ApprovalView(
 )
 
 @Serializable
-data class AskedApproval(val id: String, val expiresAt: Long, val ticket: String)
+data class AskedApproval(val id: String, val expiresAt: Long, val ticket: String) {
+    override fun toString() = "AskedApproval($id)"
+}
 
 @Serializable
 data class AccountChanges(val head: Hex? = null, val approval: String? = null, val restart: Boolean = false, val deletion: Boolean = false)
 
 /** A computer as it was registered. Its credential is for the zerohead on it and is said once. */
-data class RegisteredComputer(val id: String, val credential: String)
+data class RegisteredComputer(val id: String, val credential: String) {
+    override fun toString() = "RegisteredComputer($id)"
+}
 
 /** The credential of a device, which it makes itself (PROTOCOL.md §18.1). */
 internal fun newCredential(): String = "zhd_" + CryptographyRandom.nextBytes(32).toBase64Url()

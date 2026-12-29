@@ -3,6 +3,7 @@ package app.zerohead.mobile
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.DeviceKeyStore
@@ -71,12 +72,19 @@ class MemorySigningKeys : SigningKeyStore {
 
     override suspend fun asks() = with
 
-    override suspend fun loadOrCreate(why: String): SigningKey {
-        val held = key ?: run {
-            refuseMaking?.let { throw it }
-            made++
-            Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }
-        }
+    /** What a store with an approval password has for the screens. */
+    override var password: ApprovalPassword? = null
+
+    override suspend fun load(why: String): SigningKey? = key?.let { asking(it, why) }
+
+    override suspend fun createNew(why: String): SigningKey {
+        check(key == null) { "somebody else's key" }
+        refuseMaking?.let { throw it }
+        made++
+        return asking(Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }, why)
+    }
+
+    private fun asking(held: SigningKey, why: String): SigningKey {
         return object : SigningKey {
             override val publicKey = held.publicKey
             override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()

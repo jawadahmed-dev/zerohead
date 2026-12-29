@@ -44,12 +44,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        app.platform.browser.resumed(this)
+        app.platform.resumed(this)
     }
 
     override fun onPause() {
         super.onPause()
-        app.platform.browser.paused()
+        app.platform.paused()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        app.platform.destroyed(this)
     }
 
     private val app get() = application as ZeroheadApplication

@@ -2,8 +2,11 @@ package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.AccountSession
+import app.zerohead.mobile.connect.AskedApproval
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.RegisteredComputer
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.P256
 import app.zerohead.mobile.crypto.fromBase64Url
@@ -440,7 +443,7 @@ class AccountTest {
         joiner.theyDiffer()
         phone.request(RequestStep.OVER)
         phone.approver!!.close()
-        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(shown, true)).sign(platform.signingKeys.loadOrCreate("test"))
+        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(shown, true)).sign(checkNotNull(platform.signingKeys.load("test")))
         service.force(entry, shown.name)
         phone.member!!.sync()
 
@@ -466,7 +469,7 @@ class AccountTest {
     /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */
     private suspend fun World.falseList(victim: Account): Pair<TrustList, List<String>> {
         val thief = World(scope).also { it.first("Pixel 9") }
-        val signer = thief.platforms.getValue("Pixel 9").signingKeys.loadOrCreate("test")
+        val signer = checkNotNull(thief.platforms.getValue("Pixel 9").signingKeys.load("test"))
         val began = checkNotNull(thief.service.list)
         val entry = began.next(began.devices.single().id, 1, Body.Device(checkNotNull(victim.member!!.state.value.self).record, true)).sign(signer)
         return began.add(entry) to thief.service.entries + entry.toBase64Url()
@@ -530,7 +533,7 @@ class AccountTest {
         joiner.theyMatch()
         val offer = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).device)
         val signer = checkNotNull(tablet.member).state.value.saved.keyId
-        val keys = platforms.getValue("Tablet").signingKeys.loadOrCreate("test")
+        val keys = checkNotNull(platforms.getValue("Tablet").signingKeys.load("test"))
         val entry = checkNotNull(service.list).next(signer, 1, Body.Device(offer, false)).sign(keys)
         service.force(entry, offer.name)
         joiner.until(JoinStep.OVER)
@@ -699,7 +702,7 @@ class AccountTest {
         assertFalse(member.state.value.saved.branch)
 
         // Another entry in the place of one it knows.
-        val key = platform.signingKeys.loadOrCreate("test")
+        val key = checkNotNull(platform.signingKeys.load("test"))
         val id = keyId(key.publicKey)
         val host = HostRecord("srv", P256.publicKey(ByteArray(32) { 5 }).let { it.joinToString("") { byte -> "%02x".format(byte) } }, "comp", 1, "PC", "linux", null)
         var forged = checkNotNull(before.second)
@@ -1045,7 +1048,7 @@ class AccountTest {
     @Test
     fun aPlainRefusalWipesNothing() = world {
         val (platform, phone) = first()
-        val key = platform.signingKeys.loadOrCreate("test").publicKey
+        val key = checkNotNull(platform.signingKeys.load("test")).publicKey
         val saved = platform.secrets.get(MEMBERSHIP)
         service.unknown = true
         assertFailsWith<Exception> { phone.look(phone.member!!) }
@@ -1055,7 +1058,7 @@ class AccountTest {
         assertEquals(Stage.SignedOut, phone.stage)
         assertTrue(phone.hasOld())
         assertEquals(saved, platform.secrets.get(MEMBERSHIP))
-        assertContentEquals(key, platform.signingKeys.loadOrCreate("test").publicKey)
+        assertContentEquals(key, checkNotNull(platform.signingKeys.load("test")).publicKey)
         // It was the service's mistake: everything goes on.
         service.unknown = false
         phone.start()
@@ -1283,7 +1286,8 @@ class AccountTest {
         platform.signingKeys.refuse = null
         desktop.entering().protect()
         assertNotNull(desktop.member)
-        assertEquals(1, platform.signingKeys.made)
+        // The key that nothing was signed with was thrown away.
+        assertEquals(2, platform.signingKeys.made)
     }
 
     @Test
@@ -1432,6 +1436,23 @@ class AccountTest {
         phone.look(phone.member!!)
         phone.openRequest()
         assertNull(accountNotice(platform))
+    }
+
+    @Test
+    fun noCredentialIsPrinted() = world {
+        val (platform, phone) = first()
+        phone.member!!.attachLater(SavedAttach("computer-1", "secret-computer"))
+        service.block = "POST /v1/trust/entries"
+        assertFailsWith<Exception> { phone.member!!.newRecoveryCode() }
+        val member = checkNotNull(platform.saved<SavedMembership>(MEMBERSHIP))
+        val session = AccountSession("secret-session", EMAIL)
+        val begun = Begun(Begun.Kind.START, listOf("entry"), "secret-device", "key", "recovery", proof = "secret-proof")
+        val join = SavedJoin("secret-ticket", "offer", "123456", 1, "secret-device", SavedAttach("computer-1", "secret-computer"), "user-1", SavedAnswer("random", "list", "head", "approver", "Pixel 9", 1))
+        val all = listOf(
+            member, member.sent, member.attach, session, begun, join, SavedEntering(session, begun, join), phone.member!!.state.value,
+            AskedApproval("approval-1", 1, "secret-ticket"), RegisteredComputer("computer-1", "secret-computer"), SignIn("secret-session", EMAIL),
+        ).map { it.toString() }
+        for (text in all) for (secret in listOf("secret", "zhd_", "123456")) assertFalse(secret in text, text)
     }
 
     @Test
