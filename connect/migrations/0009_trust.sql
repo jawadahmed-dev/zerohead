@@ -17,6 +17,42 @@ INSERT INTO trust_before SELECT id FROM user;
 
 -- Opt in only sessions issued by a direct sign-in. Old and device-code sessions are not fresh.
 ALTER TABLE session ADD COLUMN direct_sign_in INTEGER NOT NULL DEFAULT 0;
+UPDATE session SET ipAddress = NULL WHERE ipAddress IS NOT NULL;
+ALTER TABLE user ADD COLUMN password_version INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE sign_in_networks (
+  user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  network TEXT NOT NULL,
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, network)
+);
+CREATE INDEX sign_in_network_expiry ON sign_in_networks(seen_at);
+
+-- Each in-flight attempt occupies one place. Only failures keep their places.
+CREATE TABLE password_attempts (
+  id TEXT PRIMARY KEY NOT NULL,
+  network TEXT,
+  address TEXT NOT NULL,
+  unknown_network INTEGER NOT NULL,
+  pending INTEGER NOT NULL DEFAULT 0,
+  at INTEGER NOT NULL
+);
+CREATE INDEX password_attempt_network ON password_attempts(network, at);
+CREATE INDEX password_attempt_pair ON password_attempts(address, network, at);
+CREATE INDEX password_attempt_unknown ON password_attempts(address, unknown_network, at);
+CREATE INDEX password_attempt_expiry ON password_attempts(at);
+CREATE INDEX password_pending_expiry ON password_attempts(at) WHERE pending = 1;
+
+CREATE TABLE password_requests (
+  request_hash TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0,
+  known INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX password_request_user ON password_requests(user_id, expires_at);
+CREATE INDEX password_request_expiry ON password_requests(expires_at);
 
 CREATE TABLE trust_list_ids (
   user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -56,6 +92,8 @@ ALTER TABLE computers ADD COLUMN local_app_until INTEGER;
 ALTER TABLE computers ADD COLUMN attached_device_id TEXT REFERENCES devices(id) ON DELETE SET NULL;
 ALTER TABLE computers ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'waiting', 'rejoin'));
 ALTER TABLE computers ADD COLUMN reserved_by TEXT;
+ALTER TABLE computers ADD COLUMN reserved_session TEXT REFERENCES session(id) ON DELETE CASCADE;
+CREATE INDEX computers_reserved_session ON computers(reserved_session) WHERE reserved_session IS NOT NULL;
 ALTER TABLE computers ADD COLUMN first_trust_proof INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX computers_waiting ON computers(created_at) WHERE state = 'waiting';
 CREATE INDEX computers_local_app_expiry ON computers(local_app_until) WHERE local_app_until IS NOT NULL;
@@ -105,6 +143,16 @@ CREATE UNIQUE INDEX trust_approval_active ON trust_approvals(user_id) WHERE acti
 CREATE INDEX trust_approval_expiry ON trust_approvals(expires_at);
 CREATE INDEX trust_approval_session ON trust_approvals(asking_session);
 CREATE INDEX trust_approval_rate ON trust_approvals(user_id, expires_at);
+CREATE TRIGGER trust_session_ended AFTER UPDATE OF asking_session ON trust_approvals
+WHEN OLD.asking_session IS NOT NULL AND NEW.asking_session IS NULL AND NEW.active = 1
+BEGIN
+  UPDATE trust_approvals SET active = 0, state = 'cancelled', credential_hash = NULL WHERE id = NEW.id;
+END;
+CREATE TRIGGER trust_reservation_ended AFTER DELETE ON computers
+BEGIN
+  UPDATE trust_approvals SET active = 0, state = 'cancelled', credential_hash = NULL
+    WHERE user_id = OLD.user_id AND active = 1 AND requester = 'computer:' || OLD.id;
+END;
 CREATE TRIGGER trust_approval_fixed BEFORE UPDATE ON trust_approvals
 WHEN NEW.commitment IS NOT OLD.commitment
   OR (OLD.random IS NOT NULL AND NEW.random IS NOT OLD.random)
@@ -143,15 +191,27 @@ CREATE INDEX trust_waits_due ON trust_waits(at);
 CREATE INDEX trust_wait_session ON trust_waits(asking_session);
 CREATE INDEX trust_codes_expiry ON trust_codes(expires_at);
 
--- Applies to changing a known password too. An email reset also sweeps sessions and
--- any first-confirmation registrations in the post-password hook.
+-- An account made with Google may be getting its first password. Both ways of
+-- writing a password must move the version before another sign-in can finish.
+CREATE TRIGGER trust_password_set AFTER INSERT ON account WHEN NEW.password IS NOT NULL
+BEGIN
+  UPDATE user SET password_version = password_version + 1 WHERE id = NEW.userId;
+END;
 CREATE TRIGGER trust_password_changed AFTER UPDATE OF password ON account
 WHEN NEW.password IS NOT NULL AND NEW.password IS NOT OLD.password
 BEGIN
-  DELETE FROM trust_waits WHERE user_id = NEW.userId AND kind = 'restart';
+  UPDATE user SET password_version = password_version + 1 WHERE id = NEW.userId;
+END;
+CREATE TRIGGER trust_password_cleanup AFTER UPDATE OF password_version ON user
+WHEN NEW.password_version != OLD.password_version
+BEGIN
+  DELETE FROM trust_waits WHERE user_id = NEW.id;
   UPDATE trust_approvals SET active = 0, state = 'cancelled', credential_hash = NULL
-    WHERE user_id = NEW.userId AND active = 1;
-  DELETE FROM trust_codes WHERE user_id = NEW.userId;
+    WHERE user_id = NEW.id AND active = 1;
+  UPDATE trust_approvals SET requester = 'ended:' || id WHERE user_id = NEW.id AND requester LIKE 'session:%';
+  DELETE FROM computers WHERE user_id = NEW.id AND state = 'waiting' AND reserved_by LIKE 'session:%';
+  DELETE FROM trust_codes WHERE user_id = NEW.id;
+  DELETE FROM password_requests WHERE user_id = NEW.id;
 END;
 
 CREATE TABLE trust_closed (

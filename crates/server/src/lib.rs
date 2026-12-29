@@ -658,11 +658,7 @@ impl Server {
         let serving_lock = server_lock.clone();
         let serving = tokio::spawn(async move {
             let _lock = serving_lock;
-            let serve = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(stop.cancelled_owned());
+            let serve = axum::serve(listener, app).with_graceful_shutdown(stop.cancelled_owned());
             if let Err(error) = serve.await {
                 tracing::error!(%error, "the server stopped");
             }

@@ -29,12 +29,10 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn upgrade(
     State(state): State<AppState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let session = Session {
-        local: peer.ip().is_loopback(),
         here: loopback_host(&headers),
         ..Session::default()
     };
@@ -192,8 +190,6 @@ impl Drop for UnauthenticatedSocket {
 /// One connection's state.
 #[derive(Default)]
 pub(crate) struct Session {
-    /// The peer address, never the Host header, establishes loopback.
-    local: bool,
     operator: crate::operator::Drawer,
     /// Set by a successful `auth.login`.
     device: Option<DeviceId>,
@@ -204,7 +200,8 @@ pub(crate) struct Session {
     /// A session that came through the relay, from another device. It may not mint access
     /// (a code, an account link): that is done on the computer itself.
     remote: bool,
-    /// Signed in with the access file of this computer, so it may change the account.
+    /// Signed in with the access file of this computer, so it may change the account, and save
+    /// or bring back all of its data. A paired browser on this computer may not.
     local: bool,
     /// The address this server has on this computer, when the browser is on it too: the page was
     /// opened under a loopback address, which leads nowhere from another device.
@@ -1353,7 +1350,9 @@ async fn handle(
 
     if method.starts_with("backup.") || method.starts_with("restore.") {
         if session.remote || !session.local {
-            return Err(RpcError::conflict("Do this on the computer itself.").into());
+            return Err(
+                RpcError::conflict("Do this in the zerohead app on the computer itself.").into(),
+            );
         }
         still_known(&state, &device).await?;
         return crate::backup::dispatch(&state, &method, raw).await;

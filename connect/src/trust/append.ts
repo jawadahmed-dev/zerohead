@@ -6,7 +6,7 @@ import { ConnectError } from "../errors.js";
 import { approvedOffer, wrongState, type Approval } from "./approvals.js";
 import { parseEntry, TrustError, type DeviceRecord, type HostRecord } from "./entry.js";
 import { disconnect } from "./notify.js";
-import { ACTIVE, Change, checkLimit, checkNext, current, display, installations, join, MAX_ENTRIES, moved, notHere, refused, summary, verified } from "./store.js";
+import { ACTIVE, Change, checkLimit, checkNext, current, display, installations, MAX_ENTRIES, moved, notHere, refused, summary, updateHost, verified } from "./store.js";
 
 type Source =
   | { kind: "entries"; device: AccountDevice }
@@ -48,7 +48,14 @@ export async function append(env: Env, user: string, entries: unknown, source: S
   const adding = approval?.kind === "device";
   if (offer && approval) {
     if (approval.list_id !== list.id) moved(before);
-    if (entries.length !== Number(adding) + Number(!!offer.host)) notHere();
+    if (entries.length < Number(adding) + Number(!!offer.host)) notHere();
+    // A replacement can remove the device whose session reserved this very host.
+    // Claim the reservation before cascading any removed device's session, in this
+    // same guarded batch. All predicates are evaluated before any writes.
+    if (offer.host && approval.asking_session) {
+      change.write(`UPDATE computers SET reserved_session = NULL WHERE user_id = ? AND id = ?
+        AND state = 'waiting' AND reserved_session = ?`, user, offer.host.computerId, approval.asking_session);
+    }
     if (!adding && offer.device) {
       const known = list.device(offer.device.id);
       if (!known || !sameDevice(known, offer.device)) refused("offer_mismatch");
@@ -61,6 +68,10 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     throw error;
   }) : null;
   const hosts = new Map(list.hosts.map(host => [host.serverId, host.computerId]));
+  const apps = new Map(list.hosts.map(host => [host.computerId, host.app]));
+  let replaces: string | null = null;
+  const removing: string[] = [];
+  let approvedApp = false, approvedHost = false;
   for (const [index, raw] of rawEntries.entries()) {
     const { body, signer, number, previous } = preview?.entries[index] ?? await parseEntry(raw);
     if (number >= MAX_ENTRIES && !["recover", "remove_device", "remove_host"].includes(body.kind)) refused("list_full");
@@ -69,7 +80,14 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     } else if (source.kind === "recover") {
       if (index === 0 ? body.kind !== "recover" : !["host", "remove_device", "remove_host"].includes(body.kind)) notHere();
       if (index && signer !== recoveredKey) refused("unknown_signer");
-    } else if (body.kind !== (adding && index === 0 ? "device" : "host")) notHere();
+    } else if (body.kind === "remove_host" && adding) {
+      removing.push(body.computerId);
+    } else if (body.kind === "device" && adding && !approvedApp) {
+      approvedApp = true;
+      replaces = body.replaces;
+    } else if (body.kind === "host" && offer?.host && !approvedHost && (!adding || approvedApp)) {
+      approvedHost = true;
+    } else notHere();
     if (!preview && (number !== list.length || previous !== list.head)) moved(before);
     if (source.kind !== "recover" && signer !== source.device.key_id) refused("unknown_signer");
     if (!preview) {
@@ -106,14 +124,19 @@ export async function append(env: Env, user: string, entries: unknown, source: S
         if (source.kind === "recover" && (host.app !== recoveredKey || signer !== recoveredKey)) refused("not_allowed");
         const replaced = hosts.get(host.serverId);
         if (replaced === host.computerId) {
-          if (joining.has(host.computerId)) refused("computer_did_not_agree");
-          joining.set(host.computerId, host.app);
+          const agree = host.app !== null && apps.get(host.computerId) !== host.app;
+          if (agree) {
+            if (joining.has(host.computerId)) refused("computer_did_not_agree");
+            joining.set(host.computerId, host.app);
+          }
           computerId = host.computerId;
-          join(change, host, now);
+          updateHost(change, host, now, agree);
+          apps.set(host.computerId, host.app);
           break;
         }
         if (replaced) change.removeHost(replaced, number);
         hosts.set(host.serverId, host.computerId);
+        apps.set(host.computerId, host.app);
         computerId = host.computerId;
         const requester = source.kind === "recover" ? source.requester : approval?.requester ?? `device:${source.device.id}`;
         change.attach(host, requester, source.kind === "entries", now);
@@ -135,6 +158,8 @@ export async function append(env: Env, user: string, entries: unknown, source: S
       default: notHere();
     }
   }
+  if (approval && (approvedApp !== adding || approvedHost !== !!offer?.host ||
+      removing.some(id => !replaces || apps.get(id) !== replaces))) notHere();
   if (source.kind === "recover") {
     const bucket = `recover:${source.requester}`;
     if (!check) await limit(db, bucket, 10);
@@ -165,6 +190,7 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     change.write(`DELETE FROM session WHERE userId = ? AND NOT EXISTS (SELECT 1 FROM devices
       WHERE user_id = ? AND joined_session = session.id AND credential_hash IS NOT NULL)`, user, user);
     change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
+    change.write(`DELETE FROM computers WHERE user_id = ? AND state = 'waiting' AND reserved_session IS NOT NULL`, user);
   }
   change.write(`UPDATE trust_heads SET head = ?, count = ?, installations = ?, trusted = ?, recovery_id = ? WHERE user_id = ?`,
     list.head, list.length, after, list.trusted, await sha256Hex(hexDecode(list.recoveryKey)), user);

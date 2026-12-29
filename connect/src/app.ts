@@ -85,7 +85,7 @@ import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
-import { account, accountDevice, bearer as extractBearerToken, credentialDevice, limit, networkLimit, session, unauthenticated } from "./trust/access.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, limit, trustLimit, session, unauthenticated } from "./trust/access.js";
 import { discardComputer, trustRoutes, signOut } from "./trust/routes.js";
 import { display } from "./trust/store.js";
 import { MAX_TRUSTED } from "./trust/list.js";
@@ -594,7 +594,7 @@ export function createApp(options: AppOptions = {}) {
 
   app.post("/v1/sign-in/exchange", async (c) => {
     const body = await parseJsonBody(c);
-    return c.json(await exchangeCode(c.env, body["code"], body["verifier"]), 200, { "Cache-Control": "no-store" });
+    return c.json(await exchangeCode(c.env, body["code"], body["verifier"], Date.now(), clientAddress(c)), 200, { "Cache-Control": "no-store" });
   });
 
   // Android opens this address in the app. A browser shows it only when it did not.
@@ -623,7 +623,10 @@ export function createApp(options: AppOptions = {}) {
           }
         : {},
     );
-    const answer = await auth.handler(taken.request);
+    const handling = auth.handler(taken.request);
+    // Finish settling a password attempt even when the caller disconnects.
+    later(c, handling);
+    const answer = await handling;
     // A ticked box is pending until the address confirms it: one email, sent after the answer.
     const pending = created as { id: string; email: string } | null;
     if (taken.ticked && pending && answer.ok) {
@@ -653,16 +656,19 @@ export function createApp(options: AppOptions = {}) {
   app.post("/v1/password/code", async (c) => {
     const email = (await parseJsonBody(c))["email"];
     if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
-    const { send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c));
+    const { request, send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c), Date.now(), async () => {
+      if (!c.req.header("authorization") && !c.req.header("cookie")) return null;
+      return account(c).then(auth => auth.user.id, () => null);
+    });
     later(c, send());
-    return c.json({ accepted: true }, 200, { "Cache-Control": "no-store" });
+    return c.json({ sent: true, request }, 200, { "Cache-Control": "no-store" });
   });
 
   app.post("/v1/password/reset", async (c) => {
     await limit(c.env.DB, `reset:${await addressKey(c.env, "password-reset", clientAddress(c))}`, 4, 60_000);
     const body = await parseJsonBody(c);
-    await resetPassword(c.env, body["email"], body["code"], body["password"]);
-    return c.json({ reset: true }, 200, { "Cache-Control": "no-store" });
+    const cleared = await resetPassword(c.env, body);
+    return c.json({ reset: true, cleared }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---
@@ -766,7 +772,7 @@ export function createApp(options: AppOptions = {}) {
   // --- Computers (linking, listing, renaming, unlinking) ---
 
   app.post("/v1/computers", async (c) => {
-    await networkLimit(c);
+    await trustLimit(c);
     const { user, requester, sessionId } = await account(c);
     const body = await parseJsonBody(c);
     const { computer, credential } = await registerComputer(c.env.DB, {

@@ -11,15 +11,6 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
     let live = common::TestServer::start_unconnected().await;
     let home = live.server.store().root();
     live.server.store().create_company("Example").unwrap();
-    // Before the P2 merge, provide the access file with a test device of this test server.
-    if !home.join("access.json").exists() {
-        let token = live.pair("CLI").await;
-        fs::write(
-            home.join("access.json"),
-            serde_json::json!({"version":1,"url":live.url(""),"token":token}).to_string(),
-        )
-        .unwrap();
-    }
     let dest = live.dir.path().join("other");
     let file = live.dir.path().join("copy.age");
     let password = zerohead_store::new_token();
