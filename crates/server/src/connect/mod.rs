@@ -399,9 +399,7 @@ impl DevicePins for Pins {
         let pin = self.get(&hello.device_id);
         match self.state.account.judge_at_once(&hello, pin.as_deref()) {
             Some(verdict) => Box::pin(std::future::ready(verdict)),
-            None => {
-                Box::pin(async move { crate::account::judge(&self.state, hello).await })
-            }
+            None => Box::pin(async move { crate::account::judge(&self.state, hello).await }),
         }
     }
 
@@ -468,10 +466,12 @@ pub(crate) async fn supervise(state: AppState) {
         let loaded = tokio::task::spawn_blocking(move || stored::load(&home))
             .await
             .unwrap_or_else(|error| Err(format!("could not read the link file: {error}")))
-            .and_then(|link| match link.as_ref().and_then(|link| state.account.blocks(link)) {
-                Some(why) => Err(why.to_owned()),
-                None => Ok(link),
-            });
+            .and_then(
+                |link| match link.as_ref().and_then(|link| state.account.blocks(link)) {
+                    Some(why) => Err(why.to_owned()),
+                    None => Ok(link),
+                },
+            );
         if knock_at.is_some_and(|at| at <= tokio::time::Instant::now()) {
             knock_at = None;
             identity = None;
@@ -818,21 +818,21 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
         None => store.connect_session_opened(&id, &computer_id),
     });
     let device = match opened.await {
-            Ok(Ok(Some(device))) => device,
-            Ok(Ok(None)) => {
-                closer.close(4401, zerohead_link::DEVICE_REFUSED);
-                return;
-            }
-            Ok(Err(error)) => {
-                tracing::error!(%error, "could not record a Connect session");
-                closer.close(1011, "internal_error");
-                return;
-            }
-            Err(_) => {
-                closer.close(1011, "internal_error");
-                return;
-            }
-        };
+        Ok(Ok(Some(device))) => device,
+        Ok(Ok(None)) => {
+            closer.close(4401, zerohead_link::DEVICE_REFUSED);
+            return;
+        }
+        Ok(Err(error)) => {
+            tracing::error!(%error, "could not record a Connect session");
+            closer.close(1011, "internal_error");
+            return;
+        }
+        Err(_) => {
+            closer.close(1011, "internal_error");
+            return;
+        }
+    };
     let session_id = {
         let mut inner = connect.lock();
         let id = inner.next_session;

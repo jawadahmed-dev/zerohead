@@ -133,11 +133,7 @@ fn write(home: &Path, link: Option<&StoredLink>, host_keys: &HostKeys) -> std::i
 
 /// Replaces a file in the data directory through a temporary one that is this user's only from
 /// the moment it exists.
-pub fn write_private(
-    home: &Path,
-    name: &str,
-    json: &serde_json::Value,
-) -> std::io::Result<()> {
+pub fn write_private(home: &Path, name: &str, json: &serde_json::Value) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
     let temporary = home.join(format!("{name}.tmp"));
     let _ = std::fs::remove_file(&temporary);

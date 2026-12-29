@@ -21,11 +21,10 @@ use tokio::sync::Notify;
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
     AccountAttachParams, AccountBelongsTo, AccountBranch, AccountBranchDevice,
-    AccountChooseBranchParams, AccountDetachParams, AccountHostOffer,
-    AccountHostOfferParams, AccountLinkCredential, AccountState, AccountStatus,
-    AccountTrustNewListParams, AgentsHoldStatus, AgentsReleaseHoldParams, DeviceId, HoldReason,
-    InstallEvent, RpcError, TrustEntriesParams, TrustEntriesResult, TrustFollowParams,
-    TrustFollowResult, now_ms,
+    AccountChooseBranchParams, AccountDetachParams, AccountHostOffer, AccountHostOfferParams,
+    AccountLinkCredential, AccountState, AccountStatus, AccountTrustNewListParams,
+    AgentsHoldStatus, AgentsReleaseHoldParams, DeviceId, HoldReason, InstallEvent, RpcError,
+    TrustEntriesParams, TrustEntriesResult, TrustFollowParams, TrustFollowResult, now_ms,
 };
 use zerohead_link::account::{base64url, from_base64url, hash_from_hex, hex, plain_name};
 use zerohead_link::{
@@ -51,8 +50,7 @@ const ENTRIES_AT_ONCE: usize = 200;
 
 const AT_THE_COMPUTER: &str =
     "Only the zerohead app or the zerohead command on the computer itself can do this.";
-pub(crate) const APPROVE_INSTEAD: &str =
-    "This computer belongs to an account now. Sign in on the new device and approve it on one that is in the account.";
+pub(crate) const APPROVE_INSTEAD: &str = "This computer belongs to an account now. Sign in on the new device and approve it on one that is in the account.";
 
 /// The account as it is in the database, and its list, verified.
 #[derive(Clone)]
@@ -94,7 +92,11 @@ impl Current {
     fn listed_keys(&self) -> HashSet<Vec<u8>> {
         let devices = self.list.iter().flat_map(|list| list.devices());
         devices
-            .filter(|device| self.other.as_ref().is_none_or(|other| other.has_same(device)))
+            .filter(|device| {
+                self.other
+                    .as_ref()
+                    .is_none_or(|other| other.has_same(device))
+            })
             .map(|device| device.record.agree_key.to_vec())
             .collect()
     }
@@ -298,9 +300,8 @@ fn ever_keys(entries: &[Vec<u8>]) -> HashSet<Vec<u8>> {
 /// Whether this host key was ever in these entries. A key that was is never taken again.
 fn was_host_key(entries: &[Vec<u8>], key: &[u8]) -> bool {
     entries.iter().any(|entry| {
-        Entry::parse(entry).is_ok_and(
-            |read| matches!(&read.entry.body, Body::Host(host) if host.host_key == key),
-        )
+        Entry::parse(entry)
+            .is_ok_and(|read| matches!(&read.entry.body, Body::Host(host) if host.host_key == key))
     })
 }
 
@@ -312,7 +313,9 @@ fn announce(state: &AppState) {
 
 /// Ends the sessions of every device that the account as it is now does not take.
 fn close_others(state: &AppState) {
-    state.connect.close_unless(|id, key| state.account.takes(id, key));
+    state
+        .connect
+        .close_unless(|id, key| state.account.takes(id, key));
 }
 
 /// The same, and for what else such a device had here.
@@ -342,11 +345,7 @@ fn file_problem(error: String) -> RpcError {
 fn from_anywhere(method: &str) -> bool {
     matches!(
         method,
-        "account.status"
-            | "account.sync"
-            | "trust.entries"
-            | "trust.follow"
-            | "agents.hold_status"
+        "account.status" | "account.sync" | "trust.entries" | "trust.follow" | "agents.hold_status"
     )
 }
 
@@ -665,7 +664,9 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             && !list.knows(&head)
             && !accepted
         {
-            return Err(refuse("This computer has already seen a newer list than this one.").into());
+            return Err(
+                refuse("This computer has already seen a newer list than this one.").into(),
+            );
         }
 
         let identity = state.store.server_identity()?;
@@ -802,7 +803,8 @@ async fn detach(state: &AppState, p: AccountDetachParams) -> Outcome<AccountStat
 }
 
 fn trust_new_list(state: &AppState, p: AccountTrustNewListParams) -> Outcome<AccountStatus> {
-    let readable = |id: &str| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
+    let readable =
+        |id: &str| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
     if !readable(&p.account_id) || hash_from_hex(&p.list_id).is_none() {
         return Err(RpcError::invalid("account_id or list_id cannot be read").into());
     }
@@ -825,7 +827,9 @@ fn link_credential(state: &AppState) -> Outcome<AccountLinkCredential> {
 
 fn entries(state: &AppState, p: TrustEntriesParams) -> Outcome<TrustEntriesResult> {
     let entries = state.store.trust_entries()?;
-    let first = p.after.map_or(0, |after| (after as usize).saturating_add(1));
+    let first = p
+        .after
+        .map_or(0, |after| (after as usize).saturating_add(1));
     let rest = entries.get(first..).unwrap_or_default();
     Ok(TrustEntriesResult {
         entries: rest

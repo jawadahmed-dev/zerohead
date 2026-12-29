@@ -10,8 +10,8 @@ use rusqlite::Connection;
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore, mpsc};
 use zerohead_core::{
-    Actor, AdapterKind, Agent, AgentTrust, Company, Event, HoldReason, Run, RunEvent, RunOutcome, RunStatus,
-    TaskKind, TaskPriority, TaskStatus, WakeReason,
+    Actor, AdapterKind, Agent, AgentTrust, Company, Event, HoldReason, Run, RunEvent, RunOutcome,
+    RunStatus, TaskKind, TaskPriority, TaskStatus, WakeReason,
 };
 use zerohead_engine::{Engine, EngineConfig, EngineError};
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
@@ -481,7 +481,10 @@ async fn a_hold_ends_the_runs_going_only_when_asked_to() {
     f.engine.tick().await.unwrap();
     assert_eq!(f.engine.runs_going(), 1);
 
-    let hold = |stop| f.engine.hold_agents(HoldReason::Elsewhere, Some("PC"), stop);
+    let hold = |stop| {
+        f.engine
+            .hold_agents(HoldReason::Elsewhere, Some("PC"), stop)
+    };
     hold(false).await.unwrap();
     assert_eq!(f.runs()[0].status, RunStatus::Running);
     hold(true).await.unwrap();

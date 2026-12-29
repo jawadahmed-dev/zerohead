@@ -77,7 +77,10 @@ async fn call(
     if let Some(body) = body {
         request = request.json(&body);
     }
-    let response = request.send().await.map_err(|_| AccountError::Unreachable)?;
+    let response = request
+        .send()
+        .await
+        .map_err(|_| AccountError::Unreachable)?;
     let status = response.status();
     if status.is_server_error() || status.is_redirection() {
         // Two of them say something: this service sends no email, or this one did not go.
@@ -356,7 +359,10 @@ pub enum TrustAnswer {
     Page(TrustPage),
     /// The account is gone. The entries end with the one that says so. Without it this is no
     /// order: nobody signed it.
-    Closed { entries: Vec<Vec<u8>>, more: bool },
+    Closed {
+        entries: Vec<Vec<u8>>,
+        more: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -838,7 +844,13 @@ mod tests {
     fn hashes_and_keys_read_back_as_written() {
         let hash: Hash = std::array::from_fn(|at| at as u8 * 7);
         assert_eq!(hash_from_hex(&hex(&hash)), Some(hash));
-        for bad in ["", "00", &hex(&hash).to_uppercase(), &"g".repeat(64), &"é".repeat(32)] {
+        for bad in [
+            "",
+            "00",
+            &hex(&hash).to_uppercase(),
+            &"g".repeat(64),
+            &"é".repeat(32),
+        ] {
             assert_eq!(hash_from_hex(bad), None, "{bad}");
         }
         let keys = AppKeys::generate();
@@ -852,7 +864,10 @@ mod tests {
 
     #[test]
     fn a_name_cannot_write_over_what_stands_around_it() {
-        assert_eq!(plain_name("Pixel \u{202e}\u{1b}[2Kevil\u{2028}"), "Pixel [2Kevil");
+        assert_eq!(
+            plain_name("Pixel \u{202e}\u{1b}[2Kevil\u{2028}"),
+            "Pixel [2Kevil"
+        );
         assert_eq!(plain_name("Zoë’s PC"), "Zoë’s PC");
     }
 

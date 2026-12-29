@@ -38,8 +38,8 @@ pub use http::{
     sign_up_with_password, start_device_login, unlink_computer, unlink_this_computer,
 };
 pub use relay::{
-    APP_SIGN_IN_KIND, CloseDone, DEVICE_REFUSED, HookDelivery, JUDGE_TIMEOUT, Link, LinkStatus, Session,
-    SessionCloser, SessionParts, Urgency,
+    APP_SIGN_IN_KIND, CloseDone, DEVICE_REFUSED, HookDelivery, JUDGE_TIMEOUT, Link, LinkStatus,
+    Session, SessionCloser, SessionParts, Urgency,
 };
 
 const DEFAULT_HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

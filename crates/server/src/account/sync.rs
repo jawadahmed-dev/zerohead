@@ -279,13 +279,20 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     // As far as it is true. An entry that is not true after it does not hide it.
     let _ = other.follow(entries.iter().skip_while(|e| *e != fork).map(Vec::as_slice));
     let new = taken(&other, first, entries);
-    tracing::warn!("two versions of the account's list exist; a person at this computer has to choose");
+    tracing::warn!(
+        "two versions of the account's list exist; a person at this computer has to choose"
+    );
     keep_branch(state, other, first as u32, new)?;
     Ok((refusal, stop_runs))
 }
 
 /// Keeps the other version. What it says about this computer waits until it is chosen.
-fn keep_branch(state: &AppState, other: TrustList, first: u32, entries: Vec<Vec<u8>>) -> Outcome<()> {
+fn keep_branch(
+    state: &AppState,
+    other: TrustList,
+    first: u32,
+    entries: Vec<Vec<u8>>,
+) -> Outcome<()> {
     let Some(current) = state.account.current() else {
         return Ok(());
     };
@@ -293,9 +300,7 @@ fn keep_branch(state: &AppState, other: TrustList, first: u32, entries: Vec<Vec<
         other: Some(Arc::new(other)),
         ..current
     };
-    state
-        .connect
-        .close_unless(|id, key| next.takes(id, key));
+    state.connect.close_unless(|id, key| next.takes(id, key));
     let ever = ever_keys(&[state.store.trust_entries()?, entries.clone()].concat());
     let gone = state
         .store
@@ -336,7 +341,10 @@ pub(super) async fn choose(state: &AppState, head: String) -> Outcome<()> {
             let list = TrustList::clone(&other);
             take(state, list, None, fork as u32, &branch, Some(&rejects))
         } else {
-            Err(RpcError::conflict("The list changed meanwhile. Look at both versions again.").into())
+            Err(
+                RpcError::conflict("The list changed meanwhile. Look at both versions again.")
+                    .into(),
+            )
         }
     })
     .await?;
@@ -362,9 +370,7 @@ fn take(
     };
     current.list = Some(Arc::new(list));
     current.other = other;
-    state
-        .connect
-        .close_unless(|id, key| current.takes(id, key));
+    state.connect.close_unless(|id, key| current.takes(id, key));
 
     let mut holds = Vec::new();
     // Which of two versions is true is not known, so neither changes what this computer does.

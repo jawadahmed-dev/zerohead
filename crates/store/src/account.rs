@@ -242,7 +242,10 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(hash) = step.rejects {
             tx.execute("DELETE FROM trust_branch", [])?;
-            tx.execute("INSERT OR IGNORE INTO trust_rejected (hash) VALUES (?1)", [hash])?;
+            tx.execute(
+                "INSERT OR IGNORE INTO trust_rejected (hash) VALUES (?1)",
+                [hash],
+            )?;
             tx.execute("DELETE FROM trust_entries WHERE number >= ?1", [step.first])?;
         }
         let here: u32 = tx.query_row("SELECT COUNT(*) FROM trust_entries", [], |row| row.get(0))?;
@@ -531,10 +534,7 @@ mod tests {
         let (_other, two) = store();
         let identity = one.server_identity().unwrap();
         assert_eq!(identity.epoch, 1);
-        assert_ne!(
-            identity.server_id,
-            two.server_identity().unwrap().server_id
-        );
+        assert_ne!(identity.server_id, two.server_identity().unwrap().server_id);
         one.set_epoch(4).unwrap();
         drop(one);
         let again = Store::open(dir.path()).unwrap().server_identity().unwrap();
@@ -660,7 +660,10 @@ mod tests {
                 ever: &none,
             })
             .unwrap();
-        assert_eq!(store.trust_entries().unwrap(), vec![vec![1], vec![3], vec![4]]);
+        assert_eq!(
+            store.trust_entries().unwrap(),
+            vec![vec![1], vec![3], vec![4]]
+        );
         assert!(store.trust_branch().unwrap().is_empty());
         assert!(store.trust_rejected().unwrap().contains("ff"));
         assert_eq!(store.account_last().unwrap().head.as_deref(), Some("dd"));

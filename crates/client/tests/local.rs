@@ -63,7 +63,10 @@ async fn the_access_file_signs_in_and_is_sent_to_its_own_server_only() {
     assert_eq!(token("127.0.0.1:9".parse().unwrap()), None);
     drop((first, second));
     server.shutdown().await;
-    assert!(auth::load_access(&home).is_none(), "it goes with the server");
+    assert!(
+        auth::load_access(&home).is_none(),
+        "it goes with the server"
+    );
 }
 
 /// As a server from before the access file.

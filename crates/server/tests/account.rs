@@ -106,7 +106,13 @@ async fn reserve(service: &FakeService, client: &mut Client) -> (HostRecord, Str
             .await
             .unwrap();
     let computer_id = computer.computer_id.clone();
-    (HostRecord { computer_id, ..host }, computer.credential.clone())
+    (
+        HostRecord {
+            computer_id,
+            ..host
+        },
+        computer.credential.clone(),
+    )
 }
 
 fn texts(entries: &[Vec<u8>]) -> Vec<String> {
@@ -297,10 +303,7 @@ async fn only_the_access_file_may_change_the_account() {
     let mut a = Account::new().await;
     let file = access(&a.server);
     assert_eq!(file["version"], 1);
-    assert_eq!(
-        file["url"],
-        format!("http://{}", a.server.server.address())
-    );
+    assert_eq!(file["url"], format!("http://{}", a.server.server.address()));
     assert_eq!(file["server_id"], status(&mut a.client).await["server_id"]);
     let path = home(&a.server).join("access.json");
     #[cfg(unix)]
@@ -849,7 +852,10 @@ async fn data_from_a_saved_file_comes_with_a_new_key_and_the_next_epoch() {
         .hold_agents(zerohead_core::HoldReason::Export, None)
         .unwrap();
     // Each ends in its own way only, and this method says how.
-    for (reason, instead) in [("restored", "Start the agents here"), ("export", "Stop saving")] {
+    for (reason, instead) in [
+        ("restored", "Start the agents here"),
+        ("export", "Stop saving"),
+    ] {
         let release = json!({ "reason": reason });
         let refused = a.client.call("agents.release_hold", release).await;
         let refused = refused.unwrap_err();

@@ -146,7 +146,10 @@ async fn a_phone_lets_this_computer_in_and_it_signs_out_again() {
     let again = ran(&server, &["sign-in", "--url", &address]).await;
     assert!(again.contains(service.email()), "{again}");
     let devices = ran(&server, &["devices"]).await;
-    assert!(devices.contains("Phone (android), may approve others"), "{devices}");
+    assert!(
+        devices.contains("Phone (android), may approve others"),
+        "{devices}"
+    );
     assert!(devices.contains("runs agents, this computer"), "{devices}");
     let (ok, said) = Talk::start(&server, &["devices", "approve"]).end().await;
     assert!(!ok && said.contains("on your phone"), "{said}");
@@ -240,7 +243,10 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
     let commands = list.devices()[0].record.clone();
     assert!(commands.name.contains("(commands)"));
     let file = std::fs::read_to_string(home(&server).join("cli-device.json")).unwrap();
-    assert!(!file.contains(code.trim()), "the recovery code is kept nowhere");
+    assert!(
+        !file.contains(code.trim()),
+        "the recovery code is kept nowhere"
+    );
 
     // The desktop app of this PC: it asks as a device that joins the computer that is there.
     let app = TestApp::new("PC");

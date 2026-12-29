@@ -572,7 +572,10 @@ async fn while_the_agents_are_on_hold_a_due_routine_makes_nothing_and_says_so() 
         after.last_note.as_deref(),
         Some("Skipped: your agents were on hold.")
     );
-    let press = |now| rig.engine.run_routine_now(&rig.company.id, &routine.id, at(now));
+    let press = |now| {
+        rig.engine
+            .run_routine_now(&rig.company.id, &routine.id, at(now))
+    };
     assert!(matches!(
         press("2026-12-09T09:01:00Z"),
         Err(EngineError::Conflict(_))

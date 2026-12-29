@@ -249,7 +249,12 @@ impl FakeService {
     }
 
     /// Opens a channel for an app that says this about its list.
-    pub fn connect_app(&self, app: &TestApp, head: Option<Hash>, entries: &[Vec<u8>]) -> FakeChannel {
+    pub fn connect_app(
+        &self,
+        app: &TestApp,
+        head: Option<Hash>,
+        entries: &[Vec<u8>],
+    ) -> FakeChannel {
         let mut hello = json!({ "access_pass": self.access_pass(&app.device) });
         if let Some(head) = head {
             hello["trust_head"] = hex(&head).into();
@@ -492,7 +497,12 @@ async fn read(
         if removed && let Some(chain) = trust.closed.clone() {
             trust.end_seen |= !chain.is_empty() && from == chain.len();
             // Small pages, so that a computer that is far behind has to read on.
-            let page: Vec<String> = chain.iter().skip(from).take(2).map(|e| base64url(e)).collect();
+            let page: Vec<String> = chain
+                .iter()
+                .skip(from)
+                .take(2)
+                .map(|e| base64url(e))
+                .collect();
             let details = json!({ "entries": page, "more": from + 2 < chain.len() });
             return answer(Err((StatusCode::GONE, "account_closed", details)));
         }
@@ -508,8 +518,16 @@ async fn read(
     let list = inner.list_json();
     let shown = list["count"].as_u64().unwrap_or(0) as usize;
     let trust = inner.trust.lock().unwrap();
-    let all = trust.list.as_ref().map_or(&[][..], |(_, all)| &all[..shown]);
-    let page: Vec<String> = all.iter().skip(from).take(200).map(|e| base64url(e)).collect();
+    let all = trust
+        .list
+        .as_ref()
+        .map_or(&[][..], |(_, all)| &all[..shown]);
+    let page: Vec<String> = all
+        .iter()
+        .skip(from)
+        .take(200)
+        .map(|e| base64url(e))
+        .collect();
     let more = from + page.len() < shown;
     answer(Ok(json!({
         "list": list, "entries": page, "more": more, "account_id": inner.user_id,
@@ -533,7 +551,11 @@ async fn start(
         return answer(Err(UNKNOWN));
     }
     if !inner.trust.lock().unwrap().email_confirmed {
-        return answer(Err((StatusCode::FORBIDDEN, "email_not_confirmed", Value::Null)));
+        return answer(Err((
+            StatusCode::FORBIDDEN,
+            "email_not_confirmed",
+            Value::Null,
+        )));
     }
     let proven = {
         let computers = inner.computers.lock().unwrap();
@@ -654,9 +676,7 @@ async fn ask(
     Json(body): Json<Value>,
 ) -> Response {
     let known = inner.trusted_app(&headers);
-    if known.is_none()
-        && !session_ok(&headers)
-        && inner.computer_id_for_headers(&headers).is_none()
+    if known.is_none() && !session_ok(&headers) && inner.computer_id_for_headers(&headers).is_none()
     {
         return answer(Err(UNKNOWN));
     }
@@ -776,7 +796,8 @@ async fn reveal(
             asked.state = "cancelled";
             return Err((StatusCode::BAD_REQUEST, "commitment_mismatch", Value::Null));
         }
-        let new_device = Offer::parse(&offer).is_ok_and(|o| o.device.is_some()) && asked.known.is_none();
+        let new_device =
+            Offer::parse(&offer).is_ok_and(|o| o.device.is_some()) && asked.known.is_none();
         asked.credential_hash = body["credential_hash"].as_str().map(str::to_owned);
         if asked.credential_hash.is_some() != new_device {
             return Err((StatusCode::BAD_REQUEST, "invalid_request", Value::Null));

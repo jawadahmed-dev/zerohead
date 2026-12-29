@@ -12,8 +12,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use zerohead_core::{ConnectStatus, RelayState, enum_str, now_ms};
 use zerohead_link::{
-    AccountSession, ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys, poll_device_login,
-    register_computer, start_device_login, unlink_this_computer,
+    AccountSession, ConnectConfig, LinkError, LoginPoll, account_info, generate_computer_keys,
+    poll_device_login, register_computer, start_device_login, unlink_this_computer,
 };
 use zerohead_server::connect_link::{self, StoredLink};
 use zerohead_store::Store;

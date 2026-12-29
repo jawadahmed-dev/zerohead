@@ -14,13 +14,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use zerohead_client::{ClientError, RpcClient, auth};
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
-    AccountAttachParams, AccountDetachParams, AccountHostOffer, AccountHostOfferParams,
-    AccountBranch, AccountChooseBranchParams, AccountLinkCredential, AccountState, AccountStatus,
+    AccountAttachParams, AccountBranch, AccountChooseBranchParams, AccountDetachParams,
+    AccountHostOffer, AccountHostOfferParams, AccountLinkCredential, AccountState, AccountStatus,
     AccountTrustNewListParams, TrustEntriesParams, TrustEntriesResult, now_ms,
 };
 use zerohead_link::account::{
@@ -230,8 +230,7 @@ struct Local(RpcClient);
 
 impl Local {
     async fn connect(home: &Path) -> Result<Self> {
-        const NOT_RUNNING: &str =
-            "zerohead does not run here. Start it first (`zerohead service install`, or `zerohead serve`).";
+        const NOT_RUNNING: &str = "zerohead does not run here. Start it first (`zerohead service install`, or `zerohead serve`).";
         let access = auth::load_access(home).context(NOT_RUNNING)?;
         let address = access.address().context(NOT_RUNNING)?;
         match RpcClient::connect_with_token(address, &access.token).await {
@@ -564,7 +563,10 @@ async fn accept(
         return Ok(());
     };
     let same = before.account_id == account_id
-        && before.list_id.as_ref().is_none_or(|before| *before == list_id);
+        && before
+            .list_id
+            .as_ref()
+            .is_none_or(|before| *before == list_id);
     let newest = before.head.as_deref().and_then(service::hash_from_hex);
     let goes_on = newest.is_none_or(|head| list.knows(&head));
     if same && goes_on {
@@ -603,7 +605,10 @@ async fn first_trust(
     me: &service::Me,
     device: Option<CommandDevice>,
 ) -> Result<CommandDevice> {
-    println!("{} has no trusted device yet. This computer becomes the first one.", me.email);
+    println!(
+        "{} has no trusted device yet. This computer becomes the first one.",
+        me.email
+    );
     if !me.email_confirmed
         && service::send_email_code(cfg, &session.token)
             .await
@@ -694,7 +699,10 @@ fn sign_start(
             recovery_key: recovery.public_key(),
         },
     };
-    let start = device.keys.sign(&start).context("the keys cannot be used")?;
+    let start = device
+        .keys
+        .sign(&start)
+        .context("the keys cannot be used")?;
     TrustList::start(&start)?;
     // Before the service has it: a list whose only keys are lost helps nobody.
     device.start = Some(base64url(&start));
@@ -958,7 +966,10 @@ pub fn choose(home: &Path) -> Result<()> {
 
 fn print_version(one: &AccountBranch, other: &AccountBranch) {
     for device in &one.devices {
-        let known = other.devices.iter().find(|known| known.key_id == device.key_id);
+        let known = other
+            .devices
+            .iter()
+            .find(|known| known.key_id == device.key_id);
         let note = match (known, device.may_approve) {
             (None, true) => ", only in this version, may approve others",
             (None, false) => ", only in this version",
@@ -1082,9 +1093,14 @@ async fn make_way(home: &Path, mut device: CommandDevice) -> Result<()> {
     let desktop = others
         .clone()
         .any(|other| matches!(&*other.record.platform, "windows" | "macos" | "linux"));
-    if desktop && others.any(|other| other.may_approve) && leave(home, &cfg, &mut device, None).await? {
+    if desktop
+        && others.any(|other| other.may_approve)
+        && leave(home, &cfg, &mut device, None).await?
+    {
         CommandDevice::forget(home)?;
-        println!("The commands on this computer cannot approve devices any more. Your app does it now.");
+        println!(
+            "The commands on this computer cannot approve devices any more. Your app does it now."
+        );
     }
     Ok(())
 }
@@ -1149,8 +1165,8 @@ async fn let_in(
         }
         Ok(asked.clone())
     };
-    let shown = wait_for_request(cfg, &credential, |asked| Ok(unchanged(asked)?.revealed()))
-    .await?;
+    let shown =
+        wait_for_request(cfg, &credential, |asked| Ok(unchanged(asked)?.revealed())).await?;
     let (bytes, theirs) = &shown;
     if commitment(bytes, theirs) != *promised {
         bail!("the new device showed other keys than it promised. {ALARM}");
