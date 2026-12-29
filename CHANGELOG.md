@@ -10,11 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Two new looks, Ashfall and Photocopy**, each in light and dark. Ashfall is charcoal, ash and an ember for a sun. Photocopy is black, bone and one red, with your team in black and white until somebody needs you. Choose in **Settings → General → Appearance**, in the web app and on your phone. The website has both too.
-- Drag the right edge of the sidebar to make it wider. Double-click the edge to reset it.
 
 ### Changed
 
 - The green look is gone. Everybody starts with Ashfall. The terminal app has its colours too.
+
+## [0.40.0] - 2026-12-29
+
+### Added
+
+- Drag the right edge of the sidebar to make it wider. Double-click the edge to reset it.
+
+### Changed
+
+- **The desktop app follows zerohead's updates.** There is one update to think about: zerohead's, by the mode in **Settings → Updates**. Once zerohead runs a new version, the app takes the one made with it by itself, while its window is closed, without a notice of its own.
+- **A newer desktop app brings zerohead along.** When you install a new app over an older zerohead, the app asks it to update, and zerohead does so as soon as no agent is at work.
+- **Update zerohead** in the menu of the app's icon takes the place of **Check for updates**, and opens **Settings → Updates** to show how it goes.
 
 ### Fixed
 

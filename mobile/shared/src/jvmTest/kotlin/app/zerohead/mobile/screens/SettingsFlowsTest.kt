@@ -26,16 +26,16 @@ class SettingsFlowsTest {
     }
 
     @Test
-    fun updateShowsTheNotesAndWaitsForConfirmation() = openApp(SETTINGS_ANSWERS + ("update.apply" to settingsUpdate)) {
+    fun updatesAreOnlyReadOnThePhone() = openApp(SETTINGS_ANSWERS) {
         openSettings()
-        scrollTo("Update now")
-        press("Update now")
-        see("Update zerohead to 0.36.0?")
-        see("More room for notes.")
-        assertTrue(computer.params("update.apply").isEmpty())
-        picture("settings-update-confirm")
-        press("Update now")
-        sent("update.apply")
+        scrollTo("Do this on the computer itself.")
+        see("Mode: Notify. Checks every day and tells you. You press Update.")
+        // The new version's notes are there to read, without a button that updates the computer.
+        see("What's new in 0.36.0")
+        gone("Update now")
+        gone("Check now")
+        picture("settings-updates")
+        for (method in listOf("update.apply", "update.check", "update.set_mode")) assertTrue(computer.params(method).isEmpty())
     }
 
     @Test

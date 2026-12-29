@@ -214,6 +214,7 @@ async fn hear(app: &AppHandle, mut connection: server::Connection) {
     tray::say(app, &board.summary());
     if let Ok(status) = connection.call("update.status", json!({})).await {
         updates::follow(app, &status);
+        updates::bring_service(app, &mut connection).await;
     }
     if connection.api_level >= notices::NOTICES_API_LEVEL {
         let _ = connection.call("notices.listen", json!({})).await;

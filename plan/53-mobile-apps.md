@@ -46,7 +46,7 @@ A pull request that changes the web app and leaves something out here says so in
 
 Files picked for a message are dropped when its screen closes.
 
-**Stays on the computer:** the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files. **Belongs to the desktop app:** its own switch for notifications (`notices.*`).
+**Stays on the computer:** updating zerohead (Settings → Updates only reads: no Update now, Check now or mode, the owner's decision of 2026-12-29: a phone updates itself, through the stores later), the Connect account, starting a pairing code, other computers, and company bundles by path. **Belongs to a browser:** installing the web app, its reload notice, keyboard shortcuts, dropping and pasting files. **Belongs to the desktop app:** its own switch for notifications (`notices.*`).
 
 Until milestone 2 an iPhone gets notifications only from the web app on its Home Screen.
 

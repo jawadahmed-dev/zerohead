@@ -66,7 +66,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let line = PredefinedMenuItem::separator(app)?;
     let state = MenuItem::with_id(app, "state", "Starting", false, None::<&str>)?;
-    let update = item("update", "Check for updates")?;
+    let update = item("update", "Update zerohead")?;
     let login = CheckMenuItem::with_id(
         app,
         "login",
@@ -83,9 +83,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     if shown {
         entries.push(&login);
     }
-    if updates::KEY.is_some() {
-        entries.push(&update);
-    }
+    entries.push(&update);
     entries.extend([&line as &dyn tauri::menu::IsMenuItem<Wry>, &remove, &quit]);
     let menu = Submenu::with_items(app, "zerohead", true, &entries)?;
 
