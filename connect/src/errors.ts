@@ -40,6 +40,6 @@ export function errorResponse(err: ConnectError): Response {
   const wait = err.status === 429 ? err.details?.["retry_after_s"] : undefined;
   return Response.json(errorBody(err), {
     status: err.status,
-    ...(typeof wait === "number" ? { headers: { "Retry-After": String(wait) } } : {}),
+    headers: { "Cache-Control": "no-store", ...(typeof wait === "number" ? { "Retry-After": String(wait) } : {}) },
   });
 }
