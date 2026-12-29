@@ -1362,12 +1362,12 @@ async fn no_agent_starts_before_the_first_look_at_the_list() {
     let mut a = Account::with(server).await;
     let (company, agent) = working_agent(&mut a.client).await;
     // A task that waits: the hold of an export ends when the server starts again.
-    let store = a.server.server.store().clone();
-    store
-        .hold_agents(zerohead_core::HoldReason::Export, None)
-        .unwrap();
+    // Through the engine, which waits for a pass that looked before there was a hold.
+    let engine = a.server.server.engine();
+    let export = zerohead_core::HoldReason::Export;
+    engine.hold_agents(export, None).await.unwrap();
     give_task(&mut a.client, &company, &agent).await;
-    drop(store);
+    assert_eq!(runs(&mut a.client, &company).await, [""; 0]);
     let TestServer { server, dir } = a.server;
     server.shutdown().await;
     a.service.sign(
