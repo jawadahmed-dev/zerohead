@@ -140,6 +140,7 @@ impl<'a> Helper<'a> {
             Err(failure) => Some(KeyStatus {
                 public_key: None,
                 way: None,
+                ready: false,
                 wait_seconds: 0,
                 problem: detail(&failure),
             }),
@@ -148,22 +149,29 @@ impl<'a> Helper<'a> {
     }
 
     fn key_status(&self, file: KeyFile, system: Option<Way>) -> KeyStatus {
-        let (way, wait_seconds, problem) = match &file.protection {
-            Protection::Password { tries, .. } => {
-                (Some(Way::Password), tries.seconds_left((self.now)()), None)
-            }
-            other => {
-                let checked = self.system.map(|system| system.check(other));
-                let problem = checked.and_then(|checked| detail(&checked.err()?));
-                (system, 0, problem)
-            }
-        };
-        KeyStatus {
+        let mut status = KeyStatus {
             public_key: Some(file.public_key),
-            way,
-            wait_seconds,
-            problem,
-        }
+            way: Some(Way::Password),
+            ready: true,
+            wait_seconds: 0,
+            problem: None,
+        };
+        let way = match &file.protection {
+            Protection::Password { tries, .. } => {
+                status.wait_seconds = tries.seconds_left((self.now)());
+                return status;
+            }
+            Protection::Hello { .. } => Way::WindowsHello,
+            Protection::Enclave { .. } => match system {
+                Some(way @ Way::MacPassword) => way,
+                _ => Way::TouchId,
+            },
+        };
+        let checked = self.system.map(|system| system.check(&file.protection));
+        status.way = Some(way);
+        status.ready = system == Some(way) && checked == Some(Ok(()));
+        status.problem = checked.and_then(|checked| detail(&checked.err()?));
+        status
     }
 
     fn create(
@@ -430,7 +438,10 @@ mod tests {
         let key = &made["public_key"];
         assert_eq!(
             desk.status(None)["key"],
-            json!({"public_key": key, "way": "password", "wait_seconds": 0, "problem": null})
+            json!({
+                "public_key": key, "way": "password", "ready": true, "wait_seconds": 0,
+                "problem": null,
+            })
         );
         assert!(signed(&desk.sign(None, key, &[RIGHT]), key));
 
@@ -617,7 +628,9 @@ mod tests {
         // Hello is off for now: the key may come back, so it is not called gone.
         hello.off.set(true);
         let status = desk.status(Some(&keys));
-        assert_eq!(status["key"]["way"], Value::Null);
+        assert_eq!(status["ways"], json!(["password"]));
+        assert_eq!(status["key"]["way"], "windows_hello");
+        assert_eq!(status["key"]["ready"], false);
         assert_eq!(status["key"]["problem"], Value::Null);
         assert_eq!(desk.sign(Some(&keys), key, &[])["outcome"], "unavailable");
         hello.off.set(false);

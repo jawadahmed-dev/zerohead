@@ -191,8 +191,10 @@ pub(crate) enum Extra {
 pub(crate) struct KeyStatus {
     /// Null when the file cannot be read.
     pub(crate) public_key: Option<Bytes>,
-    /// Null when this computer cannot ask in the way the key needs, at least not now.
+    /// How this key asks, also when it cannot just now. Null when the file cannot be read.
     pub(crate) way: Option<Way>,
+    /// Whether this computer can ask in that way now.
+    pub(crate) ready: bool,
     /// Not zero after too many wrong passwords.
     pub(crate) wait_seconds: u64,
     /// Why it will never sign again, as far as that shows without a prompt.
