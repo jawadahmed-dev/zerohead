@@ -445,6 +445,44 @@ fn cancel_mid_write_publishes_nothing_and_keeps_other_holds() {
     assert!(holds.len() == 1 && holds[0].reason == HoldReason::SignedOut);
 }
 
+/// An app follows a save by its phase. `planning` is the look before a save, which writes nothing, so an app
+/// that sees it takes the save for one that is over.
+#[test]
+fn the_counting_of_a_save_is_part_of_the_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(temp.path().join("data")).unwrap());
+    store.create_company("Counted").unwrap();
+    let cancel = AtomicBool::new(false);
+    let said = std::cell::RefCell::new(Vec::new());
+    let progress = Progress {
+        cancelled: &cancel,
+        report: &|s| {
+            said.borrow_mut().push((s.phase, s.total_bytes, s.message));
+        },
+    };
+    plan(&store, &progress).unwrap();
+    assert_eq!(
+        said.take(),
+        [(BackupPhase::Planning, 0, "Counting files…".to_owned())]
+    );
+    export(
+        &ExportHold::take(store).unwrap(),
+        &temp.path().join("file"),
+        &zerohead_store::new_token().into(),
+        &progress,
+    )
+    .unwrap();
+    let said = said.take();
+    assert_eq!(
+        said[0],
+        (BackupPhase::Copying, 0, "Counting files…".to_owned())
+    );
+    assert_eq!(said[1].2, "Saving your data…");
+    assert!(said[1].1 > 0);
+    let phases = [BackupPhase::Copying, BackupPhase::Checking];
+    assert!(said.iter().all(|(phase, ..)| phases.contains(phase)));
+}
+
 #[test]
 fn a_missing_project_is_reported_with_its_task_and_a_linked_memory_stops_the_copy() {
     let dir = tempfile::tempdir().unwrap();
