@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.YourDataApi
 import app.zerohead.mobile.data.YourDataChanges
+import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.data.yourData
 import app.zerohead.mobile.desktop.LocalDesk
@@ -72,22 +73,30 @@ internal class PlaceData {
 }
 
 private const val WAITING = "waiting_for_runs"
-private val SAVES = setOf(WAITING, "copying", "checking")
-private val SETS_UP = setOf("restoring", "restart_needed")
+
+/** Whatever else is said means that it goes on, also what this app has never heard of. */
+private val ENDS = setOf("done", "cancelled", "failed")
+
+/** A start whose answer was lost can still be on its way for so long. */
+private val ARRIVES = 2.seconds
 
 private fun failed(why: String) = BackupStatus("failed", message = why)
 
-/** The one before may still be stopping. */
-internal suspend fun <T> whenFree(ask: suspend () -> T): T {
-    repeat(20) {
+/** The computer does one at a time, and it saves already. That is the one to show. */
+internal class AnotherSave(val saving: Saving) : Exception("zerohead saves everything to a file already. Wait until that is done.")
+
+/** The one before may still be stopping, or somebody only counts. [patient] waits for as long as that takes. */
+internal suspend fun <T> whenFree(api: YourDataApi, patient: Boolean = false, ask: suspend () -> T): T {
+    var tries = 0
+    while (true) {
         try {
             return ask()
         } catch (error: ApiError) {
-            if ("already in progress" !in error.message.orEmpty()) throw error
-            delay(500.milliseconds)
+            if ("already in progress" !in error.message.orEmpty() || (++tries > 20 && !patient)) throw error
         }
+        Saving.found(api.status())?.let { throw AnotherSave(it) }
+        delay(500.milliseconds)
     }
-    return ask()
 }
 
 /** Asks [once] after every event about a file, and every two seconds, because an event can be missed. */
@@ -112,7 +121,8 @@ private suspend fun follow(computer: Computer, going: () -> Boolean, lost: (Bool
 
 /**
  * One save to a file. The computer does it, so it goes on without this app, and all this does is
- * follow it. What was not said to be finished is never shown as if it were.
+ * follow it. What was not said to be finished is never shown as if it were, and what was not said to
+ * have ended is never called lost.
  */
 @Stable
 internal class Saving(
@@ -128,7 +138,7 @@ internal class Saving(
     var lost by mutableStateOf(false)
         private set
 
-    val going: Boolean get() = status.phase in SAVES
+    val going: Boolean get() = status.phase !in ENDS
     val waits: Boolean get() = status.phase == WAITING
     val done: Boolean get() = status.phase == "done"
 
@@ -143,12 +153,11 @@ internal class Saving(
     /** Only while it waits, and only the app that has the password can start it again. */
     val mayStopWork: Boolean get() = waits && password != null
 
-    /** The start was sent and nobody said yes, so the last save could be one from before. */
-    private var unsure = false
-    private var before: String? = null
+    /** Another one with each start. Every question and every stop names it. */
+    private var id = first.id
 
-    /** Goes up when a new one is started, so that an answer about the one before is not taken for it. */
-    private var turn = 0
+    /** The start was sent and nobody said yes. */
+    private var unsure: TimeMark? = null
     private var startsOver = false
     private var since: TimeMark? = null
     private var from = 0L
@@ -157,60 +166,73 @@ internal class Saving(
     /** When it was finished: what the file says about itself, or when this app heard of it. */
     val savedAt: Instant get() = status.report?.date?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: changed
 
-    /** Fails when the computer said no. Then nothing was started. */
+    /** Fails when the computer said no, and with [AnotherSave]. Then nothing was started. */
     suspend fun begin(api: YourDataApi, stopWork: Boolean) {
         val target = checkNotNull(file)
         val word = checkNotNull(password)
-        before = try {
-            api.status().report?.date
-        } catch (_: ApiError) {
-            null
-        }
-        turn++
+        id = newKey()
+        unsure = null
         try {
-            show(whenFree { api.save(target.path, word, stopWork) })
+            show(whenFree(api) { api.save(id, target.path, word, stopWork) })
         } catch (error: LostError) {
             if (!error.mayBeSaved) throw error
-            unsure = true
+            unsure = TimeSource.Monotonic.markNow()
             status = BackupStatus(WAITING)
         }
     }
 
-    /** Ends the work that is waited for and saves at once: the computer has no other way than to start over. */
+    suspend fun stop(api: YourDataApi) {
+        val _ = api.cancel(id)
+    }
+
+    /**
+     * Ends the work that is waited for and saves at once: the computer has no other way than to start over.
+     * When it cannot be asked this fails, and the save goes on as it was.
+     */
     suspend fun stopWork(api: YourDataApi) {
-        turn++
         startsOver = true
         try {
-            api.cancel()
-            var now = api.status()
-            while (now.phase in SAVES) {
+            var now = api.cancel(id)
+            while (now.id == id && now.phase !in ENDS) {
                 delay(300.milliseconds)
-                now = api.status()
+                now = api.status(id)
             }
-            if (now.phase == "cancelled") begin(api, stopWork = true) else take(now, turn)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            status = failed("The work was not stopped and nothing was saved. ${error.words()}")
+            if (now.id != id || now.phase != "cancelled") return take(now)
+            try {
+                begin(api, stopWork = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                end("It was not started again, and nothing was saved. ${error.words()}")
+            }
         } finally {
             startsOver = false
         }
     }
 
     suspend fun watch(computer: Computer) = follow(computer, { going }, { lost = it }) {
-        val mine = turn
-        if (!startsOver) take(computer.yourData.status(), mine)
+        if (startsOver) return@follow
+        val mine = id
+        val next = computer.yourData.status(mine)
+        // It can be started over while this is asked, and then the answer is about the one before.
+        if (!startsOver && mine == id) take(next)
     }
 
-    private fun take(next: BackupStatus, mine: Int) {
-        if (mine != turn) return
-        if (next.phase in SAVES) unsure = false
+    private fun take(next: BackupStatus) {
+        val sent = unsure
         when {
-            next.phase == "idle" || next.phase == "planning" -> status = failed(if (unsure) "zerohead did not start. Nothing was saved. Try again." else "zerohead stopped before the file was finished. Nothing was saved. Try again.")
-            unsure && next.phase == "done" && next.report?.date == before -> status = failed("zerohead did not start. Nothing was saved. Try again.")
-            else -> show(next)
+            next.id == id -> {
+                unsure = null
+                show(next)
+            }
+            sent == null -> end("zerohead stopped before the file was finished. Nothing was saved. Try again.")
+            sent.elapsedNow() > ARRIVES -> end("zerohead did not start. Nothing was saved. Try again.")
         }
-        if (!going) password = null
+    }
+
+    private fun end(why: String) {
+        status = failed(why)
+        password = null
     }
 
     private fun show(next: BackupStatus) {
@@ -235,7 +257,7 @@ internal class Saving(
 
     companion object {
         /** One that goes on already, or null. */
-        fun found(status: BackupStatus): Saving? = if (status.phase in SAVES) Saving(null, first = status) else null
+        fun found(status: BackupStatus): Saving? = if (status.kind == "save" && status.phase !in ENDS) Saving(null, first = status) else null
     }
 }
 
@@ -248,7 +270,7 @@ internal class SettingUp(first: BackupStatus = BackupStatus("restoring")) {
     var lost by mutableStateOf(false)
         private set
 
-    val going: Boolean get() = status.phase in SETS_UP
+    val going: Boolean get() = status.phase !in ENDS
     val restarts: Boolean get() = status.phase == "restart_needed"
     val done: Boolean get() = status.phase == "done"
     val problem: String? get() = when {
@@ -257,30 +279,42 @@ internal class SettingUp(first: BackupStatus = BackupStatus("restoring")) {
         else -> status.message.ifBlank { "It did not work. This computer is as it was." }
     }
 
+    private val id = first.id.ifEmpty { newKey() }
+    private var unsure: TimeMark? = null
+
     /** Fails when the computer said no. Then nothing was changed. */
     suspend fun begin(api: YourDataApi, file: ChosenFile, password: String, replace: Boolean) {
         try {
-            status = whenFree { api.setUp(file.path, password, replace) }
+            status = whenFree(api) { api.setUp(id, file.path, password, replace) }
         } catch (error: LostError) {
             if (!error.mayBeSaved) throw error
+            unsure = TimeSource.Monotonic.markNow()
         }
     }
 
+    suspend fun stop(api: YourDataApi) {
+        val _ = api.cancel(id)
+    }
+
     suspend fun watch(computer: Computer) = follow(computer, { going }, { lost = it }) {
-        val next = computer.yourData.status()
+        val next = computer.yourData.status(id)
+        if (next.id == id) {
+            unsure = null
+            status = next
+            return@follow
+        }
         // After its new start zerohead knows of no job any more, and its list says how it went.
-        status = if (next.phase in SETS_UP || next.phase == "failed" || next.phase == "cancelled") next else {
-            val list = computer.yourData.checklist()
-            when {
-                list.problem != null -> failed("Setting up did not finish. What was here before is back in its place.")
-                list.computer.isNotEmpty() -> BackupStatus("done")
-                else -> failed("zerohead did not start with it. This computer is as it was. Try again.")
-            }
+        val list = computer.yourData.checklist()
+        val arrives = unsure?.let { it.elapsedNow() <= ARRIVES } == true
+        when {
+            list.problem != null -> status = failed("Setting up did not finish. What was here before is back in its place.")
+            list.computer.isNotEmpty() -> status = BackupStatus("done")
+            !arrives -> status = failed("zerohead did not start with it. This computer is as it was. Try again.")
         }
     }
 
     companion object {
-        fun found(status: BackupStatus): SettingUp? = if (status.phase in SETS_UP) SettingUp(status) else null
+        fun found(status: BackupStatus): SettingUp? = if (status.kind == "restore" && status.phase !in ENDS) SettingUp(status) else null
     }
 }
 

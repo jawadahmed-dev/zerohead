@@ -26,6 +26,7 @@ import app.zerohead.mobile.data.ConnectorChanges
 import app.zerohead.mobile.data.RunChanges
 import app.zerohead.mobile.data.connectors
 import app.zerohead.mobile.data.install
+import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.data.yourData
@@ -97,20 +98,24 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
     var tries by remember { mutableIntStateOf(0) }
     LaunchedEffect(api, tries) {
         problem = null
+        val look = newKey()
         var over = false
         try {
-            // One can go on that was started before this app was opened.
-            val found = Saving.found(api.status())
-            if (found != null) mine.saving = found else plan = whenFree { api.plan() }
+            // One can go on that was started before this app was opened, or by somebody else.
+            Saving.found(api.status())?.let { throw AnotherSave(it) }
+            plan = whenFree(api, patient = true) { api.plan(look) }
             over = true
         } catch (error: CancellationException) {
             throw error
+        } catch (other: AnotherSave) {
+            over = true
+            mine.saving = other.saving
         } catch (error: Exception) {
             over = true
             problem = error.words()
         } finally {
             // Closed while it still counts. Nobody needs the answer.
-            if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel() } }
+            if (!over) withContext(NonCancellable) { val _ = runCatching { api.cancel(look) } }
         }
     }
 
@@ -145,8 +150,12 @@ private fun SaveForm(computer: Computer, place: String, data: DataDesk, mine: Pl
         if (plan == null || chosen == null || wrongFile != null || wrongWord != null || wrongAgain != null) return
         work.run {
             val next = Saving(chosen, word)
-            next.begin(api, stop)
-            mine.saving = next
+            mine.saving = try {
+                next.begin(api, stop)
+                next
+            } catch (other: AnotherSave) {
+                other.saving
+            }
         }
     }
 
@@ -198,7 +207,7 @@ private fun SaveGoesOn(computer: Computer, saving: Saving, onClose: () -> Unit) 
     Sheet(
         if (saving.waits) "Waiting for running work" else "Saving everything", onClose, busy = work.busy, error = work.error,
         out = { PlainButton("Close", enabled = !work.busy, onClick = onClose) },
-        main = { OnlyByPressing { OutlineButton("Stop saving", enabled = !work.busy) { work.run { val _ = api.cancel() } } } },
+        main = { OnlyByPressing { OutlineButton("Stop saving", enabled = !work.busy) { work.run { saving.stop(api) } } } },
     ) {
         if (saving.waits) {
             val running = rememberLive(computer, "your-data/at-work", RunChanges::list, every = 10.seconds) { api.atWork() }
@@ -210,7 +219,13 @@ private fun SaveGoesOn(computer: Computer, saving: Saving, onClose: () -> Unit) 
                 Note("What it did so far stays.", Modifier.padding(top = 6.dp))
             }
         } else {
-            TicketText(if (status.phase == "checking") "Reading the file back, to be sure that it is whole." else "Writing the file. New work waits until it is done.")
+            TicketText(
+                when (status.phase) {
+                    "checking" -> "Reading the file back, to be sure that it is whole."
+                    "copying" -> "Writing the file. New work waits until it is done."
+                    else -> "Still saving. New work waits until it is done."
+                },
+            )
             HowFar(status, if (status.phase == "checking") "checked" else "saved", saving.left?.let(::leftWords))
         }
         saving.file?.let { Note("To ${it.shown}", Modifier.padding(top = 12.dp)) }

@@ -129,8 +129,9 @@ private fun report(date: String = Clock.System.now().toString(), more: String = 
     "version":"0.42.0","system":"linux","bytes":3802355206,"excluded":["access.json","logs","companies/c1/browser","companies/c1/agents/a1/site/node_modules","companies/c1/agents/a1/notes/locked.txt"],
     "renamed":[{"original":"aux.md","saved_as":"aux_.md"}],"uncommitted":[{"task_id":"t2","title":"Compare the prices","project":"Workshop site","patch":"patches/c1/t2.patch","bundle":null}]$more}"""
 
-private fun status(phase: String, bytes: Long = 0, total: Long = 0, message: String = "", report: String? = null) =
-    """{"phase":"$phase","bytes":$bytes,"total_bytes":$total,"message":"$message"${report?.let { ",\"report\":$it" }.orEmpty()}}"""
+/** About the one that is asked for, as a computer says it that knows it. One that was started again gives no [id]. */
+private fun status(phase: String, bytes: Long = 0, total: Long = 0, message: String = "", report: String? = null, id: String = "<id>", kind: String = "save") =
+    """{"id":"$id","kind":"$kind","phase":"$phase","bytes":$bytes,"total_bytes":$total,"message":"$message"${report?.let { ",\"report\":$it" }.orEmpty()}}"""
 
 private fun readStatus(text: String): BackupStatus = WireJson.decodeFromString(text)
 
@@ -143,8 +144,8 @@ private val DATA = SETTINGS_ANSWERS + mapOf(
     "telemetry.status" to """{"enabled":true,"notice":false}""",
     "agents.hold_status" to """{"holds":[]}""",
     "restore.checklist" to NO_LIST,
-    "backup.status" to status("idle"),
-    "backup.cancel" to status("idle"),
+    "backup.status" to status("idle", id = "", kind = "none"),
+    "backup.cancel" to status("idle", id = "", kind = "none"),
     "backup.plan" to """{"companies":["Acme Robotics"],"linked_skills":[],"bytes":3500000000,"parts":[],"excluded":[],"folders_outside":[],"renamed":[],"uncommitted":[]}""",
     "backup.suggest_password" to """{"password":"abcd-efgh-jkmn-pqrs-tuvw-xyz2"}""",
     "backup.start" to status("waiting_for_runs", message = "Waiting for running work to finish…"),
@@ -334,7 +335,7 @@ class DataScreensTest {
         computer.stop()
         see("zerohead does not answer for the moment.")
         // It was started again, so it knows of no file any more.
-        computer.answers["backup.status"] = status("idle")
+        computer.answers["backup.status"] = status("idle", id = "", kind = "none")
         computer.start()
         see("zerohead stopped before the file was finished. Nothing was saved. Try again.")
         assertFalse(has("Everything is saved"))
@@ -342,7 +343,7 @@ class DataScreensTest {
     }
 
     @Test
-    fun aSaveThatIsLostAtItsStartIsNotTakenForAnOlderOne() = openDesk(DATA + ("backup.status" to status("done", report = report())), local = GivenComputer()) {
+    fun aSaveThatIsLostAtItsStartIsNotTakenForAnOlderOne() = openDesk(DATA + ("backup.status" to status("done", report = report(), id = "earlier")), local = GivenComputer()) {
         openSave()
         fill()
         computer.answers["backup.start"] = "?"
@@ -361,6 +362,76 @@ class DataScreensTest {
         see("Counting what there is.")
         press("Cancel")
         waitFor("it to be stopped") { computer.params("backup.cancel").isNotEmpty() }
+        // Only what this form began itself.
+        assertEquals(computer.params("backup.plan").single().word("id"), computer.params("backup.cancel").single().word("id"))
+    }
+
+    /** With a lot of data the files are counted for minutes, and the app asks many times meanwhile. */
+    @Test
+    fun aSaveGoesOnUntilTheComputerSaysThatItEnded() = openDesk(DATA, local = GivenComputer()) {
+        openSave()
+        fill()
+        computer.answers["backup.status"] = status("copying", message = "Counting files…")
+        press("Save")
+        see("Counting files…")
+        fun questions() = computer.params("backup.status").count { "id" in it }
+        // One that is earlier than a save, one that this app has never heard of, and one that says nothing.
+        for (phase in listOf("copying", "planning", "packing", "idle")) repeat(3) {
+            val asked = questions()
+            now(status(phase, message = "Counting files…"))
+            waitFor("one more question") { questions() > asked }
+            see("Counting files…")
+            assertFalse(has("Nothing was saved"), phase)
+            assertFalse(has("already in progress"), phase)
+        }
+        see("Still saving.")
+        now(status("copying", 1_200_000_000, 3_500_000_000))
+        see("1.2 GB of 3.5 GB")
+        now(status("done", report = report()))
+        see("Everything is saved")
+        val saved = computer.params("backup.start").single().word("id")
+        assertEquals(setOf(saved), computer.params("backup.status").mapNotNull { it.word("id") }.toSet())
+        assertTrue(computer.params("backup.cancel").isEmpty())
+    }
+
+    /** It begins right after this form asked whether one goes on, or while the person fills it in. */
+    @Test
+    fun theSaveOfSomebodyElseIsShownAndNotStopped() {
+        for (late in listOf(false, true)) openDesk(DATA, local = GivenComputer()) {
+            val refused = if (late) "backup.start" else "backup.plan"
+            if (late) {
+                openSave()
+                fill()
+            } else openYourData()
+            computer.answers[refused] = "!A copy is already in progress."
+            computer.onAsk = { method -> if (method == refused) computer.answers["backup.status"] = status("copying", 1_200_000_000, 3_500_000_000, id = "theirs") }
+            press(if (late) "Save" else "Save everything to a file…")
+            see("1.2 GB of 3.5 GB")
+            assertFalse(has("already in progress"))
+            press("Close")
+            press("See how far it is")
+            see("Writing the file.")
+            assertTrue(computer.params("backup.cancel").isEmpty())
+            press("Stop saving")
+            waitFor("it to be stopped") { computer.params("backup.cancel").isNotEmpty() }
+            assertEquals("theirs", computer.params("backup.cancel").single().word("id"))
+        }
+    }
+
+    /** The question whether to stop it cannot be asked just then. That says nothing about the save. */
+    @Test
+    fun aStopThatDoesNotWorkLeavesTheSaveAlone() = openDesk(DATA + ("backup.cancel" to "!Not now."), local = GivenComputer()) {
+        openSave()
+        fill()
+        computer.answers["backup.status"] = status("waiting_for_runs")
+        press("Save")
+        see("Waiting for running work")
+        waitFor("the button") { enabled("Stop the work and save now") }
+        press("Stop the work and save now")
+        see("Not now.")
+        assertFalse(has("othing was saved"))
+        now(status("done", report = report()))
+        see("Everything is saved")
     }
 
     @Test
@@ -383,7 +454,7 @@ class DataScreensTest {
         see("All your companies in one locked file")
     }
 
-    private val empty = DATA + mapOf("companies.list" to """{"companies":[]}""", "restore.check" to report(), "restore.start" to status("restoring", message = "Setting up your data…"))
+    private val empty = DATA + mapOf("companies.list" to """{"companies":[]}""", "restore.check" to report(), "restore.start" to status("restoring", message = "Setting up your data…", kind = "restore"))
 
     private fun TestPhone.openFile() {
         press("Set up from a saved file")
@@ -399,16 +470,16 @@ class DataScreensTest {
         see("Office PC")
         see("3.8 GB")
         show("set-up-check")
-        computer.answers["backup.status"] = status("restoring", 900_000_000, 3_800_000_000)
+        computer.answers["backup.status"] = status("restoring", 900_000_000, 3_800_000_000, kind = "restore")
         press("Set up this computer")
         see("900 MB of 3.8 GB")
         assertEquals("false", sent("restore.start").word("replace"))
         show("set-up-goes-on")
-        now(status("restart_needed"))
+        now(status("restart_needed", kind = "restore"))
         see("zerohead starts again now")
         computer.stop()
         computer.answers += mapOf(
-            "backup.status" to status("idle"), "restore.checklist" to CHECKLIST, "companies.list" to ANSWERS.getValue("companies.list"),
+            "backup.status" to status("idle", id = "", kind = "none"), "restore.checklist" to CHECKLIST, "companies.list" to ANSWERS.getValue("companies.list"),
             "agents.hold_status" to """{"holds":[{"reason":"restored","since":1,"detail":null}]}""",
         )
         computer.start()
@@ -454,7 +525,7 @@ class DataScreensTest {
         assertFalse(enabled("Set up this computer"))
         press("Make room for the file")
         show("set-up-makes-room")
-        computer.answers["backup.status"] = status("restoring")
+        computer.answers["backup.status"] = status("restoring", kind = "restore")
         press("Set up this computer")
         assertEquals("true", sent("restore.start").word("replace"))
     }
@@ -462,11 +533,11 @@ class DataScreensTest {
     @Test
     fun aRestoreThatFailedLeavesTheOldDataAndSaysSo() = openDesk(empty, local = GivenComputer()) {
         openFile()
-        computer.answers["backup.status"] = status("restoring")
+        computer.answers["backup.status"] = status("restoring", kind = "restore")
         press("Set up this computer")
         see("Putting everything in its place.")
         computer.stop()
-        computer.answers += mapOf("backup.status" to status("idle"), "restore.checklist" to """{"previous":[],"problem":"Restore did not finish. Your previous data is back in place.","computer":"","held":false}""")
+        computer.answers += mapOf("backup.status" to status("idle", id = "", kind = "none"), "restore.checklist" to """{"previous":[],"problem":"Restore did not finish. Your previous data is back in place.","computer":"","held":false}""")
         computer.start()
         see("Setting up did not finish. What was here before is back in its place.")
         assertFalse(has("Your companies are here"))

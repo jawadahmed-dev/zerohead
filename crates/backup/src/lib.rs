@@ -118,7 +118,7 @@ impl Progress<'_> {
             bytes,
             total_bytes,
             message: message.into(),
-            report: None,
+            ..Default::default()
         });
         Ok(())
     }

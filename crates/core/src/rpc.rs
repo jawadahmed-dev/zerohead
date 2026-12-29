@@ -1694,15 +1694,15 @@ pub struct MethodDef<P, R> {
 #[ts(export)]
 pub struct Methods {
     #[ts(rename = "backup.plan")]
-    pub backup_plan: MethodDef<Empty, crate::BackupPlan>,
+    pub backup_plan: MethodDef<crate::BackupJobParams, crate::BackupPlan>,
     #[ts(rename = "backup.start")]
     pub backup_start: MethodDef<crate::BackupStartParams, crate::BackupStatus>,
     #[ts(rename = "backup.suggest_password")]
     pub backup_suggest_password: MethodDef<Empty, crate::SuggestedPassword>,
     #[ts(rename = "backup.status")]
-    pub backup_status: MethodDef<Empty, crate::BackupStatus>,
+    pub backup_status: MethodDef<crate::BackupJobParams, crate::BackupStatus>,
     #[ts(rename = "backup.cancel")]
-    pub backup_cancel: MethodDef<Empty, crate::BackupStatus>,
+    pub backup_cancel: MethodDef<crate::BackupCancelParams, crate::BackupStatus>,
     #[ts(rename = "restore.check")]
     pub restore_check: MethodDef<crate::RestoreParams, crate::RestoreCheck>,
     #[ts(rename = "restore.start")]

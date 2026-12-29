@@ -1,9 +1,10 @@
 //! One installation, one copy at a time. A job belongs to the server, not the socket that
 //! started it. Shutdown drains the writer before giving server.lock back.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, MutexGuard,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::Duration;
@@ -13,7 +14,8 @@ use serde_json::Value;
 use tokio::sync::{OwnedMutexGuard, RwLock, watch};
 use zerohead_backup::{self as backup, Error, ExportHold, Progress, SecretString};
 use zerohead_core::{
-    BackupPhase as Phase, BackupStatus, InstallEvent, RestoreHereParams, RpcError,
+    BackupCancelParams, BackupJobParams, BackupKind as Kind, BackupPhase as Phase, BackupStatus,
+    DeviceId, InstallEvent, RestoreHereParams, RpcError,
 };
 
 use crate::{
@@ -21,8 +23,21 @@ use crate::{
     rpc::{self, Failure, Outcome},
 };
 
+/// The job that goes on or was the last one, and how saves and restores ended.
+#[derive(Default)]
+struct Known {
+    id: String,
+    kind: Kind,
+    /// What was said last. It is still about the job before while a new one has said nothing yet.
+    status: BackupStatus,
+    /// An app that asks late still hears about its own one, whatever came after it.
+    ended: VecDeque<BackupStatus>,
+}
+
+const REMEMBERED: usize = 16;
+
 pub(crate) struct Jobs {
-    status: Mutex<BackupStatus>,
+    known: Mutex<Known>,
     running: Arc<tokio::sync::Mutex<()>>,
     pub access: RwLock<()>,
     pub stop_operators: watch::Sender<()>,
@@ -32,7 +47,7 @@ pub(crate) struct Jobs {
 impl Default for Jobs {
     fn default() -> Self {
         Self {
-            status: Default::default(),
+            known: Default::default(),
             running: Default::default(),
             access: Default::default(),
             stop_operators: watch::channel(()).0,
@@ -42,12 +57,22 @@ impl Default for Jobs {
 }
 
 impl Jobs {
-    fn begin(&self) -> Outcome<OwnedMutexGuard<()>> {
+    fn known(&self) -> MutexGuard<'_, Known> {
+        self.known.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn begin(&self, id: Option<String>, kind: Kind) -> Outcome<OwnedMutexGuard<()>> {
+        let id = id.unwrap_or_else(|| DeviceId::new().to_string());
+        if id.is_empty() || id.len() > 64 {
+            return Err(RpcError::invalid("id has 1 to 64 characters").into());
+        }
         let guard = self
             .running
             .clone()
             .try_lock_owned()
             .map_err(|_| RpcError::conflict("A copy is already in progress."))?;
+        let mut known = self.known();
+        (known.id, known.kind) = (id, kind);
         self.cancel.store(false, Ordering::Release);
         Ok(guard)
     }
@@ -57,20 +82,44 @@ impl Jobs {
         let _job = self.running.lock().await;
     }
 
-    fn status(&self) -> BackupStatus {
-        self.status
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    /// Stops the job with this ID. Another one that goes on by now is somebody else's.
+    fn stop(&self, id: &str) {
+        let known = self.known();
+        if known.id == id {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
 
-    fn update(&self, state: &AppState, status: BackupStatus) {
-        let mut previous = self.status.lock().unwrap_or_else(|e| e.into_inner());
-        let announce = previous.phase != status.phase
+    /// The last job, or the one with `id`. One that nobody knows has no ID: this server was started
+    /// again since, or it never began.
+    fn status(&self, id: Option<&str>) -> BackupStatus {
+        let known = self.known();
+        match id {
+            Some(id) if known.status.id != id => {
+                let ended = known.ended.iter().find(|status| status.id == id);
+                ended.cloned().unwrap_or_default()
+            }
+            _ => known.status.clone(),
+        }
+    }
+
+    fn update(&self, state: &AppState, mut status: BackupStatus) {
+        let mut known = self.known();
+        status.id.clone_from(&known.id);
+        status.kind = known.kind;
+        let previous = &known.status;
+        let announce = previous.id != status.id
+            || previous.phase != status.phase
             // The files are counted, and now they are written.
             || (previous.total_bytes == 0) != (status.total_bytes == 0)
             || previous.bytes / (4 << 20) != status.bytes / (4 << 20);
-        *previous = status.clone();
+        known.status = status.clone();
+        if matches!(status.kind, Kind::Save | Kind::Restore)
+            && matches!(status.phase, Phase::Done | Phase::Cancelled | Phase::Failed)
+        {
+            known.ended.truncate(REMEMBERED - 1);
+            known.ended.push_front(status.clone());
+        }
         if announce {
             let _ = state
                 .install_events
@@ -84,14 +133,16 @@ impl Jobs {
             message: message.into(),
             ..Default::default()
         };
-        self.update(state, status.clone());
-        status
+        self.update(state, status);
+        self.status(None)
     }
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Options {
+    #[serde(default)]
+    id: Option<String>,
     path: PathBuf,
     #[serde(default)]
     stop_runs: bool,
@@ -122,14 +173,18 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
         "backup.suggest_password" => rpc::result(zerohead_core::SuggestedPassword {
             password: backup::suggest_password().map_err(failure)?,
         }),
-        "backup.status" => rpc::result(jobs.status()),
+        "backup.status" => {
+            let BackupJobParams { id } = rpc::params(raw)?;
+            rpc::result(jobs.status(id.as_deref()))
+        }
         "backup.cancel" => {
-            jobs.cancel.store(true, Ordering::Release);
-            rpc::result(jobs.status())
+            let BackupCancelParams { id } = rpc::params(raw)?;
+            jobs.stop(&id);
+            rpc::result(jobs.status(Some(&id)))
         }
         "restore.checklist" => rpc::result(backup::checklist(&state.store).map_err(failure)?),
         "restore.start_here" => {
-            let _guard = jobs.begin()?;
+            let _guard = jobs.begin(None, Kind::None)?;
             let RestoreHereParams { confirmed } = rpc::params(raw)?;
             let checklist = backup::start_here(&state.store, confirmed).map_err(failure)?;
             state.engine.look_again();
@@ -137,10 +192,13 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
             rpc::result(checklist)
         }
         "backup.plan" | "restore.check" => {
-            let guard = jobs.begin()?;
-            let check = (method == "restore.check")
-                .then(|| options(raw))
-                .transpose()?;
+            let (id, check) = if method == "restore.check" {
+                let (mut options, password) = options(raw)?;
+                (options.id.take(), Some((options, password)))
+            } else {
+                (rpc::params::<BackupJobParams>(raw)?.id, None)
+            };
+            let guard = jobs.begin(id, Kind::Look)?;
             let state = state.clone();
             tokio::task::spawn_blocking(move || {
                 let _guard = guard;
@@ -165,9 +223,10 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
             .map_err(|_| RpcError::internal("Could not check this copy."))?
         }
         "backup.start" | "restore.start" => {
-            let (options, password) = options(raw)?;
+            let (mut options, password) = options(raw)?;
             let restoring = method == "restore.start";
-            let guard = jobs.begin()?;
+            let kind = if restoring { Kind::Restore } else { Kind::Save };
+            let guard = jobs.begin(options.id.take(), kind)?;
             if backup::pending(state.store.root()) {
                 return Err(failure(Error::Pending));
             }

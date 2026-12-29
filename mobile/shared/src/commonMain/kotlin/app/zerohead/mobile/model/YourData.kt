@@ -53,6 +53,10 @@ data class BackupStatus(
     @SerialName("total_bytes") val totalBytes: Long = 0,
     val message: String = "",
     val report: RestoreCheck? = null,
+    /** Which job it is about, as whoever began it chose. Empty when zerohead knows of none. */
+    val id: String = "",
+    /** `save`, `restore`, or `look` for what only counts or reads. */
+    val kind: String = "",
 )
 
 /** What is left to do after setting up from a file. */
