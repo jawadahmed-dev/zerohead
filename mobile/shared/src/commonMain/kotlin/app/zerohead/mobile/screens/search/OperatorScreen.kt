@@ -142,7 +142,7 @@ internal fun OperatorScreen(here: Here, initial: String, submit: Boolean = false
         "Ask / Plan", close, error = error ?: sending.error ?: stopping.error ?: promoting.error,
         out = { PlainButton("Dismiss", enabled = !sending.busy && !stopping.busy, onClick = close) },
         main = {
-            MainButton(if (turns.isEmpty()) "Ask" else "Send", enabled = canSend && draft.isNotBlank(), onClick = ::ask)
+            MainButton(if (turns.isEmpty()) "Ask" else "Send", enabled = canSend && draft.isNotBlank(), onClick = { ask() })
         },
     ) {
         Note("${here.company.name} · ${turns.size} / 6 turns")
@@ -193,7 +193,7 @@ internal fun OperatorScreen(here: Here, initial: String, submit: Boolean = false
         if (turns.size >= 6) Note("Reached the 6-turn limit. Reset to start a fresh question or continue in Chats.")
         Input(draft, { draft = it }, if (turns.isEmpty()) "Ask or plan with operator" else "Refine or ask a follow-up",
             placeholder = if (turns.isEmpty()) "Ask about your company or describe a plan…" else "Refine the plan or ask a follow-up…",
-            enabled = canSend, onGo = ::ask)
+            enabled = canSend, onGo = { ask() })
     }
 }
 

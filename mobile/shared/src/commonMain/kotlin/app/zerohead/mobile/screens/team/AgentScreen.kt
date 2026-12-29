@@ -197,12 +197,12 @@ fun AgentScreen(here: Here, id: String) {
             }
             item {
                 Label("Instructions and settings")
-                AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, ::saved)
+                AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, { saved(it) })
                 if (agent.deletedAt == null) Loaded(files, "Loading files…") { view ->
                     BotFiles(here, agent.name, view, retired) { notice = it; files.refresh() }
                 }
                 if (agent.deletedAt == null) {
-                    FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, ::saved)
+                    FallbackLine(here, agent, defaults.value?.defaultFallbackChain.orEmpty(), retired, { saved(it) })
                     Label("Memory")
                     Note(if (agent.independent || agent.trust == "low") "${agent.name} has a memory of its own. Only ${agent.name} reads it."
                         else "${agent.name} uses company memory.")

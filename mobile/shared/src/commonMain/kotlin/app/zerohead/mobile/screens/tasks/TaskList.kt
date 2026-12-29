@@ -324,7 +324,7 @@ private fun TasksPage(here: Here, wide: Boolean) {
             } else if (grouping == "flat" || (grouping == "state" && filter == "finished")) {
                 items(shown, key = { it.id }) { Row(it) }
             } else if (grouping == "state") {
-                for ((need, members) in groupByState(shown, ::state)) {
+                for ((need, members) in groupByState(shown, { state(it) })) {
                     if (need == TaskNeed.WAITING) item(key = "group/$need") {
                         Column(Modifier.padding(top = 8.dp).fillMaxWidth().background(Zh.colors.raised, SceneShape).padding(horizontal = 14.dp, vertical = 12.dp)) {
                             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
