@@ -109,7 +109,7 @@ fun AgentScreen(here: Here, id: String) {
             val took = if (run.status == "queued") null else spanWords(run.startedAt ?: run.createdAt, run.finishedAt ?: here.all.now)
             val cost = run.costE7?.let(::money) ?: run.estimatedCostE7?.let { "${money(it)} (estimate)" }
             return DeskRow(AnnotatedString(name), { here.go(RunRoute(run.id)) }, note = listOfNotNull(task?.let { "Task ${it.number}" }, took, cost).joinToString(" · "),
-                acts = runActs(here, run) { stopping = run }.filter { it.text != "Open ${here.all.nameOf(id)}" },
+                acts = runActs(here, run) { stopping = run }.filter { it.label != "Open ${here.all.nameOf(id)}" },
                 columns = {
                     StateWords(if (run.fell && run.seenAt == null) Tone.YOU else if (going) Tone.ALIVE else Tone.NONE, capitalize(run.status.replace('_', ' ')), Modifier.width(110.dp))
                     if (going && !retired) PlainButton("Stop", Modifier.semantics { contentDescription = "Stop: $name" }) { stopping = run }

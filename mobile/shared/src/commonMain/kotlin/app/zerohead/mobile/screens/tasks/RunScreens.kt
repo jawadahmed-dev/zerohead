@@ -278,7 +278,7 @@ internal fun runActs(here: Here, run: Run, stop: () -> Unit): List<Act> {
             }
         },
         Act("Open ${here.all.nameOf(run.agentId)}", Lucide.Bot) { here.go(AgentRoute(run.agentId)) },
-        Act("Stop", Lucide.Square, does = stop).takeIf { run.status == "running" },
+        Act("Stop", Lucide.Square, run = stop).takeIf { run.status == "running" },
     )
 }
 

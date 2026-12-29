@@ -58,6 +58,7 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     PASTE("Writing", "Paste text, a picture or files", false, command(Key.V, "V"), Chord(Key.Insert, "Insert", shift = true)),
     SEND("Writing", "Send", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter")),
     NEW_LINE("Writing", "New line", false, Chord(Key.Enter, "Enter", shift = true), Chord(Key.NumPadEnter, "Enter", shift = true)),
+    SAVE("Writing", "Save the page", true, command(Key.S, "S")),
 
     FIND("Chats", "Find in this chat", true, command(Key.F, "F")),
     FIND_NEXT("Chats", "The message found before this one", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.F3, "F3")),
@@ -71,10 +72,18 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     MOVE_UP("The team", "Move somebody one place up", false, Chord(Key.DirectionUp, "↑", alt = true)),
     MOVE_DOWN("The team", "Move somebody one place down", false, Chord(Key.DirectionDown, "↓", alt = true)),
 
+    ZOOM_IN("The graph", "Zoom in", false, Chord(Key.Plus, "+"), Chord(Key.Plus, "+", shift = true), Chord(Key.Equals, "+"), Chord(Key.Equals, "+", shift = true), Chord(Key.NumPadAdd, "+")),
+    ZOOM_OUT("The graph", "Zoom out", false, Chord(Key.Minus, "-"), Chord(Key.NumPadSubtract, "-")),
+    FIT("The graph", "Fit everything", false, Chord(Key.Zero, "0"), Chord(Key.NumPad0, "0")),
+    MAP_UP("The graph", "Move the map up", false, Chord(Key.DirectionUp, "↑", shift = true)),
+    MAP_DOWN("The graph", "Move the map down", false, Chord(Key.DirectionDown, "↓", shift = true)),
+    MAP_LEFT("The graph", "Move the map left", false, Chord(Key.DirectionLeft, "←", shift = true)),
+    MAP_RIGHT("The graph", "Move the map right", false, Chord(Key.DirectionRight, "→", shift = true)),
+
+    MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true), Chord(Key.Menu, "Menu")),
     UP("Lists and edges", "The one above", false, Chord(Key.DirectionUp, "↑")),
     DOWN("Lists and edges", "The one below", false, Chord(Key.DirectionDown, "↓")),
     PICK("Lists and edges", "Choose it", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.Tab, "Tab")),
-    MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true), Chord(Key.Menu, "Menu")),
     LEFT("Lists and edges", "Move an edge to the left", false, Chord(Key.DirectionLeft, "←")),
     RIGHT("Lists and edges", "Move an edge to the right", false, Chord(Key.DirectionRight, "→")),
 }
@@ -94,10 +103,13 @@ class Keys(val mac: Boolean) {
     /** Whether [event] is this key going down. */
     fun pressed(shortcut: Shortcut, event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown && shortcut.chords.any { it.matches(event, mac) }
 
+    /** Something has the whole keyboard, such as a page in the bots' browser. Only Esc is left to the app. */
+    internal var lent = false
+
     internal fun isPaste(event: KeyEvent) = pressed(Shortcut.PASTE, event)
 
     /** Before what has the focus sees it. */
-    internal fun before(event: KeyEvent): Boolean = take(event, everywhere = true)
+    internal fun before(event: KeyEvent): Boolean = !lent && take(event, everywhere = true)
 
     /** What nobody under the focus wanted. */
     fun after(event: KeyEvent): Boolean = take(event, everywhere = true) || take(event, everywhere = false)

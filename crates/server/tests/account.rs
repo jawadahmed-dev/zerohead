@@ -854,6 +854,51 @@ async fn a_computer_that_is_far_behind_reads_the_end_of_the_account() {
     a.server.stop().await;
 }
 
+/// Also while this computer is still in the account before, once the person here accepted another.
+#[tokio::test]
+async fn another_account_never_gets_the_place_or_key_of_the_one_before() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    let desk = TestApp::new("Desk");
+    let start = desk.start_entry("another", &a.service.service());
+    let list = TrustList::verify([start.as_slice()]).unwrap();
+    let accepted = json!({ "account_id": "another", "list_id": hex(&list.id()) });
+    a.client.ok("account.trust_new_list", accepted).await;
+    let offer = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(offer["computer_id"], Value::Null);
+    assert_ne!(offer["host_key"], before["host_key"]);
+
+    let added = desk.sign(&list, Body::Host(record(&offer, "there")));
+    let mut params = attach_params(&a.service, "there", "zhc_there");
+    params["account_id"] = json!("another");
+    params["entries"] = json!(texts(&[start, added]));
+    let now = a.client.ok("account.attach", params).await;
+    assert_eq!(now["account_id"], "another");
+    assert_eq!(now["host_key"], offer["host_key"]);
+    assert_eq!(now["epoch"], 2);
+    a.server.stop().await;
+}
+
+/// Its place and key in that list are over too, so the next account gets new ones.
+#[tokio::test]
+async fn a_computer_of_a_deleted_account_offers_itself_anew() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(before["computer_id"], *a.computer_id);
+    let close = Body::Close { stop_agents: false };
+    let close = a.phone.sign(&a.service.trust_list(), close);
+    a.service.close_account(Some(close));
+    a.is("state", "closed").await;
+    let now = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(now["computer_id"], Value::Null);
+    assert_ne!(now["host_key"], before["host_key"]);
+    assert_eq!(now["server_id"], before["server_id"]);
+    assert_eq!(now["epoch"], 2);
+    let again = host_offer(&a.service, &mut a.client).await;
+    assert_eq!(again["host_key"], now["host_key"]);
+    a.server.stop().await;
+}
+
 #[tokio::test]
 async fn the_data_runs_in_one_place() {
     let (mut a, company, _) = with_a_run().await;

@@ -19,6 +19,11 @@ pub const CHAT_PAIR_CODE_LIFETIME_MS: i64 = 10 * 60 * 1000;
 pub const CHAT_DELIVERY_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 /// Callback token and inbound event deduplication retention (7 days).
 pub const CHAT_CALLBACK_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// A message that waited longer than this for the end of a hold is not handled any more, as when it
+/// had waited at the service (`connect/PROTOCOL.md` §12.5).
+pub const CHAT_KEPT_HOOK_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// More messages than this wait at the service instead.
+const MAX_KEPT_HOOKS: i64 = 500;
 /// Rolling window for chat-created task rate limiting (1 hour).
 pub const CHAT_RATE_LIMIT_WINDOW_MS: i64 = 60 * 60 * 1000;
 
@@ -98,6 +103,13 @@ pub struct StoredChatDelivery {
     pub created_at: i64,
 }
 
+/// A WhatsApp message that waits for the end of a hold.
+pub struct KeptChatHook {
+    pub id: i64,
+    pub body: Vec<u8>,
+    pub received_at: i64,
+}
+
 /// Parameters for recording a new outbound chat delivery.
 #[derive(Debug, Clone)]
 pub struct NewChatDelivery {
@@ -145,6 +157,22 @@ pub enum ConsumeCallbackOutcome {
     AlreadyConsumed,
     Expired,
     NotFound,
+}
+
+fn drop_late_hooks(conn: &rusqlite::Connection, now: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM chat_kept_hooks WHERE received_at < ?1",
+        [now.saturating_sub(CHAT_KEPT_HOOK_LIFETIME_MS)],
+    )?;
+    Ok(())
+}
+
+/// Those of a bridge that is gone or got another app.
+fn drop_kept_hooks(conn: &rusqlite::Connection, platform: ChatPlatform) -> Result<()> {
+    if platform == ChatPlatform::Whatsapp {
+        conn.execute("DELETE FROM chat_kept_hooks", [])?;
+    }
+    Ok(())
 }
 
 fn hash_code(code: &str) -> String {
@@ -362,6 +390,7 @@ impl Store {
                 "DELETE FROM chat_callbacks WHERE platform = ?1",
                 [platform.as_str()],
             )?;
+            drop_kept_hooks(&tx, platform)?;
         } else {
             tx.execute(
                 "INSERT INTO chat_bridges (
@@ -538,6 +567,7 @@ impl Store {
             "DELETE FROM chat_rate_limits WHERE platform = ?1",
             [platform.as_str()],
         )?;
+        drop_kept_hooks(&tx, platform)?;
         tx.commit()?;
         Ok(())
     }
@@ -857,6 +887,61 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Keeps a WhatsApp message until nothing holds the agents any more. `false` when there is no
+    /// room, and then it has to stay at the service. One that is here already is kept once.
+    pub fn keep_chat_hook(&self, body: &[u8], received_at: i64, now: i64) -> Result<bool> {
+        self.writable()?;
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        drop_late_hooks(&tx, now)?;
+        let (count, here): (i64, bool) = tx.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(body = ?1), 0) FROM chat_kept_hooks",
+            [body],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let room = count < MAX_KEPT_HOOKS;
+        if room && !here {
+            tx.execute(
+                "INSERT INTO chat_kept_hooks (body, received_at) VALUES (?1, ?2)",
+                params![body, received_at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(room || here)
+    }
+
+    /// The one that came first.
+    pub fn next_kept_chat_hook(&self) -> Result<Option<KeptChatHook>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT id, body, received_at FROM chat_kept_hooks ORDER BY id LIMIT 1",
+                [],
+                |row| {
+                    Ok(KeptChatHook {
+                        id: row.get(0)?,
+                        body: row.get(1)?,
+                        received_at: row.get(2)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// It was handled.
+    pub fn drop_kept_chat_hook(&self, id: i64) -> Result<()> {
+        self.writable()?;
+        self.conn()
+            .execute("DELETE FROM chat_kept_hooks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Lets go of those that are too old to be handled, also while the hold goes on.
+    pub fn drop_late_chat_hooks(&self, now: i64) -> Result<()> {
+        self.writable()?;
+        drop_late_hooks(&self.conn(), now)
+    }
+
     /// Checks whether a new chat-created task is within the rolling 1-hour cap, and if so,
     /// records it atomically. Returns `true` if allowed, `false` if rate-limited.
     pub fn take_chat_task_rate_slot(
@@ -1037,6 +1122,37 @@ mod tests {
                 .mark_chat_inbound_seen(ChatPlatform::Telegram, "upd:100", now)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn kept_messages_wait_in_order_and_leave_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = now_ms();
+        let late = now - CHAT_KEPT_HOOK_LIFETIME_MS - 1;
+        assert!(store.keep_chat_hook(b"late", late, now).unwrap());
+        assert!(store.keep_chat_hook(b"one", now, now).unwrap());
+        assert!(store.keep_chat_hook(b"two", now, now).unwrap());
+        assert!(store.keep_chat_hook(b"one", now, now).unwrap());
+        drop(store);
+        let store = Store::open(dir.path()).unwrap();
+        for body in [&b"one"[..], b"two"] {
+            let next = store.next_kept_chat_hook().unwrap().unwrap();
+            assert_eq!(next.body, body);
+            store.drop_kept_chat_hook(next.id).unwrap();
+        }
+        assert!(store.next_kept_chat_hook().unwrap().is_none());
+
+        for number in 0..MAX_KEPT_HOOKS {
+            let body = number.to_string();
+            assert!(store.keep_chat_hook(body.as_bytes(), now, now).unwrap());
+        }
+        assert!(!store.keep_chat_hook(b"too many", now, now).unwrap());
+        assert!(store.keep_chat_hook(b"0", now, now).unwrap(), "it is here");
+        store.remove_chat_bridge(ChatPlatform::Telegram).unwrap();
+        assert!(store.next_kept_chat_hook().unwrap().is_some());
+        store.remove_chat_bridge(ChatPlatform::Whatsapp).unwrap();
+        assert!(store.next_kept_chat_hook().unwrap().is_none());
     }
 
     #[test]

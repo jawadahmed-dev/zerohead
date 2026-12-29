@@ -62,7 +62,7 @@ import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.Room
 import app.zerohead.mobile.desktop.Shortcut
-import app.zerohead.mobile.desktop.WithActs
+import app.zerohead.mobile.desktop.RowActs
 import app.zerohead.mobile.desktop.throughRows
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.OutlineBox
@@ -393,7 +393,7 @@ private fun AgentLine(here: Here, agent: Agent, about: List<String>, inset: Dp, 
         val teams = here.all.teams.value.orEmpty()
         for (team in moves.places(agent)) add(Act(if (team == null) "Take out of the team" else "Move to ${teamPath(team, teams)}", if (team == null) Lucide.UserMinus else Lucide.Users) { moves.join(agent, team) })
     }
-    WithActs(agent.name, acts) { more ->
+    RowActs(agent.name, acts) { more ->
         Column(
             Modifier.alpha(if (moves.held?.id == agent.id) 0.35f else 1f)
                 .onGloballyPositioned {

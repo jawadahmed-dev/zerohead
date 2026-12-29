@@ -23,6 +23,7 @@ import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.desktop.Over
+import app.zerohead.mobile.desktop.THIS_SYSTEM
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.platform.Platform
@@ -130,6 +131,9 @@ class Here(
     val choose: (String) -> Unit,
 ) {
     val computer: Computer get() = phone.computer
+
+    /** Its files are on the disk that this app sees, by the same names. Never on a phone. */
+    internal val onThisDisk: Boolean get() = over != null && phone.stage.computer.id == THIS_SYSTEM
 
     /** Named for the company, so a switch never shows what belongs to another one. */
     fun key(name: String) = "${company.id}/$name"

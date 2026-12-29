@@ -2,7 +2,6 @@ package app.zerohead.mobile.desktop
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -10,9 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,83 +24,35 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
-import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.ControlShape
 import app.zerohead.mobile.parts.Hairline
-import app.zerohead.mobile.parts.IconButton
-import app.zerohead.mobile.parts.Menu
-import app.zerohead.mobile.parts.MenuItem
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.press
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
 
-/** One thing that can be done with a row. */
-internal class Act(val text: String, val icon: ImageVector? = null, val enabled: Boolean = true, val does: () -> Unit)
-
 /**
- * A row with several actions in a window. They open at its ⋯, which [content] puts where it belongs
- * and which shows while the mouse is near or it has the focus, with the right mouse button where that
- * was pressed, and with the key for it. On a phone there is only the [content].
+ * [WithActs] for a row that also shows its ⋯, which [content] puts where it belongs. It is seen while
+ * the mouse is near or it has the focus. On a phone there is only the [content].
  */
 @Composable
-internal fun WithActs(name: String, acts: List<Act>, content: @Composable (more: @Composable () -> Unit) -> Unit) {
-    val keys = LocalDesk.current?.keys
-    if (keys == null || acts.isEmpty()) return content {}
-    var open by remember { mutableStateOf(false) }
-    var at by remember { mutableStateOf<IntOffset?>(null) }
-
-    @Composable
-    fun Items(close: () -> Unit) = acts.forEach { act ->
-        MenuItem(act.text, {
-            close()
-            act.does()
-        }, act.icon, enabled = act.enabled)
-    }
-
-    Near {
-        Box(
-            Modifier.onKeyEvent { keys.pressed(Shortcut.MENU, it) && true.also { open = true } }.pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.type != PointerEventType.Press || !event.buttons.isSecondaryPressed) continue
-                        event.changes.forEach { it.consume() }
-                        at = event.changes.first().position.round()
-                    }
-                }
-            },
-        ) {
-            content {
-                Box {
-                    IconButton(Lucide.Ellipsis, "More about $name", Modifier.shyly(open)) { open = true }
-                    if (open) Menu("More about $name", { open = false }) { Items { open = false } }
-                }
-            }
-            at?.let { place -> Box(Modifier.offset { place }.size(0.dp)) { Menu("More about $name", { at = null }, end = false) { Items { at = null } } } }
-        }
-    }
+internal fun RowActs(name: String, acts: List<Act>, content: @Composable (more: @Composable () -> Unit) -> Unit) {
+    if (LocalDesk.current == null || acts.isEmpty()) return content {}
+    Near { WithActs("More about $name", acts) { content { MoreButton("More about $name", acts, shy = true) } } }
 }
 
 /**
@@ -128,7 +77,7 @@ internal fun DeskRow(
     leading: (@Composable () -> Unit)? = null,
     under: (@Composable ColumnScope.() -> Unit)? = null,
     columns: (@Composable RowScope.() -> Unit)? = null,
-) = WithActs(title.text, acts) { more ->
+) = RowActs(title.text, acts) { more ->
     val colors = Zh.colors
     val focus = remember { FocusRequester() }
     var was by rememberSaveable { mutableStateOf(false) }

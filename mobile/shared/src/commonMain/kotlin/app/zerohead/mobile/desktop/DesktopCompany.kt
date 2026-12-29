@@ -38,9 +38,12 @@ import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.inbox.InboxScreen
+import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
+import app.zerohead.mobile.screens.settings.UpdateLine
 import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.RunsScreen
 import app.zerohead.mobile.screens.tasks.TasksScreen
@@ -74,6 +77,8 @@ private fun listOf(section: Section): (@Composable (Here) -> Unit)? = when (sect
     Section.RUNS -> { here -> RunsScreen(here) }
     Section.APPROVALS -> { here -> ApprovalsScreen(here) }
     Section.ROUTINES -> { here -> RoutinesScreen(here) }
+    Section.LIBRARY -> { here -> LibraryScreen(here) }
+    Section.CONNECTORS -> { here -> ConnectorsScreen(here) }
     else -> null
 }
 
@@ -123,6 +128,7 @@ internal fun DesktopCompany(
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
                     TelemetryNotice(computer, levels, telemetry, sections)
+                    UpdateLine(computer, levels)
                     val section = sections.now
                     kept.SaveableStateProvider(section.name) {
                         val nav = rememberNavController()

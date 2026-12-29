@@ -2,7 +2,9 @@ package app.zerohead.mobile.screens.memory
 
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.apart
 import app.zerohead.mobile.lib.agoWords
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
@@ -25,9 +27,11 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
         live(detail, "Loading skill…", "skill") { skill ->
             item {
                 if (editing == "form" && writable) {
-                    SkillEditor(here, personal, agent, skill, { editing = "" }) {
-                        editing = ""
-                        detail.refresh()
+                    Form {
+                        SkillEditor(here, personal, agent, skill, { editing = "" }) {
+                            editing = ""
+                            detail.refresh()
+                        }
                     }
                 } else if (editing == "raw" && writable && !personal) {
                     var raw by rememberSaveable { mutableStateOf(skill.raw) }
@@ -50,7 +54,7 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
                     MemoryReadOnly(here, agent)
                     if (!writable) Note("Read only")
                     skill.summary.frontmatterError?.let { Alert(it) }
-                    if (writable) Actions {
+                    if (writable) Actions(Modifier.apart()) {
                         OutlineButton("Edit") { editing = "form" }
                         if (!personal) PlainButton("Raw Markdown") { editing = "raw" }
                         if (personal) PlainButton("Delete skill") { deleting = true }
