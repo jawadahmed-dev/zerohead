@@ -193,6 +193,15 @@ export class Change {
   }
 }
 
+/** An app joins a zerohead that is in the list already. Both are one installation from then on. */
+export function join(change: Change, host: HostRecord, now: number) {
+  const args = [change.user, host.computerId, base64UrlEncode(hexDecode(host.hostKey)), host.serverId];
+  const same = `user_id = ? AND id = ? AND public_key = ? AND server_id = ? AND state = 'active'`;
+  change.require(`EXISTS (SELECT 1 FROM computers WHERE ${same})`, ...args);
+  change.write(`UPDATE computers SET updated_at = ?, attached_device_id =
+    (SELECT id FROM devices WHERE user_id = ? AND key_id = ?) WHERE ${same}`, now, change.user, host.app, ...args);
+}
+
 export function installations(list: Pick<TrustList, "devices" | "hosts">): number {
   const apps = new Set(list.devices.map(device => device.id));
   return list.devices.length + list.hosts.filter(host => !host.app || !apps.has(host.app)).length;

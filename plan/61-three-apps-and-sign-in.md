@@ -77,6 +77,17 @@ When you approve, you can also tick **This device may approve others**. It is of
 - An **approved device** can use everything on your computers. It only cannot let others in.
 - The **free account has 3 devices in total**. A phone counts as one. So does a desktop, also when it runs its own zerohead, and so does a computer without a screen.
 
+**Only devices count, never connections.** An example:
+
+| Device | What runs on it | Counts |
+|---|---|---|
+| PC A | The app and its own agents | 1 |
+| PC B | The app and its own agents. It also opens PC A | 1 |
+| Phone | The app. It opens PC A and PC B | 1 |
+| | **In total** | **3 of 3** |
+
+Each of them can switch between PC A and PC B. The limit belongs to your account, not to each computer, so the phone is not counted again at every computer it opens. zerohead in WSL and the Windows app on the same PC are one device, also when one of them was there first. A second phone would be the fourth.
+
 **A fourth device** says: "Your account has 3 devices, the most it can have. Approve this one on a trusted device and choose which one it replaces." The trusted device lists the three, and the swap is one step. The new device cannot remove anything itself, because a stolen password must not be able to throw you out. There is no upgrade button until there is something to buy.
 
 **Your own account** is not locked out. The limit is checked only when a device is added, so having more changes nothing for the ones you have. The entries from old sign-ins and codes go away when each device signs in the new way. As a safety net, your account is put on the existing `unlimited` plan before the limit changes. The limit of 3 trusted devices holds for you too.
@@ -359,7 +370,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 - A host or app keeps the list's ID and the newest entry it has seen, and only ever moves forward along one chain. A second branch is refused and shown as a warning.
 - Connect adds an entry only if it follows the newest one (compare and swap). The loser of two entries at once signs again.
 
-**The limit of 3 in total** is Connect's. In the same transaction as an entry it counts installations: an app and the host it set up are one (`computers.attached_device_id`), a host without an app is one. `plans.max_devices` becomes the total, 3 on `free`. `max_computers` stops being checked. `GET /v1/me` answers `usage.devices` and `plan.max_devices` as before, plus `usage.trusted` and `max_trusted`. The error stays `plan_limit_exceeded` with `resource: "device"`. An entry that swaps devices passes on a full account. An account over the limit can swap and remove, and not add.
+**The limit of 3 in total** is Connect's. In the same transaction as an entry it counts installations: an app and the hosts it belongs to are one (`computers.attached_device_id`), a host without an app is one. An app that comes later to a computer with a zerohead joins it with a `host` entry that changes only the `app`. `plans.max_devices` becomes the total, 3 on `free`. `max_computers` stops being checked. `GET /v1/me` answers `usage.devices` and `plan.max_devices` as before, plus `usage.trusted` and `max_trusted`. The error stays `plan_limit_exceeded` with `resource: "device"`. An entry that swaps devices passes on a full account. An account over the limit can swap and remove, and not add.
 
 ### What a host checks
 

@@ -141,6 +141,10 @@ data class TrustList private constructor(
     /** A server that is here already moves: its new entry takes the place of the old one. */
     private fun with(record: HostRecord, addedAt: Long): TrustList {
         if (record.app != null && device(record.app) == null) refuse(Refusal.UnknownTarget)
+        val known = hostOfServer(record.serverId)
+        if (known != null && known.record.copy(name = record.name, platform = record.platform, app = record.app) == record) {
+            return changed(known, record)
+        }
         // A list that begins again does not know the epochs of the one before, so the first may be
         // any but 0.
         val last = epochs[record.serverId]
@@ -152,6 +156,17 @@ data class TrustList private constructor(
             epochs = epochs + (record.serverId to record.epoch),
             hosts = hosts.filter { it.record.serverId != record.serverId } + TrustHost(record, addedAt),
         )
+    }
+
+    /**
+     * The same computer, named again: an app joins a zerohead that was there before it, and both
+     * are one installation from then on. An app that is still in the list keeps what it set up.
+     */
+    private fun changed(known: TrustHost, record: HostRecord): TrustList {
+        val app = known.record.app
+        if (known.record == record) refuse(Refusal.NoChange)
+        if (app != record.app && app != null && device(app) != null) refuse(Refusal.NotAllowed)
+        return copy(hosts = hosts.map { if (it == known) it.copy(record = record) else it })
     }
 
     companion object {

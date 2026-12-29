@@ -390,6 +390,14 @@ impl TrustList {
         {
             return Err(Refusal::UnknownTarget);
         }
+        if let Some(at) = self.hosts.iter().position(|host| {
+            host.record.server_id == record.server_id
+                && host.record.computer_id == record.computer_id
+                && host.record.host_key == record.host_key
+                && host.record.epoch == record.epoch
+        }) {
+            return self.change_host(at, record);
+        }
         // A list that begins again does not know the epochs of the one before, so the first may
         // be any but 0.
         let expected = match self.epochs.get(&record.server_id) {
@@ -410,6 +418,20 @@ impl TrustList {
             record: record.clone(),
             added_at,
         });
+        Ok(())
+    }
+
+    /// The same computer, named again: an app joins a zerohead that was there before it, and both
+    /// are one installation from then on. An app that is still in the list keeps what it set up.
+    fn change_host(&mut self, at: usize, record: &HostRecord) -> Result<(), Refusal> {
+        let known = &self.hosts[at].record;
+        if known == record {
+            return Err(Refusal::NoChange);
+        }
+        if known.app != record.app && known.app.is_some_and(|app| self.device(&app).is_some()) {
+            return Err(Refusal::NotAllowed);
+        }
+        self.hosts[at].record = record.clone();
         Ok(())
     }
 }
