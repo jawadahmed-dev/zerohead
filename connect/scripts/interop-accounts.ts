@@ -24,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { WebSocketServer } from "ws";
 import type { Interference } from "./interop-proxy.js";
 import {
   assert,
@@ -53,6 +54,43 @@ interface Server {
   port: number;
   child: ChildProcess | null;
   log: string;
+  /** Something else that listens at its address, and what it was sent. */
+  impostor?: { heard: string[]; close(): Promise<void> };
+}
+
+/**
+ * Takes the address of a server that is gone, as any program could. It has not written the access
+ * file, so it cannot prove that it did: it says something `wrong`, that it is `refused`, or `nothing`.
+ */
+async function impostorAt(port: number, says: string): Promise<NonNullable<Server["impostor"]>> {
+  const heard: string[] = [];
+  const page = http.createServer((req, res) => {
+    heard.push(`${req.method} ${req.url} ${JSON.stringify(req.headers)}`);
+    req.on("data", (chunk: Buffer) => heard.push(chunk.toString("utf8")));
+    req.on("end", () => res.writeHead(200, { "content-type": "application/json" }).end('{"status":"ok"}'));
+  });
+  const sockets = new WebSocketServer({ server: page });
+  sockets.on("connection", (socket, req) => {
+    heard.push(`${req.url} ${JSON.stringify(req.headers)}`);
+    socket.on("error", () => undefined);
+    socket.on("message", (data) => {
+      const text = data.toString();
+      heard.push(text);
+      const { id } = JSON.parse(text) as { id: unknown };
+      if (says === "wrong") socket.send(JSON.stringify({ id, ok: true, result: { proof: "0".repeat(64) } }));
+      if (says === "refused") socket.send(JSON.stringify({ id, ok: false, error: { code: "invalid_params", message: "unknown method" } }));
+    });
+  });
+  await new Promise<void>((resolve, reject) => page.once("error", reject).listen(port, "127.0.0.1", resolve));
+  return {
+    heard,
+    close: () =>
+      new Promise((resolve) => {
+        for (const socket of sockets.clients) socket.terminate();
+        page.closeAllConnections();
+        page.close(() => resolve());
+      }),
+  };
 }
 
 /** A command while it runs: what it has said, and how far that was heard. */
@@ -228,7 +266,10 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
     for (const command of commands.values()) await command.kill();
     commands.clear();
     // Nothing of a step goes on in the next one.
-    for (const server of servers.values()) await stop(server, "SIGKILL");
+    for (const server of servers.values()) {
+      await server.impostor?.close();
+      await stop(server, "SIGKILL");
+    }
     servers.clear();
   };
   cleanups.push(clear);
@@ -274,6 +315,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       const wrong = body["error"];
       if (typeof wrong === "string") {
         console.log(`  FAILED ${step} after ${((Date.now() - began) / 1000).toFixed(1)} s\n${wrong}`);
+        console.log(`\n--- the devices\n${(body["devices"] as string[]).join("\n")}`);
         for (const [id, command] of commands) console.log(`\n--- ${id}: zerohead ${command.args.slice(4).join(" ")}\n${command.said.slice(-3_000)}`);
         for (const server of servers.values()) console.log(`\n--- ${server.name}\n${server.log.slice(-6_000)}`);
         console.log(`\n--- the service was asked\n${requests().slice(-80).join("\n")}\n--- it said\n${serviceLog().slice(-2_000)}`);
@@ -308,6 +350,21 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       return {};
     },
     log: (body) => ({ log: serverOf(body).log }),
+    impostor: async (body) => {
+      const server = serverOf(body);
+      assert(!server.child && !server.impostor, `${server.name} is still there`);
+      server.impostor = await impostorAt(server.port, word(body, "says"));
+      return {};
+    },
+    /** It goes away. What it was sent. */
+    heard: async (body) => {
+      const server = serverOf(body);
+      const { impostor } = server;
+      assert(impostor, "there was nobody else");
+      await impostor.close();
+      delete server.impostor;
+      return { heard: impostor.heard };
+    },
 
     // Commands
 
@@ -334,6 +391,9 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, only:
       assert(seen.ok, `the page does not know the code: ${seen.status} ${await seen.clone().text()}`);
       const approved = await browser("/api/auth/device/approve", { userCode: word(body, "code") }, cookie);
       assert(approved.ok, `the page did not approve: ${approved.status} ${await approved.clone().text()}`);
+      // Nobody stays signed in there.
+      const out = await browser("/api/auth/sign-out", {}, cookie);
+      assert(out.ok, `the page did not sign out: ${out.status}`);
       return {};
     },
 

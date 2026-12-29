@@ -30,9 +30,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -42,8 +45,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assume.assumeTrue
 import org.junit.FixMethodOrder
@@ -67,8 +73,11 @@ class AccountsEndToEndTest {
 
         private fun begin() = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
 
+        /** How far its own clock is off. */
+        var clock = Duration.ZERO
+
         // More often than the app itself asks, and under the service's limit of 240 a minute.
-        private fun app() = Account(platform, life, pace = 400.milliseconds)
+        private fun app() = Account(platform, life, pace = 400.milliseconds, now = { System.currentTimeMillis() + clock.inWholeMilliseconds })
 
         /** The app is closed and started again, with what it keeps. */
         suspend fun restart() {
@@ -82,12 +91,24 @@ class AccountsEndToEndTest {
         val state: MemberState get() = member.state.value
         val id: Hex get() = state.saved.keyId
         val approver: Approver get() = assertNotNull(account.approver)
+
+        /** Where it stands, for the log of a step that failed. */
+        override fun toString(): String {
+            val at = when (val stage = account.stage) {
+                is Stage.Entering -> stage.entering.step.value.let { (it as? EnterStep.Approve)?.joiner?.state?.value ?: it }
+                is Stage.Open -> "Open, ${stage.api.rpc.state.value}"
+                else -> stage::class.simpleName
+            }
+            val inList = account.member?.state?.value?.run { "$standing, ${list.size} entries" + if (saved.sent != null) ", one on its way" else "" }
+            return listOfNotNull("$name: $at", inList, account.approver?.state?.value, account.notice).joinToString("; ")
+        }
     }
 
     private inner class World(val scope: CoroutineScope, private val backstage: Backstage, private val service: String) {
         var email = "jo-${UUID.randomUUID()}@interop.test"
         var password: String = UUID.randomUUID().toString()
         private val servers = mutableListOf<LiveServer>()
+        val devices = mutableListOf<Device>()
 
         suspend fun ask(what: String, vararg fields: Pair<String, Any?>) = backstage.ask(what, *fields)
 
@@ -102,7 +123,7 @@ class AccountsEndToEndTest {
         }
 
         fun device(name: String, system: String = "android", beside: LiveServer? = null) =
-            Device(name, MemoryPlatform(service, deviceName = name, system = system, beside = beside), scope)
+            Device(name, MemoryPlatform(service, deviceName = name, system = system, beside = beside), scope).also { devices += it }
 
         suspend fun digits(what: String): String = checkNotNull(ask("digits", "email" to email, "what" to what).text("digits"))
 
@@ -265,14 +286,15 @@ class AccountsEndToEndTest {
             val service = checkNotNull(checkNotNull(stage).ask("begin", "name" to name).text("service"))
             val scope = CoroutineScope(coroutineContext + Job())
             val world = World(scope, stage, service)
+            val began = TimeSource.Monotonic.markNow()
             val error = try {
-                withTimeout(6.minutes) { world.test() }
+                withTimeout(LIMIT) { world.test() }
                 null
             } catch (error: Throwable) {
-                error
+                if (began.elapsedNow() < LIMIT) error else AssertionError("“$name” took longer than $LIMIT", error)
             }
+            stage.ask("end", "error" to error?.stackTraceToString(), "devices" to world.devices.map { it.toString() })
             world.close()
-            stage.ask("end", "error" to error?.stackTraceToString())
             scope.coroutineContext[Job]!!.cancelAndJoin()
             if (error != null) throw error
         }
@@ -333,6 +355,33 @@ class AccountsEndToEndTest {
         assertIs<ConnectionState.Connected>(app.account.settled())
         assertNull(app.account.newCode)
         assertEquals(listOf("Acme"), assertIs<Stage.Open>(app.account.stage).api.companies().map { it.name })
+    }
+
+    @Test
+    fun step01bAWrongDate() = world("1b. The first device has a wrong date") {
+        for ((wrong, near) in listOf(-8.days to -6.days, 2.days to 20.hours)) {
+            email = "jo-${UUID.randomUUID()}@interop.test"
+            val phone = device("Pixel 9")
+            phone.clock = wrong
+            phone.account.start()
+            phone.account.signUp(email, password)
+            phone.account.entering().sendEmailCode()
+            phone.account.entering().confirmEmail(digits("confirm"))
+            assertEquals(EnterStep.Failed(WRONG_DATE), phone.account.entering().step.value)
+            assertNull(atConnect()["head"] as? JsonObject)
+            assertNull(phone.account.newCode)
+            // A little off is nothing. The list was begun when the device says, and nothing goes by that.
+            phone.clock = near
+            phone.account.entering().begin()
+            secret(assertNotNull(phone.account.newCode, "$phone"))
+            assertEquals(1, installations())
+            val tablet = device("Tablet")
+            val joiner = signIn(tablet)
+            open(phone, joiner)
+            assertTrue(joiner.state.value.since!! - System.currentTimeMillis() - near.inWholeMilliseconds in -120_000L..0L)
+            match(phone, joiner)
+            eventually("the tablet to be in") { tablet.account.member != null }
+        }
     }
 
     @Test
@@ -533,6 +582,9 @@ class AccountsEndToEndTest {
         val pc = linkedBefore("Studio Mac")
         pc.company("Acme")
         val browser = paired("Old browser", pc)
+        // The computer keeps the key of a device when it comes in, so one that never did is not from before.
+        paired("Never opened", pc)
+        assertIs<ConnectionState.Connected>(opens(browser))
         val phone = device("Pixel 9")
         phone.account.start()
         phone.account.pair(checkNotNull(pc.change("connect.pair_start").jsonObject.text("code")))
@@ -551,7 +603,7 @@ class AccountsEndToEndTest {
         command.say(code.takeLast(5))
         val said = command.ends()
         assertTrue("This computer is signed in to $email." in said, said)
-        assertTrue("Old browser" in said, said)
+        assertTrue("Old browser" in said && "Pixel 9" in said && "Never opened" !in said, said)
         var status = pc.account()
         assertEquals("attached", status.text("state"))
         assertTrue(status.yes("commands_may_approve"))
@@ -835,9 +887,16 @@ class AccountsEndToEndTest {
         agree(laptop, pc)
         assertEquals(listOf("Acme"), laptop.opens(pc).companies().map { it.name })
         assertEquals(2, installations())
-        later("the old place of the computer to go") { atConnect().all("computers").map { it.text("state") } == listOf("active") }
+        // Not decided yet (PROTOCOL.md §18.1 and §18.6): the computer came back with another key and place, and
+        // Connect does not let it give up the old one. So a trusted device has to.
+        laptop.member.refresh()
+        val old = laptop.state.waiting.single()
+        assertEquals("Office PC" to "rejoin", old.name to old.state)
+        assertNotEquals(pc.computerId(), old.id)
+        laptop.account.connect.discardComputer(laptop.member.credential, old.id)
         laptop.member.refresh()
         assertEquals(emptyList(), laptop.state.waiting)
+        assertEquals(listOf("active"), atConnect().all("computers").map { it.text("state") })
     }
 
     @Test
@@ -848,7 +907,12 @@ class AccountsEndToEndTest {
         signIn(laptop)
         ask("unseen", "email" to email, "days" to 31)
         laptop.account.entering().sendRestartCode()
-        laptop.account.entering().restart(digits("restart"))
+        val digits = digits("restart")
+        laptop.clock = -8.days
+        assertEquals(WRONG_DATE, assertFails { laptop.account.entering().restart(digits) }.accountTrouble())
+        // The digits are still good.
+        laptop.clock = Duration.ZERO
+        laptop.account.entering().restart(digits)
         secret(assertNotNull(laptop.account.newCode))
         assertEquals(listOf("Laptop"), laptop.state.list.devices.map { it.record.name })
         assertEquals(1, installations())
@@ -1090,10 +1154,11 @@ class AccountsEndToEndTest {
         secret(office.member.newRecoveryCode())
 
         for (arrives in listOf(true, false)) {
+            val before = pc.state()
             outage("POST /v1/trust/entries", arrives)
             assertFails { office.account.addThisComputer() }
             isBack()
-            assertEquals("none", pc.state())
+            assertEquals(before, pc.state())
             // What the app does by itself every minute.
             office.account.look(office.member)
             office.account.look(office.member)
@@ -1233,17 +1298,23 @@ class AccountsEndToEndTest {
         val place = new.computerId()
         assertEquals(3, installations())
 
-        val file = pc.file("everything.zerohead").toString()
+        suspend fun LiveServer.copies(until: String) = later("$name: $until") {
+            read("backup.status").let {
+                assertNotEquals("failed", it.text("phase"), it.text("message"))
+                it.text("phase") == until
+            }
+        }
+        val file = pc.outside("everything.zerohead").toString()
         val locked = checkNotNull(pc.read("backup.suggest_password").text("password"))
         pc.change("backup.start", "path" to file, "password" to locked, "stop_runs" to true)
-        later("the file to be written") { pc.read("backup.status").text("phase").also { assertNotEquals("failed", it) } == "done" }
+        pc.copies("done")
         assertEquals(emptyList(), pc.holds())
 
         val seen = new.read("restore.check", "path" to file, "password" to locked)
         assertEquals("Office PC", seen.text("computer"))
         assertTrue("Acme" in seen["companies"].toString())
         new.change("restore.start", "path" to file, "password" to locked, "replace" to true)
-        later("the data to be ready") { new.read("backup.status").text("phase").also { assertNotEquals("failed", it) } == "restart_needed" }
+        new.copies("restart_needed")
         new.stop()
         new.start()
 
@@ -1290,5 +1361,33 @@ class AccountsEndToEndTest {
         works(here, here.give("Ada", "At the new one"))
         assertEquals(listOf("Acme"), phone.opens(new).companies().map { it.name })
         agree(office, phone, new)
+    }
+
+    /**
+     * A server that was killed leaves its access file, and then any program can take its address
+     * (`plan/61-build-plan.md` §2). It is asked for the proof and told nothing else.
+     */
+    @Test
+    fun step13somethingElseAtTheAddress() = world("13. Something else answers where zerohead was") {
+        val pc = server("Office PC")
+        pc.stop(killed = true)
+        val access = Json.parseToJsonElement(Files.readString(pc.file("access.json"))).jsonObject
+        for (says in listOf("wrong", "refused", "nothing")) {
+            ask("impostor", "server" to pc.name, "says" to says)
+            val said = pc.run("devices").ends(well = false)
+            assertTrue("something else than your zerohead answers" in said, said)
+            val heard = checkNotNull(ask("heard", "server" to pc.name)["heard"]).jsonArray.map { it.jsonPrimitive.content }
+            val methods = heard.filter { it.startsWith("{") }.map { Json.parseToJsonElement(it).jsonObject.text("method") }
+            assertEquals(setOf<String?>("auth.challenge"), methods.toSet(), says)
+            for (secret in listOf("token", "proof_key")) assertFalse(heard.any { checkNotNull(access.text(secret)) in it }, "$says: $secret")
+        }
+        pc.start()
+        assertEquals("none", pc.state())
+    }
+
+    private companion object {
+        /** For one step. Most take a few seconds. */
+        val LIMIT = 4.minutes
+        const val WRONG_DATE = "The date on this device is wrong, so no list of devices was begun. Set the date and time, and try again."
     }
 }

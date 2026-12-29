@@ -100,6 +100,9 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
 
     fun file(name: String): Path = home.resolve(name)
 
+    /** A place on the same computer that is not in the data folder. */
+    fun outside(name: String): Path = home.resolveSibling(name)
+
     private suspend fun open(): MessageChannel {
         // Not there while the server is off, which the client tries again after.
         val access = Json.parseToJsonElement(Files.readString(file("access.json"))).jsonObject
@@ -108,7 +111,10 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
         val nonce = freshRandom().toBase64Url()
         val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(checkNotNull(access.text("proof_key")).encodeToByteArray(), "HmacSHA256")) }
         val right = mac.doFinal("zerohead-access-v1\n$url\n$nonce".encodeToByteArray()).joinToString("") { "%02x".format(it) }
-        check(socket.first("auth.challenge", of("nonce" to nonce))?.text("proof") == right) { "somebody else is at $url" }
+        if (socket.first("auth.challenge", of("nonce" to nonce))?.text("proof") != right) {
+            socket.close()
+            error("somebody else is at $url")
+        }
         checkNotNull(socket.first("auth.login", of("token" to access.text("token")))) { "$name does not take its own token" }
         return LocalSocket(socket)
     }
