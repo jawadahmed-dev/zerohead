@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -295,7 +296,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     if (main == null || here.nav.previousBackStackEntry?.destination?.hasRoute<ChatRoute>() == true) here.back()
                     else here.sections.start(Section.TEAM, ChatRoute(main, name))
                 }
-                chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = 32.dp) }
+                chat?.let { AgentFace(it.agentId, name, ring = if (it.reply != null) Ring.WORKING else null, size = if (desk != null) 46.dp else 32.dp) }
                 Column(Modifier.weight(1f)) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
@@ -306,9 +307,14 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
                     if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
                 }
+                if (desk != null && writable) OutlineButton(chat.model.model?.ifBlank { null } ?: "Default model", Modifier.widthIn(max = 210.dp)) { dialog = "model" }
                 if (writable) IconButton(Lucide.PencilOff, "Answer only", enabled = !work.busy && chat.reply == null,
                     color = if (chat.answerOnly) Zh.colors.water else Zh.colors.textMuted) {
                     work.run { api.options(task) { put("answer_only", !chat.answerOnly) }; refresh() }
+                }
+                if (desk != null && chat != null) {
+                    IconButton(Lucide.Search, "Find in this chat", key = Shortcut.FIND, onClick = desk::find)
+                    if (writable && chat.isMain) IconButton(Lucide.MessageSquarePlus, "New thread", enabled = !work.busy) { newThread() }
                 }
                 if (chat != null) Box {
                     IconButton(Lucide.Ellipsis, "More for $name") { menu = true }

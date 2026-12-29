@@ -8,6 +8,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.ANSWERS
@@ -56,8 +58,22 @@ internal fun openDesk(
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
         val window = TestPhone(this, computer, 1f, width, finger = 28)
-        setContent { CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) } }
+        setContent {
+            window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+            CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
+        }
         window.test(TestDesk(desk, platform, files, state))
     }
     assertEquals(emptyList(), computer.refused.distinct(), "the computer refuses these")
+}
+
+/** What the window makes of Esc when nothing under the focus wanted it. A test's window does not do it by itself. */
+internal fun TestPhone.escape() {
+    main {
+        val input = DirectNavigationEventInput()
+        checkNotNull(backs).addInput(input)
+        input.backCompleted()
+        checkNotNull(backs).removeInput(input)
+    }
+    ui.waitForIdle()
 }
