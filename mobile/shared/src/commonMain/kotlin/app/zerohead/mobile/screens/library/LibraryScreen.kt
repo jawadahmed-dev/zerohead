@@ -63,13 +63,15 @@ import kotlinx.coroutines.delay
 
 private const val SHOWN = 48
 
-private val parts = listOf("all" to "Everything", "pages" to "Pages", "image" to "Pictures", "video" to "Video", "audio" to "Sound", "files" to "All files", "skills" to "Skills")
+private val parts = listOf("all" to "Everything", "pages" to "Pages", "image" to "Pictures", "video" to "Video", "audio" to "Sound", "document" to "Documents", "files" to "All files", "skills" to "Skills")
 
 /** Everything the team wrote and made (`LibraryPage` with `LibraryTabs`). */
 @Composable
 internal fun LibraryScreen(here: Here) = Column {
-    var part by rememberSaveable(here.company.id) { mutableStateOf("all") }
-    Tabs(parts.map { Option(it.first, it.second) to null }, part, { part = it }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
+    val available = parts.filter { it.first != "document" || here.levels.hasDocumentAttachments }
+    var selected by rememberSaveable(here.company.id) { mutableStateOf("all") }
+    val part = selected.takeIf { key -> available.any { it.first == key } } ?: "all"
+    Tabs(available.map { Option(it.first, it.second) to null }, part, { selected = it }, Modifier.padding(start = 10.dp, end = 10.dp, top = 8.dp))
     when (part) {
         "all" -> Everything(here)
         "pages" -> MemoryScreen(here, null)

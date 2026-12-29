@@ -1,6 +1,6 @@
 import { ArrowUp, Paperclip, X } from "lucide-react";
 import { useId, useRef, type ComponentProps, type ReactNode, type Ref } from "react";
-import { MEDIA_ACCEPT, VISUAL_MEDIA_ACCEPT } from "../../lib/attachmentUpload";
+import { FILE_ACCEPT, MEDIA_ACCEPT, VISUAL_MEDIA_ACCEPT } from "../../lib/attachmentUpload";
 import { formatAttachmentBytes } from "../../lib/useAttachmentMedia";
 import type { useMediaUploads } from "../attachments/MediaUploads";
 import { Composer, sendOnEnter } from "../conversation/Composer";
@@ -18,7 +18,7 @@ import "./botChat.css";
 /** What `useMediaUploads` returns, as it is. */
 export type ComposerFiles = Pick<
   ReturnType<typeof useMediaUploads>,
-  "enabled" | "audio" | "files" | "errors" | "progress" | "add" | "cancel" | "remove" | "mediaTarget"
+  "enabled" | "audio" | "documents" | "files" | "errors" | "progress" | "add" | "cancel" | "remove" | "mediaTarget"
 >;
 
 /** For the text field, with the names `SlashComposer` uses, which brings the slash menu and dictation. */
@@ -157,7 +157,7 @@ export function ChatComposer(props: ChatComposerProps) {
                 hidden
                 type="file"
                 multiple
-                accept={files.audio ? MEDIA_ACCEPT : VISUAL_MEDIA_ACCEPT}
+                accept={files.documents ? FILE_ACCEPT : files.audio ? MEDIA_ACCEPT : VISUAL_MEDIA_ACCEPT}
                 aria-label="Files to add"
                 onChange={(event) => {
                   if (event.target.files) files.add(event.target.files);
@@ -168,7 +168,7 @@ export function ChatComposer(props: ChatComposerProps) {
                 type="button"
                 className="bot-square"
                 aria-label="Add files"
-                title={files.audio ? "Add pictures, video or audio" : "Add pictures or video"}
+                title={files.documents ? "Add documents, pictures, video or audio" : files.audio ? "Add pictures, video or audio" : "Add pictures or video"}
                 disabled={closed || busy}
                 onClick={() => picker.current?.click()}
               >

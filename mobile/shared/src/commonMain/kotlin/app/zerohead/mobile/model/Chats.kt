@@ -127,6 +127,8 @@ data class Attachment(
     val url: String? = null,
     @SerialName("chat_id") val chatId: String? = null,
     @SerialName("message_id") val messageId: String? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    val bytes: Long? = null,
 )
 
 @Serializable

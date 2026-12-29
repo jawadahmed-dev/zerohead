@@ -24,6 +24,7 @@ class Levels(val level: Int) {
 
     /** Emojis on messages in chats. */
     val hasReactions: Boolean get() = level >= REACTIONS_API_LEVEL
+    val hasDocumentAttachments: Boolean get() = level >= DOCUMENT_ATTACHMENTS_API_LEVEL
 
     /** The owner's own order of the agents. */
     val hasAgentOrder: Boolean get() = level >= AGENT_ORDER_API_LEVEL
@@ -38,6 +39,7 @@ class Levels(val level: Int) {
         const val REACTIONS_API_LEVEL = 83
         const val AGENT_ORDER_API_LEVEL = 86
         const val TIME_LIMIT_API_LEVEL = 87
+        const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88
     }
 }
 

@@ -51,6 +51,12 @@ class ChatRulesTest {
         assertEquals("image", mediaKind("photo.PNG", "application/octet-stream", 10 * MIB))
         assertEquals("audio", mediaKind("sound", "audio/mp4", 25 * MIB))
         assertEquals("video", mediaKind("clip.mov", "", 50 * MIB))
+        for (ext in listOf("txt", "md", "markdown", "xlsx", "csv", "pdf")) {
+            assertEquals("document", mediaKind("file.$ext", "", 25 * MIB, documents = true))
+        }
+        assertFailsWith<IllegalArgumentException> { mediaKind("report.pdf", "application/pdf", 25 * MIB + 1, documents = true) }
+        assertEquals("report.exe.pdf", fileName("report.exe", "application/pdf"))
+        assertEquals("Markdown", documentLabel("text/markdown"))
         assertFailsWith<IllegalArgumentException> { mediaKind("photo.svg", "image/png", 42) }
         assertFailsWith<IllegalArgumentException> { mediaKind("photo.png", "image/png", 10 * MIB + 1) }
         assertEquals("_some_file.jpg", fileName("../some/file", "image/jpeg"))

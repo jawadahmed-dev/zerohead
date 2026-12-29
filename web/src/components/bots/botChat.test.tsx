@@ -480,6 +480,7 @@ describe("the message box", () => {
   const noFiles: ComposerFiles = {
     enabled: true,
     audio: true,
+    documents: true,
     files: [],
     errors: [],
     progress: null,

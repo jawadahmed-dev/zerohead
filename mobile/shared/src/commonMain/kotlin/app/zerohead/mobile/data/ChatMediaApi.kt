@@ -17,7 +17,7 @@ import kotlin.coroutines.coroutineContext
 import kotlin.io.encoding.Base64
 
 internal class ChatMediaApi(private val company: CompanyApi) {
-    private val computer get() = company.computer
+    internal val computer get() = company.computer
 
     /** Adds a file to a task that exists already. It wakes nobody. */
     suspend fun attach(file: PhoneFile, task: String, progress: (Int) -> Unit) {
@@ -31,7 +31,7 @@ internal class ChatMediaApi(private val company: CompanyApi) {
     }
 
     suspend fun stage(file: PhoneFile, task: String? = null, progress: (Int) -> Unit): String {
-        val kind = mediaKind(file.name, file.mime, file.bytes.size)
+        val kind = mediaKind(file.name, file.mime, file.bytes.size, Levels(computer.server?.apiLevel ?: 0).hasDocumentAttachments)
         val start = company.change("attachments.upload_start") {
             put("kind", kind)
             task?.let { put("task_id", it) }

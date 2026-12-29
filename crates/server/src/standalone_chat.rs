@@ -2232,6 +2232,7 @@ async fn ingest_standalone_attachments(
                         None,
                     )
                 }
+                zerohead_core::AttachmentKind::Document => continue, // Old chats have no documents.
                 zerohead_core::AttachmentKind::Image | zerohead_core::AttachmentKind::Video | zerohead_core::AttachmentKind::Audio => {
                     if item.url.is_some() {
                         tracing::warn!(chat_id = %chat_id, "skipping standalone media attachment that also set url");

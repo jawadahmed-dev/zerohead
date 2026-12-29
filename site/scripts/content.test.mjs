@@ -22,8 +22,9 @@ for (const [ready, everywhere, desktop, file, word, scripts] of [
     await writeFile(join(fixture, 'installer.yml'), `ready: ${ready}\nmacos_windows: ${everywhere}\ndesktop: ${desktop}\n`)
     for (const repo of ['', 'https://example.com/org/repo']) {
       const manifest = loadManifest(fixture, { NUXT_PUBLIC_REPO_URL: repo })
-      assert.equal(manifest.paths.length, 57)
-      assert.equal(manifest.docs.length, 46)
+      assert.equal(manifest.paths.length, 58)
+      assert.equal(manifest.docs.length, 47)
+      assert.equal(manifest.pages.get('/docs/using-zerohead/library').title, 'Library')
       assert.equal(manifest.pages.get('/docs/get-started/install').file, 'docs/1.get-started/' + file)
       assert.equal(manifest.installer.words, word)
       assert.deepEqual(manifest.installer.scripts, scripts)
@@ -142,7 +143,7 @@ test('emits seven ordered sections and uses a custom canonical site in every fee
   assert.doesNotMatch(complete, /^Source: https:\/\/zerohead\.app/m)
   assert.match(complete, /Source: https:\/\/example\.test\/docs\//)
   assert.match(conciseFeed(manifest), /\(https:\/\/example\.test\/docs\//)
-  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 57)
+  assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 58)
   assert.match(robots(manifest), /Sitemap: https:\/\/example\.test\/sitemap\.xml/)
 })
 

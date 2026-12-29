@@ -13,7 +13,8 @@ data class MediaFilter(val type: String, val source: String, val uploader: Strin
 class MediaApi internal constructor(private val company: CompanyApi) {
     suspend fun list(filter: MediaFilter, cursor: String? = null): MediaPageResult =
         company.read("attachments.list_company") {
-            if (filter.type in listOf("image", "video", "audio")) put("kind", filter.type)
+            if (filter.type in listOf("image", "video", "audio") ||
+                (filter.type == "document" && Levels(company.computer.server?.apiLevel ?: 0).hasDocumentAttachments)) put("kind", filter.type)
             else put("media_only", filter.type == "all")
             if (filter.source.isNotEmpty()) put("source", filter.source)
             if (filter.uploader == "owner") put("owner_only", true)

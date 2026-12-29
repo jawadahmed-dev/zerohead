@@ -221,7 +221,7 @@ async fn serve_web_file(web_dir: &Path, uri: Uri) -> Response {
 fn content_type(extension: Option<&str>) -> &'static str {
     match extension {
         Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",

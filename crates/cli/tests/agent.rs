@@ -249,6 +249,16 @@ async fn each_short_form_calls_its_tool() {
     let session = Some(held.session.as_path());
     let task = held.task_id.clone();
 
+    let report = held._dir.path().join("report.csv");
+    std::fs::write(&report, "item,count\npear,2").unwrap();
+    let said = agent(
+        session,
+        &["attach", "document", report.to_str().unwrap()],
+        "",
+    )
+    .await;
+    assert!(said.ok && said.out.contains("text/csv"), "{}", said.err);
+
     let said = agent(session, &["tasks"], "").await;
     assert!(said.ok && said.out.contains("Ship it"), "{}", said.err);
     let said = agent(session, &["task", "show", &task], "").await;

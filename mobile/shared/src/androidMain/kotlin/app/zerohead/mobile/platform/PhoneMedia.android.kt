@@ -57,7 +57,10 @@ internal actual fun rememberPhonePicker(onFile: (Result<PhoneFile>) -> Unit): Ph
     val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), receive)
     return PhonePicker(
         photos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-        documents = { documents.launch(arrayOf("image/*", "video/*", "audio/*")) },
+        documents = { includeDocuments ->
+            val types = arrayOf("image/*", "video/*", "audio/*")
+            documents.launch(if (includeDocuments) types + app.zerohead.mobile.lib.documentTypes.keys else types)
+        },
     )
 }
 

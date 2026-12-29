@@ -213,6 +213,7 @@ export function TestChat({ panel, onPanel }: { panel: boolean; onPanel: () => vo
   const queue: ComposerFiles = {
     enabled: true,
     audio: true,
+    documents: true,
     files,
     errors: [],
     progress: null,

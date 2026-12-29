@@ -24,6 +24,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.media
+import app.zerohead.mobile.data.rememberLevels
+import app.zerohead.mobile.lib.documentLabel
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.icons.Lucide
@@ -57,9 +59,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** Photos, videos and sound picked for something that is not sent yet. */
+/** Files picked for something that is not sent yet. */
 @Stable
 class Files internal constructor(private val api: ChatMediaApi) {
+    internal val computer get() = api.computer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val picked = mutableStateListOf<PickedFile>()
     internal var locked by mutableStateOf(false)
@@ -152,19 +155,22 @@ fun rememberFiles(here: Here, key: String): Files {
 @Composable
 fun AddFilesButton(files: Files, enabled: Boolean = true) {
     val picker = rememberPhonePicker(files::select) ?: return
+    val documents = rememberLevels(files.computer).hasDocumentAttachments
     var open by remember(files) { mutableStateOf(false) }
     Box {
         IconButton(Lucide.Paperclip, "Attach files", enabled = enabled) { open = true }
         if (open) Menu("Attach files", { open = false }) {
             MenuItem("Photos and videos", { open = false; picker.photos() }, Lucide.Images)
-            MenuItem("Choose files", { open = false; picker.documents() }, Lucide.Folder)
+            MenuItem("Choose files", { open = false; picker.documents(documents) }, Lucide.Folder)
         }
     }
 }
 
-/** Adds photos, videos and sound to a task that exists already. */
+/** Adds files to a task that exists already. */
 @Composable
 fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
+    val documents = here.levels.hasDocumentAttachments
+    val label = if (documents) "Attach files" else "Attach media"
     val work = rememberWork { it.words("The file could not be added.") }
     val api = remember(here.computer, here.company.id) { ChatMediaApi(here.api) }
     var progress by remember { mutableStateOf(0) }
@@ -188,10 +194,10 @@ fun AttachMedia(here: Here, task: String, onAdded: () -> Unit) {
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Box {
-            OutlineButton("Attach media", icon = Lucide.Paperclip, enabled = next == null) { open = true }
-            if (open) Menu("Attach media", { open = false }) {
+            OutlineButton(label, icon = Lucide.Paperclip, enabled = next == null) { open = true }
+            if (open) Menu(label, { open = false }) {
                 MenuItem("Photos and videos", { open = false; picker.photos() }, Lucide.Images)
-                MenuItem("Choose files", { open = false; picker.documents() }, Lucide.Folder)
+                MenuItem("Choose files", { open = false; picker.documents(documents) }, Lucide.Folder)
             }
         }
         if (next != null) Note("Adding ${next.name}… $progress%")
@@ -266,6 +272,7 @@ private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) 
                 Image(it, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(bottom = 4.dp))
             }
             ListRow(file.title, file.caption, open?.takeUnless { work.busy }, line = false)
+            if (file.kind == "document") Note(listOfNotNull(documentLabel(file.mimeType), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
             Actions {
                 if (viewer != null && url == null) PlainButton("Share file", enabled = !work.busy) {
                     work.run { viewer.share(downloaded ?: api.attachment(file).also { downloaded = it }) }
@@ -279,5 +286,14 @@ private fun GalleryFile(here: Here, file: Attachment, onDeleted: (() -> Unit)?) 
         here.api.media.delete(file.id, null)
         deleting = false
         onDeleted?.invoke()
+    }
+}
+
+internal fun attachmentBytes(bytes: Long) = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${(bytes + 512) / 1024} KB"
+    else -> {
+        val tenths = (bytes * 10 + 524_288) / 1_048_576
+        "${tenths / 10}.${tenths % 10} MB"
     }
 }

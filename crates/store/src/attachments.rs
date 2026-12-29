@@ -43,7 +43,7 @@ impl MediaLibraryQuery<'_> {
             values.push(enum_str(&kind).into());
         }
         if self.params.media_only == Some(true) {
-            sql.push_str(" AND a.kind IN ('image', 'video', 'audio')");
+            sql.push_str(" AND a.kind IN ('image', 'video', 'audio', 'document')");
         }
         if let Some(from) = self.params.from_ts {
             sql.push_str(" AND a.created_at >= ?");
@@ -340,7 +340,7 @@ mod tests {
     use zerohead_core::AdapterKind;
 
     #[test]
-    fn audio_migrations_preserve_rows_indexes_and_foreign_keys() {
+    fn attachment_migrations_preserve_rows_indexes_and_foreign_keys() {
         fn rows(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
             let mut stmt = conn.prepare(sql).unwrap();
             let count = stmt.column_count();
@@ -384,6 +384,16 @@ mod tests {
             assert_eq!(snapshot(&upgraded), original);
             upgraded.execute(&audio, []).unwrap();
             assert!(rows(&upgraded, "PRAGMA foreign_key_check").is_empty());
+            if table == "attachments" {
+                let document = format!("{insert} ('d', {parent}, 'document', 'Notes', NULL, 'text/plain', 'documents/d.txt', 4, 'jkl', NULL, 14)");
+                assert!(upgraded.execute(&document, []).is_err());
+                let with_audio = snapshot(&upgraded);
+                drop(upgraded);
+                let current = crate::db::open(&path, migrations).unwrap();
+                assert_eq!(snapshot(&current), with_audio);
+                current.execute(&document, []).unwrap();
+                assert!(rows(&current, "PRAGMA foreign_key_check").is_empty());
+            }
         }
     }
 
