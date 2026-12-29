@@ -61,6 +61,17 @@ class TeamDragTest {
         assertEquals(1, computer.params("agents.arrange").size)
     }
 
+    /** Each section is another [app.zerohead.mobile.shell.Here], and the sidebar stays. */
+    @Test
+    fun itIsDraggedFromAnySection() = openDesk(team) {
+        see("Lea,")
+        press("Tasks")
+        see("All together")
+        press("Library")
+        carry(row("Mo"), row("Ada") - Offset(0f, 12f))
+        assertEquals("""["a0","a3","a4","a1"]""", sent("agents.arrange").getValue("agent_ids").toString())
+    }
+
     @Test
     fun anotherTeamIsAskedAbout() = openDesk(team) {
         see("Lea,")

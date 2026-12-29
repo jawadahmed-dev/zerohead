@@ -66,7 +66,9 @@ private class Landing(val beside: Agent?, val after: Boolean, val team: Team?)
  * reports to somebody else.
  */
 @Stable
-internal class TeamDrag(private val here: Here, private val work: Work) {
+internal class TeamDrag(here: Here, private val work: Work) {
+    /** Each section has its own. This stays, because the rows say where they are only when they are laid out. */
+    var here by mutableStateOf(here)
     var sections by mutableStateOf<List<TeamSection>>(emptyList())
     private val teams get() = here.all.teams.value.orEmpty()
     private val order get() = sections.flatMap { part -> part.agents.map { it.id } }
@@ -232,7 +234,10 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
 @Composable
 internal fun rememberTeamDrag(here: Here, sections: List<TeamSection>, work: Work): TeamDrag? {
     if (!here.levels.hasAgentOrder || here.all.agentList.size < 2) return null
-    return remember(here) { TeamDrag(here, work) }.also { it.sections = sections }
+    return remember(here.computer, here.company.id) { TeamDrag(here, work) }.also {
+        it.here = here
+        it.sections = sections
+    }
 }
 
 /** On the whole list and not on each row: a row that scrolls away would let go of the one in hand. */
