@@ -33,7 +33,13 @@ val scheme = if (production) "zerohead" else "zerohead-trial"
 
 if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
 
-tasks.processResources { from(icons.file("icon.png")) }
+// Only for a package that is tried or measured against a Connect on this computer (DesktopPlatform.kt).
+val testConnect = providers.gradleProperty("desktopTestConnect").orNull
+
+tasks.processResources {
+    from(icons.file("icon.png"))
+    if (testConnect != null) from(resources.text.fromString(testConnect)) { rename { "test-connect" } }
+}
 
 compose.desktop.application {
     mainClass = "app.zerohead.desktop.MainKt"

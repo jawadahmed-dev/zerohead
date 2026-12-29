@@ -38,6 +38,10 @@ chmod 755 "$helpers"/zerohead*
 test "$("$helpers/zerohead$ext" --version | tr -d '\r')" = "zerohead $version"
 (cd mobile && ./gradlew --no-daemon -PdesktopShipping=true :desktopApp:createDistributable)
 images=mobile/desktopApp/build/compose/binaries/main/app
+# A release talks to the real Connect only.
+for jar in $(find "$images" -name 'desktopApp*.jar' | tr ' ' '?'); do
+  if unzip -l $jar | grep -q test-connect; then echo 'made for a test' >&2; exit 1; fi
+done
 bundle=mobile/desktopApp/bundle
 # shellcheck source=/dev/null
 source "scripts/desktop-${system%%-*}.sh"

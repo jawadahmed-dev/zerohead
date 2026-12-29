@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""How long the desktop app takes from its start until Today can be used, beside an older release.
+
+    python scripts/desktop-start.py --old <installer of a release> --sha256 <its hash> \
+        --new <folder of the packed app> --server <zerohead of this branch> --out <folder>
+
+It looks at the screen only, so both apps are measured the same way: a start is over with the first
+picture that is the finished one (`done`). Each app has a zerohead of its own with the same company, in a
+temporary home. The starts take turns. The first one after installing is counted apart.
+
+Only for a clean machine such as GitHub's (.github/workflows/desktop-build.yml, input `start`), because the
+old app installs itself and its background service there. Never where somebody uses zerohead.
+Needs: pip install mss numpy pillow psutil websocket-client, and openssl.
+"""
+import argparse, hashlib, io, json, os, pathlib, platform, shutil, signal, socket, sqlite3, ssl, statistics, subprocess, sys, tempfile, threading, time, uuid
+
+import mss, numpy, psutil
+from PIL import Image
+from websocket import create_connection
+
+WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
+MESSAGES = 2000
+# How much of what the app drew may still differ from the finished picture: the team breathes and blinks.
+NEARLY = 0.04
+QUIET, LONGEST = 3.0, 60.0
+
+
+def port():
+    while True:
+        with socket.socket() as one:
+            one.bind(("127.0.0.1", 0))
+            if one.getsockname()[1] != 4747:
+                return one.getsockname()[1]
+
+
+class Api:
+    """One signed-in connection to a zerohead."""
+    def __init__(self, at, token):
+        self.socket, self.count = create_connection(f"ws://127.0.0.1:{at}/ws", timeout=30), 0
+        self("auth.login", token=token)
+
+    def __call__(self, method, **params):
+        self.count += 1
+        self.socket.send(json.dumps({"id": str(self.count), "method": method, "params": params}))
+        while True:
+            said = json.loads(self.socket.recv())
+            if said.get("id") == str(self.count):
+                if not said["ok"]:
+                    raise RuntimeError(f"{method}: {said['error']}")
+                return said["result"]
+
+
+def seed(api, home):
+    """A company at rest: nothing runs, because its tool is not connected, and that needs the owner."""
+    company = api("companies.create", name="Northgate Press")["company"]["id"]
+    who = [api("agents.create", company_id=company, name=name, title=title, adapter="claude_code", adapter_config={})["agent"]["id"]
+           for name, title in (("Ada", "Lead"), ("Milo", "Writer"), ("Nia", "Research"))]
+    for at, title in enumerate(["Send the October invoices", "Rewrite the returns page", "Compare cotton paper suppliers", "Answer the wedding fair",
+                                "Order the parts", "Plan the spring catalogue", "Check the new label", "Thank the first customers"]):
+        api("tasks.create", company_id=company, title=title, assignee_agent_id=who[at % 3])
+    chat = api("bot_chats.open", company_id=company, agent_id=who[0])["bot"]["task_id"]
+    file = next(pathlib.Path(home).glob("companies/*/company.sqlite"))
+    with sqlite3.connect(file, timeout=30) as db:
+        begin = int(time.time() * 1000) - (MESSAGES + 100) * 60_000
+        db.executemany("insert into task_comments(id, task_id, author, body, created_at) values (?, ?, ?, ?, ?)", [
+            (str(uuid.uuid4()), chat, "user" if i % 2 == 0 else f"agent:{who[0]}",
+             f"What about batch {i}?" if i % 2 == 0 else f"Answer {i}. The first line says what it is.\n\nThe second has the **reason** and a list:\n\n- one thing\n- another thing\n\nThis closes answer {i}.",
+             begin + i * 60_000) for i in range(MESSAGES)])
+
+
+def refusing_connect(folder):
+    """Where the measured app looks for Connect: TLS as in life, with a certificate nobody trusts."""
+    key, cert = folder / "key.pem", folder / "cert.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=nobody"],
+                   check=True, capture_output=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    listener = socket.create_server(("127.0.0.1", int(os.environ["ZEROHEAD_MEASURE_PORT"])))
+
+    def serve():
+        while True:
+            one, _ = listener.accept()
+            try:
+                one.settimeout(5)
+                context.wrap_socket(one, server_side=True).close()
+            except OSError:
+                one.close()
+    threading.Thread(target=serve, daemon=True).start()
+
+
+class App:
+    def __init__(self, name, command, env, helpers=()):
+        self.name, self.command, self.env, self.helpers = name, command, {**os.environ, **env}, helpers
+        self.process, self.log = None, open(OUT / f"{name}.log", "ab")
+
+    def start(self):
+        self.before = {p.pid for p in psutil.process_iter()}
+        self.process = subprocess.Popen(self.command, env=self.env, stdout=self.log, stderr=self.log, start_new_session=not WINDOWS)
+
+    def processes(self):
+        """The app and everything it started. A Mac's web views belong to nobody, so they are known by when they came."""
+        root = psutil.Process(self.process.pid)
+        all = [root, *root.children(recursive=True)]
+        if MAC:
+            all += [p for p in psutil.process_iter(["name"]) if p.pid not in self.before and p not in all and (p.info["name"] or "").startswith("com.apple.WebKit")]
+        return all
+
+    def memory(self):
+        """What would be free again without it, in MB: shared parts are counted once or not at all."""
+        total = 0
+        for p in self.processes():
+            try:
+                if MAC:
+                    said = subprocess.run(["sudo", "footprint", "-f", "bytes", str(p.pid)], capture_output=True, text=True).stdout
+                    total += next(int(line.split("phys_footprint:")[1].split()[0]) for line in said.splitlines() if "phys_footprint:" in line)
+                else:
+                    full = p.memory_full_info()
+                    total += full.uss if WINDOWS else full.pss
+            except (psutil.Error, StopIteration):
+                pass
+        return round(total / 1_000_000)
+
+    def stop(self):
+        try:
+            all = self.processes()
+        except psutil.NoSuchProcess:
+            return
+        for p in all:
+            try:
+                p.terminate()
+            except psutil.Error:
+                pass
+        for p in psutil.wait_procs(all, timeout=8)[1]:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        time.sleep(1.5)
+
+
+class Screen:
+    def __init__(self):
+        self.mss = mss.mss()
+        self.all = self.mss.monitors[1]
+
+    def grab(self):
+        # A frame that is told apart needs no more than every third point.
+        return numpy.asarray(self.mss.grab(self.all))[::3, ::3, :3].astype(numpy.int16)
+
+    def save(self, picture, name):
+        Image.fromarray(picture[:, :, ::-1].astype(numpy.uint8)).save(OUT / f"{name}.png")
+
+
+def differs(one, other):
+    return numpy.abs(one - other).max(axis=2) > 24
+
+
+def measure(app, screen, name):
+    """Starts the app and gives when its window came and when Today was finished, in seconds."""
+    empty = screen.grab()
+    frames, begin = [], time.perf_counter()
+    app.start()
+    moved = begin
+    while True:
+        picture = screen.grab()
+        now = time.perf_counter()
+        if not frames or differs(picture, frames[-1][1]).mean() > 0.004:
+            moved = now
+        frames.append((now - begin, picture))
+        if app.process.poll() is not None:
+            raise RuntimeError(f"{app.name} ended with {app.process.returncode}")
+        if differs(picture, empty).mean() > 0.15 and now - moved > QUIET or now - begin > LONGEST:
+            break
+    last = frames[-1][1]
+    drawn = differs(last, empty)
+    # The clock of the system's own bars is not the app.
+    drawn[:12] = drawn[-20:] = False
+    size = drawn.sum()
+    away = [(differs(picture, last) & drawn).sum() / size for _, picture in frames]
+    done = next(i for i in range(len(frames)) if max(away[i:]) < NEARLY)
+    window = next(i for i, (_, picture) in enumerate(frames) if (differs(picture, empty) & drawn).sum() / size > 0.5)
+    screen.save(frames[done][1], f"{name}-done")
+    screen.save(frames[max(done - 1, 0)][1], f"{name}-before")
+    screen.save(last, f"{name}-last")
+    rows, columns = numpy.where(drawn)
+    app.corner = (int(numpy.percentile(columns, 0.5)) * 3, int(numpy.percentile(rows, 0.5)) * 3)
+    return {"window": round(frames[window][0], 2), "done": round(frames[done][0], 2), "looks": round(len(frames) / frames[-1][0])}
+
+
+def open_chat(app, screen):
+    """Presses the first teammate in the sidebar, which stands at the same place in both apps."""
+    from pynput.mouse import Button, Controller
+    mouse = Controller()
+    x, y = screen.all["left"] + app.corner[0] + 130, screen.all["top"] + app.corner[1]
+    for down in (262, 290):
+        mouse.position = (x, y + down)
+        time.sleep(0.4)
+        mouse.click(Button.left)
+        time.sleep(2)
+    time.sleep(8)
+
+
+def main():
+    global OUT
+    want = argparse.ArgumentParser()
+    for name in ("old", "sha256", "new", "server", "out"):
+        want.add_argument(f"--{name}", required=True)
+    want.add_argument("--starts", type=int, default=10)
+    said = want.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        sys.exit("Only on a clean machine: the old app installs itself.")
+    OUT = pathlib.Path(said.out).resolve()
+    OUT.mkdir(parents=True, exist_ok=True)
+    work = pathlib.Path(tempfile.mkdtemp())
+    if hashlib.sha256(pathlib.Path(said.old).read_bytes()).hexdigest() != said.sha256:
+        sys.exit("The old installer is another file.")
+    refusing_connect(work)
+    screen = Screen()
+
+    # The older release, which sets up its service and signs itself in.
+    service = f"zerohead-start-{os.getpid()}"
+    at = port()
+    old_env = {"ZEROHEAD_SERVICE_NAME": service, "ZEROHEAD_SERVICE_RUNTIME": "1", "ZEROHEAD_PORT": str(at), "ZEROHEAD_HOME": str(work / "old"), "ZEROHEAD_INSTALL_DIR": str(work / "oldbin")}
+    if WINDOWS:
+        subprocess.run([said.old, "/S"], check=True)
+        program = pathlib.Path(os.environ["LOCALAPPDATA"], "Programs/zerohead-desktop/zerohead-desktop.exe")
+        own = pathlib.Path(os.environ["LOCALAPPDATA"], "app.zerohead.desktop")
+    elif MAC:
+        subprocess.run(["tar", "xzf", said.old, "-C", str(work)], check=True)
+        program = work / "zerohead.app/Contents/MacOS/zerohead-desktop"
+        own = pathlib.Path.home() / "Library/Application Support/app.zerohead.desktop"
+    else:
+        subprocess.run(["sudo", "apt-get", "install", "-y", "-qq", said.old], check=True, stdout=subprocess.DEVNULL)
+        program, own = pathlib.Path("/usr/bin/zerohead-desktop"), pathlib.Path.home() / ".local/share/app.zerohead.desktop"
+    old = App("old", [str(program)], old_env)
+    old.start()
+    for _ in range(240):
+        time.sleep(1)
+        try:
+            device = json.loads((own / "device.json").read_text())
+            if device["delivered"]:
+                break
+        except (OSError, ValueError):
+            pass
+    else:
+        screen.save(screen.grab(), "old-setup")
+        sys.exit("The old app did not sign itself in.")
+    seed(Api(at, device["token"]), old_env["ZEROHEAD_HOME"])
+    time.sleep(3)
+    old.stop()
+
+    # The new one, with a zerohead of its own and an app folder in which somebody has signed in.
+    at, home = port(), work / "new"
+    home.mkdir()
+    env = {**os.environ, "ZEROHEAD_CONNECT_URL": "http://127.0.0.1:9"}
+    server = subprocess.Popen([said.server, "--home", str(home), "--port", str(at), "serve"], env=env, stdout=open(OUT / "server.log", "wb"), stderr=subprocess.STDOUT)
+    for _ in range(150):
+        time.sleep(0.2)
+        if (home / "access.json").exists():
+            break
+    access = json.loads((home / "access.json").read_text())
+    seed(Api(at, access["token"]), home)
+    folder = work / "app"
+    gradle = ["cmd", "/c", "gradlew.bat"] if WINDOWS else ["./gradlew"]
+    subprocess.run([*gradle, "--console=plain", "-q", ":shared:jvmTest", "--tests", "*AppFolderForMeasuringTest"], cwd="mobile", check=True, env={
+        **os.environ, "ZEROHEAD_MEASURE_FOLDER": str(folder / "zerohead-desktop"), "ZEROHEAD_MEASURE_CONNECT": f"https://127.0.0.1:{os.environ['ZEROHEAD_MEASURE_PORT']}", "ZEROHEAD_MEASURE_SERVER_ID": access["server_id"]})
+    # As an installer leaves it: files nobody has read yet.
+    shutil.copytree(said.new, work / "installed", symlinks=True)
+    program = next(p for p in ((work / "installed" / n) for n in ("zerohead-desktop.exe", "Contents/MacOS/zerohead", "bin/zerohead")) if p.exists())
+    new = App("new", [str(program)], {"ZEROHEAD_HOME": str(home), "ZEROHEAD_APP_HOME": str(folder)})
+
+    result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
+    try:
+        for turn in range(said.starts + 1):
+            for app in (old, new):
+                one = measure(app, screen, f"{app.name}-{turn:02}")
+                if turn in (1, said.starts):
+                    time.sleep(6)
+                    one["memory"] = app.memory()
+                result[app.name].append(one)
+                print(app.name, turn, one, flush=True)
+                app.stop()
+        for app in (old, new):
+            measure(app, screen, f"{app.name}-chat-start")
+            open_chat(app, screen)
+            screen.save(screen.grab(), f"{app.name}-chat")
+            result[f"{app.name}_chat"] = app.memory()
+            print(app.name, "chat", result[f"{app.name}_chat"], flush=True)
+            app.stop()
+    finally:
+        (OUT / "result.json").write_text(json.dumps(result, indent=1))
+        for app in (old, new):
+            app.stop()
+        server.terminate()
+        carried = {True: pathlib.Path(os.environ.get("LOCALAPPDATA", ""), "Programs/zerohead-desktop/zerohead.exe"), False: pathlib.Path("/usr/lib/zerohead/zerohead")}[WINDOWS]
+        if MAC:
+            carried = next(work.glob("zerohead.app/Contents/Resources/zerohead"), carried)
+        subprocess.run([str(carried), "service", "uninstall", "--from-app", "--json"], env={**os.environ, **old_env}, capture_output=True)
+
+    lines = [f"### {result['system']}", "", "| | First start | Median of %d | Slowest | Window, median | Memory | In the long chat |" % said.starts, "|---|---|---|---|---|---|---|"]
+    for name, title in (("old", "Released app"), ("new", "New app")):
+        first, *rest = result[name]
+        done = [one["done"] for one in rest]
+        memory = [one["memory"] for one in rest if "memory" in one]
+        lines.append(f"| {title} | {first['done']:.2f} s | {statistics.median(done):.2f} s | {max(done):.2f} s | {statistics.median(o['window'] for o in rest):.2f} s | {max(memory)} MB | {result[name + '_chat']} MB |")
+    text = "\n".join(lines) + "\n"
+    (OUT / "result.md").write_text(text)
+    print(text)
+
+
+if __name__ == "__main__":
+    main()
