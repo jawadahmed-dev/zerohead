@@ -137,13 +137,17 @@ fun NewAgentScreen(here: Here) {
                 }
                 connected.forEach { harness ->
                     Choice(harness.label, toolSpecs[harness.harness]?.summary, tool == harness.harness, !work.busy) { selected = harness.harness }
-                    if (tool == harness.harness) harness.notes.forEach { Note(it) }
+                    if (tool == harness.harness) {
+                        harness.notes.forEach { Note(it) }
+                        limitNote(harness.harness)?.let { Note(it) }
+                    }
                 }
                 if (routers.isNotEmpty()) Choice("OpenRouter", "Choose a model from OpenRouter.", tool == "openrouter", !work.busy) { selected = "openrouter" }
                 if (tool == "openrouter" && throughTool != null) {
                     ModelRow(here, "Model", "openrouter", model, !work.busy) { model = it }
                     if (routers.size > 1) PickRow("Through", routers.map { Option(it.harness, it.label) }, throughTool.harness, { through = it }, enabled = !work.busy)
                     else Note("Through ${throughTool.label}")
+                    limitNote(throughTool.harness, openRouter = true)?.let { Note(it) }
                     if (model.model != null && routerProblem != null) Trouble(routerProblem)
                     if (routerKey.value?.key?.set == false) {
                         Note("No OpenRouter key is set, so this agent will wait.")

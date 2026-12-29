@@ -33,7 +33,10 @@ import app.zerohead.mobile.shell.Here
 private const val MAX_REASON = 2000
 
 /** Why a decision was not saved. A conflict means that another device was first. */
-private fun Throwable.decideWords(): String = when ((this as? ApiError)?.code) {
+private fun Throwable.decideWords(tracker: Boolean): String = when ((this as? ApiError)?.code) {
+    "conflict" if message.orEmpty().contains("tracker write failed or is no longer applicable", ignoreCase = true) ->
+        "Your approval was recorded, but the update could not be sent to the tracker. The task and Settings → Project trackers say why."
+    "conflict" if tracker -> "This tracker update was already decided, maybe from another device. The task says what became of it."
     "conflict" -> "This approval was already decided, maybe from another device. Nothing was changed."
     "not_found" -> "This approval no longer exists. Nothing was changed."
     null -> words()
@@ -51,7 +54,7 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
     val exact = rememberExact(here, approval)
     var yes by remember { mutableStateOf<Boolean?>(approve) }
     var reason by remember { mutableStateOf("") }
-    val work = rememberWork { it.decideWords() }
+    val work = rememberWork { it.decideWords(approval.kind == "tracker_write") }
     // What would be sent has to be on the screen first.
     val unread = !canApprove(approval, exact)
     val deletes = approval.delete != null
@@ -84,7 +87,7 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
             }
         },
     ) {
-        ApprovalBody(approval, bot, here.all.task(approval.taskId), here.all.now, exact)
+        ApprovalBody(here, approval, bot, exact)
         TextLink("Open the approval", Modifier.padding(top = 8.dp)) {
             onClose()
             here.go(ApprovalRoute(approval.id))

@@ -100,7 +100,7 @@ class InboxTest {
         inbox()
         scrollTo("Send the order to the supplier")
         press("Send the order to the supplier")
-        see("Answer this one in zerohead on your computer")
+        see("Update zerohead to answer this")
         assertFalse(has("Approve"))
     }
 

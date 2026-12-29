@@ -27,6 +27,7 @@ import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.memory.MemoryPageRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
+import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.parts.MainButton
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
@@ -58,10 +59,8 @@ fun ApprovalScreen(here: Here, id: String) {
             item {
                 Raised(Modifier.padding(top = 16.dp)) {
                     val exact = rememberExact(here, request)
-                    ApprovalBody(request, bot, task, here.all.now, exact)
-                    request.external?.sourceNotePath?.let { path ->
-                        TextLink("Source note") { here.go(MemoryPageRoute(path)) }
-                    }
+                    ApprovalBody(here, request, bot, exact)
+                    request.agentId.takeIf(String::isNotBlank)?.let { asker -> TextLink("Open $bot") { here.go(AgentRoute(asker)) } }
                     request.taskId?.let { taskId ->
                         TextLink(task?.let(::taskLabel) ?: "Task ${taskId.take(8)}") { here.go(TaskRoute(taskId)) }
                     }

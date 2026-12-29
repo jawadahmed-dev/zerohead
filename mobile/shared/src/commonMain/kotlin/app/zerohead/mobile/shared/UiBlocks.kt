@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.uiBlocks
+import app.zerohead.mobile.lib.UPDATE_TO_ANSWER
 import app.zerohead.mobile.lib.capitalize
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.taskStatus
@@ -19,7 +20,6 @@ import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.Choice
-import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Fact
 import app.zerohead.mobile.parts.Facts
 import app.zerohead.mobile.parts.Field
@@ -59,7 +59,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
                             "entity_snapshot" -> SnapshotBlock(here, block.payload)
                             "metric_table" -> MetricBlock(block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
-                            else -> Note("This app cannot show this card.")
+                            else -> Note(UPDATE_TO_ANSWER)
                         }
                     }
                 }
@@ -75,6 +75,7 @@ private fun JsonElement.words(): String = when (this) {
     is JsonArray -> joinToString("\n") { it.words() }
     is JsonPrimitive -> contentOrNull ?: "—"
 }
+private val INPUTS = setOf("single_choice", "multi_choice", "text", "toggle")
 private fun UiBlock.canChange(here: Here) = status == "active" && companyId == here.company.id
 
 @Composable
@@ -157,11 +158,11 @@ private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {
                     placeholder = field.text("placeholder").orEmpty(), rows = if (field.text("multiline") == "true") 3 else 1, enabled = !work.busy)
             }
             "toggle" -> Check(label, values[fieldKey]?.words() == "true", { values[fieldKey] = JsonPrimitive(it) }, enabled = !work.busy)
-            else -> Note("This app cannot show the field “$label”.")
+            else -> Note("$label: $UPDATE_TO_ANSWER")
         }
     }
     Actions {
-        MainButton(payload.text("submit_label") ?: "Submit decision", enabled = !work.busy) {
+        MainButton(payload.text("submit_label") ?: "Submit decision", enabled = !work.busy && fields.all { it.text("input") in INPUTS }) {
             work.run {
                 val answers = mutableMapOf<String, JsonElement>()
                 for (field in fields) {
@@ -203,60 +204,18 @@ private fun DecisionBlock(here: Here, block: UiBlock, old: Boolean) {
 }
 
 @Composable
-private fun ProposalBlock(here: Here, block: UiBlock) {
-    val payload = block.payload
-    val operations = payload.objects("operations")
-    val work = rememberWork()
-    var checked by remember(block.id, operations) { mutableStateOf(operations.indices.toSet()) }
-    var settled by remember { mutableStateOf<JsonObject?>(null) }
-    var drift by remember { mutableStateOf<JsonElement?>(null) }
-    var dismissed by remember { mutableStateOf(false) }
-    val active = block.canChange(here) && settled == null && !dismissed
-    CardTitle(payload, "Proposed actions")
-    payload.text("rationale")?.let { Note(it) }
-    for ((index, op) in operations.withIndex()) {
-        val label = capitalize(op.text("op").orEmpty().replace('_', ' '))
-        if (active) Check(label, index in checked, {
-            checked = if (it) checked + index else checked - index
-            drift = null
-        }, enabled = !work.busy) else Label(label)
-        Facts(op.filterKeys { it != "op" }.map { (name, value) -> Fact(capitalize(name.replace('_', ' ')), value.words(), long = true) })
-    }
-    for (note in payload.array("impact_notes")) Note(note.words())
-    if (!active) {
-        val resolution = settled?.get("block") as? JsonObject
-        val result = (resolution?.get("resolution") as? JsonObject)?.get("result") ?: block.resolution?.get("result")
-        Note(if (dismissed) "Dismissed" else resolution?.text("status")?.let(::capitalize) ?: capitalize(block.status))
-        result?.let { Exact(it.words()) }
-        return
-    }
-    fun apply(force: Boolean) = work.run {
-        val result = here.api.uiBlocks.resolve(block.id, "apply", selected = checked.sorted(), force = force)
-        if (result.text("drifted") == "true") drift = result["drift"] ?: JsonPrimitive("Some of these entries changed.")
-        else {
-            settled = result
-            here.all.tasks.refresh()
-            here.all.agents.refresh()
-            here.all.approvals.refresh()
-        }
-    }
-    drift?.let {
-        Note("Some of the proposed changes are out of date.")
-        Exact(it.words())
-    }
-    Actions {
-        MainButton(if (drift == null) "Apply selected changes" else "Apply anyway", enabled = !work.busy && checked.isNotEmpty()) {
-            apply(drift != null)
-        }
-        PlainButton("Dismiss", enabled = !work.busy) {
-            work.run {
-                here.api.uiBlocks.resolve(block.id, "dismiss")
-                dismissed = true
-            }
-        }
-    }
-    Trouble(work.error)
-}
+private fun ProposalBlock(here: Here, block: UiBlock) = PlanCard(
+    here, block.id, block.payload, block.status, block.resolution, block.resolvedAt, open = block.canChange(here),
+    apply = { steps, force ->
+        val said = here.api.uiBlocks.resolve(block.id, "apply", selected = steps, force = force)
+        val now = said["block"] as? JsonObject
+        PlanAnswer(
+            if (said.text("drifted") == "true") said["drift"] as? JsonObject ?: JsonObject(emptyMap()) else null,
+            now?.text("status") ?: "resolved", now?.get("resolution") as? JsonObject,
+        )
+    },
+    dismiss = { val _ = here.api.uiBlocks.resolve(block.id, "dismiss") },
+)
 
 @Composable
 private fun MetricBlock(payload: JsonObject) {

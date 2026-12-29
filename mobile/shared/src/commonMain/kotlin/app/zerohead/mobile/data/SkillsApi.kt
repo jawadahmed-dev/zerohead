@@ -90,10 +90,19 @@ class SkillsApi internal constructor(private val company: CompanyApi, private va
     }
 
     /** With [assignee] only those that this agent can reach. */
-    suspend fun commands(assignee: String? = null): List<SlashEntry> = company.read("slash.catalog") {
-        put("surface", "home_dock")
+    suspend fun commands(assignee: String? = null, surface: String = "home_dock"): List<SlashEntry> = company.read("slash.catalog") {
+        put("surface", surface)
         assignee?.let { put("agent_id", it) }
     }.field("entries")
+
+    /** What a command written to a task does. With `dispatch_ready` it did nothing: the words go on as a comment. */
+    suspend fun execute(input: String, task: String, agent: String?, confirm: Boolean = false): JsonObject = company.change("slash.execute") {
+        put("surface", "tasks")
+        put("input", input)
+        put("task_id", task)
+        agent?.let { put("agent_id", it) }
+        if (confirm) put("confirm_agent_update", true)
+    }.whole()
 
     suspend fun refreshCommands() {
         company.computer.read("harness.commands") { put("refresh", true) }

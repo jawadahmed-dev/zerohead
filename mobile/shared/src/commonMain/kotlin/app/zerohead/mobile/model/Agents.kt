@@ -102,6 +102,10 @@ data class AgentModel(
     @SerialName("default_effort") val defaultEffort: String? = null,
     @SerialName("is_default") val isDefault: Boolean = false,
     val secondary: Boolean = false,
+    @SerialName("context_window") val contextWindow: Long? = null,
+    /** Where a level is a model of its own to the tool. */
+    @SerialName("effort_model_ids") val effortModelIds: Map<String, String> = emptyMap(),
+    @SerialName("subscription_note") val subscriptionNote: String? = null,
 )
 
 @Serializable
@@ -110,6 +114,9 @@ data class AgentModelCatalog(
     val models: List<AgentModel> = emptyList(),
     @SerialName("account_note") val accountNote: String? = null,
     val problem: String? = null,
+    /** `discovered`: the tool was asked. */
+    val source: String? = null,
+    @SerialName("fetched_at") val fetchedAt: Long? = null,
 )
 
 @Serializable

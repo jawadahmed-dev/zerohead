@@ -63,6 +63,7 @@ import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.desktop.LocalMainKey
 import app.zerohead.mobile.desktop.MainKey
 import app.zerohead.mobile.desktop.OverTheDesk
+import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.dialogKeys
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.platform.OverTheApp
@@ -136,6 +137,8 @@ fun Sheet(
     error: String? = null,
     /** The main button, last on the right. Another one can stand before it. */
     main: (@Composable () -> Unit)? = null,
+    /** On a computer: keys that do something in this dialog alone. */
+    keys: Map<Shortcut, () -> Unit> = emptyMap(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val overlay = Zh.colors.overlay
@@ -147,7 +150,7 @@ fun Sheet(
     Dialog(close, overTheApp()) {
         OverTheApp()
         BoxWithConstraints(
-            Modifier.dialogKeys(mainKey).fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
+            Modifier.dialogKeys(mainKey, keys).fillMaxSize().background(overlay).pointerInput(busy) { detectTapGestures { close() } }.semantics { paneTitle = title },
             Alignment.Center,
         ) {
             val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0

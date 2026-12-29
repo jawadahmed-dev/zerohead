@@ -9,7 +9,10 @@ import kotlinx.serialization.json.JsonObject
 data class ConnectorComposio(val toolkit: String, @SerialName("account_status") val accountStatus: String, val version: String = "")
 
 @Serializable
-data class ConnectorSignIn(@SerialName("app_id") val appId: String, val account: String? = null, @SerialName("needs_sign_in") val needsSignIn: Boolean)
+data class ConnectorSignIn(@SerialName("app_id") val appId: String, val account: String? = null, @SerialName("needs_sign_in") val needsSignIn: Boolean,
+    /** Only for an app that limits the calls of a day. */
+    @SerialName("calls_last_day") val callsLastDay: Int? = null, @SerialName("free_calls_per_day") val freeCallsPerDay: Int? = null,
+)
 
 @Serializable
 data class Connector(
@@ -48,6 +51,8 @@ data class Trigger(
     @SerialName("per_hour") val perHour: Int = 1,
     @SerialName("per_day") val perDay: Int = 5,
     @SerialName("open_task_id") val openTaskId: String? = null,
+    @SerialName("tasks_today") val tasksToday: Int = 0,
+    @SerialName("last_event_at") val lastEventAt: Long? = null,
     /** What follows a task it makes, from level 89. */
     val steps: List<NextStep> = emptyList(),
     @SerialName("last_occasion") val lastOccasion: Occasion? = null,
@@ -85,7 +90,16 @@ data class ConnectorToolList(
     val ok: Boolean = true,
     val tools: List<ConnectorToolInfo> = emptyList(),
     @SerialName("skipped_total") val skippedTotal: Int = 0,
+    val error: ConnectorTestError? = null,
+    /** The first of those that are not passed on. */
+    val skipped: List<ConnectorSkippedTool> = emptyList(),
 )
+
+@Serializable
+data class ConnectorTestError(val kind: String, val detail: String = "")
+
+@Serializable
+data class ConnectorSkippedTool(val name: String, val reason: String = "")
 
 @Serializable
 data class ComposioTools(
@@ -93,6 +107,7 @@ data class ComposioTools(
     @SerialName("skipped_total") val skippedTotal: Int = 0,
     @SerialName("pinned_version") val pinnedVersion: String,
     @SerialName("latest_version") val latestVersion: String? = null,
+    val skipped: List<ConnectorSkippedTool> = emptyList(),
 )
 
 @Serializable
@@ -105,6 +120,10 @@ data class ConnectorCall(
     val detail: String? = null,
     @SerialName("arguments_summary") val argumentsSummary: String = "",
     @SerialName("result_summary") val resultSummary: String? = null,
+    @SerialName("duration_ms") val durationMs: Long = 0,
+    /** It ran on the owner's yes. */
+    val approved: Boolean = false,
+    @SerialName("approval_id") val approvalId: String? = null,
 )
 
 @Serializable
@@ -167,6 +186,7 @@ data class TriggerEvent(
     val outcome: String,
     val detail: String? = null,
     @SerialName("task_id") val taskId: String? = null,
+    @SerialName("received_at") val receivedAt: Long = 0,
     val payload: JsonElement? = null,
 )
 

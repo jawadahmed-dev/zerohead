@@ -115,7 +115,9 @@ internal fun MemoryProposalsScreen(here: Here, agent: String?) {
         } else {
             val api = here.api.memory(agent)
             var reason by remember(proposal.id) { mutableStateOf("") }
-            val work = rememberWork()
+            val work = rememberWork {
+                if ((it as? ApiError)?.code == "conflict") "This page changed after the proposal was made. Reject it and let the agent propose again." else it.words()
+            }
             val current = rememberLive(here.computer, here.key("memory/review/current/$agent/${proposal.path}"), { MemoryChanges.pages(it, agent) }) {
                 try {
                     listOf(api.page(proposal.path))

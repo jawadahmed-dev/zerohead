@@ -52,11 +52,11 @@ internal data class TaskSkills(
 private val SkillSummary.scoped get() = teamId != null || appliesTo.agents.isNotEmpty() || appliesTo.teams.isNotEmpty()
 
 @Composable
-internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Boolean): TaskSkills {
+internal fun rememberTaskSkills(here: Here, text: String, agent: String?, on: Boolean, surface: String = "home_dock"): TaskSkills {
     val pick = remember(here.api) { SkillPick() }
     val ask = on && '/' in text
-    val catalog = rememberLive(here.computer, here.key("task-skills/${agent.orEmpty()}"), { SkillChanges.list(it) || it.name.startsWith("agent.") }, ask) {
-        here.api.skills().commands(agent).filter { it.kind == "skill" }
+    val catalog = rememberLive(here.computer, here.key("task-skills/$surface/${agent.orEmpty()}"), { SkillChanges.list(it) || it.name.startsWith("agent.") }, ask) {
+        here.api.skills().commands(agent, surface).filter { it.kind == "skill" }
     }
     val all = rememberLive(here.computer, here.key("skills/dock"), SkillChanges::list, ask) { here.api.skills().list() }
     if (!ask) return TaskSkills(pick, text)

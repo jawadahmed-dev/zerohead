@@ -27,6 +27,8 @@ import kotlin.concurrent.thread
  * Linux desktops) closing the window ends the app, because nobody could find it again.
  */
 internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit) : DeskSystem {
+    private val updates = AppUpdates()
+    override fun service(version: String): Boolean = updates.follow(version)
     private val login = LoginEntry.find()
     private val state = MenuItem("Starting").apply { isEnabled = false }
     private val starts = CheckboxMenuItem("Start at login")
@@ -152,19 +154,20 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
 /** The system's own entry that starts the app at login, without a window. */
 internal class LoginEntry private constructor(private val program: String) {
     private val home = java.nio.file.Path.of(System.getProperty("user.home"))
+    private val loginName = if (DesktopProduct.shipping) "zerohead" else DesktopProduct.ID
     private val file: java.nio.file.Path? = when (Os.now) {
-        Os.MAC -> home.resolve("Library/LaunchAgents/${DesktopProduct.ID}.plist")
-        Os.LINUX -> (System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let(java.nio.file.Path::of) ?: home.resolve(".config")).resolve("autostart/${DesktopProduct.ID}.desktop")
+        Os.MAC -> home.resolve("Library/LaunchAgents/$loginName.plist")
+        Os.LINUX -> (System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let(java.nio.file.Path::of) ?: home.resolve(".config")).resolve("autostart/$loginName.desktop")
         Os.WINDOWS -> null
     }
 
-    val on: Boolean get() = file?.let(java.nio.file.Files::exists) ?: (registry("query", "/v", DesktopProduct.ID) == 0)
+    val on: Boolean get() = file?.let(java.nio.file.Files::exists) ?: (registry("query", "/v", loginName) == 0)
 
     fun set(wanted: Boolean) {
         val _ = runCatching {
             if (file == null) {
-                if (wanted) registry("add", "/v", DesktopProduct.ID, "/t", "REG_SZ", "/d", "\\\"$program\\\" $HIDDEN", "/f")
-                else registry("delete", "/v", DesktopProduct.ID, "/f")
+                if (wanted) registry("add", "/v", loginName, "/t", "REG_SZ", "/d", "\\\"$program\\\" $HIDDEN", "/f")
+                else registry("delete", "/v", loginName, "/f")
             } else if (wanted) {
                 java.nio.file.Files.createDirectories(file.parent)
                 java.nio.file.Files.writeString(file, if (Os.now == Os.MAC) plist(program) else entry(program))
@@ -181,7 +184,11 @@ internal class LoginEntry private constructor(private val program: String) {
         const val HIDDEN = "--hidden"
 
         /** Null in a run from source, which has no program that could be started. */
-        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let(::LoginEntry)
+        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { path ->
+            LoginEntry(if (Os.now == Os.LINUX) System.getenv("APPIMAGE") ?: path else path).also {
+                if (DesktopProduct.shipping && it.on) it.set(true)
+            }
+        }
 
         internal fun plist(program: String) = """
             <?xml version="1.0" encoding="UTF-8"?>

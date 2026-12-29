@@ -64,7 +64,7 @@ data class TaskTrackerLink(
     @SerialName("last_error") val lastError: String? = null,
 )
 
-data class TaskFile(val attachment: Attachment, val runId: String?, val commentId: String?)
+data class TaskFile(val attachment: Attachment, val runId: String?, val commentId: String?, val createdAt: Long = 0)
 
 @Serializable
 data class TaskCost(

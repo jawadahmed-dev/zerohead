@@ -7,9 +7,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
-import app.zerohead.mobile.model.AgentModel
+import app.zerohead.mobile.model.AgentModelCatalog
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.screens.settings.SettingsRoute
@@ -25,8 +27,8 @@ data class ModelChoice(val model: String? = null, val effort: String? = null)
 @Composable
 fun ModelRow(here: Here, label: String, adapter: String, value: ModelChoice, enabled: Boolean = true, onPick: (ModelChoice) -> Unit) {
     var open by remember(here.company.id, adapter) { mutableStateOf(false) }
-    val shown = fallbackModels(adapter).firstOrNull { it.id == value.model }?.label ?: value.model ?: "Default"
-    val effort = value.effort?.let { effortLabels[it] ?: it }
+    val shown = modelName(value.model, adapter).let { if (value.model == null) "Default" else it }
+    val effort = value.effort?.let(::effortWord)
     if (enabled) {
         ListRow(label, listOfNotNull(shown, effort).joinToString(" · "), { open = true }, noteLines = Int.MAX_VALUE, trailing = { Chevron() })
     } else Facts(listOf(Fact(label, listOfNotNull(shown, effort).joinToString(" · "))))
@@ -44,20 +46,20 @@ internal fun ModelSheet(
 ) {
     val catalogs = rememberLive(here.computer, "team/model-catalogs", AgentChanges::models, ask = adapter != "openrouter") { here.computer.models.catalogs() }
     val router = rememberLive(here.computer, "team/openrouter-models", AgentChanges::models, ask = adapter == "openrouter") { here.computer.models.openRouter() }
-    val current = catalogs.value?.find { it.harness == adapter }
     val refresh = rememberWork()
-    var refreshed by remember { mutableStateOf<List<AgentModel>?>(null) }
-    val available = refreshed ?: (if (adapter == "openrouter") router.value else current?.models)
-        ?.takeIf { it.isNotEmpty() } ?: fallbackModels(adapter)
+    var refreshed by remember { mutableStateOf<AgentModelCatalog?>(null) }
+    val current = refreshed ?: if (adapter == "openrouter") router.value else catalogs.value?.find { it.harness == adapter }
+    val available = current?.models?.takeIf { it.isNotEmpty() } ?: fallbackModels(adapter)
     val toolLabel = if (adapter == "openrouter") "OpenRouter" else if (adapter == "claude_code") "Claude" else adapterLabel(adapter)
     val store = here.phone.account.phoneSettings
     var pins by remember(store) {
         mutableStateOf(runCatching {
             (Json.parseToJsonElement(store.get(PINNED_MODELS) ?: "[]") as? JsonArray).orEmpty()
-                .mapNotNull { (it as? JsonPrimitive)?.takeIf { item -> item.isString }?.contentOrNull }.toSet()
-        }.getOrDefault(emptySet()))
+                .mapNotNull { (it as? JsonPrimitive)?.takeIf { item -> item.isString }?.contentOrNull }.distinct()
+        }.getOrDefault(emptyList()))
     }
     fun key(model: String) = "$adapter:$model"
+    val pressing = remember { mutableMapOf<Shortcut, () -> Unit>() }
     var tab by remember { mutableStateOf(adapter) }
     var query by remember { mutableStateOf("") }
     var older by remember { mutableStateOf(false) }
@@ -66,26 +68,27 @@ internal fun ModelSheet(
     var effort by remember { mutableStateOf(value.effort) }
     var custom by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    val selected = available.find { it.id.equals(picked, ignoreCase = true) || it.resolvedId?.equals(picked, ignoreCase = true) == true }
-        ?: if (picked.isBlank()) available.find { it.isDefault } else null
-    val levels = selected?.effortLevels ?: if (picked.isEmpty()) available.flatMap { it.effortLevels }.distinct() else emptyList()
+    val saved = modelOf(picked, available)
+    val selected = saved?.first ?: if (picked.isBlank()) available.find { it.isDefault } else null
+    val levels = levelsOf(picked, available)
+    val shownEffort = effort ?: saved?.second
     val term = query.trim()
     fun choose(id: String) {
         if (picked == id && !custom) return
         custom = false
         picked = id
-        val model = available.find { it.id == id } ?: available.firstOrNull { it.isDefault }.takeIf { id.isBlank() }
-        if (effort !in model?.effortLevels.orEmpty()) effort = null
+        if (effort !in levelsOf(id, available)) effort = null
         problem = null
     }
-    val filtered = available.filter { candidate ->
-        (tab != "pinned" || key(candidate.id) in pins) &&
-            (term.isEmpty() || listOfNotNull(candidate.label, candidate.id, candidate.resolvedId, candidate.description, toolLabel).any { it.contains(term, ignoreCase = true) })
+    val pinned = pins.filter { it.startsWith("$adapter:") }.mapNotNull { pin -> available.find { key(it.id) == pin } }
+    for ((index, shortcut) in listOf(Shortcut.MODEL_1, Shortcut.MODEL_2, Shortcut.MODEL_3, Shortcut.MODEL_4).withIndex()) {
+        pressing[shortcut] = { pinned.getOrNull(index)?.let { choose(it.id) } }
     }
+    val filtered = findModels(if (tab == "pinned") pinned else available, term, adapter)
     val showOlder = older || term.isNotEmpty() || tab == "pinned"
     val busy = refresh.busy || saving
     Sheet(
-        "Select model", close, tone = SheetTone.PICKER, busy = busy, error = problem ?: saveProblem ?: refresh.error,
+        "Select model", close, tone = SheetTone.PICKER, busy = busy, keys = pressing, error = problem ?: saveProblem ?: refresh.error,
         out = { PlainButton("Cancel", enabled = !busy, onClick = close) },
         main = {
             MainButton("Save", enabled = !busy) {
@@ -106,12 +109,12 @@ internal fun ModelSheet(
         }
         if (tools) {
             TextLink("Connect more agent tools") { close(); here.go(SettingsRoute("tools")) }
-            current?.accountNote?.let { Note(it) }
+            Note(catalogWords(adapter, current, here.all.now))
             current?.problem?.let { Note(it) }
             if (here.levels.hasRemoteSettings) OutlineButton(if (refresh.busy) "Refreshing…" else "Refresh models", enabled = !busy) {
                 refresh.run {
                     refreshed = if (adapter == "openrouter") here.computer.models.openRouter(refresh = true)
-                    else here.computer.models.catalogs(refresh = true).find { it.harness == adapter }?.models
+                    else here.computer.models.catalogs(refresh = true).find { it.harness == adapter }
                 }
             } else Note(ON_THE_COMPUTER)
         }
@@ -119,10 +122,13 @@ internal fun ModelSheet(
             Input(query, { query = it }, "Search models", placeholder = "Filter models…")
         }
         if (allowDefault && tab == adapter && term.isEmpty()) Choice("Default", available.find { it.isDefault }?.label, picked.isEmpty() && !custom) { choose("") }
-        for (model in filtered.filter { showOlder || !it.secondary || it.id == picked }) {
+        for (model in filtered.filter { showOlder || !it.secondary || it.id == selected?.id }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.foundation.layout.Box(Modifier.weight(.8f)) {
-                    Choice(model.label, model.description, picked == model.id && !custom) { choose(model.id) }
+                    val place = pinned.indexOf(model).takeIf { it in 0..3 }
+                    val key = place?.let { LocalDesk.current?.keys?.words(Shortcut.entries[Shortcut.MODEL_1.ordinal + it]) }
+                    Choice(model.label, listOfNotNull(modelExplained(model, adapter), contextWords(model.contextWindow)?.let { "$it context" }, model.subscriptionNote, key).joinToString(" · ").ifEmpty { null },
+                        selected?.id == model.id && picked.isNotEmpty() && !custom) { choose(model.id) }
                 }
                 IconButton(Lucide.Pin, if (key(model.id) in pins) "Unpin ${model.label}" else "Pin ${model.label}") {
                     val k = key(model.id)
@@ -132,7 +138,7 @@ internal fun ModelSheet(
             }
         }
         if (filtered.isEmpty()) Note(if (term.isEmpty() && tab == "pinned") "No pinned models." else "No matching models.")
-        if (!showOlder && filtered.any { it.secondary && it.id != picked }) PlainButton("Show older models") { older = true }
+        if (!showOlder && filtered.any { it.secondary && it.id != selected?.id }) PlainButton("Show older models") { older = true }
         if (tab == adapter) PlainButton("Other model…") { custom = true }
         if (custom || picked.isNotEmpty() && selected == null) Field("Other model") {
             Input(picked, { picked = it; problem = null; if (it != value.model) effort = null }, "Other model", mono = true)
@@ -140,11 +146,12 @@ internal fun ModelSheet(
         Hairline(Modifier.padding(top = 8.dp))
         Label("Reasoning", top = 10.dp)
         if (levels.isEmpty()) {
-            if (effort != null) Note("Inherited effort ${effortLabels[effort] ?: effort} is not supported by this model.")
+            effort?.let { Note("The saved level ${effortWord(it)} is not supported by this model.") }
             Note("This model does not support effort levels.")
         } else {
-            val default = selected?.defaultEffort?.let { "Default (${effortLabels[it] ?: it})" } ?: "Default"
-            Filters(listOf(Filter<String?>(null, default)) + levels.map { Filter(it, effortLabels[it] ?: it) }, effort, { effort = it })
+            val standard = selected?.defaultEffort
+            Filters(listOf(Filter<String?>(null, standard?.let { "Default (${effortWord(it)})" } ?: "Default")) + levels.map { Filter(it, effortWord(it)) }, shownEffort, { effort = it })
+            Note(effortExplained(shownEffort, standard))
         }
     }
 }

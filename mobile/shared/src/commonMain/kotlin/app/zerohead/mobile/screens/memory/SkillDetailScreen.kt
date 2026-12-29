@@ -5,7 +5,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.apart
-import app.zerohead.mobile.lib.agoWords
+import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.RunRoute
@@ -52,8 +52,18 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
                 } else {
                     Say(skill.summary.name, path)
                     MemoryReadOnly(here, agent)
-                    if (!writable) Note("Read only")
-                    skill.summary.frontmatterError?.let { Alert(it) }
+                    if (skill.summary.readOnly || skill.summary.scope == "personal_external")
+                        Note("This skill is linked from ${skill.summary.sourceName ?: "a folder outside zerohead"} and can only be read here. Change the file on the computer, or make a copy you can edit.")
+                    else if (!writable) Note("Read only")
+                    if (personal && skill.summary.scope == "personal_external") OutlineButton("Copy to Personal", Modifier.apart(), enabled = !work.busy) {
+                        work.run {
+                            val copy = "skills/${skill.summary.slug}.md"
+                            api.save(copy, skill.frontmatter, skill.body, "absent", "Copy ${skill.summary.name}")
+                            here.go(SkillRoute(copy))
+                        }
+                    }
+                    Trouble(work.error)
+                    skill.summary.frontmatterError?.let { Alert("The top of the file has a mistake: $it") }
                     if (writable) Actions(Modifier.apart()) {
                         OutlineButton("Edit") { editing = "form" }
                         if (!personal) PlainButton("Raw Markdown") { editing = "raw" }
@@ -117,6 +127,8 @@ internal fun SkillDetailScreen(here: Here, path: String, personal: Boolean, agen
 private val skillSurfaces = listOf(Option("chat", "Chat"), Option("assistants", "Assistants"), Option("tasks", "Tasks"), Option("home_dock", "Home"), Option("bridge", "Chat bridge"))
 private val skillEfforts = listOf("", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
+private fun skillSlugOf(text: String) = text.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+
 private fun splitSkillList(text: String) = text.split(',').map(String::trim).filter(String::isNotEmpty)
 
 @Composable
@@ -168,6 +180,9 @@ internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: S
     }
     Label("Slash command")
     Field("Command name") { Input(slash, { slash = it }, "Command name", enabled = !work.busy) }
+    val command = slash.trim().removePrefix("/")
+    val called = command.ifBlank { skill?.summary?.slug ?: skillSlugOf(slug.ifBlank { name }) }
+    (slashProblem(command) ?: slashNote(called, personal, surfaces))?.let { Note(it) }
     Field("Argument hint") { Input(hint, { hint = it }, "Argument hint", enabled = !work.busy) }
     Check("Can be invoked by the owner", invocable, { invocable = it }, enabled = !work.busy)
     Label("Surfaces")
@@ -193,13 +208,20 @@ internal fun SkillEditor(here: Here, personal: Boolean, agent: String?, skill: S
     Field("Instructions", action = { DictateButton(here, !work.busy) { instructions += it } }) {
         Input(instructions, { instructions = it }, "Instructions", rows = 6, mono = true, enabled = !work.busy)
     }
+    var trying by rememberSaveable { mutableStateOf(false) }
+    PlainButton(if (trying) "Hide the preview" else "Preview /${called.ifBlank { "skill" }}") { trying = !trying }
+    if (trying) {
+        var sample by rememberSaveable { mutableStateOf("") }
+        Field("Words after the command") { Input(sample, { sample = it }, "Words after the command") }
+        Exact(skillPreview(instructions, sample, arguments.map { it.copy(name = it.name.trim()) }))
+    }
     if (skill != null) Field("Change note (optional)") { Input(note, { note = it }, "Change note (optional)", enabled = !work.busy) }
     Trouble(work.error)
     Actions {
         PlainButton("Cancel", enabled = !work.busy, onClick = cancel)
-        MainButton(if (skill == null) "Create skill" else "Save", enabled = !work.busy && (name.isNotBlank() || slug.isNotBlank() || skill != null)) {
+        MainButton(if (skill == null) "Create skill" else "Save", enabled = !work.busy && slashProblem(command) == null && (name.isNotBlank() || slug.isNotBlank() || skill != null)) {
             work.run {
-                val clean = slug.trim().ifBlank { name }.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                val clean = skillSlugOf(slug.ifBlank { name })
                 val directory = if (team.isNotEmpty() && !personal && agent == null) "teams/$team/skills" else "skills"
                 val path = skill?.summary?.path ?: "$directory/${clean.ifBlank { "skill" }}.md"
                 val fields = SkillFrontmatter(
