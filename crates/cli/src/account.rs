@@ -144,7 +144,7 @@ fn refused(error: AccountError) -> anyhow::Error {
                 "the list of this account's devices is full. Devices can still be removed, but none can be added"
             }
             Some("clock") => {
-                "the date on this computer is wrong, so no list of devices was begun. Set the date and time, and run this again"
+                "the date on this computer is wrong. Set it right and run this again"
             }
             _ => "",
         };

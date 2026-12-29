@@ -1388,6 +1388,6 @@ class AccountsEndToEndTest {
     private companion object {
         /** For one step. Most take a few seconds. */
         val LIMIT = 4.minutes
-        const val WRONG_DATE = "The date on this device is wrong, so no list of devices was begun. Set the date and time, and try again."
+        const val WRONG_DATE = "The date on this device is wrong. Set it right and try again."
     }
 }
