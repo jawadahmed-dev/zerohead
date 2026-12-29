@@ -1,6 +1,6 @@
 # 61 — Three apps, and signing in instead of pairing codes
 
-> **Status (2026-12-29):** proposed. Nothing is built, and nothing starts until the owner approves it. It comes after 0.41.0. If approved, it replaces the web app, the hosted web app, the Tauri app (`plan/55`), the terminal app (`plan/09`) and pairing by code (`connect/PROTOCOL.md` §10). It also reverses `plan/55` §1, which turned down a Kotlin desktop app because it would mean a second full set of desktop screens. With the web app gone, it is the only set.
+> **Status (2026-12-29):** approved by the owner, being built. It comes after 0.41.0. It replaces the web app, the hosted web app, the Tauri app (`plan/55`), the terminal app (`plan/09`) and pairing by code (`connect/PROTOCOL.md` §10). It also reverses `plan/55` §1, which turned down a Kotlin desktop app because it would mean a second full set of desktop screens. With the web app gone, it is the only set.
 
 Sections 1 to 8 are for the owner. The technical part starts at section 9.
 
@@ -18,7 +18,7 @@ Everyone signs in, with Google or with email and password. A new device then has
 
 The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps are removed only after you have used the new one for a day or two. Until then you keep today's app.
 
-**Two things to know before you say yes:**
+**Two things to know:**
 
 1. **iPhone.** The browser is the only way in from an iPhone today. When the web app goes, an iPhone has no way in until there is an iPhone app. Nobody uses zerohead on one now, so this holds nothing up.
 2. **The trial is a real decision.** Text selection, long chats and starting speed are where this kind of app can feel worse than a web page. If it does, we stop there. You keep the new sign-in and the current app.
@@ -259,8 +259,8 @@ He also asked why screen readers matter. They are how blind people use an app. N
 
 | What | Needed for |
 |---|---|
-| A Google Cloud project with a sign-in page: app name, support email, links to the website and the privacy page, and zerohead.app confirmed as yours. Your Firebase project can be used | Google sign-in |
-| Resend: check that the key, the sender address and the domain's mail settings are there | Every sign-up. Email becomes essential |
+| Later, when you like: a Google Cloud project with a sign-in page: app name, support email, links to the website and the privacy page, and zerohead.app confirmed as yours. Your Firebase project can be used | Google sign-in. It is built before that, and its button stays off until the project is there |
+| Resend: done, all four settings are in Connect | Every sign-up. Email becomes essential |
 | Windows signing: nothing new. It stays unsigned as you decided in `plan/55` §11 | – |
 | Register as an Android developer at Google. From 2027 Android checks this worldwide, also for apps from a website | The Android app |
 | Someone who knows encryption, to read §10 before other people rely on it | Before advertising it |
@@ -453,7 +453,7 @@ Installers and updates come from another place and carry their own signatures. W
 
 - Anyone can build zerohead or change it. The account rule is how our builds work, not a lock, and the docs say that.
 - The service's address stays a setting: `ZEROHEAD_CONNECT_URL` for the server and commands, a build setting on phones, and **Advanced** on the sign-in page of the desktop app. A list belongs to one address. Changing it means a new account and, on the computer, a confirmation.
-- A Connect of one's own works without Google and without email. The Google button is hidden when no client is set. Sign-up without a confirmed address needs `ALLOW_UNCONFIRMED_EMAIL=1`, which our deployment refuses.
+- A Connect of one's own works without Google and without email. The Google button is off when no client is set (`GET /v1/sign-in-options` says so), as it is on ours until the owner's project is there. Sign-up without a confirmed address needs `ALLOW_UNCONFIRMED_EMAIL=1`, which our deployment refuses.
 
 ### Tests without the real service
 
@@ -658,7 +658,7 @@ Before it, a command goes over the repository for each name that is gone. After 
 | Two sets of screens during the work | Web app frozen except for fixes |
 | Installed Tauri apps or phones left behind | One user today. The last releases carry him over, and are tested from the versions he has |
 
-**Not checked by me:** whether the Compose app behaves well in any of the points of §7, on any system; how the updater of today's Tauri app takes the new installer; what is set in Connect's secrets; which plan the owner's account is on; whether Compose works with NVDA; and the Google and Apple steps, which I know only from their documentation.
+**Not checked by me:** whether the Compose app behaves well in any of the points of §7, on any system; how the updater of today's Tauri app takes the new installer; which plan the owner's account is on; whether Compose works with NVDA; and the Google and Apple steps, which I know only from their documentation.
 
 ## Sources
 
