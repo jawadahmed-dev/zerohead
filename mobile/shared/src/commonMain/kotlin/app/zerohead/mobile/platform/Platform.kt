@@ -64,6 +64,9 @@ interface BrowserSignIn {
      * Gives the whole address it came back to, or null when the person closed the page.
      */
     suspend fun ask(address: (to: String) -> String): String?
+
+    /** Ends the waiting as if the page had been closed. Null where the app sees that by itself. */
+    val stop: (() -> Unit)? get() = null
 }
 
 /**

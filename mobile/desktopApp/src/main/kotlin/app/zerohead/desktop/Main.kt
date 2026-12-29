@@ -13,6 +13,7 @@ import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import app.zerohead.mobile.desktop.CarriedServer
 import app.zerohead.mobile.desktop.DesktopApp
 import app.zerohead.mobile.desktop.DesktopBackground
 import app.zerohead.mobile.desktop.DesktopPlatform
@@ -21,9 +22,9 @@ import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.Keys
 import app.zerohead.mobile.desktop.LocalFinder
-import app.zerohead.mobile.desktop.NoAccountYet
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.Shortcut
+import app.zerohead.mobile.desktop.SignedIn
 import app.zerohead.mobile.desktop.desktopDesk
 import app.zerohead.mobile.platform.Pressed
 import org.jetbrains.skia.Image
@@ -67,13 +68,12 @@ fun main(args: Array<String>) {
     }
     if (link != null) desk.pressed.value = Pressed(link)
     val state = DesktopState(LocalFinder(), platform.settings)
-    // Another package puts the sign-in here. It is the only line that changes.
-    val gate = NoAccountYet
+    val gate = SignedIn(platform, state, CarriedServer.find())
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
     application {
         val place = remember { readPlace(platform.settings) }
-        DesktopBackground(desk, state)
+        DesktopBackground(desk, state, gate)
         LaunchedEffect(over) { if (over) exitApplication() }
         LaunchedEffect(Unit) {
             only.listen(::open)

@@ -58,16 +58,22 @@ import kotlinx.coroutines.flow.drop
  * phones and the desktop put this around theirs.
  */
 @Composable
-fun AccountLayer(account: Account, platform: Platform, content: @Composable () -> Unit) {
-    Layer(account, platform, content)
+fun AccountLayer(
+    account: Account,
+    platform: Platform,
+    /** A desktop app asks the service by itself, also while its window is closed. */
+    watches: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    Layer(account, platform, watches, content)
     // Over everything, because signing waits for it wherever it was asked for.
     platform.signingKeys.password?.let { ApprovalPasswordSheet(it) }
 }
 
 @Composable
-private fun Layer(account: Account, platform: Platform, content: @Composable () -> Unit) {
+private fun Layer(account: Account, platform: Platform, watches: Boolean, content: @Composable () -> Unit) {
     val member = account.member ?: return content()
-    Watch(account, member)
+    if (watches) Watch(account, member)
     val state by member.state.collectAsStateWithLifecycle()
     val kept = rememberSaveableStateHolder()
     val approver = account.approver
@@ -130,6 +136,18 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("Look at it") { account.looking = true }
             Button("Not now") { later = request.id }
         }
+        // Only on a computer with a zerohead of its own, which goes on without the service.
+        state.standing == Standing.NEW_LIST -> Line(
+            "Your account has a new list of devices, and this ${platform.noun} does not take it by itself. If you started again somewhere, sign in here and get it approved there. If you did not, somebody else may have.", work.error,
+        ) {
+            Button("Sign in again", enabled = !work.busy) { work.run { account.signInAgain() } }
+        }
+        state.standing == Standing.SIGNED_OUT -> Line(
+            "zerohead Connect does not know this ${platform.noun} any more. What runs here goes on. To reach your other devices, sign in again.", work.error,
+        ) {
+            Button("Try again", enabled = !work.busy) { work.run { account.stay { member.sync() } } }
+            Button("Sign in again", enabled = !work.busy) { work.run { account.signInAgain() } }
+        }
         state.branch() -> Line(
             "zerohead Connect showed two different lists of your devices. This ${platform.noun} keeps the one it knows. Someone may be interfering, so approve nothing until you know why.", work.error,
         ) {
@@ -154,8 +172,9 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
 
 private fun app.zerohead.mobile.account.MemberState.branch() = saved.branch
 
+/** Words over the whole app, with what can be done about them. */
 @Composable
-private fun Line(text: String, error: String?, actions: @Composable () -> Unit) = Column(
+internal fun Line(text: String, error: String?, actions: @Composable () -> Unit) = Column(
     Modifier.fillMaxWidth().background(Zh.colors.raised).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
         .semantics { liveRegion = LiveRegionMode.Polite },
 ) {

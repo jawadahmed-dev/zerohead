@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.accountWords
+import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.desktop.OtherPlaces
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
@@ -87,7 +88,18 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 if (!paired && problem != Problem.SIGNED_OUT) {
                     Button("Choose another computer", enabled = !work.busy) { work.run { phone.account.leaveComputer() } }
                 }
-                if (desk) return@Actions
+                if (desk) {
+                    val repair = LocalPlaces.current?.repair
+                    if (repair != null && (problem == Problem.NOT_RUNNING || problem == Problem.NOT_LET_IN || problem == Problem.SERVER_OUTDATED)) {
+                        Button("Repair zerohead", enabled = !work.busy, icon = Lucide.Wrench, busy = work.busy) {
+                            work.run {
+                                repair()
+                                phone.computer.rpc.retryNow()
+                            }
+                        }
+                    }
+                    return@Actions
+                }
                 if (phone.account.member != null) Button("Account and devices", kind = ButtonKind.GHOST) { phone.account.showing = true }
                 else if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
                 else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY) { leaving = true }

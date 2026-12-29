@@ -6,10 +6,14 @@ import app.zerohead.mobile.crypto.agreementKey
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.newAgreementSecret
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.DeviceKeyStore
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SecretStore
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.platform.SigningKeyStore
+import app.zerohead.mobile.presence.DesktopSigningKeys
+import app.zerohead.mobile.presence.PresenceHelper
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttp
@@ -87,6 +91,17 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
 
     private val kept = KeptSettings(WordsFile(folder.resolve("settings.json")))
     override val settings: SettingsStore get() = kept
+
+    override val system: String = when (Os.now) {
+        Os.WINDOWS -> "windows"
+        Os.MAC -> "macos"
+        Os.LINUX -> "linux"
+    }
+    override val accountKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("account-key.json"))))
+
+    /** Asks with Windows Hello, Touch ID or an approval password before it signs. */
+    override val signingKeys: SigningKeyStore = DesktopSigningKeys(folder.resolve("approval-key.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")), DesktopWindow::handle)
+    override val browser: BrowserSignIn = LoopbackSignIn()
 
     override val secrets: SecretStore = FileSecrets(WordsFile(folder.resolve("secrets.json")))
     override val deviceKeys: DeviceKeyStore = FileKeys(FileSecrets(WordsFile(folder.resolve("device-key.json"))))

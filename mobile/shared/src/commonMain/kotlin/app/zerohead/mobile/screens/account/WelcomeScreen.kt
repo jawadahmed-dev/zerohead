@@ -106,6 +106,8 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
                     account.signInWithGoogle()
                 }
             }
+            // A desktop cannot see that the page was closed.
+            platform.browser?.stop?.let { stop -> if (work.busy) TextLink("Stop waiting for the browser", onClick = stop) }
             Note("or with your email", Modifier.fillMaxWidth(), align = TextAlign.Center)
         }
         Inset(listOf(Option(NEW, "New account"), Option(KNOWN, "I have one")), if (new) NEW else KNOWN, { work.error = null; go(it) }, raised = true)

@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +80,9 @@ fun AccountScreen(account: Account, platform: Platform, member: Member, onBack: 
     }
 }
 
+/** What **Account and devices** says about the computer the app runs on. Null on a phone. */
+internal val LocalThisComputer = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+
 /** The account, its devices, and what one can do about them. Also the last part of Settings. */
 @Composable
 fun AccountContent(account: Account, platform: Platform, member: Member) {
@@ -91,6 +95,7 @@ fun AccountContent(account: Account, platform: Platform, member: Member) {
         WaitingForYou(account)
         YourAccount(state) { sheet = it }
         NotifyMe(account, platform, member)
+        LocalThisComputer.current?.invoke()
         Devices(member, state) { sheet = it }
         if (state.waiting.isNotEmpty()) WaitingComputers(account, member, state.waiting)
         if (state.devices.any { it.fromBefore }) FromBefore(state.devices.filter { it.fromBefore }) { sheet = AccountSheet.RemoveOld(it) }

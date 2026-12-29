@@ -22,6 +22,7 @@ import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.forgetKeys
 import app.zerohead.mobile.account.googleSignIn
 import app.zerohead.mobile.account.list
+import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.save
 import app.zerohead.mobile.account.saved
 import app.zerohead.mobile.connect.AccountService
@@ -29,6 +30,7 @@ import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectHttp
 import app.zerohead.mobile.connect.ConnectService
+import app.zerohead.mobile.connect.MessageChannel
 import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
@@ -44,6 +46,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -89,6 +92,8 @@ class Account(
     relay: Relay? = null,
     private val pace: Duration = 2.seconds,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** A phone shows one computer and opens it from here. A window opens each of them itself, with [channel]. */
+    private val opens: Boolean = true,
 ) {
     internal val phoneSettings get() = platform.settings
 
@@ -128,6 +133,9 @@ class Account(
     /** The person is looking at the request. */
     var looking by mutableStateOf(false)
 
+    /** Whether a device that is let in brings the zerohead beside it along, in the same step. */
+    var bringsComputer: () -> Boolean = { false }
+
     private var channels: Channels? = null
 
     /** Work that goes on when the screen that began it is gone, as it is once somebody has signed in. */
@@ -166,7 +174,7 @@ class Account(
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            stage = Stage.Failed("This ${if (platform.beside == null) "phone's" else "computer's"} secure storage could not be read. Unlock it and try again.")
+            stage = Stage.Failed("This ${platform.noun}’s secure storage could not be read. Unlock it and try again.")
         }
     }
 
@@ -225,7 +233,8 @@ class Account(
 
     private suspend fun enter(saved: SavedEntering) {
         platform.save(ENTERING, saved)
-        val entering = Entering(platform, connect, pace, now, saved, ::old, ::sessionOver, ::entered)
+        val entering = Entering(platform, connect, pace, now, saved, if (opens) ::old else null, ::sessionOver, ::entered)
+        entering.withComputer = bringsComputer()
         stage = Stage.Entering(entering)
         entering.begin()
     }
@@ -377,15 +386,24 @@ class Account(
         } catch (error: Exception) {
             if (!anyway) throw error
         }
-        if (runsAgents) platform.beside?.detach(stopAgents)
+        if (runsAgents) tellBeside(stopAgents)
         forgetMember()
+    }
+
+    /** One that does not answer reads the same in the list. */
+    private suspend fun tellBeside(stopAgents: Boolean) = try {
+        platform.beside?.detach(stopAgents)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     suspend fun deleteAccount(session: AccountSession, stopAgents: Boolean) = stay {
         val member = checkNotNull(member)
         member.deleteAccount(session, stopAgents)
         val runsAgents = member.state.value.run { list.hosts.any { it.record.app == saved.keyId } }
-        if (runsAgents) platform.beside?.detach(stopAgents)
+        if (runsAgents) tellBeside(stopAgents)
         forgetMember()
         notice = "Your account is deleted. Everything on your computers is still there."
     }
@@ -415,6 +433,10 @@ class Account(
     /** Opens [computerId], or the only one there is, or the list of them. */
     private suspend fun goHome(computerId: String?) {
         val member = checkNotNull(member)
+        if (!opens) {
+            stage = Stage.Home(member)
+            return
+        }
         val hosts = member.state.value.list.hosts
         val id = hosts.firstOrNull { it.record.computerId == computerId }?.record?.computerId ?: hosts.singleOrNull()?.record?.computerId
         if (id != null && member.state.value.standing != Standing.REMOVED && member.state.value.standing != Standing.CLOSED) openComputer(id) else stage = Stage.Home(member)
@@ -428,12 +450,15 @@ class Account(
         show(signIn) { channels.open(computerId) }
     }
 
-    /** The open computer and this device tell each other what is new in the list (PROTOCOL.md §17.6). */
+    /** A connection to a computer of the account, for a window that shows it. */
+    suspend fun channel(computerId: String): MessageChannel = checkNotNull(channels).open(computerId)
+
     private var following: Job? = null
 
-    private fun followList(rpc: RpcClient, member: Member) {
-        following?.cancel()
-        following = scope.launch {
+    /** The computer behind [rpc] and this device tell each other what is new in the list (PROTOCOL.md §17.6), for as long as this runs. */
+    suspend fun followList(rpc: RpcClient) {
+        val member = member ?: return
+        coroutineScope {
             suspend fun read() {
                 val answer = rpc.call("trust.entries", buildJsonObject { put("after", member.state.value.list.size - 1) }, changes = false) as? JsonObject
                 val entries = (answer?.get("entries") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
@@ -458,7 +483,8 @@ class Account(
                         try {
                             rpc.call("trust.follow", buildJsonObject { putJsonArray("entries") { entries.drop(told).forEach { add(it) } } }, changes = false)
                         } catch (error: ApiError) {
-                            if (error.code == "conflict") member.sawBranch()
+                            // A computer without a list says no too, and that is no second one.
+                            if (error.code == "conflict" && error.message == "branch") member.sawBranch()
                             throw error
                         }
                         told = entries.size
@@ -543,12 +569,12 @@ class Account(
 
     private fun show(signIn: SignIn) = show(signIn) { service.openChannel(signIn, checkNotNull(signIn.computer).id) }
 
-    private fun show(signIn: SignIn, open: suspend () -> app.zerohead.mobile.connect.MessageChannel) {
+    private fun show(signIn: SignIn, open: suspend () -> MessageChannel) {
         close()
         val computer = checkNotNull(signIn.computer)
         val rpc = RpcClient(open = open)
         connection = rpc.start(scope)
-        member?.let { followList(rpc, it) }
+        following = scope.launch { followList(rpc) }
         stage = Stage.Open(signIn, computer, Computer(rpc))
     }
 

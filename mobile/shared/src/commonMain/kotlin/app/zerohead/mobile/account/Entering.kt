@@ -78,8 +78,8 @@ class Entering internal constructor(
     private val pace: Duration,
     private val now: () -> Long,
     private var saved: SavedEntering,
-    /** An account without a list and with computers: everything stays as it was before. */
-    private val onOld: suspend (AccountSession, List<ConnectComputer>) -> Unit,
+    /** An account without a list and with computers: everything stays as it was before. Null for an app that knows no other way than a list. */
+    private val onOld: (suspend (AccountSession, List<ConnectComputer>) -> Unit)?,
     /** The session is over before anything came of it. */
     private val onOut: suspend () -> Unit,
     private val onEntered: suspend (Entered) -> Unit,
@@ -168,7 +168,11 @@ class Entering internal constructor(
         }
         val computers = if (page?.list == null) service.computers(session.token) else emptyList()
         val proof = if (page != null && computers.isNotEmpty()) platform.beside?.linkCredential(service.address) else null
-        if (page == null || (page.list == null && computers.isNotEmpty() && proof == null)) return onOld(session, computers)
+        if (page == null || (page.list == null && computers.isNotEmpty() && proof == null)) {
+            onOld?.let { return it(session, computers) }
+            _step.value = if (page == null) EnterStep.Failed("This zerohead Connect is too old for this app.") else EnterStep.NeedsComputer
+            return
+        }
         if (!service.me(session.token).user.emailConfirmed && service.options().emailCodes) {
             _step.value = EnterStep.ConfirmEmail(email)
             return
