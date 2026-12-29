@@ -426,6 +426,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::rc::Rc;
+    use std::sync::OnceLock;
 
     use serde_json::{Value, json};
     use zerohead_trust::{Body, TrustList};
@@ -550,8 +551,12 @@ mod tests {
 
     /// The line with a recovery key, the same one each time.
     fn recovery() -> String {
-        let text = serde_json::to_string(&Bytes(device("Desk").sign_key.to_vec())).unwrap();
-        text.trim_matches('"').to_owned()
+        static KEY: OnceLock<String> = OnceLock::new();
+        let line = KEY.get_or_init(|| {
+            let text = serde_json::to_string(&Bytes(device("Desk").sign_key.to_vec())).unwrap();
+            text.trim_matches('"').to_owned()
+        });
+        line.clone()
     }
 
     /// Everything that is said while a key and a first entry are made. `lines` is what the app
@@ -582,6 +587,10 @@ mod tests {
         let recovery = recovery();
         let lines = [passwords, &[recovery.as_str()]].concat();
         let mut answers = first_talk(desk, system, &lines);
+        // After a no before the recovery key was asked for, its line is a request of its own here.
+        // The app sends it only when it is asked.
+        let end = answers.iter().position(|one| one.get("outcome").is_some());
+        answers.truncate(end.unwrap() + 1);
         let last = answers.pop().unwrap();
         if last["outcome"] == "ok" {
             let asked = answers.pop().unwrap();
