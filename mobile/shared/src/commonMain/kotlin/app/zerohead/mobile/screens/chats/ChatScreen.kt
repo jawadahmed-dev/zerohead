@@ -39,6 +39,9 @@ import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.Bar
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.OutState
+import app.zerohead.mobile.desktop.Outgoing
+import app.zerohead.mobile.desktop.Quoted
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.dropFiles
 import app.zerohead.mobile.icons.Lucide
@@ -95,7 +98,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     val work = rememberWork()
     val paging = rememberWork()
     val sending = rememberWork()
-    val files = rememberFiles(here, task)
+    val files = rememberFiles(here, task, draft = scope)
     val focus = remember { FocusRequester() }
 
     val desk = rememberDeskChat()
@@ -106,8 +109,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
     var lastSubmission by rememberSaveable(scope) { mutableStateOf<String?>(null) }
     var focusBox by remember(scope) { mutableStateOf(autofocus || desk != null) }
     val threadKeys = remember(scope) { mutableMapOf<Long?, String>() }
-    var quote by rememberSaveable(scope) { mutableStateOf<Long?>(null) }
-    var quoteText by rememberSaveable(scope) { mutableStateOf("") }
+    var quote by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.seq) }
+    var quoteText by rememberSaveable(scope) { mutableStateOf(drafts?.quote(scope)?.text.orEmpty()) }
+    if (drafts != null) LaunchedEffect(scope, quote, quoteText) { drafts.setQuote(scope, quote?.let { Quoted(it, quoteText) }) }
+    val outbox = rememberOutbox(here)
     var dialog by rememberSaveable(scope) { mutableStateOf("") }
     var menu by rememberSaveable(scope) { mutableStateOf(false) }
     var notice by rememberSaveable(scope) { mutableStateOf<String?>(null) }
@@ -236,6 +241,15 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             newThread()
             return
         }
+        if (outbox != null && drafts != null) {
+            outbox.add(Outgoing(newKey(), scope, here.company.id, task, chat.generation, message, here.all.now, chat.lastSeq, quote?.let { Quoted(it, quoteText) }, files.give()))
+            draft.setTextAndPlaceCursorAtEnd("")
+            drafts.set(scope, "")
+            quote = null
+            notice = null
+            latest()
+            return
+        }
         val uploads = files.ids
         val fingerprint = listOf(chat.generation.toString(), quote.toString(), uploads.joinToString(","), message).joinToString("\n")
         if (lastSubmission != fingerprint) {
@@ -274,6 +288,32 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 else -> selected.text.orEmpty()
             }
             bringing = BringTarget(target, source.chat.agentId, source.chat.lastSeq, words, result)
+        }
+    }
+
+    val sent = outbox?.of(scope).orEmpty()
+    fun edit(message: Outgoing) {
+        val back = outbox?.take(message.key) ?: return
+        draft.setTextAndPlaceCursorAtEnd(listOf(back.body, draft.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
+        if (quote == null && back.quote != null) {
+            quote = back.quote.seq
+            quoteText = back.quote.text
+        }
+        files.takeBack(back.files)
+        focusBox = true
+    }
+    if (outbox != null) {
+        LaunchedEffect(live, sent) { if (live != null) outbox.settle(scope, live.chat.generation, live.entries) }
+        val gone = sent.count { it.state == OutState.SENT }
+        LaunchedEffect(gone) { if (gone > 0) livePage.refresh() }
+        // Nothing of a refused message is on the computer, so it is his again. It comes back once, and
+        // only into an empty box. Else it stays in the chat with its reason.
+        val refused = sent.firstOrNull { it.refused }
+        val seen = remember(scope) { mutableSetOf<String>() }
+        LaunchedEffect(refused?.key, refused?.error) {
+            if (refused == null || !seen.add(refused.key) || draft.text.isNotBlank() || quote != null || !files.empty) return@LaunchedEffect
+            edit(refused)
+            notice = refused.error
         }
     }
 
@@ -410,6 +450,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     val requests = entries.mapNotNull { it.approvalId }.toSet()
                     for (ask in chat.asks.filter { it.doneAt == null && it.approvalId !in requests }) {
                         ChatQuestion(here, ask, name, { refresh() })
+                    }
+                    if (outbox != null) for (message in sent) androidx.compose.runtime.key(message.key) {
+                        SentMessage(message, outbox.percent[message.key], { outbox.cancelUpload(message.key) }, { outbox.sendAgain(message.key) }) { edit(message) }
                     }
                     chat.retrySeq?.let { seq ->
                         OutlineButton("Try again", enabled = !work.busy) { work.run { api.retry(task, seq); refresh() } }

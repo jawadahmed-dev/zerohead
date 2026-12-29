@@ -25,6 +25,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.add
@@ -72,9 +74,9 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
         return text.toString()
     }
 
-    /** [key] is made once for each message: the same one again sends nothing. */
-    suspend fun send(task: String, generation: Long, key: String, body: String, replyTo: Long? = null, uploads: List<String> = emptyList()) {
-        company.change("bot_chats.send") {
+    /** [key] is made once for each message: the same one again sends nothing. Gives the place of the message in the chat. */
+    suspend fun send(task: String, generation: Long, key: String, body: String, replyTo: Long? = null, uploads: List<String> = emptyList()): Long? {
+        val sent = company.change("bot_chats.send") {
             put("task_id", task)
             put("generation", generation)
             put("key", key)
@@ -82,6 +84,7 @@ class BotChatsApi internal constructor(private val company: CompanyApi) {
             replyTo?.let { put("reply_to_seq", it) }
             if (uploads.isNotEmpty()) putJsonArray("staged_upload_ids") { uploads.forEach { add(it) } }
         }
+        return (((sent as? JsonObject)?.get("entry") as? JsonObject)?.get("seq") as? JsonPrimitive)?.longOrNull
     }
 
     suspend fun read(task: String, through: Long) {

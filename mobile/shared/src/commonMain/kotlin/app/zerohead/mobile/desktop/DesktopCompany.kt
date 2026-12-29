@@ -38,6 +38,7 @@ import app.zerohead.mobile.model.TelemetryStatus
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.approvals.ApprovalsScreen
 import app.zerohead.mobile.screens.chats.ChatRoute
+import app.zerohead.mobile.screens.chats.KeepSending
 import app.zerohead.mobile.screens.connectors.ConnectorsScreen
 import app.zerohead.mobile.screens.data.HoldBanner
 import app.zerohead.mobile.screens.inbox.InboxScreen
@@ -154,6 +155,7 @@ internal fun DesktopCompany(
             }
         }
         val open = here
+        if (open != null) KeepSending(open)
         if (open != null && company.id.isNotEmpty()) {
             OnKey(Shortcut.SEARCH) { true.also { open.go(SearchRoute) } }
             OnKey(Shortcut.CAPTURE) { true.also { open.go(CaptureRoute) } }

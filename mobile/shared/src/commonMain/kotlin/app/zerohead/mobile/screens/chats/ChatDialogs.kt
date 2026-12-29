@@ -17,6 +17,7 @@ import app.zerohead.mobile.data.oldChats
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.lib.availableIn
 import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.chatModelForPicker
 import app.zerohead.mobile.lib.chatModelFromPicker
 import app.zerohead.mobile.model.BotConversation
@@ -99,17 +100,9 @@ internal fun ChatDialogs(
             refresh()
             close()
         }
-        "archive" -> {
-            fun count(name: String) = (openWork?.get(name) as? JsonPrimitive)?.intOrNull ?: 0
-            val words = "This thread has ${count("running")} running, ${count("waiting")} waiting and ${count("asks")} that need you. Archiving stops all of it."
-            ConfirmSheet("Archive this thread?", words, "Archive thread", close, calm = true) {
-                check(api.archive(task, confirm = true).let { (it as JsonObject)["archived"] } == JsonPrimitive(true)) {
-                    "The thread could not be archived."
-                }
-                refresh()
-                close()
-                here.back()
-            }
+        "archive" -> ArchiveAnyway(here, task, openWork, close) {
+            refresh()
+            here.back()
         }
         "delete" -> ConfirmSheet("Delete this thread?", "What was said in it is gone for good.", "Delete thread", close, calm = true) {
             api.delete(task)
@@ -126,6 +119,30 @@ internal fun ChatDialogs(
             }
         }
     }
+}
+
+/** What still goes on in a thread: "1 message waiting for an answer and 2 questions for you". */
+internal fun openWords(open: JsonObject?): String {
+    fun count(name: String, one: String, more: String) = ((open?.get(name) as? JsonPrimitive)?.intOrNull ?: 0).takeIf { it > 0 }?.let { "$it ${if (it == 1) one else more}" }
+    return nameList(
+        listOfNotNull(
+            count("running", "answer or piece of work going", "answers or pieces of work going"),
+            count("waiting", "message waiting for an answer", "messages waiting for an answer"),
+            count("asks", "question for you", "questions for you"),
+        ),
+    ).ifEmpty { "something open" }
+}
+
+/** The computer said that something still goes on in the thread. */
+@Composable
+internal fun ArchiveAnyway(here: Here, task: String, open: JsonObject?, close: () -> Unit, done: () -> Unit) = ConfirmSheet(
+    "Archive this thread all the same?",
+    "It still has ${openWords(open)}. All of that is stopped and closed first, without an answer. What was written is kept.",
+    "Stop and archive", close, calm = true,
+) {
+    check((here.api.chats.archive(task, confirm = true) as JsonObject)["archived"] == JsonPrimitive(true)) { "The thread could not be archived." }
+    close()
+    done()
 }
 
 @Composable

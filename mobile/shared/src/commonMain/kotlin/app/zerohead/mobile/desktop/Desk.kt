@@ -33,6 +33,7 @@ class Desk internal constructor(
     internal val sideways: PointerIcon = PointerIcon.Hand,
     internal val system: DeskSystem = DeskSystem.None,
     computer: ThisComputer = ThisComputer.None,
+    internal val waiting: WaitingFiles = InMemory(),
 ) {
     /** Saving somebody's data, setting up from it and removing zerohead (`screens/data/`). */
     internal val data = DataDesk(computer)
@@ -50,6 +51,11 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+
+    private val outboxes = mutableMapOf<String, Outbox>()
+
+    /** One for each computer, which stays while another one is shown. */
+    internal fun outbox(place: String): Outbox = outboxes.getOrPut(place) { Outbox(settings, place, waiting) }
 
     /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
     val seen = WindowSeen()
@@ -138,12 +144,3 @@ internal class MainKey {
 }
 
 internal val LocalMainKey = compositionLocalOf<MainKey?> { null }
-
-/** What was written and not sent, by the chat or task it is in. It is still there after a restart. */
-internal class Drafts(private val settings: SettingsStore) {
-    fun get(key: String): String = settings.get(name(key)).orEmpty()
-
-    fun set(key: String, text: String) = settings.set(name(key), text.takeIf { it.isNotBlank() })
-
-    private fun name(key: String) = "zerohead.draft.$key"
-}

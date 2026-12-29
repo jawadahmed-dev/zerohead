@@ -69,7 +69,7 @@ fun main(args: Array<String>) {
     var called by mutableIntStateOf(0)
     var over by mutableStateOf(false)
     val system = SystemDesk({ shown = true; called++ }, { over = true })
-    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true })
+    val desk = desktopDesk(platform.settings, system = system, computer = DesktopComputer(platform) { over = true }, waiting = platform.waiting)
     AppRecord.atStart(platform.settings)
     var removed = false
     system.leads = { desk.leads() }

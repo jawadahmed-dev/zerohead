@@ -59,6 +59,26 @@ internal fun orderedThreads(threads: List<BotThread>) = threads.sortedWith(compa
     }
 }.thenByDescending { it.lastAt })
 
+/** A bot with more threads than this gets **N more**. */
+private const val THREADS_SHOWN = 3
+
+/** The first three and the one being read, or all of them when [open]. The second list is what closing hides. [threads] is in order. */
+internal fun foldThreads(threads: List<BotThread>, open: Boolean, current: String?): Pair<List<BotThread>, List<BotThread>> {
+    val hideable = threads.filterIndexed { at, thread -> at >= THREADS_SHOWN && thread.taskId != current }
+    return (if (open) threads else threads - hideable.toSet()) to hideable
+}
+
+/** Whether a thread is in the list. An empty one is there while it is open or holds a draft, so a press on **New thread** that led to nothing leaves nothing behind. */
+internal fun isListed(thread: BotThread, draft: Boolean, current: String?) =
+    thread.state != "not_sent" || thread.titleSource == "owner" || thread.taskId == current || draft
+
+/** "1 needs you · 2 working", or nothing. */
+internal fun hiddenThreads(hidden: List<BotThread>): String {
+    val needs = hidden.count { it.state == "needs" || it.state == "failed" }
+    val working = hidden.count { it.state == "working" }
+    return listOfNotNull("$needs ${if (needs == 1) "needs" else "need"} you".takeIf { needs > 0 }, "$working working".takeIf { working > 0 }).joinToString(" · ")
+}
+
 internal fun threadWord(thread: BotThread) = if (thread.state == "done" && thread.unread > 0) "Done, new" else threadState(thread.state)
 
 internal fun botLine(bot: BotRow): String {

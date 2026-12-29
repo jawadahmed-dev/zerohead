@@ -129,13 +129,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             val threads = orderedThreads(bot?.threads.orEmpty().filter { it.state != "not_sent" || it.titleSource == "owner" })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
-                val tone = when (thread.state) {
-                    "needs", "failed" -> Tone.YOU
-                    "working" -> Tone.ALIVE
-                    "done" -> Tone.DONE
-                    else -> Tone.NONE
-                }
-                PanelLine(thread.title, threadWord(thread), tone) { here.go(ChatRoute(thread.taskId, name)) }
+                PanelLine(thread.title, threadWord(thread), threadTone(thread.state)) { here.go(ChatRoute(thread.taskId, name)) }
             }
             if ((bot?.moreThreads ?: 0) > 0 && bots.value == null) item {
                 PlainButton("Show more threads", onClick = bots::refresh)
@@ -259,6 +253,14 @@ private fun PanelLine(title: String, detail: String?, tone: Tone, open: () -> Un
         Text(title, Modifier.weight(1f))
         detail?.let { Note(it, Modifier.weight(0.5f, fill = false)) }
     }
+}
+
+/** The colour of a thread's line. Its word says the same. */
+internal fun threadTone(state: String) = when (state) {
+    "needs", "failed" -> Tone.YOU
+    "working" -> Tone.ALIVE
+    "done" -> Tone.DONE
+    else -> Tone.NONE
 }
 
 @Composable
