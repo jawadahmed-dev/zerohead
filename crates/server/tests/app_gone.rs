@@ -79,7 +79,7 @@ impl Unit for FakeUnit {
         AppTiming {
             look: Duration::from_millis(20),
             wait: self.wait,
-            stopping: Duration::from_millis(400),
+            stopping: Duration::from_secs(2),
         }
     }
 }
