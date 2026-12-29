@@ -80,3 +80,27 @@ async fn the_access_file_signs_in_to_its_own_server_only() {
     assert!(matches!(refused, Err(ClientError::NotOurs { .. })));
     server.shutdown().await;
 }
+
+/// The server starts again between the moment in which the file is read and the first answer.
+#[tokio::test]
+async fn a_file_that_changed_meanwhile_is_read_once_more() {
+    let (dir, server) = start_test_server().await;
+    let home = dir.path().join("data");
+    let path = home.join(auth::ACCESS_FILE);
+    let right = std::fs::read(&path).unwrap();
+    // Whoever has the port now hears the question, and by then the new file is there.
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut left: serde_json::Value = serde_json::from_slice(&right).unwrap();
+    left["url"] = format!("http://{}", other.local_addr().unwrap()).into();
+    std::fs::write(&path, left.to_string()).unwrap();
+    let written = path.clone();
+    let taken = tokio::spawn(async move {
+        let (socket, _) = other.accept().await.unwrap();
+        std::fs::write(&written, right).unwrap();
+        drop(socket);
+    });
+    let (client, ..) = RpcClient::connect_here(&home).await.unwrap();
+    taken.await.unwrap();
+    client.close();
+    server.shutdown().await;
+}

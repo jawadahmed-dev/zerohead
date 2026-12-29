@@ -1516,3 +1516,322 @@ async fn no_agent_starts_before_the_first_look_at_the_list() {
     assert!(started.unwrap().try_recv().is_err());
     server.stop().await;
 }
+
+/// Waits a while for the computer at the relay, and says whether it came.
+async fn comes_online(service: &FakeService) -> bool {
+    for _ in 0..150 {
+        if service.computer_online() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+async fn plain_link(service: &FakeService) -> StoredLink {
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let session = AccountSession {
+        token: SESSION.into(),
+        expires_in: 60,
+    };
+    let keys = generate_computer_keys();
+    StoredLink {
+        service_url: service.service(),
+        computer: register_computer(&cfg, &session, "PC", &keys)
+            .await
+            .unwrap(),
+        keys,
+        account: AccountInfo {
+            id: service.user_id().into(),
+            email: service.email().into(),
+            name: "Owner".into(),
+        },
+        linked_at: 1,
+        list_id: None,
+    }
+}
+
+async fn pinned(server: &TestServer, count: usize) {
+    tokio::time::timeout(PATIENCE, async {
+        while server.server.store().connect_pins().unwrap().len() < count {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a device was not kept");
+}
+
+/// Like [`attach`], for a list that knows this server already.
+async fn attach_again(service: &FakeService, client: &mut Client, app: &TestApp) -> Value {
+    let (host, credential) = reserve(service, client).await;
+    let id = host.computer_id.clone();
+    let epoch = service.trust_list().next_epoch(&host.server_id).unwrap();
+    let epoch = epoch.max(host.epoch);
+    service.sign(app, Body::Host(HostRecord { epoch, ..host }));
+    let params = attach_params(service, &id, &credential);
+    let now = client.ok("account.attach", params).await;
+    until_online(service, client).await;
+    now
+}
+
+#[tokio::test]
+async fn a_computer_that_never_had_a_list_is_linked_again_after_signing_out() {
+    let service = FakeService::start().await;
+    let (server, mut client, _) = linked_before(&service).await;
+    let keep = json!({ "stop_agents": false });
+    client.ok("account.detach", keep).await;
+    tokio::time::timeout(PATIENCE, async {
+        while service.computer_id().is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the place was not given back");
+    let next = plain_link(&service).await;
+    connect_link::save(&home(&server), &next).unwrap();
+    let running = comes_online(&service).await;
+    let said = client.ok("connect.status", json!({})).await["status"].clone();
+    let (server, _client) = restart(server).await;
+    let after = comes_online(&service).await;
+    server.stop().await;
+    assert!(
+        running && after,
+        "while it runs: {running} ({}: {}), after a start: {after}",
+        said["relay"],
+        said["detail"]
+    );
+}
+
+#[tokio::test]
+async fn another_version_is_kept_as_it_was_signed() {
+    let mut wrong = Vec::new();
+    for choose in [false, true] {
+        let mut a = Account::new().await;
+        let old = TestApp::new("Old phone");
+        a.service.let_in(&a.phone, &old, true);
+        a.catches_up().await;
+        let common = a.service.trust_entries();
+        let ours = grown(&common, &a.phone, remove(&old));
+        a.service.show_list(ours.clone());
+        a.service.tell_account();
+        a.is("head", head_of(&ours)).await;
+        let theirs = grown(&common, &old, device(&TestApp::new("One"), false));
+        let theirs = grown(&theirs, &old, device(&TestApp::new("Two"), false));
+        // Both entries for that place, one after the other, from a device that is in no list.
+        let both = [&ours[..], &theirs[common.len()..]].concat();
+        let stranger = TestApp::new("Stranger");
+        assert_eq!(refusal(&a.service, &stranger, &both).await, NOT_APPROVED);
+        let now = status(&mut a.client).await;
+        assert_eq!(now["state"], "branch");
+        assert_eq!(now["branches"][1]["head"], head_of(&theirs));
+        let mut wanted = "branch";
+        if choose {
+            let head = json!({ "head": head_of(&theirs) });
+            let now = a.client.ok("account.choose_branch", head).await;
+            assert_eq!(now["head"], head_of(&theirs));
+            wanted = "attached";
+        }
+        let (server, mut client) = restart(a.server).await;
+        until_online(&a.service, &mut client).await;
+        let now = status(&mut client).await;
+        let comes_in = answers(&a.service, &a.phone.device).await;
+        server.stop().await;
+        if now["state"] != wanted || now["head"].is_null() || !comes_in {
+            wrong.push(format!(
+                "chosen: {choose}, state: {}, head: {}, a device of both comes in: {comes_in}",
+                now["state"], now["head"]
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn the_version_with_this_computer_ends_the_hold_of_the_other_one() {
+    let mut a = Account::new().await;
+    let old = TestApp::new("Old phone");
+    a.service.let_in(&a.phone, &old, true);
+    a.catches_up().await;
+    let common = a.service.trust_entries();
+    let host = a.service.trust_list().hosts()[0].record.clone();
+    let moved = HostRecord {
+        host_key: generate_computer_keys()
+            .public_key
+            .clone()
+            .try_into()
+            .unwrap(),
+        computer_id: "another".into(),
+        epoch: host.epoch + 1,
+        name: "Another PC".into(),
+        ..host
+    };
+    let theirs = grown(&common, &old, Body::Host(moved));
+    let ours = grown(&common, &a.phone, remove(&old));
+    a.service.show_list(theirs);
+    a.service.tell_account();
+    a.is("runs_elsewhere", true).await;
+    assert_eq!(a.holds().await, ["elsewhere"]);
+    let mut phone = open(&a.service, &a.phone).await;
+    let removal = json!({ "entries": texts(&ours[common.len()..]) });
+    let branch = phone.call("trust.follow", removal).await.unwrap_err();
+    assert_eq!(branch.message, "branch");
+    let choice = json!({ "head": head_of(&ours) });
+    let now = a.client.ok("account.choose_branch", choice).await;
+    assert_eq!(now["state"], "attached");
+    assert_eq!(now["runs_elsewhere"], false);
+    let release = json!({ "reason": "elsewhere" });
+    let release = a.client.call("agents.release_hold", release).await;
+    let holds = a.holds().await;
+    a.server.stop().await;
+    assert!(
+        holds.is_empty(),
+        "{holds:?}, and ending it says {release:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_from_before_is_shown_as_long_as_it_comes_in() {
+    let service = FakeService::start().await;
+    let (server, mut client, link) = linked_before(&service).await;
+    let laptop = service.add_device("Old laptop");
+    drop(open_old(&service, &laptop).await);
+    pinned(&server, 1).await;
+    // Its first offer was taken back, so this computer comes in with a new key and a new ID.
+    let over = json!({ "service": service.service() });
+    client.ok("account.withdraw_offer", over).await;
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let now = attach_again(&service, &mut client, &phone).await;
+    assert_ne!(now["computer_id"], *link.computer.computer_id);
+    let first = now["devices_from_before"].as_array().unwrap().len();
+    let first_in = answers(&service, &laptop).await;
+
+    // Signed out and let in again.
+    let keep = json!({ "stop_agents": false });
+    client.ok("account.detach", keep).await;
+    let now = attach_again(&service, &mut client, &phone).await;
+    let second = now["devices_from_before"].as_array().unwrap().len();
+    let second_in = answers(&service, &laptop).await;
+    server.stop().await;
+    assert!(
+        (first == 1 || !first_in) && (second == 1 || !second_in),
+        "with a new ID: shown {first}, comes in {first_in}. After signing out and in: shown {second}, comes in {second_in}"
+    );
+}
+
+#[tokio::test]
+async fn every_device_from_before_can_be_turned_away() {
+    let service = FakeService::start().await;
+    let (server, mut client, link) = linked_before(&service).await;
+    // The relay hands over no such ID any more. An earlier version kept what came.
+    let store = server.server.store();
+    let key = generate_computer_keys().public_key.clone();
+    let id = &link.computer.computer_id;
+    store.connect_session_opened(" laptop", id).unwrap();
+    store.pin_connect_device(" laptop", &key).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let offer = host_offer(&service, &mut client).await;
+    service.sign(&phone, Body::Host(record(&offer, id)));
+    let params = attach_params(&service, id, &link.computer.credential);
+    let now = client.ok("account.attach", params).await;
+    let shown = now["devices_from_before"][0]["connect_device_id"].clone();
+    assert_eq!(shown, " laptop");
+    let away = json!({ "connect_device_id": shown });
+    client.ok("connect.refuse", away).await;
+    assert!(store.devices_from_before().unwrap().is_empty());
+    let now = status(&mut client).await;
+    assert_eq!(now["devices_from_before"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_stop_while_a_list_is_taken_costs_nobody_his_place() {
+    let service = FakeService::start().await;
+    let (server, mut client, link) = linked_before(&service).await;
+    let laptop = service.add_device("Old laptop");
+    drop(open_old(&service, &laptop).await);
+    pinned(&server, 1).await;
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let offer = host_offer(&service, &mut client).await;
+    let id = &link.computer.computer_id;
+    service.sign(&phone, Body::Host(record(&offer, id)));
+    // The file is written, and the database is not.
+    let TestServer { server, dir } = server;
+    server.shutdown().await;
+    let taken = StoredLink {
+        list_id: Some(hex(&service.trust_list().id())),
+        ..link
+    };
+    let data = dir.path().join("data");
+    connect_link::save(&data, &taken).unwrap();
+    let path = connect_link::path(&data);
+    let mut file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["before"] = json!(*taken.computer.computer_id);
+    std::fs::write(&path, file.to_string()).unwrap();
+    let server = start_in(dir).await;
+    let mut client = local(&server).await;
+    let between = status(&mut client).await;
+    assert_eq!(between["link_problem"], "left_over");
+    assert!(!service.computer_online(), "nobody comes in between");
+    let now = attach_again(&service, &mut client, &phone).await;
+    assert_eq!(now["devices_from_before"][0]["name"], "Old laptop");
+    assert!(answers(&service, &laptop).await);
+    let file = std::fs::read(&path).unwrap();
+    let file: Value = serde_json::from_slice(&file).unwrap();
+    assert!(file.get("before").is_none(), "only until then");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn restored_data_does_not_forget_that_there_was_a_list() {
+    let mut a = Account::new().await;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("copy.age");
+    let source = std::sync::Arc::new(zerohead_store::Store::open(src.path().join("from")).unwrap());
+    source.create_company("Moved").unwrap();
+    let password = zerohead_backup::suggest_password().unwrap();
+    let (output, secret) = (path.clone(), password.clone());
+    tokio::task::spawn_blocking(move || {
+        let p = zerohead_backup::Progress {
+            cancelled: &std::sync::atomic::AtomicBool::new(false),
+            report: &|_| {},
+        };
+        let hold = zerohead_backup::ExportHold::take(source).unwrap();
+        zerohead_backup::export(&hold, &output, &secret.into(), &p).unwrap();
+    })
+    .await
+    .unwrap();
+    let params = json!({ "path": path, "password": password, "replace": true });
+    a.client.ok("restore.start", params).await;
+    tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let status = a.client.ok("backup.status", json!({})).await;
+            assert_ne!(status["phase"], "failed", "{status}");
+            if status["phase"] == "restart_needed" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    (a.server, a.client) = restart(a.server).await;
+    assert_eq!(status(&mut a.client).await["state"], "attached");
+    let had = a.server.server.store().account_last().unwrap().had;
+    let keep = json!({ "stop_agents": false });
+    a.client.ok("account.detach", keep).await;
+    (a.server, a.client) = restart(a.server).await;
+    let other = FakeService::start().await;
+    let link = plain_link(&other).await;
+    connect_link::save(&home(&a.server), &link).unwrap();
+    let online = comes_online(&other).await;
+    let stranger = other.add_device("Stranger");
+    let got_in = online && answers(&other, &stranger).await;
+    a.server.stop().await;
+    assert!(
+        had.is_some() && !got_in,
+        "the list it had: {had:?}, a valid pass alone opened it: {got_in}"
+    );
+}

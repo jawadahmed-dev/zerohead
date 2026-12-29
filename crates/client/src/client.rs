@@ -121,10 +121,7 @@ impl RpcClient {
         ),
         ClientError,
     > {
-        let addr = auth::load_access(home)
-            .and_then(|access| access.address())
-            .ok_or(ClientError::NotRunning)?;
-        Self::connect_bound(home, addr, None).await
+        Self::connect_by_file(home, None, None).await
     }
 
     /// Like [`RpcClient::connect_local`], bound to a remembered computer when `remote_id` is given
@@ -143,12 +140,68 @@ impl RpcClient {
         ),
         ClientError,
     > {
-        let access = auth::load_access(home).ok_or(ClientError::ServerUnreachable { addr })?;
-        match access.address() {
-            Some(runs) if runs == addr => {}
-            Some(runs) => return Err(ClientError::RunsElsewhere { runs, addr }),
-            None => return Err(ClientError::NotRunning),
+        Self::connect_by_file(home, Some(addr), remote_id).await
+    }
+
+    /// The server may have started again after the file was read, so one that has changed since is
+    /// read once more before anybody hears that something else answers.
+    async fn connect_by_file(
+        home: &Path,
+        wanted: Option<SocketAddr>,
+        remote_id: Option<RemoteId>,
+    ) -> Result<
+        (
+            Self,
+            AuthLoginResult,
+            mpsc::Receiver<ServerMessage>,
+            Arc<SocketFlags>,
+        ),
+        ClientError,
+    > {
+        let mut failed: Option<(Access, ClientError)> = None;
+        loop {
+            let access = match (auth::load_access(home), wanted) {
+                (Some(access), _) => access,
+                (None, Some(addr)) if failed.is_none() => {
+                    return Err(ClientError::ServerUnreachable { addr });
+                }
+                (None, _) => return Err(ClientError::NotRunning),
+            };
+            let runs = access.address().ok_or(ClientError::NotRunning)?;
+            if let Some(addr) = wanted.filter(|addr| *addr != runs) {
+                return Err(ClientError::RunsElsewhere { runs, addr });
+            }
+            let again = failed.is_some();
+            if let Some((before, error)) = failed.take()
+                && before == access
+            {
+                return Err(error);
+            }
+            match Self::connect_with(&access, runs, remote_id.clone()).await {
+                Err(
+                    error @ (ClientError::NotOurs { .. }
+                    | ClientError::ServerUnreachable { .. }
+                    | ClientError::ConnectionClosed
+                    | ClientError::Rpc { .. }),
+                ) if !again => failed = Some((access, error)),
+                done => return done,
+            }
         }
+    }
+
+    async fn connect_with(
+        access: &Access,
+        addr: SocketAddr,
+        remote_id: Option<RemoteId>,
+    ) -> Result<
+        (
+            Self,
+            AuthLoginResult,
+            mpsc::Receiver<ServerMessage>,
+            Arc<SocketFlags>,
+        ),
+        ClientError,
+    > {
         let url = format!("ws://{addr}/ws");
         let (socket, _) = tokio_tungstenite::connect_async(&url)
             .await

@@ -208,17 +208,33 @@ fn hash_of(entry: &[u8]) -> Option<Hash> {
     Entry::parse(entry).ok().map(|read| read.hash)
 }
 
-/// Those of `entries` that `list` took after its first `had`.
+/// Those of `entries` that `list` took after its first `had`. The number alone says nothing: two
+/// versions have the same ones.
 fn taken(list: &TrustList, had: usize, entries: &[Vec<u8>]) -> Vec<Vec<u8>> {
     let mut new: Vec<Vec<u8>> = Vec::new();
     for entry in entries {
         // The same entry may come twice, its signature written in two ways: the first counts.
-        let number = Entry::parse(entry).map(|read| read.entry.number as usize);
-        if had + new.len() < list.len() && number == Ok(had + new.len()) {
+        let next = had + new.len();
+        let is_next = Entry::parse(entry)
+            .is_ok_and(|read| read.entry.number as usize == next && list.knows(&read.hash));
+        if next < list.len() && is_next {
             new.push(entry.clone());
         }
     }
     new
+}
+
+/// Nothing is stored that would not be read again as this list: after the next start nobody could
+/// come in.
+fn check_whole(read: Result<TrustList, Refusal>, list: &TrustList) -> Outcome<()> {
+    match read {
+        Ok(read) if read.head() == list.head() => Ok(()),
+        read => {
+            let why = read.err().map(|error| error.to_string());
+            tracing::error!(why, "entries of the account's list do not belong together");
+            Err(RpcError::internal("internal error").into())
+        }
+    }
 }
 
 /// Follows entries that may begin before the newest one here or go past it. Those before one that
@@ -295,9 +311,11 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
                 .is_some_and(|known| hash_of(known) != Some(read.hash))
         })
     };
-    let Some(fork) = entries.iter().find(differs) else {
+    let Some(at) = entries.iter().position(|entry| differs(&entry)) else {
         return Ok((refusal, stop_runs));
     };
+    // Only from there on. What stands before it is of the version here.
+    let (fork, entries) = (&entries[at], &entries[at..]);
     let hash = hash_of(fork).map(|hash| hex(&hash)).unwrap_or_default();
     if state.store.trust_rejected()?.contains(&hash) {
         return Ok((refusal, stop_runs));
@@ -316,7 +334,7 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     };
     let first = other.len() - 1;
     // As far as it is true. An entry that is not true after it does not hide it.
-    let _ = other.follow(entries.iter().skip_while(|e| *e != fork).map(Vec::as_slice));
+    let _ = other.follow(entries.iter().map(Vec::as_slice));
     let new = taken(&other, first, entries);
     tracing::warn!(
         "two versions of the account's list exist; a person at this computer has to choose"
@@ -354,6 +372,8 @@ fn keep_branch(
     let Some(current) = state.account.current() else {
         return Ok(());
     };
+    let held = state.store.trust_entries()?;
+    check_whole(TrustList::branch(&held, &entries), &other)?;
     let next = Current {
         other: Some(Arc::new(other)),
         ..current
@@ -406,6 +426,7 @@ pub(super) async fn choose(state: &AppState, head: String) -> Outcome<()> {
     if stop_runs {
         state.engine.stop_held_runs().await;
     }
+    state.engine.look_again();
     Ok(())
 }
 
@@ -451,6 +472,9 @@ fn take(
             if stop {
                 holds.push(HoldChange::Hold(HoldReason::Removed, None));
             }
+        } else if rejects.is_some() && list.host(&row.computer_id).is_some() {
+            // Only the version that nobody chose said that another computer runs them.
+            holds.push(HoldChange::Release(HoldReason::Elsewhere));
         }
     }
     // For a version that is chosen here, what it takes away is only true once it is stored.
@@ -464,6 +488,9 @@ fn take(
     let mut entries = state.store.trust_entries()?;
     entries.truncate(first as usize);
     entries.extend_from_slice(new);
+    if let Some(list) = &current.list {
+        check_whole(TrustList::verify(entries.iter().map(Vec::as_slice)), list)?;
+    }
     let ever = ever_keys(&entries);
     // While there are two versions no device loses more than its connection.
     let (listed, ever) = if current.other.is_some() {
@@ -485,7 +512,8 @@ fn take(
     commands::wake(state);
     drop_devices(state, gone);
     announce(state);
-    Ok(!holds.is_empty())
+    let holds_them = |change: &HoldChange| matches!(change, HoldChange::Hold(..));
+    Ok(holds.iter().any(holds_them))
 }
 
 /// What is stored now is what counts.

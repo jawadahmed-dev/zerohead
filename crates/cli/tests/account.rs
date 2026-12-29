@@ -36,6 +36,12 @@ struct Talk {
 
 impl Talk {
     fn start(server: &TestServer, args: &[&str]) -> Self {
+        // Without an address and a link it would go to the real service.
+        if args[0] == "sign-in" && !args.contains(&"--url") {
+            let link = connect_link::path(&home(server));
+            let link = std::fs::read_to_string(link).unwrap_or_default();
+            assert!(link.contains("http://127.0.0.1:"), "give it a --url");
+        }
         let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerohead"))
             .arg("--home")
             .arg(home(server))
@@ -90,13 +96,19 @@ impl Talk {
     /// Everything it said, and whether it went well.
     async fn end(mut self) -> (bool, String) {
         drop(self.child.stdin.take());
-        let rest = tokio::time::timeout(PATIENCE, self.child.wait_with_output())
-            .await
-            .expect("the program goes on")
-            .unwrap();
-        self.said += &String::from_utf8_lossy(&rest.stdout);
-        self.said += &String::from_utf8_lossy(&rest.stderr);
-        (rest.status.success(), self.said)
+        let mut out = self.child.stdout.take().unwrap();
+        let mut errors = self.child.stderr.take().unwrap();
+        let (mut said, mut wrong) = (Vec::new(), Vec::new());
+        let rest = async {
+            let both = tokio::join!(out.read_to_end(&mut said), errors.read_to_end(&mut wrong));
+            both.0.and(both.1).unwrap();
+            self.child.wait().await.unwrap()
+        };
+        let ended = tokio::time::timeout(PATIENCE, rest).await;
+        self.said += &String::from_utf8_lossy(&said);
+        self.said += &String::from_utf8_lossy(&wrong);
+        let ended = ended.unwrap_or_else(|_| panic!("the program goes on: {}", self.said));
+        (ended.success(), self.said)
     }
 }
 
@@ -789,4 +801,243 @@ async fn an_agent_may_use_none_of_it() {
         assert!(output.stdout.is_empty());
     }
     server.stop().await;
+}
+
+/// Stops the server, changes its database and starts it again.
+async fn changed(server: TestServer, sql: &str) -> TestServer {
+    let TestServer { server, dir } = server;
+    server.shutdown().await;
+    let data = dir.path().join("data");
+    let conn = rusqlite::Connection::open(data.join("instance.sqlite")).unwrap();
+    conn.execute_batch(sql).unwrap();
+    drop(conn);
+    let mut server = TestServer::start_unconnected_with(|config| config.home = data).await;
+    server.dir = dir;
+    server
+}
+
+#[tokio::test]
+async fn sign_in_lets_this_computer_in_with_other_data() {
+    let service = FakeService::start().await;
+    let (server, _) = linked_before(&service).await;
+    first_trust(&server).await;
+    let other = "UPDATE server_identity SET server_id = 'other-data', epoch = 1;
+        INSERT INTO agent_holds (reason, since) VALUES ('restored', 1);";
+    let server = changed(server, other).await;
+    let (_, said) = Talk::start(&server, &["sign-in"]).end().await;
+    let there = service.trust_list().host_of_server("other-data").is_some();
+    server.stop().await;
+    assert!(there, "{said}");
+}
+
+#[tokio::test]
+async fn a_list_that_cannot_be_read_is_no_dead_end() {
+    let service = FakeService::start().await;
+    let (server, _) = linked_before(&service).await;
+    first_trust(&server).await;
+    let broken = "UPDATE trust_entries SET entry = zeroblob(200) WHERE number = 1;";
+    let server = changed(server, broken).await;
+    let devices = ran(&server, &["devices"]).await;
+    assert!(devices.contains("cannot be read"), "{devices}");
+    let (ok, said) = Talk::start(&server, &["devices", "approve"]).end().await;
+    assert!(!ok && said.contains("cannot be read"), "{said}");
+    let said = ran(&server, &["sign-in"]).await;
+    assert!(said.contains("cannot be read"), "{said}");
+    let now = status(&server).await;
+    assert_eq!(now["state"], "attached");
+    assert_eq!(now["head"], account::hex(&service.trust_list().head()));
+
+    // And signing out needs no list, also when Connect has none to show.
+    let server = changed(server, broken).await;
+    service.set_silent(true);
+    let said = ran(&server, &["sign-out", "--let-them-work"]).await;
+    assert!(said.contains("is signed out"), "{said}");
+    assert!(said.contains("still in the list"), "{said}");
+    assert_eq!(status(&server).await["state"], "none");
+    server.stop().await;
+}
+
+/// The only device that may approve is the one these commands are, and it signs out.
+#[tokio::test]
+async fn signed_out_the_commands_keep_their_keys_and_approve_nobody() {
+    let service = FakeService::start().await;
+    let (server, _) = linked_before(&service).await;
+    first_trust(&server).await;
+    let mut talk = Talk::start(&server, &["sign-out", "--let-them-work"]);
+    talk.hear("Sign out anyway?").await;
+    talk.say("y").await;
+    let (ok, said) = talk.end().await;
+    assert!(ok && said.contains("keep their keys"), "{said}");
+    let keys = home(&server).join("cli-device.json");
+    assert!(keys.exists());
+    let approve = &["devices", "approve", "--may-approve"];
+    let (ok, said) = Talk::start(&server, approve).end().await;
+    assert!(!ok && said.contains("`zerohead sign-in` first"), "{said}");
+    // They are what lets it in again.
+    let address = service.service();
+    let said = ran(&server, &["sign-in", "--url", &address]).await;
+    assert!(!said.contains("match"), "{said}");
+    assert_eq!(status(&server).await["state"], "attached");
+    server.stop().await;
+}
+
+/// A name that an earlier version kept, and an ID that no relay hands over any more.
+#[tokio::test]
+async fn what_the_service_calls_a_device_is_shown_plainly() {
+    let service = FakeService::start().await;
+    let (server, link) = linked_before(&service).await;
+    let store = server.server.store();
+    let odd = "\u{1b}[3A\u{1b}[J";
+    let computer_id = &link.computer.computer_id;
+    store.connect_session_opened(odd, computer_id).unwrap();
+    let key = generate_computer_keys().public_key.clone();
+    store.pin_connect_device(odd, &key).unwrap();
+    let said = first_trust(&server).await;
+    let devices = ran(&server, &["devices"]).await;
+    server.stop().await;
+    for said in [&said, &devices] {
+        assert!(said.contains("devices from before"), "{said:?}");
+        assert!(!said.contains('\u{1b}'), "{said:?}");
+    }
+}
+
+/// Another computer of the account that nobody signed in to yet.
+#[tokio::test]
+async fn a_computer_that_works_the_old_way_is_named() {
+    let service = FakeService::start().await;
+    service.set_max_computers(2);
+    let (server, _) = linked_before(&service).await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let session = AccountSession {
+        token: SESSION.into(),
+        expires_in: 60,
+    };
+    register_computer(&cfg, &session, "Old PC", &generate_computer_keys())
+        .await
+        .unwrap();
+    let said = first_trust(&server).await;
+    server.stop().await;
+    assert!(said.contains("Old PC still works the old way."), "{said}");
+    assert!(!said.contains("\nPC still works"), "{said}");
+}
+
+/// Says hello as a device from before, and whether this computer answers it.
+async fn answers(service: &FakeService, device: &zerohead_link::testing::FakeDevice) -> bool {
+    let mut channel = service.connect(device);
+    let ask = json!({"id": "1", "method": "companies.list", "params": {}});
+    channel.send(&[&[0u8][..], ask.to_string().as_bytes()].concat());
+    channel.recv(Duration::from_secs(1)).await.is_ok()
+}
+
+async fn relay_is_up(service: &FakeService) {
+    tokio::time::timeout(PATIENCE, async {
+        while !service.computer_online() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the relay never came up");
+}
+
+/// The first number was not confirmed, the second one was. Nothing else is unusual.
+#[tokio::test]
+async fn a_second_try_shows_the_devices_from_before_too() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let (server, _) = linked_before(&service).await;
+    relay_is_up(&service).await;
+    let laptop = service.add_device("Old laptop");
+    assert!(answers(&service, &laptop).await);
+    tokio::time::timeout(PATIENCE, async {
+        while server.server.store().connect_pins().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    says_no(&cfg, &service, &phone, &server).await;
+    let mut talk = Talk::start(&server, &["sign-in"]);
+    let person = async {
+        talk.hear("Do they match?").await;
+        talk.say("y").await;
+        talk.end().await
+    };
+    let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+    assert!(ok, "{said}");
+    relay_is_up(&service).await;
+    let devices = ran(&server, &["devices"]).await;
+    let comes_in = answers(&service, &laptop).await;
+    server.stop().await;
+    let shown = said.contains("devices from before") || devices.contains("devices from before");
+    assert!(
+        shown || !comes_in,
+        "it comes in: {comes_in}\nsign-in: {said}\ndevices: {devices}"
+    );
+}
+
+/// This server knows an entry of the phone that the service does not show.
+#[tokio::test]
+async fn the_server_signs_nothing_for_an_older_list_than_its_own() {
+    let service = FakeService::start().await;
+    let (server, _) = linked_before(&service).await;
+    first_trust(&server).await;
+    relay_is_up(&service).await;
+    let data = home(&server);
+    let commands = zerohead_server::command_device::CommandDevice::load(&data)
+        .unwrap()
+        .unwrap();
+    // The commands cannot reach the service meanwhile.
+    service.set_claims_removed(true);
+    let phone = TestApp::new("Phone");
+    let list = service.trust_list();
+    let entry = list.next(
+        commands.keys.id().unwrap(),
+        zerohead_core::now_ms() as u64,
+        Body::Device {
+            device: phone.record(),
+            may_approve: true,
+            replaces: None,
+        },
+    );
+    let entry = commands.keys.sign(&entry).unwrap();
+    let common = [service.trust_entries(), vec![entry]].concat();
+    service.show_list(common.clone());
+    call(&server, "account.sync", json!({})).await;
+    let verified =
+        |entries: &[Vec<u8>]| TrustList::verify(entries.iter().map(Vec::as_slice)).unwrap();
+    let second = Body::Device {
+        device: TestApp::new("Tablet").record(),
+        may_approve: false,
+        replaces: None,
+    };
+    let next = phone.sign(&verified(&common), second);
+    let ours = [common, vec![next]].concat();
+    let head = verified(&ours).head();
+    // The phone tells this computer itself.
+    let mut remote = common::relay::Remote::new(service.connect_app(&phone, Some(head), &ours));
+    remote.ok("companies.list", json!({})).await;
+    assert_eq!(status(&server).await["head"], account::hex(&head));
+    drop(remote);
+
+    service.set_claims_removed(false);
+    call(&server, "account.sync", json!({})).await;
+    let mut now = status(&server).await;
+    for _ in 0..150 {
+        now = status(&server).await;
+        if now["state"] != "attached" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kept = data.join("cli-device.json").exists();
+    let signed = service.trust_list().len() == ours.len();
+    server.stop().await;
+    assert_eq!(
+        now["state"], "attached",
+        "keys on disk: {kept}, it signed at the same place: {signed}, versions: {}",
+        now["branches"]
+    );
+    assert!(!signed, "it signed an entry for a place that is taken here");
 }

@@ -854,6 +854,14 @@ async fn deliver_reply(
 /// Slack Socket Mode + periodic pruning).
 pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        // As for the agents: this computer may have been off when another one got its data, and
+        // that one reads the same messages now.
+        if state.account.has_list() {
+            tokio::select! {
+                () = state.shutdown.cancelled() => return,
+                () = state.account.first_look(crate::account::FIRST_LOOK_LIMIT) => {}
+            }
+        }
         let mirror = tokio::spawn(run_event_mirror(state.clone()));
         let tg = tokio::spawn(run_telegram_poller(state.clone()));
         let slack = tokio::spawn(run_slack_socket(state.clone()));

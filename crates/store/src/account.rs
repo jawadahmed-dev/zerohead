@@ -182,12 +182,24 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The names of those devices, each with its ID.
+    pub fn names_from_before(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT connect_device_id, name FROM connect_devices WHERE before_key IS NOT NULL
+             ORDER BY first_seen_at, connect_device_id",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Attaches this server to an account, in place of any other. What held the agents because
     /// of the account before ends. Returns the entries of the device list that went.
     pub fn attach_account(&self, new: &NewAccount<'_>) -> Result<Vec<DeviceId>> {
         self.server_identity()?;
         let now = now_ms();
         let mut conn = self.conn();
+        let conn = &mut *OnDisk::new(&mut conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         drop_list(&tx)?;
         match had_list(&tx)? {
@@ -245,6 +257,7 @@ impl Store {
     pub fn advance_account(&self, step: &TrustStep<'_>) -> Result<Vec<DeviceId>> {
         let now = now_ms();
         let mut conn = self.conn();
+        let conn = &mut *OnDisk::new(&mut conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(hash) = step.rejects {
             tx.execute("DELETE FROM trust_branch", [])?;
@@ -289,6 +302,7 @@ impl Store {
     /// Nothing else changes: no device loses anything because of a version nobody chose.
     pub fn keep_branch(&self, first: u32, entries: &[Vec<u8>]) -> Result<()> {
         let mut conn = self.conn();
+        let conn = &mut *OnDisk::new(&mut conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM trust_branch", [])?;
         insert_entries(&tx, "trust_branch", first, entries, now_ms())?;
@@ -315,12 +329,15 @@ impl Store {
 
     /// Lets go of the account and its list. With `hold` the agents stay on hold, without it
     /// nothing about the account holds them any more. That another computer runs this data stays
-    /// true and is left alone.
+    /// true and is left alone. The devices from before lose their place for good: nobody would
+    /// think of them when this computer is signed in again.
     pub fn detach_account(&self, hold_agents: bool) -> Result<Vec<DeviceId>> {
         let now = now_ms();
         let mut conn = self.conn();
+        let conn = &mut *OnDisk::new(&mut conn)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         drop_list(&tx)?;
+        tx.execute("UPDATE connect_devices SET before_key = NULL", [])?;
         for reason in [
             HoldReason::SignedOut,
             HoldReason::Removed,
@@ -392,6 +409,38 @@ impl Store {
             self.name_connect_devices(&[(connect_device_id.to_owned(), name)])?;
         }
         Ok(device)
+    }
+}
+
+/// What is committed while this lives is on the disk before the next step, also when the power
+/// goes. Otherwise the last commits may be lost then, which is enough for everything but the list.
+struct OnDisk<'a>(&'a mut Connection);
+
+impl<'a> OnDisk<'a> {
+    fn new(conn: &'a mut Connection) -> Result<Self> {
+        conn.pragma_update(None, "synchronous", "FULL")?;
+        Ok(Self(conn))
+    }
+}
+
+impl std::ops::Deref for OnDisk<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.0
+    }
+}
+
+impl std::ops::DerefMut for OnDisk<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.0
+    }
+}
+
+impl Drop for OnDisk<'_> {
+    fn drop(&mut self) {
+        // Staying careful does no harm.
+        let _ = self.0.pragma_update(None, "synchronous", "NORMAL");
     }
 }
 
@@ -686,5 +735,51 @@ mod tests {
         assert_eq!(last.chosen_head.as_deref(), Some("dd"));
         assert!(!store.device_exists(&phone.id).unwrap());
         assert_eq!(store.account_last().unwrap().head.as_deref(), Some("dd"));
+    }
+    /// An installation of the version before lists: its link goes on as it was, and its devices are
+    /// those from before once it takes a list.
+    #[test]
+    fn an_installation_from_before_keeps_its_devices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("instance.sqlite");
+        let before = &crate::instance::MIGRATIONS[..27];
+        let old = crate::db::open(&path, before).unwrap();
+        old.execute_batch(
+            "INSERT INTO connect_devices (connect_device_id, name, public_key, refused_at,
+                                          first_seen_at, last_seen_at, updated_at, computer_id)
+             VALUES ('browser', 'Browser', x'0401', NULL, 1, 1, 1, 'c'),
+                    ('phone', 'Phone', x'0402', NULL, 1, 1, 1, 'c'),
+                    ('refused', 'Refused', x'0403', 1, 1, 1, 1, 'c'),
+                    ('nobody', 'Nobody', NULL, NULL, 1, 1, 1, 'c'),
+                    ('other', 'Other', x'0404', NULL, 1, 1, 1, 'd');",
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(dir.path()).unwrap();
+        assert!(store.account().unwrap().is_none());
+        assert_eq!(store.account_last().unwrap(), AccountLast::default());
+        assert!(store.agent_holds().unwrap().is_empty());
+        assert_eq!(store.connect_pins().unwrap().len(), 4);
+        assert!(store.devices_from_before().unwrap().is_empty());
+        attach(&store, &[vec![1]], &[&[4, 9]], &[&[4, 9]]);
+        let before_list = store.devices_from_before().unwrap();
+        let mut names: Vec<&str> = before_list.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["browser", "phone"]);
+        drop(store);
+        assert!(crate::db::open(&path, before).is_err(), "no way back");
+    }
+
+    #[test]
+    fn signing_out_ends_the_place_of_the_devices_from_before() {
+        let (_dir, store) = store();
+        store.connect_session_opened("old", "c").unwrap();
+        store.pin_connect_device("old", &[4, 1]).unwrap();
+        attach(&store, &[vec![1]], &[], &[]);
+        assert_eq!(store.names_from_before().unwrap()[0].0, "old");
+        store.detach_account(false).unwrap();
+        attach(&store, &[vec![1]], &[], &[]);
+        assert!(store.names_from_before().unwrap().is_empty());
+        assert!(store.devices_from_before().unwrap().is_empty());
     }
 }
