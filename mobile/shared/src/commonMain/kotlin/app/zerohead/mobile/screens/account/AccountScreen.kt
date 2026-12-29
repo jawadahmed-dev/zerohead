@@ -99,6 +99,7 @@ fun AccountContent(account: Account, platform: Platform, member: Member) {
         Devices(member, state) { sheet = it }
         if (state.waiting.isNotEmpty()) WaitingComputers(account, member, state.waiting)
         if (state.devices.any { it.fromBefore }) FromBefore(state.devices.filter { it.fromBefore }) { sheet = AccountSheet.RemoveOld(it) }
+        NewsCard(member)
         Button("Sign out this ${platform.noun}", icon = Lucide.LogOut) { sheet = AccountSheet.SignOut }
         AdvancedAccount(state) { sheet = AccountSheet.Delete }
     }

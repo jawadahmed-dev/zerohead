@@ -10,7 +10,7 @@ data class SettingEntry(val section: String, val card: String, val label: String
 val settingsIndex: List<SettingEntry> get() = webSettings + accountSettings
 
 internal val accountSettings = listOf(
-    SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer"),
+    SettingEntry("devices", "account", "Account and devices", "email password recovery code device remove sign out delete approve phone computer news newsletter"),
 )
 
 internal val webSettings = listOf(

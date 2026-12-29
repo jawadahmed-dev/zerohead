@@ -224,6 +224,54 @@ class AccountScreensTest {
     }
 
     @Test
+    fun newsByEmailIsAskedForConfirmedAndTurnedOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        shows("account-news", width, phone, platform, scale) {
+            val box = "Email me news about zerohead"
+            press("Account and devices")
+            see(box)
+            see("you can unsubscribe at any time")
+            assertEquals("off", service.news)
+            press(box)
+            see("Check your email to confirm.")
+            check("news waits")
+            picture("account-news-waits-$width-x$scale")
+            press("Send it again")
+            see("Sent. Check your email to confirm.")
+            service.newsEmail = "limited"
+            press("Send it again")
+            see("Too many confirmation emails. Try again later.")
+            // Confirmed in the browser: there is nothing to send any more.
+            service.news = "on"
+            press("Send it again")
+            gone("Send it again")
+            press(box)
+            waitFor("news to be off") { service.news == "off" }
+            service.newsEmail = "unavailable"
+            press(box)
+            see("The confirmation email can’t be sent yet. Your choice is kept.")
+            check("news")
+        }
+        assertEquals(3, service.asked.count { it == "PUT /v1/me/marketing" })
+    }
+
+    @Test
+    fun aChoiceThatCannotBeReadIsNoOff() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        service.block = "GET /v1/me/marketing"
+        shows("account-news-unread", width, phone, platform, scale) {
+            press("Account and devices")
+            see("It could not be read.")
+            assertFalse(has("Email me news about zerohead"))
+            service.block = null
+            press("Try again")
+            see("Email me news about zerohead")
+        }
+    }
+
+    @Test
     fun differentNumbersAreAnAlarm() = world { width, scale ->
         val platform = device("Laptop", "windows")
         val laptop = account(platform)

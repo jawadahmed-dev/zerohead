@@ -17,7 +17,7 @@ Counted by `git grep -h '@Test' <ref> -- 'mobile/shared/src/*Test/*/lib/*.kt' 'm
 | rounds, runs | WhatHappened.taskRounds/roundAnswer, TaskWords, AgentsState.finishedToday, screens/tasks/RunScreens | +WorkHistory, TaskWords (time and price of a round, also with runs that have no price), WhatHappened, AgentsState, Runs. |
 | agentsState, useAgentsStateTab | AgentsState, shell/Overview, screens/home | AgentsState, Home, +DecisionRules (avoid counting the same request twice). The icon and title of a browser tab are not needed: the window has its tray icon (C11). |
 | approvals, hiring | Approvals, HireWords, PlanWords, data/InboxApi, screens/approvals/ApprovalBody, shared/PlanCard | ApprovalTasks, Home, Inbox, PlanWords, +DecisionRules, +ProtocolRules, +ConversationScope. Every request and plan is shown whole here, and one with a part this app does not know has no Approve. The decision page is found with its suffix too. Taking the first code block out as a summary is not needed, because the whole text is shown. |
-| inbox, botFiles | InboxWords, PlainLine, BotFiles, model/Inbox, data/InboxApi | Words, Inbox, BotFiles (lines that changed, look-alike letters, long text, states), MobileWorkScreens, +InboxPreview, +InboxLinks, +DecisionRules. **Use it** stays off for a file that is too long to show whole; the web app allowed it after a look on the computer. |
+| inbox, botFiles | InboxWords, PlainLine, BotFiles, model/Inbox, data/InboxApi | Words, Inbox, BotFiles (lines that changed, look-alike letters, long text, states), MobileWorkScreens, +InboxPreview, +InboxLinks, +DecisionRules. A long file is read in parts, and **Use it** is there at its end. |
 | tasks, taskRelations | TaskRules, TaskState, TaskWords, screens/tasks/TaskDetails | Tasks, TaskState, TaskWords (subtasks, blockers, what it unblocks), WhatHappened, +WorkHistory. |
 | taskLinks | TaskWords, screens/tasks/TaskScreens | TaskWords: only links that agents wrote, each once, the newest first and pull requests before the rest. |
 | team, teams, orgFlow | Teams, TeamWords, AgentsState, AgentHolds, screens/team/AgentScreen | ChatRules, AgentsState, KnowledgeRules, MobileTeamScreens, +WorkHistory, +TeamAndTool; desktop WorkScreens covers moving rows. Use the owner's order, not older name/age sorting. The sentences about archiving and introducing are in AgentScreen; not each is asserted. |
@@ -52,9 +52,7 @@ What a person could press or read in the web app and cannot here, with the reaso
 * Picking a model of another tool in one list: a model belongs to a tool, and the tool is chosen first.
 * Writing in old chats: they can only be read since plan 51.
 * A picture of a PDF or a workbook, and sound and video inside the window: they open in the computer's own program.
-* **Use it** for an agent's file that is too long to show whole.
-
-**Still open, and not in the app:** News by email (plan 61 wants it in Account and devices, also on phones). `GET` and `PUT /v1/me/marketing` and its `/resend` take only a signed-in session, and a device in the account's list has only its own credential. Connect has to take that credential there first, then the card is small. Do this before the hosted app goes, or nobody can turn news on, and off only by the link in an email.
+* **Use it** for an agent's file over 256 KiB: zerohead cannot keep one that long. Anything shorter is read here to its end, in parts.
 
 ### Differences fixed in shared rules
 

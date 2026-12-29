@@ -26,3 +26,31 @@ internal fun diffLines(diff: String): List<DiffLine> {
     }
     return lines.dropWhile { it.kind == DiffKind.GAP }
 }
+
+private const val PART_LINES = 200
+private const val PART_CHARS = 12_000
+
+/** The same lines in parts that can each be drawn and read at once. Nothing is left out, and a very long line goes on in the next. */
+internal fun diffParts(lines: List<DiffLine>): List<List<DiffLine>> {
+    val parts = mutableListOf<List<DiffLine>>()
+    var part = mutableListOf<DiffLine>()
+    var chars = 0
+    fun close() {
+        if (part.isNotEmpty()) parts += part
+        part = mutableListOf()
+        chars = 0
+    }
+    for (line in lines) {
+        var from = 0
+        do {
+            var to = minOf(from + PART_CHARS, line.text.length)
+            if (to < line.text.length && line.text[to].isLowSurrogate()) to--
+            if (part.size == PART_LINES || part.isNotEmpty() && chars + to - from > PART_CHARS) close()
+            part += if (from == 0 && to == line.text.length) line else DiffLine(line.kind, line.text.substring(from, to))
+            chars += to - from
+            from = to
+        } while (from < line.text.length)
+    }
+    close()
+    return parts
+}

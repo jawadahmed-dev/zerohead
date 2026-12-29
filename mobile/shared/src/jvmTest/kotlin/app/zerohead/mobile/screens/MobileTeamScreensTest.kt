@@ -1,7 +1,10 @@
 package app.zerohead.mobile.screens
 
 import kotlin.test.Test
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class MobileTeamScreensTest {
     private val ada = agentJson("a1", "Ada", "Writes and answers", ""","instructions":"Read company memory before you plan.","trust":"trusted"""")
@@ -34,6 +37,45 @@ class MobileTeamScreensTest {
         press("More about the team")
         press("Teams and settings")
         see("New agent")
+    }
+
+    /** Both files together were too long, so the second one came without its text. */
+    private fun long(more: String) = """{"agent_id":"a1","revision":7,"company_read":false,"files":[{"path":"memory.md","approved":"Be kind.","state":"changed","review_id":"v1","observed_hash":"h1"$more}]}"""
+    private val longText = List(350) { "Rule ${it + 1}." }.joinToString("\\n")
+
+    @Test
+    fun aLongFileIsReadToItsEndBeforeItIsUsed() = openApp(answers + mapOf("bot_files.get" to long(""","shortened":true"""), "bot_files.resolve" to long(""))) {
+        agent()
+        scrollTo("Look at memory.md")
+        computer.answers["bot_files.get"] = long(""","observed":"$longText"""")
+        press("Look at memory.md")
+        see("Part 1 of 2")
+        assertEquals("memory.md", computer.params("bot_files.get").last().word("path"))
+        assertFalse(enabled("Use it"))
+        picture("agent-file-long")
+        press("Go on reading")
+        see("Part 2 of 2")
+        see("Rule 350.")
+        ui.mainClock.advanceTimeBy(1_000)
+        ui.waitForIdle()
+        assertFalse(enabled("Use it"), "the end is not on the screen yet")
+        ui.onNode(hasText("This is the end.")).performScrollTo()
+        waitFor("the end to count") { enabled("Use it") }
+        picture("agent-file-end")
+        press("Use it")
+        val sent = sent("bot_files.resolve")
+        assertEquals(listOf("v1", "h1", "7", "use"), listOf("review_id", "observed_hash", "expected_revision", "decision").map { sent.word(it) })
+    }
+
+    @Test
+    fun anOldComputerThatSendsOnlyAPartGetsNoYes() = openApp(answers + mapOf("bot_files.get" to long(""","shortened":true"""), "bot_files.resolve" to long(""))) {
+        agent()
+        scrollTo("Look at memory.md")
+        press("Look at memory.md")
+        see("too old to send all of this text")
+        assertFalse(has("Use it"))
+        press("Put it back")
+        assertEquals("restore", sent("bot_files.resolve").word("decision"))
     }
 
     private fun TestPhone.agent() {

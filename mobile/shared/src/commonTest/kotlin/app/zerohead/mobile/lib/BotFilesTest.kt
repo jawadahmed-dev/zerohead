@@ -9,8 +9,25 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class BotFilesTest {
+    @Test
+    fun aLongChangeComesInPartsAndLosesNothing() {
+        fun parts(text: String) = diffParts(diffLines(textDiff("", text)))
+        assertEquals(1, parts(List(200) { "line $it" }.joinToString("\n")).size)
+        val many = List(450) { "line $it" }
+        val three = parts(many.joinToString("\n"))
+        assertEquals(listOf(200, 200, 50), three.map { it.size })
+        assertEquals(many, three.flatten().map { it.text })
+        // One line without an end, with a sign of two halves where it would be cut.
+        val endless = "a".repeat(11_999) + "😀" + "b".repeat(20_000)
+        val pieces = parts(endless)
+        assertEquals(endless, pieces.flatten().joinToString("") { it.text })
+        assertTrue(pieces.size == 3 && pieces.none { it.last().text.last().isHighSurrogate() })
+        assertEquals(emptyList(), diffParts(emptyList()))
+    }
+
     private val file = AgentBotFile(SOUL_FILE, "Be brief.", "saved")
 
     @Test

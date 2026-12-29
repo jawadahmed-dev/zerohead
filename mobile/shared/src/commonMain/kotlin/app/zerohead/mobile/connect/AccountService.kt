@@ -104,6 +104,14 @@ data class AskedApproval(val id: String, val expiresAt: Long, val ticket: String
     override fun toString() = "AskedApproval($id)"
 }
 
+/** The account's own choice about news by email: `off`, `pending` until the address confirmed it, or `on`. */
+@Serializable
+data class News(val status: String, @SerialName("can_send") val canSend: Boolean = false)
+
+/** [confirmation] is what became of the email that asks to confirm, or null when none was due. */
+@Serializable
+data class NewsAnswer(val marketing: News, val confirmation: String? = null)
+
 @Serializable
 data class AccountChanges(val head: Hex? = null, val approval: String? = null, val restart: Boolean = false, val deletion: Boolean = false)
 
@@ -169,6 +177,15 @@ class AccountService(private val http: ConnectHttp) {
 
     /** [token] is a session's or a device's. */
     suspend fun me(token: String): AccountMe = get("/v1/me", token).read()
+
+    // News by email (§13.2)
+
+    suspend fun news(credential: String): News = get("/v1/me/marketing", credential).jsonObject.getValue("marketing").read()
+
+    suspend fun setNews(credential: String, on: Boolean): NewsAnswer =
+        ask(HttpMethod.Put, "/v1/me/marketing", credential, buildJsonObject { put("opt_in", on) }).read()
+
+    suspend fun resendNews(credential: String): NewsAnswer = post("/v1/me/marketing/resend", credential).read()
 
     suspend fun sendEmailCode(session: AccountSession) {
         post("/v1/me/email/code", session.token)
