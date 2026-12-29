@@ -542,10 +542,12 @@ async fn signed_in(
 }
 
 async fn host_offer(local: &Local, service: &str) -> Result<AccountHostOffer> {
-    let service = service.to_owned();
-    local
-        .call("account.host_offer", &AccountHostOfferParams { service })
-        .await
+    let ask = AccountHostOfferParams {
+        service: service.to_owned(),
+        // The commands are no app that joins the computer.
+        app: None,
+    };
+    local.call("account.host_offer", &ask).await
 }
 
 /// `computer` is the ID and the credential.
