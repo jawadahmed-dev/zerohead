@@ -66,8 +66,11 @@ interface BrowserSignIn {
     suspend fun ask(address: (to: String) -> String): String?
 }
 
-/** What a zerohead server says about itself before it is in an account (`account.host_offer`). */
-class HostOffer(val serverId: String, val hostKey: ByteArray, val epoch: Long, val name: String, val platform: String)
+/**
+ * What a zerohead server says about itself (`account.host_offer`). [computerId] is only there when it is in
+ * the account's list already. An app that comes later then joins it, and both count as one device.
+ */
+class HostOffer(val serverId: String, val hostKey: ByteArray, val epoch: Long, val name: String, val platform: String, val computerId: String? = null)
 
 /** The zerohead on this computer, over the local connection (`plan/61-build-plan.md` §2). */
 interface ServerBeside {

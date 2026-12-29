@@ -8,16 +8,22 @@ import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.closeOf
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.trust.fromHex
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * Opens computers of an account with a trust list (PROTOCOL.md §17.6). The computer's key comes from the
- * list and from nowhere else. A computer that does not know this device yet is given the whole list, once.
+ * list and from nowhere else. A computer that does not know this device or the newest entry is given the
+ * whole list, once.
  */
 internal class Channels(private val platform: Platform, private val member: Member, private val relay: Relay) {
     private val behind = mutableSetOf<String>()
@@ -69,7 +75,13 @@ internal class Channels(private val platform: Platform, private val member: Memb
             channel.receive { answered.complete(Unit) }
             answered.complete(Unit)
         }
-        channel.send("""{"id":"1","method":"connect.status"}""")
+        channel.send(
+            buildJsonObject {
+                put("id", "1")
+                put("method", "trust.follow")
+                putJsonObject("params") { putJsonArray("entries") { member.state.value.saved.entries.forEach { add(it) } } }
+            }.toString(),
+        )
         withTimeoutOrNull(10.seconds) { answered.await() }
         channel.close()
         reading.cancel()

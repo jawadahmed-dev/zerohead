@@ -33,6 +33,7 @@ import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.account.systemName
+import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ServiceDevice
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.notificationWords
@@ -90,6 +91,7 @@ fun AccountContent(account: Account, platform: Platform, member: Member) {
         YourAccount(state) { sheet = it }
         NotifyMe(account, platform, member)
         Devices(member, state) { sheet = it }
+        if (state.waiting.isNotEmpty()) WaitingComputers(account, member, state.waiting)
         if (state.devices.any { it.fromBefore }) FromBefore(state.devices.filter { it.fromBefore }) { sheet = AccountSheet.RemoveOld(it) }
         Button("Sign out this ${platform.noun}", icon = Lucide.LogOut) { sheet = AccountSheet.SignOut }
         AdvancedAccount(state) { sheet = AccountSheet.Delete }
@@ -102,7 +104,7 @@ private fun WaitingForYou(account: Account) {
     val approver = account.approver ?: return
     val state by approver.state.collectAsStateWithLifecycle()
     val request = state?.takeIf { it.waits } ?: return
-    NeedsCard("New sign-in: ${request.name}, ${systemName(request.system)}") {
+    NeedsCard("New sign-in: ${request.said}, ${systemName(request.saidSystem)}") {
         Text("Is this you?")
         Button("Look at it", kind = ButtonKind.PRIMARY) { account.looking = true }
     }
@@ -165,6 +167,7 @@ private fun Devices(member: Member, state: MemberState, open: (AccountSheet) -> 
             DeviceRow(state, one, work.busy, { may -> work.run { member.mayApprove(checkNotNull(one.device).id, may) } }) { open(AccountSheet.Remove(one)) }
         }
         work.error?.let { Alert(it) }
+        Note("Each phone or computer counts once, no matter how many computers it opens.", color = Zh.colors.textSecondary)
         if (!state.mayApprove) Note("Devices are let in and removed on one that can approve others.")
     }
 }
@@ -203,6 +206,24 @@ private fun DeviceRow(state: MemberState, one: Installation, busy: Boolean, onMa
             }
         }
     }
+}
+
+/** Registered by somebody who signed in, and approved by nobody. They open nothing, and go by themselves after a day. */
+@Composable
+private fun WaitingComputers(account: Account, member: Member, computers: List<ConnectComputer>) = SettingsCard("Computers that wait to be added", Lucide.Clock) {
+    val work = rememberWork { it.accountTrouble() }
+    Note("Somebody signed in and wants to add these. Nobody can open them, and they open nothing, until you approve them. Discard the ones you do not know.")
+    for (computer in computers) SettingRow(shown(computer.name), "Not approved") {
+        Button("Discard", enabled = !work.busy) {
+            work.run {
+                account.stay {
+                    account.connect.discardComputer(member.state.value.saved.credential, computer.id)
+                    member.refresh()
+                }
+            }
+        }
+    }
+    work.error?.let { Alert(it) }
 }
 
 @Composable

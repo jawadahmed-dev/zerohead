@@ -48,9 +48,9 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
-import kotlin.time.Clock
 
 /**
  * What an account shows over the app or in its place: a new recovery code, a request, **Account and
@@ -59,6 +59,13 @@ import kotlin.time.Clock
  */
 @Composable
 fun AccountLayer(account: Account, platform: Platform, content: @Composable () -> Unit) {
+    Layer(account, platform, content)
+    // Over everything, because signing waits for it wherever it was asked for.
+    platform.signingKeys.password?.let { ApprovalPasswordSheet(it) }
+}
+
+@Composable
+private fun Layer(account: Account, platform: Platform, content: @Composable () -> Unit) {
     val member = account.member ?: return content()
     Watch(account, member)
     val state by member.state.collectAsStateWithLifecycle()
@@ -72,7 +79,7 @@ fun AccountLayer(account: Account, platform: Platform, content: @Composable () -
             if (saved) member.recoverySaved()
             account.newCode = null
         }
-        account.looking && approver != null -> RequestScreen(account, member, approver)
+        account.looking && approver != null -> RequestScreen(account, platform, member, approver)
         account.showing -> AccountScreen(account, platform, member) { account.showing = false }
         else -> kept.SaveableStateProvider("app") {
             Column(Modifier.fillMaxSize()) {
@@ -119,7 +126,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
     val deletion = state.deletion
     var later by remember(member) { mutableStateOf<String?>(null) }
     when {
-        request?.waits == true && later != request.id -> Line("New sign-in: ${request.name}, ${systemName(request.system)}. Is this you?", work.error) {
+        request?.waits == true && later != request.id -> Line("New sign-in: ${request.said}, ${systemName(request.saidSystem)}. Is this you?", work.error) {
             Button("Look at it") { account.looking = true }
             Button("Not now") { later = request.id }
         }

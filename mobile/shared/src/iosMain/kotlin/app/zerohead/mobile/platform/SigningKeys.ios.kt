@@ -4,16 +4,16 @@ package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.rawSignature
-import kotlinx.cinterop.BetaInteropApi
-import kotlinx.cinterop.ExperimentalForeignApi
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDataRef
@@ -50,8 +50,6 @@ import platform.Security.kSecClass
 import platform.Security.kSecClassKey
 import platform.Security.kSecKeyAlgorithmECDSASignatureMessageX962SHA256
 import platform.Security.kSecPrivateKeyAttrs
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * The key that signs the list of devices, in the Secure Enclave. The iPhone asks for the face, the finger

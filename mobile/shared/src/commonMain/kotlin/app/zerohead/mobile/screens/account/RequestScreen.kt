@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -22,6 +23,7 @@ import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Alert
+import app.zerohead.mobile.parts.AlertTone
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
 import app.zerohead.mobile.parts.Card
@@ -31,13 +33,15 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
 import app.zerohead.mobile.trust.MAX_TRUSTED
 
 /** Another device wants to be let in. Opening this lets nobody in: only **They match** on both sides does. */
 @Composable
-fun RequestScreen(account: Account, member: Member, approver: Approver) {
+fun RequestScreen(account: Account, platform: Platform, member: Member, approver: Approver) {
     val state by approver.state.collectAsStateWithLifecycle()
     val opening = rememberWork { it.accountTrouble() }
     val work = rememberWork { it.accountTrouble() }
@@ -59,7 +63,8 @@ fun RequestScreen(account: Account, member: Member, approver: Approver) {
         val name = "${request.name}, ${systemName(request.system)}"
         when (request.step) {
             RequestStep.ASKED, RequestStep.OPENED -> Card(pad = 20.dp) {
-                Head("New sign-in: $name", "Is this you?")
+                // Its name comes with the number, from the device itself.
+                Head("A new device wants to be let in", "Is this you?")
                 Loading("Getting the number…")
                 opening.error?.let {
                     Alert(it)
@@ -67,7 +72,7 @@ fun RequestScreen(account: Account, member: Member, approver: Approver) {
                 }
                 NotMe(approver, work.busy) { work.run { approver.refuse() } }
             }
-            RequestStep.COMPARE, RequestStep.MATCHED, RequestStep.SIGNING -> Compare(member, approver, name, request.step, work.busy) { work.run { approver.refuse() } }
+            RequestStep.COMPARE, RequestStep.MATCHED, RequestStep.SIGNING -> Compare(platform, member, approver, name, request.step, work.busy) { differ -> work.run { approver.refuse(differ) } }
             RequestStep.DONE -> {
                 Card(pad = 20.dp) { Head("${request.name} is in", "It sees your computers by itself. You can remove it under Account and devices at any time.") }
                 request.words?.let { Alert(it) }
@@ -75,13 +80,21 @@ fun RequestScreen(account: Account, member: Member, approver: Approver) {
             }
             RequestStep.REFUSED -> {
                 Card(pad = 20.dp) {
-                    Head("${request.name} was refused", "It has nothing of yours. But whoever it was could sign in to your account, so change the password now.")
+                    if (request.alarm) {
+                        Head("Someone may be between your devices")
+                        Alert("The numbers were different, so nothing was let in and that sign-in was ended. Do not try again until you know why, and change your password now.")
+                    } else Head("It was refused", "It has nothing of yours, and its sign-in was ended. But whoever it was knew your password, so change it now.")
                     ChangePassword(account, member, onDone = close)
                 }
                 PlainButton("Not now", onClick = close)
             }
             RequestStep.OVER -> {
-                Card(pad = 20.dp) { Head("Not approved", request.words) }
+                Card(pad = 20.dp) {
+                    if (request.alarm) {
+                        Head("Someone may be between your devices")
+                        Alert(request.words.orEmpty())
+                    } else Head("Not approved", request.words)
+                }
                 Button("Done", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, onClick = close)
             }
         }
@@ -97,7 +110,7 @@ private fun NotMe(approver: Approver, busy: Boolean, onRefuse: () -> Unit) {
 }
 
 @Composable
-private fun Compare(member: Member, approver: Approver, name: String, step: RequestStep, busy: Boolean, onRefuse: () -> Unit) {
+private fun Compare(platform: Platform, member: Member, approver: Approver, name: String, step: RequestStep, busy: Boolean, onRefuse: (differ: Boolean) -> Unit) {
     val state by approver.state.collectAsStateWithLifecycle()
     val request = state ?: return
     val account by member.state.collectAsStateWithLifecycle()
@@ -105,6 +118,7 @@ private fun Compare(member: Member, approver: Approver, name: String, step: Requ
     var goes by remember(request.id) { mutableStateOf<String?>(null) }
     var stop by remember(request.id) { mutableStateOf(true) }
     val open = step == RequestStep.COMPARE
+    val asks by produceState<Confirmation?>(null, platform) { value = platform.signingKeys.asks() }
     // This one signs, so it cannot be the one that goes.
     val others = account.installations.filter { it.device?.id != account.saved.keyId }
     val full = account.me?.full == true && request.oneMore
@@ -114,11 +128,16 @@ private fun Compare(member: Member, approver: Approver, name: String, step: Requ
     Card(pad = 20.dp) {
         when (step) {
             RequestStep.MATCHED -> Head("Now press They match on ${request.name} too", "It is let in after that.")
-            RequestStep.SIGNING -> Head("Letting ${request.name} in", "Confirm that it is you, if this device asks.")
+            RequestStep.SIGNING -> Head("Letting ${request.name} in", "Confirm with ${asks?.words ?: "this device"}.")
             else -> Head("New sign-in: $name", "Is this you? Then ${request.name} shows this same number. If it shows another one, or you have no such device, it is not you.")
         }
         BigNumber(request.number.orEmpty())
-        if (request.runsAgents && open) Note(if (request.newDevice) "It also runs agents, and your devices can open it." else "It adds a zerohead that runs agents, and your devices can open it.")
+        if (open) when {
+            request.joins != null -> Note("With zerohead on ${request.joins}, which is in your account already.")
+            request.runsAgents -> Note(if (request.newDevice) "It also runs agents, and your devices can open it." else "It adds a zerohead that runs agents, and your devices can open it.")
+        }
+        if (open && request.moves != null) Alert("This zerohead was on ${request.moves} until now. ${request.name} takes its place, and ${request.moves} can no longer be opened.", tone = AlertTone.WARNING)
+        if (open && request.instead != null) Alert("It takes the place of ${request.instead}, which is on the same computer.", tone = AlertTone.WARNING)
         if (full && open) {
             Head("Which one does it replace?", "Your account has ${account.me?.plan?.maxDevices} devices, the most it can have.")
             Column(Modifier.selectableGroup()) {
@@ -140,7 +159,8 @@ private fun Compare(member: Member, approver: Approver, name: String, step: Requ
             RequestStep.MATCHED -> Waits("Waiting for ${request.name}")
             else -> Waits("Signing")
         }
-        NotMe(approver, busy, onRefuse)
+        if (open) PlainButton("The numbers are different", enabled = !busy) { onRefuse(true) }
+        NotMe(approver, busy) { onRefuse(false) }
         request.words?.let { Alert(it) }
     }
 }

@@ -3,6 +3,7 @@ package app.zerohead.mobile.account
 import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.ConnectJson
 import app.zerohead.mobile.connect.bytesOrNull
+import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.trust.DeviceRecord
@@ -36,7 +37,29 @@ data class SavedMembership(
     val computerId: String? = null,
     /** The service showed another list in the place of this one, and the person has not put it away. */
     val branch: Boolean = false,
+    /** Entries this device signed and does not know the outcome of. Until then it signs nothing else. */
+    val sent: SavedSent? = null,
+    /** The zerohead beside this app is in the list, and has not been told yet. */
+    val attach: SavedAttach? = null,
 )
+
+/** Signed entries on their way, with all that is needed to send the same bytes again (PROTOCOL.md §17.3). */
+@Serializable
+data class SavedSent(
+    /** The place of the first one in the list. */
+    val number: Int,
+    val entries: List<String>,
+    /** The request they approve. */
+    val approvalId: String? = null,
+    /** The session that deletes the account. */
+    val session: String? = null,
+    /** What to remember when they make a new recovery code. */
+    val recovery: SavedRecovery? = null,
+)
+
+/** A computer's own credential, which the service says once. */
+@Serializable
+data class SavedAttach(val computerId: String, val credential: String)
 
 /** The recovery code that was made here. [key] is its public half, so another device's new code is noticed. */
 @Serializable
@@ -52,11 +75,11 @@ internal data class SavedEntering(val session: AccountSession, val begun: Begun?
 @Serializable
 internal data class Begun(
     val kind: Kind,
-    val entry: String,
+    val entries: List<String>,
     val credential: String,
     val keyId: Hex,
     val recoveryKey: Hex,
-    /** Computers that go with the devices that were removed, and whether their agents stop. */
+    /** Computers of lost devices that did not fit in, and whether their agents stop. */
     val computers: List<String> = emptyList(),
     val stopAgents: Boolean = true,
     /** When the list begins again. */
@@ -68,33 +91,30 @@ internal data class Begun(
     enum class Kind { START, RECOVER, RESTART }
 }
 
-/** A request to be let in. [random] stays here until the other side has said its own. */
+/**
+ * A request to be let in, once **They match** was pressed here. Before that nothing of it is kept: an app
+ * that was closed while the number was still to be compared begins a new request (PROTOCOL.md §17.5).
+ */
 @Serializable
 internal data class SavedJoin(
     val ticket: String,
     val offer: String,
-    val random: String,
+    val number: String,
     val expiresAt: Long,
     /** Of this device, which it makes itself. Null for an app that only adds its computer. */
     val credential: String? = null,
-    val computerId: String? = null,
-    val computerCredential: String? = null,
-    /** What the other side said first. Nothing else is taken after it. */
-    val answer: SavedAnswer? = null,
-    val matched: Boolean = false,
+    val computer: SavedAttach? = null,
+    val accountId: String,
+    val answer: SavedAnswer,
 )
 
+/** What the other side said first. [name] is the list's for [approver], and [since] is when the list began. */
 @Serializable
-internal data class SavedAnswer(val random: Hex, val listId: Hex, val head: Hex, val approver: Hex, val name: String)
-
-/** A request this device looks at. The commitment was said before [random] was. */
-@Serializable
-internal data class SavedLook(val id: String, val commitment: Hex, val random: String, val listId: Hex, val head: Hex)
+internal data class SavedAnswer(val random: Hex, val listId: Hex, val head: Hex, val approver: Hex, val name: String, val since: Long)
 
 internal const val MEMBERSHIP = "account"
 internal const val ENTERING = "account-entering"
 internal const val JOINING_COMPUTER = "account-computer"
-internal const val LOOKING = "account-looking"
 
 internal suspend inline fun <reified T> Platform.saved(name: String): T? = secrets.get(name)?.let { ConnectJson.decodeFromString<T>(it) }
 
@@ -113,11 +133,15 @@ internal fun recordName(name: String): String {
     return clean.substring(0, end).trim().ifEmpty { "Device" }
 }
 
-/** New keys of this device, and what the list says about it. The ones before are forgotten: no key comes back. */
-internal suspend fun Platform.freshDevice(why: String): DeviceRecord {
+/** This device with new keys. [key] was just made, so a store may let it sign without asking a second time. */
+internal class FreshDevice(val record: DeviceRecord, val key: SigningKey)
+
+/** The keys before are forgotten first, because no key comes back into a list. Leaves none when the person says no. */
+internal suspend fun Platform.freshDevice(why: String): FreshDevice {
     accountKeys.delete()
     signingKeys.delete()
-    return DeviceRecord(signingKeys.loadOrCreate(why).publicKey.toHex(), accountKeys.loadOrCreate().publicKey.toHex(), recordName(deviceName), system)
+    val key = signingKeys.loadOrCreate(why)
+    return FreshDevice(DeviceRecord(key.publicKey.toHex(), accountKeys.loadOrCreate().publicKey.toHex(), recordName(deviceName), system), key)
 }
 
 internal fun List<ByteArray>.asText(): List<String> = map { it.toBase64Url() }

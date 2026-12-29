@@ -54,10 +54,10 @@ fun either(names: List<String>): String =
 
 private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
-/** "29 December", or with the time, "29 December, 14:05". */
-fun dayWords(at: Long, time: Boolean = false): String {
+/** "29 December", with the time "29 December, 14:05", or with the year "29 December 2026". */
+fun dayWords(at: Long, time: Boolean = false, year: Boolean = false): String {
     val then = Instant.fromEpochMilliseconds(at).toLocalDateTime(app.zerohead.mobile.lib.here)
-    val day = "${then.day} ${MONTHS[then.month.ordinal]}"
+    val day = "${then.day} ${MONTHS[then.month.ordinal]}" + if (year) " ${then.year}" else ""
     return if (time) "$day, ${then.hour.toString().padStart(2, '0')}:${then.minute.toString().padStart(2, '0')}" else day
 }
 
@@ -93,6 +93,8 @@ fun Throwable.accountTrouble(): String = when (this) {
         "fresh_session_needed" -> "Sign in once more, then try again."
         "computer_credential_needed" -> "This account was used with zerohead before. Sign in on your computer first."
         "too_many_waiting_computers" -> "Several computers wait to be added already. Try again tomorrow, or approve one of them."
+        "no_list" -> "This account has no list of devices yet. Sign in on the computer you used it with."
+        "entry_refused", "entry_not_here" -> "zerohead Connect does not take this change. Look at the list of your devices again."
         "list_moved" -> "The list of your devices changed in between. Try again."
         "device_removed" -> "This device was signed out of your account."
         else -> if (status == 401) "You are signed out. Sign in again." else "The service did not do it. Try again later."

@@ -111,22 +111,20 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     work.error?.let { Alert(it) }
     Button("Get back in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && room, busy = work.busy) {
         work.run {
-            account.stay {
-                entering.recover(typed, lost, stop)
-                account.tellComputers()
-            }
+            account.stay { entering.recover(typed, lost, stop) }
         }
     }
     Note("The code you typed stops working, and you get a new one.")
 }
 
+/** Also for an account from before whose computer is gone. */
 @Composable
-private fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp) {
+internal fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp) {
     val work = rememberWork { it.accountTrouble() }
     var sent by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     Head("Start again with an empty list", "All your devices are signed out. Your computers keep everything on them and go on working, but each one has to accept the new list on its own screen.")
-    Note("If one of your devices was used in the last 30 days, this waits for 24 hours. Your devices and your email are told, and a trusted device can stop it.")
+    Note("If one of your devices was used in the last 30 days, this waits for 7 days. Your devices and your email are told, and a trusted device can stop it.")
     fun send() = work.run {
         entering.sendRestartCode()
         sent = true

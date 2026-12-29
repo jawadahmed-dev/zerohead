@@ -32,9 +32,13 @@ import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.rpc.start
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,12 +52,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import kotlin.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.json.putJsonArray
 
 /** Where the app is before a computer is open. */
 sealed interface Stage {
@@ -210,9 +213,18 @@ class Account(
 
     private suspend fun enter(saved: SavedEntering) {
         platform.save(ENTERING, saved)
-        val entering = Entering(platform, connect, pace, now, saved, ::old, ::entered)
+        val entering = Entering(platform, connect, pace, now, saved, ::old, ::sessionOver, ::entered)
         stage = Stage.Entering(entering)
         entering.begin()
+    }
+
+    /** Signed out before this device was let in, for example with **This was not me** on another one. */
+    private suspend fun sessionOver() {
+        platform.save<SavedEntering>(ENTERING, null)
+        platform.accountKeys.delete()
+        platform.signingKeys.delete()
+        notice = "You were signed out before this device was approved. If you did not do that, sign in and change your password."
+        start()
     }
 
     /** An account without a list and with computers: as it was before. */
@@ -255,7 +267,18 @@ class Account(
     private fun join(member: Member) {
         this.member = member
         channels = Channels(platform, member, relay)
-        approver = Approver(platform, member, pace)
+        approver = Approver(member, pace)
+        member.onRemoval = ::tellComputers
+        scope.launch { attachBeside(member) }
+    }
+
+    /** The zerohead beside this app hears that it is in the account, now or the next time it answers. */
+    private suspend fun attachBeside(member: Member) = try {
+        platform.beside?.let { member.attach(it) }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        // It is asked again in a minute.
     }
 
     // The device in its account
@@ -275,6 +298,7 @@ class Account(
     }
 
     suspend fun look(member: Member) {
+        attachBeside(member)
         val changes = try {
             connect.changes(member.credential)
         } catch (error: ServiceError) {
@@ -283,7 +307,7 @@ class Account(
             throw error
         }
         val held = member.state.value
-        if (changes.head?.let(held.list::knows) == false || changes.restart != (held.restart != null) || changes.deletion != (held.deletion != null)) member.sync()
+        if (changes.head?.let(held.list::knows) == false || changes.restart != (held.restart != null) || changes.deletion != (held.deletion != null) || held.saved.sent != null) member.sync()
         val approver = approver ?: return
         if (changes.approval != null || approver.state.value?.step == RequestStep.ASKED) approver.check()
         if (approver.state.value?.step == RequestStep.OPENED) follow(approver)
@@ -298,13 +322,8 @@ class Account(
 
     private fun follow(approver: Approver) = goOn(approver) { approver.run() }
 
-    suspend fun removeDevices(devices: Set<String>, computers: Set<String>, stopAgents: Boolean) {
-        checkNotNull(member).remove(devices, computers, stopAgents)
-        tellComputers()
-    }
-
     /** A removal counts at a computer as soon as it knows of it, so every one that can be reached is told. */
-    fun tellComputers() {
+    private fun tellComputers() {
         val open = (stage as? Stage.Open)?.computer?.id
         scope.launch { channels?.tellAll(open) }
     }
@@ -324,10 +343,11 @@ class Account(
             return null
         }
         val record = checkNotNull(member.state.value.self).record
-        return Joiner(platform, connect, member.credential, record.name, record, pace, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
+        return Joiner(platform, connect, member.credential, record, isNew = false, withComputer = true, pace, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
             member.take(joined.entries)
-            val (id, credential) = checkNotNull(joined.computer)
-            member.attach(beside, id, credential)
+            joined.computer?.let { member.attachLater(it) }
+            platform.save<SavedJoin>(JOINING_COMPUTER, null)
+            attachBeside(member)
         }
     }
 
@@ -414,8 +434,19 @@ class Account(
             launch { rpc.state.collect { if (known()) quietly(::read) } }
             launch { rpc.events.collect { if (it.name == "account.changed" && known()) quietly { member.sync(); read() } } }
             launch {
+                // The computer knew the newest entry when the channel opened, so from there on it is told each new one.
+                var told = member.state.value.list.size
                 member.state.map { it.list.head }.distinctUntilChanged().drop(1).collect {
-                    if (known()) quietly { rpc.call("account.sync", changes = false) }
+                    if (known()) quietly {
+                        val entries = member.state.value.saved.entries
+                        try {
+                            rpc.call("trust.follow", buildJsonObject { putJsonArray("entries") { entries.drop(told).forEach { add(it) } } }, changes = false)
+                        } catch (error: ApiError) {
+                            if (error.code == "conflict") member.sawBranch()
+                            throw error
+                        }
+                        told = entries.size
+                    }
                 }
             }
         }

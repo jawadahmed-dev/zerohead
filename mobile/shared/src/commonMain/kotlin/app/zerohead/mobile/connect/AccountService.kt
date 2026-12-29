@@ -206,6 +206,21 @@ class AccountService(private val http: ConnectHttp) {
     suspend fun addEntries(credential: String, entries: List<ByteArray>): ListHead =
         post("/v1/trust/entries", credential) { entries(entries) }.jsonObject.getValue("list").read()
 
+    /**
+     * Whether the service would take what is about to be signed (§18.4). Nothing is stored. [payloads] are
+     * the entries without their signatures, and [token] is the one the change itself is sent with.
+     */
+    suspend fun check(token: String, way: String, payloads: List<ByteArray>, approvalId: String? = null, session: String? = null, credential: String? = null) {
+        val hash = credential?.let { credentialHash(it) }
+        post("/v1/trust/check", token) {
+            put("for", way)
+            putJsonArray("payloads") { payloads.forEach { add(it.toBase64Url()) } }
+            approvalId?.let { put("approval_id", it) }
+            session?.let { put("session_token", it) }
+            hash?.let { put("credential_hash", it) }
+        }
+    }
+
     suspend fun devices(credential: String): List<ServiceDevice> = get("/v1/devices", credential).jsonObject.getValue("devices").read()
 
     suspend fun computers(token: String): List<ConnectComputer> = get("/v1/computers", token).jsonObject.getValue("computers").read()
@@ -227,6 +242,18 @@ class AccountService(private val http: ConnectHttp) {
             put("server_id", serverId)
         }.jsonObject
         return RegisteredComputer(answer.getValue("computer").jsonObject.getValue("id").read(), answer.getValue("credential").read())
+    }
+
+    /** Computers that were registered and that nobody approved yet. Only a device that may approve sees them. */
+    suspend fun waitingComputers(credential: String): List<ConnectComputer> = get("/v1/computers?waiting=1", credential).jsonObject.getValue("computers").read()
+
+    suspend fun discardComputer(credential: String, id: String) {
+        ask(HttpMethod.Delete, "/v1/computers/${id.encodeURLPathPart()}", credential)
+    }
+
+    /** With the credential of a computer that was registered here and is not wanted after all. */
+    suspend fun discardComputer(computerCredential: String) {
+        ask(HttpMethod.Delete, "/v1/computers/me", computerCredential)
     }
 
     internal suspend fun accessPass(credential: String, deviceId: String, computerId: String): String =
@@ -312,9 +339,9 @@ class AccountService(private val http: ConnectHttp) {
         ask(HttpMethod.Delete, "/v1/trust/restart", token)
     }
 
-    suspend fun deleteAccount(credential: String, session: AccountSession, close: ByteArray) {
+    suspend fun deleteAccount(credential: String, session: String, close: ByteArray) {
         ask(HttpMethod.Delete, "/v1/me", credential, buildJsonObject {
-            put("session_token", session.token)
+            put("session_token", session)
             put("entry", close.toBase64Url())
         })
     }

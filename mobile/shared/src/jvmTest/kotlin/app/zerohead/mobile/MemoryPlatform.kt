@@ -61,20 +61,29 @@ class MemorySigningKeys : SigningKeyStore {
     private var key: SigningKey? = null
     var refuse: SigningRefused? = null
 
+    /** A desktop asks in another way, and its store may ask when the key is made too. */
+    var with = Confirmation.SCREEN_LOCK
+    var refuseMaking: SigningRefused? = null
+    var made = 0
+
     /** One for each question to the person, however much was signed with it. */
     val asked = mutableListOf<String>()
 
-    override suspend fun asks() = Confirmation.SCREEN_LOCK
+    override suspend fun asks() = with
 
     override suspend fun loadOrCreate(why: String): SigningKey {
-        val made = key ?: Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }
+        val held = key ?: run {
+            refuseMaking?.let { throw it }
+            made++
+            Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }
+        }
         return object : SigningKey {
-            override val publicKey = made.publicKey
+            override val publicKey = held.publicKey
             override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
             override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
                 asked += why
                 refuse?.let { throw it }
-                return made.signAll(messages)
+                return held.signAll(messages)
             }
         }
     }

@@ -125,26 +125,35 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
     val approved = state.installations.filter { it.device != null && it.device.addedBy == one.device?.id && it.device.id != state.saved.keyId && it.key != one.key }
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
+    // A zerohead that goes on without its app counts as a device of its own.
+    var computers by remember { mutableStateOf(true) }
     val going = listOf(one) + approved.filter { it.key in also }
+    val removed = if (computers || one.device == null) going.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId } else mutableSetOf()
     Sheet(
         "Remove $name?", onClose, tone = SheetTone.CALM, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
         main = {
             OutlineButton("Remove", enabled = !work.busy) {
                 work.run {
-                    account.stay { account.removeDevices(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, going.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId }, stop) }
+                    account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop) }
                     onClose()
                 }
             }
         },
     ) {
         TicketText("It can no longer open your computers. To come back it has to sign in and be approved again.")
-        if (going.any { it.runsAgents }) {
+        if (one.device != null && going.any { it.runsAgents }) {
+            Check("Also take the zerohead on it out of your account", computers, { computers = it }, hint = "Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
+        }
+        if (removed.isNotEmpty()) {
             Check("If it comes online again, its agents should stop", stop, { stop = it }, hint = "This is right for a computer that is lost, stolen or sold. Its files stay on it: they cannot be deleted from here.", enabled = !work.busy)
         }
         if (approved.isNotEmpty()) {
             TicketText("$name let these in. If it was stolen, tick the ones you do not know, and they go with it.")
             for (other in approved) Check(shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy)
+        }
+        if (one.device != null && state.list.hosts.any { it.record.computerId !in removed }) {
+            Alert("If someone else may have used it, also renew the trusted computers it could reach. To renew one, remove it here and sign in on it again.", tone = AlertTone.WARNING)
         }
     }
 }
@@ -180,7 +189,7 @@ private fun SignOutSheet(account: Account, platform: Platform, member: Member, o
             Choice("Let them work", "They go on, and nobody can open them from another device.", !stop, !work.busy) { stop = false }
         }
         if (state.lastTrusted) {
-            Alert("This is your only device that can approve others. You will need your recovery code to get back in.", tone = AlertTone.WARNING)
+            Alert("This is your only device that can approve others, so nobody can take it out of the list. It stays there, and this ${platform.noun} forgets its keys. You will need your recovery code to get back in.", tone = AlertTone.WARNING)
             Button("Make a new recovery code first", enabled = !work.busy, icon = Lucide.KeyRound) {
                 work.run {
                     account.newCode = account.stay { member.newRecoveryCode() }

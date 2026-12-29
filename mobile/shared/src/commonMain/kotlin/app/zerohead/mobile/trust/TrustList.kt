@@ -55,11 +55,18 @@ data class TrustList private constructor(
     /** The next entry, ready to be signed. */
     fun next(signer: Hex, at: Long, body: Body) = Entry(hashes.size.toLong(), head, at, signer, body)
 
-    suspend fun add(bytes: ByteArray): TrustList {
-        val read = readEntry(bytes)
+    suspend fun add(bytes: ByteArray): TrustList = after(readEntry(bytes), signed = true)
+
+    /**
+     * The list with an entry that this device is about to sign, by every rule but the signature. A signed
+     * entry stays valid at its place for ever, so what nobody would take is not signed (PROTOCOL.md §17.3).
+     */
+    internal suspend fun propose(entry: Entry): TrustList = after(readEntry(entry.payload() + ByteArray(SIGNATURE)), signed = false)
+
+    private suspend fun after(read: ReadEntry, signed: Boolean): TrustList {
         if (closed != null) refuse(Refusal.Closed)
         if (read.entry.number != hashes.size.toLong() || read.entry.previous != head) refuse(Refusal.NotNext)
-        checkSigner(read)
+        checkSigner(read, signed)
         val next = apply(read.entry)
         if (next.trusted == 0) refuse(Refusal.NoneTrusted)
         if (next.trusted > MAX_TRUSTED) refuse(Refusal.TooManyTrusted)
@@ -85,13 +92,14 @@ data class TrustList private constructor(
         return list
     }
 
-    private suspend fun checkSigner(read: ReadEntry) {
+    private suspend fun checkSigner(read: ReadEntry, signed: Boolean) {
         val signer = read.entry.signer
         val body = read.entry.body
         if (body is Body.Recover) {
             // The one thing the recovery key signs, and no device signs it.
             if (signer != keyId(recoveryKey.fromHex())) refuse(Refusal.UnknownSigner)
-            return read.check(recoveryKey)
+            if (signed) read.check(recoveryKey)
+            return
         }
         val device = device(signer) ?: refuse(Refusal.UnknownSigner)
         // Signing out needs no right: a device takes away itself and what it set up.
@@ -101,7 +109,7 @@ data class TrustList private constructor(
             else -> false
         }
         if (!device.mayApprove && !leaves) refuse(Refusal.NotAllowed)
-        read.check(device.record.signKey)
+        if (signed) read.check(device.record.signKey)
     }
 
     private suspend fun apply(entry: Entry): TrustList = when (val body = entry.body) {
