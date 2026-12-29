@@ -93,7 +93,7 @@ class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun attachments(task: String): List<TaskFile> {
         val files: List<JsonObject> = company.read("attachments.list") { put("task_id", task) }.field("attachments")
         return files.map { node ->
-            TaskFile(node.whole(), node["run_id"]?.whole<String?>(), node["comment_id"]?.whole<String?>())
+            TaskFile(node.whole(), node["run_id"]?.whole<String?>(), node["comment_id"]?.whole<String?>(), node["created_at"]?.whole<Long?>() ?: 0)
         }
     }
 

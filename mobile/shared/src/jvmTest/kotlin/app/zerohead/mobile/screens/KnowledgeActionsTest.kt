@@ -72,7 +72,7 @@ class KnowledgeActionsTest {
         see("Update zerohead to answer this.")
         assertTrue(has("Harbour 4"))
         assertTrue(!has("Apply 2 changes"))
-        press("Dismiss")
+        press("Dismiss plan")
         see("Proposal dismissed")
     }
 }

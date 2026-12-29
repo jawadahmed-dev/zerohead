@@ -138,7 +138,7 @@ fun PlanCard(
     Actions {
         val count = "${checked.size} ${if (checked.size == 1) "change" else "changes"}"
         if (readable) MainButton(if (work.busy) "Applying…" else "Apply $count${if (drift == null) "" else " anyway"}", enabled = !work.busy && checked.isNotEmpty()) { answer() }
-        PlainButton("Dismiss", enabled = !work.busy) {
+        PlainButton("Dismiss plan", enabled = !work.busy) {
             work.run {
                 dismiss()
                 settled = PlanAnswer(null, "dismissed", null)
