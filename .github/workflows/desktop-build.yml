@@ -18,6 +18,10 @@ on:
         description: How many starts of each
         type: string
         default: '10'
+      rest:
+        description: How many minutes both stay open afterwards, for their memory (0, 10, ... 60)
+        type: string
+        default: '0'
   workflow_call:
     inputs:
       part:
@@ -146,7 +150,7 @@ jobs:
       matrix:
         system: ${{ fromJSON(inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
     runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
-    timeout-minutes: 85
+    timeout-minutes: 170
     defaults:
       run:
         shell: bash
@@ -190,7 +194,7 @@ jobs:
       - name: Measure
         env:
           STARTS: ${{ inputs.starts }}
-          TRY: 1
+          REST: ${{ inputs.rest }}
         run: |
           case "$SYSTEM" in
             linux*) file=.deb sum=684cd5163f5dc76752f915b31eb07f4788fe18f9becea8a0292a0ab46e8d8c44 python=python3 ext='' ;;
@@ -202,7 +206,7 @@ jobs:
           if [ -d venv/Scripts ]; then python=venv/Scripts/python; else python=venv/bin/python; fi
           "$python" -m pip install -q mss==10.2.0 numpy pillow psutil==7.2.2 websocket-client==1.9.2 pynput
           image=$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)
-          run=("$python" -u scripts/desktop-start.py --old "./old$file" --sha256 "$sum" --new "$image" --server "target/release/zerohead$ext" --out start --starts "$STARTS")
+          run=("$python" -u scripts/desktop-start.py --old "./old$file" --sha256 "$sum" --new "$image" --server "target/release/zerohead$ext" --out start --starts "$STARTS" --rest "$REST")
           if [ "$RUNNER_OS" = Linux ]; then
             export XDG_RUNTIME_DIR="/run/user/$(id -u)" DISPLAY=:97
             Xvfb :97 -screen 0 1600x1000x24 > /dev/null 2>&1 &

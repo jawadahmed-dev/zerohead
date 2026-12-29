@@ -204,28 +204,13 @@ def open_chat(app, screen):
     time.sleep(8)
 
 
-def tries(app, screen, work, result):
-    """Other ways to start the same app. TEMPORARY."""
-    def go(name, flags, starts=4):
-        app.env["JAVA_TOOL_OPTIONS"] = flags
-        got = []
-        for turn in range(starts):
-            got.append(measure(app, screen, f"try-{name}-{turn}"))
-            if turn == starts - 1:
-                time.sleep(5)
-                def used():
-                    return sum(sum(p.cpu_times()[:2]) for p in app.processes())
-                before = used()
-                time.sleep(20)
-                got[-1] |= {"cpu": round((used() - before) / 20, 3), "memory": app.memory()}
-            app.stop()
-        result[f"try-{name}"] = got
-        print("try", name, got, flush=True)
-    go("on", "-Xshare:on", 1)
-    go("off", "-Xshare:off")
-    go("as it is", "-Dnothing=1")
-    go("c1", "-XX:TieredStopAtLevel=1")
-    del app.env["JAVA_TOOL_OPTIONS"]
+def resting(app, seconds=20):
+    """How many processors it keeps busy while nobody does anything."""
+    def used():
+        return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+    before = used()
+    time.sleep(seconds)
+    return round((used() - before) / seconds, 2)
 
 
 def main():
@@ -234,6 +219,7 @@ def main():
     for name in ("old", "sha256", "new", "server", "out"):
         want.add_argument(f"--{name}", required=True)
     want.add_argument("--starts", type=int, default=10)
+    want.add_argument("--rest", type=int, default=0, help="minutes that both stay open at the end, for their memory")
     said = want.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Only on a clean machine: the old app installs itself.")
@@ -299,9 +285,7 @@ def main():
     # As an installer leaves it: files nobody has read yet.
     shutil.copytree(said.new, work / "installed", symlinks=True)
     program = next(p for p in ((work / "installed" / n) for n in ("zerohead-desktop.exe", "Contents/MacOS/zerohead", "bin/zerohead")) if p.exists())
-    new_root = work / "installed"
     new = App("new", [str(program)], {"ZEROHEAD_HOME": str(home), "ZEROHEAD_APP_HOME": str(folder)})
-    new.root = new_root
 
     result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
     try:
@@ -311,6 +295,7 @@ def main():
                 if turn in (1, said.starts):
                     time.sleep(6)
                     one["memory"] = app.memory()
+                    one["busy"] = resting(app)
                 result[app.name].append(one)
                 print(app.name, turn, one, flush=True)
                 app.stop()
@@ -321,8 +306,16 @@ def main():
             result[f"{app.name}_chat"] = app.memory()
             print(app.name, "chat", result[f"{app.name}_chat"], flush=True)
             app.stop()
-        if os.environ.get("TRY"):
-            tries(new, screen, work, result)
+        if said.rest:
+            # Both beside each other in the long chat, as somebody leaves them. The old one first, see `processes`.
+            for app in (old, new):
+                measure(app, screen, f"{app.name}-rest-start")
+                open_chat(app, screen)
+            for minute in range(0, said.rest + 1, 10):
+                result.setdefault("rest", []).append({"minute": minute, "old": old.memory(), "new": new.memory()})
+                print("rest", result["rest"][-1], flush=True)
+                if minute < said.rest:
+                    time.sleep(600)
     finally:
         (OUT / "result.json").write_text(json.dumps(result, indent=1))
         for app in (old, new):
@@ -333,12 +326,14 @@ def main():
             carried = next(work.glob("zerohead.app/Contents/Resources/zerohead"), carried)
         subprocess.run([str(carried), "service", "uninstall", "--from-app", "--json"], env={**os.environ, **old_env}, capture_output=True)
 
-    lines = [f"### {result['system']}", "", "| | First start | Median of %d | Slowest | Window, median | Memory | In the long chat |" % said.starts, "|---|---|---|---|---|---|---|"]
+    lines = [f"### {result['system']}", "", "| | First start | Median of %d | Slowest | Window, median | Memory | In the long chat | Processors at rest |" % said.starts, "|---|---|---|---|---|---|---|---|"]
     for name, title in (("old", "Released app"), ("new", "New app")):
         first, *rest = result[name]
         done = [one["done"] for one in rest]
         memory = [one["memory"] for one in rest if "memory" in one]
-        lines.append(f"| {title} | {first['done']:.2f} s | {statistics.median(done):.2f} s | {max(done):.2f} s | {statistics.median(o['window'] for o in rest):.2f} s | {max(memory)} MB | {result[name + '_chat']} MB |")
+        lines.append(f"| {title} | {first['done']:.2f} s | {statistics.median(done):.2f} s | {max(done):.2f} s | {statistics.median(o['window'] for o in rest):.2f} s | {max(memory)} MB | {result[name + '_chat']} MB | {max(o['busy'] for o in rest if 'busy' in o)} |")
+    if "rest" in result:
+        lines += ["", "Left open in the long chat: " + ", ".join(f"{one['minute']} min {one['old']} MB / {one['new']} MB" for one in result["rest"]) + " (released / new)"]
     text = "\n".join(lines) + "\n"
     (OUT / "result.md").write_text(text)
     print(text)
