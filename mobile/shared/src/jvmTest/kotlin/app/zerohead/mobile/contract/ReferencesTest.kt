@@ -24,6 +24,16 @@ class ReferencesTest {
         assertEquals(emptyList(), files.flatMap(::found))
     }
 
+    /** `go` takes anything, so only the press itself says that `go(ProjectsRoute)` is no place, and it ends the app. */
+    @Test
+    fun aPlaceWithArgumentsIsNeverGivenWithoutThem() {
+        val files = File("src/commonMain").walk().filter { it.extension == "kt" }.associateWith { it.readText() }
+        val routes = files.values.flatMap { Regex("""data class (\w+Route)\(""").findAll(it).map { found -> found.groupValues[1] } }
+        assertTrue(routes.size > 20, "$routes")
+        val bare = Regex("""\b(?:go|replace|start|open|navigate)\((?:[^()]*, )?(${routes.joinToString("|")})\s*[,)]""")
+        assertEquals(emptyList(), files.flatMap { (file, text) -> text.lines().filter(bare::containsMatchIn).map { "${file.name}: ${it.trim()}" } })
+    }
+
     private fun found(file: File): List<String> {
         val lines = file.readLines()
         val found = mutableListOf<String>()

@@ -102,7 +102,7 @@ private val PARTS = mapOf(
         ),
     ),
     "panel" to Part(
-        listOf("screens/chats/BotPanel.kt", "screens/chats/BotCharacter.kt", "screens/chats/OldChatsScreen.kt"),
+        listOf("screens/chats/BotPanel.kt", "screens/chats/OldChatsScreen.kt"),
         listOf(Opening(Section.TEAM, BotPanelRoute("a1", "Ada")), Opening(Section.TEAM, BotPanelRoute("a6", "Sol")), Opening(Section.TEAM, OldChatsRoute), Opening(Section.TEAM, OldChatRoute("old"))),
     ),
     "team" to Part(

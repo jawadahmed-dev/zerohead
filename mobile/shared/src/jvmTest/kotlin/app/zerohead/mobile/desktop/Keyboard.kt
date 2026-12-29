@@ -85,6 +85,12 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             !node.isLink() && node.boundsInWindow.let { it.width > 1 && it.height > 1 }
     }.toList()
 
+    /** The same, also where it was rolled out of what can be seen. */
+    private fun SemanticsNode.there(): List<SemanticsNode> = all().filter { node ->
+        val config = node.config
+        (SemanticsActions.OnClick in config || SemanticsActions.SetText in config) && SemanticsProperties.Disabled !in config && !node.isLink() && node.size.width > 1 && node.size.height > 1
+    }.toList()
+
     private fun send(key: Key, shift: Boolean = false) {
         val root = checkNotNull(layers().last().root)
         phone.main {
@@ -117,7 +123,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         ui.waitForIdle()
         val all = linkedSetOf<String>()
         val _ = rolled<Unit> {
-            layers().last().used().filter(::inside).mapTo(all, ::name)
+            layers().last().there().filter(::inside).mapTo(all, ::name)
             null
         }
         // Back to the start.
@@ -198,9 +204,11 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     }
 
     /** The same also further down: in a list only what is near is there at all. */
-    private fun reach(name: String): SemanticsNode? = rolled { find(name) } ?: name.replace(NUMBER, "").let { plain ->
+    private fun reach(name: String): SemanticsNode? {
+        fun look(same: (String) -> Boolean) = rolled { layers().last().there().firstOrNull { same(name(it)) && inside(it) } }
+        val plain = name.replace(NUMBER, "")
         // "1 min ago" may be "2 min ago" by now.
-        if (plain == name) null else rolled { layers().last().used().firstOrNull { name(it).replace(NUMBER, "") == plain && inside(it) } }
+        return find(name) ?: look { it == name } ?: if (plain == name) null else look { it.replace(NUMBER, "") == plain }
     }
 
     /** Presses what [name] was folded in. */
@@ -217,6 +225,9 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         ui.waitForIdle()
         return taken
     }
+
+    /** What was pressed last, for who looks for the reason. */
+    private val trail = ArrayDeque<String>()
 
     private fun esc() {
         phone.escape()
@@ -247,6 +258,8 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             }
             val stood = place()
             val before = title(layers().last())
+            trail += name
+            if (trail.size > 8) trail.removeFirst()
             send(Key.Enter)
             val now = layers()
             // A menu goes away for the dialog it opens.
@@ -281,7 +294,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                     if (instead) {
                         // Nothing was pressed to open what the walk opened itself.
                         if (holds == null && !(direct && deep == 1)) wrong += "$inner: after Esc nothing has the focus"
-                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
+                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”. Pressed last: $trail"
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
