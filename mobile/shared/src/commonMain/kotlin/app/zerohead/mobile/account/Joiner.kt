@@ -191,7 +191,7 @@ class Joiner internal constructor(
         val id = keyId(device.signKey.fromHex())
         var computer: SavedAttach? = null
         val beside = platform.beside
-        val said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
+        var said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
             beside?.offer(service.address, id)
         } catch (error: CancellationException) {
             throw error
@@ -200,6 +200,12 @@ class Joiner internal constructor(
             null
         }
         val known = said?.let { joined(sound.list, it) }
+        // The list has this key, and nobody here said that a number matched for it.
+        val offered = said?.hostKey?.toHex()
+        if (beside != null && known == null && offered != null && sound.list.hosts.any { it.record.hostKey == offered && it.record.app != id }) {
+            beside.withdraw(service.address)
+            said = beside.offer(service.address, id)
+        }
         val host = when {
             known != null -> known.copy(app = id)
             said != null && withComputer -> {
@@ -289,7 +295,12 @@ class Joiner internal constructor(
     }
 
     private suspend fun over(why: String, alarm: Boolean = false) {
-        discard(promise?.computer ?: compared?.computer)
+        val computer = promise?.computer ?: compared?.computer
+        discard(computer)
+        // The service was shown the key of the zerohead beside this app, and no list may have it from now on.
+        if (computer != null && spent) {
+            val _ = runCatching { platform.beside?.withdraw(service.address) }
+        }
         promise = null
         compared = null
         keep(null)

@@ -292,6 +292,8 @@ class Approver internal constructor(private val member: Member, private val pace
             throw error
         } catch (error: Exception) {
             if ((error as? ServiceError)?.code in listOf("approval_expired", "approval_not_found")) return stop(error.accountTrouble())
+            // Signed, and nobody knows whether it arrived. The same bytes go out again, so the decision stands.
+            if (member.state.value.saved.sent?.approvalId == mine.id) return _state.update { it?.copy(words = error.accountTrouble()) }
             // Nothing was signed, or nobody took it. The person decides again.
             decision = null
             val full = (error as? ServiceError)?.code == "plan_limit_exceeded"

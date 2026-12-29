@@ -39,6 +39,16 @@ export interface CloseRecord {
   reason: string;
 }
 
+/** What becomes of one request on the way. */
+export interface Interference {
+  /** Answered here instead of by the service. */
+  answer?: { status: number; body: unknown };
+  /** The service does it, and nobody hears its answer. Without this and `answer` it never arrives. */
+  arrives?: boolean;
+  /** Afterwards nobody gets through any more, until `down` is set back. */
+  thenDown?: boolean;
+}
+
 const HOP_HEADERS = new Set([
   "host",
   "connection",
@@ -81,6 +91,10 @@ export class RecordingProxy {
    * bytes go on the wire instead and the hook is cleared.
    */
   tamper: ((frame: FrameRecord) => Buffer | null) | null = null;
+  /** Headers that every request gets, as from something in front of the service. */
+  readonly stamp: Record<string, string> = {};
+  /** Asked once for each request, by its method and path without the query. `null` lets it be. */
+  interfere: ((method: string, path: string) => Interference | null) | null = null;
   /** When each frame of a held stream reached the service (after its release). */
   readonly released: Array<{ socket: FrameRecord["socket"]; direction: FrameRecord["direction"]; at: number }> = [];
   /** Streams (`socket:direction`) whose frames are held back, in order, until `release`. */
@@ -97,6 +111,20 @@ export class RecordingProxy {
     const key = `${socket}:${direction}`;
     if (stop) this.holding.delete(key);
     for (const send of (this.held.get(key) ?? []).splice(0)) send();
+  }
+
+  /** Requests and sockets that did not get through because of an outage. */
+  dropped = 0;
+  private isDown = false;
+
+  /** An outage: nobody gets through, and every open socket ends. */
+  get down(): boolean {
+    return this.isDown;
+  }
+
+  set down(down: boolean) {
+    this.isDown = down;
+    if (down) for (const socket of this.open) socket.terminate();
   }
 
   private readonly server = http.createServer((req, res) => void this.forward(req, res));
@@ -130,12 +158,20 @@ export class RecordingProxy {
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const requestBody = Buffer.concat(chunks);
     const method = req.method ?? "GET";
+    const strange = this.isDown ? {} : (this.interfere?.(method, (req.url ?? "").split("?")[0]!) ?? null);
+    if (strange?.thenDown && !strange.arrives) this.down = true;
+    if (strange && !strange.arrives) {
+      if (this.isDown) this.dropped += 1;
+      if (!strange.answer) return void req.socket.destroy();
+      const { status, body } = strange.answer;
+      return void res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
+    }
     const upstream = http.request({
       host: "127.0.0.1",
       port: this.upstreamPort,
       method,
       path: req.url,
-      headers: { ...forwardHeaders(req.headers), "content-length": requestBody.length },
+      headers: { ...forwardHeaders(req.headers), ...this.stamp, "content-length": requestBody.length },
       agent: false, // one connection per request: no reuse of a connection the service has closed
     });
     upstream.on("error", (err) => {
@@ -157,6 +193,11 @@ export class RecordingProxy {
           requestBody,
           responseBody,
         });
+        if (strange) {
+          req.socket.destroy();
+          if (strange.thenDown) this.down = true;
+          return;
+        }
         for (const [name, value] of Object.entries(answer.headers)) {
           if (value !== undefined && !HOP_HEADERS.has(name)) res.setHeader(name, value);
         }
@@ -168,6 +209,17 @@ export class RecordingProxy {
 
   private upgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
     const path = req.url ?? "";
+    const strange = this.isDown ? {} : (this.interfere?.("SOCKET", path.split("?")[0]!) ?? null);
+    if (strange) {
+      if (strange.thenDown) this.down = true;
+      if (this.isDown) this.dropped += 1;
+      if (!strange.answer) return void socket.destroy();
+      const body = JSON.stringify(strange.answer.body);
+      return void socket.end(
+        `HTTP/1.1 ${strange.answer.status} Refused\r\ncontent-type: application/json\r\n` +
+          `content-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n\r\n${body}`,
+      );
+    }
     const role = path.startsWith("/v1/relay/device/") ? "device" : "computer";
     const record = (status: number, responseBody = Buffer.alloc(0)) =>
       this.requests.push({
@@ -180,7 +232,7 @@ export class RecordingProxy {
         responseBody,
       });
     const upstream = new WebSocket(`ws://127.0.0.1:${this.upstreamPort}${path}`, {
-      headers: forwardHeaders(req.headers),
+      headers: { ...forwardHeaders(req.headers), ...this.stamp },
       perMessageDeflate: false,
       maxPayload: 2 * 1024 * 1024,
     });

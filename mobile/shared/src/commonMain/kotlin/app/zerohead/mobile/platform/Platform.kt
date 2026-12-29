@@ -84,6 +84,12 @@ interface ServerBeside {
     suspend fun offer(service: String, app: String?): HostOffer
 
     /**
+     * `account.withdraw_offer`: what it offered to [service] is over for good, and the next offer has another
+     * key. For a request that ended without **They match** after the key was shown (`plan/61-build-plan.md` §2).
+     */
+    suspend fun withdraw(service: String)
+
+    /**
      * `account.link_credential`: the computer's own credential from before there were lists, or null. It
      * proves that the first list of an older account is made by its owner (PROTOCOL.md §18.3).
      */

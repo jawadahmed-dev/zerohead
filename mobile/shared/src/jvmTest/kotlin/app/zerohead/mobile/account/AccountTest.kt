@@ -2,10 +2,12 @@ package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.AccountService
 import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.AskedApproval
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.ConnectHttp
 import app.zerohead.mobile.connect.RegisteredComputer
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
@@ -31,6 +33,7 @@ import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.commitment
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
@@ -168,6 +171,23 @@ class AccountTest {
         again.start()
         assertEquals(state.list, again.member?.state?.value?.list)
         assertNull(again.newCode)
+    }
+
+    /** The first entry says when the list began, so Connect takes none from a device with a wrong clock. */
+    @Test
+    fun aDeviceWithAWrongDateIsToldSo() = world {
+        val platform = MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")
+        var ahead = 2 * 86_400_000L
+        val account = Account(platform, scope, computers, 5.milliseconds, { service.now() + ahead })
+        account.signUp(EMAIL, PASSWORD)
+        account.entering().confirmEmail("123456")
+        assertTrue("The date on this device is wrong" in assertIs<EnterStep.Failed>(account.entering().step.value).words)
+        assertNull(service.list)
+        // Set right, and tried again with new keys.
+        ahead = 0
+        account.entering().begin()
+        assertEquals(service.list, assertNotNull(account.member).state.value.list)
+        assertNotNull(account.newCode)
     }
 
     @Test
@@ -469,6 +489,45 @@ class AccountTest {
         assertNotEquals(shown.signKey, offered.signKey)
         assertNotEquals(shown.agreeKey, offered.agreeKey)
         assertNull(again.member)
+    }
+
+    /** The key of the zerohead beside an app is shown together with those of the app, so the same holds for it. */
+    @Test
+    fun afterANoTheKeyOfTheComputerIsNeverUsedAgain() = world {
+        val (platform, phone) = first()
+        val pc = Beside("server-b", "Laptop", service)
+        val (_, laptop) = device("Laptop", "windows", beside = pc)
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().withComputer = true
+        laptop.entering().askAgain()
+        // Nobody has seen anything yet, so the key stays.
+        val waits = laptop.joiner()
+        waits.until(JoinStep.WAITING)
+        waits.giveUp()
+        assertEquals(0, pc.withdrawn)
+        laptop.entering().askAgain()
+        val joiner = laptop.joiner()
+        joiner.until(JoinStep.WAITING)
+        phone.look(phone.member!!)
+        phone.openRequest()
+        joiner.until(JoinStep.COMPARE)
+        val shown = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).host)
+        joiner.theyDiffer()
+        assertEquals(1, pc.withdrawn)
+        assertTrue(service.computers.isEmpty())
+        assertNotEquals(shown.hostKey, pc.key.toHex())
+
+        // The zerohead did not hear of it, and the service has put the key into the list since.
+        pc.withdrawn = 0
+        phone.request(RequestStep.OVER)
+        phone.approver!!.close()
+        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Host(shown.copy(app = null))).sign(checkNotNull(platform.signingKeys.load("test")))
+        service.put(entry)
+        laptop.entering().askAgain()
+        val last = laptop.joiner()
+        last.until(JoinStep.WAITING)
+        assertEquals(1, pc.withdrawn)
+        assertNotEquals(shown.hostKey, service.computers.single().key.fromBase64Url().toHex())
     }
 
     /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */
@@ -887,7 +946,9 @@ class AccountTest {
 
     /** The zerohead beside a desktop app. */
     private class Beside(val server: String, val name: String, val service: StandInConnect) : ServerBeside {
-        val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
+        /** How often an offer was taken back. Each time there is another key. */
+        var withdrawn = 0
+        val key get() = P256.publicKey(ByteArray(32) { (1 + withdrawn).toByte() }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) })
         var computerId: String? = null
         var attached: List<String>? = null
         var detached: Boolean? = null
@@ -899,6 +960,9 @@ class AccountTest {
             val id = computerId
             if (id != null && app != null && agrees) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
+        }
+        override suspend fun withdraw(service: String) {
+            withdrawn++
         }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")
@@ -960,6 +1024,63 @@ class AccountTest {
         desktop.signOut(stopAgents = true)
         assertEquals(true, beside.detached)
         assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    /** Only the answer is lost, or the approval itself. Either way the page does not say that it failed. */
+    @Test
+    fun anApprovalWithoutAnAnswerIsStillAnApproval() {
+        for (arrives in listOf(true, false)) world {
+            val (platform, phone) = first()
+            val (_, laptop, joiner) = ask(phone, "Laptop")
+            val before = platform.signingKeys.asked.size
+            val at = "POST /v1/approvals/${service.approval!!.id}/approve"
+            if (arrives) service.lie = { path, answer ->
+                if (path == at) {
+                    service.lie = null
+                    service.down = true
+                    throw java.io.IOException("no network")
+                }
+                answer
+            } else service.block = at
+            joiner.theyMatch()
+            phone.approver!!.theyMatch(Decision())
+            eventually("the trouble to be said") { phone.approver!!.state.value?.words != null }
+            service.block = null
+            service.down = false
+            phone.request(RequestStep.DONE)
+            eventually("the laptop to be in") { laptop.member != null }
+            assertEquals(before + 1, platform.signingKeys.asked.size)
+            assertEquals(service.list, phone.member!!.state.value.list)
+            assertNull(phone.member!!.state.value.saved.sent)
+        }
+    }
+
+    /** A zerohead that was in the list before starts to count at one again, and the list knows better (PROTOCOL.md §17.5). */
+    @Test
+    fun aComputerThatComesBackIsApprovedOnce() = world {
+        val (_, phone) = first()
+        repeat(2) { round ->
+            // The computer signs in without an app, as `zerohead sign-in` does it.
+            val asks = AccountService(ConnectHttp(MemoryPlatform(SERVICE, service = service.engine)))
+            val token = service.session()
+            val key = Crypto.ephemeralKey().publicKey
+            val made = asks.registerComputer(token, "server-a", key, "Laptop")
+            val offer = Offer(null, HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "linux", null)).encode()
+            val random = freshRandom()
+            val asked = asks.askApproval(token, commitment(offer, random), "host", "Laptop", "linux")
+            phone.look(phone.member!!)
+            phone.openRequest()
+            asks.reveal(asked.ticket, offer, random, null)
+            phone.request(RequestStep.COMPARE)
+            asks.confirm(asked.ticket)
+            phone.approver!!.theyMatch(Decision())
+            eventually("the end") { phone.approver!!.state.value!!.step.let { it == RequestStep.DONE || it == RequestStep.OVER } }
+            assertEquals(RequestStep.DONE, phone.approver!!.state.value?.step, phone.approver!!.state.value?.words)
+            assertEquals(round + 1L, service.list!!.hosts.single().record.epoch)
+            assertEquals(2 + 2 * round, service.list!!.size)
+            phone.approver!!.close()
+            if (round == 0) phone.member!!.remove(emptySet(), setOf(made.id))
+        }
     }
 
     /** PC A and PC B, each with its app and its agents, and one phone are three. */

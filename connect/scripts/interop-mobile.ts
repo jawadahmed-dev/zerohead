@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { assert, exited, freePort, repoRoot, run, sleep, startService, until, webDir } from "./interop-support.js";
+import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until, webDir } from "./interop-support.js";
 
 type Json = Record<string, unknown>;
 
@@ -67,17 +67,6 @@ class Local {
   close(): void {
     this.socket.close();
   }
-}
-
-/** A `PATH` with only what the server needs, so no real agent tool of this machine is found or run. */
-function isolatedPath(tmp: string): string {
-  const bin = path.join(tmp, "bin");
-  fs.mkdirSync(bin, { recursive: true });
-  for (const program of ["git", "sh", "bash", "env"]) {
-    const found = (process.env["PATH"] ?? "").split(path.delimiter).map((dir) => path.join(dir, program)).find((file) => fs.existsSync(file));
-    if (found) fs.symlinkSync(found, path.join(bin, program));
-  }
-  return bin;
 }
 
 /** Playwright's Chromium, or nothing when it is not installed. */
