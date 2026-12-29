@@ -44,7 +44,7 @@ It is the single contract for:
 | **Account device** | `Authorization: Bearer zhd_…` (made by the app; §18.1) | The listed app itself. Only the methods in §18; never a Better Auth session or a computer credential |
 | **Approval ticket** | `Authorization: Bearer zhr_…` | Only the `/v1/approvals/mine` routes of §18.5 |
 | **Account Session** | Better Auth session cookie (`Cookie`) **or** `Authorization: Bearer <session_token>` | Browser/phone PWA; computer during initial linking right after device-code flow |
-| **Computer Credential** | `Authorization: Bearer <credential>` (prefix `zhc_`, returned once by `POST /v1/computers`) | Computer for relay socket, `GET` and `DELETE /v1/computers/me`, `GET /v1/computers/me/devices`, `POST /v1/push/send`, and the pairing routes of §10.1 |
+| **Computer Credential** | `Authorization: Bearer <credential>` (prefix `zhc_`, returned once by `POST /v1/computers`) | Active computer for relay socket, `GET /v1/computers/me`, `GET /v1/computers/me/devices`, push, hooks and app sign-in. §18.1–5 govern trust reads, approvals and unlinking. Pairing (§10.1) is only for accounts without a list. |
 | **Device Credential** | `Authorization: Bearer <credential>` (prefix `zhd_`, returned once by `POST /v1/pairing/redeem`), or, in a browser, the `HttpOnly` cookie `zh_device` (`__Host-zh_device` over https) that the same call sets | A device paired to one computer with a code (§10): the access pass and relay socket for that computer, its own push subscription, `GET /v1/pairing/session` and `DELETE /v1/devices/me`. Nothing else: never an account route, never another computer |
 | **Public (none)** | No credentials required | `GET /health`, `POST /v1/pairing/redeem`, `GET /v1/pairing/session`, `GET /.well-known/jwks.json`, `GET /v1/push/vapid-public-key`, `GET /device`, sign-up/sign-in/device-code initiation |
 
@@ -284,7 +284,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Response `200`:** `{"computer": { ... }}` (without `online`).
 
 #### `DELETE /v1/computers/me`
-- **Auth:** Computer Credential
+- **Auth:** Computer Credential, only for a computer from before or a waiting reservation. A listed computer needs a signed removal (§18.4).
 - **Behavior:** The computer unlinks itself: the same as `DELETE /v1/computers/:computerId` for its own ID (the computer is deleted from D1, its credential stops working, its plan slot is freed, and its Durable Object closes the computer socket and every device socket with `4003` `computer_unlinked`).
 - **Response `200`:** `{"unlinked": true, "computer_id": "uuid"}`
 - **Errors:** `401 unauthenticated` (also when the computer was already unlinked).
@@ -311,7 +311,7 @@ Allowed `client_id` values: `"zerohead-cli"`, `"zerohead-server"`.
 - **Errors:** `400 invalid_request`, `401 unauthenticated`, `404 computer_not_found`.
 
 #### `DELETE /v1/computers/:computerId`
-- **Auth:** Account Session (must own `computerId`), only before first trust. After that see §18.4.
+- **Auth:** Account Session (must own `computerId`), only before first trust. After that, only a trusted device discarding a waiting computer (§18.5). Listed hosts require signed removal (§18.4).
 - **Behavior:** Deletes the computer from D1 (invalidating its credential and freeing its plan slot) and immediately invokes the computer's Durable Object to close the computer socket and all connected device sockets with close code `4003` (`computer_unlinked`).
 - **Response `200`:** `{"unlinked": true, "computer_id": "uuid"}`
 - **Errors:** `401 unauthenticated`, `404 computer_not_found`.
@@ -829,6 +829,7 @@ An Android app has no Web Push endpoint. It uses the same encryption (RFC 8291) 
    - `replaces` also sets one `collapse_key`: only the newest live status waits for a phone that is away. Google drops everything that waits once more than 100 messages do, and the app then says that something needs attention.
    - A ciphertext of more than 3900 base64url characters does not fit. The app then gets `data: {"long": "1"}` and says that something needs attention.
 4. The subscription is deleted, with `410 push_subscription_gone`, only when Google's answer has the `errorCode` `UNREGISTERED` or `SENDER_ID_MISMATCH`. Any other failure is `502`, also a plain `404`, which a wrong project gives too.
+5. §18.8 account hints contain only `data: { "account": "1" }`, without a message from a computer. Google can see that this was an account hint.
 
 Google sees the service's project, the FID, the time and the size of each message, and whether it is a live status. It cannot read it.
 
@@ -1399,7 +1400,7 @@ Use `Authorization: Bearer <ticket>` on `/mine`. The other ticket routes and `op
 
 - **`POST /v1/me/code`** (session with a confirmed address) `{ "purpose": "restart" | "delete" }` → `{ "sent": true }`, sends 8 digits by email under the limits of §15. The code is good for 10 minutes and 5 tries, for that purpose alone. Codes never sign anyone in.
 - **`POST /v1/trust/recover`** (session with a confirmed address) `{ "entries": [recover, then up to seven host or remove entries], "credential_hash" }` → `{ "device": …, "list": … }`, with the rules and errors of §18.4. The recovered device signs all following entries. Each host must be attached to that app and be a waiting reservation of that account made by that session. 10 correctly signed attempts per session a day; an invalid signature never uses one.
-- **`POST /v1/trust/restart`** (session with a confirmed address) `{ "code", "entry": <a new start>, "credential_hash" }` → `200 { "restart": { "at", … } | null }`. It happens at once when no device of the list was seen in the last 30 days, and otherwise after 24 hours. Until then **`DELETE /v1/trust/restart`** (a device that may approve, or the session that asked) stops it and returns `{ "cancelled": <bool> }`. A second pending request answers `409 restart_waiting`. When it happens the new list takes the place of the old one and old devices, including legacy devices, are signed out. Computers keep their credential and refuse the new list until a person at the computer accepts it. They then join with an approval of the kind `host`; a host in `rejoin` must request approval with its own computer credential. Read the new device record with `GET /v1/devices` using the new credential, matching the key ID from `start`.
+- **`POST /v1/trust/restart`** (session with a confirmed address) `{ "code", "entry": <a new start>, "credential_hash" }` → `200 { "restart": { "at", … } | null }`. It happens at once when no device of the list was seen in the last 30 days, and otherwise after **7 days**. Until then **`DELETE /v1/trust/restart`** (a device that may approve, or the session that asked) stops it and returns `{ "cancelled": <bool> }`. A second pending request answers `409 restart_waiting`. When it happens the new list takes the place of the old one and old devices, including legacy devices, are signed out. Computers keep their credential and refuse the new list until a person at the computer accepts it. They then join with an approval of the kind `host`; a host in `rejoin` must request approval with its own computer credential. Read the new device record with `GET /v1/devices` using the new credential, matching the key ID from `start`.
 
 Without a list `restart` answers `409 no_list`, except if the account has had a linked computer but no computer left that can prove first trust. In that case a confirmed session and restart code request the first list after **7 days**, with the same notices and cancellation route.
 

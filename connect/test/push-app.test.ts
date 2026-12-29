@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { notify } from "../src/trust/notify.js";
 import { base64UrlDecode, base64UrlEncode, toArrayBuffer } from "../src/crypto/encoding.js";
 import type { Env } from "../src/env.js";
 import type { PushFetch } from "../src/push/relay.js";
@@ -63,12 +64,22 @@ async function setup() {
     );
   const stored = () => env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE device_id = ?").bind(device.id).first("endpoint");
   const messages = () => calls.filter(({ url }) => url.includes("messages:send")).map(({ body }) => JSON.parse(body).message);
-  return { account, publicKey: pair.publicKey, register, send, stored, calls, answers, messages };
+  return { account, publicKey: pair.publicKey, register, send, stored, calls, answers, messages,
+    device, withGoogle, owner, pushFetch };
 }
 
 const code = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code;
 
 describe("Notifications for the Android app (FCM)", () => {
+  it("sends only an account hint and gives approval requests high priority", async () => {
+    const { owner, register, device, withGoogle, pushFetch, messages } = await setup();
+    await register({ fid: FID });
+    await env.DB.prepare(`UPDATE devices SET key_id = ?, credential_hash = ?, may_approve = 1 WHERE id = ?`)
+      .bind(crypto.randomUUID(), crypto.randomUUID(), device.id).run();
+    await notify(withGoogle, owner.user.id, "request", { pushFetch });
+    await notify(withGoogle, owner.user.id, "changed", { pushFetch });
+    expect(messages()).toEqual(["HIGH", "NORMAL"].map(priority => ({ fid: FID, data: { account: "1" }, android: { priority, ttl: "600s" } })));
+  });
   it("signs in at Google with the service account and passes the ciphertext on as data", async () => {
     const { account, publicKey, register, send, calls, messages } = await setup();
     expect((await register({ fid: FID })).status).toBe(200);

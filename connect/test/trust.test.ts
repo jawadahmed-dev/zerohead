@@ -45,8 +45,8 @@ function summary(list: TrustList) {
 
 describe("the trust list says what crates/trust says", () => {
   it("checks unsigned proposals in order without accepting them into the verified list", async () => {
-    const vector = vectors.cases.find(v => !v.refused && !v.held.length && v.given.length >= 3)!;
-    const [first, second, third] = bytes(vector.given);
+    const vector = vectors.cases.find(v => v.held.length >= 3)!;
+    const [first, second, third] = bytes(vector.held);
     const list = await TrustList.start(first!);
     const before = summary(list);
     const preview = await list.checkUnsigned([second!.slice(0, -64), third!.slice(0, -64)]);
