@@ -39,6 +39,37 @@ sed 's/UseSerialGC/UseG1GC/' "$work/settings" > "$settings"
 app "-Xshare:dump -XX:SharedClassListFile=$(native "$work/all.lst") -Xlog:cds=error,cds+heap=error" > "$work/log" 2>&1 || { cat "$work/log"; exit 1; }
 cp -p "$work/settings" "$settings"
 test -s "$archive" || { cat "$work/log"; exit 1; }
-# With this it does not start at all when the archive does not fit.
-app -Xshare:on --check
+# With this it does not start at all when the archive does not fit, so it shows that this one is used.
+fits() { app -Xshare:on --check; }
+fits
+# Every other way the app has to start without it: when it is gone, cut short, or made for another Java
+# or other jars. A move keeps the times.
+starts_without() {
+  if fits > "$work/refused" 2>&1; then echo "$1: the archive was used all the same" >&2; exit 1; fi
+  app "" --check || { echo "$1: the app does not start" >&2; exit 1; }
+  echo "$1: it starts without the archive"
+}
+mv "$archive" "$work/good.jsa"
+starts_without "no archive"
+head -c 4000000 "$work/good.jsa" > "$archive"
+starts_without "half an archive"
+# The version of the Java that made it stands in its header.
+python=$(command -v python3 || command -v python)
+"$python" - "$(native "$work/good.jsa")" "$(native "$archive")" <<'PY'
+import sys
+data = bytearray(open(sys.argv[1], "rb").read())
+at = data.index(b"OpenJDK", 0, 4096)
+data[at:at + 7] = b"AnyJava"
+open(sys.argv[2], "wb").write(data)
+PY
+starts_without "an archive of another Java"
+cp "$work/good.jsa" "$archive"
+jar=$(ls "$folder"/desktopApp*.jar)
+touch -r "$jar" "$work/time"
+touch -t 202001010000 "$jar"
+starts_without "an archive for other jars"
+touch -r "$work/time" "$jar"
+rm "$archive"
+mv "$work/good.jsa" "$archive"
+fits
 echo "start.jsa: $(wc -l < "$work/all.lst") classes and more, $(wc -c < "$archive") bytes, $(gzip -9 < "$archive" | wc -c) packed"
