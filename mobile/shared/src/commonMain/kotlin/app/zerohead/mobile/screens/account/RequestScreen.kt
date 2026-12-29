@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.account.Approver
 import app.zerohead.mobile.account.Decision
 import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.shown
@@ -64,7 +65,7 @@ fun RequestScreen(account: Account, platform: Platform, member: Member, approver
         when (request.step) {
             RequestStep.ASKED, RequestStep.OPENED -> Card(pad = 20.dp) {
                 // Its name comes with the number, from the device itself.
-                Head("A new device wants to be let in", "Is this you?")
+                Head(NEW_DEVICE, "Is this you?")
                 Loading("Getting the number…")
                 opening.error?.let {
                     Alert(it)

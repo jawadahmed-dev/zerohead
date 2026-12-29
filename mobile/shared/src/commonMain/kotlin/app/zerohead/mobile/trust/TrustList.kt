@@ -23,6 +23,8 @@ data class TrustList private constructor(
     private val hashes: List<Hex>,
     val accountId: String,
     val service: String,
+    /** The device that began the list, also after it has left. Every recovery code of the list belongs to it. */
+    val firstDevice: Hex,
     val devices: List<TrustDevice>,
     val hosts: List<TrustHost>,
     val recoveryKey: Hex,
@@ -189,6 +191,7 @@ data class TrustList private constructor(
                 hashes = listOf(read.hash),
                 accountId = body.accountId,
                 service = body.service,
+                firstDevice = read.entry.signer,
                 devices = emptyList(),
                 hosts = emptyList(),
                 recoveryKey = body.recoveryKey,

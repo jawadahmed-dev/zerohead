@@ -53,12 +53,12 @@ data class Decision(
 
 data class RequestState(
     val id: String,
-    /** What the service says asks, for a notice. Nothing is decided by it. */
-    val said: String,
-    val saidSystem: String,
     val expiresAt: Long,
     val step: RequestStep = RequestStep.ASKED,
-    /** What the number stands for, from the other device itself. Empty before [number] is there. */
+    /**
+     * What the number stands for, from the other device itself. Empty before [number] is there: until then
+     * only the service has said a name, and that one is not shown.
+     */
     val name: String = "",
     val system: String = "",
     val number: String? = null,
@@ -192,7 +192,7 @@ class Approver internal constructor(private val member: Member, private val pace
         if (_state.value?.waits != true) _state.value = null
     }
 
-    private fun asked(view: ApprovalView) = RequestState(view.id, shown(view.name.orEmpty()), view.platform.orEmpty(), view.expiresAt)
+    private fun asked(view: ApprovalView) = RequestState(view.id, view.expiresAt)
 
     private suspend fun follow(view: ApprovalView?) {
         val mine = checkNotNull(said)

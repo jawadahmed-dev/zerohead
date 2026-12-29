@@ -99,7 +99,6 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     var gone by remember { mutableStateOf(true) }
     val room = list.trusted < MAX_TRUSTED || list.devices.any { it.mayApprove && it.id in lost }
     Head("Which devices did you lose?", "This ${platform.noun} takes their place.")
-    entering.listSince?.let { Note("This list of devices exists since ${dayWords(it, year = true)}. If you made your account at another time, or know none of these, stop here.") }
     for (device in list.devices) {
         val about = listOfNotNull(
             systemName(device.record.platform), "added on ${dayWords(device.addedAt)}", "can approve others".takeIf { device.mayApprove },

@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.account.Installation
 import app.zerohead.mobile.account.Member
 import app.zerohead.mobile.account.MemberState
+import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
@@ -104,7 +105,7 @@ private fun WaitingForYou(account: Account) {
     val approver = account.approver ?: return
     val state by approver.state.collectAsStateWithLifecycle()
     val request = state?.takeIf { it.waits } ?: return
-    NeedsCard("New sign-in: ${request.said}, ${systemName(request.saidSystem)}") {
+    NeedsCard(NEW_DEVICE) {
         Text("Is this you?")
         Button("Look at it", kind = ButtonKind.PRIMARY) { account.looking = true }
     }

@@ -32,12 +32,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.zerohead.mobile.account.ACCOUNT_PATH
 import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
-import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Beside
@@ -126,7 +126,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
     val deletion = state.deletion
     var later by remember(member) { mutableStateOf<String?>(null) }
     when {
-        request?.waits == true && later != request.id -> Line("New sign-in: ${request.said}, ${systemName(request.saidSystem)}. Is this you?", work.error) {
+        request?.waits == true && later != request.id -> Line("$NEW_DEVICE. Is this you?", work.error) {
             Button("Look at it") { account.looking = true }
             Button("Not now") { later = request.id }
         }
@@ -136,7 +136,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("I have read it", enabled = !work.busy) { work.run { member.putBranchAway() } }
         }
         restart != null -> Line(
-            "Somebody asked to start your list of devices again${restart.deviceName?.let { " on ${shown(it)}" }.orEmpty()}. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it${if (state.mayApprove) " here" else " on a device that can approve others"}, or set a new password, which stops it too.", work.error,
+            "Somebody asked to start your list of devices again. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it${if (state.mayApprove) " here" else " on a device that can approve others"}, or set a new password, which stops it too.", work.error,
         ) {
             if (state.mayApprove) Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopRestart(member.credential); member.sync() } } }
         }
