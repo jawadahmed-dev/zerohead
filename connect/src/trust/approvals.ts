@@ -194,6 +194,8 @@ export async function decide(c: Ctx, id: string, open?: Record<string, unknown>)
   }
   change.write(`UPDATE trust_approvals SET state = 'refused', active = 0, refused_by_owner = 1 WHERE id = ?`, id);
   change.write(`DELETE FROM session WHERE id = ? AND userId = ?`, row.asking_session, user);
+  // Whoever asked may have approved a device code with that session before.
+  change.endSignIns();
   if (!await change.commit()) wrongState();
   return approvalView({ ...row, state: "refused" });
 }

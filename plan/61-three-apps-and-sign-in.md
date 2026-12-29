@@ -391,7 +391,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 **N has to confirm too.** Without it, a broken Connect could show a new computer a false list, "approve" it, and the attacker would own the new computer.
 
-A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop it asks for Windows Hello or Touch ID, in the first version (the owner, 2026-12-29). Where there is neither, as on Linux, it asks for an approval password that the person chose. In each case the key cannot be used without the person, also not by a program of the same user.
+A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop it asks for Windows Hello or Touch ID, in the first version (the owner, 2026-12-29). Where there is neither, as on Linux, it asks for an approval password that the person chose. On a phone the sandbox holds the key away from other apps. On a computer it stops silent signing from the file alone, though another program running as the same user can still tamper with the app, log keys, or prompt the person itself (see "What this does not protect against").
 
 ### First trust, and the owner's account
 

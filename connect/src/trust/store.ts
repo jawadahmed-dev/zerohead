@@ -155,6 +155,13 @@ export class Change {
     return !!await this.db.prepare(`SELECT 1 WHERE ${this.conditions.join(" AND ")}`).bind(...this.values).first();
   }
 
+  /** For device codes, beside the sessions that the caller ends: one that is approved goes, and
+   * one that is being exchanged at this moment finds the counter moved. */
+  endSignIns() {
+    this.write(`DELETE FROM deviceCode WHERE userId = ?`, this.user);
+    this.write(`UPDATE user SET sessions_ended = sessions_ended + 1 WHERE id = ?`, this.user);
+  }
+
   append(list: TrustList, raw: Uint8Array) {
     this.write(`INSERT INTO trust_entries (user_id, list_id, number, hash, bytes) SELECT ?, ?, ?, ?, ? WHERE 1`,
       this.user, list.id, list.length - 1, list.head, toArrayBuffer(raw));

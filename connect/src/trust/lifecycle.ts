@@ -130,7 +130,7 @@ async function restart(env: Env, wait: Wait, now: number) {
   change.write(`UPDATE computers SET state = 'rejoin', attached_device_id = NULL, local_app = NULL, local_app_until = NULL WHERE user_id = ?`, user);
   change.write(`UPDATE devices SET joined_session = NULL WHERE user_id = ?`, user);
   change.write(`DELETE FROM session WHERE userId = ? AND id IS NOT ?`, user, wait.asking_session);
-  change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
+  change.endSignIns();
   change.write(`DELETE FROM devices WHERE user_id = ?`, user);
   change.write(`DELETE FROM trust_approvals WHERE user_id = ?`, user);
   change.write(`DELETE FROM trust_entries WHERE user_id = ?`, user);

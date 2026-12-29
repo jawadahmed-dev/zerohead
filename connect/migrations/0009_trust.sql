@@ -19,6 +19,25 @@ INSERT INTO trust_before SELECT id FROM user;
 ALTER TABLE session ADD COLUMN direct_sign_in INTEGER NOT NULL DEFAULT 0;
 UPDATE session SET ipAddress = NULL WHERE ipAddress IS NOT NULL;
 ALTER TABLE user ADD COLUMN password_version INTEGER NOT NULL DEFAULT 0;
+-- Raised when a removal, a recovery or a restart ends sign-ins, so that a device code taken
+-- just before cannot finish as a new session.
+ALTER TABLE user ADD COLUMN sessions_ended INTEGER NOT NULL DEFAULT 0;
+
+-- Google starts before we know the account. Save the current reset sequence in
+-- the provider flow so only a reset of the eventual account invalidates it.
+CREATE TABLE reset_clock (id INTEGER PRIMARY KEY CHECK (id = 1), n INTEGER NOT NULL);
+INSERT INTO reset_clock VALUES (1, 0);
+ALTER TABLE user ADD COLUMN last_reset INTEGER NOT NULL DEFAULT 0;
+
+-- A reset can set the first password between sign-up creating the user and
+-- inserting its credential. Do not accept a second credential in that case.
+CREATE TRIGGER one_password BEFORE INSERT ON account
+WHEN NEW.providerId = 'credential' AND EXISTS (
+  SELECT 1 FROM account WHERE userId = NEW.userId AND providerId = 'credential'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'password already set');
+END;
 
 CREATE TABLE sign_in_networks (
   user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
@@ -212,6 +231,8 @@ BEGIN
   DELETE FROM computers WHERE user_id = NEW.id AND state = 'waiting' AND reserved_by LIKE 'session:%';
   DELETE FROM trust_codes WHERE user_id = NEW.id;
   DELETE FROM password_requests WHERE user_id = NEW.id;
+  -- One that was approved already would otherwise become a new session afterwards.
+  DELETE FROM deviceCode WHERE userId = NEW.id;
 END;
 
 CREATE TABLE trust_closed (

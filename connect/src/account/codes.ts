@@ -5,8 +5,8 @@
  */
 import { CODE_DIGITS, CODE_TRIES, createAuth, randomDigits, type AccountCode } from "../auth.js";
 import { generateRandomToken, hmacSha256Hex, sha256Hex } from "../crypto/encoding.js";
-import { knownNetwork, LOGIN_NETWORK_LIFE, networkOf } from "./attempts.js";
-import { equal, TEN_MINUTES } from "../trust/access.js";
+import { knownNetwork, LOGIN_NETWORK_LIFE, networkOf, signInAddress } from "./attempts.js";
+import { equal, limit, TEN_MINUTES } from "../trust/access.js";
 import { Change } from "../trust/store.js";
 import { disconnect } from "../trust/notify.js";
 import { addressKey, allowSend } from "../email/limits.js";
@@ -230,16 +230,31 @@ export async function confirmEmail(env: Env, email: string, code: unknown): Prom
 
 /** Use Better Auth's configured password hasher. The password, confirmation, invalidation
  * of all outstanding reset codes and clearance of provisional data commit together. */
-export async function resetPassword(env: Env, input: Record<string, unknown>) {
+export async function resetPassword(env: Env, input: Record<string, unknown>, ip?: string) {
   const { email, request, code, password } = input;
-  if (typeof email !== "string" || typeof password !== "string") {
-    throw new ConnectError(400, "invalid_request", "email, request, code and password are required");
-  }
   const invalid = new ConnectError(400, "invalid_code", "That code is not valid. Check it, or ask for a new one.");
-  if (typeof request !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(request)) throw invalid;
+  const db = env.DB;
+  const hash = typeof request === "string" && /^[A-Za-z0-9_-]{43}$/.test(request) ? await sha256Hex(request) : null;
+  if (!hash || !await db.prepare(`SELECT 1 FROM password_requests WHERE request_hash = ? AND tries < ? AND expires_at > ?`)
+    .bind(hash, CODE_TRIES, Date.now()).first()) {
+    // The random request is the capability. A network can exhaust only its own
+    // allowance for missing requests, never one of the owner's live codes.
+    if (ip) {
+      try {
+        await limit(db, `reset:${await addressKey(env, "password-reset", ip)}`, 30, 60_000);
+      } catch (error) {
+        if (error instanceof ConnectError && error.status === 429) {
+          throw new ConnectError(429, invalid.code, invalid.message, error.details);
+        }
+        throw error;
+      }
+    }
+    throw invalid;
+  }
+  if (typeof email !== "string" || typeof password !== "string") throw invalid;
   if (password.length < 8) throw new ConnectError(400, "password_too_short", "The password is too short");
   if (password.length > 128) throw new ConnectError(400, "password_too_long", "The password is too long");
-  const db = env.DB, hash = await sha256Hex(request), address = email.trim().toLowerCase();
+  const address = email.trim().toLowerCase();
   const given = await resetHash(env, hash, digits(code, 8));
   // Only the first five claims see the stored hash, even with concurrent submissions.
   const row = await db.prepare(`UPDATE password_requests SET tries = tries + 1 WHERE request_hash = ?
@@ -249,6 +264,8 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
   await db.prepare(`UPDATE password_requests SET tries = tries - 1 WHERE request_hash = ? AND tries > 0`).bind(hash).run();
   const passwordHash = await (await createAuth(env).$context).password.hash(password);
   const user = row.user_id;
+  const network = await networkOf(env, ip);
+  const signIns = await signInAddress(env, address);
   for (let attempt = 0; attempt < 3; attempt++) {
     const change = new Change(db, user);
     change.require(`EXISTS (SELECT 1 FROM password_requests r JOIN user u ON u.id = r.user_id
@@ -266,12 +283,17 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
       change.write(`DELETE FROM ${table} WHERE ${provisional}`, user);
     }
     change.write(`DELETE FROM sign_in_networks WHERE user_id = ?`, user);
+    // Whoever forgot the password has often tried it too many times from here.
+    change.write(`DELETE FROM password_attempts WHERE network = ? AND address = ?`, network ?? "unknown", signIns);
+    if (network) change.write(`INSERT INTO sign_in_networks (user_id, network, seen_at) SELECT ?, ?, ? WHERE 1`, user, network, Date.now());
     const now = new Date().toISOString();
     change.write(`UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'`, passwordHash, now, user);
     change.write(`INSERT INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt)
       SELECT ?, ?, 'credential', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential')`,
       crypto.randomUUID(), user, user, passwordHash, now, now, user);
-    change.write(`UPDATE user SET emailVerified = 1, updatedAt = ? WHERE id = ?`, now, user);
+    change.write(`UPDATE reset_clock SET n = n + 1 WHERE id = 1`);
+    change.write(`UPDATE user SET emailVerified = 1, updatedAt = ?, last_reset = (SELECT n FROM reset_clock WHERE id = 1) WHERE id = ?`, now, user);
+    change.write(`DELETE FROM verification WHERE identifier = ?`, `email-verification-otp-${address}`);
     change.write(`DELETE FROM session WHERE userId = ?`, user);
     change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
     let results;

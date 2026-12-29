@@ -267,9 +267,9 @@ describe("Accounts, Device-Code Flow, Computers, Devices & Plan Limits", () => {
       `/api/auth/device?user_code=${encodeURIComponent(codeBody.user_code)}`,
       { headers: { Cookie: owner.cookie } },
     );
-    expect(blockedGet.status).toBe(405);
+    expect(blockedGet.status).toBe(404);
     expect(((await blockedGet.json()) as { error: { code: string } }).error.code).toBe(
-      "method_not_allowed",
+      "not_found",
     );
     expect(await readDeviceCodeRow()).toEqual({ userId: null, status: "pending" });
 
