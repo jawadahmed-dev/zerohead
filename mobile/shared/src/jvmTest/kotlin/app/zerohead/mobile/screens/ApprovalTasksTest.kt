@@ -45,7 +45,7 @@ class ApprovalTasksTest {
             picture("approval-tool-question")
             scrollTo("Approve")
             press("Approve")
-            see("waits for your answer and goes on with it")
+            see("goes on with your answer")
             press("Confirm approval")
             see("Approved, for this one time.")
         }

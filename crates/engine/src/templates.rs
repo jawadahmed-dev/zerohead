@@ -2602,6 +2602,17 @@ fn resolve_agent_mappings(
             target_model.as_deref(),
             target_adapter == recommended_adapter,
         );
+        if agent.runtime.permission_mode.as_deref() == Some("ask")
+            && !agent_config::promises_to_ask(target_adapter)
+        {
+            let label = harness::spec(target_adapter)
+                .map_or_else(|| enum_str(&target_adapter), |s| s.label.to_owned());
+            warnings.push(format!(
+                "{} asked the owner before it did something. {label} does not promise that, so \
+                 look at its settings before you resume it.",
+                agent.name
+            ));
+        }
         agent_config::check_strings(&raw_config).map_err(|err| {
             EngineError::Invalid(format!(
                 "agent `{}` adapter config invalid for {}: {err}",
@@ -2647,6 +2658,13 @@ fn build_compatible_adapter_config(
     let mut map = serde_json::Map::new();
     if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
         map.insert("model".to_owned(), serde_json::Value::String(m.to_owned()));
+    }
+    let asks = runtime
+        .permission_mode
+        .as_deref()
+        .filter(|mode| *mode == "ask");
+    if matches!(target, AdapterKind::Acp(_)) {
+        insert_opt_str(&mut map, "permission", asks);
     }
     if !same_adapter {
         return serde_json::Value::Object(map);
@@ -2709,11 +2727,6 @@ fn build_compatible_adapter_config(
         }
         AdapterKind::Acp(_) => {
             insert_opt_str(&mut map, "effort", runtime.effort.as_deref());
-            let asks = runtime
-                .permission_mode
-                .as_deref()
-                .filter(|mode| *mode == "ask");
-            insert_opt_str(&mut map, "permission", asks);
         }
         AdapterKind::Http | AdapterKind::Process => {}
     }

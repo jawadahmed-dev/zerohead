@@ -78,7 +78,7 @@ fn quiet_session(kind: AcpTool, tree: &mut Tree, folder: &Path) -> Session {
         });
     }
     let link = Link::new(tree.child.stdin().take(), tree.child.stdout().take());
-    Session::new(kind, None, link, None, Vec::new(), folder, Answers::Yes)
+    Session::new(kind, None, link, None, Vec::new(), folder, Answers::No)
 }
 
 async fn end(tree: &mut Tree) {

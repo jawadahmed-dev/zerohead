@@ -20,6 +20,9 @@ fun isAgentTool(adapter: String): Boolean = adapter in ADAPTER_LABELS && adapter
 /** The tools one adapter drives. They have the same few settings, and can ask before they do something. */
 fun canAskFirst(adapter: String): Boolean = adapter.startsWith("acp_")
 
+/** The tools with a mode in which they ask. Grok Build, GitHub Copilot and an unknown program ask only what they like. */
+fun promisesToAsk(adapter: String): Boolean = adapter in setOf("acp_gemini", "acp_goose", "acp_qwen", "acp_kimi", "acp_vibe")
+
 /** The tools to choose from: those everybody can have, and of the newer ones those that are connected, or [current]. */
 fun toolsToOffer(tools: List<HarnessInfo>?, current: String? = null): List<String> = toolSpecs.keys.filter { kind ->
     !canAskFirst(kind) || kind == current || tools.orEmpty().any { it.harness == kind && it.state == "connected" }

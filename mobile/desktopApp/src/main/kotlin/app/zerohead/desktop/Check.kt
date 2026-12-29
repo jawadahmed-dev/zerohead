@@ -23,7 +23,8 @@ import kotlin.system.exitProcess
  * keeps a choice and a key, needs TLS and sound, and draws its window. Run it with `ZEROHEAD_HOME`
  * and `ZEROHEAD_APP_HOME` set to empty folders, so that it touches nobody's own.
  */
-internal fun check(folder: Path): Int = try {
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun check(folder: Path, offscreen: Boolean): Int = try {
     check(System.getenv("ZEROHEAD_APP_HOME") != null) { "Set ZEROHEAD_APP_HOME and ZEROHEAD_HOME to empty folders." }
     thread(isDaemon = true) {
         Thread.sleep(90_000)
@@ -45,7 +46,20 @@ internal fun check(folder: Path): Int = try {
     var frames = 0
     val desk = desktopDesk(platform.settings)
     val state = DesktopState(LocalFinder(), platform.settings)
-    application(exitProcessOnExit = false) {
+    if (offscreen) {
+        // No native window, focus request, tray or taskbar entry in a post-quit check.
+        val scene = androidx.compose.ui.ImageComposeScene(960, 640, layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            DesktopApp(platform, desk, state)
+        }
+        try {
+            repeat(60) {
+                scene.render(System.nanoTime()).close()
+                frames++
+            }
+        } finally {
+            scene.close()
+        }
+    } else application(exitProcessOnExit = false) {
         // Do not search for a service: on Windows that would start WSL at quit.
         Window(::exitApplication, title = "zerohead") {
             DesktopApp(platform, desk, state)

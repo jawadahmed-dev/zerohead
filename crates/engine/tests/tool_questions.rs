@@ -382,30 +382,324 @@ async fn an_unclear_end_is_a_failed_run_that_nothing_repeats() {
     }
 }
 
+// ---- What the review of 2026-12-29 found ---------------------------------------------------------
+
+/// The time limit of a run is over while the owner has not answered. In a chat that is always so:
+/// a reply has ten minutes, and a question waits for ten.
 #[tokio::test]
-async fn an_agent_that_asks_never_goes_on_with_a_tool_that_does_not() {
-    let mut settings = asking("error");
-    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
+async fn a_question_outlives_the_time_limit_of_its_run_and_nothing_starts_by_itself() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.engine.set_run_timeout(Duration::from_secs(3));
+    work.pass().await;
+    let asked = work.question().await;
+    work.ended(1).await;
+    let runs = work.runs().len();
+    work.pass().await;
+    let started = work.runs().len() - runs;
+    assert_eq!(
+        (work.db.get_approval(&asked.id).unwrap().status, started),
+        (ApprovalStatus::Pending, 0),
+        "the question, and the runs that started by themselves"
+    );
+}
+
+#[test]
+fn a_question_waits_less_long_than_a_reply_in_a_chat_may_take() {
+    let wait = EngineConfig::default().tool_question_wait.as_millis();
+    let limit = u128::try_from(zerohead_store::TALK_LIMIT_MS).unwrap();
+    assert!(
+        wait < limit,
+        "it waits {wait} ms and the reply ends after {limit} ms"
+    );
+}
+
+#[tokio::test]
+async fn a_no_does_not_finish_the_task() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    work.decide(&asked, ApprovalDecision::Rejected);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was not allowed to."));
+    // It waits for the owner, who is told, and nothing starts by itself.
+    let waits = || {
+        let inbox = work.db.list_inbox_items(false, now_ms()).unwrap().items;
+        let told = inbox
+            .iter()
+            .any(|item| item.kind == InboxItemKind::InReview && item.done_at.is_none());
+        (work.db.get_task(&work.task).unwrap().status, told)
+    };
+    assert_eq!(waits(), (TaskStatus::InReview, true));
+    let said = work.db.list_comments(&work.task).unwrap();
+    assert!(said.iter().any(|one| one.body.contains("was not allowed")));
+    work.is_quiet().await;
+}
+
+/// The owner answered after the run was over. The run that is told of a no does not finish the task
+/// either, and the one that does what he allowed does.
+#[tokio::test]
+async fn a_late_no_leaves_the_task_with_the_owner_and_a_yes_finishes_it() {
+    for (decision, status) in [
+        (ApprovalDecision::Rejected, TaskStatus::InReview),
+        (ApprovalDecision::Approved, TaskStatus::Done),
+    ] {
+        let work = work(asking("ask"), Duration::from_millis(300));
+        work.pass().await;
+        work.ended(1).await;
+        let asked = work.pending().pop().unwrap();
+        work.decide(&asked, decision);
+        if decision == ApprovalDecision::Rejected {
+            let mut agent = work.agent.clone();
+            agent.adapter_config = asking("text_only");
+            work.db.save_agent(&agent).unwrap();
+        }
+        work.pass().await;
+        work.ended(2).await;
+        let task = work.db.get_task(&work.task).unwrap();
+        assert_eq!(task.status, status, "{decision:?}");
+        work.is_quiet().await;
+    }
+}
+
+/// A question that changed before anybody heard of it is gone from the Inbox, and only the one the
+/// owner can read now is left. A yes to that one is heard.
+#[tokio::test]
+async fn a_question_that_changes_is_replaced_and_the_new_one_is_heard() {
+    let steps = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+            "rawInput": {"command": "rm old.txt"}}}, "wait": false},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "title": "Tidy up a little"}},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "rawInput": {"command": "rm new.txt"}}},
+        {"hear": true},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work
+        .until("the last question alone", || {
+            let mut pending = work.pending();
+            let last = pending.pop()?;
+            (pending.is_empty() && last.title.contains("new.txt")).then_some(last)
+        })
+        .await;
+    work.decide(&asked, ApprovalDecision::Approved);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+    assert!(work.pending().is_empty());
+    assert_eq!(work.runs().len(), 1);
+}
+
+fn script(steps: Value) -> Value {
+    json!({"permission": "ask", "env": {"ZEROHEAD_FAKE_SCENARIO": "script",
+        "ZEROHEAD_FAKE_SCRIPT": steps.to_string()}})
+}
+
+/// An agent that asks, whose tool ends with an error that lets another tool be tried. Whether that
+/// error was understood, and whether the other tool was started.
+async fn goes_on_with(other: AdapterKind, settings: Value) -> (bool, bool) {
     let work = work(settings, Duration::from_secs(5));
+    work.store
+        .set_harness_connection(&HarnessConnection {
+            harness: other,
+            path: zerohead_fake_agent::binary_path()
+                .to_string_lossy()
+                .into_owned(),
+            version: "1.0.0".into(),
+            connected_at: 1,
+            settings_file: None,
+        })
+        .unwrap();
     let mut agent = work.agent.clone();
     agent.fallback_mode = Some(FallbackMode::Custom);
     agent.fallback_chain = vec![FallbackTarget {
-        adapter: AdapterKind::ClaudeCode,
+        adapter: other,
         model: None,
         provider: None,
         effort: None,
     }];
     work.db.save_agent(&agent).unwrap();
     work.pass().await;
-    let run = work.ended(1).await;
-    assert_eq!(run.status, RunStatus::Failed);
+    work.ended(1).await;
     for _ in 0..3 {
         work.pass().await;
     }
+    let understood = !work
+        .store
+        .list_adapter_cooldowns(now_ms())
+        .unwrap()
+        .is_empty();
+    let runs = work.runs();
+    // And it is said why.
+    let error = runs[0].error.clone().unwrap();
+    assert!(error.contains("because it asks you first"), "{error}");
+    let went_on = runs.iter().any(|run| run.effective_adapter == Some(other));
+    (understood, went_on)
+}
+
+/// Grok Build, GitHub Copilot and an unknown program have no mode in which they ask.
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question() {
+    let limit = script(json!([{"fault": "HTTP 429 Too Many Requests"}]));
+    let found = goes_on_with(AdapterKind::Acp(AcpTool::Grok), limit).await;
+    assert_eq!(found, (true, false), "(understood, went on)");
+}
+
+/// Claude Code asks nothing at all.
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_claude_code() {
+    let limit = script(json!([{"fault": "HTTP 429 Too Many Requests"}]));
+    let found = goes_on_with(AdapterKind::ClaudeCode, limit).await;
+    assert_eq!(found, (true, false), "(understood, went on)");
+}
+
+/// It may do exactly that, in the same words. So it has to be told all of them.
+#[tokio::test]
+async fn after_a_late_yes_the_agent_is_told_every_word_of_what_it_may_do() {
+    let long = format!("write {} end-of-it", "x ".repeat(400));
+    let mut missing = Vec::new();
+    for (what, call, words) in [
+        (
+            "a long command",
+            json!({"toolCallId": "c", "kind": "execute", "title": "Write",
+                "rawInput": {"command": long}}),
+            "end-of-it",
+        ),
+        (
+            "a change of a file",
+            json!({"toolCallId": "c", "kind": "edit", "title": "Edit the prices",
+                "content": [{"type": "diff", "path": "prices.csv", "oldText": "poster,12.00",
+                    "newText": "poster,15.00"}]}),
+            "poster,15.00",
+        ),
+    ] {
+        let steps = json!([{"ask": {"toolCall": call}}, {"say": "{prompt}"}]);
+        let work = work(script(steps), Duration::from_millis(300));
+        work.pass().await;
+        work.ended(1).await;
+        let asked = work.pending().pop().expect("the question stays");
+        work.decide(&asked, ApprovalDecision::Approved);
+        work.pass().await;
+        let prompt = work.ended(2).await.result_text.unwrap();
+        assert!(prompt.contains("Do exactly that now"), "{prompt}");
+        if !prompt.contains(words) {
+            missing.push(what);
+        }
+    }
+    assert!(missing.is_empty(), "it is not told all of: {missing:?}");
+}
+
+/// The words a model writes about a command are other ones the next time.
+#[tokio::test]
+async fn a_late_yes_to_a_command_is_good_when_the_agent_describes_it_in_other_words() {
+    let ask = |title: &str| {
+        script(
+            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": title,
+            "rawInput": {"command": "make"}}}}, {"say": "I was told {told}."}]),
+        )
+    };
+    let work = work(ask("Build it"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().expect("the question stays");
+    work.decide(&asked, ApprovalDecision::Approved);
+    let mut agent = work.agent.clone();
+    agent.adapter_config = ask("Build the whole project");
+    work.db.save_agent(&agent).unwrap();
+    work.pass().await;
+    let run = work.ended(2).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+}
+
+#[tokio::test]
+async fn a_late_yes_for_one_task_is_not_for_another_one() {
+    let work = work(asking("ask"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().expect("the question stays");
+    let digest = asked.external.as_ref().unwrap().arguments_digest.clone();
+    work.decide(&asked, ApprovalDecision::Approved);
+    for waiting in work.db.pending_wakeups().unwrap() {
+        work.db.drop_wakeup(&waiting.id).unwrap();
+    }
+    let other = work
+        .db
+        .create_task(NewTask {
+            title: "Something else".into(),
+            description: String::new(),
+            status: TaskStatus::Todo,
+            kind: zerohead_core::TaskKind::Work,
+            priority: zerohead_core::TaskPriority::Medium,
+            project_id: None,
+            inherit_default_project: false,
+            assignee_agent_id: Some(work.agent.id.clone()),
+            assignee_team_id: None,
+            parent_task_id: None,
+            created_by: zerohead_core::Actor::User,
+            blocked_by: Vec::new(),
+            workspace_mode: None,
+            model_override: None,
+            effort_override: None,
+            model_override_set_by: None,
+            invoked_skill_path: None,
+            invocation: None,
+        })
+        .unwrap();
+    work.db
+        .add_wakeup(&work.agent.id, Some(&other.id), WakeReason::Assignment)
+        .unwrap();
+    let wakeup = work.db.pending_wakeups().unwrap().remove(0);
+    let run = work.db.claim_wakeup(&wakeup).unwrap().unwrap();
+    assert_eq!(run.task_id.as_ref(), Some(&other.id));
+    let usable = work
+        .db
+        .usable_external_approval(
+            &work.agent.id,
+            &run.id,
+            zerohead_store::TOOL_ACTION,
+            "action",
+            &digest,
+            None,
+        )
+        .unwrap();
+    assert!(usable.is_none(), "the owner said yes to it for \"Tidy up\"");
+}
+
+/// A question can be on its way to the database when its run ends. Nobody would ever hear the
+/// answer to it, and nobody is woken by it.
+#[tokio::test]
+async fn a_run_that_is_over_asks_nothing_more() {
+    let work = work(
+        json!({"env": {"ZEROHEAD_FAKE_SCENARIO": "text_only"}}),
+        Duration::from_secs(5),
+    );
+    work.pass().await;
+    let run = work.ended(1).await;
+    let asked = work.db.hold_tool_question(
+        &zerohead_store::ApprovalRequest {
+            kind: "external_action".into(),
+            title: "Run a command: make".into(),
+            details: "make".into(),
+            agent_id: work.agent.id.clone(),
+            run_id: run.id.clone(),
+            task_id: Some(work.task.clone()),
+            actor: zerohead_core::Actor::Agent(work.agent.id.clone()).to_string(),
+        },
+        &zerohead_store::ExternalRequest {
+            source_note_path: None,
+            agent_id: work.agent.id.to_string(),
+            connector_id: zerohead_store::TOOL_ACTION.into(),
+            connector_name: "Gemini CLI".into(),
+            tool: "action".into(),
+            exposed_name: "Gemini CLI".into(),
+            arguments: json!([{"label": "Command", "text": "make"}]),
+            arguments_digest: "d".into(),
+            arguments_summary: "make".into(),
+        },
+    );
     assert!(
-        work.runs()
-            .iter()
-            .all(|run| run.effective_adapter == Some(GEMINI)),
-        "it went on with a tool that asks nothing"
+        asked.is_err() && work.pending().is_empty(),
+        "it waits for ever"
     );
 }

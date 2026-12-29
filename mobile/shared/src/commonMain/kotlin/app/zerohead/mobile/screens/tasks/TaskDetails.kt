@@ -86,6 +86,7 @@ internal fun TaskEditor(here: Here, current: Task, all: List<Task>, refresh: () 
     var description by rememberSaveable { mutableStateOf(current.description) }
     var dirty by rememberSaveable { mutableStateOf(false) }
     var add by rememberSaveable { mutableStateOf("") }
+    app.zerohead.mobile.desktop.HoldRestart { dirty || add.isNotBlank() }
     var delegate by rememberSaveable { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     val work = rememberWork()

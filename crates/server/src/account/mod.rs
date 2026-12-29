@@ -11,6 +11,7 @@
 pub(crate) mod access;
 pub mod commands;
 mod sync;
+mod versions;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -176,7 +177,7 @@ impl Account {
             let other = if branch.is_empty() {
                 None
             } else {
-                TrustList::branch(&entries, &branch).ok()
+                versions::version(&entries, &branch).ok()
             };
             let broken = list.is_none() || (other.is_none() && !branch.is_empty());
             // Then there is nothing to choose either. Signing in again gets the list anew.
@@ -313,6 +314,19 @@ impl Account {
     pub(crate) async fn first_look(&self, limit: Duration) {
         let mut looked = self.looked.subscribe();
         let _ = tokio::time::timeout(limit, looked.wait_for(|looked| *looked)).await;
+    }
+
+    /// Lets go of the devices from before that the database has no more: another program turned
+    /// them away. Only takes away, because what was read may be older than what is here.
+    pub(crate) fn keep_before(&self, stored: &HashMap<String, Vec<u8>>) {
+        if let Some(current) = self.lock().current.as_mut()
+            && current
+                .before
+                .iter()
+                .any(|(id, key)| stored.get(id) != Some(key))
+        {
+            Arc::make_mut(&mut current.before).retain(|id, key| stored.get(id) == Some(key));
+        }
     }
 
     /// A device from before the list was turned away here. It does not come back.
@@ -867,6 +881,8 @@ struct Joining {
     epoch: u32,
     /// The link from before lists that this computer had with the same account.
     linked_as: Option<String>,
+    /// The version that a person here chose is in this list, so that choice still holds.
+    keeps_choice: bool,
 }
 
 fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
@@ -913,6 +929,10 @@ fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
         )
         .into());
     }
+    let keeps_choice = last.had.as_ref() == Some(&wanted)
+        && (last.chosen_head.as_deref())
+            .and_then(hash_from_hex)
+            .is_some_and(|chosen| list.knows(&chosen));
     if last.had == Some(wanted)
         && let Some(head) = last.head.as_deref().and_then(hash_from_hex)
         && !list.knows(&head)
@@ -959,6 +979,7 @@ fn check_attach(state: &AppState, p: &AccountAttachParams) -> Outcome<Joining> {
         keys,
         epoch,
         linked_as,
+        keeps_choice,
     })
 }
 
@@ -1008,6 +1029,7 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             linked_as: joining.linked_as.as_deref(),
             listed: &listed.collect(),
             ever: &ever_keys(&joining.entries),
+            keeps_choice: joining.keeps_choice,
         });
         let gone = match attached {
             Ok(gone) => gone,

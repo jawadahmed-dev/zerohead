@@ -123,6 +123,11 @@ export function isThreadWords(external: { connector_id?: string }): boolean {
   return external.connector_id === "__thread__";
 }
 
+/** Something the agent's own tool asks about before it does it. It goes to no app. */
+export function isToolQuestion(external: { connector_id?: string } | undefined): boolean {
+  return external?.connector_id === "__tool__";
+}
+
 /** What an approved outside call does, in one sentence. */
 export function externalLine(external: {
   connector_id?: string;
@@ -134,6 +139,7 @@ export function externalLine(external: {
       ? `Sends a report from a thread to ${external.connector_name}.`
       : `Writes a comment from a thread on ${external.connector_name}.`;
   }
+  if (isToolQuestion(external)) return `${external.connector_name} asks before it does this.`;
   return `Calls ${external.tool} on ${external.connector_name}.`;
 }
 

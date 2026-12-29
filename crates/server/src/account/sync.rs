@@ -10,8 +10,9 @@ use zerohead_core::{HoldReason, RpcError};
 use zerohead_link::ConnectConfig;
 use zerohead_link::account::{AccountError, TrustAnswer, hex, read_trust};
 use zerohead_store::{AccountRowState, HoldChange, TrustStep};
-use zerohead_trust::{Entry, Hash, Refusal, TrustList};
+use zerohead_trust::{Entry, Refusal, TrustList};
 
+use super::versions::{self, hash_of};
 use super::{Current, announce, blocking, close_others, commands, drop_devices, ever_keys, whole};
 use crate::AppState;
 use crate::connect::stored;
@@ -204,10 +205,6 @@ async fn note_other_list(state: &AppState, other: Option<String>) -> Result<(), 
     Ok(())
 }
 
-fn hash_of(entry: &[u8]) -> Option<Hash> {
-    Entry::parse(entry).ok().map(|read| read.hash)
-}
-
 /// Those of `entries` that `list` took after its first `had`. The number alone says nothing: two
 /// versions have the same ones.
 fn taken(list: &TrustList, had: usize, entries: &[Vec<u8>]) -> Vec<Vec<u8>> {
@@ -269,12 +266,9 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     if current.row.state != AccountRowState::Attached {
         return Ok((None, false));
     }
-    if let Some(read) = entries.first().and_then(|entry| Entry::parse(entry).ok())
-        && read.entry.number == 0
-        && read.hash != ours.id()
-    {
+    if let Err(refusal) = versions::of_this_list(&ours, entries) {
         // Another list, from an app that began one or follows one. No version of this one.
-        return Ok((Some(Refusal::NotNext), false));
+        return Ok((Some(refusal), false));
     }
 
     let mut list = TrustList::clone(&ours);
@@ -327,7 +321,7 @@ fn follow(state: &AppState, entries: &[Vec<u8>]) -> Outcome<(Option<Refusal>, bo
     {
         return Ok((Some(Refusal::NotAllowed), stop_runs));
     }
-    let mut other = match TrustList::branch(&held, std::slice::from_ref(fork)) {
+    let mut other = match versions::version(&held, std::slice::from_ref(fork)) {
         Ok(other) => other,
         // Nobody who may do so signed it, so there are no two versions.
         Err(untrue) => return Ok((Some(untrue), stop_runs)),
@@ -373,7 +367,7 @@ fn keep_branch(
         return Ok(());
     };
     let held = state.store.trust_entries()?;
-    check_whole(TrustList::branch(&held, &entries), &other)?;
+    check_whole(versions::version(&held, &entries), &other)?;
     let next = Current {
         other: Some(Arc::new(other)),
         ..current
@@ -412,6 +406,7 @@ pub(super) async fn choose(state: &AppState, head: String) -> Outcome<()> {
             let list = TrustList::clone(&ours);
             take(state, list, None, held.len() as u32, &[], Some(&rejects))
         } else if head == hex(&other.head()) {
+            check_whole(versions::version(&held, &branch), &other)?;
             let rejects = rejects(held.get(fork))?;
             let list = TrustList::clone(&other);
             take(state, list, None, fork as u32, &branch, Some(&rejects))

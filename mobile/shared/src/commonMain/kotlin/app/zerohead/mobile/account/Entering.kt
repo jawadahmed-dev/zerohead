@@ -69,7 +69,12 @@ sealed interface EnterStep {
 }
 
 /** What this device became. [code] is the recovery code to show, once. */
-internal class Entered(val member: Member, val code: String?)
+internal class Entered(
+    val member: Member,
+    val code: String?,
+    /** Something the person ticked as lost could not be taken out afterwards. */
+    val left: Boolean = false,
+)
 
 /**
  * From a sign-in to a device in the list (PROTOCOL.md §18.3, §18.5 and §18.6): the first device begins
@@ -98,6 +103,9 @@ class Entering internal constructor(
     private var agreed = false
     private var knows = false
     private var isIn = false
+
+    /** The list that the person chooses from, as it was put on the screen. */
+    private var shownList: TrustList? = null
     private val mine get() = platform.keys(saved.spare)
 
     /** Looking after a new list that waits, and stopping it, do not cross. */
@@ -140,6 +148,12 @@ class Entering internal constructor(
      */
     private suspend fun keys(why: String): FreshDevice? {
         fresh?.let { return it }
+        // What was refused can only go out again with its own key, so that one is kept for as long as nobody was shown it.
+        val refused = saved.refused?.takeIf { !saved.offered }
+        val key = refused?.let { mine.sign.load(why) }
+        if (key != null && keyId(key.publicKey) == refused.keyId) {
+            return FreshDevice((readEntry(refused.entries.first().fromBase64Url()).entry.body as Body.Recover).device, key).also { fresh = it }
+        }
         return if (mayMakeKeys()) platform.freshDevice(why, saved.spare).also { fresh = it } else null
     }
 
@@ -193,13 +207,20 @@ class Entering internal constructor(
             _step.value = EnterStep.ConfirmEmail(email)
             return
         }
-        if (page.list != null) return approve(null)
+        if (page.list != null) {
+            // Refused, and in the list all the same.
+            saved.refused?.let { if (tookAfterAll(it)) return goOn(it) }
+            return approve(null)
+        }
         if (computers.isNotEmpty() && !knows) {
             _step.value = EnterStep.KnownComputers(computers)
             return
         }
         start(page.accountId, proof)
     }
+
+    private suspend fun tookAfterAll(refused: Begun): Boolean =
+        mine.sign.load("Get back into your account")?.let { keyId(it.publicKey) } == refused.keyId && known(refused)
 
     /** The person knows every computer that is linked. */
     suspend fun knowComputers() {
@@ -233,6 +254,7 @@ class Entering internal constructor(
     private suspend fun approve(join: SavedJoin?) {
         // One that was pressed already has its keys, and another number is never made for it.
         val device = if (join != null) checkNotNull(Offer.parse(join.offer.fromBase64Url()).device) else (keys("Let this ${platform.noun} into your account") ?: return).record
+        if (join == null && saved.refused != null) hold(saved.copy(offered = true))
         val joiner = Joiner(platform, service, session.token, device, own = null, withComputer, pace, now, join, { hold(saved.copy(join = it)) }) { joined ->
             enter(joined.list, joined.entries, joined.accountId, joined.keyId, checkNotNull(joined.credential), null, attach = joined.computer)
         }
@@ -254,7 +276,9 @@ class Entering internal constructor(
      * does not fit it, because the device that began it is mixed into the key (PROTOCOL.md §17.4). So nothing
      * of the list is shown or used before this comparison.
      */
-    suspend fun checkCode(typed: String): TrustList {
+    suspend fun checkCode(typed: String): TrustList = listFor(typed).also { shownList = it }
+
+    private suspend fun listFor(typed: String): TrustList {
         val list = soundList(service, session.token).list
         val key = recoveryKey(typed, list.accountId, list.firstDevice) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
         if (key.publicKey.toHex() != list.recoveryKey) throw AccountProblem("That is not the recovery code of this account, or a newer one was made since.")
@@ -263,24 +287,34 @@ class Entering internal constructor(
 
     /**
      * Lets this device in with the code, in place of [lost], and takes their computers with it unless they
-     * are still there. The code stops working and there is a new one.
+     * are still there. The code stops working and there is a new one. It is done on the list that the person saw
+     * ([checkCode]), and throws [ListChanged] when there is another one by now: whoever has a lost device can let
+     * others in with it meanwhile.
      */
     suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean, withComputers: Boolean = true) {
         // One is on its way already, and another one for the same place is never signed.
         if (saved.begun != null) return begin()
         if (stopAsking()) return
+        val seen = shownList ?: checkCode(typed)
+        suspend fun sameList(): TrustList {
+            val list = listFor(typed)
+            if (list.head == seen.head) return list
+            shownList = list
+            throw ListChanged(list)
+        }
         // The one that was refused is still good at its place, so no other one is signed for it before this one is refused again.
         saved.refused?.let { last ->
-            val same = mine.sign.load("Get back into your account")?.let { keyId(it.publicKey) } == last.keyId && readEntry(last.entries.first().fromBase64Url()).entry.previous == checkCode(typed).head
+            val same = mine.sign.load("Get back into your account")?.let { keyId(it.publicKey) } == last.keyId && readEntry(last.entries.first().fromBase64Url()).entry.previous == sameList().head
             if (same) try {
-                return sent { goOn(last) }
+                val theirs = seen.hosts.filter { withComputers && it.record.app in lost }.map { it.record.computerId }
+                return sent { goOn(last.copy(devices = lost.toList(), computers = last.computers + theirs, stopAgents = stopAgents)) }
             } catch (error: ServiceError) {
                 if (!error.definite) throw error
             }
         }
         var tries = 0
         while (true) {
-            val list = checkCode(typed)
+            val list = sameList()
             val key = checkNotNull(recoveryKey(typed, list.accountId, list.firstDevice))
             val made = freshCode(list.accountId, list.firstDevice)
             val mine = keys("Get back into your account") ?: return
@@ -428,7 +462,7 @@ class Entering internal constructor(
             val exists = begun.kind == Begun.Kind.START && error.code == "list_exists"
             // It can be this very one.
             if (!exists || service.list(session.token).list?.id != readEntry(entries.single()).hash) {
-                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER }))
+                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER } ?: saved.refused, offered = saved.offered && saved.refused?.keyId == begun.keyId))
                 if (exists) return next()
                 if (error.code != "computer_credential_needed") throw error
                 _step.value = EnterStep.NeedsComputer
@@ -469,23 +503,28 @@ class Entering internal constructor(
 
     private suspend fun enter(list: TrustList, entries: List<String>, accountId: String, keyId: Hex, credential: String, recovery: SavedRecovery?, begun: Begun? = null, attach: SavedAttach? = null) {
         val deviceId = service.devices(credential).firstOrNull { it.keyId == keyId }?.id ?: error("the service does not know this device yet")
-        val refused = saved.refused?.takeIf { it.entries != begun?.entries }?.let { SavedSent(readEntry(it.entries.first().fromBase64Url()).entry.number.toInt(), it.entries, recovery = SavedRecovery(it.recoveryKey, now())) }
+        // What this device signed before and nobody took is still good at its place, also after it signed in again.
+        val before = platform.saved<SavedMembership>(MEMBERSHIP)
+        val same = before?.takeIf { it.accountId == accountId && it.service == service.address }
+        val refused = same?.refused.orEmpty() + listOfNotNull(same?.sent, saved.refused?.takeIf { it.entries != begun?.entries }?.asSent())
         val membership = SavedMembership(
-            service.address, accountId, session.email, session.google, deviceId, keyId, credential, entries, recovery, attach = attach, spare = saved.spare, refused = listOfNotNull(refused),
+            service.address, accountId, session.email, session.google, deviceId, keyId, credential, entries, recovery ?: same?.recovery, attach = attach, spare = saved.spare, refused = refused, turnedUp = same?.turnedUp.orEmpty(),
         ).settled(list)
-        val again = platform.secrets.get(MEMBERSHIP) != null
         platform.save(MEMBERSHIP, membership)
         val member = Member(platform, service, membership, list, now)
         platform.save<SavedEntering>(ENTERING, null)
         isIn = true
         // What this device was before ends here, and not earlier.
-        if (again) {
+        if (before != null) {
             val _ = runCatching { platform.keys(!membership.spare).delete() }
         }
-        if (begun != null && begun.computers.isNotEmpty()) {
-            val _ = runCatching { member.remove(emptySet(), begun.computers.toSet(), begun.stopAgents) }
+        var left = false
+        if (begun != null) {
+            val devices = begun.devices.filterTo(mutableSetOf()) { list.device(it) != null }
+            val computers = begun.computers.filter { list.host(it) != null }
+            if (devices.isNotEmpty() || computers.isNotEmpty()) left = runCatching { member.remove(devices, computers.toSet(), begun.stopAgents) }.isFailure
         }
-        onEntered(Entered(member, takeCode()))
+        onEntered(Entered(member, takeCode(), left))
         // From here on the credential does everything, and a session is only for changing the account.
         val _ = runCatching { service.signOut(session) }
     }

@@ -10,6 +10,8 @@ use zerohead_browser::{inspect_browser_status, stop_managed_browsers};
 use zerohead_core::{BrowserCheckStatus, BrowserStatus};
 use zerohead_store::Store;
 
+use crate::owner::{safe, safe_lines};
+
 #[derive(Subcommand)]
 pub enum BrowserAction {
     /// Run a preflight check for a Chromium-based browser (Chrome, Chromium, Edge, or Brave).
@@ -161,7 +163,7 @@ fn write_check_summary(status: &BrowserStatus, out: &mut impl Write) -> Result<(
     };
     writeln!(out, "Status: {badge}")?;
     writeln!(out, "Ready:  {}", if status.ready { "yes" } else { "no" })?;
-    writeln!(out, "Detail: {}", status.message)?;
+    writeln!(out, "Detail: {}", safe_lines(&status.message))?;
     if let Some(binary) = &status.binary {
         writeln!(
             out,
@@ -172,7 +174,7 @@ fn write_check_summary(status: &BrowserStatus, out: &mut impl Write) -> Result<(
             if binary.executable { "yes" } else { "no" }
         )?;
         if let Some(version) = &binary.version {
-            writeln!(out, "Version: {version}")?;
+            writeln!(out, "Version: {}", safe(version))?;
         }
     }
     for warning in &status.warnings {

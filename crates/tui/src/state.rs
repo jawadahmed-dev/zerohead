@@ -3949,8 +3949,10 @@ impl AppState {
             .and_then(|tid| self.company_data.tasks.iter().find(|t| &t.id == tid));
         let mut dialog = ApproveDialog::new(company_id, approval, agent_name, task);
         if asks && crate::handoffs::is_asked_outside(&dialog.approval) {
-            dialog.exact = Some(crate::handoffs::Exact::loading());
-            if let DialogOutcome::Handoffs(call) = dialog.ask_exact(None) {
+            let exact = crate::handoffs::Exact::loading(&dialog.approval);
+            let whole = exact.at_once();
+            dialog.exact = Some(exact);
+            if let DialogOutcome::Handoffs(call) = dialog.ask_exact(whole) {
                 self.chat_calls.push(Call::Handoffs(call));
             }
         } else if asks {

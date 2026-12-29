@@ -35,7 +35,7 @@ use crate::platform::{self, Child};
 use crate::process::{
     DRAIN, REAP_DEADLINE, Tree, finish_task, read_stderr, reap_or_give_up, redact_event,
 };
-use crate::redact::for_run;
+use crate::redact::{for_run, in_other_ways};
 use crate::{
     AdapterKind, AgentAdapter, CancelHandle, RunEvent, RunHandle, RunOutcome, RunSpec, RunnerError,
     agent_session, restricted,
@@ -184,7 +184,7 @@ impl AgentAdapter for Acp {
             .current_dir(&spec.cwd)
             .envs(&config.env)
             .envs(spec.env.iter().map(|(name, value)| (name, value)));
-        let secrets = for_run(&spec, &config.secrets);
+        let secrets = in_other_ways(for_run(&spec, &config.secrets));
         let file = agent_session::add(&mut command, &spec)?;
         let work = Work {
             bridge: bridge(&command),
@@ -240,12 +240,12 @@ async fn drive(session: &mut Session, work: &Work) -> Result<session::Ended, Tro
         redact_event(&mut event, &work.secrets);
         session.tell(vec![event]).await;
     }
-    if matches!(work.answers, Answers::Ask(_)) {
-        session.ask_first().await?;
-    }
     session
         .choose(work.config.model.as_deref(), work.effort)
         .await?;
+    if matches!(work.answers, Answers::Ask(_)) {
+        session.ask_first().await?;
+    }
     let prompt = if instructions.is_some() {
         work.spec.prompt.clone()
     } else {

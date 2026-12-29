@@ -9,6 +9,8 @@ use zerohead_core::{
     rpc::CompaniesListResult,
 };
 
+use crate::owner::{json_line, safe};
+
 #[derive(Args)]
 pub struct Options {
     /// Company ID. Required when there is more than one company.
@@ -79,7 +81,7 @@ async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
     if let Action::Test { id, .. } = &action {
         let info: TrackerWorkspaceInfo = client.call_slow("trackers.test", &params(id)).await?;
         if opts.json {
-            println!("{}", serde_json::to_string(&info)?)
+            json_line(serde_json::to_value(&info)?)
         } else {
             println!(
                 "Connected to {} ({})",
@@ -122,7 +124,7 @@ async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
                     r.pushed_count,
                     r.queued_approvals,
                     r.skipped_echoes,
-                    r.error.as_deref().unwrap_or("ok")
+                    safe(r.error.as_deref().unwrap_or("ok"))
                 )
             }
             reports.push(json!({"integration_id":integration_id,"report":r}));
@@ -131,13 +133,13 @@ async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
             bail!("Unknown tracker")
         }
         if opts.json {
-            println!("{}", json!({"reports":reports}))
+            json_line(json!({"reports":reports}))
         }
         if failed {
             bail!("One or more tracker syncs failed")
         }
     } else if opts.json {
-        println!("{}", serde_json::to_string(&list)?)
+        json_line(serde_json::to_value(&list)?)
     } else {
         for view in list.integrations {
             let i = view.integration;
@@ -159,7 +161,7 @@ async fn execute(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
                         .as_deref()
                         .unwrap_or("never"),
                     view.linked_task_count,
-                    i.last_error.as_deref().unwrap_or("")
+                    safe(i.last_error.as_deref().unwrap_or(""))
                 );
             }
         }

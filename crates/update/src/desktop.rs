@@ -63,6 +63,7 @@ impl Updater {
         let work = tempfile::Builder::new()
             .prefix(".zerohead-")
             .tempdir_in(parent)?;
+        fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
         let archive = work.path().join("setup.exe");
         self.fetch_archive(release, &archive)
             .map_err(|e| io::Error::other(e.to_string()))?;
@@ -96,7 +97,7 @@ impl Updater {
     }
 }
 
-fn launcher(app: &Path) -> PathBuf {
+pub fn launcher(app: &Path) -> PathBuf {
     if cfg!(windows) {
         app.join("zerohead-desktop.exe")
     } else if cfg!(target_os = "macos") {
@@ -114,33 +115,110 @@ pub struct Staged {
     version: String,
 }
 
+const OWNER: &str = "zerohead-staging-v1";
+
+fn belongs(dir: &Path, app: &Path) -> bool {
+    dir.parent() == app.parent()
+        && dir.file_name().is_some_and(|name| {
+            name.to_str()
+                .is_some_and(|s| s.starts_with(".zerohead-") && s.len() == 16)
+        })
+        && !dir.is_symlink()
+        && !dir.join(OWNER).is_symlink()
+        && fs::read(dir.join(OWNER)).is_ok_and(|bytes| bytes == app.as_os_str().as_encoded_bytes())
+}
+
+/// Only under the helper lock. A name alone never authorizes deletion, and a
+/// backup that could not be restored is left for manual recovery.
+pub fn clean(app: &Path) -> io::Result<()> {
+    if app.is_symlink() || !launcher(app).is_file() {
+        return Err(io::Error::other("missing app"));
+    }
+    let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
+    for entry in fs::read_dir(parent)?.flatten() {
+        let path = entry.path();
+        if belongs(&path, app) && !path.join("keep").try_exists().unwrap_or(true) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn repair(app: &Path, dir: &Path) -> io::Result<()> {
+    let previous = dir.join("previous");
+    if !app.try_exists()?
+        && belongs(dir, app)
+        && !previous.is_symlink()
+        && launcher(&previous).is_file()
+    {
+        fs::rename(previous, app)?;
+        let _ = fs::remove_dir_all(dir);
+    }
+    Ok(())
+}
+
 impl Staged {
+    #[cfg(windows)]
+    pub fn directory(&self) -> &Path {
+        self.work.path()
+    }
+
     /// Called by the separate helper only after the app has closed its pipe.
     pub fn replace(self) -> io::Result<()> {
         if launcher(&self.app).metadata()?.modified()? != self.before {
             return Err(io::Error::other("the app changed while waiting"));
         }
-        let old = self.work.path().join("previous");
-        let until = Instant::now() + Duration::from_secs(15);
-        while let Err(err) = fs::rename(&self.app, &old) {
-            if !cfg!(windows) || Instant::now() >= until {
-                return Err(err);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        // No cleanup may delete the last working copy if a rename back fails.
         let work = self.work.keep();
-        let result = fs::rename(&self.new, &self.app).and_then(|()| {
-            probe(&self.app, &self.version).inspect_err(|_| {
-                let _ = fs::rename(&self.app, &self.new);
-            })
-        });
-        if result.is_err() {
-            fs::rename(old, &self.app)?;
-        }
+        let check = || probe(&self.app, &self.version);
+        #[cfg(unix)]
+        let result = {
+            use rustix::fs::{CWD, RenameFlags, renameat_with};
+            // An interrupted exchange always leaves one complete app at the original path.
+            let exchange = || renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE);
+            exchange()?;
+            let result = check();
+            if result.is_err()
+                && let Err(err) = exchange()
+            {
+                let _ = fs::write(work.join("keep"), b"rollback failed");
+                return Err(err.into());
+            }
+            result
+        };
+        #[cfg(windows)]
+        let result = {
+            let old = work.join("previous");
+            move_folder(&self.app, &old)?;
+            if let Err(error) = move_folder(&self.new, &self.app) {
+                move_folder(&old, &self.app)?;
+                return Err(error);
+            }
+            let result = check();
+            if result.is_err() {
+                if let Err(error) = move_folder(&self.app, &self.new) {
+                    let _ = fs::write(work.join("keep"), b"rollback failed");
+                    return Err(error);
+                }
+                move_folder(&old, &self.app)?;
+            }
+            result
+        };
         let _ = fs::remove_dir_all(work);
         result
     }
+}
+
+#[cfg(windows)]
+fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
+    let until = Instant::now() + Duration::from_secs(15);
+    while let Err(err) = fs::rename(from, to) {
+        if Instant::now() >= until {
+            return Err(err);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 fn probe(app: &Path, version: &str) -> io::Result<()> {
@@ -150,7 +228,9 @@ fn probe(app: &Path, version: &str) -> io::Result<()> {
         .env("ZEROHEAD_APP_HOME", empty.path())
         .env("ZEROHEAD_HOME", empty.path().join("empty"))
         .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-        .args(["--check", version])
+        .env("JAVA_TOOL_OPTIONS", "-Dapple.awt.UIElement=true")
+        .args(["--check", "--offscreen", version])
+        .stdout(std::process::Stdio::null())
         .spawn()?;
     let until = Instant::now() + Duration::from_secs(120);
     loop {
