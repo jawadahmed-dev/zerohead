@@ -141,11 +141,17 @@ pub fn prepare_replacing(
         return Err(Error::Space(home.display().to_string()));
     }
     let dir = private_dir(home)?;
-    let next = dir.path().join("next");
+    // On macOS even the system temporary folder is under /var -> /private/var.
+    // Resolve the trusted parent, keeping SQLITE_OPEN_NOFOLLOW for the contents.
+    let next = dir.path().canonicalize()?.join("next");
     fs::create_dir(&next)?;
     zerohead_runner::platform::private::make_private(&next)?;
     fs::create_dir(dir.path().join("old"))?;
     let info = archive::read(&File::open(path)?, password, Some(&next), progress)?;
+    let key = next.join("connector.key");
+    if key.try_exists()? {
+        zerohead_connectors::SecretKey::load_or_create(&key).map_err(|_| Error::Damaged)?;
+    }
     // Managed Git repositories travel as history and pages. A local Git config can refer
     // to another disk or launch a program. Recreate only the local repository settings.
     reset_memory(&next.join("skills"))?;
@@ -479,6 +485,7 @@ pub fn start_here(store: &Store, confirmed: bool) -> Result<RestoreChecklist> {
     }
     if store.restore_marked() {
         fs::remove_file(store.root().join(Store::RESTORE_HOLD))?;
+        crate::sync_folder(store.root())?;
     }
     checklist(store)
 }

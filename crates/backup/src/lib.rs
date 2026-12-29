@@ -157,7 +157,7 @@ pub fn suggest_password() -> Result<String> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes)
         .map_err(|_| Error::Io(std::io::Error::other("randomness unavailable")))?;
-    let alphabet = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let alphabet: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     Ok(bytes
         .as_chunks::<4>()
         .0

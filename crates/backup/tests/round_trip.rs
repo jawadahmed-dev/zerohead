@@ -358,3 +358,25 @@ fn password_suggestions_have_six_groups_and_short_passwords_are_refused() {
     assert_ne!(suggestion, suggest_password().unwrap());
     assert!(password(suggestion).is_ok());
 }
+
+#[test]
+fn missing_or_unreadable_key_names_the_file_instead_of_saving_unusable_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    store.create_company("Test").unwrap();
+    let context = &["instance", "openrouter_key"];
+    let value = Secret::new(&zerohead_store::new_token());
+    store
+        .set_openrouter_key(&seal(&SecretKey::generate(), context, &value).unwrap(), 1)
+        .unwrap();
+    let progress = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    for broken in [false, true] {
+        if broken {
+            fs::write(temp.path().join("connector.key"), "damaged").unwrap();
+        }
+        assert!(matches!(plan(&store,&progress),Err(Error::Source(name)) if name=="connector.key"));
+    }
+}

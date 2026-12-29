@@ -754,11 +754,8 @@ pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         // The old machine may still be listening. Do not consume a single update until
         // the owner confirmed the move, including after another restart.
-        while state.engine.agents_held() {
-            tokio::select! {
-                () = state.shutdown.cancelled() => return,
-                () = tokio::time::sleep(Duration::from_secs(1)) => (),
-            }
+        if !wait_until_released(&state).await {
+            return;
         }
         let mirror = tokio::spawn(run_event_mirror(state.clone()));
         let tg = tokio::spawn(run_telegram_poller(state.clone()));
@@ -779,6 +776,8 @@ async fn run_pruner(state: AppState) {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             _ = tick.tick() => {
+                let _writing=state.backup.access.read().await;
+                if state.engine.agents_held() {continue;}
                 let store = state.store.clone();
                 let _ = tokio::task::spawn_blocking(move || store.prune_chat_bridge_state(now_ms())).await;
             }
@@ -794,6 +793,8 @@ async fn run_event_mirror(state: AppState) {
             ev = events.recv() => match ev {
                 Ok(p) => p,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _writing=state.backup.access.read().await;
+                    if state.engine.agents_held() {continue;}
                     if let Ok(companies) = state.store.list_companies() {
                         for company in companies {
                             sync_company_inbox(&state, &company.id).await;

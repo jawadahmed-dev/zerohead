@@ -53,6 +53,13 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
     };
     let company_ids = database::snapshot(&root, job.temp.path(), progress)?;
     let db = rusqlite::Connection::open(job.temp.path().join("instance.sqlite"))?;
+    let mut key_needed: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM openrouter_config WHERE api_key_sealed IS NOT NULL)
+         OR EXISTS(SELECT 1 FROM composio_config WHERE api_key_sealed IS NOT NULL)
+         OR EXISTS(SELECT 1 FROM voice_config WHERE api_key_sealed IS NOT NULL)
+         OR EXISTS(SELECT 1 FROM chat_bridges WHERE secrets_sealed IS NOT NULL OR voice_api_key_sealed IS NOT NULL)",
+        [], |r| r.get(0),
+    )?;
     job.plan.companies = database::strings(&db, "SELECT name FROM companies ORDER BY id")?;
     job.plan.linked_skills = database::strings(&db, "SELECT path FROM personal_skill_sources")?;
     drop(db);
@@ -108,6 +115,11 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
             }
         }
         let db = rusqlite::Connection::open(job.temp.path().join(&path))?;
+        key_needed |= db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM connectors WHERE credential_sealed IS NOT NULL)
+             OR EXISTS(SELECT 1 FROM connector_sign_ins) OR EXISTS(SELECT 1 FROM tracker_integrations)",
+            [], |r| r.get::<_,bool>(0),
+        )?;
         job.plan
             .linked_skills
             .extend(database::strings(&db, "SELECT path FROM skill_sources")?);
@@ -193,6 +205,9 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
                 });
             }
         }
+    }
+    if key_needed && !job.files.iter().any(|file| file.name == "connector.key") {
+        return Err(Error::Source("connector.key".into()));
     }
     Ok(job)
 }
@@ -283,6 +298,12 @@ impl Catalog {
         };
         if name == "connector.key" && (!meta.is_file() || meta.len() > 128) {
             return Err(Error::Source(name.into()));
+        }
+        if name == "connector.key" {
+            let mut text = String::new();
+            source.open(path)?.take(129).read_to_string(&mut text)?;
+            zerohead_connectors::SecretKey::decode(&text)
+                .map_err(|_| Error::Source(name.into()))?;
         }
         if managed_root(name) && !meta.is_dir() {
             return Err(Error::Source(name.into()));

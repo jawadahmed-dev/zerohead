@@ -129,7 +129,10 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
         "restore.start_here" => {
             let _guard = jobs.begin()?;
             let RestoreHereParams { confirmed } = rpc::params(raw)?;
-            rpc::result(backup::start_here(&state.store, confirmed).map_err(failure)?)
+            let checklist = backup::start_here(&state.store, confirmed).map_err(failure)?;
+            state.engine.look_again();
+            let _ = state.install_events.send(InstallEvent::AccountChanged {});
+            rpc::result(checklist)
         }
         "backup.plan" | "restore.check" => {
             let guard = jobs.begin()?;

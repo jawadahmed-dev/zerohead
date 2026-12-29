@@ -565,7 +565,7 @@ fn lowest_epoch(store: &Store) -> zerohead_store::Result<u32> {
 
 fn is_restored(store: &Store) -> zerohead_store::Result<bool> {
     let holds = store.agent_holds()?;
-    Ok(holds.iter().any(|hold| hold.reason == HoldReason::Restored))
+    Ok(store.restore_marked() || holds.iter().any(|hold| hold.reason == HoldReason::Restored))
 }
 
 /// The offer, and for an app that joins this computer the word of this computer that it is on it.
