@@ -94,6 +94,20 @@ class UnsentTest {
         assertEquals(3 to 2, quits to shown)
     }
 
+    /** A key is never written to the disk, so the update waits for it, and only for as long as it stands there. */
+    @Test
+    fun anUpdateWaitsForAKeyThatIsTyped() = openDesk(OFFICE + ("openrouter.status" to """{"key":{"set":false}}""")) { at ->
+        see("Spent this month")
+        press("Settings")
+        press("Apps and tools")
+        scrollLast("Save and test key")
+        assertTrue(at.desk.finished)
+        type("OpenRouter key", "typed by a test")
+        waitFor("the update to wait") { !at.desk.finished }
+        type("OpenRouter key", "")
+        waitFor("it to go on") { at.desk.finished }
+    }
+
     @Test
     fun onlyWhatWasWrittenIsForgotten() {
         val platform = MemoryPlatform(chosen = mapOf("zerohead.draft.c1/chat/ch1" to "Half a thought", "zerohead.outbox.here" to "[]", "zerohead.theme" to "dark"))
