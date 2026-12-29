@@ -28,6 +28,30 @@ class ApprovalTasksTest {
     }
 
     @Test
+    fun aQuestionOfAToolIsReadInFullAndSaysWhatAYesDoes() {
+        val asks = """{"id":"p1","kind":"external_action","title":"Run a command","details":"Gemini CLI asks before it does this.","agent_id":"a2","run_id":"r0","task_id":"t1","status":"pending","created_at":$NOW,
+            "external":{"connector_id":"__tool__","connector_name":"Gemini CLI","tool":"execute","arguments_summary":"Command: npm test"}}"""
+        openApp(ANSWERS + mapOf(
+            "approvals.get" to """{"approval":$asks}""",
+            "approvals.payload" to """{"parts":[{"label":"Command","text":"npm test"},{"label":"Folder","text":"/home/studio/shop"}],"more":false,"hidden":false}""",
+            "approvals.decide" to """{"approval":${asks.replace("\"status\":\"pending\"", "\"status\":\"approved\"")}}""",
+        )) {
+            press("More")
+            press("Inbox")
+            scrollTo("Send the order to the supplier")
+            press("Send the order to the supplier")
+            scrollTo("npm test")
+            scrollTo("/home/studio/shop")
+            picture("approval-tool-question")
+            scrollTo("Approve")
+            press("Approve")
+            see("waits for your answer and goes on with it")
+            press("Confirm approval")
+            see("Approved, for this one time.")
+        }
+    }
+
+    @Test
     fun approvalsList() = everyLook("approvals-list") {
         press("More")
         press("Approvals")

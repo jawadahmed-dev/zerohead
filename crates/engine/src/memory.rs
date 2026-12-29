@@ -767,7 +767,7 @@ fn harness_namespace(kind: AdapterKind) -> Option<&'static str> {
         AdapterKind::Codex => Some("codex"),
         AdapterKind::Opencode => Some("opencode"),
         AdapterKind::Cursor => Some("cursor"),
-        AdapterKind::Pi | AdapterKind::Http | AdapterKind::Process => None,
+        AdapterKind::Pi | AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => None,
     }
 }
 

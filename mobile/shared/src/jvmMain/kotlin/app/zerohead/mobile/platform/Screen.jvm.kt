@@ -12,6 +12,9 @@ actual fun rememberStill(): Boolean = false
 @Composable
 actual fun SystemBars(topDark: Boolean, bottomDark: Boolean, page: Color) = Unit
 
+@Composable
+actual fun KeepScreenPrivate() = Unit
+
 actual fun overTheApp() = DialogProperties(usePlatformDefaultWidth = false, scrimColor = Color.Transparent)
 
 @Composable

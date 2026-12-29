@@ -232,6 +232,7 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
 
 export const READING_METHODS: ReadonlySet<string> = new Set([
   "backup.plan",
+  "backup.suggest_password",
   "backup.status",
   "restore.check",
   "restore.checklist",

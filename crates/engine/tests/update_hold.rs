@@ -466,6 +466,16 @@ async fn agents_on_hold_start_nothing_until_the_last_reason_ends() {
     assert!(f.runs().is_empty(), "the other reason still holds");
 
     assert!(f.engine.release_hold(HoldReason::Restored).unwrap());
+    let marker = f.store.root().join(zerohead_store::Store::RESTORE_HOLD);
+    std::fs::write(&marker, []).unwrap();
+    f.engine.tick_at(later).await.unwrap();
+    assert!(f.runs().is_empty());
+    assert_eq!(
+        f.pending(),
+        1,
+        "a missing database hold cannot start the check-in"
+    );
+    std::fs::remove_file(marker).unwrap();
     f.engine.tick().await.unwrap();
     f.settle().await;
     f.engine.tick().await.unwrap();

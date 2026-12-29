@@ -22,8 +22,11 @@ import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.SystemBars
 import app.zerohead.mobile.platform.rememberStill
+import app.zerohead.mobile.screens.account.AccountLayer
+import app.zerohead.mobile.screens.account.EnterScreens
+import app.zerohead.mobile.screens.account.WelcomeScreen
+import app.zerohead.mobile.screens.account.YourComputersScreen
 import app.zerohead.mobile.screens.start.ComputersScreen
-import app.zerohead.mobile.screens.start.SignInScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.shell.Shell
 import app.zerohead.mobile.theme.Appearance
@@ -37,23 +40,33 @@ import kotlinx.coroutines.launch
 @Composable
 fun ZeroheadApp(platform: Platform, paintOn: CoroutineDispatcher = Dispatchers.Default) {
     val scope = rememberCoroutineScope()
-    val account = remember(platform) { Account(platform, scope) }
+    ZeroheadApp(platform, remember(platform) { Account(platform, scope) }, paintOn)
+}
+
+/** [account] is made by the caller, which has a scope that lives as long as the app's window. */
+@Composable
+fun ZeroheadApp(platform: Platform, account: Account, paintOn: CoroutineDispatcher = Dispatchers.Default) {
+    val scope = rememberCoroutineScope()
     val appearance = remember(platform) { Appearance(platform.settings) }
     LaunchedEffect(account) { account.start() }
     val stage = account.stage
     // Another computer is another one of these: nothing of the one before stays.
-    val phone = remember((stage as? Stage.Open)?.api) { (stage as? Stage.Open)?.let { Phone(account, it, platform.appVersion, appearance) } }
+    val phone = remember((stage as? Stage.Open)?.api) { (stage as? Stage.Open)?.let { Phone(account, it, platform.appVersion, appearance, platform) } }
     val dark = appearance.dark(isSystemInDarkTheme())
     ZeroheadTheme(dark, appearance.look, rememberStill()) {
         SystemBars(topDark = dark, bottomDark = dark, page = Zh.colors.page)
         CharacterStage(paintOn) {
             Box(Modifier.fillMaxSize().background(Zh.colors.page)) {
-                when (stage) {
-                    Stage.Starting -> Loading("Opening zerohead…", Modifier.safeDrawingPadding().align(Alignment.Center))
-                    is Stage.Failed -> Failed(stage.message, modifier = Modifier.safeDrawingPadding().padding(16.dp)) { scope.launch { account.start() } }
-                    Stage.SignedOut -> SignInScreen(account, platform.deviceName)
-                    is Stage.Computers -> ComputersScreen(account, stage)
-                    is Stage.Open -> if (phone != null) key(phone) { Shell(phone) }
+                AccountLayer(account, platform) {
+                    when (stage) {
+                        Stage.Starting -> Loading("Opening zerohead…", Modifier.safeDrawingPadding().align(Alignment.Center))
+                        is Stage.Failed -> Failed(stage.message, modifier = Modifier.safeDrawingPadding().padding(16.dp)) { scope.launch { account.start() } }
+                        Stage.SignedOut -> WelcomeScreen(account, platform)
+                        is Stage.Entering -> EnterScreens(account, platform, stage.entering)
+                        is Stage.Home -> YourComputersScreen(account, platform, stage.member)
+                        is Stage.Computers -> ComputersScreen(account, stage)
+                        is Stage.Open -> if (phone != null) key(phone) { Shell(phone) }
+                    }
                 }
             }
         }

@@ -1008,9 +1008,9 @@ async fn run_harness(
         .await?;
         let work = async {
             if method == "harness.connect" {
-                state.harnesses.connect(p.harness, p.path.as_deref()).await
+                state.harnesses.connect_with(p.harness, p.path.as_deref(), p.args).await
             } else {
-                state.harnesses.check(p.harness, p.path.as_deref()).await
+                state.harnesses.check_with(p.harness, p.path.as_deref(), p.args).await
             }
         };
         let harness = tokio::select! {

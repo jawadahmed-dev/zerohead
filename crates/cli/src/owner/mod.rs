@@ -17,7 +17,7 @@ use zerohead_core::{
     rpc::{AgentsListResult, CompaniesListResult},
 };
 
-use display::safe;
+pub(crate) use display::safe;
 
 #[derive(Args)]
 pub(super) struct Scope {

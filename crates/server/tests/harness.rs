@@ -74,7 +74,8 @@ async fn nothing_is_connected_after_an_update_and_an_unconnected_harness_starts_
     let list = client.ok("harness.list", json!({})).await;
     let rows = list["harnesses"].as_array().unwrap();
     assert_eq!(
-        rows.iter()
+        rows[..6]
+            .iter()
             .map(|row| row["harness"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
@@ -86,7 +87,9 @@ async fn nothing_is_connected_after_an_update_and_an_unconnected_harness_starts_
             "antigravity"
         ]
     );
-    for row in rows {
+    // The others are looked at in `acp_tools.rs`.
+    assert!(rows[6..].iter().all(|row| row["state"] != "connected"));
+    for row in &rows[..6] {
         assert_ne!(row["state"], "connected", "{row}");
         assert!(
             row["install"]["command"]

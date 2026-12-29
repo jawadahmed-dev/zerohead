@@ -3,7 +3,9 @@ package app.zerohead.mobile.screens.start
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.ADAPTER_LABELS
 import app.zerohead.mobile.lib.firstTool
+import app.zerohead.mobile.lib.isAgentTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.chats.ChatRoute
@@ -28,7 +30,7 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
     val paired = phone.stage.signIn.paired
     var leaving by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf<String?>(null) }
-    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired) null else ({ leaving = true })) {
+    Frame("Welcome to zerohead", "Connected", phone.stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         if (mode == null) FirstBot(computer, tools, starting, created, { mode = it })
         else {
             Card {
@@ -37,7 +39,8 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
             }
             PlainButton("Start with a bot") { mode = null }
         }
-        if (paired) PlainButton("Forget this computer") { leaving = true }
+        if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
+        else if (paired) PlainButton("Forget this computer") { leaving = true }
     }
     if (leaving) ForgetSheet(phone.account, paired) { leaving = false }
 }
@@ -107,10 +110,7 @@ private fun FirstBot(computer: Computer, openTools: () -> Unit, starting: () -> 
     }
 }
 
-private val importAdapters = mapOf(
-    "claude_code" to "Claude Code", "codex" to "Codex", "cursor" to "Cursor",
-    "opencode" to "OpenCode", "pi" to "Pi", "antigravity" to "Antigravity",
-)
+private val importAdapters = ADAPTER_LABELS.filterKeys(::isAgentTool)
 
 @Composable
 private fun CompanyStart(computer: Computer, initial: String, created: (Company) -> Unit) {

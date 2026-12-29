@@ -33,8 +33,14 @@ pub struct DiscoveredModels {
 /// Discovers the models available to `kind` at `program`. Never sends a prompt or spends tokens.
 /// Returns `Ok(DiscoveredModels)` when the CLI returned at least one model, or `Err(problem)`
 /// with secrets scrubbed.
-pub async fn discover(kind: AdapterKind, program: &Path) -> Result<DiscoveredModels, String> {
+pub async fn discover(
+    kind: AdapterKind,
+    program: &Path,
+    args: &[String],
+    home: Option<&Path>,
+) -> Result<DiscoveredModels, String> {
     let result = match kind {
+        AdapterKind::Acp(tool) => discover_acp(tool, program, args, home).await,
         AdapterKind::ClaudeCode => discover_claude(program).await,
         AdapterKind::Codex => discover_codex(program).await,
         AdapterKind::Cursor => discover_cursor(program).await,
@@ -46,6 +52,30 @@ pub async fn discover(kind: AdapterKind, program: &Path) -> Result<DiscoveredMod
         }
     };
     result.map_err(|err| scrub_secrets(&err))
+}
+
+/// The models a tool offers in its session. One that offers none has no choice to show.
+async fn discover_acp(
+    tool: zerohead_core::AcpTool,
+    program: &Path,
+    args: &[String],
+    home: Option<&Path>,
+) -> Result<DiscoveredModels, String> {
+    let found = crate::acp::probe(tool, program, args, home).await?;
+    if found.signed_in == Some(false) {
+        return Err(format!("{} is not signed in", tool.label()));
+    }
+    if let Some(problem) = found.problem {
+        return Err(problem);
+    }
+    if found.models.is_empty() {
+        return Err(format!("{} names no models to choose from", tool.label()));
+    }
+    Ok(DiscoveredModels {
+        account_note: None,
+        cli_version: found.version,
+        models: found.models,
+    })
 }
 
 /// Scrubs credential-like substrings (`sk-...`, `uak_...`, `ak_...`, bearer tokens, JWTs) from
@@ -1706,7 +1736,8 @@ pub fn fallback_catalog(harness: AdapterKind) -> HarnessModels {
                 false,
             ),
         ],
-        AdapterKind::Http | AdapterKind::Process => Vec::new(),
+        // What these tools offer is known only once one was asked.
+        AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => Vec::new(),
     };
     HarnessModels {
         harness,

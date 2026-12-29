@@ -577,6 +577,9 @@ impl Engine {
             RunWait::Updating => BotWait::Updating,
             RunWait::OnHold => BotWait::OnHold,
             RunWait::Paused => BotWait::Paused,
+            RunWait::ProjectFolder { project } => BotWait::ProjectFolder {
+                project: project.to_owned(),
+            },
             RunWait::LaneBusy { run } => BotWait::LaneBusy { run_id: run },
             RunWait::ThreadsBusy { threads } => BotWait::ThreadsBusy { threads },
             RunWait::FolderInUse { run } => BotWait::FolderInUse { run_id: run },

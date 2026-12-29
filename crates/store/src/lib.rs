@@ -11,6 +11,7 @@ mod company;
 mod composio;
 mod connect;
 mod db;
+pub use db::check_backup_schema;
 mod fallback;
 mod harness;
 mod instance;
@@ -84,6 +85,7 @@ pub use company::{
 };
 pub use company::{NewSignIn, StoredSignIn};
 pub use company::{StoredTracker, TrackerEdit, TrackerImport, TrackerImportResult};
+pub use company::{TOOL_ACTION, ToolAnswer};
 pub use composio::StoredComposioConfig;
 pub use connect::{StoredConnectDevice, UNNAMED_CONNECT_DEVICE};
 pub use instance::Store;

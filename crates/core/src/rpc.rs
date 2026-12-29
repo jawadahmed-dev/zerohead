@@ -144,7 +144,8 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 317] = [
+pub const METHODS: [&str; 318] = [
+    "backup.suggest_password",
     "backup.plan",
     "backup.start",
     "backup.status",
@@ -1581,6 +1582,10 @@ pub struct HarnessConnectParams {
     pub harness: AdapterKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// What stands behind the path of a program zerohead does not know (`acp_other` only, API
+    /// level 90). One word each, and no shell reads them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
 }
 
 /// `connect.account`: signs in to the Connect service for the owner and links this computer to
@@ -1692,6 +1697,8 @@ pub struct Methods {
     pub backup_plan: MethodDef<Empty, crate::BackupPlan>,
     #[ts(rename = "backup.start")]
     pub backup_start: MethodDef<crate::BackupStartParams, crate::BackupStatus>,
+    #[ts(rename = "backup.suggest_password")]
+    pub backup_suggest_password: MethodDef<Empty, crate::SuggestedPassword>,
     #[ts(rename = "backup.status")]
     pub backup_status: MethodDef<Empty, crate::BackupStatus>,
     #[ts(rename = "backup.cancel")]

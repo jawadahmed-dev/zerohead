@@ -1585,6 +1585,19 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     }))
     .unwrap();
     let stale_sig = hmac_sha256_hex(wa_secret, &stale_body);
+    let store = server.server.store();
+    store
+        .hold_agents(zerohead_core::HoldReason::Restored, None)
+        .unwrap();
+    assert!(
+        server
+            .server
+            .deliver_whatsapp_hook_for_test(&stale_body, Some(&stale_sig))
+            .await
+    );
+    store
+        .release_hold(zerohead_core::HoldReason::Restored)
+        .unwrap();
     let eight_days_ago = now_ms() - 8 * 24 * 60 * 60 * 1000;
     assert!(
         server

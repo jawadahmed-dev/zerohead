@@ -32,7 +32,7 @@ import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Zh
 
 /** Only a new sign-in or a new code helps with these. */
-private val GONE = setOf(Problem.SIGNED_OUT, Problem.DEVICE_REMOVED, Problem.COMPUTER_UNLINKED)
+private val GONE = setOf(Problem.SIGNED_OUT, Problem.DEVICE_REMOVED, Problem.COMPUTER_UNLINKED, Problem.NOT_APPROVED)
 
 /**
  * In place of the app while the computer cannot be reached and nothing of it is loaded, or when it
@@ -50,7 +50,7 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
     val stopped = connection is ConnectionState.Blocked
     val work = rememberWork { it.accountWords() }
     var leaving by remember { mutableStateOf(false) }
-    Frame(stage.computer.name, "Reaching your computer", stage.signIn.email, if (paired) null else ({ leaving = true })) {
+    Frame(stage.computer.name, "Reaching your computer", stage.signIn.email, if (paired || phone.account.member != null) null else ({ leaving = true })) {
         Card(pad = 20.dp) {
             Row(
                 Modifier.semantics(mergeDescendants = true) { liveRegion = if (stopped) LiveRegionMode.Assertive else LiveRegionMode.Polite },
@@ -79,7 +79,8 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 if (!paired && problem != Problem.SIGNED_OUT) {
                     Button("Choose another computer", enabled = !work.busy) { work.run { phone.account.leaveComputer() } }
                 }
-                if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
+                if (phone.account.member != null) Button("Account and devices", kind = ButtonKind.GHOST) { phone.account.showing = true }
+                else if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
                 else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY) { leaving = true }
             }
         }

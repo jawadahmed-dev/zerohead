@@ -1,5 +1,6 @@
 package app.zerohead.mobile.platform
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -27,6 +28,7 @@ import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
+import java.lang.ref.WeakReference
 import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -40,9 +42,26 @@ class AndroidPlatform(
 ) : Platform {
     override val deviceName: String =
         "${Build.MANUFACTURER.replaceFirstChar(Char::titlecase)} ${Build.MODEL}".take(100)
+    override val system = "android"
     override val deviceKeys: DeviceKeyStore = AndroidKeys("zerohead.device")
+    override val accountKeys: DeviceKeyStore = AndroidKeys("zerohead.account.agree")
+    private val signing = AndroidSigningKeys(context.applicationContext)
+    override val signingKeys: SigningKeyStore get() = signing
+    override val browser = AndroidBrowserSignIn(context.applicationContext)
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
+
+    /** The app's screen is in front. Its activity calls this and [paused]. */
+    fun resumed(activity: Activity) {
+        signing.front = WeakReference(activity)
+        browser.resumed(activity)
+    }
+
+    fun paused() = browser.paused()
+
+    fun destroyed(activity: Activity) {
+        if (signing.front.get() === activity) signing.front.clear()
+    }
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(OkHttp) {
         engine {
@@ -53,9 +72,9 @@ class AndroidPlatform(
     }
 }
 
-private const val STORE = "AndroidKeyStore"
+internal const val STORE = "AndroidKeyStore"
 
-private fun store(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
+internal fun store(): KeyStore = KeyStore.getInstance(STORE).apply { load(null) }
 
 /** A key made in the Android Keystore for key agreement only. It never leaves it. */
 class AndroidKeys(private val alias: String) : DeviceKeyStore {
@@ -99,7 +118,7 @@ private class KeystoreKey(private val private: PrivateKey, private val public: E
     }
 }
 
-private fun BigInteger.toFixed32(): ByteArray {
+internal fun BigInteger.toFixed32(): ByteArray {
     val bytes = toByteArray()
     return ByteArray(32).also { out ->
         val from = maxOf(0, bytes.size - 32)

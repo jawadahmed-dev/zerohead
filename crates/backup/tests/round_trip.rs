@@ -43,6 +43,25 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         .write("knowledge/idea.md", "An idea", &author, "Keep this")
         .unwrap();
     let agent = company.join("agents/ada");
+    let packed = std::process::Command::new("git")
+        .current_dir(company.join("memory"))
+        .args(["gc", "--quiet"])
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    fs::create_dir_all(agent.join("empty")).unwrap();
+    fs::write(agent.join("changing"), "before").unwrap();
+    fs::write(agent.join("gone"), "remove me").unwrap();
+    fs::write(source.root().join("extra.data"), "outside").unwrap();
+    fs::create_dir_all(source.root().join("companies/orphan")).unwrap();
+    fs::create_dir_all(agent.join("repo/.git/refs/heads")).unwrap();
+    fs::write(agent.join("repo/.git/refs/heads/target"), "branch").unwrap();
+    source
+        .set_update_mode(zerohead_core::UpdateMode::Off)
+        .unwrap();
+    source
+        .change_telemetry(|s| s.install_id = Some("old".into()))
+        .unwrap();
     let worktree = company.join("worktrees/task");
     fs::create_dir_all(&worktree).unwrap();
     let git = |args: &[&str]| {
@@ -71,11 +90,19 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     fs::write(worktree.join("plan"), "First\n").unwrap();
     git(&["add", "plan"]);
     git(&["commit", "-m", "initial"]);
+    git(&["branch", "base"]);
+    git(&["commit", "--allow-empty", "-m", "task only"]);
+    git(&["init", "nested"]);
     fs::write(worktree.join("plan"), "Second\n").unwrap();
     fs::write(worktree.join("new"), "Another\n").unwrap();
     let company_db = Connection::open(company.join("company.sqlite")).unwrap();
     company_db.execute("INSERT INTO tasks(id,number,title,status,kind,priority,created_by,created_at,updated_at) VALUES ('task',1,'Design','todo','work','normal','owner',1,1)",[]).unwrap();
     company_db.execute("INSERT INTO task_worktrees(task_id,project_id,path,branch,base_branch,base_commit,created_at,updated_at) VALUES ('task',?1,?2,'topic','main','base',1,1)", [project.id.as_str(),worktree.to_str().unwrap()]).unwrap();
+    company_db
+        .execute_batch(
+            "UPDATE tasks SET status='done'; UPDATE task_worktrees SET base_branch='base';",
+        )
+        .unwrap();
     company_db.execute("INSERT INTO attachments(id,task_id,kind,title,mime_type,file_name,bytes,created_at) VALUES ('file','task','image','Sample','image/png','test.png',27,1)",[]).unwrap();
     for directory in ["node_modules", "sub/target", ".venv"] {
         fs::create_dir_all(agent.join(directory)).unwrap();
@@ -103,14 +130,36 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         cancelled: &cancel,
         report: &|_| {},
     };
+    let changed = std::cell::Cell::new(false);
+    let during = |s: zerohead_core::BackupStatus| {
+        if s.phase == BackupPhase::Copying && !changed.replace(true) {
+            fs::write(agent.join("changing"), "after and longer").unwrap();
+            fs::remove_file(agent.join("gone")).unwrap();
+            MemoryRepo::open(&company)
+                .unwrap()
+                .write("knowledge/later.md", "another", &author, "Later")
+                .unwrap();
+        }
+    };
     let info = export(
         &ExportHold::take(source.clone()).unwrap(),
         &target,
         &password,
-        &progress,
+        &Progress {
+            cancelled: &cancel,
+            report: &during,
+        },
     )
     .unwrap();
-    for skipped in ["node_modules", "sub/target", ".venv"] {
+    for skipped in [
+        "node_modules",
+        "sub/target",
+        ".venv",
+        "changing",
+        "gone",
+        "extra.data",
+        "companies/orphan",
+    ] {
         assert!(
             info.excluded
                 .iter()
@@ -120,6 +169,8 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     assert!(source.agent_holds().unwrap().is_empty());
     assert_eq!(info.uncommitted.len(), 1);
     assert_eq!(info.uncommitted[0].task_id, "task");
+    assert_eq!(info.uncommitted[0].project, "House");
+    assert!(info.uncommitted[0].bundle.is_some());
     assert!(matches!(
         check(&target, &zerohead_store::new_token().into(), &progress),
         Err(Error::Password)
@@ -137,7 +188,7 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     assert!(data.starts_with(b"age-encryption.org/v1"));
     fs::write(&damaged, &data[..data.len() - 1]).unwrap();
     assert!(matches!(
-        prepare(&empty, &damaged, &password, &progress),
+        prepare_replacing(&empty, &damaged, &password, &progress, true),
         Err(Error::Damaged)
     ));
     assert!(!pending(&home));
@@ -145,7 +196,12 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         empty.get_setting("existing").unwrap().as_deref(),
         Some("here")
     );
-    prepare(&empty, &target, &password, &progress).unwrap();
+    assert!(matches!(
+        prepare(&empty, &target, &password, &progress),
+        Err(Error::Replace)
+    ));
+    prepare_replacing(&empty, &target, &password, &progress, true).unwrap();
+    assert!(Store::open(&home).is_err());
     assert!(empty.create_company("Race").is_err());
     drop(empty);
     apply_pending(&home).unwrap();
@@ -165,7 +221,15 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         ""
     );
     assert!(restored.list_devices().unwrap().is_empty());
-    assert!(!home.join("connect-link.json").exists());
+    assert_eq!(
+        fs::read_to_string(home.join("connect-link.json")).unwrap(),
+        "old host"
+    );
+    assert!(restored.telemetry().unwrap().install_id.is_none());
+    assert_eq!(
+        restored.update_state().unwrap().mode,
+        Some(zerohead_core::UpdateMode::Off)
+    );
     let company = restored.company_dir(&id);
     assert!(!company.join("memory-index.sqlite").exists());
     assert!(!company.join("browser").exists());
@@ -176,7 +240,17 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         "bad name"
     );
     assert!(company.join("attachments/images/test.png").is_file());
-    let patch = fs::read_to_string(home.join(&list.uncommitted[0].patch)).unwrap();
+    assert!(company.join("agents/ada/empty").is_dir());
+    assert!(
+        company
+            .join("agents/ada/repo/.git/refs/heads/target")
+            .is_file()
+    );
+    let patch = fs::read_to_string(home.join(list.uncommitted[0].patch.as_ref().unwrap())).unwrap();
+    assert!(
+        home.join(list.uncommitted[0].bundle.as_ref().unwrap())
+            .is_file()
+    );
     assert!(patch.contains("+Second") && patch.contains("+Another"));
     assert!(!company.join("worktrees").exists());
     assert_eq!(
@@ -215,12 +289,16 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     assert_eq!(started.server_id, info.server_id);
     assert_eq!(start_here(&restored, true).unwrap().epoch, started.epoch);
     completed_start(&home).unwrap();
+    let previous = checklist(&restored).unwrap().previous;
+    assert_eq!(previous.len(), 1);
+    assert!(previous[0].bytes > 0);
 }
 
 #[test]
 fn cancel_mid_write_publishes_nothing_and_keeps_other_holds() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(temp.path().join("data")).unwrap());
+    store.create_company("Cancel").unwrap();
     store.hold_agents(HoldReason::SignedOut, None).unwrap();
     let cancel = AtomicBool::new(false);
     let progress = Progress {
@@ -241,4 +319,64 @@ fn cancel_mid_write_publishes_nothing_and_keeps_other_holds() {
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
     let holds = store.agent_holds().unwrap();
     assert!(holds.len() == 1 && holds[0].reason == HoldReason::SignedOut);
+}
+
+#[test]
+fn a_missing_project_is_reported_with_its_task_and_a_linked_memory_stops_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let company = store.create_company("Papers").unwrap();
+    let root = store.company_dir(&company.id);
+    let tree = root.join("worktrees/task");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(tree.join(".git"), "gitdir: ../missing").unwrap();
+    let db = Connection::open(root.join("company.sqlite")).unwrap();
+    db.execute_batch("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES('project','House','/gone',1,1);
+      INSERT INTO tasks(id,number,title,status,kind,priority,created_by,created_at,updated_at) VALUES ('task',1,'Design','cancelled','work','normal','owner',1,1);
+      INSERT INTO task_worktrees(task_id,project_id,path,branch,base_branch,base_commit,created_at,updated_at) VALUES ('task','project','/gone','topic','base','base',1,1)").unwrap();
+    let p = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let report = plan(&store, &p).unwrap();
+    assert!(report.excluded.iter().any(|s| s.contains("House / Design")));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path(), root.join("memory")).unwrap();
+        assert!(matches!(plan(&store,&p),Err(Error::Source(name)) if name.ends_with("/memory")));
+    }
+}
+
+#[test]
+fn password_suggestions_have_six_groups_and_short_passwords_are_refused() {
+    assert!(matches!(
+        password("eleven!!!!!".into()),
+        Err(Error::ShortPassword)
+    ));
+    let suggestion = suggest_password().unwrap();
+    assert_eq!(suggestion.split('-').count(), 6);
+    assert_ne!(suggestion, suggest_password().unwrap());
+    assert!(password(suggestion).is_ok());
+}
+
+#[test]
+fn missing_or_unreadable_key_names_the_file_instead_of_saving_unusable_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    store.create_company("Test").unwrap();
+    let context = &["instance", "openrouter_key"];
+    let value = Secret::new(zerohead_store::new_token());
+    store
+        .set_openrouter_key(&seal(&SecretKey::generate(), context, &value).unwrap(), 1)
+        .unwrap();
+    let progress = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    for broken in [false, true] {
+        if broken {
+            fs::write(temp.path().join("connector.key"), "damaged").unwrap();
+        }
+        assert!(matches!(plan(&store,&progress),Err(Error::Source(name)) if name=="connector.key"));
+    }
 }

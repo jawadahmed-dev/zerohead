@@ -581,6 +581,17 @@ async fn while_the_agents_are_on_hold_a_due_routine_makes_nothing_and_says_so() 
         Err(EngineError::Conflict(_))
     ));
     rig.engine.release_hold(reason).unwrap();
+    let marker = rig
+        .engine
+        .store()
+        .root()
+        .join(zerohead_store::Store::RESTORE_HOLD);
+    std::fs::write(&marker, []).unwrap();
+    assert!(matches!(
+        press("2026-12-09T09:01:01Z"),
+        Err(EngineError::Conflict(_))
+    ));
+    std::fs::remove_file(marker).unwrap();
     rig.pass(at("2026-12-09T09:02:00Z")).await;
     assert!(rig.all_tasks().is_empty(), "it is not made up for");
 }

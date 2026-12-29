@@ -32,6 +32,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.zerohead.mobile.account.ACCOUNT_PATH
 import app.zerohead.mobile.character.LocalCast
 import app.zerohead.mobile.data.CompanyChanges
 import app.zerohead.mobile.data.Levels
@@ -78,7 +79,8 @@ fun Shell(phone: Phone) {
     val notifications = phone.account.notifications
     val pressed by remember(notifications) { notifications?.phone?.pressed ?: MutableStateFlow(null) }.collectAsStateWithLifecycle()
     LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
-        val to = pressed ?: return@LaunchedEffect
+        // One about the account is taken before it comes here.
+        val to = pressed?.takeIf { it.path != ACCOUNT_PATH } ?: return@LaunchedEffect
         if (all.isNullOrEmpty() || connection !is ConnectionState.Connected) return@LaunchedEffect
         val shown = (all.firstOrNull { it.id == chosen } ?: all.first()).id
         val link = try {

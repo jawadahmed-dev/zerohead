@@ -10,6 +10,8 @@ Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 | `parts/` | Components, one file for each topic |
 | `icons/` | Every Lucide icon that `web/src` uses |
 | `character/` | The bots' characters and `AgentFace` |
+| `trust/` | The rules of the account's list of devices, the same as in `crates/trust`. Never change them here alone |
+| `account/` | Signing in, being let in, approving, and signing changes, without a screen. See "The account" |
 | `lib/` | Rules without a screen, ported from `web/src/lib` |
 | `model/`, `data/` | What is read, and how, one file for each group |
 | `shell/` | The bars, navigation, and what all screens share (`Here`, `Overview`) |
@@ -182,3 +184,16 @@ class RunsTest {
 - No Material component and no Compose dialog. `Sheet` and `Menu` are the only things over a page.
 - No password, code or key in `rememberSaveable`, a log or a test's text.
 - Warnings are errors.
+
+## The account
+
+`data/Account.kt` says where the app is (`Stage`), and `account/` does the work (`connect/PROTOCOL.md` §17 and §18). The desktop app uses the same.
+
+- **Connect is never believed.** `Joiner` and `Approver` keep the first answer and make the number once. When a value changes later, when the app was closed while comparing, or after a no, the request is over and its keys are never offered again.
+- **A name that only Connect gives is not shown as true.** A request is "A new device" until the device itself has shown its offer with the number.
+- **A recovery code fits one list,** the one that its first device began. Compare it with `Entering.checkCode` before anything of a list is shown.
+- **`Member.change` is the only way to sign.** It compares the service's list with the own one, asks the service without a signature, signs with one question, saves, and sends the same bytes until the outcome is known. Never sign beside it.
+- **A plain `401` wipes nothing.** Keys go only with `device_removed`, a signed end, or the person's own sign-out.
+- **The recovery code** is only in `Account.newCode`. A screen that shows or takes it calls `KeepScreenPrivate()`.
+- Classes with a credential have their own `toString()` without it.
+- `platform/SigningKeys.kt` is what each system implements. `StandInConnect` in the tests answers as the service does, and can lie or lose an answer: a new step gets a test for each value that it could change.

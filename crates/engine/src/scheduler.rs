@@ -233,6 +233,7 @@ impl Engine {
                 }
             }
             for run in db.fail_orphaned_runs()? {
+                self.take_back(&company.id, &run.id, None);
                 tracing::warn!(run = %run.id, "run was orphaned by a restart");
                 self.after_run(&company.id, &db, &run, false)?;
             }
@@ -1732,6 +1733,34 @@ impl Engine {
                 program.to_string_lossy().into_owned(),
             ));
         }
+        let desk = match target.adapter {
+            zerohead_core::AdapterKind::Acp(tool) => {
+                let details = self.inner.store.harness_details(target.adapter);
+                let details = details.map_err(|error| error.to_string())?;
+                let name = details
+                    .name
+                    .filter(|_| tool == zerohead_core::AcpTool::Other);
+                if run_config.is_null() {
+                    run_config = json!({});
+                }
+                if let Some(object) = run_config.as_object_mut() {
+                    object.insert("args".to_owned(), json!(details.args));
+                    object.insert("name".to_owned(), json!(name));
+                }
+                lock(&self.inner.active)
+                    .get(run_id)
+                    .map(|active| active.context.clone())
+                    .map(|context| {
+                        std::sync::Arc::new(crate::tool_desk::ToolDesk {
+                            engine: self.clone(),
+                            context,
+                            label: name.unwrap_or_else(|| tool.label().to_owned()),
+                        })
+                            as std::sync::Arc<dyn zerohead_runner::acp::OwnerDesk>
+                    })
+            }
+            _ => None,
+        };
         let run_config_for_errors = run_config.clone();
         let spec = RunSpec {
             run_id: run_id.to_string(),
@@ -1753,7 +1782,7 @@ impl Engine {
             policy,
         };
         adapter
-            .start_in_environment(spec, run_env)
+            .start_with_desk(spec, run_env, desk)
             .await
             .map_err(|error| StartError {
                 refusal: matches!(error, RunnerError::PolicyUnsupported { .. })
@@ -1977,6 +2006,8 @@ impl Engine {
         }
         // Charged before the run is recorded as ended, so its reservation is never released
         // without the charge being in place. A run that never started an agent spent nothing.
+        // What its tool still asked has nobody to hear the answer.
+        self.take_tool_questions_back(context, None);
         if started {
             self.estimate_unreported(
                 &context.company_id,
@@ -2137,7 +2168,7 @@ impl Engine {
     }
 
     /// Tells subscribers the run's task changed (it was checked out or released).
-    fn publish_task(&self, context: &RunContext, db: &CompanyDb) -> Result<()> {
+    pub(crate) fn publish_task(&self, context: &RunContext, db: &CompanyDb) -> Result<()> {
         if let Some(task_id) = &context.task_id {
             let task = db.get_task(task_id)?;
             self.publish(&context.company_id, Event::TaskUpdated { task });

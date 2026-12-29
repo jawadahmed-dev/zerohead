@@ -65,6 +65,7 @@ describe("why there is no answer", () => {
     [{ why: "lane_busy", run_id: "r" }, false, "Waits for its turn", /what Ada does before it/],
     [{ why: "threads_busy", threads: ["a"] }, false, "Waits for room", /three threads/],
     [{ why: "folder_in_use", run_id: "r" }, false, "Waits for the project folder", /folder of this project/],
+    [{ why: "project_folder", project: "House" }, true, "Choose the folder of House", /Choose the folder of House in Projects/],
     [{ why: "owner_limit", per_hour: 60, until: NOW + 60_000 }, false, "Waits until 12:01, message limit", /60 messages in an hour/],
     [{ why: "owner_limit", per_hour: 0 }, true, "Set to answer no messages", /answer no messages/],
     [{ why: "automatic_limit", per_hour: 12, until: NOW + 60_000 }, false, "Waits until 12:01, hourly limit", /goes on after 12:01/],

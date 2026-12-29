@@ -73,7 +73,7 @@ data class BotRow(
 data class BotList(val ready: Boolean, val bots: List<BotRow>)
 
 @Serializable
-data class BotWait(val why: String)
+data class BotWait(val why: String, val project: String? = null)
 
 @Serializable
 data class BotRun(

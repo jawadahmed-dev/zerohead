@@ -26,7 +26,7 @@ import type {
 } from "../api/types";
 import { formatErrorMessage } from "../lib/errors";
 import { ADAPTER_LABELS } from "../lib/format";
-import { AGENT_TOOLS_PATH, HARNESS_ADAPTERS, isHarnessAdapter, toolLine } from "../lib/harness";
+import { AGENT_TOOLS_PATH, HARNESS_ADAPTERS, toolLine } from "../lib/harness";
 import { limitNote } from "../lib/limitNote";
 import {
   OPENROUTER_ADAPTERS,
@@ -212,7 +212,7 @@ function NewAgentDialogBody({
   const connectedTools = useMemo(
     () =>
       (harnesses ?? []).filter(
-        (h) => h.state === "connected" && isHarnessAdapter(h.harness),
+        (h) => h.state === "connected" && HARNESS_ADAPTERS.includes(h.harness),
       ),
     [harnesses],
   );

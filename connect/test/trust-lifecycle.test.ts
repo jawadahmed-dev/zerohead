@@ -42,7 +42,10 @@ it("limits password sign-in by network and normalized address in D1, and reset a
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect((await login(address, "192.0.2.201")).status).toBe(401);
   const f = await fixture();
-  for (let n = 1; n <= 5; n++) await f.call(f.session, "password/reset", {}, n === 5 ? 429 : 400);
+  for (let n = 1; n <= 31; n++) {
+    expect((await f.call(f.session, "password/reset", {}, n === 31 ? 429 : 400)).error.code).toBe("invalid_code");
+  }
+  await f.reset(); // A live reset request on this network has its own five tries.
 });
 
 it("credits an owner's refusal toward the session allowance but keeps the sixty-request ceiling", async () => {

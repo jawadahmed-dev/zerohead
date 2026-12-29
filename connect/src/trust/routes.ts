@@ -49,7 +49,7 @@ export function trustRoutes(options: AppOptions) {
   const routes = new Hono<{ Bindings: Env }>({ strict: false });
   const send = options.resendFetch ?? fetch;
   const cap = bodyLimit({ maxSize: 96 * 1024, onError: () => { throw new ConnectError(413, "payload_too_large", "Request too large"); } });
-  for (const path of ["/trust", "/trust/*", "/approvals", "/approvals/*", "/account/changes", "/me/code", "/me/deletion"]) {
+  for (const path of ["/trust/*", "/approvals/*", "/account/changes", "/me/code", "/me/deletion"]) {
     routes.use(path, async (c, next) => {
       c.header("Cache-Control", "no-store");
       await trustLimit(c);

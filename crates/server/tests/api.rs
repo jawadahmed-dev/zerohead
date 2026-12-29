@@ -631,7 +631,8 @@ async fn every_method_in_the_design_is_implemented() {
         }
         let expects_success = matches!(
             method,
-            "backup.plan"
+            "backup.suggest_password"
+                | "backup.plan"
                 | "backup.status"
                 | "backup.cancel"
                 | "restore.checklist"
@@ -699,7 +700,7 @@ async fn every_method_in_the_design_is_implemented() {
             }
         }
     }
-    assert_eq!(METHODS.len(), 317);
+    assert_eq!(METHODS.len(), 318);
     server.stop().await;
 }
 

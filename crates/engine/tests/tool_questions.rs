@@ -1,0 +1,411 @@
+//! Agents on a tool that speaks the Agent Client Protocol (`plan/61` §16), with the real adapter
+//! and the stand-in tool: what its questions become, that a yes is for one action, what a run
+//! costs, and that nothing starts a run again by itself.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use zerohead_core::{
+    AcpTool, AdapterKind, Agent, AgentTrust, Approval, ApprovalDecision, ApprovalStatus,
+    BudgetScope, BudgetsSetParams, Company, FallbackMode, FallbackTarget, HarnessConnection,
+    InboxItemKind, Run, RunStatus, TaskId, TaskStatus, WakeReason, now_ms,
+};
+use zerohead_engine::{Engine, EngineConfig};
+use zerohead_store::{CompanyDb, NewAgent, NewTask, RunFilter, Store};
+
+const PATIENCE: Duration = Duration::from_secs(40);
+const GEMINI: AdapterKind = AdapterKind::Acp(AcpTool::Gemini);
+
+struct Work {
+    engine: Engine,
+    store: Arc<Store>,
+    company: Company,
+    db: Arc<CompanyDb>,
+    agent: Agent,
+    task: TaskId,
+    file: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+/// `wait`: how long a run waits for the owner.
+fn work(settings: Value, wait: Duration) -> Work {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(dir.path().join("data")).unwrap());
+    for harness in [GEMINI, AdapterKind::ClaudeCode] {
+        store
+            .set_harness_connection(&HarnessConnection {
+                harness,
+                path: zerohead_fake_agent::binary_path()
+                    .to_string_lossy()
+                    .into_owned(),
+                version: "1.0.0".into(),
+                connected_at: 1,
+                settings_file: None,
+            })
+            .unwrap();
+    }
+    let company = store.create_company("Acme").unwrap();
+    let db = store.company(&company.id).unwrap();
+    let mut settings = settings;
+    // In the agent's folder. A longer value of a variable would be hidden in the question.
+    settings["env"]["ZEROHEAD_FAKE_ASK_FILE"] = json!("made");
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Ada".into(),
+            title: "Engineer".into(),
+            reports_to: None,
+            adapter: GEMINI,
+            adapter_config: settings,
+            trust: AgentTrust::Trusted,
+            heartbeat_interval_s: None,
+            instructions: String::new(),
+            independent: false,
+            paused: false,
+            project_ids: vec![],
+            default_project_id: None,
+            fallback_chain: Vec::new(),
+            fallback_mode: None,
+            workspace_mode: None,
+            full_subagent_control: None,
+        })
+        .unwrap();
+    let task = db
+        .create_task(NewTask {
+            title: "Tidy up".into(),
+            description: String::new(),
+            status: TaskStatus::Todo,
+            kind: zerohead_core::TaskKind::Work,
+            priority: zerohead_core::TaskPriority::Medium,
+            project_id: None,
+            inherit_default_project: false,
+            assignee_agent_id: Some(agent.id.clone()),
+            assignee_team_id: None,
+            parent_task_id: None,
+            created_by: zerohead_core::Actor::User,
+            blocked_by: Vec::new(),
+            workspace_mode: None,
+            model_override: None,
+            effort_override: None,
+            model_override_set_by: None,
+            invoked_skill_path: None,
+            invocation: None,
+        })
+        .unwrap()
+        .id;
+    let file = store
+        .company_dir(&company.id)
+        .join("agents")
+        .join(agent.id.as_str())
+        .join("made");
+    db.add_wakeup(&agent.id, Some(&task), WakeReason::Assignment)
+        .unwrap();
+    let engine = Engine::new(
+        store.clone(),
+        EngineConfig {
+            tool_question_wait: wait,
+            ..EngineConfig::default()
+        },
+    );
+    Work {
+        engine,
+        store,
+        company,
+        db,
+        agent,
+        task,
+        file,
+        _dir: dir,
+    }
+}
+
+fn asking(scenario: &str) -> Value {
+    json!({"permission": "ask", "env": {"ZEROHEAD_FAKE_SCENARIO": scenario}})
+}
+
+impl Work {
+    fn runs(&self) -> Vec<Run> {
+        self.db.list_runs(&RunFilter::default(), 50).unwrap()
+    }
+
+    /// Whatever waits may start now.
+    async fn pass(&self) {
+        self.engine.tick().await.unwrap();
+    }
+
+    async fn until<T>(&self, what: &str, look: impl Fn() -> Option<T>) -> T {
+        let until = std::time::Instant::now() + PATIENCE;
+        loop {
+            if let Some(found) = look() {
+                return found;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "waited too long for {what}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    async fn ended(&self, count: usize) -> Run {
+        self.until("the end of the run", || {
+            let runs = self.runs();
+            let over = runs.iter().filter(|run| run.finished_at.is_some()).count();
+            (over == count).then(|| {
+                let mut runs = runs;
+                runs.sort_by_key(|run| run.finished_at);
+                runs.pop().unwrap()
+            })
+        })
+        .await
+    }
+
+    fn pending(&self) -> Vec<Approval> {
+        self.db
+            .list_approvals(Some(ApprovalStatus::Pending), 50)
+            .unwrap()
+    }
+
+    async fn question(&self) -> Approval {
+        self.until("the question", || self.pending().pop()).await
+    }
+
+    fn decide(&self, asked: &Approval, decision: ApprovalDecision) {
+        self.engine
+            .decide_approval(&self.company.id, &asked.id, decision, None)
+            .unwrap();
+    }
+
+    fn done(&self) -> String {
+        std::fs::read_to_string(&self.file).unwrap_or_default()
+    }
+
+    /// Nothing more may start, however often the scheduler looks.
+    async fn is_quiet(&self) {
+        let before = self.runs().len();
+        for _ in 0..3 {
+            self.pass().await;
+        }
+        assert_eq!(self.runs().len(), before, "a run started by itself");
+        assert!(self.db.pending_wakeups().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_yes_goes_to_the_waiting_run_and_is_for_one_action() {
+    let mut settings = asking("ask");
+    settings["env"]["ZEROHEAD_FAKE_ASK_TIMES"] = json!("2");
+    let work = work(settings, Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    let command = "write done to made";
+    assert_eq!(asked.kind, "external_action");
+    assert!(
+        asked.title.starts_with("Run a command: write done to"),
+        "{}",
+        asked.title
+    );
+    assert!(asked.details.contains(command), "{}", asked.details);
+    let call = asked.external.as_ref().unwrap();
+    assert_eq!(call.connector_name, "Gemini CLI");
+    let inbox = work.db.list_inbox_items(false, now_ms()).unwrap().items;
+    assert!(
+        inbox.iter().any(|item| item.kind == InboxItemKind::Approval
+            && item.approval_id.as_ref() == Some(&asked.id))
+    );
+    assert_eq!(work.done(), "", "nothing is done before the answer");
+    assert_eq!(work.runs()[0].status, RunStatus::Running);
+    assert_ne!(
+        work.db.get_task(&work.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+
+    work.decide(&asked, ApprovalDecision::Approved);
+    let second = work
+        .until("the second question", || {
+            work.pending().into_iter().find(|next| next.id != asked.id)
+        })
+        .await;
+    assert_eq!(
+        work.done(),
+        "done\n",
+        "the first yes was for the first action"
+    );
+    work.decide(&second, ApprovalDecision::Rejected);
+    let run = work.ended(1).await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(run.result_text.as_deref(), Some("I was not allowed to."));
+    assert_eq!(work.done(), "done\n");
+    work.is_quiet().await;
+    assert_eq!(work.runs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_late_yes_starts_the_agent_once_for_exactly_that_action() {
+    let work = work(asking("ask"), Duration::from_millis(300));
+    work.pass().await;
+    let run = work.ended(1).await;
+    assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    assert_eq!(work.done(), "");
+    let asked = work.pending().pop().expect("the question stays");
+    assert_eq!(
+        work.db.get_task(&work.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+    work.is_quiet().await;
+
+    work.decide(&asked, ApprovalDecision::Approved);
+    work.pass().await;
+    let run = work.ended(2).await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(work.done(), "done\n");
+    assert!(work.pending().is_empty(), "it is not asked twice");
+    work.is_quiet().await;
+    assert_eq!(work.runs().len(), 2);
+
+    let used = work.db.get_approval(&asked.id).unwrap().external.unwrap();
+    assert!(used.used_at.is_some(), "it allows nothing more");
+}
+
+#[tokio::test]
+async fn a_late_no_starts_the_agent_once_and_nothing_is_done() {
+    let work = work(asking("ask"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().unwrap();
+    work.decide(&asked, ApprovalDecision::Rejected);
+    work.pass().await;
+    work.ended(2).await;
+    assert_eq!(work.done(), "");
+}
+
+#[tokio::test]
+async fn a_stopped_run_takes_its_question_back_and_starts_nothing() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    let run = work.runs().remove(0);
+    work.engine.cancel_run(&work.company.id, &run.id).unwrap();
+    let run = work.ended(1).await;
+    assert_eq!(run.status, RunStatus::Cancelled);
+    let asked = work.db.get_approval(&asked.id).unwrap();
+    assert_eq!(asked.status, ApprovalStatus::Rejected);
+    assert_eq!(asked.decided_by.as_deref(), Some("system"));
+    assert_eq!(work.done(), "");
+    work.is_quiet().await;
+}
+
+#[tokio::test]
+async fn a_restart_takes_the_questions_of_lost_runs_back() {
+    let work = work(asking("ask"), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    // Another server over the same data, as after a crash.
+    let next = Engine::new(work.store.clone(), EngineConfig::default());
+    next.recover().unwrap();
+    assert_eq!(
+        work.db.get_approval(&asked.id).unwrap().status,
+        ApprovalStatus::Rejected
+    );
+    assert!(work.db.pending_wakeups().unwrap().is_empty());
+}
+
+fn budget(work: &Work, reservation_e7: i64) {
+    work.engine
+        .set_budget(
+            &work.company.id,
+            BudgetsSetParams {
+                company_id: work.company.id.clone(),
+                scope: BudgetScope::Company,
+                agent_id: None,
+                team_id: None,
+                limit_e7: 1_000_000_000,
+                warn_percent: Some(80),
+                hard_stop: Some(true),
+                reservation_e7: Some(reservation_e7),
+            },
+        )
+        .unwrap();
+}
+
+async fn cost_of(env: Value) -> (Run, Vec<zerohead_core::TaskCostRow>) {
+    let mut settings = json!({"env": env});
+    settings["env"]["ZEROHEAD_FAKE_PRINT"] = json!("1");
+    let work = work(settings, Duration::from_secs(5));
+    budget(&work, 7_000_000);
+    work.pass().await;
+    let run = work.ended(1).await;
+    work.is_quiet().await;
+    (run, work.db.task_costs().unwrap())
+}
+
+#[tokio::test]
+async fn a_price_in_dollars_is_the_cost_and_everything_else_is_the_estimate_and_never_zero() {
+    let (run, rows) = cost_of(json!({"ZEROHEAD_FAKE_COST_USD": "0.25"})).await;
+    assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    assert_eq!(run.estimated_cost_e7, None);
+    assert_eq!(rows[0].cost_e7, Some(2_500_000));
+
+    for env in [
+        json!({}),
+        json!({"ZEROHEAD_FAKE_COST_USD": "3", "ZEROHEAD_FAKE_COST_UNIT": "credits"}),
+        json!({"ZEROHEAD_FAKE_COST_USD": "0"}),
+        // Also one that ends in the middle.
+        json!({"ZEROHEAD_FAKE_SCENARIO": "dies"}),
+    ] {
+        let (run, rows) = cost_of(env.clone()).await;
+        assert_eq!(run.estimated_cost_e7, Some(7_000_000), "{env}");
+        assert_ne!(rows[0].cost_e7, Some(0), "{env}");
+    }
+}
+
+#[tokio::test]
+async fn an_unclear_end_is_a_failed_run_that_nothing_repeats() {
+    for env in [
+        json!({"ZEROHEAD_FAKE_SCENARIO": "dies"}),
+        json!({"ZEROHEAD_FAKE_SCENARIO": "silent"}),
+        json!({"ZEROHEAD_FAKE_ACP_VERSION": "2"}),
+    ] {
+        let work = work(json!({"env": env}), Duration::from_secs(5));
+        work.pass().await;
+        let run = work.ended(1).await;
+        assert_eq!(run.status, RunStatus::Failed, "{env}");
+        assert!(run.error.unwrap().starts_with("Gemini CLI "));
+        work.is_quiet().await;
+        assert!(
+            work.store
+                .list_adapter_cooldowns(now_ms())
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_a_tool_that_does_not() {
+    let mut settings = asking("error");
+    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
+    let work = work(settings, Duration::from_secs(5));
+    let mut agent = work.agent.clone();
+    agent.fallback_mode = Some(FallbackMode::Custom);
+    agent.fallback_chain = vec![FallbackTarget {
+        adapter: AdapterKind::ClaudeCode,
+        model: None,
+        provider: None,
+        effort: None,
+    }];
+    work.db.save_agent(&agent).unwrap();
+    work.pass().await;
+    let run = work.ended(1).await;
+    assert_eq!(run.status, RunStatus::Failed);
+    for _ in 0..3 {
+        work.pass().await;
+    }
+    assert!(
+        work.runs()
+            .iter()
+            .all(|run| run.effective_adapter == Some(GEMINI)),
+        "it went on with a tool that asks nothing"
+    );
+}

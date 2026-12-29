@@ -31,6 +31,17 @@ class AgentSettingsTest {
     }
 
     @Test
+    fun theNewerToolsAskFirstWhenTheOwnerWantsIt() {
+        for (kind in ADAPTER_LABELS.keys.filter(::canAskFirst)) {
+            assertEquals(listOf("model", "effort", "permission"), toolSpecs.getValue(kind).fields.map { it.key })
+            assertEquals(setOf("ask"), toolSpecs.getValue(kind).fields.last().options.keys)
+        }
+        val config = Json.parseToJsonElement("""{"model":"m","permission":"ask","env":{"KEY":{"set":true}}}""").jsonObject
+        assertEquals(config, savedToolSettings("acp_gemini", config))
+        assertFalse(toolSpecs.filterKeys { !canAskFirst(it) }.values.any { spec -> spec.fields.any { it.key == "permission" } })
+    }
+
+    @Test
     fun checksByteLengthFlagsProvidersAndModelSlugsBeforeSending() {
         fun problem(kind: String, field: String, text: String, config: JsonObject = JsonObject(emptyMap())) =
             toolSettingProblem(kind, toolSpecs.getValue(kind).fields.first { it.key == field }, text, config)

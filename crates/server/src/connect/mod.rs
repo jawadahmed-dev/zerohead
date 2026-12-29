@@ -836,16 +836,23 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
                 delivery.ack();
                 continue;
             }
-            if crate::chat::maybe_handle_whatsapp_hook(
+            let answer = crate::chat::maybe_handle_whatsapp_hook(
                 &hook_state,
                 delivery.received_at_ms,
                 &delivery.body,
                 delivery.webhook_signature.as_deref(),
-            )
-            .await
-            {
-                delivery.ack();
-                continue;
+            );
+            match answer.await {
+                crate::chat::WhatsappHook::NotOurs => {}
+                crate::chat::WhatsappHook::Done => {
+                    delivery.ack();
+                    continue;
+                }
+                // The hold began meanwhile.
+                crate::chat::WhatsappHook::Held => {
+                    waiting.push_back(delivery);
+                    continue;
+                }
             }
             let input = crate::triggers::HookInput {
                 received_at_ms: delivery.received_at_ms,

@@ -685,6 +685,7 @@ pub async fn execute(client: &RpcClient, call: SettingsCall) -> SettingsResult {
                     &HarnessConnectParams {
                         harness,
                         path: None,
+                        args: None,
                     },
                 )
                 .await,
@@ -695,7 +696,11 @@ pub async fn execute(client: &RpcClient, call: SettingsCall) -> SettingsResult {
             client
                 .call::<_, HarnessResult>(
                     "harness.connect",
-                    &HarnessConnectParams { harness, path },
+                    &HarnessConnectParams {
+                        harness,
+                        path,
+                        args: None,
+                    },
                 )
                 .await,
         ),
@@ -3903,6 +3908,8 @@ pub(crate) mod sample {
             default_service_url: Some("https://connect.example".into()),
         });
         let tool = |harness: AdapterKind, label: &str, state: HarnessState| HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness,
             label: label.into(),
             program: label.to_lowercase(),
@@ -3912,6 +3919,7 @@ pub(crate) mod sample {
             connected_at: None,
             settings_file: None,
             check: (state != HarnessState::NotInstalled).then(|| HarnessCheck {
+                abilities: None,
                 version: Some("1.2.3".into()),
                 sign_in: SignIn::SignedIn,
                 note: Some("ok".into()),
@@ -3984,6 +3992,8 @@ mod tests {
 
     fn tool(harness: AdapterKind, state: HarnessState, checked: bool) -> HarnessInfo {
         HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness,
             label: "Tool".into(),
             program: "tool".into(),
@@ -3993,6 +4003,7 @@ mod tests {
             connected_at: None,
             settings_file: None,
             check: checked.then_some(zerohead_core::harness::HarnessCheck {
+                abilities: None,
                 version: None,
                 sign_in: zerohead_core::harness::SignIn::Unknown,
                 note: None,

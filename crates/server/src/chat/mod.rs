@@ -562,17 +562,30 @@ const MAX_WHATSAPP_HOOK_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Maximum allowed clock skew in the future for `received_at_ms` (5 minutes).
 const MAX_WHATSAPP_HOOK_FUTURE_MS: i64 = 5 * 60 * 1000;
 
+/// What became of a webhook that may be WhatsApp's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhatsappHook {
+    /// For another consumer (e.g. Composio).
+    NotOurs,
+    /// Handled, or refused for good.
+    Done,
+    /// Something holds the agents. It has to be handed in again when that ends.
+    Held,
+}
+
 /// Entry point for Connect-relayed WhatsApp webhook payloads (`connect/PROTOCOL.md` §12.6).
-/// Returns `true` if the payload was a WhatsApp webhook (and handled/verified), `false` if it
-/// should be passed to another hook consumer (e.g. Composio).
 pub(crate) async fn maybe_handle_whatsapp_hook(
     state: &AppState,
     received_at_ms: i64,
     raw_body: &[u8],
     signature_header: Option<&str>,
-) -> bool {
+) -> WhatsappHook {
     if !is_whatsapp_webhook(raw_body) {
-        return false;
+        return WhatsappHook::NotOurs;
+    }
+    let _writing = state.backup.access.read().await;
+    if state.engine.agents_held() {
+        return WhatsappHook::Held;
     }
     let now = now_ms();
     if now.saturating_sub(received_at_ms) > MAX_WHATSAPP_HOOK_AGE_MS
@@ -582,11 +595,11 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
             received_at_ms,
             "WhatsApp webhook rejected: stale or out-of-range received_at_ms"
         );
-        return true;
+        return WhatsappHook::Done;
     }
     let Some(sig) = signature_header else {
         tracing::warn!("WhatsApp webhook missing X-Hub-Signature-256 header");
-        return true;
+        return WhatsappHook::Done;
     };
     let Some(bridge) = state
         .store
@@ -594,23 +607,23 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
         .ok()
         .flatten()
     else {
-        return true;
+        return WhatsappHook::Done;
     };
     if !bridge.enabled || !bridge.config.enabled {
-        return true;
+        return WhatsappHook::Done;
     }
     let Some(sealed) = bridge.secrets_sealed.as_deref() else {
-        return true;
+        return WhatsappHook::Done;
     };
     let Ok(key) = state.connectors.key() else {
-        return true;
+        return WhatsappHook::Done;
     };
     let Ok(sec) = open_json::<WhatsappSecrets>(&key, ChatPlatform::Whatsapp, sealed) else {
-        return true;
+        return WhatsappHook::Done;
     };
     if !verify_whatsapp_signature(&sec.app_secret, raw_body, sig) {
         tracing::warn!("WhatsApp webhook rejected: invalid X-Hub-Signature-256");
-        return true;
+        return WhatsappHook::Done;
     }
 
     for inbound in parse_whatsapp_webhook(raw_body) {
@@ -680,7 +693,7 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
             }
         }
     }
-    true
+    WhatsappHook::Done
 }
 
 async fn deliver_reply(
@@ -782,6 +795,8 @@ async fn run_pruner(state: AppState) {
         tokio::select! {
             () = state.shutdown.cancelled() => return,
             _ = tick.tick() => {
+                let _writing=state.backup.access.read().await;
+                if state.engine.agents_held() {continue;}
                 let store = state.store.clone();
                 let _ = tokio::task::spawn_blocking(move || store.prune_chat_bridge_state(now_ms())).await;
             }
@@ -800,6 +815,10 @@ async fn run_event_mirror(state: AppState) {
                     if state.engine.agents_held() => continue,
                 Ok(p) => p,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let _writing = state.backup.access.read().await;
+                    if state.engine.agents_held() {
+                        continue;
+                    }
                     if let Ok(companies) = state.store.list_companies() {
                         for company in companies {
                             sync_company_inbox(&state, &company.id).await;
@@ -810,6 +829,10 @@ async fn run_event_mirror(state: AppState) {
                 Err(broadcast::error::RecvError::Closed) => return,
             }
         };
+        let _writing = state.backup.access.read().await;
+        if state.engine.agents_held() {
+            continue;
+        }
         match published.event {
             Event::RunEvent { .. } => continue,
             Event::InboxUpdated { item } => {
@@ -1241,6 +1264,7 @@ async fn run_telegram_poller(state: AppState) {
                     None,
                 );
                 for upd in updates {
+                    let _writing = state.backup.access.read().await;
                     // The cursor stays, so Telegram gives them out again.
                     if state.engine.agents_held() {
                         break;
@@ -1625,6 +1649,7 @@ async fn run_slack_socket(state: AppState) {
             let Some(event) = parse_socket_envelope(text.as_str()) else {
                 continue;
             };
+            let _writing = state.backup.access.read().await;
             // Not acknowledged, so Slack sends it again.
             if state.engine.agents_held() {
                 break;

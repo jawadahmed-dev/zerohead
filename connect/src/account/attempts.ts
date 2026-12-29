@@ -2,6 +2,7 @@
  * statement reserving the attempt; a successful operation returns its own place. */
 import { APIError } from "better-auth/api";
 import { hmacSha256Hex } from "../crypto/encoding.js";
+import { bump } from "../db/pairing.js";
 import { addressKey } from "../email/limits.js";
 import type { Env } from "../env.js";
 
@@ -67,11 +68,28 @@ export async function settleAttempt(db: D1Database, id: string, wrong: boolean) 
   await db.prepare(sql).bind(id).run();
 }
 
+/** What the attempts at an email address are counted under. */
+export function signInAddress(env: Env, email: string) {
+  return hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${email}`);
+}
+
+/** Each sign-up costs a password hash, also one that is refused. A whole mobile network can stand
+ * behind one address, so the numbers are generous. */
+export async function limitSignUps(env: Env, ip: string | undefined) {
+  const network = await networkOf(env, ip);
+  if (!network) return;
+  const now = Date.now();
+  for (const [name, duration, max] of [["hour", 3_600_000, 20], ["day", DAY, 60]] as const) {
+    const { count, retryAfterMs } = await bump(env.DB, `account:sign-up:${name}:${network}`, now, duration);
+    if (count > max) limited(Math.max(1, Math.ceil(retryAfterMs / 1000)));
+  }
+}
+
 export async function reserveLogin(env: Env, ip: string | undefined, rawEmail: unknown) {
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
   const db = env.DB, now = Date.now();
   const network = await networkOf(env, ip);
-  const address = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${email}`);
+  const address = await signInAddress(env, email);
   const user = await db.prepare(`SELECT id, password_version FROM user WHERE email = ?`).bind(email)
     .first<{ id: string; password_version: number }>();
   const known = user && await knownNetwork(db, user.id, network, now);

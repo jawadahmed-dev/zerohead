@@ -29,5 +29,7 @@ export function limitNote(
     case "http":
     case "process":
       return null;
+    default:
+      return "Counts toward your budgets when the tool reports a price in dollars. Any other run is charged an estimate.";
   }
 }

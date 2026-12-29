@@ -408,6 +408,11 @@ fn needs_zerohead(approval: &Approval) -> bool {
         // Allow once, Always allow and No are three answers, and the whole brief has to be read.
         || approval.kind == zerohead_core::ASK_BOT_KIND
         || (approval.handoff.is_some() && approval.external.is_some())
+        // Every word of what a tool wants to do has to be read, and a message has room for some.
+        || approval
+            .external
+            .as_ref()
+            .is_some_and(|call| call.connector_id.as_str() == zerohead_store::TOOL_ACTION)
         || approval
             .hire
             .as_ref()
@@ -1677,6 +1682,7 @@ fn build_status_summary(state: &AppState) -> Result<String, String> {
                             | AdapterKind::Cursor
                             | AdapterKind::Pi
                             | AdapterKind::Antigravity
+                            | AdapterKind::Acp(_)
                     )
                     && !connected_harnesses.contains(&a.adapter)
             })

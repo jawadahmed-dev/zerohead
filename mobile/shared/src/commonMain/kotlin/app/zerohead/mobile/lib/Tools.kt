@@ -11,11 +11,27 @@ import kotlinx.serialization.json.contentOrNull
 
 /* What agents need from the computer, as `web/src/lib/{harness,openrouter,triggers,appSignIn}.ts`. */
 
-private val HARNESS_ADAPTERS = setOf("claude_code", "codex", "cursor", "opencode", "pi", "antigravity")
+/** A program the owner named by its path. zerohead knows nothing about it. */
+const val OTHER_PROGRAM = "acp_other"
+
+/** Everything that runs agents but a web service or a script. */
+fun isAgentTool(adapter: String): Boolean = adapter in ADAPTER_LABELS && adapter != "http" && adapter != "process"
+
+/** The tools one adapter drives. They have the same few settings, and can ask before they do something. */
+fun canAskFirst(adapter: String): Boolean = adapter.startsWith("acp_")
+
+/** The tools to choose from: those everybody can have, and of the newer ones those that are connected, or [current]. */
+fun toolsToOffer(tools: List<HarnessInfo>?, current: String? = null): List<String> = toolSpecs.keys.filter { kind ->
+    !canAskFirst(kind) || kind == current || tools.orEmpty().any { it.harness == kind && it.state == "connected" }
+}
+
+/** A tool's name. A program the owner named goes by the name it gives itself. */
+fun toolName(adapter: String, tools: List<HarnessInfo>?): String =
+    (if (adapter == OTHER_PROGRAM) tools?.firstOrNull { it.harness == adapter }?.label else null) ?: adapterLabel(adapter)
 
 /** The tool an agent waits for, or null. Unknown is not waiting. */
 fun waitingFor(agent: Agent, tools: List<HarnessInfo>?): HarnessInfo? =
-    tools?.takeIf { agent.adapter in HARNESS_ADAPTERS }?.firstOrNull { it.harness == agent.adapter }?.takeIf { it.state != "connected" }
+    tools?.takeIf { isAgentTool(agent.adapter) }?.firstOrNull { it.harness == agent.adapter }?.takeIf { it.state != "connected" }
 
 /** The tools whose own words for a missing sign-in are known. The others run on keys. */
 private val SIGNS_IN = setOf("claude_code", "codex", "cursor", "antigravity")
@@ -25,11 +41,26 @@ private val SIGNED_OUT = Regex(
 )
 
 /** Whether a run failed because its tool is not signed in, by the words of the tool. */
-fun saysSignedOut(adapter: String?, error: String?): Boolean = error != null && adapter in SIGNS_IN && SIGNED_OUT.containsMatchIn(error)
+fun saysSignedOut(adapter: String?, error: String?): Boolean = error != null && (adapter in SIGNS_IN || adapter?.let(::canAskFirst) == true) && SIGNED_OUT.containsMatchIn(error)
 
 /** What to do about a tool that zerohead cannot sign him in to. */
-fun signInAdvice(tool: HarnessInfo): String? = if (tool.check?.signIn != "not_signed_in") null else
-    "${tool.label} is not signed in, so your bots cannot answer with it yet. On the computer, open a terminal, type ${tool.program} and sign in. Then press Check again under Details."
+fun signInAdvice(tool: HarnessInfo): String? = if (tool.check?.signIn != "not_signed_in") null
+else if (tool.program.isEmpty()) "${tool.label} is not signed in, so your bots cannot answer with it yet. Sign in to it on the computer, the way its maker says. Then press Check again under Details."
+else "${tool.label} is not signed in, so your bots cannot answer with it yet. On the computer, open a terminal, type ${tool.program} and sign in. Then press Check again under Details."
+
+/** Whether the owner can be offered a sign-in: it is missing, or the tool cannot say. */
+fun offersSignIn(tool: HarnessInfo): Boolean =
+    tool.check?.signIn == "not_signed_in" || tool.canSignIn && canAskFirst(tool.harness) && tool.check?.signIn == "unknown"
+
+/** What a tool can do, as far as it said. */
+fun abilityWords(tool: HarnessInfo): String? = tool.abilities?.let {
+    listOf(if (it.pictures) "It can look at pictures." else "It cannot look at pictures.",
+        if (it.goesOn) "It can go on with a conversation of before." else "It begins each run anew. zerohead tells it what was said before.").joinToString(" ")
+}
+
+/** The words behind the path of a program: one for each space, and what is in quotes stays together. */
+fun wordsBehind(text: String): List<String> =
+    Regex("\"([^\"]*)\"|(\\S+)").findAll(text).map { it.groupValues[1].ifEmpty { it.groupValues[2] } }.filter(String::isNotBlank).toList()
 
 /** The tool a first bot answers with: a connected one, and one known to be signed out only when there is no other. */
 fun firstTool(tools: List<HarnessInfo>?): HarnessInfo? {

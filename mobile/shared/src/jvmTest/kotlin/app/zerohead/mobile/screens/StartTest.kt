@@ -11,7 +11,7 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.rpc.RpcClient
 import app.zerohead.mobile.screens.start.ReachScreen
-import app.zerohead.mobile.screens.start.SignInScreen
+import app.zerohead.mobile.screens.start.PairScreen
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +36,7 @@ class StartTest {
     }
 
     @Test
-    fun signIn() = everyLook("sign-in", { SignInScreen(account, "Test phone") }) {
+    fun aCodeOfAnOlderComputer() = everyLook("pair", { PairScreen(account, "Test phone") {} }) {
         see("Enter your pairing code")
         press("Pair this phone")
         see("Type the code your computer shows.")
@@ -44,7 +44,7 @@ class StartTest {
 
     private fun phone(paired: Boolean): Phone {
         val signIn = SignIn("token", computer = ConnectComputer("k", "Studio Mac"), email = "jo@acme.example".takeIf { !paired })
-        return Phone(account, Stage.Open(signIn, signIn.computer!!, Computer(RpcClient { TableComputer(emptyMap()) })), "0.1.0", Appearance(platform.settings))
+        return Phone(account, Stage.Open(signIn, signIn.computer!!, Computer(RpcClient { TableComputer(emptyMap()) })), "0.1.0", Appearance(platform.settings), platform)
     }
 
     @Test
