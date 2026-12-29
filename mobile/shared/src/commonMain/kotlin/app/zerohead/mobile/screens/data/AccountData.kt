@@ -28,8 +28,8 @@ class AccountData(private val account: Account, private val beside: ServerBeside
             val member = account.member ?: return@stay
             // What a try before this one signed, and the computer did not hear of.
             beside?.let { member.attach(it) }
-            // One that may not approve would only wait here. There is a screen of its own for that.
-            if (!member.state.value.mayApprove) throw AccountProblem("Another device of yours has to approve this computer first. Open Account and devices, and add this computer there.")
+            // One that may not approve would only wait here.
+            if (!member.state.value.mayApprove) throw AccountProblem("This device cannot approve others, so it cannot do this alone. On a device of yours that can, open Account and devices and choose “Let it approve others” for this one.")
             val _ = account.addThisComputer()
         }
     }
