@@ -8,6 +8,8 @@ import type { Env } from "../src/env.js";
 import { runMarketingCron, sendConfirmation, syncOutbox } from "../src/marketing/resend.js";
 import type { ResendFetch } from "../src/email/send.js";
 import { BASE_URL, extractSessionCookie } from "./helpers.js";
+import { hexDecode } from "../src/crypto/encoding.js";
+import { fixture, identity, join } from "./trust-helpers.js";
 
 // Email about zerohead with the email service set up (plan/18 §4, §5). Nothing here leaves the
 // test: Resend is a stand-in behind an injected `fetch`, and every secret is made up as it runs.
@@ -208,6 +210,68 @@ async function fiveMinutesLater(userId: string): Promise<void> {
     .bind(`marketing:account:5m:${userId}`)
     .run();
 }
+
+/** The three calls about the choice, with a credential and no session. */
+function asks(call: Call, credential: string) {
+  const headers = { Authorization: `Bearer ${credential}`, "Content-Type": "application/json", "CF-Connecting-IP": ip() };
+  return {
+    read: () => call("/v1/me/marketing", { headers }),
+    choose: (optIn: boolean) => call("/v1/me/marketing", { method: "PUT", headers, body: JSON.stringify({ opt_in: optIn }) }),
+    again: () => call("/v1/me/marketing/resend", { method: "POST", headers }),
+  };
+}
+
+async function refusedAll(call: Call, credential: string, code: string) {
+  const ask = asks(call, credential);
+  for (const res of [await ask.read(), await ask.choose(true), await ask.choose(false), await ask.again()]) {
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe(code);
+  }
+}
+
+describe("Email about zerohead: a device in the account's list", () => {
+  it("chooses and asks for the email again with its own credential, also when it may not approve", async () => {
+    const { user, email, first, begin, list, add } = await fixture();
+    await begin();
+    const phone = await identity("Phone");
+    await add(list, phone);
+    const resend = resendStandIn();
+    const call = service(resend);
+    const ask = asks(call, phone.token);
+    expect(((await (await ask.read()).json()) as Answer).marketing).toEqual({ status: "off", changed_at: expect.anything(), can_send: true });
+    expect(await (await ask.choose(true)).json()).toMatchObject({ marketing: { status: "pending" }, confirmation: "sent" });
+    expect(resend.emails.map((sent) => sent.to)).toEqual([email]);
+    expect((await ask.again()).status).toBe(429);
+    await fiveMinutesLater(user);
+    expect(await (await ask.again()).json()).toMatchObject({ confirmation: "sent" });
+    // Another device sees the same choice, and the link in the email is still what turns it on.
+    expect(((await (await asks(call, first.token).read()).json()) as Answer).marketing.status).toBe("pending");
+    expect(await press(call, linkToken(resend, email))).toBe("confirmed");
+    expect((await ask.again()).status).toBe(409);
+    expect(await (await ask.choose(false)).json()).toMatchObject({ marketing: { status: "off" }, confirmation: null });
+    expect(await status(user)).toBe("off");
+  });
+
+  it("refuses a removed device, a computer, a ticket and a stranger, and changes nothing for them", async () => {
+    const { user, first, begin, list, add, host, call: ask } = await fixture();
+    await begin();
+    const phone = await identity("Phone");
+    const added = await add(list, phone);
+    const resend = resendStandIn();
+    const call = service(resend);
+    expect((await asks(call, phone.token).read()).status).toBe(200);
+    const removed = await first.sign(5, join(1, hexDecode(phone.id)), added.list);
+    await ask(first.token, "trust/entries", { entries: [removed.entry] });
+    await refusedAll(call, phone.token, "device_removed");
+    const waiting = await host(first.token);
+    await refusedAll(call, waiting.credential, "unauthenticated");
+    await refusedAll(call, (await identity()).token, "unauthenticated");
+    const { ticket } = await ask(first.token, "approvals", { commitment: first.hash, kind: "host", name: "Host", platform: "test" }, 201);
+    await refusedAll(call, ticket, "unauthenticated");
+    expect(await status(user)).not.toBe("pending");
+    expect(resend.calls).toEqual([]);
+  });
+});
 
 describe("Email about zerohead: double opt-in", () => {
   it("a tick at sign-up is pending, sends one email with a link, and adds no contact", async () => {

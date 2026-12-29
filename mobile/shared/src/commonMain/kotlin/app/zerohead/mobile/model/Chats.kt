@@ -314,30 +314,6 @@ data class HandoffView(
 )
 
 @Serializable
-data class ChatFilesView(
-    val revision: Long,
-    @SerialName("company_read") val companyRead: Boolean,
-    val files: List<ChatBotFile>,
-)
-
-@Serializable
-data class ChatBotFile(
-    val path: String,
-    val approved: String,
-    val state: String,
-    val observed: String? = null,
-    val diff: String? = null,
-    val shortened: Boolean = false,
-    val problem: String? = null,
-    @SerialName("review_id") val reviewId: String? = null,
-    @SerialName("observed_hash") val observedHash: String? = null,
-    val proposal: ChatFileProposal? = null,
-)
-
-@Serializable
-data class ChatFileProposal(@SerialName("review_id") val reviewId: String, val text: String, val message: String)
-
-@Serializable
 data class ChatRoutine(
     val id: String, val title: String, val paused: Boolean,
     @SerialName("agent_id") val agentId: String,

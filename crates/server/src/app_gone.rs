@@ -8,7 +8,8 @@
 //! Every doubt means that nothing happens: [`Seen::Unsure`] ends a wait that had begun. What each
 //! look can tell is in `zerohead_runner::platform::app_place`, what the time can tell is here.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -103,6 +104,55 @@ fn came_on_time(last: Clock, now: Clock, look: Duration) -> bool {
     steady <= look + SLACK && apart <= SLACK.as_millis()
 }
 
+/// The sessions that signed in with the token of `access.json`, which only programs of this user on
+/// this computer can read. The app keeps one for as long as it runs, also with its window closed.
+/// So while there is one the app is not gone, wherever its file is now.
+#[derive(Clone, Default)]
+pub(crate) struct OpenApps(Arc<Mutex<Sessions>>);
+
+#[derive(Default)]
+struct Sessions {
+    next: u64,
+    since: HashMap<u64, Instant>,
+}
+
+/// One of them, until it is dropped.
+pub(crate) struct OpenApp {
+    apps: OpenApps,
+    id: u64,
+}
+
+impl OpenApps {
+    pub(crate) fn enter(&self) -> OpenApp {
+        let mut sessions = self.lock();
+        let id = sessions.next;
+        sessions.next += 1;
+        sessions.since.insert(id, Instant::now());
+        drop(sessions);
+        OpenApp {
+            apps: self.clone(),
+            id,
+        }
+    }
+
+    /// Whether one is open that has been for `long`. A command such as `zerohead tasks` is such a
+    /// session for a second. One that a script runs again and again must not keep a service that
+    /// nobody uses.
+    fn open_for(&self, long: Duration) -> bool {
+        self.lock().since.values().any(|at| at.elapsed() >= long)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Sessions> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for OpenApp {
+    fn drop(&mut self) {
+        self.apps.lock().since.remove(&self.id);
+    }
+}
+
 /// Looks once a minute, for as long as the server runs. Does nothing unless this process is the
 /// main one of a service that the app made.
 pub(crate) async fn watch(state: AppState) {
@@ -131,7 +181,7 @@ pub(crate) async fn watch(state: AppState) {
                 return;
             }
         }
-        let seen = looks.ask(look(&state, &unit)).await;
+        let seen = looks.ask(look(&state, &unit, timing)).await;
         given_up &= seen != Seen::There;
         // After the look, which may have waited for a disk.
         let now = Clock {
@@ -165,18 +215,39 @@ pub(crate) async fn watch(state: AppState) {
 
 /// An update or a saved copy that is under way comes first, whatever became of the app: the look
 /// is then a doubt.
-fn look(state: &AppState, unit: &Arc<dyn Unit>) -> impl FnOnce() -> Seen + Send + use<> {
-    let (unit, store, updates) = (unit.clone(), state.store.clone(), state.updates.clone());
+fn look(
+    state: &AppState,
+    unit: &Arc<dyn Unit>,
+    timing: Timing,
+) -> impl FnOnce() -> Seen + Send + use<> {
+    let (store, updates) = (state.store.clone(), state.updates.clone());
+    let app = look_for_app(state, unit, timing);
     move || {
         let going = updates.busy_itself()
             || zerohead_backup::pending(store.root())
             || !store
                 .update_state()
                 .is_ok_and(|state| !state.phase.is_in_progress());
-        if going {
+        if going { Seen::Unsure } else { app() }
+    }
+}
+
+/// An app that is open is here. Its file may have been moved meanwhile, as people do with an
+/// AppImage in Downloads.
+fn look_for_app(
+    state: &AppState,
+    unit: &Arc<dyn Unit>,
+    timing: Timing,
+) -> impl FnOnce() -> Seen + Send + use<> {
+    let (unit, open) = (unit.clone(), state.open_apps.clone());
+    let home = state.store.root().to_owned();
+    move || {
+        // Half a look: longer than any command that does not wait for a person, and short enough
+        // for an app that came back after this server was started again.
+        if open.open_for(timing.look / 2) {
             Seen::Unsure
         } else {
-            unit.see_app(store.root())
+            unit.see_app(&home)
         }
     }
 }
@@ -238,6 +309,10 @@ async fn remove(
     while hold.runs_going() > 0 && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // Runs may have taken minutes to end.
+    if looks.ask(look_for_app(state, unit, timing)).await != Seen::Gone {
+        return Ending::NotNow;
+    }
     let started = with_unit(unit, {
         let home = state.store.root().to_owned();
         move |unit| unit.start_remover(&home)
@@ -256,8 +331,7 @@ async fn remove(
             }
         }
         // The helper looks for itself as well, and changes nothing when the app is back.
-        let (unit, home) = (unit.clone(), state.store.root().to_owned());
-        if looks.ask(move || unit.see_app(&home)).await != Seen::Gone {
+        if looks.ask(look_for_app(state, unit, timing)).await != Seen::Gone {
             break Ending::NotNow;
         }
         if tokio::time::Instant::now() >= until {

@@ -1,7 +1,12 @@
 //! The data-directory contract shared by the app, export and explicit removal. Exact names,
 //! including case. A prefix alone is never enough to identify a previous installation.
+//!
+//! A line has the scope, the kind, what an export does with it, and the names. `common-` before a
+//! kind marks names that anybody could give a folder or a file of their own ([`common`]).
 
 const TABLE: &str = include_str!("../../../contract/data-names.txt");
+
+const COMMON: &str = "common-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -15,6 +20,7 @@ fn names(scope: &str, kind: &str, action: &str) -> Vec<&'static str> {
         .filter_map(|line| {
             let mut fields = line.split_ascii_whitespace();
             let (s, k, a) = (fields.next()?, fields.next()?, fields.next()?);
+            let k = k.strip_prefix(COMMON).unwrap_or(k);
             (s == scope && (kind.is_empty() || k == kind) && (action.is_empty() || a == action))
                 .then_some(fields)
         })
@@ -93,12 +99,50 @@ pub fn ours_of_company(name: &str) -> Option<Kind> {
     fixed("company", name)
 }
 
+/// A name in the data folder that is zerohead's, but that anybody could have given. What is inside
+/// the folder of a company is in a place that nobody else makes, so nothing there is marked.
+pub fn common(name: &str) -> bool {
+    TABLE.lines().any(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        fields.next() == Some("home")
+            && fields.next().is_some_and(|kind| kind.starts_with(COMMON))
+            && fields.skip(1).any(|marked| marked == name)
+    })
+}
+
+#[test]
+fn only_marked_names_are_common_and_each_name_is_there_once() {
+    for name in [
+        "patches", "tmp", "logs", "updates", "skills", "voice", "browser", "chats", "app.json",
+    ] {
+        assert!(common(name) && ours(name).is_some(), "{name}");
+    }
+    for name in [
+        "companies",
+        "connector.key",
+        "skills-pending",
+        "local",
+        "home",
+        "mine",
+    ] {
+        assert!(!common(name), "{name}");
+    }
+    for scope in ["home", "company"] {
+        let mut all = names(scope, "", "");
+        let before = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), before, "{scope}");
+    }
+}
+
 #[test]
 fn catalog_and_removal_agree_on_every_name() {
     for line in TABLE.lines() {
         let mut fields = line.split_ascii_whitespace();
         let scope = fields.next().unwrap();
         let kind = fields.next().unwrap();
+        let kind = kind.strip_prefix(COMMON).unwrap_or(kind);
         let action = fields.next().unwrap();
         for name in fields {
             let example = match name {

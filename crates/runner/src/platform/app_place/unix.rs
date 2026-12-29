@@ -79,6 +79,15 @@ pub(super) fn look(data: &Path) -> Seen {
     missing(&last.at, &last.disk, data)
 }
 
+pub(super) fn forget(data: &Path) {
+    let _ = std::fs::remove_file(data.join(SEEN_FILE));
+    // Other programs have a file of this name too, and the data may be in the folder of a project.
+    let app = data.join(APP_FILE);
+    if read::<Said>(&app).is_some() {
+        let _ = std::fs::remove_file(app);
+    }
+}
+
 /// `None` for whatever this version does not know, and for a path of another system.
 fn read_said(data: &Path) -> Option<Said> {
     let said = read::<Said>(&data.join(APP_FILE))?;
@@ -356,6 +365,12 @@ mod tests {
         forget(&place.path("data"));
         assert!(!kept.exists());
         assert_eq!(place.look(), Seen::Unsure);
+        // A file of the same name that the app did not write.
+        let app_file = place.path("data").join(APP_FILE);
+        assert!(!app_file.exists());
+        place.write(serde_json::json!({ "expo": { "name": "Shop" } }));
+        forget(&place.path("data"));
+        assert!(app_file.exists());
     }
 
     #[test]
