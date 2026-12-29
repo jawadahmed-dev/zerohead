@@ -1,13 +1,27 @@
 package app.zerohead.mobile.screens.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,19 +30,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
+import app.zerohead.mobile.data.SpendingChanges
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.data.settings
-import app.zerohead.mobile.data.SpendingChanges
 import app.zerohead.mobile.data.usage
+import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.findSettings
 import app.zerohead.mobile.lib.windowsLeft
@@ -55,6 +76,13 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
         TOOLS -> "Agent tools, browser, project trackers, voice, OpenRouter and Composio."
         NOTIFICATIONS -> "Alerts on this phone and the chat bridge."
         DEVICES -> "Connection state, this phone, Connect and paired devices."
+    }
+
+    /** The same in the desktop app. */
+    val aboutHere: String get() = when (this) {
+        NOTIFICATIONS -> "Alerts on this computer and the chat bridge."
+        DEVICES -> "The connection, and what reaches this computer from elsewhere."
+        else -> about
     }
 
     companion object {
@@ -91,6 +119,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val left = windowsLeft(usage.value.orEmpty(), here.all.now)
     var search by rememberSaveable { mutableStateOf("") }
     val desk = Zh.desk
+    var rail by remember { mutableStateOf(desk) }
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
@@ -128,12 +157,17 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("operator") { Advanced(open = anchor == "operator") { OperatorCard(here) } },
         )
         SettingsSection.NOTIFICATIONS -> listOfNotNull(
-            SettingsItem("notifications") { NotificationsCard(here) }.takeIf { !desk },
+            SettingsItem("notifications") { if (desk) ThisComputerNotices(here) else NotificationsCard(here) },
             SettingsItem("chat-bridge") { ChatBridgeCard(here) },
         )
-        SettingsSection.DEVICES -> listOfNotNull(
+        SettingsSection.DEVICES -> if (desk) listOf(
             SettingsItem("connection") { ConnectionCard(here) },
-            SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
+            // The card "Account and devices" of the sign-in goes here, in place of the two under it.
+            SettingsItem("remote-access") { RemoteAccessCard(here) },
+            SettingsItem("paired-devices") { PairedDevicesCard(here) },
+        ) else listOf(
+            SettingsItem("connection") { ConnectionCard(here) },
+            SettingsItem("this-device") { ThisPhoneCard(here) },
             SettingsItem("pair-device") { PairDeviceCard() },
             SettingsItem("remote-access") { RemoteAccessCard(here) },
             SettingsItem("other-computers") { OtherComputersCard() },
@@ -144,7 +178,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val found = if (search.isBlank()) null else findSettings(search, visible.associate { it.id to it.label }, buildSet {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (left.isEmpty()) add("subscriptions")
-        if (desk) addAll(listOf("notifications", "this-device"))
+        if (desk) addAll(listOf("this-device", "pair-device", "other-computers"))
     })
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }
     var cardHeight by remember(anchor) { mutableIntStateOf(0) }
@@ -154,11 +188,13 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     LaunchedEffect(section, anchor, anchoredIndex, backRow) {
         if (anchoredIndex >= 0) {
             snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
-            state.scrollToItem(anchoredIndex + 2 + backRow)
+            state.scrollToItem(anchoredIndex + if (rail) 1 else 2 + backRow)
         } else state.scrollToItem(0)
     }
-    Screen(back, state = state) {
-        item("settings-title") {
+    val label: (String, String) -> String = { card, name -> if (desk && card == "notifications") "Notifications on this computer" else name }
+    val choose: (SettingsSection) -> Unit = { next -> open = next.id; anchor = null; search = "" }
+    val draw: @Composable () -> Unit = { Screen(if (rail) null else back, state = state) {
+        if (!rail) item("settings-title") {
             Say("Settings")
             Input(search, { search = it }, "Search settings", Modifier.padding(top = 12.dp), placeholder = "Search settings")
         }
@@ -167,7 +203,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
                 Note(if (found.isEmpty()) "No setting matches “${search.trim()}”." else "${found.size} ${if (found.size == 1) "setting" else "settings"}", Modifier.padding(vertical = 14.dp))
                 if (found.isNotEmpty()) ListCard {
                     found.forEachIndexed { at, entry ->
-                        ListRow(entry.label, SettingsSection.of(entry.section).label, {
+                        ListRow(label(entry.card, entry.label), SettingsSection.of(entry.section).label, {
                             open = entry.section
                             anchor = entry.card
                             search = ""
@@ -178,10 +214,9 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             return@Screen
         }
         item("settings-tabs") {
-            Tabs(visible.map { Option(it, it.label) to it.icon }, section, { next -> open = next.id; anchor = null },
-                Modifier.padding(top = 14.dp, bottom = 2.dp))
-            SettingsLabel(section.label, Modifier.padding(top = 14.dp))
-            Note(section.about, color = Zh.colors.textSecondary)
+            if (!rail) Tabs(visible.map { Option(it, it.label) to it.icon }, section, choose, Modifier.padding(top = 14.dp, bottom = 2.dp))
+            SettingsLabel(section.label, Modifier.padding(top = if (rail) 0.dp else 14.dp))
+            Note(if (desk) section.aboutHere else section.about, color = Zh.colors.textSecondary)
         }
         if (section == SettingsSection.COMPANY && cards.isEmpty()) {
             item {
@@ -203,6 +238,41 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             item("card-anchor-space") {
                 val tail = (state.layoutInfo.viewportSize.height - cardHeight).coerceAtLeast(0)
                 Spacer(Modifier.height(with(LocalDensity.current) { tail.toDp() }))
+            }
+        }
+    } }
+    if (!desk) draw()
+    else BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Decided here and used above, so a resize draws it once more.
+        val room = maxWidth >= 760.dp
+        SideEffect { rail = room }
+        if (!room) draw() else Row(Modifier.fillMaxSize()) {
+            Rail(visible, section.takeIf { found == null }, search, { search = it }, back, choose)
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Zh.colors.line))
+            Box(Modifier.weight(1f)) { draw() }
+        }
+    }
+}
+
+/** The parts of Settings beside what is in them. The search is over all of them. */
+@Composable
+private fun Rail(sections: List<SettingsSection>, now: SettingsSection?, search: String, onSearch: (String) -> Unit, back: (() -> Unit)?, open: (SettingsSection) -> Unit) = Column(
+    Modifier.width(236.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 14.dp, top = 24.dp, bottom = 20.dp), Arrangement.spacedBy(4.dp),
+) {
+    if (back != null) BackLink(onBack = back)
+    Text("Settings", Modifier.padding(start = 8.dp, bottom = 8.dp).semantics { heading() }, Zh.type.ticketTitle)
+    Input(search, onSearch, "Search settings", Modifier.padding(bottom = 10.dp), placeholder = "Search settings")
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(2.dp)) {
+        for (section in sections) {
+            val on = section == now
+            val ink = if (on) Zh.colors.text else Zh.colors.textSecondary
+            Row(
+                Modifier.fillMaxWidth().clip(ControlShape).background(if (on) Zh.colors.current else androidx.compose.ui.graphics.Color.Transparent)
+                    .pointerHoverIcon(PointerIcon.Hand).selectable(on, role = Role.Tab) { open(section) }.heightIn(min = 38.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            ) {
+                Icon(section.icon, size = 16.dp, color = if (on) ink else Zh.colors.textMuted)
+                Text(section.label, Modifier.weight(1f), Zh.type.button.copy(fontWeight = FontWeight(if (on) 600 else 400)), ink)
             }
         }
     }

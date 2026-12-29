@@ -156,11 +156,13 @@ fun Check(
     modifier: Modifier = Modifier,
     hint: String? = null,
     enabled: Boolean = true,
+    /** What a screen reader says where the label is only clear beside something else. */
+    said: String? = null,
 ) {
     val colors = Zh.colors
     Column(modifier.alpha(if (enabled) 1f else 0.6f)) {
         Row(
-            Modifier.clip(ControlShape).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked).heightIn(min = Finger).padding(vertical = 5.dp),
+            Modifier.clip(ControlShape).toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChecked).then(if (said != null) Modifier.semantics { contentDescription = said } else Modifier).heightIn(min = Finger).padding(vertical = 5.dp),
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {

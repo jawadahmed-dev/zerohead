@@ -1,6 +1,12 @@
 package app.zerohead.mobile.screens.connectors
 
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.theme.Zh
 import androidx.compose.runtime.saveable.rememberSaveable
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.agoWords
@@ -160,7 +166,20 @@ private fun ConnectorTools(here: Here, connector: Connector, result: ConnectorTo
     for (readOnly in listOf(true, false)) {
         val group = matches.filter { it.readOnly == readOnly }.sortedBy { it.name }
         if (group.isNotEmpty()) Label(if (readOnly) "Read" else "Write")
-        group.forEach { tool ->
+        if (Zh.desk) group.forEach { tool ->
+            val on = tool.name !in disabled
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), Arrangement.spacedBy(18.dp), androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    Text(tool.name, style = Zh.type.button, color = if (on) Zh.colors.text else Zh.colors.textMuted)
+                    if (descriptions) Note(tool.description.take(500))
+                }
+                Check("Use", on, { update(if (it) disabled - tool.name else disabled + tool.name) }, enabled = canChange && !work.busy, said = "Use ${tool.name}")
+                Check("Ask me first", connector.approval.asks(tool.name), { ask ->
+                    work.run { api.approval(connector.id, tool.name, ask); here.all.connectors.refresh() }
+                }, enabled = canChange && !work.busy && on, said = "${tool.name} needs my approval")
+            }
+            Hairline()
+        } else group.forEach { tool ->
             Card {
                 Text(tool.name)
                 if (descriptions) Note(tool.description.take(500))

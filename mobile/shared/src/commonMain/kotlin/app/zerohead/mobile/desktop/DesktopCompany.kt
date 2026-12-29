@@ -43,6 +43,7 @@ import app.zerohead.mobile.screens.inbox.InboxScreen
 import app.zerohead.mobile.screens.library.LibraryScreen
 import app.zerohead.mobile.screens.search.CaptureRoute
 import app.zerohead.mobile.screens.search.SearchRoute
+import app.zerohead.mobile.screens.settings.UpdateLine
 import app.zerohead.mobile.screens.tasks.NewTaskRoute
 import app.zerohead.mobile.screens.tasks.RunsScreen
 import app.zerohead.mobile.screens.tasks.TasksScreen
@@ -127,6 +128,7 @@ internal fun DesktopCompany(
                 Column(Modifier.weight(1f).fillMaxHeight().semantics { isTraversalGroup = true }) {
                     Notices(rememberNotice(connection), computer.rpc::retryNow)
                     TelemetryNotice(computer, levels, telemetry, sections)
+                    UpdateLine(computer, levels)
                     val section = sections.now
                     kept.SaveableStateProvider(section.name) {
                         val nav = rememberNavController()
