@@ -72,7 +72,7 @@ $once = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 $beside = "$env:LOCALAPPDATA\Programs\.zerohead-setup1"
 $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk"
 $shell = New-Object -ComObject WScript.Shell
-function From($folder) { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
+function Within($folder) { Get-Process | Where-Object { $_.Path -like "$folder\*" } }
 function Files { (Get-ChildItem $app -File -Recurse | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
 function Login {
     $said = (Get-ItemProperty $once -ErrorAction SilentlyContinue).'zerohead-repair'
@@ -88,18 +88,18 @@ function Cut($point, $reached) {
     if (!$there -or $process.HasExited) { throw "Not cut short: $point" }
     taskkill /F /T /PID $process.Id | Out-Null
     $process.WaitForExit()
-    if (!(Until 30 { !(From $beside) })) { throw 'The new app still runs' }
+    if (!(Until 30 { !(Within $beside) })) { throw 'The new app still runs' }
     Write-Host "Cut short $point. The app is there: $(Test-Path $app)"
 }
 Cut 'while it unpacks' { Test-Path "$beside\new\runtime" }
 if ((Files) -cne $old) { $problems += 'A setup that was cut short while it unpacked changed the old app' }
-Cut 'while the new app is tried' { From "$beside\new" }
+Cut 'while the new app is tried' { Within "$beside\new" }
 if ((Files) -cne $old) { $problems += 'A setup that was cut short while it tried the new app changed the old one' }
 # Something that stands in the new folder keeps it from being moved, so the setup waits between the two moves.
 foreach ($repair in 'login','setup') {
     $script:holds = $null
     Cut "between the two moves, before the next $repair" {
-        if (!$script:holds -and (From "$beside\new")) { $script:holds = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory "$beside\new\app" -PassThru -WindowStyle Hidden }
+        if (!$script:holds -and (Within "$beside\new")) { $script:holds = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory "$beside\new\app" -PassThru -WindowStyle Hidden }
         !(Test-Path $app)
     }
     $holds.Kill(); $holds.WaitForExit()
