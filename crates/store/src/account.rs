@@ -2,7 +2,7 @@
 //! (`plan/61`). Nothing here checks an entry: the caller verified the whole chain before it stores
 //! one (`zerohead-trust`). The credential and the private key are in the server's private file.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use zerohead_core::{AgentsHold, DeviceId, HoldReason, enum_str, now_ms};
@@ -37,7 +37,6 @@ pub struct AccountRow {
     /// Hex, as every hash here.
     pub list_id: String,
     pub other_list: Option<String>,
-    pub branch_seen_at: Option<i64>,
 }
 
 /// The account and list the data was used with last, also after signing out.
@@ -60,6 +59,9 @@ pub struct NewAccount<'a> {
     pub head: &'a str,
     pub epoch: u32,
     pub entries: &'a [Vec<u8>],
+    /// The link this computer had with the same account. When this is its first list, the devices
+    /// it knew through that link go on working.
+    pub linked_as: Option<&'a str>,
     /// The agreement keys of the devices in the list now, and of all that were ever in it.
     pub listed: &'a HashSet<Vec<u8>>,
     pub ever: &'a HashSet<Vec<u8>>,
@@ -75,9 +77,13 @@ pub struct TrustStep<'a> {
     /// The number of the first of `entries`.
     pub first: u32,
     pub entries: &'a [Vec<u8>],
+    /// The person chose between two versions: this is the hash of the first entry of the other
+    /// one. `entries` then take the place of what is here from `first` on.
+    pub rejects: Option<&'a str>,
     pub head: &'a str,
-    pub state: Option<AccountRowState>,
+    pub state: AccountRowState,
     pub holds: &'a [HoldChange],
+    /// The keys that may come in now.
     pub listed: &'a HashSet<Vec<u8>>,
     pub ever: &'a HashSet<Vec<u8>>,
 }
@@ -143,6 +149,33 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The entries of the other version of the list, from the place on where it differs.
+    pub fn trust_branch(&self) -> Result<Vec<Vec<u8>>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare("SELECT entry FROM trust_branch ORDER BY number")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn trust_rejected(&self) -> Result<HashSet<String>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare("SELECT hash FROM trust_rejected")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The devices this computer knew before it had a list, by their ID, with the key each has to
+    /// have.
+    pub fn devices_from_before(&self) -> Result<HashMap<String, Vec<u8>>> {
+        let conn = self.conn();
+        let mut statement = conn.prepare(
+            "SELECT connect_device_id, before_key FROM connect_devices
+             WHERE before_key IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Attaches this server to an account, in place of any other. What held the agents because
     /// of the account before ends. Returns the entries of the device list that went.
     pub fn attach_account(&self, new: &NewAccount<'_>) -> Result<Vec<DeviceId>> {
@@ -150,8 +183,25 @@ impl Store {
         let now = now_ms();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM account", [])?;
-        tx.execute("DELETE FROM trust_entries", [])?;
+        drop_list(&tx)?;
+        let last: Option<String> = tx
+            .query_row("SELECT list_id FROM account_last", [], |row| row.get(0))
+            .optional()?
+            .flatten();
+        match last {
+            None => {
+                tx.execute(
+                    "UPDATE connect_devices SET before_key = public_key, updated_at = ?2
+                     WHERE computer_id = ?1 AND public_key IS NOT NULL
+                       AND listed_key IS NULL AND refused_at IS NULL",
+                    params![new.linked_as, now],
+                )?;
+            }
+            Some(last) if last != new.list_id => {
+                tx.execute("UPDATE connect_devices SET before_key = NULL", [])?;
+            }
+            Some(_) => {}
+        }
         tx.execute(
             "INSERT INTO account (one, state, service, account_id, email, computer_id, list_id,
                                   created_at, updated_at)
@@ -165,7 +215,7 @@ impl Store {
                 now
             ],
         )?;
-        insert_entries(&tx, 0, new.entries, now)?;
+        insert_entries(&tx, "trust_entries", 0, new.entries, now)?;
         tx.execute(
             "INSERT OR REPLACE INTO account_last (one, account_id, list_id, head) VALUES (1, ?1, ?2, ?3)",
             params![new.account_id, new.list_id, new.head],
@@ -184,24 +234,27 @@ impl Store {
         Ok(gone)
     }
 
-    /// Stores entries that follow the newest one. An entry is never replaced: a number that is
-    /// taken fails the whole step.
+    /// Stores entries that follow the newest one, or the version of the list that was chosen. An
+    /// entry is never replaced otherwise: a number that is taken fails the whole step.
     pub fn advance_account(&self, step: &TrustStep<'_>) -> Result<Vec<DeviceId>> {
         let now = now_ms();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(hash) = step.rejects {
+            tx.execute("DELETE FROM trust_branch", [])?;
+            tx.execute("INSERT OR IGNORE INTO trust_rejected (hash) VALUES (?1)", [hash])?;
+            tx.execute("DELETE FROM trust_entries WHERE number >= ?1", [step.first])?;
+        }
         let here: u32 = tx.query_row("SELECT COUNT(*) FROM trust_entries", [], |row| row.get(0))?;
         if here != step.first {
             return Err(StoreError::Conflict("the list moved".into()));
         }
-        insert_entries(&tx, step.first, step.entries, now)?;
+        insert_entries(&tx, "trust_entries", step.first, step.entries, now)?;
         tx.execute("UPDATE account_last SET head = ?1", [step.head])?;
-        if let Some(state) = step.state {
-            tx.execute(
-                "UPDATE account SET state = ?1, updated_at = ?2",
-                params![enum_str(&state), now],
-            )?;
-        }
+        tx.execute(
+            "UPDATE account SET state = ?1, updated_at = ?2",
+            params![enum_str(&step.state), now],
+        )?;
         for change in step.holds {
             match change {
                 HoldChange::Hold(reason, detail) => {
@@ -217,20 +270,31 @@ impl Store {
         Ok(gone)
     }
 
+    /// Keeps the other version of the list, whose first differing entry has the number `first`.
+    /// `listed` are the keys that both have.
+    pub fn keep_branch(
+        &self,
+        first: u32,
+        entries: &[Vec<u8>],
+        listed: &HashSet<Vec<u8>>,
+        ever: &HashSet<Vec<u8>>,
+    ) -> Result<Vec<DeviceId>> {
+        let now = now_ms();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM trust_branch", [])?;
+        insert_entries(&tx, "trust_branch", first, entries, now)?;
+        let gone = keep_listed(&tx, listed, ever, now)?;
+        tx.commit()?;
+        Ok(gone)
+    }
+
     /// Notes the list the service has instead of the one here. Whether that is news.
     pub fn note_other_list(&self, list_id: Option<&str>) -> Result<bool> {
         Ok(self.conn().execute(
             "UPDATE account SET other_list = ?1, updated_at = ?2 WHERE other_list IS NOT ?1",
             params![list_id, now_ms()],
         )? > 0)
-    }
-
-    pub fn note_branch(&self) -> Result<()> {
-        self.conn().execute(
-            "UPDATE account SET branch_seen_at = ?1, updated_at = ?1",
-            [now_ms()],
-        )?;
-        Ok(())
     }
 
     /// A person at the computer accepts an account and list other than the last one.
@@ -250,8 +314,7 @@ impl Store {
         let now = now_ms();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM account", [])?;
-        tx.execute("DELETE FROM trust_entries", [])?;
+        drop_list(&tx)?;
         for reason in [
             HoldReason::SignedOut,
             HoldReason::Removed,
@@ -333,7 +396,6 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<AccountRow> {
         computer_id: row.get("computer_id")?,
         list_id: row.get("list_id")?,
         other_list: row.get("other_list")?,
-        branch_seen_at: row.get("branch_seen_at")?,
     })
 }
 
@@ -358,9 +420,23 @@ fn release(conn: &Connection, reason: HoldReason) -> Result<bool> {
     )? > 0)
 }
 
-fn insert_entries(conn: &Connection, first: u32, entries: &[Vec<u8>], now: i64) -> Result<()> {
-    let mut statement = conn
-        .prepare("INSERT INTO trust_entries (number, entry, created_at) VALUES (?1, ?2, ?3)")?;
+fn drop_list(conn: &Connection) -> Result<()> {
+    Ok(conn.execute_batch(
+        "DELETE FROM account; DELETE FROM trust_entries;
+         DELETE FROM trust_branch; DELETE FROM trust_rejected;",
+    )?)
+}
+
+fn insert_entries(
+    conn: &Connection,
+    table: &str,
+    first: u32,
+    entries: &[Vec<u8>],
+    now: i64,
+) -> Result<()> {
+    let mut statement = conn.prepare(&format!(
+        "INSERT INTO {table} (number, entry, created_at) VALUES (?1, ?2, ?3)"
+    ))?;
     for (number, entry) in (first..).zip(entries) {
         statement.execute(params![number, entry, now])?;
     }
@@ -380,6 +456,11 @@ fn keep_listed(
             "UPDATE connect_devices SET listed_key = public_key, updated_at = ?2
              WHERE public_key = ?1 AND listed_key IS NULL",
             params![key, now],
+        )?;
+        // From here on the list decides about it.
+        conn.execute(
+            "UPDATE connect_devices SET before_key = NULL WHERE before_key = ?1",
+            [key],
         )?;
     }
     let known: Vec<(String, Vec<u8>)> = conn
@@ -436,6 +517,7 @@ mod tests {
                 list_id: "aa",
                 head: "bb",
                 epoch: 3,
+                linked_as: Some("c"),
                 entries,
                 listed: &keys(listed),
                 ever: &keys(ever),
@@ -486,8 +568,9 @@ mod tests {
             store.advance_account(&TrustStep {
                 first,
                 entries: &[vec![entry]],
+                rejects: None,
                 head: "cc",
-                state: Some(AccountRowState::Removed),
+                state: AccountRowState::Removed,
                 holds: &[HoldChange::Hold(HoldReason::Removed, None)],
                 listed: &HashSet::new(),
                 ever: &HashSet::new(),
@@ -519,25 +602,67 @@ mod tests {
     #[test]
     fn a_device_of_a_list_never_becomes_one_from_before() {
         let (_dir, store) = store();
-        store.pin_connect_device("old", &[4, 1]).unwrap();
-        store.pin_connect_device("same", &[4, 2]).unwrap();
+        for (id, key) in [("old", [4, 1]), ("same", [4, 2]), ("refused", [4, 5])] {
+            store.connect_session_opened(id, "c").unwrap();
+            store.pin_connect_device(id, &key).unwrap();
+        }
+        store.connect_session_opened("elsewhere", "d").unwrap();
+        store.pin_connect_device("elsewhere", &[4, 6]).unwrap();
+        store.refuse_connect_device("refused").unwrap();
         attach(&store, &[vec![1]], &[&[4, 2]], &[&[4, 2]]);
+        let before = || store.devices_from_before().unwrap();
+        assert_eq!(before(), HashMap::from([("old".into(), vec![4, 1])]));
+        // Neither a new pin nor signing in again adds to them.
+        store.pin_connect_device("late", &[4, 7]).unwrap();
+        attach(&store, &[vec![1]], &[&[4, 2]], &[&[4, 2]]);
+        assert_eq!(before().len(), 1);
+        // Once refused it is gone, also when it is allowed again.
+        store.refuse_connect_device("old").unwrap();
+        store.allow_connect_device("old").unwrap();
+        assert!(before().is_empty());
         let phone = store
             .listed_session_opened("phone", "c", "Pixel", &[4, 3])
             .unwrap()
             .unwrap();
-        assert_eq!(store.list_devices().unwrap()[0].name, "Pixel");
-        assert_eq!(
-            store.connect_pins().unwrap().keys().collect::<Vec<_>>(),
-            vec!["old"],
-            "a key of the list is no pin"
-        );
+        assert_eq!(phone.connect_device_id.as_deref(), Some("phone"));
+        let pins = || store.connect_pins().unwrap();
+        assert!(pins().contains_key("old"));
+        assert!(!pins().contains_key("same"), "a key of the list is no pin");
         // Neither is it one when the list goes.
-        assert_eq!(store.detach_account(true).unwrap(), vec![phone.id]);
-        assert_eq!(store.connect_pins().unwrap().len(), 1);
+        assert!(store.detach_account(true).unwrap().contains(&phone.id));
+        assert!(!pins().contains_key("same") && !pins().contains_key("phone"));
         assert_eq!(
             store.agent_holds().unwrap()[0].reason,
             HoldReason::SignedOut
         );
+    }
+
+    #[test]
+    fn two_versions_of_the_list_stay_until_one_is_chosen() {
+        let (_dir, store) = store();
+        attach(&store, &[vec![1], vec![2]], &[], &[]);
+        let none = HashSet::new();
+        store.keep_branch(1, &[vec![3]], &none, &none).unwrap();
+        store
+            .keep_branch(1, &[vec![3], vec![4]], &none, &none)
+            .unwrap();
+        assert_eq!(store.trust_branch().unwrap(), vec![vec![3], vec![4]]);
+        assert_eq!(store.trust_entries().unwrap(), vec![vec![1], vec![2]]);
+        store
+            .advance_account(&TrustStep {
+                first: 1,
+                entries: &[vec![3], vec![4]],
+                rejects: Some("ff"),
+                head: "dd",
+                state: AccountRowState::Attached,
+                holds: &[],
+                listed: &none,
+                ever: &none,
+            })
+            .unwrap();
+        assert_eq!(store.trust_entries().unwrap(), vec![vec![1], vec![3], vec![4]]);
+        assert!(store.trust_branch().unwrap().is_empty());
+        assert!(store.trust_rejected().unwrap().contains("ff"));
+        assert_eq!(store.account_last().unwrap().head.as_deref(), Some("dd"));
     }
 }

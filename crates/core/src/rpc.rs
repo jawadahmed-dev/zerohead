@@ -144,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 305] = [
+pub const METHODS: [&str; 307] = [
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -254,9 +254,11 @@ pub const METHODS: [&str; 305] = [
     "account.attach",
     "account.detach",
     "account.trust_new_list",
+    "account.choose_branch",
     "account.link_credential",
     "account.sync",
     "trust.entries",
+    "trust.follow",
     "remotes.list",
     "remotes.add_by_code",
     "remotes.rename",
@@ -1881,12 +1883,16 @@ pub struct Methods {
     pub account_detach: MethodDef<AccountDetachParams, AccountStatus>,
     #[ts(rename = "account.trust_new_list")]
     pub account_trust_new_list: MethodDef<AccountTrustNewListParams, AccountStatus>,
+    #[ts(rename = "account.choose_branch")]
+    pub account_choose_branch: MethodDef<AccountChooseBranchParams, AccountStatus>,
     #[ts(rename = "account.link_credential")]
     pub account_link_credential: MethodDef<Empty, AccountLinkCredential>,
     #[ts(rename = "account.sync")]
     pub account_sync: MethodDef<Empty, AccountStatus>,
     #[ts(rename = "trust.entries")]
     pub trust_entries: MethodDef<TrustEntriesParams, TrustEntriesResult>,
+    #[ts(rename = "trust.follow")]
+    pub trust_follow: MethodDef<TrustFollowParams, TrustFollowResult>,
     #[ts(rename = "remotes.list")]
     pub remotes_list: MethodDef<Empty, RemotesListResult>,
     #[ts(rename = "remotes.add_by_code")]

@@ -14,7 +14,12 @@ pub(super) struct Trust {
     approval: Option<Asked>,
     /// Credentials of computers that were removed: they may only read the list.
     removed_computers: Vec<String>,
-    closed: Option<Option<Vec<u8>>>,
+    /// The chain up to its `close`, or nothing when only the service says that it is over.
+    closed: Option<Vec<Vec<u8>>>,
+    /// Whether a computer has read to the end of it.
+    end_seen: bool,
+    /// Nobody gets an answer about the list.
+    silent: bool,
     pub email_confirmed: bool,
 }
 
@@ -27,6 +32,8 @@ impl Default for Trust {
             approval: None,
             removed_computers: Vec::new(),
             closed: None,
+            end_seen: false,
+            silent: false,
             email_confirmed: true,
         }
     }
@@ -186,15 +193,39 @@ impl FakeService {
         self.trust().held_back = count;
     }
 
-    /// The account is gone. Without an entry, as a service that only claims it would say it.
-    pub fn close_account(&self, entry: Option<Vec<u8>>) {
-        self.trust().closed = Some(entry);
+    /// The account is gone. Without `close`, as a service that only claims it would say it.
+    pub fn close_account(&self, close: Option<Vec<u8>>) {
+        let mut chain = Vec::new();
+        if let Some(close) = close {
+            chain = self.trust_entries();
+            chain.push(close);
+        }
         let credentials: Vec<String> = {
             let computers = self.inner.computers.lock().unwrap();
             computers.values().map(|c| c.credential.clone()).collect()
         };
-        self.trust().removed_computers.extend(credentials);
+        {
+            let mut trust = self.trust();
+            trust.closed = Some(chain);
+            trust.removed_computers.extend(credentials);
+        }
         self.unlink();
+    }
+
+    /// Whether a computer has said that it read the end of the account (PROTOCOL.md §18.2).
+    pub fn end_was_seen(&self) -> bool {
+        self.trust().end_seen
+    }
+
+    /// Requests about the list get no answer.
+    pub fn set_silent(&self, silent: bool) {
+        self.trust().silent = silent;
+    }
+
+    /// The service shows this chain from now on, whatever it showed before.
+    pub fn show_list(&self, entries: Vec<Vec<u8>>) {
+        let list = TrustList::verify(entries.iter().map(Vec::as_slice)).expect("a good list");
+        self.trust().list = Some((list, entries));
     }
 
     pub fn set_email_confirmed(&self, confirmed: bool) {
@@ -431,6 +462,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/v1/trust", get(read))
         .route("/v1/trust/start", post(start))
         .route("/v1/trust/entries", post(entries))
+        .route("/v1/trust/check", post(check))
         .route("/v1/devices", get(devices))
         .route("/v1/me/email/code", post(email_code))
         .route("/v1/me/email/confirm", post(email_confirm))
@@ -448,11 +480,18 @@ async fn read(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, usize>>,
 ) -> Response {
+    if inner.trust.lock().unwrap().silent {
+        std::future::pending::<()>().await;
+    }
+    let from = query.get("after").map_or(0, |after| after + 1);
     let removed = {
-        let trust = inner.trust.lock().unwrap();
+        let mut trust = inner.trust.lock().unwrap();
         let removed = bearer(&headers).is_some_and(|c| trust.removed_computers.contains(&c));
-        if removed && let Some(entry) = &trust.closed {
-            let details = json!({ "entry": entry.as_ref().map(|entry| base64url(entry)) });
+        if removed && let Some(chain) = trust.closed.clone() {
+            trust.end_seen |= !chain.is_empty() && from == chain.len();
+            // Small pages, so that a computer that is far behind has to read on.
+            let page: Vec<String> = chain.iter().skip(from).take(2).map(|e| base64url(e)).collect();
+            let details = json!({ "entries": page, "more": from + 2 < chain.len() });
             return answer(Err((StatusCode::GONE, "account_closed", details)));
         }
         removed
@@ -468,7 +507,6 @@ async fn read(
     let shown = list["count"].as_u64().unwrap_or(0) as usize;
     let trust = inner.trust.lock().unwrap();
     let all = trust.list.as_ref().map_or(&[][..], |(_, all)| &all[..shown]);
-    let from = query.get("after").map_or(0, |after| after + 1);
     let page: Vec<String> = all.iter().skip(from).take(200).map(|e| base64url(e)).collect();
     let more = from + page.len() < shown;
     answer(Ok(json!({
@@ -529,6 +567,31 @@ async fn entries(
             .add(&entries_of(&body))
             .map(|()| json!({ "list": inner.list_json() })),
     )
+}
+
+/// Only what the checks of a list can say without a signature: that the entry comes next.
+async fn check(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let Some(app) = inner.trusted_app(&headers) else {
+        return answer(Err(UNKNOWN));
+    };
+    let payloads = body["payloads"].as_array().into_iter().flatten();
+    let first = payloads
+        .filter_map(|payload| from_base64url(payload.as_str()?))
+        .next()
+        .expect("a payload");
+    let unsigned = [first.as_slice(), &[1; 64]].concat();
+    let entry = Entry::parse(&unsigned).expect("an entry").entry;
+    let trust = inner.trust.lock().unwrap();
+    let (list, _) = trust.list.as_ref().expect("an app has a list");
+    if entry.previous != list.head() {
+        return answer(Err(refused("list_moved")));
+    }
+    assert_eq!(entry.signer, app.key_id);
+    answer(Ok(json!({ "ok": true })))
 }
 
 async fn devices(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
@@ -674,6 +737,9 @@ impl Inner {
         }
         let mut approval = self.asked_json(asked);
         approval["commitment"] = base64url(&asked.commitment).into();
+        if let Some((opened, _)) = &asked.opened {
+            approval["approver_random"] = base64url(&opened.random).into();
+        }
         if let Some((offer, random)) = &asked.shown {
             approval["offer"] = base64url(offer).into();
             approval["random"] = base64url(random).into();

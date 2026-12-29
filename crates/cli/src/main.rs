@@ -281,6 +281,8 @@ enum Command {
 
 #[derive(Subcommand)]
 enum DevicesAction {
+    /// Choose which of two versions of the list of your devices is right.
+    Choose,
     /// Let a device in, from the computer that the account began on. Your phone does it from then on.
     Approve {
         /// The new device may approve others too.
@@ -563,6 +565,9 @@ fn run() -> Result<()> {
             account::sign_out(&home, stop)
         }
         Command::Devices { action: None } => account::devices(&home),
+        Command::Devices {
+            action: Some(DevicesAction::Choose),
+        } => account::choose(&home),
         Command::Devices {
             action: Some(DevicesAction::Approve { may_approve }),
         } => account::approve(&home, may_approve),

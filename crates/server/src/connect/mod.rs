@@ -68,8 +68,6 @@ struct Active {
 struct Live {
     connect_device_id: String,
     public_key: Vec<u8>,
-    /// Pinned before this computer had a list of trusted devices.
-    from_before: bool,
     closer: Option<SessionCloser>,
 }
 
@@ -277,10 +275,10 @@ impl Connect {
         closed
     }
 
-    /// Closes every open session of a device that the account does not take any more.
-    pub(crate) fn close_unlisted(&self, account: &crate::account::Account) {
+    /// Closes every open session of a device, named by its ID and key, that may not stay.
+    pub(crate) fn close_unless(&self, takes: impl Fn(&str, &[u8]) -> bool) {
         for live in self.lock().sessions.values_mut() {
-            if !account.takes(&live.public_key, live.from_before)
+            if !takes(&live.connect_device_id, &live.public_key)
                 && let Some(closer) = live.closer.take()
             {
                 closer.close(4401, DEVICE_NOT_APPROVED);
@@ -402,7 +400,7 @@ impl DevicePins for Pins {
         match self.state.account.judge_at_once(&hello, pin.as_deref()) {
             Some(verdict) => Box::pin(std::future::ready(verdict)),
             None => {
-                Box::pin(async move { crate::account::judge(&self.state, hello, pin).await })
+                Box::pin(async move { crate::account::judge(&self.state, hello).await })
             }
         }
     }
@@ -643,6 +641,7 @@ pub(crate) async fn supervise(state: AppState) {
             };
             // Refused from the CLI: close what is open now.
             for device in added {
+                state.account.forget_before(&device);
                 connect.close_sessions_of(&device, 4401, zerohead_link::DEVICE_REFUSED);
             }
         }
@@ -810,7 +809,6 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
     }
     let public_key = parts.public_key.clone();
     let listed = state.account.listed(&public_key);
-    let from_before = listed.is_none();
     let store = state.store.clone();
     let id = connect_device_id.clone();
     let computer_id = active.computer.computer_id.clone();
@@ -843,8 +841,7 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
             id,
             Live {
                 connect_device_id: connect_device_id.clone(),
-                public_key,
-                from_before,
+                public_key: public_key.clone(),
                 closer: Some(closer),
             },
         );
@@ -855,7 +852,7 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
         connect.close_sessions_of(&connect_device_id, 4401, zerohead_link::DEVICE_REFUSED);
     }
     // The same for one that left the list meanwhile.
-    connect.close_unlisted(&state.account);
+    connect.close_unless(|id, key| state.account.takes(id, key));
     connect.publish().await;
     if device.name == UNNAMED_CONNECT_DEVICE {
         tokio::spawn(look_up_names(connect.clone(), active));
@@ -925,6 +922,7 @@ pub(crate) fn status(state: &AppState) -> Outcome<ConnectStatusResult> {
 fn refuse_blocking(state: &AppState, connect_device_id: &str) -> Outcome<()> {
     let removed = state.store.refuse_connect_device(connect_device_id)?;
     state.connect.refused().insert(connect_device_id.to_owned());
+    state.account.forget_before(connect_device_id);
     let closing =
         state
             .connect

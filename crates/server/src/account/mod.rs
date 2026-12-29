@@ -5,12 +5,14 @@
 //!
 //! The list only moves forward, and only by entries that verify. What the service says without an
 //! entry is no order: an outage, a refused credential or a claim that the account is gone changes
-//! nothing here, and the agents go on.
+//! nothing here, and the agents go on. When two entries claim the same place, both versions stay
+//! until a person at this computer chooses, and until then only devices of both come in (§17.3).
 
 pub(crate) mod access;
 mod sync;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,22 +20,25 @@ use serde_json::Value;
 use tokio::sync::Notify;
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
-    AccountAttachParams, AccountBelongsTo, AccountDetachParams, AccountHostOffer,
+    AccountAttachParams, AccountBelongsTo, AccountBranch, AccountBranchDevice,
+    AccountChooseBranchParams, AccountDetachParams, AccountHostOffer,
     AccountHostOfferParams, AccountLinkCredential, AccountState, AccountStatus,
     AccountTrustNewListParams, AgentsHoldStatus, AgentsReleaseHoldParams, DeviceId, HoldReason,
-    InstallEvent, RpcError, TrustEntriesParams, TrustEntriesResult, now_ms,
+    InstallEvent, RpcError, TrustEntriesParams, TrustEntriesResult, TrustFollowParams,
+    TrustFollowResult, now_ms,
 };
 use zerohead_link::account::{base64url, from_base64url, hash_from_hex, hex};
 use zerohead_link::{
     AccountInfo, ComputerLink, ConnectConfig, DEVICE_NOT_APPROVED, DeviceHello, TRUST_BEHIND,
 };
 use zerohead_store::{AccountRow, AccountRowState, NewAccount, Store};
-use zerohead_trust::{Body, Entry, TrustList};
+use zerohead_trust::{Body, Entry, Refusal, TrustList};
 
 use crate::AppState;
 use crate::connect::stored::{self, StoredLink};
 use crate::rpc::{self, Outcome};
 
+use sync::SyncError;
 pub(crate) use sync::keep_in_step;
 
 /// How long a method waits for the service.
@@ -55,8 +60,44 @@ struct Current {
     row: AccountRow,
     /// `None` when what is stored does not verify. Then nobody comes in through Connect.
     list: Option<Arc<TrustList>>,
-    /// Every agreement key that was ever in the list.
-    ever: Arc<HashSet<Vec<u8>>>,
+    /// The other version, while a person has to choose between two.
+    other: Option<Arc<TrustList>>,
+    /// The devices from before the list, by their ID, each with the only key it may have.
+    before: Arc<HashMap<String, Vec<u8>>>,
+}
+
+impl Current {
+    /// Whether this device may come in or stay.
+    fn takes(&self, device_id: &str, key: &[u8]) -> bool {
+        let Some(list) = &self.list else {
+            return false;
+        };
+        if self.row.state != AccountRowState::Attached {
+            return false;
+        }
+        match (list.device_by_agree_key(key), &self.other) {
+            (Some(device), Some(other)) => other.has_same(device),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => self.before.get(device_id).is_some_and(|known| known == key),
+        }
+    }
+
+    fn knows(&self, head: &[u8; 32]) -> bool {
+        [&self.list, &self.other]
+            .into_iter()
+            .flatten()
+            .any(|list| list.knows(head))
+    }
+
+    /// The keys of the devices that may come in because of the list.
+    fn listed_keys(&self) -> HashSet<Vec<u8>> {
+        let devices = self.list.iter().flat_map(|list| list.devices());
+        devices
+            .filter(|device| self.other.as_ref().is_none_or(|other| other.has_same(device)))
+            .map(|device| device.record.agree_key.to_vec())
+            .collect()
+    }
 }
 
 pub(crate) struct Account {
@@ -65,6 +106,8 @@ pub(crate) struct Account {
     current: Mutex<Option<Current>>,
     /// Asks for a look at the service.
     ask: Notify,
+    /// The service has been told that this computer read the end of the account.
+    end_told: AtomicBool,
     pub(crate) access: access::AccessToken,
 }
 
@@ -84,23 +127,31 @@ impl Account {
             gate: tokio::sync::Mutex::new(()),
             current: Mutex::new(None),
             ask: Notify::new(),
+            end_told: AtomicBool::new(false),
             access: access::AccessToken::new(),
         };
         if let Some(row) = store.account()? {
             let entries = store.trust_entries()?;
-            let list = match TrustList::verify(entries.iter().map(Vec::as_slice)) {
-                Ok(list) if hex(&list.id()) == row.list_id => Some(Arc::new(list)),
-                _ => {
-                    tracing::error!(
-                        "the stored list of devices does not verify; nobody can connect from afar until this computer is signed in again"
-                    );
-                    None
-                }
+            let list = TrustList::verify(entries.iter().map(Vec::as_slice))
+                .ok()
+                .filter(|list| hex(&list.id()) == row.list_id);
+            let branch = store.trust_branch()?;
+            let other = if branch.is_empty() {
+                None
+            } else {
+                TrustList::branch(&entries, &branch).ok()
             };
+            let broken = list.is_none() || (other.is_none() && !branch.is_empty());
+            if broken {
+                tracing::error!(
+                    "the stored list of devices does not verify; nobody can connect from afar until this computer is signed in again"
+                );
+            }
             account.set(Some(Current {
                 row,
-                list,
-                ever: Arc::new(ever_keys(&entries)),
+                list: list.filter(|_| !broken).map(Arc::new),
+                other: other.map(Arc::new),
+                before: Arc::new(store.devices_from_before()?),
             }));
         }
         Ok(account)
@@ -133,10 +184,7 @@ impl Account {
     pub(crate) fn blocks(&self, link: &StoredLink) -> Option<&'static str> {
         let current = self.lock();
         let row = &current.as_ref()?.row;
-        if link.computer.computer_id != row.computer_id
-            || link.computer.user_id != row.account_id
-            || link.service_url != row.service
-        {
+        if !is_of(link, row) {
             return Some("the link file is not the one of this computer's account; sign in again");
         }
         match row.state {
@@ -149,58 +197,49 @@ impl Account {
     /// The name of the device in the list that has this key.
     pub(crate) fn listed(&self, key: &[u8]) -> Option<String> {
         let current = self.lock();
-        let device = current
-            .as_ref()?
-            .list
-            .as_ref()?
-            .device_by_agree_key(key)?
-            .record
-            .name
-            .clone();
-        Some(device)
+        let list = current.as_ref()?.list.as_ref()?;
+        Some(list.device_by_agree_key(key)?.record.name.clone())
     }
 
-    /// Whether a device with this key may stay or come in. `pinned` is whether it is one from
-    /// before the list.
-    pub(crate) fn takes(&self, key: &[u8], pinned: bool) -> bool {
-        match self.look(key, None, pinned) {
-            Known::NoList => pinned,
-            Known::Yes => true,
-            Known::Ahead | Known::No => false,
+    /// Whether an open session of this device may go on.
+    pub(crate) fn takes(&self, device_id: &str, key: &[u8]) -> bool {
+        self.lock()
+            .as_ref()
+            .is_none_or(|current| current.takes(device_id, key))
+    }
+
+    /// A device from before the list was turned away here. It does not come back.
+    pub(crate) fn forget_before(&self, device_id: &str) {
+        if let Some(current) = self.lock().as_mut()
+            && current.before.contains_key(device_id)
+        {
+            Arc::make_mut(&mut current.before).remove(device_id);
         }
     }
 
-    fn look(&self, key: &[u8], head: Option<&[u8; 32]>, pinned: bool) -> Known {
+    fn look(&self, hello: &DeviceHello) -> Known {
         let current = self.lock();
         let Some(current) = current.as_ref() else {
             return Known::NoList;
         };
-        let Some(list) = &current.list else {
-            return Known::No;
-        };
-        if current.row.state != AccountRowState::Attached {
-            return Known::No;
-        }
-        let from_before = pinned && !current.ever.contains(key);
-        if list.device_by_agree_key(key).is_none() && !from_before {
-            return Known::No;
-        }
-        if head.is_none_or(|head| list.knows(head)) {
+        if !current.takes(&hello.device_id, &hello.public_key) {
+            Known::No
+        } else if hello.trust_head.is_none_or(|head| current.knows(&head)) {
             Known::Yes
         } else {
             Known::Ahead
         }
     }
 
-    /// Whether the device may come in, when that can be said at once.
+    /// Whether the device may come in, when that can be said at once. `pin` is the key it had
+    /// before, which counts only while there is no list.
     pub(crate) fn judge_at_once(
         &self,
         hello: &DeviceHello,
         pin: Option<&[u8]>,
     ) -> Option<Result<(), &'static str>> {
-        let pinned = pin == Some(hello.public_key.as_slice());
-        match self.look(&hello.public_key, hello.trust_head.as_ref(), pinned) {
-            Known::NoList => Some(if pin.is_none() || pinned {
+        match self.look(hello) {
+            Known::NoList => Some(if pin.is_none_or(|pin| pin == hello.public_key) {
                 Ok(())
             } else {
                 Err("unauthorized")
@@ -217,29 +256,29 @@ impl Account {
     }
 }
 
+fn is_of(link: &StoredLink, row: &AccountRow) -> bool {
+    link.computer.computer_id == row.computer_id
+        && link.computer.user_id == row.account_id
+        && link.service_url == row.service
+}
+
 /// The rest of PROTOCOL.md §17.6: the device brings its entries, or the service is asked once.
-pub(crate) async fn judge(
-    state: &AppState,
-    hello: DeviceHello,
-    pin: Option<Vec<u8>>,
-) -> Result<(), &'static str> {
-    let pinned = pin.as_deref() == Some(hello.public_key.as_slice());
-    let account = &state.account;
-    if !hello.trust_entries.is_empty() {
-        if let Err(error) = sync::advance(state, &hello.trust_entries).await {
-            tracing::warn!(%error, "a device brought entries that do not go with this computer's list");
-        }
-        return match account.look(&hello.public_key, hello.trust_head.as_ref(), pinned) {
-            Known::Yes | Known::Ahead | Known::NoList => Ok(()),
-            Known::No => Err(DEVICE_NOT_APPROVED),
-        };
+pub(crate) async fn judge(state: &AppState, hello: DeviceHello) -> Result<(), &'static str> {
+    let brought = !hello.trust_entries.is_empty();
+    let learned = if brought {
+        sync::advance(state, &hello.trust_entries).await
+    } else {
+        sync::with_service(state, ASK_LIMIT).await
+    };
+    if let Err(error) = learned {
+        tracing::info!(%error, brought, "a device that is not known yet could not be explained");
     }
-    if let Err(error) = sync::with_service(state, ASK_LIMIT).await {
-        tracing::info!(%error, "could not ask Connect about a device");
-    }
-    match account.look(&hello.public_key, hello.trust_head.as_ref(), pinned) {
+    match state.account.look(&hello) {
         Known::Yes | Known::NoList => Ok(()),
-        // Also one that is known: it has seen an entry that the service did not show.
+        // It showed what it knows, so an entry that is not true here does not keep it out.
+        Known::Ahead if brought => Ok(()),
+        Known::No if brought => Err(DEVICE_NOT_APPROVED),
+        // Also a device that is known: it has seen an entry that the service did not show.
         Known::Ahead | Known::No => Err(TRUST_BEHIND),
     }
 }
@@ -253,13 +292,6 @@ fn ever_keys(entries: &[Vec<u8>]) -> HashSet<Vec<u8>> {
             | Body::Recover { device, .. } => Some(device.agree_key.to_vec()),
             _ => None,
         })
-        .collect()
-}
-
-fn listed_keys(list: &TrustList) -> HashSet<Vec<u8>> {
-    list.devices()
-        .iter()
-        .map(|device| device.record.agree_key.to_vec())
         .collect()
 }
 
@@ -278,9 +310,14 @@ fn announce(state: &AppState) {
     state.connect.publish_blocking();
 }
 
-/// Ends what devices that are not in the list any more still have open here.
+/// Ends the sessions of every device that the account as it is now does not take.
+fn close_others(state: &AppState) {
+    state.connect.close_unless(|id, key| state.account.takes(id, key));
+}
+
+/// The same, and for what else such a device had here.
 fn drop_devices(state: &AppState, gone: Vec<DeviceId>) {
-    state.connect.close_unlisted(&state.account);
+    close_others(state);
     for device in gone {
         let _ = state.revoked.send(device);
     }
@@ -305,7 +342,11 @@ fn file_problem(error: String) -> RpcError {
 fn from_anywhere(method: &str) -> bool {
     matches!(
         method,
-        "account.status" | "account.sync" | "trust.entries" | "agents.hold_status"
+        "account.status"
+            | "account.sync"
+            | "trust.entries"
+            | "trust.follow"
+            | "agents.hold_status"
     )
 }
 
@@ -317,6 +358,7 @@ pub(crate) fn handles(method: &str) -> bool {
                 | "account.attach"
                 | "account.detach"
                 | "account.trust_new_list"
+                | "account.choose_branch"
                 | "account.link_credential"
                 | "agents.release_hold"
         )
@@ -348,6 +390,11 @@ pub(crate) async fn dispatch(
             let p = rpc::params(raw)?;
             rpc::result(blocking(state, move |state| trust_new_list(state, p)).await?)
         }
+        "account.choose_branch" => {
+            let AccountChooseBranchParams { head } = rpc::params(raw)?;
+            sync::choose(state, head).await?;
+            rpc::result(blocking(state, status).await?)
+        }
         "account.link_credential" => {
             let Empty {} = rpc::params(raw)?;
             rpc::result(blocking(state, link_credential).await?)
@@ -363,6 +410,7 @@ pub(crate) async fn dispatch(
             let p = rpc::params(raw)?;
             rpc::result(blocking(state, move |state| entries(state, p)).await?)
         }
+        "trust.follow" => rpc::result(follow(state, rpc::params(raw)?).await?),
         "agents.hold_status" => {
             let Empty {} = rpc::params(raw)?;
             rpc::result(blocking(state, hold_status).await?)
@@ -410,6 +458,11 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
     let link = stored::load(&state.connect.home).ok().flatten();
     let current = state.account.current();
     let list = current.as_ref().and_then(|current| current.list.clone());
+    let other = current.as_ref().and_then(|current| current.other.clone());
+    let branches = match (&list, &other) {
+        (Some(list), Some(other)) => vec![branch(list), branch(other)],
+        _ => Vec::new(),
+    };
     let row = current.map(|current| current.row);
     let runs_elsewhere = list.as_ref().zip(row.as_ref()).is_some_and(|(list, row)| {
         list.host_of_server(&identity.server_id)
@@ -419,10 +472,12 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         (Some(account_id), _) => Some(AccountBelongsTo {
             account_id,
             list_id: last.list_id,
+            head: last.head,
         }),
         (None, Some(link)) => Some(AccountBelongsTo {
             account_id: link.account.id.clone(),
             list_id: None,
+            head: None,
         }),
         (None, None) => None,
     };
@@ -431,6 +486,7 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         Some(row) => match row.state {
             AccountRowState::Removed => AccountState::Removed,
             AccountRowState::Closed => AccountState::Closed,
+            AccountRowState::Attached if !branches.is_empty() => AccountState::Branch,
             AccountRowState::Attached if row.other_list.is_some() => AccountState::NewList,
             AccountRowState::Attached => AccountState::Attached,
         },
@@ -468,8 +524,30 @@ fn status(state: &AppState) -> Outcome<AccountStatus> {
         agents_held: state.engine.agents_held(),
         new_list_id: row.as_ref().and_then(|row| row.other_list.clone()),
         belongs_to,
-        branch_seen_at: row.and_then(|row| row.branch_seen_at),
+        branches,
     })
+}
+
+fn branch(list: &TrustList) -> AccountBranch {
+    AccountBranch {
+        head: hex(&list.head()),
+        count: list.len() as u32,
+        devices: list
+            .devices()
+            .iter()
+            .map(|device| AccountBranchDevice {
+                key_id: hex(&device.record.id()),
+                name: device.record.name.clone(),
+                platform: device.record.platform.clone(),
+                may_approve: device.may_approve,
+            })
+            .collect(),
+        computers: list
+            .hosts()
+            .iter()
+            .map(|host| host.record.name.clone())
+            .collect(),
+    }
 }
 
 fn host_offer(state: &AppState, p: AccountHostOfferParams) -> Outcome<AccountHostOffer> {
@@ -512,6 +590,9 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
     let _gate = state.account.gate.lock().await;
     let (gone, before) = blocking(state, move |state| {
         let service = service_address(&p.service)?;
+        if state.account.current().is_some_and(|c| c.other.is_some()) {
+            return Err(refuse("Choose which version of the list is right first.").into());
+        }
         if p.credential.is_empty() || p.credential.len() > 256 || p.email.len() > 320 {
             return Err(RpcError::invalid("the sign-in of this computer is missing").into());
         }
@@ -545,7 +626,8 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             (None, Some(link)) => link.account.id == p.account_id && link.service_url == service,
             (None, None) => true,
         };
-        if !same && last.accepted != Some(wanted) {
+        let accepted = last.accepted == Some(wanted);
+        if !same && !accepted {
             return Err(refuse(
                 "This computer was used with another account or list. Accept the new one first.",
             )
@@ -554,6 +636,7 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         if last.list_id.as_ref() == Some(&list_id)
             && let Some(head) = last.head.as_deref().and_then(hash_from_hex)
             && !list.knows(&head)
+            && !accepted
         {
             return Err(refuse("This computer has already seen a newer list than this one.").into());
         }
@@ -584,7 +667,12 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             return Err(refuse("The list does not have this computer.").into());
         };
 
-        let ever = ever_keys(&entries);
+        let linked_as = link
+            .as_ref()
+            .filter(|link| link.account.id == p.account_id && link.service_url == service)
+            .map(|link| link.computer.computer_id.as_str());
+        let listed = list.devices().iter();
+        let listed = listed.map(|device| device.record.agree_key.to_vec());
         let gone = state.store.attach_account(&NewAccount {
             service: &service,
             account_id: &p.account_id,
@@ -594,8 +682,9 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             head: &hex(&list.head()),
             epoch: host.epoch,
             entries: &entries,
-            listed: &listed_keys(&list),
-            ever: &ever,
+            linked_as,
+            listed: &listed.collect(),
+            ever: &ever_keys(&entries),
         })?;
         stored::save(
             home,
@@ -623,7 +712,8 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         state.account.set(Some(Current {
             row,
             list: Some(Arc::new(list)),
-            ever: Arc::new(ever),
+            other: None,
+            before: Arc::new(state.store.devices_from_before()?),
         }));
         Ok((
             gone,
@@ -712,6 +802,41 @@ fn entries(state: &AppState, p: TrustEntriesParams) -> Outcome<TrustEntriesResul
             .collect(),
         more: rest.len() > ENTRIES_AT_ONCE,
     })
+}
+
+/// Entries from an app that may be ahead of the service (PROTOCOL.md §17.6).
+async fn follow(state: &AppState, p: TrustFollowParams) -> Outcome<TrustFollowResult> {
+    if p.entries.is_empty() || p.entries.iter().map(String::len).sum::<usize>() > MAX_LIST_BYTES {
+        return Err(RpcError::invalid("entries is empty or too long").into());
+    }
+    let entries: Vec<Vec<u8>> = p
+        .entries
+        .iter()
+        .map(|entry| from_base64url(entry))
+        .collect::<Option<_>>()
+        .ok_or_else(|| RpcError::invalid("an entry is not base64url"))?;
+    let followed = sync::advance(state, &entries).await;
+    let Some(Current {
+        list: Some(list),
+        other,
+        ..
+    }) = state.account.current()
+    else {
+        return Err(refuse("This computer has no list of devices.").into());
+    };
+    match followed {
+        // The word that the app looks for, not one for a person.
+        _ if other.is_some() => Err(refuse("branch").into()),
+        Err(SyncError::Refused(Refusal::Branch)) => Err(refuse("branch").into()),
+        Err(SyncError::Refused(refusal)) => {
+            Err(RpcError::invalid(format!("the entries are not true: {refusal}")).into())
+        }
+        Err(error) => Err(RpcError::internal(error.to_string()).into()),
+        Ok(()) => Ok(TrustFollowResult {
+            head: hex(&list.head()),
+            count: list.len() as u32,
+        }),
+    }
 }
 
 fn hold_status(state: &AppState) -> Outcome<AgentsHoldStatus> {

@@ -20,8 +20,6 @@ CREATE TABLE account (
     list_id        TEXT NOT NULL,
     -- Another list the service has for the account. Nobody signed that, so it is only shown.
     other_list     TEXT,
-    -- When somebody last showed another entry in a place where one is known.
-    branch_seen_at INTEGER,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL
 );
@@ -44,6 +42,19 @@ CREATE TABLE trust_entries (
     created_at INTEGER NOT NULL
 );
 
+-- Another version of the list, from the place on where it differs. While it is here, a person at
+-- the computer has to choose.
+CREATE TABLE trust_branch (
+    number     INTEGER PRIMARY KEY,
+    entry      BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+-- The first entry of each version that was not chosen, so that nobody asks about it again.
+CREATE TABLE trust_rejected (
+    hash TEXT PRIMARY KEY
+);
+
 -- While there is a row, no agent starts.
 CREATE TABLE agent_holds (
     reason TEXT PRIMARY KEY,
@@ -54,3 +65,6 @@ CREATE TABLE agent_holds (
 -- The agreement key of a device that came in through a list. Such a device is never one "from
 -- before", also not after its list is gone.
 ALTER TABLE connect_devices ADD COLUMN listed_key BLOB;
+-- The key of a device this computer knew when it took its first list. It goes on working. Set at
+-- that moment only, and from then on only taken away.
+ALTER TABLE connect_devices ADD COLUMN before_key BLOB;

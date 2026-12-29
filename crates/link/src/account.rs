@@ -339,8 +339,17 @@ pub struct TrustPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustAnswer {
     Page(TrustPage),
-    /// The account is gone. Without an entry this is no order: nobody signed it.
-    Closed { entry: Option<Vec<u8>> },
+    /// The account is gone. The entries end with the one that says so. Without it this is no
+    /// order: nobody signed it.
+    Closed { entries: Vec<Vec<u8>>, more: bool },
+}
+
+#[derive(Deserialize)]
+struct ClosedPage {
+    #[serde(deserialize_with = "bytes_text::entries")]
+    entries: Vec<Vec<u8>>,
+    #[serde(default)]
+    more: bool,
 }
 
 /// Reads the list after the entry with the number `after`, or all of it. With a session, a device
@@ -357,9 +366,8 @@ pub async fn read_trust(
     match call(cfg, bearer, Method::GET, &path, None).await {
         Ok(answer) => Ok(TrustAnswer::Page(read(answer)?)),
         Err(AccountError::Refused { code, details }) if code == "account_closed" => {
-            Ok(TrustAnswer::Closed {
-                entry: details["entry"].as_str().and_then(from_base64url),
-            })
+            let ClosedPage { entries, more } = read(details)?;
+            Ok(TrustAnswer::Closed { entries, more })
         }
         Err(error) => Err(error),
     }
@@ -438,7 +446,33 @@ fn as_text(entries: &[Vec<u8>]) -> Vec<String> {
     entries.iter().map(|entry| b64(entry)).collect()
 }
 
-/// Adds one to four entries, all or none (§18.4). `list_moved` means that they were signed on an
+/// What the service checks a change for before it is signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckFor<'a> {
+    Entries,
+    /// The request that the entries answer.
+    Approve(&'a str),
+}
+
+/// Asks whether the service would take these entries, without their signatures: one that is
+/// signed and refused could still be published by whoever saw it (§17.3, §18.4). `Ok` is a yes.
+pub async fn check_trust(
+    cfg: &ConnectConfig,
+    credential: &str,
+    what: CheckFor<'_>,
+    payloads: &[Vec<u8>],
+) -> Result<()> {
+    let mut body = json!({ "for": "entries", "payloads": as_text(payloads) });
+    if let CheckFor::Approve(id) = what {
+        body["for"] = "approve".into();
+        body["approval_id"] = id.into();
+    }
+    call(cfg, credential, Method::POST, "v1/trust/check", Some(body))
+        .await
+        .map(drop)
+}
+
+/// Adds one to eight entries, all or none (§18.4). `list_moved` means that they were signed on an
 /// older head.
 pub async fn add_trust_entries(
     cfg: &ConnectConfig,
@@ -700,9 +734,28 @@ pub struct WaitingApproval {
     pub offer: Option<Vec<u8>>,
     #[serde(default, deserialize_with = "bytes_text::maybe_bytes")]
     random: Option<Vec<u8>>,
+    #[serde(default, deserialize_with = "bytes_text::maybe_bytes")]
+    approver_random: Option<Vec<u8>>,
+    #[serde(default, deserialize_with = "bytes_text::maybe_hash")]
+    list_id: Option<Hash>,
+    #[serde(default, deserialize_with = "bytes_text::maybe_hash")]
+    head: Option<Hash>,
+    #[serde(default, deserialize_with = "bytes_text::maybe_hash")]
+    approver: Option<KeyId>,
 }
 
 impl WaitingApproval {
+    /// What the service says the approving device sent. That device computes the number from what
+    /// it did send, and refuses the request when this is anything else.
+    pub fn opened_with(&self) -> Option<Approval> {
+        Some(Approval {
+            random: self.approver_random.clone()?.try_into().ok()?,
+            list_id: self.list_id?,
+            head: self.head?,
+            approver: self.approver?,
+        })
+    }
+
     pub fn commitment(&self) -> Option<Hash> {
         self.commitment.clone()?.try_into().ok()
     }

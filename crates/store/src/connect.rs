@@ -165,7 +165,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?3, ?3)
              ON CONFLICT (connect_device_id) DO UPDATE SET
                  refused_at = COALESCE(connect_devices.refused_at, excluded.refused_at),
-                 updated_at = excluded.updated_at",
+                 before_key = NULL, updated_at = excluded.updated_at",
             params![connect_device_id, UNNAMED_CONNECT_DEVICE, now],
         )?;
         let removed: Option<String> = tx
@@ -199,7 +199,8 @@ impl Store {
         };
         let now = now_ms();
         self.conn().execute(
-            "UPDATE connect_devices SET refused_at = COALESCE(refused_at, ?2), updated_at = ?2
+            "UPDATE connect_devices
+             SET refused_at = COALESCE(refused_at, ?2), before_key = NULL, updated_at = ?2
              WHERE connect_device_id = ?1",
             params![connect_device_id, now],
         )?;

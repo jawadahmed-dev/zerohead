@@ -67,6 +67,8 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "account.attach",
   "account.detach",
   "account.trust_new_list",
+  "account.choose_branch",
+  "trust.follow",
   // A code is used once, and a rename or a removal is not sent again by itself.
   "remotes.add_by_code",
   "remotes.rename",

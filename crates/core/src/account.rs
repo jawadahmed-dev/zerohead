@@ -12,6 +12,9 @@ pub enum AccountState {
     /// No list. The server may still have a link from before, whose account is shown then.
     None,
     Attached,
+    /// Two entries claim the same place in the list. Until a person at the computer chooses one
+    /// (`account.choose_branch`), only devices that are in both versions come in from afar.
+    Branch,
     /// A trusted device took this computer out of the account.
     Removed,
     /// The service has another list for the account. This server goes on with its own until a
@@ -27,6 +30,28 @@ pub enum AccountState {
 pub struct AccountBelongsTo {
     pub account_id: String,
     pub list_id: Option<String>,
+    /// The newest entry of it that was seen here.
+    pub head: Option<String>,
+}
+
+/// One version of the list, for the person who has to choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountBranch {
+    pub head: String,
+    pub count: u32,
+    pub devices: Vec<AccountBranchDevice>,
+    /// The names of its computers. Whoever signed them chose them, so show them as plain text.
+    pub computers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountBranchDevice {
+    pub key_id: String,
+    pub name: String,
+    pub platform: String,
+    pub may_approve: bool,
 }
 
 /// Answer of `account.status` and of every method that changes the account. Hashes are hex, keys
@@ -55,8 +80,8 @@ pub struct AccountStatus {
     pub new_list_id: Option<String>,
     /// Attaching to another account or list needs `account.trust_new_list` first.
     pub belongs_to: Option<AccountBelongsTo>,
-    /// When somebody last showed this server a list that contradicts its own. A warning.
-    pub branch_seen_at: Option<i64>,
+    /// Both versions while `state` is `branch`, the one this server goes by first. Else empty.
+    pub branches: Vec<AccountBranch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -114,6 +139,13 @@ pub struct AccountTrustNewListParams {
     pub list_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AccountChooseBranchParams {
+    /// The head of one of the two, as `account.status` has it.
+    pub head: String,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct AccountLinkCredential {
@@ -145,6 +177,22 @@ pub struct TrustEntriesResult {
     /// At most 200, base64url.
     pub entries: Vec<String>,
     pub more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustFollowParams {
+    /// In order, base64url. They may begin before the newest one here.
+    pub entries: Vec<String>,
+}
+
+/// The list here afterwards. While there are two versions the answer is a conflict whose message
+/// is `branch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct TrustFollowResult {
+    pub head: String,
+    pub count: u32,
 }
 
 /// Why no agent of this server starts.
