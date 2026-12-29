@@ -8,14 +8,20 @@ import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningKeyStore
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.presence.PresenceHelper.Answer
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.TrustException
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.fromHex
+import app.zerohead.mobile.trust.readEntry
+import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
-import java.lang.ref.Cleaner
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.encoding.Base64
@@ -23,14 +29,17 @@ import kotlin.io.encoding.Base64
 private const val MIN_CHARACTERS = 10
 private const val MAX_PASSWORD_BYTES = 1024
 private const val MAX_MESSAGES = 8
-private const val MAX_REASON = 200
 
 /**
  * The approval key of a desktop. AI agents run as the same user on this computer, so the key is never
  * just a file: it is behind Touch ID, Windows Hello or an approval password, and only [helper] uses it.
  *
- * Making a key asks for a new approval password, or with Windows Hello, which asks twice. The new key then
- * signs once without another question (`Fresh`), so that the first entry of a list does not ask again.
+ * Making a key asks for a new approval password, or with Windows Hello. After that every signature asks, also
+ * the first one, because an unlocked key is never kept for later. Where the first signature is known when the
+ * key is made, [createFirst] does both with one question.
+ *
+ * [SigningKeyStore.loadOrCreate]'s words are for the question about the approval password, which the app draws.
+ * The system's own question says what the entries do, and [helper] makes those words itself.
  */
 class DesktopSigningKeys(
     /** Where the key is kept. Other programs of this user can read it, and it is of no use to them. */
@@ -53,12 +62,49 @@ class DesktopSigningKeys(
         val status = status()
         val key = status.key
         when {
-            key == null -> create(why, status.ways)
+            key == null -> create(why, status.ways, null).key
             key.publicKey != null -> AskedKey(why, key.publicKey.point(), confirmation(key.way))
             key.problem == "file" -> throw cannotKeep()
             else -> throw SigningRefused.gone()
         }
     }
+
+    /**
+     * A key that was made just now, for a device that joins with new keys. One that is there already is
+     * refused and never taken: after [delete] only another program can have put it there.
+     */
+    suspend fun createNew(why: String): SigningKey = createHere(why, null).key
+
+    /** A new key and the first entry of a list, signed with it. */
+    class First(val key: SigningKey, val entry: ByteArray)
+
+    /**
+     * As [createNew], and signs [start] in the same step, so that the person is asked once for both. The key of
+     * the device in [start] is not known before, so what stands there does not matter. [at] is the time of the
+     * entry in Unix milliseconds.
+     */
+    suspend fun createFirst(why: String, at: Long, start: Body.Start): First {
+        val made = createHere(why, start to at)
+        val entry = made.entry ?: throw PresenceHelper.broken()
+        val right = try {
+            // The signature, and that it is what was asked for.
+            TrustList.start(entry)
+            val read = readEntry(entry).entry
+            read.at == at && read.body == start.copy(device = start.device.copy(signKey = made.key.publicKey.toHex()))
+        } catch (_: TrustException) {
+            false
+        }
+        if (!right) throw PresenceHelper.broken()
+        return First(made.key, entry)
+    }
+
+    private suspend fun createHere(why: String, start: Pair<Body.Start, Long>?): Made = lock.withLock {
+        val status = status()
+        if (status.key != null) throw planted()
+        create(why, status.ways, start)
+    }
+
+    private class Made(val key: SigningKey, val entry: ByteArray?)
 
     override suspend fun delete() = lock.withLock {
         try {
@@ -78,21 +124,21 @@ class DesktopSigningKeys(
 
     private suspend fun status(): Answer = helper.use { request("status", asksPerson = false, "file" to path) }.also { if (it.outcome != "ok") throw it.refused(null) }
 
-    private suspend fun create(why: String, ways: List<String>): SigningKey {
+    private suspend fun create(why: String, ways: List<String>, start: Pair<Body.Start, Long>?): Made {
         if (ways.firstOrNull() != "password") {
             // The system can turn out not to be able after all, and then the password is what is left.
-            make(why, "system", null)?.let { return it }
+            make(why, "system", null, start)?.let { return it }
         }
         var trouble: String? = null
         while (true) {
             val chosen = password.ask(why, new = true, trouble)
             trouble = problemOf(chosen)
-            if (trouble == null) return make(why, "password", chosen) ?: throw PresenceHelper.broken()
+            if (trouble == null) return make(why, "password", chosen, start) ?: throw PresenceHelper.broken()
         }
     }
 
     /** Null when the system cannot ask in this [way]. */
-    private suspend fun make(why: String, way: String, chosen: String?): SigningKey? {
+    private suspend fun make(why: String, way: String, chosen: String?, start: Pair<Body.Start, Long>?): Made? {
         withContext(Dispatchers.IO) {
             try {
                 Files.createDirectories(file.parent)
@@ -100,21 +146,18 @@ class DesktopSigningKeys(
                 throw cannotKeep()
             }
         }
-        val talk = helper.start()
-        var kept = false
-        try {
-            var answer = talk.request(
+        val answer = helper.use {
+            val asked = request(
                 "create", asksPerson = chosen == null,
-                "file" to path, "way" to JsonPrimitive(way), "window" to windowField(), "sign_once" to JsonPrimitive(true),
+                "file" to path, "way" to JsonPrimitive(way), "window" to windowField(), "start" to start?.let { (body, at) -> body.json(at) },
             )
-            if (chosen != null && answer.need == "password") answer = talk.password(chosen.encodeToByteArray())
-            if (answer.outcome == "unavailable") return null
-            if (answer.outcome != "ok") throw answer.refused(null)
-            val key = AskedKey(why, answer.publicKey.point(), confirmation(answer.way), if (answer.signOnce) helper.Fresh(talk) else null)
-            kept = answer.signOnce
-            return key
-        } finally {
-            if (!kept) talk.close()
+            if (chosen != null && asked.need == "password") password(chosen.encodeToByteArray()) else asked
+        }
+        return when {
+            answer.outcome == "ok" -> Made(AskedKey(why, answer.publicKey.point(), confirmation(answer.way)), answer.entry?.bytes())
+            answer.outcome == "unavailable" -> null
+            answer.detail == "exists" -> throw planted()
+            else -> throw answer.refused(null)
         }
     }
 
@@ -122,19 +165,13 @@ class DesktopSigningKeys(
         private val why: String,
         override val publicKey: ByteArray,
         private val asks: Confirmation,
-        private val fresh: PresenceHelper.Fresh? = null,
     ) : SigningKey {
-        init {
-            if (fresh != null) cleaner.register(this, fresh)
-        }
-
         override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
 
         override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
             if (messages.isEmpty()) return emptyList()
             require(messages.size <= MAX_MESSAGES) { "at most $MAX_MESSAGES messages with one question" }
-            // A new key signs once with the yes that made it. After that, and in every other object, it asks.
-            val answer = (fresh?.take() ?: helper.start()).use { it.answer(messages) }
+            val answer = helper.use { answer(messages) }
             val signatures = answer.signatures.map { it.bytes() }
             val right = signatures.size == messages.size && signatures.zip(messages).all { (signature, message) -> signature.size == 64 && Crypto.verifyEs256(publicKey, message, signature) }
             if (!right) throw PresenceHelper.broken()
@@ -150,7 +187,6 @@ class DesktopSigningKeys(
                     asksPerson = asks != Confirmation.PASSWORD,
                     "file" to path,
                     "public_key" to JsonPrimitive(publicKey.text()),
-                    "reason" to JsonPrimitive(reason(why)),
                     "messages" to JsonArray(messages.map { JsonPrimitive(it.text()) }),
                     "window" to windowField(),
                 )
@@ -203,15 +239,19 @@ class DesktopSigningKeys(
         else -> PresenceHelper.broken()
     }
 
+    private fun planted() = SigningRefused.failed("Another program put a key in the place of the new one, so nothing was made. Try again. If it happens again, look at what runs on this computer.")
+
     private fun cannotKeep() = SigningRefused.failed("zerohead cannot use the file with the key of this computer: $file")
 }
 
-private val cleaner = Cleaner.create()
+// TODO: Confirmation.MAC_PASSWORD, once it is here (822c4180 on feature/shared-account has it). It is found by
+// its name until then, so that a Mac without Touch ID is named rightly from the merge on.
+private val macPassword = Confirmation.entries.find { it.name == "MAC_PASSWORD" } ?: Confirmation.TOUCH_ID
 
-/** A Mac without Touch ID asks for its own password in the same dialog, so it counts as the same way. */
 private fun confirmation(way: String?): Confirmation = when (way) {
     "windows_hello" -> Confirmation.WINDOWS_HELLO
-    "touch_id", "mac_password" -> Confirmation.TOUCH_ID
+    "touch_id" -> Confirmation.TOUCH_ID
+    "mac_password" -> macPassword
     "password" -> Confirmation.PASSWORD
     else -> throw PresenceHelper.broken()
 }
@@ -226,17 +266,18 @@ private fun problemOf(password: String): String? = when {
 
 private fun waitWords(seconds: Long) = "Wait ${if (seconds < 90) "$seconds seconds" else "${(seconds + 59) / 60} minutes"}, then try again."
 
-/** [why] as the Mac shows it, after "zerohead is trying to". The name of a device in it can be anything. */
-private fun reason(why: String): String {
-    val shown = StringBuilder()
-    why.codePoints().filter {
-        when (Character.getType(it).toByte()) {
-            Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> false
-            else -> true
-        }
-    }.limit(MAX_REASON.toLong()).forEach(shown::appendCodePoint)
-    return shown.trim().toString().replaceFirstChar(Char::lowercase).ifEmpty { "confirm that it is you" }
-}
+/** All of a first entry but the key that is about to be made. */
+private fun Body.Start.json(at: Long) = JsonObject(
+    mapOf(
+        "at" to JsonPrimitive(at),
+        "account_id" to JsonPrimitive(accountId),
+        "service" to JsonPrimitive(service),
+        "name" to JsonPrimitive(device.name),
+        "platform" to JsonPrimitive(device.platform),
+        "agree_key" to JsonPrimitive(device.agreeKey.fromHex().text()),
+        "recovery_key" to JsonPrimitive(recoveryKey.fromHex().text()),
+    ),
+)
 
 private val base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
 

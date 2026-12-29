@@ -40,8 +40,10 @@ public func zeroheadEnclaveCreate(
   _ publicKey: UnsafeMutablePointer<UInt8>
 ) -> Int32 {
   guard SecureEnclave.isAvailable, let access = access() else { return unavailable }
+  // It asks nobody, so whatever goes wrong here is this Mac's: a program without the right to use the
+  // chip, for example. An approval password still works then.
   guard let made = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: access) else {
-    return failed
+    return unavailable
   }
   let representation = made.dataRepresentation
   let point = made.publicKey.x963Representation
@@ -110,16 +112,39 @@ public func zeroheadEnclaveSign(
   return ok
 }
 
-private func outcome(_ error: Error?) -> Int32 {
-  guard let error = error as? LAError else { return failed }
-  switch error.code {
-  case .userCancel, .appCancel, .systemCancel, .userFallback, .authenticationFailed:
-    return cancelled
-  case .biometryLockout:
-    return locked
-  case .passcodeNotSet, .notInteractive, .biometryNotAvailable, .biometryNotEnrolled:
-    return unavailable
-  default:
+/// What an error means for the person. LocalAuthentication, the Security framework below CryptoKit and
+/// CryptoKit itself each have errors of their own, and which one arrives is not documented.
+private func outcome(_ error: Error?, depth: Int = 0) -> Int32 {
+  guard let error, depth < 4 else { return failed }
+  if let error = error as? LAError {
+    switch error.code {
+    case .userCancel, .appCancel, .systemCancel, .userFallback, .authenticationFailed:
+      return cancelled
+    case .biometryLockout:
+      return locked
+    case .passcodeNotSet, .notInteractive, .biometryNotAvailable, .biometryNotEnrolled:
+      return unavailable
+    default:
+      return failed
+    }
+  }
+  if let error = error as? CryptoKitError {
+    if case .underlyingCoreCryptoError(let code) = error { return outcome(status: Int(code)) }
     return failed
+  }
+  let general = error as NSError
+  if general.domain == NSOSStatusErrorDomain {
+    let known = outcome(status: general.code)
+    if known != failed { return known }
+  }
+  return outcome(general.userInfo[NSUnderlyingErrorKey] as? Error, depth: depth + 1)
+}
+
+/// The numbers of the Security framework (`SecBase.h`).
+private func outcome(status: Int) -> Int32 {
+  switch status {
+  case Int(errSecUserCanceled), Int(errSecAuthFailed): return cancelled
+  case Int(errSecInteractionNotAllowed): return unavailable
+  default: return failed
   }
 }

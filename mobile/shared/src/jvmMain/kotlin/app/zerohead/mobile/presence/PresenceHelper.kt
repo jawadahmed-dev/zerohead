@@ -15,9 +15,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -25,7 +22,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The program `zerohead-presence` (`crates/presence/README.md` has its protocol). It is started for one
- * call and ended after it, so nothing it unlocked stays in memory. [Fresh] is the one exception.
+ * call and ended after it, so nothing it unlocked stays in memory.
  *
  * [command] is the program and its arguments, or null when it is not there. No secret is ever in it.
  */
@@ -37,8 +34,6 @@ class PresenceHelper(
     private val checking: Duration = 2.minutes,
     /** For the system's own question. */
     private val person: Duration = 10.minutes,
-    /** For how long a new key may sign once without a second question. The program allows no more than this either. */
-    private val fresh: Duration = 2.minutes,
 ) {
     /** [program] is what `DesktopHelpers.find("zerohead-presence")` gives. */
     constructor(program: Path?) : this(program?.let { listOf(it.toString()) })
@@ -54,7 +49,7 @@ class PresenceHelper(
         val key: Key? = null,
         @SerialName("public_key") val publicKey: String? = null,
         val way: String? = null,
-        @SerialName("sign_once") val signOnce: Boolean = false,
+        val entry: String? = null,
         val signatures: List<String> = emptyList(),
     )
 
@@ -65,41 +60,23 @@ class PresenceHelper(
         val problem: String? = null,
     )
 
-    /** The program, running. Whoever has it closes it. */
-    internal fun start(): Talk = try {
-        Talk(ProcessBuilder(command ?: throw missing()).redirectError(ProcessBuilder.Redirect.DISCARD).start())
-    } catch (_: IOException) {
-        throw missing()
-    }
-
     /** Starts the program for [block] and ends it afterwards, also when the coroutine is cancelled. */
-    internal suspend fun <T> use(block: suspend Talk.() -> T): T = start().use { it.block() }
-
-    /**
-     * The program after it made a key, kept for the first signature of that key. It is ended when it was used,
-     * when its time is over, or when the key object nobody took it from is gone.
-     */
-    internal inner class Fresh(talk: Talk) : Runnable {
-        private val talk = AtomicReference<Talk?>(talk)
-
-        init {
-            CompletableFuture.delayedExecutor(fresh.inWholeMilliseconds, TimeUnit.MILLISECONDS).execute(this)
+    internal suspend fun <T> use(block: suspend Talk.() -> T): T {
+        val process = try {
+            ProcessBuilder(command ?: throw missing()).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        } catch (_: IOException) {
+            throw missing()
         }
-
-        fun take(): Talk? = talk.getAndSet(null)
-
-        override fun run() {
-            take()?.close()
+        try {
+            return Talk(process).block()
+        } finally {
+            // Everything it had to write is written before it answers.
+            process.destroyForcibly()
         }
     }
 
-    internal inner class Talk(private val process: Process) : AutoCloseable {
+    internal inner class Talk(private val process: Process) {
         private var last = 0L
-
-        /** Everything the program had to write is written before it answers. */
-        override fun close() {
-            val _ = process.destroyForcibly()
-        }
 
         /** Asks for [name]. [asksPerson]: the system puts its own question on the screen. */
         suspend fun request(name: String, asksPerson: Boolean, vararg fields: Pair<String, JsonElement?>): Answer {
@@ -108,33 +85,38 @@ class PresenceHelper(
             return exchange(JsonObject(all).toString().encodeToByteArray(), if (asksPerson) person else quick, asksPerson)
         }
 
-        /** The line that follows when the program needs a password. [password] is wiped. */
+        /**
+         * The line that follows when the program needs a password. [password] is wiped, here and in Java's
+         * buffer of the pipe. The text it was typed as cannot be: it goes when Java clears its memory.
+         */
         suspend fun password(password: ByteArray): Answer = try {
-            exchange(password, checking, asksPerson = false)
+            exchange(password, checking, asksPerson = false, secret = true)
         } finally {
             password.fill(0)
         }
 
-        private suspend fun exchange(line: ByteArray, within: Duration, asksPerson: Boolean): Answer {
+        private suspend fun exchange(line: ByteArray, within: Duration, asksPerson: Boolean, secret: Boolean = false): Answer {
             val said = withTimeoutOrNull(within) {
                 suspendCancellableCoroutine { waiting: CancellableContinuation<ByteArray?> ->
                     // Neither a pipe nor its reader can be interrupted. Ending the program ends both, and
                     // takes the system's question away.
                     waiting.invokeOnCancellation { process.destroyForcibly() }
                     Dispatchers.IO.asExecutor().execute {
-                        waiting.resume(
-                            try {
-                                // Without a buffer in between, which would keep a password.
-                                process.outputStream.run {
-                                    write(line)
-                                    write('\n'.code)
-                                    flush()
-                                }
-                                readLine()
-                            } catch (_: IOException) {
-                                null
-                            },
-                        )
+                        val said = try {
+                            process.outputStream.run {
+                                write(line)
+                                write('\n'.code)
+                                flush()
+                                // Written over what the buffer still has and not sent yet. The program ends
+                                // before that, or the spaces stand in front of the next request, where they
+                                // mean nothing.
+                                if (secret) write(ByteArray(line.size + 1) { ' '.code.toByte() })
+                            }
+                            readLine()
+                        } catch (_: IOException) {
+                            null
+                        }
+                        if (waiting.isActive) waiting.resume(said)
                     }
                 } ?: ByteArray(0)
             } ?: throw if (asksPerson) SigningRefused.saidNo() else broken()

@@ -1,4 +1,8 @@
-//! Builds `src/enclave/enclave.swift` for macOS and links it. CryptoKit has no C interface, and
+//! For Windows: only the system's own folder is searched for libraries, also for those that are
+//! loaded before `main`, so that nobody can put one of their own beside the program.
+//! <https://learn.microsoft.com/en-us/cpp/build/reference/dependentloadflag>
+//!
+//! For macOS: builds `src/enclave/enclave.swift` and links it. CryptoKit has no C interface, and
 //! it is the documented way to keep a Secure Enclave key without the keychain (see
 //! `src/enclave.rs`). Needs only Xcode's command line tools.
 
@@ -10,7 +14,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/enclave/enclave.swift");
     println!("cargo:rerun-if-changed=src/enclave/Info.plist");
     println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    let target = |name: &str| std::env::var(name).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "windows" && target("CARGO_CFG_TARGET_ENV") == "msvc" {
+        // LOAD_LIBRARY_SEARCH_SYSTEM32
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
+    if target("CARGO_CFG_TARGET_OS") != "macos" {
         return;
     }
     // `scripts/cross-lint.sh` checks the Rust code for a Mac from Linux. It links nothing.

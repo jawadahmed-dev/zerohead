@@ -7,6 +7,8 @@ use std::io;
 /// taken in as a file because `zerohead-runner` as a dependency would bring a web client and an
 /// async runtime into a program that should stay small.
 #[path = "../../runner/src/platform/private.rs"]
+// On Unix `file.rs` makes the open file private itself.
+#[cfg_attr(unix, allow(dead_code))]
 pub(crate) mod private;
 
 /// `private.rs` asks for the user here, as it does in the runner.
@@ -43,13 +45,29 @@ pub(crate) fn stdout() -> io::Result<File> {
     }
 }
 
+/// The first thing this program does. A failure changes nothing else, so it is not reported.
+///
 /// On Linux another program of the same user can then neither attach to this one nor read its
-/// memory, and a crash leaves no copy of it on disk. Root still can. A failure changes nothing
-/// else, so it is not reported. macOS and Windows have no such switch for a program that is not
-/// signed (`README.md`).
-pub(crate) fn keep_memory_private() {
+/// memory, and a crash leaves no copy of it on disk. Root still can. macOS and Windows have no
+/// such switch for a program that is not signed (`README.md`).
+///
+/// On Windows libraries are loaded only from the system's own folder from here on, never from the
+/// folder of the app, which this user can write to. For those that are loaded before this line
+/// `build.rs` tells the linker the same.
+pub(crate) fn harden() {
     #[cfg(target_os = "linux")]
     let _ = rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable);
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::{
+            LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+        };
+        // SAFETY: it takes a number and no pointer.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)
+        };
+    }
 }
 
 #[cfg(windows)]

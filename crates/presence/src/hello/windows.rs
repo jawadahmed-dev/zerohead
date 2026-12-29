@@ -1,286 +1,332 @@
-//! The calls to Windows Hello, through Microsoft's `windows` crate.
+//! The calls to Windows Hello's key storage (`hello.rs` says why these).
 //!
-//! `unsafe` for three things only: two interfaces of Windows that the crate does not have yet,
-//! reading a Windows buffer in place so that the copy of the signature in it can be wiped too, and
-//! finding Hello's dialog to bring it to the front.
+//! `unsafe` only for calls of `ncrypt.dll`. Every pointer given to it is to a buffer that outlives
+//! the call and comes with its length, or to text that ends with a NUL. It keeps none of them.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
-
-use windows::Security::Credentials::{
-    KeyCredential, KeyCredentialCreationOption, KeyCredentialManager, KeyCredentialOperationResult,
-    KeyCredentialRetrievalResult, KeyCredentialStatus,
+use windows::Security::Credentials::KeyCredentialManager;
+use windows_sys::Win32::Foundation::{
+    E_INVALIDARG, NTE_AUTHENTICATION_IGNORED, NTE_BAD_FLAGS, NTE_BAD_KEYSET, NTE_BAD_TYPE,
+    NTE_INVALID_PARAMETER, NTE_NO_KEY, NTE_NOT_FOUND, NTE_NOT_SUPPORTED, NTE_USER_CANCELLED,
+    SCARD_W_CANCELLED_BY_USER, SCARD_W_CHV_BLOCKED, TPM_20_E_LOCKOUT, TPM_E_DEFEND_LOCK_RUNNING,
 };
-use windows::Security::Cryptography::Core::{
-    AsymmetricAlgorithmNames, AsymmetricKeyAlgorithmProvider, CryptographicEngine,
+use windows_sys::Win32::Security::Cryptography::{
+    BCRYPT_OAEP_PADDING_INFO, BCRYPT_RSA_ALGORITHM, BCRYPT_RSAPUBLIC_BLOB, BCRYPT_SHA256_ALGORITHM,
+    MS_NGC_KEY_STORAGE_PROVIDER, NCRYPT_ALLOW_DECRYPT_FLAG, NCRYPT_ALLOW_KEY_IMPORT_FLAG,
+    NCRYPT_ALLOW_SIGNING_FLAG, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_USAGE_PROPERTY,
+    NCRYPT_LENGTH_PROPERTY, NCRYPT_PAD_OAEP_FLAG, NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY,
+    NCRYPT_SILENT_FLAG, NCRYPT_USE_CONTEXT_PROPERTY, NCRYPT_WINDOW_HANDLE_PROPERTY,
+    NCryptCreatePersistedKey, NCryptDecrypt, NCryptDeleteKey, NCryptEncrypt, NCryptExportKey,
+    NCryptFinalizeKey, NCryptFreeObject, NCryptGetProperty, NCryptOpenKey,
+    NCryptOpenStorageProvider, NCryptSetProperty,
 };
-use windows::Security::Cryptography::CryptographicBuffer;
-use windows::Storage::Streams::IBuffer;
-use windows::UI::WindowId;
-use windows::Win32::System::WinRT::IBufferByteAccess;
-use windows_core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface as _, interface};
-use windows_future::IAsyncOperation;
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
-use zeroize::{Zeroize as _, Zeroizing};
+use windows_sys::core::{HRESULT, PCWSTR, w};
+use zeroize::Zeroizing;
 
 use super::Hello;
+use crate::helper::Ask;
 use crate::protocol::{Detail, Failure};
+use crate::sealed::SealingKey;
 
-/// `IKeyCredentialManagerCreateWithWindowStatics` and `IKeyCredentialWithWindow` of the Windows
-/// SDK 10.0.28000 (`windows.security.credentials.idl`): the calls that put Hello's prompt in front
-/// of a window. A Windows that does not have them says so when they are asked for, and one that does
-/// not take a window of another program fails without a question. The plain calls follow then.
-///
-/// The first three functions are those of `IInspectable`, the base of every such interface, because
-/// the macro knows only `IUnknown` as a base.
-/// <https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestsignforwindowasync>
-#[interface("30B1B9C9-61EF-43E8-88AC-CC433B38D1A6")]
-unsafe trait ICreateForWindow: IUnknown {
-    fn get_iids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
-    fn get_runtime_class_name(&self, name: *mut *mut c_void) -> HRESULT;
-    fn get_trust_level(&self, level: *mut i32) -> HRESULT;
-    fn request_create_for_window_async(
-        &self,
-        window: WindowId,
-        name: *mut c_void,
-        option: KeyCredentialCreationOption,
-        operation: *mut *mut c_void,
-    ) -> HRESULT;
-}
-
-#[interface("050DEB3B-B19C-4635-9DF6-5650D66C62B1")]
-unsafe trait ISignForWindow: IUnknown {
-    fn get_iids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
-    fn get_runtime_class_name(&self, name: *mut *mut c_void) -> HRESULT;
-    fn get_trust_level(&self, level: *mut i32) -> HRESULT;
-    fn request_sign_for_window_async(
-        &self,
-        window: WindowId,
-        data: *mut c_void,
-        operation: *mut *mut c_void,
-    ) -> HRESULT;
-}
+/// `NCRYPT_NGC_CACHE_TYPE_PROPERTY`, and its name on older versions. In no public header, see
+/// `hello.rs`.
+const CACHE_TYPE: [PCWSTR; 2] = [w!("NgcCacheType"), w!("NgcCacheTypeProperty")];
+/// `NCRYPT_NGC_CACHE_TYPE_PROPERTY_AUTH_MANDATORY_FLAG`: every use asks.
+const AUTH_MANDATORY: u32 = 1;
+const RSA_BITS: u32 = 2048;
+const RSA_BYTES: usize = RSA_BITS as usize / 8;
+/// `ERROR_CANCELLED` as an HRESULT.
+const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
 
 pub(crate) struct WindowsHello;
 
+/// A storage or a key that is open.
+struct Handle(NCRYPT_HANDLE);
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from `ncrypt.dll` and is let go once.
+        unsafe { NCryptFreeObject(self.0) };
+    }
+}
+
 impl Hello for WindowsHello {
+    /// Whether a PIN is set up, which Hello needs. This is the documented way to ask.
     fn available(&self) -> bool {
         KeyCredentialManager::IsSupportedAsync()
             .and_then(|operation| operation.join())
             .unwrap_or(false)
     }
 
-    fn create(&self, name: &str, window: Option<u64>) -> Result<Vec<u8>, Failure> {
-        let name = HSTRING::from(name);
-        // The name is new, so there is nothing to replace. If there is, it is not ours.
-        let option = KeyCredentialCreationOption::FailIfExists;
-        let result = window
-            .and_then(|window| create_for_window(&name, option, window)?.join().ok())
-            .map_or_else(
-                || in_front(|| KeyCredentialManager::RequestCreateAsync(&name, option)?.join()),
-                Ok,
+    fn create(&self, name: &str, ask: &Ask<'_>) -> Result<Vec<u8>, Failure> {
+        let storage = storage()?;
+        let name = full_name(name)?;
+        let mut key = 0;
+        // SAFETY: see the top of this file. A key of this name makes it fail.
+        said(unsafe {
+            NCryptCreatePersistedKey(
+                storage.0,
+                &mut key,
+                BCRYPT_RSA_ALGORITHM,
+                name.as_ptr(),
+                0,
+                0,
             )
-            .map_err(failed)?;
-        said(result.Status().map_err(failed)?)?;
-        encoded(&result.Credential().map_err(failed)?).map_err(failed)
+        })?;
+        let key = Handle(key);
+        key.set(NCRYPT_LENGTH_PROPERTY, RSA_BITS)?;
+        // Only decrypting is needed. The pair is what is known to be taken.
+        let usage = NCRYPT_ALLOW_DECRYPT_FLAG | NCRYPT_ALLOW_SIGNING_FLAG;
+        key.set(NCRYPT_KEY_USAGE_PROPERTY, usage)?;
+        key.set(CACHE_TYPE[0], AUTH_MANDATORY)
+            .or_else(|_| key.set(CACHE_TYPE[1], AUTH_MANDATORY))?;
+        key.show(ask)?;
+        // SAFETY: the key is open. This asks the person.
+        said(unsafe { NCryptFinalizeKey(key.0, 0) })?;
+        key.asks_each_time()?;
+        key.public()
     }
 
     fn public_key(&self, name: &str) -> Result<Vec<u8>, Failure> {
-        encoded(&open(name)?).map_err(failed)
+        let key = open(name, NCRYPT_SILENT_FLAG)?;
+        key.asks_each_time()?;
+        key.public()
     }
 
-    fn sign(
-        &self,
-        name: &str,
-        data: &[u8],
-        window: Option<u64>,
-    ) -> Result<Zeroizing<Vec<u8>>, Failure> {
-        let credential = open(name)?;
-        let data = CryptographicBuffer::CreateFromByteArray(data).map_err(failed)?;
-        let result = window
-            .and_then(|window| sign_for_window(&credential, &data, window)?.join().ok())
-            .map_or_else(
-                || in_front(|| credential.RequestSignAsync(&data)?.join()),
-                Ok,
+    fn wrap(&self, name: &str, key: &SealingKey) -> Result<Vec<u8>, Failure> {
+        let to = open(name, NCRYPT_SILENT_FLAG)?;
+        let mut wrapped = vec![0; RSA_BYTES];
+        let mut length = 0;
+        // SAFETY: see the top of this file.
+        said(unsafe {
+            NCryptEncrypt(
+                to.0,
+                key.as_ptr(),
+                key.len() as u32,
+                std::ptr::from_ref(&OAEP).cast(),
+                wrapped.as_mut_ptr(),
+                wrapped.len() as u32,
+                &mut length,
+                NCRYPT_PAD_OAEP_FLAG | NCRYPT_SILENT_FLAG,
             )
-            .map_err(failed)?;
-        said(result.Status().map_err(failed)?)?;
-        take(&result.Result().map_err(failed)?).map_err(failed)
+        })?;
+        wrapped.truncate(length as usize);
+        Ok(wrapped)
     }
 
-    fn is_pkcs1(&self, public_key: &[u8], data: &[u8], signature: &[u8]) -> bool {
-        let verify = || -> windows_core::Result<bool> {
-            let public_key = CryptographicBuffer::CreateFromByteArray(public_key)?;
-            let data = CryptographicBuffer::CreateFromByteArray(data)?;
-            let key = AsymmetricKeyAlgorithmProvider::OpenAlgorithm(
-                &AsymmetricAlgorithmNames::RsaSignPkcs1Sha256()?,
-            )?
-            .ImportDefaultPublicKeyBlob(&public_key)?;
-            let signature = CryptographicBuffer::CreateFromByteArray(signature)?;
-            let verified = CryptographicEngine::VerifySignature(&key, &data, &signature);
-            with_bytes(&signature, |bytes| bytes.zeroize())?;
-            verified
+    /// Windows has to refuse, and not because it cannot do this at all.
+    fn would_ask(&self, name: &str, wrapped: &[u8]) -> bool {
+        let Ok(key) = open(name, NCRYPT_SILENT_FLAG) else {
+            return false;
         };
-        verify().unwrap_or(false)
+        let (status, _) = key.decrypt(wrapped, NCRYPT_SILENT_FLAG);
+        status < 0
+            && !matches!(
+                status,
+                NTE_NOT_SUPPORTED
+                    | NTE_BAD_FLAGS
+                    | NTE_BAD_TYPE
+                    | NTE_INVALID_PARAMETER
+                    | E_INVALIDARG
+            )
+    }
+
+    fn unwrap(&self, name: &str, wrapped: &[u8], ask: &Ask<'_>) -> Result<SealingKey, Failure> {
+        let key = open(name, 0)?;
+        key.asks_each_time()?;
+        key.show(ask)?;
+        key.set(NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY, 1)?;
+        let (status, bytes) = key.decrypt(wrapped, 0);
+        said(status)?;
+        let bytes = bytes.as_slice().try_into();
+        bytes
+            .map(Zeroizing::new)
+            .map_err(|_| Failure::Failed(Detail::Damaged))
     }
 
     fn delete(&self, name: &str) {
-        // Nothing more can be done when it fails: without the file the credential is of no use.
-        let _ = KeyCredentialManager::DeleteAsync(&HSTRING::from(name))
-            .and_then(|operation| operation.join());
+        let Ok(key) = open(name, NCRYPT_SILENT_FLAG) else {
+            return;
+        };
+        // SAFETY: the key is open. Deleting it also lets the handle go, so it must not be let go
+        // again then. Nothing more can be done when it fails: without our file the key is of no use.
+        if unsafe { NCryptDeleteKey(key.0, NCRYPT_SILENT_FLAG) } >= 0 {
+            std::mem::forget(key);
+        }
     }
 }
 
-fn open(name: &str) -> Result<KeyCredential, Failure> {
-    let result = KeyCredentialManager::OpenAsync(&HSTRING::from(name))
-        .and_then(|operation| operation.join())
-        .map_err(failed)?;
-    said(result.Status().map_err(failed)?)?;
-    result.Credential().map_err(failed)
-}
+const OAEP: BCRYPT_OAEP_PADDING_INFO = BCRYPT_OAEP_PADDING_INFO {
+    pszAlgId: BCRYPT_SHA256_ALGORITHM,
+    pbLabel: std::ptr::null_mut(),
+    cbLabel: 0,
+};
 
-/// None on a Windows without this call.
-fn create_for_window(
-    name: &HSTRING,
-    option: KeyCredentialCreationOption,
-    window: u64,
-) -> Option<IAsyncOperation<KeyCredentialRetrievalResult>> {
-    let manager = windows_core::factory::<KeyCredentialManager, ICreateForWindow>().ok()?;
-    let window = WindowId { Value: window };
-    let mut operation = std::ptr::null_mut();
-    // SAFETY: an HSTRING is one pointer, and passing it by its bits lends it for the call, during
-    // which `name` lives. Windows writes an operation that is ours to `operation`, or leaves it
-    // null.
-    unsafe {
-        let name = std::mem::transmute_copy(name);
-        let asked = manager.request_create_for_window_async(window, name, option, &mut operation);
-        asked.ok().ok()?;
-        started(operation)
+impl Handle {
+    fn set(&self, property: PCWSTR, value: u32) -> Result<(), Failure> {
+        self.set_bytes(property, &value.to_ne_bytes())
+    }
+
+    fn set_bytes(&self, property: PCWSTR, value: &[u8]) -> Result<(), Failure> {
+        // SAFETY: see the top of this file.
+        said(unsafe { NCryptSetProperty(self.0, property, value.as_ptr(), value.len() as u32, 0) })
+    }
+
+    fn get(&self, property: PCWSTR) -> Result<u32, Failure> {
+        let mut value = [0; 4];
+        let mut length = 0;
+        // SAFETY: see the top of this file.
+        said(unsafe {
+            NCryptGetProperty(
+                self.0,
+                property,
+                value.as_mut_ptr(),
+                value.len() as u32,
+                &mut length,
+                0,
+            )
+        })?;
+        Ok(u32::from_ne_bytes(value))
+    }
+
+    /// What stands in the question, and the window it stands in front of.
+    fn show(&self, ask: &Ask<'_>) -> Result<(), Failure> {
+        if let Some(window) = ask.window {
+            // It still asks when the window is gone, only somewhere else.
+            let _ = self.set_bytes(
+                NCRYPT_WINDOW_HANDLE_PROPERTY,
+                &(window as usize).to_ne_bytes(),
+            );
+        }
+        let words = wide(&format!("zerohead is trying to {}.", ask.reason));
+        let bytes: Vec<u8> = words.iter().flat_map(|unit| unit.to_ne_bytes()).collect();
+        // Never a question that does not say what it is about.
+        self.set_bytes(NCRYPT_USE_CONTEXT_PROPERTY, &bytes)
+    }
+
+    /// A key of our name that lets itself be used without a question, or that was brought here
+    /// from outside so that somebody may know it, is not the one we made.
+    fn asks_each_time(&self) -> Result<(), Failure> {
+        let usage = self.get(NCRYPT_KEY_USAGE_PROPERTY)?;
+        let cache = self
+            .get(CACHE_TYPE[0])
+            .or_else(|_| self.get(CACHE_TYPE[1]))?;
+        if usage & NCRYPT_ALLOW_KEY_IMPORT_FLAG == 0 && cache == AUTH_MANDATORY {
+            Ok(())
+        } else {
+            Err(Failure::Failed(Detail::Gone))
+        }
+    }
+
+    fn public(&self) -> Result<Vec<u8>, Failure> {
+        let mut blob = vec![0; 1024];
+        let mut length = 0;
+        // SAFETY: see the top of this file.
+        said(unsafe {
+            NCryptExportKey(
+                self.0,
+                0,
+                BCRYPT_RSAPUBLIC_BLOB,
+                std::ptr::null(),
+                blob.as_mut_ptr(),
+                blob.len() as u32,
+                &mut length,
+                NCRYPT_SILENT_FLAG,
+            )
+        })?;
+        blob.truncate(length as usize);
+        Ok(blob)
+    }
+
+    /// What Windows answered, and what came out.
+    fn decrypt(&self, wrapped: &[u8], flags: NCRYPT_FLAGS) -> (HRESULT, Zeroizing<Vec<u8>>) {
+        let mut out = Zeroizing::new(vec![0; RSA_BYTES]);
+        let mut length = 0;
+        // SAFETY: see the top of this file.
+        let status = unsafe {
+            NCryptDecrypt(
+                self.0,
+                wrapped.as_ptr(),
+                wrapped.len() as u32,
+                std::ptr::from_ref(&OAEP).cast(),
+                out.as_mut_ptr(),
+                out.len() as u32,
+                &mut length,
+                NCRYPT_PAD_OAEP_FLAG | flags,
+            )
+        };
+        out.truncate(length as usize);
+        (status, out)
     }
 }
 
-fn sign_for_window(
-    credential: &KeyCredential,
-    data: &IBuffer,
-    window: u64,
-) -> Option<IAsyncOperation<KeyCredentialOperationResult>> {
-    let credential = credential.cast::<ISignForWindow>().ok()?;
-    let window = WindowId { Value: window };
-    let mut operation = std::ptr::null_mut();
-    // SAFETY: `data` lives through the call, and Windows writes an operation that is ours to
-    // `operation`, or leaves it null.
-    unsafe {
-        let asked = credential.request_sign_for_window_async(window, data.as_raw(), &mut operation);
-        asked.ok().ok()?;
-        started(operation)
-    }
+fn storage() -> Result<Handle, Failure> {
+    let mut storage = 0;
+    // SAFETY: see the top of this file.
+    said(unsafe { NCryptOpenStorageProvider(&mut storage, MS_NGC_KEY_STORAGE_PROVIDER, 0) })?;
+    Ok(Handle(storage))
 }
 
-/// # Safety
-/// `operation` is null, or an `IAsyncOperation<T>` that the caller owns and gives away here.
-unsafe fn started<T: windows_core::RuntimeType + 'static>(
-    operation: *mut c_void,
-) -> Option<IAsyncOperation<T>> {
-    // SAFETY: the caller's promise.
-    (!operation.is_null()).then(|| unsafe { IAsyncOperation::from_raw(operation) })
+fn open(name: &str, flags: NCRYPT_FLAGS) -> Result<Handle, Failure> {
+    let storage = storage()?;
+    let name = full_name(name)?;
+    let mut key = 0;
+    // SAFETY: see the top of this file.
+    said(unsafe { NCryptOpenKey(storage.0, &mut key, name.as_ptr(), 0, flags) })?;
+    Ok(Handle(key))
 }
 
-fn encoded(credential: &KeyCredential) -> windows_core::Result<Vec<u8>> {
-    with_bytes(
-        &credential.RetrievePublicKeyWithDefaultBlobType()?,
-        |bytes| bytes.to_vec(),
-    )
+/// Hello's storage has names of this form: the user, a domain, a part of it, and the name.
+fn full_name(name: &str) -> Result<Vec<u16>, Failure> {
+    let user = crate::platform::service::user_sid();
+    let user = user.map_err(|_| Failure::Failed(Detail::System))?;
+    Ok(wide(&format!("{user}//app.zerohead//{name}")))
 }
 
-/// The bytes of `buffer`, which are wiped in it.
-fn take(buffer: &IBuffer) -> windows_core::Result<Zeroizing<Vec<u8>>> {
-    with_bytes(buffer, |bytes| {
-        let copy = Zeroizing::new(bytes.to_vec());
-        bytes.zeroize();
-        copy
-    })
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
 }
 
-fn with_bytes<T>(buffer: &IBuffer, f: impl FnOnce(&mut [u8]) -> T) -> windows_core::Result<T> {
-    let length = buffer.Length()? as usize;
-    if length == 0 {
-        return Ok(f(&mut []));
-    }
-    let access = buffer.cast::<IBufferByteAccess>()?;
-    // SAFETY: Windows gives the start of `Length` bytes that live as long as the buffer, and
-    // nobody else uses this one now.
-    unsafe { Ok(f(std::slice::from_raw_parts_mut(access.Buffer()?, length))) }
-}
-
-/// Runs `ask` and brings Hello's dialog to the front as soon as it is there. An older Windows
-/// can open it behind the app. It lets this program move the dialog, because the app that started
-/// it was in front:
-/// <https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow>
-fn in_front<T>(ask: impl FnOnce() -> T) -> T {
-    let (done, answered) = mpsc::channel::<()>();
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            let class: Vec<u16> = "Credential Dialog Xaml Host\0".encode_utf16().collect();
-            for _ in 0..40 {
-                let wait = answered.recv_timeout(Duration::from_millis(100));
-                if wait != Err(RecvTimeoutError::Timeout) {
-                    return;
-                }
-                // SAFETY: `class` ends with a NUL and outlives the call. When the dialog is gone
-                // before the second call, that one does nothing.
-                let shown = unsafe {
-                    let dialog = FindWindowW(class.as_ptr(), std::ptr::null());
-                    !dialog.is_null() && SetForegroundWindow(dialog) != 0
-                };
-                if shown {
-                    return;
-                }
-            }
-        });
-        let answer = ask();
-        drop(done);
-        answer
-    })
-}
-
-fn said(status: KeyCredentialStatus) -> Result<(), Failure> {
+fn said(status: HRESULT) -> Result<(), Failure> {
     match status {
-        KeyCredentialStatus::Success => Ok(()),
-        KeyCredentialStatus::UserCanceled | KeyCredentialStatus::UserPrefersPassword => {
+        0.. => Ok(()),
+        NTE_USER_CANCELLED | NTE_AUTHENTICATION_IGNORED | SCARD_W_CANCELLED_BY_USER | CANCELLED => {
             Err(Failure::Cancelled)
         }
-        KeyCredentialStatus::SecurityDeviceLocked => Err(Failure::Locked { wait_seconds: None }),
-        KeyCredentialStatus::NotFound => Err(Failure::Failed(Detail::Gone)),
+        TPM_20_E_LOCKOUT | TPM_E_DEFEND_LOCK_RUNNING | SCARD_W_CHV_BLOCKED => {
+            Err(Failure::Locked { wait_seconds: None })
+        }
+        NTE_BAD_KEYSET | NTE_NO_KEY | NTE_NOT_FOUND => Err(Failure::Failed(Detail::Gone)),
         _ => Err(Failure::Failed(Detail::System)),
     }
 }
 
-fn failed(_: windows_core::Error) -> Failure {
-    Failure::Failed(Detail::System)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::file::Bytes;
     use crate::hello::HelloKeys;
-    use crate::helper::{Ask, SystemKeys as _};
+    use crate::helper::SystemKeys as _;
 
     /// Asks a person, so it never runs by itself. On a Windows PC with Hello set up:
     /// `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`
     #[test]
     #[ignore = "needs a person at a Windows PC with Windows Hello"]
     fn windows_hello_asks() {
-        println!("Say yes to three prompts of Windows Hello, and close the fourth.");
+        println!("Say yes to two questions of Windows Hello, and close the third.");
+        println!("Each has to say what zerohead is trying to do.");
         let keys = HelloKeys::new(WindowsHello);
         assert!(keys.way().is_some(), "Windows Hello is not set up here");
         let ask = Ask {
-            reason: "try the approval key",
+            reason: "use the approval key once",
             window: None,
         };
-        let (file, _) = keys.create(None).unwrap();
+        let path = Path::new("zerohead-presence-test");
+        let (file, _) = keys.create(path, &ask).expect(
+            "no key: this Windows does not take OAEP here, or its key does not ask each time",
+        );
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
         let signed = keys.sign(&file.protection, &key, &messages, &ask).unwrap();

@@ -5,47 +5,60 @@ A small program that the desktop app starts when it needs a signature for the tr
 | Computer | How the person says yes | Where the key is |
 |---|---|---|
 | Mac with a Secure Enclave | Touch ID, or the Mac's own password | In the chip. The file has an encrypted block that only this chip can use |
-| Windows with Hello | Face, finger or PIN | In the file, encrypted with a key made from a Hello signature |
+| Windows with Hello | Face, finger or PIN | In the file, encrypted for a key of Windows Hello |
 | Everything else | An approval password | In the file, encrypted with a key made from the password (Argon2id, 256 MiB, 4 passes) |
 
-`src/enclave.rs` and `src/hello.rs` say why it is done this way, with links to Apple's and Microsoft's pages.
+`src/enclave.rs` and `src/hello.rs` say why it is done this way, with links to Apple's and Microsoft's pages, and what is not documented there.
 
 ## What it stops, and what not
 
-AI agents run commands as the same user on the same computer. They can read every file of this user, start every program and look at the screen.
+AI agents run commands as the same user on the same computer. They can read every file of this user, start every program, look at the screen, and on Linux and Windows also into the desktop app itself.
 
 **It stops**
 
 - Copying the key: what lies in the file is of no use without the chip, Windows Hello or the password.
-- Using the key silently, also for a program that has read this code and every file. Each use needs a new yes. One yes covers the messages of one request (at most eight), and nothing after it. The one exception: making a key is a yes for its first signature too, within two minutes and in the same process.
-- Signing anything else with it through this program: a message that is not an entry of the trust list is refused before anyone is asked.
+- Using the key silently, also for a program that has read this code and every file. Each use needs a new yes, and one yes covers one request (at most eight entries). **No key stays unlocked between two requests.**
+- Signing anything else with it through this program. Every message is read as an entry of the trust list, signed by this key, before anyone is asked. An entry for the recovery key is refused.
+- A wrong story about it, through this program: the words in the question of the Mac and of Windows Hello are made here from what the entries do. The caller cannot choose them.
 
 **It does not stop**
 
-- A program that shows a question of its own. It can start this program, or ask Hello or the chip directly with what is in the file. The person sees a real prompt. On a Mac it names the program that asks and shows words of that program's choice. Windows Hello shows neither who asks nor why. **So: say no to a prompt that you did not cause.**
-- A program that changes the app, this program or what they show, or that reads the keyboard while an approval password is typed.
-- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment (a new one for up to two minutes), and then wiped as far as a program can: a value that was moved may leave a copy behind until the program ends, which it does right after. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`). On a Mac the key is never in memory.
-- Guessing an approval password with a copy of the file. The growing wait is only in this program. Someone who guesses elsewhere is slowed down by Argon2id alone, about a second and 256 MiB for each try, so a weak password falls.
-- Destroying the key. A program of this user can delete the file or the Hello credential. Nothing is given away, and the computer has to be let in again.
-- Administrators, and whoever controls the system.
+- A program that shows a question of its own. It can ask Hello or the chip directly with what is in the file, and then with words of its choice. The person sees a real prompt. **So: say no to a prompt that you did not cause.**
+- A program that looks into the app. The app is a Java program, and another program of the same user can read its memory and use its end of the pipes to this one. While a person types an approval password, it can be read there or from the keyboard. With Hello and on a Mac the app never has a secret, but such a program can change what the app asks for. The question then says so.
+- A program that changes the app or this program, which lie in folders of this user.
+- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment, and then wiped as far as a program can: a value that was moved may leave a copy behind until the program ends, which it does right after. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`), which does not help the app at the other end. On a Mac the key is never in memory.
+- Guessing an approval password with a copy of the file. The growing wait is only in this program, and an older copy of the file starts it again. Someone who guesses elsewhere is slowed down by Argon2id alone, about a second and 256 MiB for each try, so a weak password falls.
+- Destroying the key. A program of this user can delete the file or the key of Hello. Nothing is given away, and the computer has to be let in again.
+- Administrators, and whoever controls the system. **Windows Hello also works without a TPM.** Its keys are then only software, and an administrator or whoever has the disk may get further.
 
-Approving on a phone stays the safer place. **Nobody who works in this field has reviewed this.**
+Approving on a phone stays the safer place. An AI model has reviewed this, and nobody who works in this field.
+
+**What the question cannot say.** An entry that removes a device has only its ID and not its name, so the question says "remove a device". The app's own page says which.
 
 **When the key is gone.** Windows Hello was reset (the PIN was removed or forgotten, or the TPM cleared), or the file is lost or comes from another computer. Then nothing brings the key back. The person signs out and in again and is let in by another device that may approve, or with the recovery code.
 
+## A new key and its first signature
+
+A device that starts a new list signs its first entry right after its key is made. The person should not be asked twice for that. So `create` takes what the entry says (`start`), makes the key, puts it into the entry, signs it and forgets the key, all in one request.
+
+It was done differently at first: the program stayed for two minutes with the key open and signed one more request. On Linux another program could have opened the app's end of the pipe under `/proc/<app>/fd` in that time and sent a request of its own, which nobody would have been asked about. A shorter time would only have made that harder.
+
+A device that joins a list that is there signs nothing, so its app sends no `start`.
+
 ## The protocol
 
-One JSON object on a line on stdin, one on stdout. Nothing is in arguments or the environment. Bytes are base64url without padding, and `id` comes back in the answer. `file` is an absolute path that the app chooses. The program keeps it for this user alone and locks `<file>.lock` while it changes it. It ends when stdin does.
+One JSON object on a line on stdin, one on stdout. Nothing is in arguments or the environment. Bytes are base64url without padding, and `id` comes back in the answer. `file` is an absolute path that the app chooses. The program keeps it for this user alone and locks `<file>.lock` while it changes it. A link in the place of either is refused. It ends when stdin does.
 
 ```text
 {"id":1,"command":"status","file":"…"}
 {"id":1,"outcome":"ok","ways":["windows_hello","password"],
  "key":{"public_key":"…","way":"password","ready":true,"wait_seconds":0,"problem":null}}
 
-{"id":2,"command":"create","file":"…","way":"system","window":1234,"sign_once":true}
-{"id":2,"outcome":"ok","public_key":"…","way":"windows_hello","sign_once":true}
+{"id":2,"command":"create","file":"…","way":"system","window":1234,
+ "start":{"at":1798531200000,"account_id":"…","service":"…","name":"Desk","platform":"windows","agree_key":"…","recovery_key":"…"}}
+{"id":2,"outcome":"ok","public_key":"…","way":"windows_hello","entry":"…"}
 
-{"id":3,"command":"sign","file":"…","public_key":"…","reason":"approve Laptop","messages":["…"],"window":1234}
+{"id":3,"command":"sign","file":"…","public_key":"…","messages":["…"],"window":1234}
 {"id":3,"outcome":"ok","signatures":["…"]}
 
 {"id":4,"command":"forget","file":"…"}
@@ -53,8 +66,8 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 ```
 
 - `status` asks nobody. `ways` is what a new key can use, best first: `touch_id`, `mac_password`, `windows_hello`, `password`. `key` is null when there is none. Its `way` is how that key asks, `ready` whether the computer can ask so now, and `problem` why it never will again.
-- `create` takes `"way": "system"` or `"password"`. It never replaces a key. With `"sign_once": true` the very next request may sign with the new key without a second question, for two minutes and only while this process runs. The answer says `sign_once` when that is so. The chip of a Mac always asks. **Windows Hello asks twice**: once to make its credential, and once to try that it signs in the way that is needed.
-- `sign` asks once for up to eight messages. Each is what `Entry::message` of `crates/trust` gives. `public_key` is the key the app expects. `reason` ends the sentence "zerohead is trying to …" on a Mac and is not shown on Windows. `window` is the handle of the app's window on Windows.
+- `create` takes `"way": "system"` or `"password"`. It never replaces a key. `start` and `entry`, the whole signed entry, are only there for a new list. Nothing is written before it is signed.
+- `sign` asks once for up to eight messages. Each is what `Entry::message` of `crates/trust` gives. `public_key` is the key the app expects. `window` is the handle of the app's window on Windows.
 - For a password the program answers `{"id":3,"need":"password"}`. The next line is the password itself and not JSON, at most 1024 bytes. An empty line is a no. A new one has at least 10 characters.
 
 | `outcome` | |
@@ -72,7 +85,7 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 
 These need a person, and have not been run yet:
 
-- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Say yes three times and close the fourth. It fails at `create` with `Unavailable` if Hello does not sign with PKCS1-v1_5.
-- **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Say yes once, then cancel once. If it asks twice for the first two messages, one yes is not enough for several entries.
+- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Say yes twice and close the third question. Each has to say "zerohead is trying to use the approval key once." If no key can be made, this storage does not take RSA-OAEP, or its key can be used without a question. The app then offers the approval password.
+- **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Say yes once, then cancel once. If it asks twice for the first two messages, one yes is not enough for several entries. Also with the lid closed, where it asks for the password.
 
 How long a password takes here (about a second on a PC of 2026): `cargo test --release -p zerohead-presence -- --ignored --nocapture strong`.

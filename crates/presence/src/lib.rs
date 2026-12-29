@@ -8,6 +8,7 @@
 //! speaks and what this does not stop.
 
 mod enclave;
+mod entries;
 mod file;
 mod hello;
 mod helper;
@@ -20,7 +21,7 @@ use std::process::ExitCode;
 
 /// Answers requests on stdin until it ends.
 pub fn run() -> ExitCode {
-    platform::keep_memory_private();
+    platform::harden();
     let system = system();
     let (Ok(input), Ok(output)) = (platform::stdin(), platform::stdout()) else {
         return ExitCode::FAILURE;

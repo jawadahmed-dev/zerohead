@@ -8,17 +8,14 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize as _, Zeroizing};
 
+use crate::entries::Start;
 use crate::file::{Bytes, Key};
 
 /// Eight entries of the trust list as base64 fit in it with room to spare.
 pub(crate) const MAX_LINE: usize = 128 * 1024;
 pub(crate) const MAX_MESSAGES: usize = 8;
-/// An entry has at most 8192 bytes (PROTOCOL.md §17.2), and the label comes before it.
-const MAX_MESSAGE: usize = 8192 + LABEL.len();
-/// What everything this key signs begins with. A program that asks for a signature over anything
-/// else is refused before the person is asked.
+/// What everything this key signs begins with (PROTOCOL.md §17.2).
 pub(crate) const LABEL: &[u8] = b"zerohead-trust-v1\0";
-const MAX_REASON: usize = 200;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
@@ -33,16 +30,15 @@ pub(crate) enum Request {
         file: PathBuf,
         way: Kind,
         window: Option<u64>,
-        /// Whether the `sign` that comes next may use the new key without asking again.
-        #[serde(default)]
-        sign_once: bool,
+        /// Signs the first entry of a new list with the new key in the same step, with one
+        /// question for both. Without it `create` signs nothing.
+        start: Option<Box<Start>>,
     },
     Sign {
         id: u64,
         file: PathBuf,
         /// The key the app expects, so a file that was swapped is noticed before a prompt.
         public_key: Bytes,
-        reason: String,
         messages: Vec<Bytes>,
         window: Option<u64>,
     },
@@ -62,7 +58,8 @@ impl Request {
         }
     }
 
-    /// Whether it asks for something this program does. Said before anything is read or asked.
+    /// Whether it asks for something this program does, apart from what the messages say, which
+    /// [`crate::entries`] reads. Said before anything is read or asked.
     pub(crate) fn valid(&self) -> bool {
         let file = match self {
             Self::Status { file, .. } => file.as_ref(),
@@ -74,36 +71,10 @@ impl Request {
             return false;
         }
         match self {
-            Self::Sign {
-                public_key,
-                reason,
-                messages,
-                ..
-            } => {
-                public_key.0.len() == 65
-                    && readable(reason)
-                    && (1..=MAX_MESSAGES).contains(&messages.len())
-                    && messages.iter().all(|message| {
-                        message.0.starts_with(LABEL)
-                            && (LABEL.len() + 1..=MAX_MESSAGE).contains(&message.0.len())
-                    })
-            }
+            Self::Sign { messages, .. } => (1..=MAX_MESSAGES).contains(&messages.len()),
             _ => true,
         }
     }
-}
-
-/// The system shows the reason on its own prompt, so it must be words and nothing that can hide
-/// or turn them around.
-fn readable(reason: &str) -> bool {
-    !reason.trim().is_empty()
-        && reason.chars().count() <= MAX_REASON
-        && !reason.chars().any(|c| {
-            c.is_control()
-                || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                    | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-                    | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-        })
 }
 
 /// What a new key is protected by.
@@ -197,8 +168,9 @@ pub(crate) enum Extra {
     Created {
         public_key: Bytes,
         way: Way,
-        /// The next request, when it is `sign` for this key and comes in time, asks nobody.
-        sign_once: bool,
+        /// The first entry with its signature, when `start` asked for it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        entry: Option<Bytes>,
     },
     Signed {
         signatures: Vec<Bytes>,

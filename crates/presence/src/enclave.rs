@@ -20,12 +20,15 @@
 //! is not in Apple's public headers, so `enclave/enclave.swift` is Swift, built by `build.rs`.
 //!
 //! **Another program of this user** can read the block and ask the same chip to use it. The Mac then
-//! asks the person, with the name of that program and words of its choice.
+//! asks the person, with the name of that program and words of its choice. When it starts this program
+//! instead, the words are ours (`entries.rs`).
 //!
 //! A Mac without a Secure Enclave, or without a password, gets the approval password.
 
 // Only tests use it on other systems.
 #![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+
+use std::path::Path;
 
 use p256::ecdsa::SigningKey;
 
@@ -69,7 +72,7 @@ impl<E: Enclave> SystemKeys for EnclaveKeys<E> {
         }
     }
 
-    fn create(&self, _: Option<u64>) -> Result<(KeyFile, Option<SigningKey>), Failure> {
+    fn create(&self, _: &Path, _: &Ask<'_>) -> Result<(KeyFile, Option<SigningKey>), Failure> {
         let (key, public_key) = self.chip.create()?;
         let protection = Protection::Enclave { key: Bytes(key) };
         Ok((KeyFile::new(public_key, protection), None))
@@ -219,7 +222,7 @@ pub(crate) mod macos {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use super::*;
@@ -229,7 +232,7 @@ pub(crate) mod tests {
     pub(crate) struct StandIn {
         off: Rc<Cell<bool>>,
         pub(crate) refuses: Rc<Cell<bool>>,
-        pub(crate) prompts: Rc<Cell<u32>>,
+        pub(crate) asked: Rc<RefCell<Vec<String>>>,
     }
 
     impl Enclave for StandIn {
@@ -248,8 +251,7 @@ pub(crate) mod tests {
             reason: &str,
             messages: &[Bytes],
         ) -> Result<Vec<Signature>, Failure> {
-            assert_eq!(reason, "approve Laptop");
-            self.prompts.set(self.prompts.get() + 1);
+            self.asked.borrow_mut().push(reason.to_owned());
             if self.refuses.get() {
                 return Err(Failure::Cancelled);
             }
@@ -262,11 +264,12 @@ pub(crate) mod tests {
     fn a_block_from_another_file_does_not_sign_for_this_key() {
         let chip = StandIn::default();
         let keys = EnclaveKeys::new(chip.clone());
-        let (one, two) = (keys.create(None).unwrap().0, keys.create(None).unwrap().0);
         let ask = Ask {
-            reason: "approve Laptop",
+            reason: "let “Laptop” in",
             window: None,
         };
+        let create = || keys.create(Path::new("/key"), &ask).unwrap().0;
+        let (one, two) = (create(), create());
         let messages = [Bytes(b"one".to_vec())];
         let sign = |file: &KeyFile, key: Key| keys.sign(&file.protection, &key, &messages, &ask);
         assert!(sign(&one, one.key().unwrap()).is_ok());

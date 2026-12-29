@@ -5,6 +5,12 @@ import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.platform.SigningRefused.Reason
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.keyId
+import app.zerohead.mobile.trust.sign
+import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +42,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -59,13 +64,14 @@ class DesktopSigningKeysTest {
 
     private fun heard(): List<String> = folder.resolve("heard").let { if (it.exists()) it.readLines() else emptyList() }
 
-    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, fresh: Duration = 1.minutes, window: Long = 0): DesktopSigningKeys {
+    private fun helper(quick: Duration = 1.minutes, person: Duration = 1.minutes): PresenceHelper {
         // The stand-in and Kotlin's own library. Gradle's test process has another class path of its own.
         val classes = listOf(DesktopSigningKeysTest::class, Unit::class).joinToString(File.pathSeparator) { Path.of(it.java.protectionDomain.codeSource.location.toURI()).toString() }
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val command = listOf(java, "-XX:TieredStopAtLevel=1", "-cp", classes, "app.zerohead.mobile.presence.StandInHelperKt", folder.toString())
-        return DesktopSigningKeys(keyFile, PresenceHelper(command, quick = quick, checking = quick, person = person, fresh = fresh), window = { window })
+        return PresenceHelper(listOf(java, "-XX:TieredStopAtLevel=1", "-cp", classes, "app.zerohead.mobile.presence.StandInHelperKt", folder.toString()), quick = quick, checking = quick, person = person)
     }
+
+    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, window: Long = 0) = DesktopSigningKeys(keyFile, helper(quick, person), window = { window })
 
     private suspend fun public() = base64.encode(Crypto.signingKey(secret).publicKey)
 
@@ -108,21 +114,12 @@ class DesktopSigningKeysTest {
         assertEquals(2, key.signAll(listOf(one, two)).size)
         val asked = heard().map { Json.parseToJsonElement(it).jsonObject }
         assertEquals(listOf("status", "sign"), asked.map { it.getValue("command").jsonPrimitive.content })
-        assertEquals("approve Laptop", asked[1].getValue("reason").jsonPrimitive.content)
+        // The program makes the words itself and takes none.
+        assertFalse(asked[1].containsKey("reason"))
         assertEquals("77", asked[1].getValue("window").jsonPrimitive.content)
         assertEquals(2, asked[1].getValue("messages").jsonArray.size)
         assertEquals(emptyList(), key.signAll(emptyList()))
         assertEquals(2, heard().size, "nothing to sign asks nobody")
-    }
-
-    @Test
-    fun aNameInTheReasonCannotTurnTheWordsAround() = runBlocking {
-        val store = store()
-        script(known("touch_id"), signed(one))
-        val _ = store.loadOrCreate("Approve \u202eevil\n\u200bname" + "x".repeat(300)).sign(one)
-        val reason = Json.parseToJsonElement(heard()[1]).jsonObject.getValue("reason").jsonPrimitive.content
-        assertTrue(reason.startsWith("approve evilname"))
-        assertEquals(200, reason.length)
     }
 
     @Test
@@ -134,7 +131,7 @@ class DesktopSigningKeysTest {
         script(none, old, known("mac_password"), """{"id":1,"outcome":"ok","ways":["password"],"key":null}""")
         assertEquals(Confirmation.WINDOWS_HELLO, store.asks())
         assertEquals(Confirmation.PASSWORD, store.asks())
-        assertEquals(Confirmation.TOUCH_ID, store.asks())
+        assertEquals(if (Confirmation.entries.any { it.name == "MAC_PASSWORD" }) "MAC_PASSWORD" else "TOUCH_ID", store.asks().name)
         assertEquals(Confirmation.PASSWORD, store.asks())
     }
 
@@ -219,62 +216,77 @@ class DesktopSigningKeysTest {
         assertEquals(Reason.GONE, refusal { val _ = store.loadOrCreate("why") })
     }
 
-    private suspend fun CoroutineScope.made(store: DesktopSigningKeys, signOnce: Boolean = true): SigningKey {
-        script(
-            """{"id":1,"outcome":"ok","ways":["password"],"key":null}""", """{"id":1,"need":"password"}""",
-            """{"id":1,"outcome":"ok","public_key":"${public()}","way":"password","sign_once":$signOnce}""",
-        )
-        return typing(store, GOOD) { store.loadOrCreate("why") }.first
-    }
+    private val nothing = """{"id":1,"outcome":"ok","ways":["password"],"key":null}"""
 
     /** An ended program is there for a moment longer. */
-    private suspend fun waitForHelpers(count: Int) = withTimeout(20.seconds) {
-        while (ProcessHandle.current().children().filter { it.isAlive }.count() != count.toLong()) delay(20)
+    private suspend fun waitForHelpers(count: Long) = withTimeout(20.seconds) {
+        while (ProcessHandle.current().children().filter { it.isAlive }.count() != count) delay(20)
     }
 
     @Test
-    fun aNewKeySignsOnceInTheSameProgram() = runBlocking {
+    fun aNewKeyIsNotKeptOpen() = runBlocking {
         val store = store()
+        script(nothing, """{"id":1,"need":"password"}""", """{"id":1,"outcome":"ok","public_key":"${public()}","way":"password"}""")
+        val (key, _) = typing(store, GOOD) { store.createNew("why") }
         waitForHelpers(0)
-        val key = made(store)
-        waitForHelpers(1)
-        script(signed(one, id = 2))
-        val _ = key.sign(one)
-        waitForHelpers(0)
-        // The second signature starts the program again, and it asks.
+        assertFalse(Json.parseToJsonElement(heard()[1]).jsonObject.containsKey("start"))
         script("""{"id":1,"need":"password"}""", signed(one))
-        assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
-        // So does another object of the same key.
-        val again = made(store).let { loaded(store, "password", """{"id":1,"need":"password"}""", signed(one)) }
-        assertEquals(listOf(null), typing(store, GOOD) { again.sign(one) }.second)
+        assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second, "the first signature asks too")
     }
 
-    @Test
-    fun aNewKeyAsksWhenItsTimeIsOver() = runBlocking {
-        val store = store(fresh = 300.milliseconds)
-        val key = made(store)
-        waitForHelpers(0)
-        script("""{"id":1,"need":"password"}""", signed(one))
-        assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
-        // The program did not keep the key, as on a Mac.
-        val other = made(store(), signOnce = false)
-        waitForHelpers(0)
-        script(signed(one))
-        val _ = other.sign(one)
+    private suspend fun start(name: String = "Desk"): Body.Start {
+        suspend fun point(n: Int) = Crypto.signingKey(ByteArray(32) { n.toByte() }).publicKey.toHex()
+        return Body.Start("acc_1", "https://connect.example", DeviceRecord("", point(1), name, "linux"), point(2))
     }
 
+    private suspend fun firstEntry(start: Body.Start, at: Long = 5) =
+        TrustList.first(at, start.copy(device = start.device.copy(signKey = Crypto.signingKey(secret).publicKey.toHex()))).sign(Crypto.signingKey(secret))
+
     @Test
-    fun aKeyNobodyHoldsEndsTheProgram() = runBlocking {
-        made(store()).also { assertEquals(65, it.publicKey.size) }
-        waitForHelpers(1)
-        val collecting = launch(Dispatchers.Default) {
-            while (true) {
-                System.gc()
-                delay(50)
-            }
+    fun aNewKeyAndTheFirstEntryAreOneQuestion() = runBlocking {
+        val store = store()
+        suspend fun made(entry: ByteArray?) = script(nothing, """{"id":1,"need":"password"}""", """{"id":1,"outcome":"ok","public_key":"${public()}","way":"password"${entry?.let { ",\"entry\":\"${base64.encode(it)}\"" }.orEmpty()}}""")
+        made(firstEntry(start()))
+        val (first, troubles) = typing(store, GOOD) { store.createFirst("why", 5, start()) }
+        assertEquals(listOf(null), troubles)
+        assertEquals("Desk", TrustList.start(first.entry).devices.single().record.name)
+        assertContentEquals(Crypto.signingKey(secret).publicKey, first.key.publicKey)
+        val sent = Json.parseToJsonElement(heard()[1]).jsonObject.getValue("start").jsonObject
+        assertEquals(setOf("at", "account_id", "service", "name", "platform", "agree_key", "recovery_key"), sent.keys)
+
+        // Anything else than what was asked for is refused.
+        val other = firstEntry(start()).also { it[it.size - 1] = (it.last() + 1).toByte() }
+        for (wrong in listOf(null, firstEntry(start("Another")), firstEntry(start(), at = 6), other, one)) {
+            made(wrong)
+            val _ = typing(store, GOOD) { assertEquals(Reason.FAILED, refusal { val _ = store.createFirst("why", 5, start()) }) }
         }
-        waitForHelpers(0)
-        collecting.cancelAndJoin()
+    }
+
+    @Test
+    fun aKeyThatSomebodyPutThereIsNotTakenForANewOne() = runBlocking {
+        val store = store()
+        // Before it is asked for, and while the person chooses a password.
+        script(known("password"))
+        assertEquals(Reason.FAILED, refusal { val _ = store.createNew("why") })
+        assertEquals(1, heard().size, "nobody is asked and nothing is made")
+        script(nothing, """{"id":1,"outcome":"failed","detail":"exists"}""")
+        val _ = typing(store, GOOD) { assertEquals(Reason.FAILED, refusal { val _ = store.createNew("why") }) }
+    }
+
+    @Test
+    fun aPasswordIsWrittenOverInTheBufferOfThePipe() = runBlocking {
+        script("""{"id":1,"need":"password"}""", """{"id":1,"outcome":"cancelled"}""", """{"id":2,"outcome":"ok"}""")
+        val given = GOOD.encodeToByteArray()
+        helper().use {
+            val _ = request("status", asksPerson = false)
+            val _ = password(given)
+            // What covers it stands in front of the next line, where it does no harm.
+            assertEquals("ok", request("status", asksPerson = false).outcome)
+        }
+        assertTrue(given.all { it == 0.toByte() })
+        assertEquals(GOOD, heard()[1])
+        assertEquals(" ".repeat(GOOD.length + 1), heard()[2].substringBefore('{'))
+        assertEquals("""{"id":2,"command":"status"}""", heard()[2].trim())
     }
 
     @Test
@@ -355,12 +367,20 @@ class DesktopSigningKeysTest {
         // Elsewhere it would put a question of the system on the screen.
         if (!System.getProperty("os.name").startsWith("Linux")) return@runBlocking println("Skipped: only on Linux.")
         assertEquals(Confirmation.PASSWORD, store.asks())
-        // Once for making it and signing the first time.
-        val (key, _) = typing(store, GOOD) { store.loadOrCreate("Try it").also { val _ = it.sign(one) } }
+        // Once for making it and signing the first entry.
+        val (first, asked) = typing(store, GOOD) { store.createFirst("Try it", 5, start("Büro “1”")) }
+        assertEquals(listOf(null), asked)
         assertFalse(keyFile.readText().contains(GOOD))
-        val (signatures, troubles) = typing(store, "a wrong password", GOOD) { store.loadOrCreate("Try it").signAll(listOf(one, two)) }
+        val list = TrustList.start(first.entry)
+        val key = store.loadOrCreate("Try it")
+        assertContentEquals(first.key.publicKey, key.publicKey)
+        val next = list.next(keyId(key.publicKey), 6, Body.Device(DeviceRecord(Crypto.signingKey(secret).publicKey.toHex(), Crypto.signingKey(ByteArray(32) { 3 }).publicKey.toHex(), "Laptop", "linux"), mayApprove = false))
+        val (entry, troubles) = typing(store, "a wrong password", GOOD) { next.sign(key) }
         assertEquals(listOf(null, "That is not the approval password. Try again."), troubles)
-        assertTrue(Crypto.verifyEs256(key.publicKey, two, signatures[1]))
+        assertEquals(2, list.add(entry).devices.size)
+        // What is no entry is refused, and nobody is asked.
+        assertEquals(Reason.FAILED, refusal { val _ = key.sign(one) })
+        assertEquals(Reason.FAILED, refusal { val _ = store.createNew("Try it") })
         store.delete()
         assertFalse(keyFile.exists())
     }

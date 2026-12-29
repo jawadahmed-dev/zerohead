@@ -74,12 +74,13 @@ pub(crate) enum Protection {
         tries: Tries,
     },
     Hello {
-        /// The name Windows keeps the credential under.
+        /// The last part of the name that Windows keeps the credential under.
         name: String,
         /// The SHA-256 of the credential's public key. It shows without a prompt that Windows
         /// Hello was reset and the credential is another one now.
         credential: Bytes,
-        challenge: Bytes,
+        /// The key that `sealed` is encrypted with, for the credential alone (RSA-OAEP).
+        wrapped: Bytes,
         nonce: Bytes,
         sealed: Bytes,
     },
@@ -160,14 +161,14 @@ impl Protection {
             Self::Hello {
                 name,
                 credential,
-                challenge,
+                wrapped,
                 ..
             } => {
                 add(b"hello");
                 add(public_key);
                 add(name.as_bytes());
                 add(&credential.0);
-                add(&challenge.0);
+                add(&wrapped.0);
             }
             Self::Enclave { .. } => {
                 add(b"enclave");
@@ -180,31 +181,73 @@ impl Protection {
 
 /// Reads the key at `path`, and makes the file this user's only when it is not.
 pub(crate) fn read(path: &Path) -> Result<KeyFile, Failure> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
+    let damaged = || Failure::Failed(Detail::Damaged);
+    let file = open(path, false)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::Failed(Detail::File))?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(damaged());
+    }
+    let file: KeyFile = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+    if file.version != VERSION || file.key().is_none() || file.check.0 != file.checksum() {
+        return Err(damaged());
+    }
+    Ok(file)
+}
+
+/// Opens a file of ours that is there. Anything else in its place is `damaged`, and nothing is
+/// done to it.
+///
+/// What is checked and made private is the open file, not the path. Another program could put a
+/// link there between two looks at a path, and then a file of its choice would be changed.
+#[cfg(unix)]
+fn open(path: &Path, write: bool) -> Result<fs::File, Failure> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    // Without waiting, because a pipe in the place of the file would never let go.
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let opened = fs::OpenOptions::new()
+        .read(!write)
+        .write(write)
+        .custom_flags(flags.bits() as i32)
+        .open(path);
+    let file = opened.map_err(|error| match rustix::io::Errno::from_io_error(&error) {
+        Some(rustix::io::Errno::NOENT) => Failure::Failed(Detail::Missing),
+        // A link, a folder, or a pipe without a reader.
+        Some(rustix::io::Errno::LOOP | rustix::io::Errno::ISDIR | rustix::io::Errno::NXIO) => {
+            Failure::Failed(Detail::Damaged)
+        }
+        _ => Failure::Failed(Detail::File),
+    })?;
+    let failed = |_| Failure::Failed(Detail::File);
+    let meta = file.metadata().map_err(failed)?;
+    if !meta.is_file() {
+        return Err(Failure::Failed(Detail::Damaged));
+    }
+    if meta.permissions().mode() & 0o177 != 0 {
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(failed)?;
+    }
+    Ok(file)
+}
+
+/// On Windows the access list belongs to a path, and making a link needs a right that programs of
+/// a user do not have by default.
+#[cfg(not(unix))]
+fn open(path: &Path, write: bool) -> Result<fs::File, Failure> {
+    let failed = |_| Failure::Failed(Detail::File);
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Err(Failure::Failed(Detail::Damaged)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(Failure::Failed(Detail::Missing));
         }
-        Err(_) => return Err(Failure::Failed(Detail::File)),
-    };
-    if !meta.is_file() || meta.len() > MAX_FILE {
-        return Err(Failure::Failed(Detail::Damaged));
+        Err(error) => return Err(failed(error)),
     }
-    let read = || -> io::Result<Vec<u8>> {
-        private::make_private(path)?;
-        let mut bytes = Vec::new();
-        fs::File::open(path)?
-            .take(MAX_FILE + 1)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = read().map_err(|_| Failure::Failed(Detail::File))?;
-    let damaged = Failure::Failed(Detail::Damaged);
-    let file: KeyFile = serde_json::from_slice(&bytes).map_err(|_| damaged.clone())?;
-    if file.version != VERSION || file.key().is_none() || file.check.0 != file.checksum() {
-        return Err(damaged);
-    }
-    Ok(file)
+    private::make_private(path).map_err(failed)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(!write).write(write).open(path).map_err(failed)
 }
 
 /// Puts `file` at `path` in one step, so a crash leaves the old one or the new one.
@@ -233,17 +276,15 @@ pub(crate) fn lock(path: &Path) -> Result<Lock, Failure> {
     let mut name = path.as_os_str().to_owned();
     name.push(".lock");
     let name = PathBuf::from(name);
-    let take = || -> io::Result<fs::File> {
-        let file = match private::create_private(&name) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                fs::OpenOptions::new().write(true).open(&name)?
-            }
-            other => other?,
-        };
-        file.lock()?;
-        Ok(file)
+    let failed = |_| Failure::Failed(Detail::File);
+    let file = match private::create_private(&name) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            open(&name, true).map_err(|_| Failure::Failed(Detail::File))?
+        }
+        other => other.map_err(failed)?,
     };
-    take().map(Lock).map_err(|_| Failure::Failed(Detail::File))
+    file.lock().map_err(failed)?;
+    Ok(Lock(file))
 }
 
 #[cfg(test)]
@@ -306,25 +347,49 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_link_is_not_followed_and_a_wide_mode_is_narrowed() {
-        use std::os::unix::fs::PermissionsExt as _;
+    fn a_link_is_not_followed_and_what_it_names_stays_as_it_is() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
         let dir = tempfile::tempdir().unwrap();
         let (path, link) = (dir.path().join("key"), dir.path().join("link"));
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let widen = || fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         write(&path, &password_file(3)).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        widen();
         read(&path).unwrap();
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(mode(&path), 0o600);
+
+        widen();
+        symlink(&path, &link).unwrap();
         assert_eq!(read(&link), Err(Failure::Failed(Detail::Damaged)));
+        // The same for the file that is locked.
+        symlink(&path, dir.path().join("other.lock")).unwrap();
+        assert!(lock(&dir.path().join("other")).is_err());
+        assert_eq!(mode(&path), 0o644);
+
+        // Writing puts a file in the place of the link.
+        write(&link, &password_file(4)).unwrap();
+        assert_eq!(read(&link).unwrap(), password_file(4));
+        assert_eq!(read(&path).unwrap(), password_file(3));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pipe_in_the_place_of_the_file_does_not_hang() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("key");
+        let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+        rustix::fs::mkfifoat(rustix::fs::CWD, &pipe, mode).unwrap();
+        assert_eq!(read(&pipe), Err(Failure::Failed(Detail::Damaged)));
+        rustix::fs::mkfifoat(rustix::fs::CWD, dir.path().join("other.lock"), mode).unwrap();
+        assert!(lock(&dir.path().join("other")).is_err());
     }
 
     #[test]
     fn what_a_key_is_bound_to_differs_in_every_part() {
-        let hello = |name: &str, challenge: &[u8]| Protection::Hello {
+        let hello = |name: &str, wrapped: &[u8]| Protection::Hello {
             name: name.to_owned(),
             credential: Bytes(vec![1; 32]),
-            challenge: Bytes(challenge.to_vec()),
+            wrapped: Bytes(wrapped.to_vec()),
             nonce: Bytes::default(),
             sealed: Bytes::default(),
         };
