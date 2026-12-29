@@ -58,7 +58,7 @@ private val EVERYTHING = ANSWERS + SETTINGS_DESK.own() + KNOWLEDGE.own() + CHAT.
     "standalone_chat.attachments" to """{"attachments":[]}""",
     "standalone_chat.ui_blocks" to "[]",
     "personal_skills.get" to """{"skill":{"summary":{"path":"skills/brief.md","slug":"brief","scope":"personal","name":"Short briefs"},"frontmatter":{"name":"Short briefs"},"body":"Say it in one page.","raw":"Say it in one page.","revision":"s2","changes":[],"uses":[],"feedback":[]}}""",
-    "skills.get" to """{"skill":{"summary":{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter"},"frontmatter":{"name":"Weekly letter"},"body":"Look at what was done.","raw":"Look at what was done.","revision":"s1","changes":[],"uses":[{"id":"u1","run_id":"r4","agent_id":"a1","created_at":$NOW}],"feedback":[]}}""",
+    "skills.get" to """{"skill":{"summary":{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter"},"frontmatter":{"name":"Weekly letter"},"body":"Look at what was done.","raw":"Look at what was done.","revision":"s1","changes":[{"id":"ch9","message":"Shorter","author":"agent:a1","author_name":"Ada","changed_at":$NOW,"paths":[]}],"uses":[{"id":"u1","run_id":"r4","agent_id":"a1","created_at":$NOW}],"feedback":[]}}""",
     "personal_skills.sources.list" to """{"sources":[{"id":"so1","name":"Studio skills","path":"/home/jo/skills","skill_count":2}]}""",
 )
 
@@ -88,7 +88,7 @@ private val PARTS = mapOf(
         ),
         listOf(
             Shown(Opening(Section.TODAY, SearchRoute)) { type("Search workspace", "pause"); press("Pause all routines") },
-            Shown(Opening(Section.TODAY)) { press("1 setup step left") },
+            Shown(Opening(Section.TODAY, with = mapOf("memory.list" to """{"pages":[]}"""))) { press("1 setup step left") },
             Shown(Opening(Section.TODAY, with = mapOf("agents.list" to """{"agents":[${agentJson("a1", "Ada", "Writes", ""","holds":[{"type":"budget_reached","budget_id":"b1","scope":"company"}]""")}]}"""))) { press("Raise budget") },
         ),
     ),
@@ -153,7 +153,7 @@ private val PARTS = mapOf(
             Opening(Section.LIBRARY, SkillRoute("skills/brief.md")), Opening(Section.LIBRARY, CompanySkillRoute("skills/release.md")),
         ),
         listOf(
-            Shown(Opening(Section.LIBRARY, SkillsRoute)) { press("Skill sources"); press("Remove Studio skills") },
+            Shown(Opening(Section.LIBRARY, SkillsRoute)) { press("Import / Link folder"); press("Remove Studio skills") },
         ),
     ),
     "work" to Part(
@@ -186,9 +186,10 @@ private val PARTS = mapOf(
         listOf("screens/settings"),
         listOf("general", "company", "tools").map { Opening(Section.SETTINGS, SettingsRoute(it)) } + listOf(
             Opening(Section.SETTINGS, SettingsRoute("tools"), mapOf(
-                "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""", "openrouter.status" to """{"key":{"set":true}}""",
+                "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
                 "composio.cli_status" to """{"offered":true,"phase":"missing","install":{"command":"curl -fsSL https://composio.dev/install | bash","output":[]}}""",
             )),
+            Opening(Section.SETTINGS, SettingsRoute("tools"), mapOf("openrouter.status" to """{"key":{"set":true}}""")),
         ),
     ),
     "devices" to Part(
@@ -216,7 +217,7 @@ class KeyboardTest {
     private val call = Regex("""(?<!fun )\b(?:Sheet|ConfirmSheet)\(\s*("(?:[^"\\]|\\.)*"|[^\s,][^,\n]*)""")
     private val hole = Regex("""\$\{(?:[^{}]|\{[^{}]*})*}|\$\w+""")
 
-    private fun written(folder: String): List<Written> = File("src/commonMain/kotlin/app/zerohead/mobile", folder).walk().filter { it.extension == "kt" }.flatMap { file ->
+    private fun written(folder: String): List<Written> = File("src/commonMain/kotlin/app/zerohead/mobile", folder).walk().maxDepth(1).filter { it.extension == "kt" }.flatMap { file ->
         call.findAll(file.readText().lines().filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("//") }.joinToString("\n")).map { found ->
             val said = found.groupValues[1]
             // Words that depend on something are looked up in TITLES.
@@ -255,8 +256,9 @@ class KeyboardTest {
             }
             // A filter or a view that was pressed hides the rest of the screen, so that is done in a new window.
             var rounds = 0
-            while (missed.isNotEmpty() && rounds++ < 3) window(screen) { keyboard ->
-                keyboard.walk(screen, only = missed)
+            while (missed.isNotEmpty() && rounds++ < 6) window(screen) { keyboard ->
+                // The other way round each time, because one press may take the rest away.
+                keyboard.walk(screen, only = if (rounds % 2 == 0) missed else missed.reversed().toSet())
                 missed = keyboard.missed.takeIf { it.size < missed.size }.orEmpty()
             }
         }

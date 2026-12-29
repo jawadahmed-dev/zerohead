@@ -3,7 +3,6 @@ package app.zerohead.mobile.screens.work
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
@@ -50,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import app.zerohead.mobile.data.forGallery
 import app.zerohead.mobile.data.media
 import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.Frame
 import app.zerohead.mobile.desktop.HeldFile
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.MoreButton
@@ -171,10 +169,8 @@ internal fun DeskMediaTile(here: Here, item: MediaItem, open: () -> Unit, delete
     WithActs(file.title, acts) {
         Column(Modifier.fillMaxWidth()) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(CardShape).background(colors.side)
+                Modifier.fillMaxWidth().aspectRatio(4f / 3).clip(CardShape).background(colors.side).dragOut(held)
                     .press(shape = CardShape, label = "Open") { if (address != null) work.run { browser.openUri(address) } else open() }
-                    // Inside, because it draws from a copy that does not follow the hover colour and the line of the focus.
-                    .dragOut(held)
                     .semantics { contentDescription = "Open ${if (address != null) "link" else file.kind}: ${file.title}" },
                 Alignment.Center,
             ) {
@@ -230,11 +226,11 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
     val several = items.size > 1
     fun step(by: Int) = onOpen(items[(at + by + items.size) % items.size].attachment.id)
     var deleting by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
+    val frame = remember { Frame() }
     OverTheDesk()
     Dialog(close, overTheApp()) {
         OverTheApp()
-        LaunchedEffect(Unit) { val _ = focus.requestFocus() }
+        LaunchedEffect(Unit) { frame.take() }
         val held = androidx.compose.runtime.key(file.id) { rememberHeld(here, remember(file) { file.forGallery() }, shows = true, whole = true) }
         val work = rememberWork()
         val acts = rememberActs(here, item, held, work, null) { deleting = true }
@@ -248,7 +244,7 @@ internal fun DeskViewer(here: Here, items: List<MediaItem>, open: String, onOpen
                     keys.pressed(Shortcut.RIGHT, event) -> true.also { step(1) }
                     else -> false
                 }
-            }.focusRequester(focus).focusable(),
+            }.then(frame.stop()),
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

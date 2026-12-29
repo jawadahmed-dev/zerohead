@@ -108,7 +108,7 @@ internal fun Modifier.dialogKeys(main: MainKey, more: Map<Shortcut, () -> Unit> 
  * The frame of a menu or a dialog. It has the focus until something inside takes it, so that keys
  * reach it from the start. From then on Tab goes past it: nobody would see that it is there.
  */
-private class Frame {
+internal class Frame {
     private val here = FocusRequester()
     private var takes by mutableStateOf(true)
 

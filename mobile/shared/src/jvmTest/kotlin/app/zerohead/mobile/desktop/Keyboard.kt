@@ -50,6 +50,9 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     class Known {
         val dialogs = mutableSetOf<String>()
         val focus = mutableSetOf<String>()
+
+        /** What was there only after another thing was pressed, with that. */
+        val behind = mutableMapOf<String, String>()
     }
 
     val wrong = linkedSetOf<String>()
@@ -118,7 +121,8 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             null
         }
         // Back to the start.
-        val _ = rolled { Unit.takeIf { layers().last().all().none { node -> inside(node) && node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)?.let { it.value() > 0f && SemanticsActions.ScrollToIndex in node.config } == true } } }
+        for (list in layers().last().all().filter { SemanticsActions.ScrollToIndex in it.config && inside(it) }.toList()) phone.main { val _ = runCatching { list.config[SemanticsActions.ScrollToIndex].action?.invoke(0) } }
+        ui.waitForIdle()
         val used = layers().last().used().filter(::inside)
         for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
         val seen = linkedMapOf<Int, String>()
@@ -199,6 +203,14 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         if (plain == name) null else rolled { layers().last().used().firstOrNull { name(it).replace(NUMBER, "") == plain && inside(it) } }
     }
 
+    /** Presses what [name] was folded in. */
+    private fun unfold(where: String, name: String): SemanticsNode? {
+        val around = known.behind[where + name] ?: return null
+        val fold = reach(around) ?: unfold(where, around) ?: return null
+        if (take(fold)) send(Key.Enter)
+        return reach(name)
+    }
+
     private fun take(node: SemanticsNode): Boolean {
         var taken = false
         phone.main { taken = node.config.getOrNull(SemanticsActions.RequestFocus)?.action?.invoke() == true }
@@ -221,7 +233,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
             if (deep > 0 && name in WAYS_OUT) continue
             if (layers().size != floor) back()
-            val node = if (nth > 0) find(name, nth) else find(name) ?: run { back(); reach(name) }
+            val node = if (nth > 0) find(name, nth) else find(name) ?: run { back(); reach(name) ?: unfold("$where ", name) }
             if (node == null) {
                 if (deep == 0 && nth == 0) missed += name
                 continue
@@ -244,7 +256,8 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 val title = title(now.last())
                 opened += title
                 val inner = "$where > $title"
-                val new = known.dialogs.add(title)
+                // A menu with the same name may offer something else.
+                val new = known.dialogs.add(title + layers().last().used().map(::name))
                 val within = if (new) around(inner) else emptySet()
                 // Dialogs behind a menu, and what a dialog opens itself.
                 if (new && deep < 2) {
@@ -272,7 +285,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
-            else for (more in now.last().used().filter(::inside).map(::name)) if (met.add(more)) todo.addFirst(more to 0)
+            else for (more in now.last().used().filter(::inside).map(::name)) if (met.add(more)) {
+                todo.addFirst(more to 0)
+                known.behind.getOrPut("$where $more") { name }
+            }
         }
     }
 
