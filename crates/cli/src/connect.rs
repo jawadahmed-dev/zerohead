@@ -130,7 +130,7 @@ pub(crate) async fn sign_in_elsewhere(cfg: &ConnectConfig, to: &str) -> Result<A
     let login = start_device_login(cfg).await.map_err(|error| {
         anyhow::anyhow!("could not reach the Connect service at {url}: {error}")
     })?;
-    println!("{to}, open {}", safe(&login.verification_uri));
+    println!("{to}, open {}", login.verification_uri);
     println!("and enter the code {}", safe(&login.user_code));
     println!("Approve it only if you started this sign-in yourself.");
     let _ = std::io::stdout().flush();
