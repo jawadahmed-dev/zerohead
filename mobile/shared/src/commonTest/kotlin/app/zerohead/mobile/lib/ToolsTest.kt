@@ -1,7 +1,7 @@
 package app.zerohead.mobile.lib
 
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.model.*
-import kotlinx.serialization.json.Json
 import kotlin.test.*
 
 class ToolsTest {
@@ -44,7 +44,7 @@ class ToolsTest {
 
     @Test
     fun aQuestionOfAToolIsAnsweredForOneTime() {
-        fun approval(status: String) = Json { ignoreUnknownKeys = true }.decodeFromString(Approval.serializer(),
+        fun approval(status: String) = WireJson.decodeFromString(Approval.serializer(),
             """{"id":"p1","kind":"external_action","title":"Run a command","details":"","agent_id":"a1","status":"$status","created_at":1,
             "external":{"connector_id":"$TOOL_ACTION","connector_name":"Gemini CLI","tool":"execute","arguments_summary":"Command: ls"}}""")
         assertEquals("Gemini CLI asks before it does this.", externalLine(approval("pending")))
