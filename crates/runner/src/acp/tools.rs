@@ -1,0 +1,132 @@
+//! What zerohead knows about each tool that speaks the Agent Client Protocol: how to start it, how
+//! it is told to ask first, and what the owner should know before he chooses it. Where each line
+//! comes from, with the address and the day it was read, is in `ADAPTER-NOTES.md`. Nothing about
+//! what a tool can do is here: it says that itself (`probe`).
+
+use zerohead_core::AcpTool;
+
+/// What is fixed about one of these tools. Its program, its installer and its folders are in
+/// `harness::spec`, like those of every other tool.
+#[derive(Debug, Clone, Copy)]
+pub struct Tool {
+    /// The arguments that make its program speak the protocol.
+    pub start: &'static [&'static str],
+    /// The names its mode "ask before you do something" has. None: its docs name no such mode, so
+    /// the tool decides itself what it asks about.
+    pub ask_modes: &'static [&'static str],
+    /// Ways to sign in that only take up a sign-in of before, and open nothing, with the variable
+    /// that has to be set for one. A tool that has any wants to hear it before the first session.
+    pub quiet_sign_in: &'static [(&'static str, Option<&'static str>)],
+    /// It opens no session before it is signed in, so an open one says that it is.
+    pub needs_sign_in: bool,
+    /// What the owner is told before he chooses it.
+    pub notes: &'static [&'static str],
+}
+
+pub const fn tool(tool: AcpTool) -> Tool {
+    match tool {
+        AcpTool::Gemini => Tool {
+            start: &["--acp"],
+            ask_modes: &["default"],
+            quiet_sign_in: &[],
+            needs_sign_in: true,
+            notes: &[
+                "Google ended the free use of Gemini CLI, and the use with Google AI Pro and \
+                 Ultra, on June 18, 2026. It needs Gemini Code Assist Standard or Enterprise, or \
+                 paid access of your own. Antigravity is Google's tool for the other plans.",
+                "Gemini CLI does not tell zerohead what a run costs. zerohead then counts an \
+                 estimate.",
+            ],
+        },
+        AcpTool::Grok => Tool {
+            start: &["--no-auto-update", "agent", "stdio"],
+            ask_modes: &[],
+            quiet_sign_in: &[("xai.api_key", Some("XAI_API_KEY")), ("cached_token", None)],
+            needs_sign_in: true,
+            notes: &[
+                "Grok Build may not tell zerohead what a run costs. zerohead then counts an \
+                 estimate.",
+                "Grok Build decides itself what it asks you about.",
+            ],
+        },
+        AcpTool::Copilot => Tool {
+            start: &["--acp", "--stdio"],
+            ask_modes: &[],
+            quiet_sign_in: &[],
+            needs_sign_in: false,
+            notes: &[
+                "Needs a GitHub account with Copilot.",
+                "GitHub Copilot may not tell zerohead what a run costs, or say it in its own \
+                 credits. zerohead then counts an estimate.",
+                "GitHub Copilot decides itself what it asks you about.",
+            ],
+        },
+        AcpTool::Goose => Tool {
+            start: &["acp"],
+            ask_modes: &["approve"],
+            quiet_sign_in: &[],
+            needs_sign_in: false,
+            notes: &[
+                "goose has no AI of its own. You choose who provides it, and sign in there, when \
+                 you open goose in a terminal for the first time.",
+            ],
+        },
+        AcpTool::Qwen => Tool {
+            start: &["--acp"],
+            ask_modes: &["default"],
+            quiet_sign_in: &[],
+            needs_sign_in: true,
+            notes: &[
+                "You sign in when you open Qwen Code in a terminal for the first time.",
+                "Qwen Code does not tell zerohead what a run costs. zerohead then counts an \
+                 estimate.",
+            ],
+        },
+        AcpTool::Kimi => Tool {
+            start: &["acp"],
+            ask_modes: &["default"],
+            quiet_sign_in: &[],
+            needs_sign_in: false,
+            notes: &[
+                "Kimi Code does not tell zerohead what a run costs. zerohead then counts an \
+                 estimate.",
+            ],
+        },
+        AcpTool::Vibe => Tool {
+            start: &[],
+            ask_modes: &["ask", "default"],
+            quiet_sign_in: &[],
+            needs_sign_in: false,
+            notes: &["Needs a Mistral account."],
+        },
+        AcpTool::Other => Tool {
+            start: &[],
+            ask_modes: &[],
+            quiet_sign_in: &[],
+            needs_sign_in: false,
+            notes: &[
+                "zerohead does not know this program. It cannot say who made it, what it costs \
+                 or what it asks before it does something. Connect only a program you trust.",
+            ],
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_owner_is_told_has_no_word_of_the_protocol() {
+        for kind in AcpTool::ALL {
+            let known = tool(kind);
+            assert!(!known.notes.is_empty(), "{kind:?}");
+            for note in known.notes {
+                assert!(note.ends_with('.'), "{note}");
+                for word in ["ACP", "MCP", "protocol", "API", "token", "JSON", "  "] {
+                    assert!(!note.contains(word), "{word}: {note}");
+                }
+            }
+        }
+    }
+}

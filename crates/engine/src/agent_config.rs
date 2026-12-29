@@ -246,6 +246,14 @@ const ANTIGRAVITY: &[Setting] = &[
     opt("disable_slash_commands", Ty::Bool),
 ];
 
+/// A tool that speaks the Agent Client Protocol. Its program comes from Agent tools, never from an
+/// agent.
+const ACP: &[Setting] = &[
+    opt("model", Ty::Text),
+    opt("effort", Ty::OneOf(EFFORT_LEVELS)),
+    opt("permission", Ty::OneOf(&["allow", "ask"])),
+];
+
 fn settings(kind: AdapterKind) -> &'static [Setting] {
     match kind {
         AdapterKind::ClaudeCode => CLAUDE_CODE,
@@ -256,6 +264,7 @@ fn settings(kind: AdapterKind) -> &'static [Setting] {
         AdapterKind::Http => HTTP,
         AdapterKind::Process => PROCESS,
         AdapterKind::Cursor => CURSOR,
+        AdapterKind::Acp(_) => ACP,
     }
 }
 

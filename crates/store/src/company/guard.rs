@@ -467,7 +467,7 @@ fn may_use(
     connector: &str,
     tool: &str,
 ) -> Result<Option<&'static str>> {
-    if connector == THREAD_WORDS {
+    if connector == THREAD_WORDS || connector == super::TOOL_ACTION {
         return Ok(None);
     }
     if connector == BROWSER {

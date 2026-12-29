@@ -2707,6 +2707,7 @@ fn build_compatible_adapter_config(
             );
             insert_opt_str(&mut map, "sandbox", runtime.sandbox.as_deref());
         }
+        AdapterKind::Acp(_) => insert_opt_str(&mut map, "effort", runtime.effort.as_deref()),
         AdapterKind::Http | AdapterKind::Process => {}
     }
 

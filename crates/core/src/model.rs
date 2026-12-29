@@ -910,7 +910,14 @@ mod tests {
             assert!(kind.as_str().starts_with("acp_"));
             assert_eq!(parse_enum::<AdapterKind>(&enum_str(&kind)), Some(kind));
         }
-        for name in ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity"] {
+        for name in [
+            "claude_code",
+            "codex",
+            "opencode",
+            "cursor",
+            "pi",
+            "antigravity",
+        ] {
             assert_eq!(enum_str(&parse_enum::<AdapterKind>(name).unwrap()), name);
         }
         assert_eq!(parse_enum::<AdapterKind>("acp"), None);

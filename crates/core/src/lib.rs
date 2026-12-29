@@ -74,9 +74,8 @@ pub use governance::*;
 pub use handoffs::*;
 pub use harness::{
     EffortLevel, HarnessCheck, HarnessConnection, HarnessDetails, HarnessInfo, HarnessInstall,
-    HarnessInstallRun,
-    HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn, HarnessSignInState,
-    HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
+    HarnessInstallRun, HarnessModels, HarnessModelsParams, HarnessModelsResult, HarnessSignIn,
+    HarnessSignInState, HarnessState, InstallState, ModelOption, ModelSource as CatalogModelSource,
     OpenRouterModelsParams, OpenRouterModelsResult, SignIn, ToolAbilities,
 };
 pub use ids::*;

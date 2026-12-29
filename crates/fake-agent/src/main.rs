@@ -85,11 +85,15 @@
 //! `--version` and the sign-in status commands (`auth status`, `login status`, `status`) answer at
 //! once, as a harness that is signed in, whatever the scenario.
 //!
+//! As a tool that speaks the Agent Client Protocol it is in `acp.rs`, with scenarios of its own.
+//!
 //! `ZEROHEAD_FAKE_REPORT`, when set, is a path. At startup the process writes a JSON object
 //! there describing its arguments and the MCP config file. The token itself is never written.
 //!
 //! The prompt is read from stdin until EOF. `ZEROHEAD_FAKE_ECHO_PROMPT=1` makes `text_only` reply
 //! with that prompt.
+
+mod acp;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -178,6 +182,9 @@ fn main() -> ExitCode {
     }
     if let Some(code) = probe(&args) {
         return code;
+    }
+    if acp::speaks(&args) {
+        return acp::run(&args);
     }
     if args.first().map(String::as_str) == Some("mcp") {
         return mcp_command(&args);
@@ -1187,6 +1194,15 @@ fn hang(format: Format) -> ExitCode {
         Format::Antigravity => agy_init(),
         Format::Opencode | Format::Plain => {}
     }
+    match leaf_port() {
+        Some(port) => speak(format, &format!("leaf port {port}")),
+        None => speak(format, "no leaf"),
+    }
+    sleep_forever()
+}
+
+/// Starts a child process that only a kill of the whole tree ends, and says which port it holds.
+fn leaf_port() -> Option<String> {
     let leaf = std::env::current_exe().and_then(|exe| {
         Command::new(exe)
             .env(SCENARIO, "hang_leaf")
@@ -1195,19 +1211,14 @@ fn hang(format: Format) -> ExitCode {
             .stderr(Stdio::null())
             .spawn()
     });
-    let port = leaf.ok().and_then(|mut leaf| {
+    leaf.ok().and_then(|mut leaf| {
         let mut line = String::new();
         BufReader::new(leaf.stdout.take()?)
             .read_line(&mut line)
             .ok()?;
         // The leaf is left running on purpose: only killing the process tree stops it.
         Some(line.trim().to_owned())
-    });
-    match port {
-        Some(port) => speak(format, &format!("leaf port {port}")),
-        None => speak(format, "no leaf"),
-    }
-    sleep_forever()
+    })
 }
 
 fn no_turn(format: Format) -> ExitCode {

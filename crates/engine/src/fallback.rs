@@ -34,6 +34,7 @@ pub fn is_harness_adapter(adapter: AdapterKind) -> bool {
             | AdapterKind::Cursor
             | AdapterKind::Pi
             | AdapterKind::Antigravity
+            | AdapterKind::Acp(_)
     )
 }
 
@@ -48,6 +49,7 @@ pub fn adapter_display_name(adapter: AdapterKind) -> &'static str {
         AdapterKind::Antigravity => "Antigravity",
         AdapterKind::Http => "HTTP",
         AdapterKind::Process => "Process",
+        AdapterKind::Acp(tool) => tool.label(),
     }
 }
 
