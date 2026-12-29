@@ -41,7 +41,7 @@ internal fun linkOf(args: List<String>): String? {
     return said?.takeIf { it.length < 500 && it.startsWith("/") && !it.startsWith("//") }
 }
 
-private const val SCHEME = "zerohead-trial://"
+private val SCHEME = if (DesktopProduct.shipping) "zerohead://" else "zerohead-trial://"
 
 /** With `--hidden` it starts in the tray, as at login. With `--check` it proves that what was packed is complete, says so and ends (`Check.kt`). */
 fun main(args: Array<String>) {

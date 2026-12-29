@@ -1,251 +1,107 @@
-# Builds the desktop app's installers for every system (plan/55), tests each on its system, and keeps
-# them as workflow artifacts for a week:
-#
-#   desktop-windows-x86_64   the setup program
-#   desktop-macos-aarch64    the disk image, and the archive for the app's updater
-#   desktop-linux-x86_64     the .deb, the .rpm and the AppImage
-#
-# each laid out as the download bucket, releases/<version>/ and latest/desktop-<system>
-# (scripts/desktop-*.sh). The app carries the release program of the server, from the artifact
-# build-<system> of the same run (release-build.yml). desktop-screens-<system> has pictures of the
-# tested windows.
-#
-# release.yml calls it once for each `part`, after that system's server is built. Run by hand (Actions,
-# "Desktop build", "Run workflow") it is a dry run of the branch you pick: it builds the servers too,
-# and keeps everything as artifacts. It has no secret, signs nothing with zerohead's keys and uploads
-# nothing to the bucket. ZEROHEAD_DESKTOP_UPDATE_KEY is the public key of the app's updater, a
-# repository variable; without it the app is built all the same and does not update itself.
-#
-# The actions are pinned to commits (their tag in a comment), as in release.yml.
 name: Desktop build
-
+run-name: ${{ inputs.label || 'Desktop build' }}
 on:
+  workflow_dispatch:
+    inputs:
+      label:
+        type: string
+        required: true
   workflow_call:
     inputs:
-      version:
-        description: The zerohead version the server program must have (release.yml's plan); empty to take Cargo.toml's.
-        type: string
-        default: ""
       part:
-        description: Build only this system, such as linux-x86_64, with the server from the artifact build-<system> of the same run; empty to build everything, the servers too.
         type: string
-        default: ""
-  workflow_dispatch:
-
+        required: true
+      version:
+        type: string
+        required: true
 permissions:
   contents: read
-
-env:
-  CARGO_TERM_COLOR: always
-  VERSION: ${{ inputs.version }}
-  ZEROHEAD_DESKTOP_UPDATE_KEY: ${{ vars.ZEROHEAD_DESKTOP_UPDATE_KEY }}
-
 jobs:
-  # Only for a dry run: a release has built them already.
   servers:
-    name: Servers
     if: inputs.part == ''
     uses: ./.github/workflows/release-build.yml
 
-  linux:
-    name: Linux app
-    needs: servers
-    # `servers` is skipped when a part is named, which must not skip this too.
-    if: ${{ !cancelled() && !failure() && (inputs.part == '' || inputs.part == 'linux-x86_64') }}
-    # The oldest system the app must run on (scripts/desktop-linux.sh). Never "latest".
-    runs-on: ubuntu-22.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      # The same Rust as ci.yml and rust-toolchain.toml.
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-30
-        with:
-          toolchain: 1.98.1
-          targets: x86_64-unknown-linux-gnu
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: desktop
-          shared-key: desktop-1-linux-x86_64
-
-      - name: The web view, the tray and the sound the app is built with
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file xdg-utils squashfs-tools \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-tools
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: build-linux-x86_64
-          path: server
-
-      - name: Build the app
-        run: scripts/desktop-linux.sh server dist
-
-      - name: The built version is the planned one
-        if: env.VERSION != ''
-        run: '[ "$(sed -n "s/^version=//p" dist/latest/desktop-linux-x86_64)" = "$VERSION" ]'
-
-      # The tests ask the server with it (scripts/test-desktop-signed-in.mjs).
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-
-      - name: Install, start and remove it in clean containers
-        env:
-          SCREENS: screens
-        run: scripts/test-desktop-linux.sh dist
-
-      - name: Start it here, where it sets up its service and signs in
-        env:
-          SCREENS: screens
-        run: |
-          sudo apt-get install -y -qq --no-install-recommends xvfb dbus imagemagick
-          scripts/test-desktop-linux.sh --runner dist
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: desktop-screens-linux-x86_64
-          path: screens
-          if-no-files-found: ignore
-          retention-days: 7
-
-      # Last, so that only installers that passed are there to publish.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: desktop-linux-x86_64
-          path: dist
-          if-no-files-found: error
-          retention-days: 7
-
-  macos:
-    name: macOS app
-    needs: servers
-    if: ${{ !cancelled() && !failure() && (inputs.part == '' || inputs.part == 'macos-aarch64') }}
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-30
-        with:
-          toolchain: 1.98.1
-          targets: aarch64-apple-darwin
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: desktop
-          shared-key: desktop-1-macos-aarch64
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: build-macos-aarch64
-          path: server
-
-      - name: Build the app
-        run: scripts/desktop-macos.sh server dist
-
-      - name: The built version is the planned one
-        if: env.VERSION != ''
-        run: '[ "$(sed -n "s/^version=//p" dist/latest/desktop-macos-aarch64)" = "$VERSION" ]'
-
-      # The tests ask the server with it (scripts/test-desktop-signed-in.mjs).
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-
-      - name: Open the disk image, start the app and remove it
-        env:
-          SCREENS: screens
-        run: scripts/test-desktop-macos.sh dist
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: desktop-screens-macos-aarch64
-          path: screens
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: desktop-macos-aarch64
-          path: dist
-          if-no-files-found: error
-          retention-days: 7
-
-  windows:
-    name: Windows app
-    needs: servers
-    if: ${{ !cancelled() && !failure() && (inputs.part == '' || inputs.part == 'windows-x86_64') }}
+  hello:
+    if: inputs.part == ''
     runs-on: windows-latest
-    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.98.1
+          components: llvm-tools
+      - name: Build the Windows Hello test for a PC without Rust
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo test --locked --release -p zerohead-presence --target x86_64-pc-windows-msvc --no-run --message-format=json | python -c '
+          import sys,json,shutil
+          for line in sys.stdin:
+              f=json.loads(line)
+              if f.get("executable") and f["profile"]["test"] and f["target"]["kind"]==["lib"] and f["target"]["name"]=="zerohead_presence":
+                  shutil.copy(f["executable"], "hello.exe")'
+          scripts/check-windows-imports.sh hello.exe
+          ./hello.exe --list | grep windows_hello_asks
+          echo '`./hello.exe --ignored --nocapture windows_hello_asks`' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-hello
+          path: hello.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  app:
+    needs: servers
+    if: ${{ !cancelled() && (inputs.part != '' || needs.servers.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.part && format('["{0}"]', inputs.part) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+    runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
+    timeout-minutes: 55
     defaults:
       run:
         shell: bash
+    env:
+      SYSTEM: ${{ matrix.system }}
+      VERSION: ${{ inputs.version }}
     steps:
-      # As in release-build.yml: the build only, never the folders the test installs to.
-      - name: Exclude build directories from Windows Defender
-        shell: pwsh
-        run: |
-          Add-MpPreference -ExclusionPath "${{ github.workspace }}" -ErrorAction SilentlyContinue
-          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
-          Add-MpPreference -ExclusionPath "$env:USERPROFILE\.rustup" -ErrorAction SilentlyContinue
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master on 2026-11-30
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: 1.98.1
-          targets: x86_64-pc-windows-msvc
           components: llvm-tools
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
-          workspaces: desktop
-          shared-key: desktop-1-windows-x86_64
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: build-windows-x86_64
+          name: build-${{ matrix.system }}
           path: server
-
-      - name: Build the app
-        run: scripts/desktop-windows.sh server dist
-
-      - name: The built version is the planned one
-        if: env.VERSION != ''
-        run: '[ "$(sed -n "s/^version=//p" dist/latest/desktop-windows-x86_64)" = "$VERSION" ]'
-
-      # The tests ask the server with it (scripts/test-desktop-signed-in.mjs).
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y rpm squashfs-tools xvfb xauth libasound2 libgl1
+      - if: runner.os == 'Windows'
+        run: choco install nsis -y --no-progress
+      - name: Build the desktop app and its helpers
+        run: bash scripts/desktop-common.sh "$SYSTEM" server dist
+      - name: Install, draw a window, update, roll back and remove
+        run: |
+          case "$SYSTEM" in
+            linux*) xvfb-run -a bash scripts/test-desktop-linux.sh dist ;;
+            macos*) bash scripts/test-desktop-macos.sh dist ;;
+            windows*) pwsh -File scripts/test-desktop-windows.ps1 -Release dist ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          node-version: 24
-
-      - name: Install, upgrade, start and uninstall it
-        shell: pwsh
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-desktop-windows.ps1 -Release dist -Screens screens; exit $LASTEXITCODE
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: desktop-screens-windows-x86_64
-          path: screens
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: desktop-windows-x86_64
+          name: desktop-${{ matrix.system }}
           path: dist
           if-no-files-found: error
           retention-days: 7
