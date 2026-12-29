@@ -85,7 +85,7 @@ internal fun holdWords(hold: AgentsHold, here: Boolean = true): String = when (h
 internal fun backWords(hold: AgentsHold, here: Boolean, signedIn: Boolean): String {
     val gone = "If ${hold.detail?.takeIf(String::isNotBlank) ?: "that computer"} is gone for good, "
     return gone + when {
-        !here -> "open zerohead on this computer itself to run them here again."
+        !here -> "open zerohead on this computer itself to let them work again."
         signedIn -> "you can run them here again."
         else -> "sign in here again to run them on this computer."
     }

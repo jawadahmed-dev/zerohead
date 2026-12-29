@@ -172,7 +172,7 @@ private fun Ask(
     val ready = afterAMoment()
     LaunchedEffect(saving, saving?.going) { if (computer != null) saving?.watch(computer) }
     Sheet(
-        "Remove zerohead from this computer?", onClose, "Your agents stop, and zerohead no longer starts with this computer.", tone = SheetTone.CALM, error = removal.problem,
+        "Remove zerohead from this computer?", closing(ready, onClose), "Your agents stop, and zerohead no longer starts with this computer.", tone = SheetTone.CALM, error = removal.problem,
         out = { PlainButton("Keep it", onClick = onClose) },
         main = {
             OnlyByPressing { OutlineButton(if (removal.data) "Go on…" else "Remove", enabled = ready && asked && saving?.going != true, onClick = onRemove) }
@@ -220,10 +220,11 @@ private fun Sure(home: String?, companies: List<Company>?, mine: PlaceData, whol
     val report = saved?.status?.report
     val out = report?.let { leftOut(it.excluded, companies.orEmpty().associate { company -> company.id to company.name }) }
     val ready = afterAMoment()
+    val back = closing(ready, onBack)
     Sheet(
-        if (names.isEmpty()) "Delete your companies for good?" else "Delete ${someOf(names)} for good?", onBack, tone = SheetTone.CALM, large = out?.unexpected?.isNotEmpty() == true,
+        if (names.isEmpty()) "Delete your companies for good?" else "Delete ${someOf(names)} for good?", back, tone = SheetTone.CALM, large = out?.unexpected?.isNotEmpty() == true,
         out = { OutlineButton("Delete and remove", Modifier.padding(start = 9.dp), enabled = ready && mine.saving?.going != true, onClick = onDelete) },
-        main = { MainButton("Go back") { if (ready) onBack() } },
+        main = { MainButton("Go back", onClick = back) },
     ) {
         TicketText("Everything your agents made here is deleted with them. Nobody can bring it back" + if (saved != null) ", except from the file you saved." else ".")
         if (home != null) SelectionContainer { Note("They are in $home.", Modifier.padding(top = 10.dp)) }

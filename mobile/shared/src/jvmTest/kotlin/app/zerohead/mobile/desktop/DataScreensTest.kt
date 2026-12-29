@@ -526,7 +526,7 @@ class DataScreensTest {
             check("the hold on a phone")
             computer.answers["agents.hold_status"] = elsewhere
             computer.event("account.changed")
-            see("If New laptop is gone for good, open zerohead on this computer itself to run them here again.")
+            see("If New laptop is gone for good, open zerohead on this computer itself to let them work again.")
             assertFalse(presses("Run them here again…"))
             picture("hold-elsewhere-phone-${look.file}")
             check("the other hold on a phone")
@@ -824,6 +824,9 @@ class DataScreensTest {
                     if (report != null) window.desk.data.of("here").saving = Saving(ChosenFile("/media/usb/a.zerohead", "/media/usb/a.zerohead"), first = readStatus(status("done", report = report)))
                     computer.answers["runs.list"] = NOBODY
                 }
+                see("Remove zerohead from this computer?")
+                ui.onAllNodes(isRoot()).onLast().performMouseInput { click(Offset(3f, 3f)) }
+                see("Also delete my companies from this computer")
                 waitFor("the first question to be ready") { presses("Remove") && enabled("Remove") }
                 press("Also delete my companies from this computer")
                 waitFor("“Go on…” to be ready") { enabled("Go on…") }
@@ -846,6 +849,12 @@ class DataScreensTest {
                 // Nor when somebody waits for it, or holds the keys.
                 key(window, Key.Enter, control = true)
                 if (local.removed.isNotEmpty()) wrong += "$at: the keys deleted the companies"
+                // After that moment a click beside it is a way back again.
+                if (!has("for good?")) press("Go on…")
+                second()
+                ui.onAllNodes(isRoot()).onLast().performMouseInput { click(Offset(3f, 3f)) }
+                gone("for good?")
+                see("Remove zerohead from this computer?")
             }
         }
         assertEquals(emptyList(), wrong)
