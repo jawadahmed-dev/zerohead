@@ -67,6 +67,8 @@ impl Jobs {
     fn update(&self, state: &AppState, status: BackupStatus) {
         let mut previous = self.status.lock().unwrap_or_else(|e| e.into_inner());
         let announce = previous.phase != status.phase
+            // The files are counted, and now they are written.
+            || (previous.total_bytes == 0) != (status.total_bytes == 0)
             || previous.bytes / (4 << 20) != status.bytes / (4 << 20);
         *previous = status.clone();
         if announce {

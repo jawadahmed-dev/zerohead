@@ -108,7 +108,7 @@ impl Progress<'_> {
     fn send(&self, phase: BackupPhase, bytes: u64, total_bytes: u64) -> Result<()> {
         self.poll()?;
         let message = match phase {
-            BackupPhase::Copying => "Saving your data…",
+            BackupPhase::Copying if total_bytes > 0 => "Saving your data…",
             BackupPhase::Checking => "Checking the saved file…",
             BackupPhase::Restoring => "Setting up your data…",
             _ => "Counting files…",

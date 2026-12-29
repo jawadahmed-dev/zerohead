@@ -193,7 +193,9 @@ internal class Saving(
     }
 
     private fun show(next: BackupStatus) {
-        if (next.phase != status.phase) {
+        // The files are counted first, and how long that took says nothing about the rest.
+        val counted = status.totalBytes == 0L && next.totalBytes > 0
+        if (next.phase != status.phase || counted) {
             since = TimeSource.Monotonic.markNow()
             from = next.bytes
         }

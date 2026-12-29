@@ -77,7 +77,8 @@ pub fn run(
             let progress = Progress {
                 cancelled: &cancelled,
                 report: &|status| {
-                    let now = (status.phase, status.bytes / (16 << 20));
+                    let counted = status.total_bytes > 0;
+                    let now = (status.phase, counted, status.bytes / (16 << 20));
                     if last.replace(Some(now)) != Some(now) {
                         show(&status);
                     }

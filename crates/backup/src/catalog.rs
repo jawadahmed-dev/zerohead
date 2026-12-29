@@ -36,11 +36,13 @@ pub(crate) struct Catalog {
 }
 
 pub fn plan(store: &Store, progress: &Progress<'_>) -> Result<BackupPlan> {
-    Ok(collect(store.root(), progress)?.plan)
+    Ok(collect(store.root(), BackupPhase::Planning, progress)?.plan)
 }
 
-pub(crate) fn collect(home: &Path, progress: &Progress<'_>) -> Result<Catalog> {
-    progress.send(BackupPhase::Planning, 0, 0)?;
+/// `phase` is what the counting belongs to. In a save it is a part of the save: an app that follows it
+/// takes `planning` for a look that writes nothing, and so for the end of its save.
+pub(crate) fn collect(home: &Path, phase: BackupPhase, progress: &Progress<'_>) -> Result<Catalog> {
+    progress.send(phase, 0, 0)?;
     let root = home.canonicalize()?;
     let temp = private_dir(&root)?;
     let (identity, company_ids) = database::snapshot(&root, temp.path(), progress)?;

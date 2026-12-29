@@ -78,7 +78,7 @@ fn export_from(
         .prefix(".zerohead-")
         .suffix(".partial")
         .tempfile_in(&parent)?;
-    let job = catalog::collect(home, progress)?;
+    let job = catalog::collect(home, BackupPhase::Copying, progress)?;
     let identity = job.identity;
     let size = job.plan.bytes + job.files.len() as u64 * 1024 + job.plan.bytes / 4096;
     preflight(&parent, size)?;

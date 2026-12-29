@@ -142,7 +142,7 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     };
     let changed = std::cell::Cell::new(false);
     let during = |s: zerohead_core::BackupStatus| {
-        if s.phase == BackupPhase::Copying && !changed.replace(true) {
+        if s.phase == BackupPhase::Copying && s.total_bytes > 0 && !changed.replace(true) {
             fs::write(agent.join("changing"), "after and longer").unwrap();
             fs::remove_file(agent.join("gone")).unwrap();
             MemoryRepo::open(&company)
