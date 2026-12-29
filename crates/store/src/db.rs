@@ -95,15 +95,25 @@ pub(crate) fn open_blank(migrations: &[&str]) -> Result<Connection> {
 /// Compare the entire schema (including trigger bodies, views, indexes and internal tables)
 /// before any migration or data-changing statement on a database supplied by a file.
 pub fn check_backup_schema(path: &Path, company: bool) -> Result<()> {
-    let migrations = if company { crate::company::MIGRATIONS } else { crate::instance::MIGRATIONS };
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+    let migrations = if company {
+        crate::company::MIGRATIONS
+    } else {
+        crate::instance::MIGRATIONS
+    };
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
-    let version: usize = db.pragma_query_value(None,"user_version",|r|r.get(0))?;
+    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let invalid = || StoreError::Conflict("The database layout does not match zerohead.".into());
-    let steps = migrations.get(..version).filter(|s|!s.is_empty()).ok_or_else(invalid)?;
+    let steps = migrations
+        .get(..version as usize)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
     let mut expected = Connection::open_in_memory()?;
-    expected.pragma_update(None,"foreign_keys",true)?;
-    while migrate_one(&mut expected,path,steps)? {}
+    expected.pragma_update(None, "foreign_keys", true)?;
+    while migrate_one(&mut expected, path, steps)? {}
     let sql = "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name,tbl_name,sql";
     let mut left = expected.prepare(sql)?;
     let mut right = db.prepare(sql)?;
@@ -112,10 +122,14 @@ pub fn check_backup_schema(path: &Path, company: bool) -> Result<()> {
     while let Some(row) = wanted.next()? {
         let found = actual.next()?.ok_or_else(invalid)?;
         for column in 0..4 {
-            if row.get_ref(column)? != found.get_ref(column)? { return Err(invalid()); }
+            if row.get_ref(column)? != found.get_ref(column)? {
+                return Err(invalid());
+            }
         }
     }
-    if actual.next()?.is_some() { return Err(invalid()); }
+    if actual.next()?.is_some() {
+        return Err(invalid());
+    }
     Ok(())
 }
 

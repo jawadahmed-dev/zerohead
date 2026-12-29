@@ -20,6 +20,7 @@ pub(crate) struct File {
     pub copied: bool,
     pub bytes: u64,
     pub executable: bool,
+    pub directory: bool,
 }
 
 pub(crate) struct Catalog {
@@ -27,7 +28,7 @@ pub(crate) struct Catalog {
     pub copies: Dir,
     pub plan: BackupPlan,
     pub files: Vec<File>,
-    temp: tempfile::TempDir,
+    pub temp: tempfile::TempDir,
     count: usize,
     name_bytes: usize,
 }
@@ -49,24 +50,34 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         count: 0,
         name_bytes: 0,
     };
-    for name in [
-        "connect-link.json",
-        "connect-remotes.json",
-        "access.json",
-        "tui-device.json",
-        "cli-device.json",
-        "updates",
-        "tmp",
-        "logs",
-        "voice",
-        "browser",
-        "skills-index.sqlite",
-    ] {
-        if job.home.symlink_metadata(name).is_ok() {
-            job.plan.excluded.push(name.into());
+    let company_ids = database::snapshot(&root, job.temp.path(), progress)?;
+    let db = rusqlite::Connection::open(job.temp.path().join("instance.sqlite"))?;
+    job.plan.companies = database::strings(&db, "SELECT name FROM companies ORDER BY id")?;
+    job.plan.linked_skills = database::strings(&db, "SELECT path FROM personal_skill_sources")?;
+    drop(db);
+    for item in fs::read_dir(&root)? {
+        let item = item?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        if !matches!(
+            name.as_str(),
+            "instance.sqlite"
+                | "companies"
+                | "skills"
+                | "skills-pending"
+                | "chats"
+                | "connector.key"
+                | "patches"
+        ) && item.path() != job.temp.path()
+        {
+            job.plan.excluded.push(name);
         }
     }
-    let company_ids = database::snapshot(&root, job.temp.path(), progress)?;
+    for item in fs::read_dir(root.join("companies"))? {
+        let name = item?.file_name().to_string_lossy().into_owned();
+        if !company_ids.contains(&name) {
+            job.plan.excluded.push(format!("companies/{name}"));
+        }
+    }
     job.copied("instance.sqlite", "Databases")?;
     for name in [
         "skills",
@@ -75,7 +86,7 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         "connector.key",
         "patches",
     ] {
-        job.walk(Path::new(name), name, progress)?;
+        job.walk(Path::new(name), name, false, progress)?;
     }
     for id in company_ids {
         progress.poll()?;
@@ -84,21 +95,35 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
         job.copied(&path, "Databases")?;
         for name in ["agents", "memory", "memory-pending", "runs", "attachments"] {
             let path = format!("{base}/{name}");
-            job.walk(Path::new(&path), &path, progress)?;
+            job.walk(Path::new(&path), &path, false, progress)?;
         }
-        for name in ["browser", "memory-index.sqlite", "tmp", "worktrees"] {
-            let path = format!("{base}/{name}");
-            if job.home.symlink_metadata(&path).is_ok() {
-                job.plan.excluded.push(path);
+        for item in fs::read_dir(root.join(&base))? {
+            let name = item?.file_name().to_string_lossy().into_owned();
+            if !matches!(
+                name.as_str(),
+                "agents" | "memory" | "memory-pending" | "runs" | "attachments" | "company.sqlite"
+            ) {
+                job.plan.excluded.push(format!("{base}/{name}"));
             }
         }
+        let db = rusqlite::Connection::open(job.temp.path().join(&path))?;
+        job.plan
+            .linked_skills
+            .extend(database::strings(&db, "SELECT path FROM skill_sources")?);
+        drop(db);
         let (folders, tasks) = database::project_data(&job.temp.path().join(path))?;
         job.plan.folders_outside.extend(
             folders
                 .into_iter()
                 .filter(|p| !Path::new(&p.path).starts_with(&root)),
         );
-        for (task_id, title) in tasks {
+        for database::Changes {
+            id: task_id,
+            title,
+            project,
+            base: branch,
+        } in tasks
+        {
             if !safe(&task_id) {
                 return Err(Error::Unsafe);
             }
@@ -106,23 +131,64 @@ pub(crate) fn collect(store: &Store, progress: &Progress<'_>) -> Result<Catalog>
             if !tree.try_exists()? {
                 continue;
             }
-            if tree.canonicalize()? != tree || tree.join(".git").symlink_metadata()?.is_symlink() {
-                return Err(Error::Unsafe);
+            let label = format!("{project} / {title} ({})", tree.display());
+            if tree.canonicalize()? != tree
+                || tree
+                    .join(".git")
+                    .symlink_metadata()
+                    .map_or(true, |m| m.is_symlink())
+            {
+                job.plan.excluded.push(label);
+                continue;
             }
             let mut patch = format!("patches/{id}/{task_id}.patch");
             let mut serial = 1;
-            while job.home.symlink_metadata(&patch).is_ok() {
+            while job.home.symlink_metadata(&patch).is_ok()
+                || job
+                    .home
+                    .symlink_metadata(patch.replace(".patch", ".bundle"))
+                    .is_ok()
+            {
                 serial += 1;
                 patch = format!("patches/{id}/{task_id}-{serial}.patch");
             }
             let dest = job.temp.path().join(&patch);
             fs::create_dir_all(dest.parent().ok_or(Error::Unsafe)?)?;
-            if write_patch(&tree, &dest, progress)? {
-                job.copied(&patch, "Uncommitted changes")?;
+            let changes = match write_patch(&tree, &dest, progress, &mut job.plan.excluded) {
+                Ok(true) => {
+                    job.copied(&patch, "Uncommitted changes")?;
+                    Some(patch.clone())
+                }
+                Ok(false) => None,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(_) => {
+                    job.plan
+                        .excluded
+                        .push(format!("{label}: Check the project folder and Git."));
+                    None
+                }
+            };
+            let bundle = patch.replace(".patch", ".bundle");
+            let bundle = match write_bundle(&tree, &dest.with_extension("bundle"), &branch) {
+                Ok(true) => {
+                    job.copied(&bundle, "Task commits")?;
+                    Some(bundle)
+                }
+                Ok(false) => None,
+                Err(_) => {
+                    job.plan
+                        .excluded
+                        .push(format!("{label}: Could not save the task's commits."));
+                    None
+                }
+            };
+            if changes.is_some() || bundle.is_some() {
                 job.plan.uncommitted.push(TaskPatchFile {
                     task_id,
                     title,
-                    patch,
+                    patch: changes,
+                    project,
+                    bundle,
                 });
             }
         }
@@ -141,12 +207,13 @@ impl Catalog {
                 copied: true,
                 bytes,
                 executable: false,
+                directory: false,
             },
         )
     }
 
     fn add(&mut self, part: &str, file: File) -> Result<()> {
-        if !allowed(&file.name) {
+        if !allowed(&file.name, file.directory) {
             return Err(Error::Unsafe);
         }
         if file.bytes > MAX_BYTES - self.plan.bytes || self.files.len() >= MAX_FILES {
@@ -167,26 +234,59 @@ impl Catalog {
         Ok(())
     }
 
-    fn walk(&mut self, path: &Path, name: &str, progress: &Progress<'_>) -> Result<()> {
+    fn walk(
+        &mut self,
+        path: &Path,
+        name: &str,
+        copied: bool,
+        progress: &Progress<'_>,
+    ) -> Result<()> {
+        match self.visit(path, name, copied, progress) {
+            Err(Error::Io(_) | Error::Git) if ordinary(name) => {
+                self.plan.excluded.push(name.into());
+                Ok(())
+            }
+            Err(Error::Io(_) | Error::Git) => Err(Error::Source(name.into())),
+            result => result,
+        }
+    }
+
+    fn visit(
+        &mut self,
+        path: &Path,
+        name: &str,
+        copied: bool,
+        progress: &Progress<'_>,
+    ) -> Result<()> {
         progress.poll()?;
         self.count += 1;
         self.name_bytes += name.len();
         if self.count > MAX_FILES
-            || self.name_bytes > 24 << 20
+            || self.name_bytes > 128 << 20
             || name.len() > 4096
             || name.split('/').count() > 96
         {
             return Err(Error::Limit);
         }
-        let meta = match self.home.symlink_metadata(path) {
+        let source = if copied { &self.copies } else { &self.home };
+        let meta = match source.symlink_metadata(path) {
             Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && (name.split('/').count() == 1
+                        || (name.starts_with("companies/") && name.split('/').count() == 3)) =>
+            {
+                return Ok(());
+            }
             Err(e) => return Err(e.into()),
         };
         if name == "connector.key" && (!meta.is_file() || meta.len() > 128) {
             return Err(Error::Unsafe);
         }
-        if (!meta.is_file() && !meta.is_dir()) || excluded(name) {
+        if managed_root(name) && !meta.is_dir() {
+            return Err(Error::Source(name.into()));
+        }
+        if (!meta.is_file() && !meta.is_dir()) || excluded(name, meta.is_dir()) {
             self.plan.excluded.push(path.to_string_lossy().into_owned());
         } else if meta.is_file() {
             let part = name
@@ -206,20 +306,32 @@ impl Catalog {
                 File {
                     path: path.to_owned(),
                     name: name.into(),
-                    copied: false,
+                    copied,
                     bytes: meta.len(),
                     executable,
+                    directory: false,
                 },
             )?;
         } else {
             let mut entries = vec![];
-            for entry in self.home.read_dir(path)? {
+            for entry in source.read_dir(path)? {
                 if entries.len() + self.count >= MAX_FILES {
                     return Err(Error::Limit);
                 }
                 entries.push(entry?.file_name());
             }
             entries.sort();
+            self.add(
+                "Folders",
+                File {
+                    path: path.to_owned(),
+                    name: name.into(),
+                    copied,
+                    bytes: 0,
+                    executable: false,
+                    directory: true,
+                },
+            )?;
             let mut used = HashSet::new();
             let mut serial = 0;
             for entry in entries {
@@ -242,19 +354,38 @@ impl Catalog {
                         }
                     },
                 };
-                self.walk(&next, &format!("{name}/{child}"), progress)?;
+                let saved = format!("{name}/{child}");
+                if managed_root(name) && child == ".git" {
+                    let root = self.temp.path().parent().ok_or(Error::Unsafe)?;
+                    snapshot_git(&root.join(path), &self.temp.path().join(&next))
+                        .map_err(|_| Error::Source(saved.clone()))?;
+                    self.walk(&next, &saved, true, progress)?;
+                } else {
+                    self.walk(&next, &saved, copied, progress)?;
+                }
             }
         }
         Ok(())
     }
 }
 
-fn excluded(name: &str) -> bool {
-    (name.contains("/agents/")
-        && name.split('/').any(|part| {
-            matches!(part, "node_modules" | "target" | ".venv")
-                || part.starts_with("memory-index.sqlite")
-        }))
+fn managed_root(name: &str) -> bool {
+    matches!(
+        name.split('/').collect::<Vec<_>>().as_slice(),
+        ["skills"] | ["companies", _, "memory"] | ["companies", _, "agents", _, "memory"]
+    )
+}
+
+pub(crate) fn ordinary(name: &str) -> bool {
+    matches!(name.split('/').collect::<Vec<_>>().as_slice(),["companies",_,"agents",_,part,..] if !matches!(*part,"memory"|"memory-pending"))
+}
+
+fn excluded(name: &str, directory: bool) -> bool {
+    let last = name.rsplit('/').next().unwrap_or_default();
+    (ordinary(name)
+        && !name.split('/').any(|s| s == ".git")
+        && ((directory && matches!(last, "node_modules" | "target" | ".venv"))
+            || last.starts_with("memory-index.sqlite")))
         || name.contains("/attachments/.uploads")
 }
 
@@ -286,15 +417,28 @@ pub(crate) fn safe(s: &str) -> bool {
     })
 }
 
-pub(crate) fn allowed(name: &str) -> bool {
+pub(crate) fn allowed(name: &str, directory: bool) -> bool {
     if name.len() > 4096
         || !name.split('/').all(safe)
         || name.split('/').count() > 96
-        || excluded(name)
+        || excluded(name, directory)
     {
         return false;
     }
     let parts: Vec<_> = name.split('/').collect();
+    if directory
+        && matches!(
+            parts.as_slice(),
+            ["skills" | "skills-pending" | "chats" | "patches"]
+                | [
+                    "companies",
+                    _,
+                    "agents" | "memory" | "memory-pending" | "runs" | "attachments"
+                ]
+        )
+    {
+        return true;
+    }
     matches!(
         parts.as_slice(),
         ["instance.sqlite" | "connector.key"]
@@ -310,9 +454,17 @@ pub(crate) fn allowed(name: &str) -> bool {
     )
 }
 
-fn git(tree: &Path) -> Command {
+pub(crate) fn git(tree: &Path) -> Command {
     let mut cmd = Command::new("git");
+    for (key, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("GIT_")) {
+        cmd.env_remove(key);
+    }
     cmd.current_dir(tree)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -331,9 +483,90 @@ fn git(tree: &Path) -> Command {
     cmd
 }
 
+// Fetch reachable objects for one advertised set of refs. Do not walk the live objects
+// directory, use hard links, or check out anything. The ordinary walk carries working files.
+fn snapshot_git(tree: &Path, dest: &Path) -> Result<()> {
+    let source = tree.join(".git");
+    if !source.symlink_metadata()?.is_dir() || source.canonicalize()? != source {
+        return Err(Error::Unsafe);
+    }
+    check_links(&source)?;
+    fs::create_dir_all(dest.parent().ok_or(Error::Unsafe)?)?;
+    if !git(tree)
+        .args([
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "--quiet",
+            "--bare",
+            "--no-local",
+            "--template=",
+            "--",
+        ])
+        .arg(&source)
+        .arg(dest)
+        .status()?
+        .success()
+    {
+        return Err(Error::Git);
+    }
+    // Do not archive the local URL. Restore recreates an index from the snapshot.
+    crate::restore::reset_memory(dest.parent().ok_or(Error::Unsafe)?)?;
+    Ok(())
+}
+
+fn check_links(path: &Path) -> Result<()> {
+    let mut queue = vec![path.to_owned()];
+    while let Some(dir) = queue.pop() {
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let kind = item.file_type()?;
+            if kind.is_symlink()
+                || item.path().ends_with("objects/info/alternates")
+                || item.path().ends_with("objects/info/http-alternates")
+            {
+                return Err(Error::Unsafe);
+            }
+            if kind.is_dir() {
+                queue.push(item.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_bundle(tree: &Path, dest: &Path, base: &str) -> Result<bool> {
+    if !base.is_empty()
+        && !base.starts_with('-')
+        && git(tree)
+            .args(["merge-base", "--is-ancestor", "HEAD", base])
+            .status()?
+            .success()
+    {
+        return Ok(false);
+    }
+    if !git(tree)
+        .args(["bundle", "create"])
+        .arg(dest)
+        .arg("HEAD")
+        .status()?
+        .success()
+    {
+        return Err(Error::Git);
+    }
+    Ok(true)
+}
+
 // Diff HEAD (both staged and unstaged), then include non-ignored new files without touching
 // the owner's index. Git's no-index diff returns 1 for a difference.
-fn write_patch(tree: &Path, path: &Path, progress: &Progress<'_>) -> Result<bool> {
+fn write_patch(
+    tree: &Path,
+    path: &Path,
+    progress: &Progress<'_>,
+    excluded: &mut Vec<String>,
+) -> Result<bool> {
     let mut file = fs::File::create(path)?;
     let mut diff = |new: Option<&str>| -> Result<()> {
         let mut cmd = git(tree);
@@ -380,6 +613,10 @@ fn write_patch(tree: &Path, path: &Path, progress: &Progress<'_>) -> Result<bool
     let names = BufReader::new(child.stdout.take().ok_or(Error::Git)?);
     let result = names.split(0).try_for_each(|name| {
         let name = String::from_utf8(name?).map_err(|_| Error::Git)?;
+        if name.ends_with('/') {
+            excluded.push(tree.join(name).display().to_string());
+            return Ok(());
+        }
         if !name.split('/').all(|s| !matches!(s, "" | "." | "..")) {
             return Err(Error::Unsafe);
         }

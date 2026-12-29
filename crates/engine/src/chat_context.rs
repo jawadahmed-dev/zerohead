@@ -238,6 +238,7 @@ pub(crate) fn thread_state(thread: &ThreadView, wait: Option<&RunWait>) -> &'sta
             RunWait::Updating => "waits: zerohead is updating",
             RunWait::OnHold => "waits: every agent is on hold",
             RunWait::Paused => "waits: you are paused",
+            RunWait::ProjectFolder { .. } => "waits: the owner has to choose a project folder",
             RunWait::ThreadsBusy { .. } => "waits: three threads are going already",
             RunWait::FolderInUse { .. } => "waits: the project's folder is in use",
             RunWait::OwnerLimit { .. } | RunWait::AutomaticLimit { .. } => {

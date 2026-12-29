@@ -5,13 +5,15 @@
 use std::fs::{self, File};
 use std::path::Path;
 
-use zerohead_core::{HoldReason, RestoreCheck, RestoreChecklist};
+use zerohead_core::{BackupPart, HoldReason, RestoreCheck, RestoreChecklist};
 use zerohead_store::Store;
 
 use crate::{Error, Progress, Result, SecretString, archive, database, private_dir};
 
 const READY: &str = ".restore-ready";
 const INSTALLED: &str = ".restore-installed";
+const FAILED: &str = ".restore-failed";
+const PREVIOUS: &str = "before-restore-";
 const ITEMS: &[&str] = &[
     Store::RESTORE_HOLD,
     "companies",
@@ -23,10 +25,6 @@ const ITEMS: &[&str] = &[
     "skills-index.sqlite-shm",
     "patches",
     "connector.key",
-    "connect-link.json",
-    "connect-remotes.json",
-    "access.json",
-    "tui-device.json",
     "instance.sqlite-wal",
     "instance.sqlite-shm",
     "instance.sqlite-journal",
@@ -37,9 +35,67 @@ pub fn pending(home: &Path) -> bool {
     home.join(READY).symlink_metadata().is_ok()
 }
 
-/// Publish only after all checks, migrations and resets. For a live server the next step is
-/// a restart. A command with exclusive access can close the store and do it immediately.
-pub fn prepare(
+pub fn installed(home: &Path) -> bool {
+    home.join(INSTALLED).is_dir()
+}
+
+pub fn sweep(home: &Path) -> Result<()> {
+    for item in fs::read_dir(home)? {
+        let item = item?;
+        if item.file_type()?.is_dir() && item.file_name().to_string_lossy().starts_with(".saving-")
+        {
+            fs::remove_dir_all(item.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn describe(path: &Path) -> Result<BackupPart> {
+    let mut part = BackupPart {
+        name: path
+            .file_name()
+            .ok_or(Error::Unsafe)?
+            .to_string_lossy()
+            .into_owned(),
+        ..Default::default()
+    };
+    let mut queue = vec![path.to_owned()];
+    while let Some(path) = queue.pop() {
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
+            for child in fs::read_dir(path)? {
+                queue.push(child?.path());
+            }
+        } else {
+            part.files = part.files.saturating_add(1);
+            part.bytes = part.bytes.saturating_add(meta.len());
+        }
+    }
+    Ok(part)
+}
+
+fn replacements(home: &Path) -> Result<Vec<BackupPart>> {
+    let mut out = Vec::new();
+    for name in ITEMS {
+        let path = home.join(name);
+        if !path.try_exists()?
+            || name.starts_with("instance.sqlite-")
+            || name.starts_with("skills-index.")
+        {
+            continue;
+        }
+        if *name == "instance.sqlite" && !database::contains_data(&path)? {
+            continue;
+        }
+        let part = describe(&path)?;
+        if part.files != 0 {
+            out.push(part);
+        }
+    }
+    Ok(out)
+}
+
+pub fn preview(
     store: &Store,
     path: &Path,
     password: &SecretString,
@@ -48,9 +104,41 @@ pub fn prepare(
     if !store.list_companies()?.is_empty() {
         return Err(Error::Companies);
     }
+    let mut info = archive::check(path, password, progress)?;
+    info.replaces = replacements(store.root())?;
+    Ok(info)
+}
+
+/// Publish only after all checks, migrations and resets. For a live server the next step is
+/// a restart. A command with exclusive access can close the store and do it immediately.
+pub fn prepare(
+    store: &Store,
+    path: &Path,
+    password: &SecretString,
+    progress: &Progress<'_>,
+) -> Result<RestoreCheck> {
+    prepare_replacing(store, path, password, progress, false)
+}
+
+pub fn prepare_replacing(
+    store: &Store,
+    path: &Path,
+    password: &SecretString,
+    progress: &Progress<'_>,
+    replace: bool,
+) -> Result<RestoreCheck> {
+    if !store.list_companies()?.is_empty() {
+        return Err(Error::Companies);
+    }
     let home = store.root();
     if pending(home) || home.join(INSTALLED).try_exists()? {
         return Err(Error::Pending);
+    }
+    if !replace && !replacements(home)?.is_empty() {
+        return Err(Error::Replace);
+    }
+    if fs2::available_space(home)? < path.metadata()?.len() {
+        return Err(Error::Space(home.display().to_string()));
     }
     let dir = private_dir(home)?;
     let next = dir.path().join("next");
@@ -75,15 +163,17 @@ pub fn prepare(
         }
     }
     database::migrate(&next, &info, progress)?;
+    crate::sync_folder(&next)?;
     progress.poll()?;
     File::create_new(dir.path().join("taking"))?.sync_all()?;
     if !store.publish_restore(dir.path())? {
         return Err(Error::Companies);
     }
+    crate::sync_folder(home)?;
     Ok(info)
 }
 
-fn reset_memory(folder: &Path) -> Result<()> {
+pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
     let git = folder.join(".git");
     if !git.try_exists()? {
         return Ok(());
@@ -99,10 +189,69 @@ fn reset_memory(folder: &Path) -> Result<()> {
             return Err(Error::Unsafe);
         }
     }
+    for hooks in ["hooks", "zerohead-hooks"] {
+        let path = git.join(hooks);
+        if path.is_dir() {
+            fs::remove_dir_all(&path)?;
+        } else if path.exists() {
+            fs::remove_file(&path)?;
+        }
+    }
+    fs::create_dir(git.join("zerohead-hooks"))?;
+    fs::write(git.join("zerohead-empty-config"), [])?;
+    let config = git.join("config");
+    // Read only inert format declarations, never include paths, commands or remotes.
+    let mut extensions = String::new();
+    if config.exists() {
+        if config.metadata()?.len() > 65536 {
+            return Err(Error::Unsafe);
+        }
+        let mut section = false;
+        for line in fs::read_to_string(&config)?.lines() {
+            let line = line.trim().to_ascii_lowercase();
+            if line.starts_with('[') {
+                section = line == "[extensions]";
+                continue;
+            }
+            if section && !line.is_empty() && !line.starts_with(['#', ';']) {
+                let (key, value) = line.split_once('=').ok_or(Error::Unsafe)?;
+                let (key, value) = (key.trim(), value.trim());
+                if !matches!(
+                    (key, value),
+                    ("objectformat", "sha1" | "sha256") | ("refstorage", "files" | "reftable")
+                ) {
+                    return Err(Error::Source(config.display().to_string()));
+                }
+                extensions.push_str(&format!("{key} = {value}\n"));
+            }
+        }
+    }
+    let format = u8::from(!extensions.is_empty());
     fs::write(
-        git.join("config"),
-        b"[core]\nrepositoryformatversion = 0\nbare = false\nfilemode = false\n",
+        config,
+        format!(
+            "[core]\nrepositoryformatversion = {format}\nbare = false\nfilemode = false\n[extensions]\n{extensions}"
+        ),
     )?;
+    fs::create_dir_all(git.join("refs"))?;
+    fs::create_dir_all(git.join("objects"))?;
+    if git.join("index").is_file() {
+        fs::remove_file(git.join("index"))?;
+    }
+    let run = |args: &[&str]| -> Result<bool> {
+        Ok(crate::catalog::git(folder)
+            .env("GIT_DIR", git.canonicalize()?)
+            .env("GIT_WORK_TREE", folder.canonicalize()?)
+            .stdout(std::process::Stdio::null())
+            .args(args)
+            .status()?
+            .success())
+    };
+    if !run(&["fsck", "--full", "--no-dangling"])?
+        || (run(&["rev-parse", "--verify", "HEAD"])? && !run(&["read-tree", "HEAD"])?)
+    {
+        return Err(Error::Source(folder.display().to_string()));
+    }
     Ok(())
 }
 
@@ -127,7 +276,36 @@ fn move_items(from: &Path, to: &Path) -> Result<()> {
         }
         fs::rename(source, dest)?;
     }
+    crate::sync_folder(from)?;
+    crate::sync_folder(to)
+}
+
+fn discard(home: &Path, dir: &Path) -> Result<()> {
+    // Rename first: a cut during deletion can never leave a live journal half removed.
+    let garbage = home.join(format!(".saving-{}", zerohead_core::DeviceId::new()));
+    fs::rename(dir, &garbage)?;
+    crate::sync_folder(home)?;
+    let _ = fs::remove_dir_all(garbage);
     Ok(())
+}
+
+fn report_failure(home: &Path) -> Result<()> {
+    fs::write(
+        home.join(FAILED),
+        b"Restore did not finish. Your previous data is back in place.",
+    )?;
+    Ok(())
+}
+
+/// Called after dropping every handle opened by a failed start, still under server.lock.
+pub fn failed_start(home: &Path) -> Result<()> {
+    let dir = home.join(INSTALLED);
+    directory(&dir)?;
+    if dir.join("placing").try_exists()? {
+        fs::rename(dir.join("placing"), dir.join("removing"))?;
+    }
+    fs::rename(dir, home.join(READY))?;
+    apply_pending(home)
 }
 
 /// With server.lock, before opening *any* database. A crash resumes from the last phase.
@@ -140,21 +318,39 @@ pub fn apply_pending(home: &Path) -> Result<()> {
     let dir = home.join(READY);
     let old = dir.join("old");
     let next = dir.join("next");
-    for folder in [&dir, &old, &next] {
+    directory(&dir)?;
+    // A pre-journal-format rollback may have been interrupted while cleaning up. With
+    // no remaining old files and the live database back, only its debris remains.
+    if home.join("instance.sqlite").is_file()
+        && (!old.try_exists()?
+            || (old.symlink_metadata()?.is_dir() && fs::read_dir(&old)?.next().is_none()))
+        && !dir.join("taking").try_exists()?
+        && !dir.join("placing").try_exists()?
+    {
+        report_failure(home)?;
+        return discard(home, &dir);
+    }
+    for folder in [&old, &next] {
         directory(folder)?;
     }
     let taking = dir.join("taking");
     let placing = dir.join("placing");
+    let keeping = dir.join("keeping");
     let removing = dir.join("removing");
     let undo = dir.join("undo");
     let install = || -> Result<()> {
         if taking.try_exists()? {
             move_items(home, &old)?;
-            fs::rename(&taking, &placing)?;
+            fs::rename(&taking, &keeping)?;
+        }
+        if keeping.try_exists()? {
+            database::keep_account(&old, &next)?;
+            fs::rename(&keeping, &placing)?;
         }
         if placing.try_exists()? {
             move_items(&next, home)?;
-            if !home.join("instance.sqlite").is_file() {
+            if !home.join("instance.sqlite").is_file() || !home.join(Store::RESTORE_HOLD).is_file()
+            {
                 return Err(Error::Damaged);
             }
             fs::rename(&dir, home.join(INSTALLED))?;
@@ -168,6 +364,9 @@ pub fn apply_pending(home: &Path) -> Result<()> {
     if taking.try_exists()? {
         fs::rename(&taking, &undo)?;
     }
+    if keeping.try_exists()? {
+        fs::rename(&keeping, &undo)?;
+    }
     if placing.try_exists()? {
         fs::rename(&placing, &removing)?;
     }
@@ -179,7 +378,8 @@ pub fn apply_pending(home: &Path) -> Result<()> {
         return Err(Error::Damaged);
     }
     move_items(&old, home)?;
-    fs::remove_dir_all(dir)?;
+    report_failure(home)?;
+    discard(home, &dir)?;
     result
 }
 
@@ -188,7 +388,18 @@ pub fn completed_start(home: &Path) -> Result<()> {
     let dir = home.join(INSTALLED);
     if dir.try_exists()? {
         directory(&dir)?;
-        fs::remove_dir_all(dir)?;
+        let old = dir.join("old");
+        if old.try_exists()? {
+            let date = jiff::Timestamp::now().strftime("%Y-%m-%d-%H%M%S");
+            let mut dest = home.join(format!("{PREVIOUS}{date}"));
+            if dest.try_exists()? {
+                dest = home.join(format!("{PREVIOUS}{date}-{}", zerohead_core::now_ms()));
+            }
+            zerohead_runner::platform::private::make_private(&old)?;
+            fs::rename(old, dest)?;
+        }
+        let _ = fs::remove_file(home.join(FAILED));
+        discard(home, &dir)?;
     }
     Ok(())
 }
@@ -199,12 +410,25 @@ pub fn checklist(store: &Store) -> Result<RestoreChecklist> {
         Some(json) => serde_json::from_str(&json).map_err(|_| Error::Damaged)?,
         None => RestoreChecklist::default(),
     };
-    list.held = store.restore_marked() || store
-        .agent_holds()?
-        .iter()
-        .any(|h| h.reason == HoldReason::Restored);
+    list.held = store.restore_marked()
+        || store
+            .agent_holds()?
+            .iter()
+            .any(|h| h.reason == HoldReason::Restored);
     list.server_id = identity.server_id;
     list.epoch = identity.epoch;
+    list.problem = store
+        .root()
+        .join(FAILED)
+        .is_file()
+        .then(|| "Restore did not finish. Your previous data is back in place.".into());
+    for entry in fs::read_dir(store.root())? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.file_name().to_string_lossy().starts_with(PREVIOUS)
+        {
+            list.previous.push(describe(&entry.path())?);
+        }
+    }
     Ok(list)
 }
 
@@ -228,10 +452,34 @@ pub fn start_here(store: &Store, confirmed: bool) -> Result<RestoreChecklist> {
     if pending(store.root()) {
         return Err(Error::Pending);
     }
-    if checklist(store)?.held && !store.start_restored(next_epoch(store)?)? {
-        return Err(Error::Account);
+    if checklist(store)?.held {
+        let next = next_epoch(store)?;
+        if let Some(account) = store.account()? {
+            let entries = store.trust_entries()?;
+            let list = zerohead_trust::TrustList::verify(entries.iter().map(Vec::as_slice))
+                .map_err(|_| Error::Account)?;
+            let identity = store.server_identity()?;
+            let host = list
+                .host_of_server(&identity.server_id)
+                .ok_or(Error::Account)?;
+            if list.account_id() != account.account_id
+                || list.service() != account.service
+                || list.closed().is_some()
+                || host.record.computer_id != account.computer_id
+                || host.record.epoch != identity.epoch
+                || host.record.epoch < next
+                || !store.trust_branch()?.is_empty()
+            {
+                return Err(Error::Account);
+            }
+        }
+        if !store.start_restored(next)? {
+            return Err(Error::Account);
+        }
     }
-    if store.restore_marked() { fs::remove_file(store.root().join(Store::RESTORE_HOLD))?; }
+    if store.restore_marked() {
+        fs::remove_file(store.root().join(Store::RESTORE_HOLD))?;
+    }
     checklist(store)
 }
 
@@ -250,6 +498,7 @@ mod tests {
             fs::create_dir_all(&old).unwrap();
             fs::create_dir(&next).unwrap();
             fs::write(dir.join("placing"), []).unwrap();
+            fs::write(home.join(Store::RESTORE_HOLD), []).unwrap();
             fs::write(old.join("instance.sqlite"), "old").unwrap();
             fs::write(old.join("connector.key"), "before").unwrap();
             fs::write(home.join("connector.key"), "after").unwrap();

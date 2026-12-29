@@ -573,6 +573,10 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
     if !is_whatsapp_webhook(raw_body) {
         return false;
     }
+    let _writing = state.backup.access.read().await;
+    if state.engine.agents_held() {
+        return true;
+    }
     let now = now_ms();
     if now.saturating_sub(received_at_ms) > MAX_WHATSAPP_HOOK_AGE_MS
         || received_at_ms > now.saturating_add(MAX_WHATSAPP_HOOK_FUTURE_MS)
@@ -800,6 +804,10 @@ async fn run_event_mirror(state: AppState) {
                 Err(broadcast::error::RecvError::Closed) => return,
             }
         };
+        let _writing = state.backup.access.read().await;
+        if state.engine.agents_held() {
+            continue;
+        }
         match published.event {
             Event::RunEvent { .. } => continue,
             Event::InboxUpdated { item } => {
@@ -1178,6 +1186,9 @@ async fn handle_ui_block_event(
 
 async fn run_telegram_poller(state: AppState) {
     loop {
+        if !wait_until_released(&state).await {
+            return;
+        }
         if state.shutdown.is_cancelled() {
             return;
         }
@@ -1231,6 +1242,10 @@ async fn run_telegram_poller(state: AppState) {
                     None,
                 );
                 for upd in updates {
+                    let _writing = state.backup.access.read().await;
+                    if state.engine.agents_held() {
+                        break;
+                    }
                     let next_offset = upd.update_id.saturating_add(1);
                     handle_telegram_update(&state, &client, upd).await;
                     let _ = state
@@ -1522,8 +1537,21 @@ async fn handle_telegram_voice(
     }
 }
 
+async fn wait_until_released(state: &AppState) -> bool {
+    while state.engine.agents_held() {
+        tokio::select! {
+            () = state.shutdown.cancelled() => return false,
+            () = tokio::time::sleep(Duration::from_secs(1)) => (),
+        }
+    }
+    true
+}
+
 async fn run_slack_socket(state: AppState) {
     loop {
+        if !wait_until_released(&state).await {
+            return;
+        }
         if state.shutdown.is_cancelled() {
             return;
         }
@@ -1588,6 +1616,7 @@ async fn run_slack_socket(state: AppState) {
             let next = tokio::select! {
                 () = state.shutdown.cancelled() => return,
                 () = state.chat.wake.notified() => break,
+                () = tokio::time::sleep(Duration::from_secs(1)) => {if state.engine.agents_held(){break;} continue;},
                 msg = ws.next() => msg,
             };
             let text = match next {
@@ -1604,6 +1633,10 @@ async fn run_slack_socket(state: AppState) {
             let Some(event) = parse_socket_envelope(text.as_str()) else {
                 continue;
             };
+            let _writing = state.backup.access.read().await;
+            if state.engine.agents_held() {
+                break;
+            }
             match event {
                 SlackSocketEvent::Ignore { envelope_id } => {
                     if let Some(id) = envelope_id {

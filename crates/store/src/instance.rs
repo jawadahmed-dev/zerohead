@@ -61,7 +61,9 @@ impl Store {
 
     fn check_pending(root: &Path) -> Result<()> {
         if root.join(".restore-ready").try_exists()? {
-            return Err(StoreError::Conflict("Restart zerohead to finish restoring your data.".into()));
+            return Err(StoreError::Conflict(
+                "Restart zerohead to finish restoring your data.".into(),
+            ));
         }
         Ok(())
     }

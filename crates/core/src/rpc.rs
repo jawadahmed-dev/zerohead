@@ -144,7 +144,8 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 315] = [
+pub const METHODS: [&str; 316] = [
+    "backup.suggest_password",
     "backup.plan",
     "backup.start",
     "backup.status",
@@ -1672,6 +1673,8 @@ pub struct Methods {
     pub backup_plan: MethodDef<Empty, crate::BackupPlan>,
     #[ts(rename = "backup.start")]
     pub backup_start: MethodDef<crate::BackupStartParams, crate::BackupStatus>,
+    #[ts(rename = "backup.suggest_password")]
+    pub backup_suggest_password: MethodDef<Empty, crate::SuggestedPassword>,
     #[ts(rename = "backup.status")]
     pub backup_status: MethodDef<Empty, crate::BackupStatus>,
     #[ts(rename = "backup.cancel")]
