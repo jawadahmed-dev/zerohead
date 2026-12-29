@@ -1323,6 +1323,16 @@ async fn handle(
     let raw = raw.unwrap_or_else(|| Value::Object(Default::default()));
     let state = state.clone();
 
+    // A program on this computer asks this before it sends anything of its own. It tells nobody
+    // more than that the one who wrote the access file is here.
+    if method == "auth.challenge" && !session.remote {
+        let zerohead_core::rpc::AuthChallengeParams { nonce } = params(raw)?;
+        let proof =
+            state.account.access.prove(&nonce).ok_or_else(|| {
+                RpcError::invalid("nonce must be 16 to 128 visible ASCII characters")
+            })?;
+        return rpc::result(zerohead_core::rpc::AuthChallengeResult { proof });
+    }
     // The first request must be auth.login.
     let Some(device) = session.device.clone() else {
         if method != "auth.login" {
@@ -1416,7 +1426,7 @@ async fn handle(
         }
         method if crate::account::handles(method) => {
             still_known(&state, &device).await?;
-            crate::account::dispatch(&state, method, raw, session.local).await
+            crate::account::dispatch(&state, method, raw, session.local, session.remote).await
         }
         // The owner's Connect calls that wait on the service.
         "connect.account"

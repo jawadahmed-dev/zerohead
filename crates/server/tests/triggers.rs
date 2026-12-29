@@ -55,6 +55,7 @@ async fn link_at(service: &FakeService) -> StoredLink {
         keys,
         account,
         linked_at: 1,
+        list_id: None,
     }
 }
 

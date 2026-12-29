@@ -847,12 +847,7 @@ async fn reconnect_bound(
     addr: SocketAddr,
     id: RemoteId,
 ) -> Result<(RpcClient, mpsc::Receiver<ServerMessage>, Arc<SocketFlags>), Reconnect> {
-    let token = match auth::local_token(home, addr) {
-        Ok(Some(token)) => token,
-        Ok(None) => return Err(Reconnect::Words("this terminal is not signed in".into())),
-        Err(error) => return Err(Reconnect::Words(format_tui_error(error))),
-    };
-    match RpcClient::connect_bound(addr, &token, Some(id)).await {
+    match RpcClient::connect_bound(home, addr, Some(id)).await {
         Ok((client, _login, events, flags)) => Ok((client, events, flags)),
         Err(TuiError::Closed { code, reason }) => Err(Reconnect::Problem(Box::new(
             problems::classify_close(Some(code), &reason),

@@ -1381,6 +1381,7 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
         keys,
         account,
         linked_at: now_ms(),
+        list_id: None,
     };
     let server = TestServer::start_with(|config| {
         connect_link::save(&config.home, &stored).unwrap();

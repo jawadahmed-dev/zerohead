@@ -144,7 +144,7 @@ impl RpcError {
 }
 
 /// Every method name, in the order of the design's table.
-pub const METHODS: [&str; 315] = [
+pub const METHODS: [&str; 317] = [
     "backup.plan",
     "backup.start",
     "backup.status",
@@ -153,6 +153,7 @@ pub const METHODS: [&str; 315] = [
     "restore.start",
     "restore.checklist",
     "restore.start_here",
+    "auth.challenge",
     "auth.login",
     "events.subscribe",
     "events.unsubscribe",
@@ -259,6 +260,7 @@ pub const METHODS: [&str; 315] = [
     "connect.remove_device",
     "account.status",
     "account.host_offer",
+    "account.withdraw_offer",
     "account.attach",
     "account.detach",
     "account.trust_new_list",
@@ -514,6 +516,24 @@ where
 pub struct Empty {}
 
 // Session
+
+/// Before a program sends the token of the access file, it asks whoever has the port to show that
+/// it is the server that wrote the file. The only method besides `auth.login` that a connection may
+/// use before it is signed in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AuthChallengeParams {
+    /// New random bytes for each connection, written as 16 to 128 visible ASCII characters.
+    pub nonce: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AuthChallengeResult {
+    /// Lowercase hex of HMAC-SHA-256, with `proof_key` of the access file as the key, over
+    /// `zerohead-access-v1`, the `url` of the access file and the nonce, a line feed between them.
+    pub proof: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -1703,6 +1723,8 @@ pub struct Methods {
     #[ts(rename = "trackers.links_list")]
     pub trackers_links_list: MethodDef<crate::TrackerLinksParams, crate::TrackerLinksResult>,
 
+    #[ts(rename = "auth.challenge")]
+    pub auth_challenge: MethodDef<AuthChallengeParams, AuthChallengeResult>,
     #[ts(rename = "auth.login")]
     pub auth_login: MethodDef<AuthLoginParams, AuthLoginResult>,
     #[ts(rename = "events.subscribe")]
@@ -1901,6 +1923,8 @@ pub struct Methods {
     pub account_status: MethodDef<Empty, AccountStatus>,
     #[ts(rename = "account.host_offer")]
     pub account_host_offer: MethodDef<AccountHostOfferParams, AccountHostOffer>,
+    #[ts(rename = "account.withdraw_offer")]
+    pub account_withdraw_offer: MethodDef<AccountWithdrawOfferParams, Empty>,
     #[ts(rename = "account.attach")]
     pub account_attach: MethodDef<AccountAttachParams, AccountStatus>,
     #[ts(rename = "account.detach")]

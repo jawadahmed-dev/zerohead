@@ -617,6 +617,7 @@ async fn link(server: &TestServer, service: &FakeService) {
         keys,
         account,
         linked_at: 1,
+        list_id: None,
     };
     connect_link::save(&server.dir.path().join("data"), &link).unwrap();
 }

@@ -217,6 +217,7 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
             name: "Owner".into(),
         },
         linked_at: 1,
+        list_id: None,
     };
     let computer_id = link.computer.computer_id.clone();
     let server = TestServer::start_unconnected_with(|config| {

@@ -130,20 +130,7 @@ async fn online(
     stop: Option<bool>,
     password: SecretString,
 ) -> Result<()> {
-    let access: Value = serde_json::from_slice(
-        &fs::read(home.join("access.json"))
-            .context("Wait for zerohead to finish starting, then try again.")?,
-    )?;
-    let address: std::net::SocketAddr = access["url"]
-        .as_str()
-        .and_then(|s| s.trim_end_matches('/').strip_prefix("http://"))
-        .and_then(|s| s.parse().ok())
-        .context("Could not find zerohead on this computer.")?;
-    if !address.ip().is_loopback() || access["version"] != 1 || !access["token"].is_string() {
-        bail!("Could not find zerohead on this computer.");
-    }
-    let (client, _, mut events, _) =
-        RpcClient::connect_with_token(address, access["token"].as_str().unwrap()).await?;
+    let (client, _, mut events, _) = RpcClient::connect_here(home).await?;
     tokio::spawn(async move { while events.recv().await.is_some() {} });
     let mut params = json!({"path":file,"password":password.expose_secret()});
     let method = if let Some(stop) = stop {

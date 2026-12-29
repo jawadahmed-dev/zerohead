@@ -617,6 +617,7 @@ async fn linked_before(service: &FakeService) -> (TestServer, Client, StoredLink
             name: "Owner".into(),
         },
         linked_at: 1,
+        list_id: None,
     };
     let server =
         TestServer::start_with(|config| connect_link::save(&config.home, &link).unwrap()).await;

@@ -103,6 +103,7 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
             keys,
             account,
             linked_at: now_ms(),
+            list_id: None,
         };
         // A running server removes the previous link's devices from the list when it sees the
         // file change.

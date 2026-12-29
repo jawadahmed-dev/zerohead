@@ -330,6 +330,7 @@ impl Engine {
         // wakeup (`update.rs`). It runs under `tick_lock`, as does the hold, so this cannot
         // change mid-pass. The same goes for agents on hold, whose runs are looked at again after
         // the pass (`holds.rs`).
+        self.end_held_runs();
         // A routine due now makes nothing and says why; it starts no run.
         if self.updating() {
             self.run_routines(now, Some("zerohead was updating."));

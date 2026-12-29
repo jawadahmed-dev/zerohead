@@ -44,6 +44,7 @@ mod voice_install;
 mod ws;
 
 pub use account::access::FILE as ACCESS_FILE;
+pub use account::commands as command_device;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
@@ -527,7 +528,6 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        engine.start();
         let push = config
             .push
             .clone()
@@ -653,6 +653,19 @@ impl Server {
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
         let account = tokio::spawn(account::keep_in_step(state.clone()));
+        if state.account.has_list() {
+            // This computer may have been off when somebody took it out of the account, or moved
+            // its agents. An outage never holds them longer than this.
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
+                    () = state.shutdown.cancelled() => {}
+                }
+            });
+        } else {
+            state.engine.start();
+        }
         let app = router(state.clone(), config.web_dir.as_deref());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
