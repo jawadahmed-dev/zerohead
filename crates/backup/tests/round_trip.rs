@@ -320,3 +320,41 @@ fn cancel_mid_write_publishes_nothing_and_keeps_other_holds() {
     let holds = store.agent_holds().unwrap();
     assert!(holds.len() == 1 && holds[0].reason == HoldReason::SignedOut);
 }
+
+#[test]
+fn a_missing_project_is_reported_with_its_task_and_a_linked_memory_stops_the_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let company = store.create_company("Papers").unwrap();
+    let root = store.company_dir(&company.id);
+    let tree = root.join("worktrees/task");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(tree.join(".git"), "gitdir: ../missing").unwrap();
+    let db = Connection::open(root.join("company.sqlite")).unwrap();
+    db.execute_batch("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES('project','House','/gone',1,1);
+      INSERT INTO tasks(id,number,title,status,kind,priority,created_by,created_at,updated_at) VALUES ('task',1,'Design','cancelled','work','normal','owner',1,1);
+      INSERT INTO task_worktrees(task_id,project_id,path,branch,base_branch,base_commit,created_at,updated_at) VALUES ('task','project','/gone','topic','base','base',1,1)").unwrap();
+    let p = Progress {
+        cancelled: &AtomicBool::new(false),
+        report: &|_| {},
+    };
+    let report = plan(&store, &p).unwrap();
+    assert!(report.excluded.iter().any(|s| s.contains("House / Design")));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path(), root.join("memory")).unwrap();
+        assert!(matches!(plan(&store,&p),Err(Error::Source(name)) if name.ends_with("/memory")));
+    }
+}
+
+#[test]
+fn password_suggestions_have_six_groups_and_short_passwords_are_refused() {
+    assert!(matches!(
+        password("eleven!!!!!".into()),
+        Err(Error::ShortPassword)
+    ));
+    let suggestion = suggest_password().unwrap();
+    assert_eq!(suggestion.split('-').count(), 6);
+    assert_ne!(suggestion, suggest_password().unwrap());
+    assert!(password(suggestion).is_ok());
+}

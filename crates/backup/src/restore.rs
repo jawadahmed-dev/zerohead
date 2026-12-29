@@ -36,7 +36,7 @@ pub fn pending(home: &Path) -> bool {
 }
 
 pub fn installed(home: &Path) -> bool {
-    home.join(INSTALLED).is_dir()
+    home.join(INSTALLED).join("old").is_dir()
 }
 
 pub fn sweep(home: &Path) -> Result<()> {
@@ -240,8 +240,8 @@ pub(crate) fn reset_memory(folder: &Path) -> Result<()> {
     }
     let run = |args: &[&str]| -> Result<bool> {
         Ok(crate::catalog::git(folder)
-            .env("GIT_DIR", git.canonicalize()?)
-            .env("GIT_WORK_TREE", folder.canonicalize()?)
+            .env("GIT_DIR", ".git")
+            .env("GIT_WORK_TREE", ".")
             .stdout(std::process::Stdio::null())
             .args(args)
             .status()?
@@ -517,5 +517,92 @@ mod tests {
             assert_eq!(home.join(INSTALLED).is_dir(), !broken);
             assert!(!pending(home));
         }
+    }
+
+    #[test]
+    fn a_command_cannot_introduce_an_instance_at_any_cut_of_the_swap_or_undo() {
+        for phase in ["taking", "keeping", "placing", "removing", "undo"] {
+            for cut in 0..=ITEMS.len() {
+                let temp = tempfile::tempdir().unwrap();
+                let home = temp.path();
+                let dir = home.join(READY);
+                let next = dir.join("next");
+                let old = dir.join("old");
+                fs::create_dir_all(&old).unwrap();
+                fs::create_dir(&next).unwrap();
+                fs::write(dir.join(phase), []).unwrap();
+                let forward = matches!(phase, "placing");
+                for (i, item) in ITEMS.iter().enumerate() {
+                    // At taking/keeping, deliberately give the new database invalid contents
+                    // so that recovery follows the error path back to the old files.
+                    let old_here = (phase == "taking" && i >= cut) || (phase == "undo" && i < cut);
+                    let new_here =
+                        (phase == "placing" && i < cut) || (phase == "removing" && i >= cut);
+                    fs::write(if old_here { home } else { &old }.join(item), "old").unwrap();
+                    fs::write(if new_here { home } else { &next }.join(item), "new").unwrap();
+                }
+                assert!(Store::open(home).is_err());
+                assert!(Store::open_read_only(home).is_err());
+                let _ = apply_pending(home);
+                assert!(!pending(home), "{phase} after {cut} moves");
+                for item in ITEMS {
+                    assert_eq!(
+                        fs::read_to_string(home.join(item)).unwrap(),
+                        if forward { "new" } else { "old" },
+                        "{phase}: {cut} / {item}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn abandoned_cleanup_cannot_block_a_start() {
+        for marker in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path();
+            fs::write(home.join("instance.sqlite"), "old").unwrap();
+            let dir = home.join(READY);
+            fs::create_dir_all(dir.join("old")).unwrap();
+            if marker {
+                fs::write(dir.join("undo"), []).unwrap();
+            }
+            apply_pending(home).unwrap();
+            assert!(!pending(home));
+            assert_eq!(
+                fs::read_to_string(home.join("instance.sqlite")).unwrap(),
+                "old"
+            );
+        }
+    }
+
+    #[test]
+    fn managed_repositories_keep_no_hooks_and_never_discover_a_parent() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path();
+        assert!(
+            crate::catalog::git(repo)
+                .arg("init")
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        );
+        for folder in ["hooks", "zerohead-hooks"] {
+            let hooks = repo.join(".git").join(folder);
+            fs::create_dir_all(&hooks).unwrap();
+            fs::write(hooks.join("pre-commit"), "unexpected").unwrap();
+        }
+        reset_memory(repo).unwrap();
+        assert!(!repo.join(".git/hooks").exists());
+        assert!(
+            fs::read_dir(repo.join(".git/zerohead-hooks"))
+                .unwrap()
+                .next()
+                .is_none()
+        );
+        let child = repo.join("memory");
+        fs::create_dir_all(child.join(".git")).unwrap();
+        assert!(reset_memory(&child).is_err());
     }
 }

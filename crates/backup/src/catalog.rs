@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 
 use cap_std::fs::Dir;
 use zerohead_core::{BackupPart, BackupPhase, BackupPlan, BackupRename, TaskPatchFile};
+use zerohead_runner::platform::plain_path;
 use zerohead_store::Store;
 
 use crate::archive::{MAX_BYTES, MAX_FILES};
@@ -281,7 +282,7 @@ impl Catalog {
             Err(e) => return Err(e.into()),
         };
         if name == "connector.key" && (!meta.is_file() || meta.len() > 128) {
-            return Err(Error::Unsafe);
+            return Err(Error::Source(name.into()));
         }
         if managed_root(name) && !meta.is_dir() {
             return Err(Error::Source(name.into()));
@@ -459,12 +460,9 @@ pub(crate) fn git(tree: &Path) -> Command {
     for (key, _) in std::env::vars_os().filter(|(k, _)| k.to_string_lossy().starts_with("GIT_")) {
         cmd.env_remove(key);
     }
-    cmd.current_dir(tree)
+    cmd.current_dir(plain_path(tree.to_owned()))
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env(
-            "GIT_CONFIG_GLOBAL",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-        )
+        .env("GIT_CONFIG_GLOBAL", "")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -476,6 +474,8 @@ pub(crate) fn git(tree: &Path) -> Command {
         .args([
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "core.longpaths=true",
             "-c",
             "core.hooksPath=",
             "--no-pager",
@@ -505,8 +505,8 @@ fn snapshot_git(tree: &Path, dest: &Path) -> Result<()> {
             "--template=",
             "--",
         ])
-        .arg(&source)
-        .arg(dest)
+        .arg("./.git")
+        .arg(plain_path(dest.to_owned()))
         .status()?
         .success()
     {
@@ -549,7 +549,7 @@ fn write_bundle(tree: &Path, dest: &Path, base: &str) -> Result<bool> {
     }
     if !git(tree)
         .args(["bundle", "create"])
-        .arg(dest)
+        .arg(plain_path(dest.to_owned()))
         .arg("HEAD")
         .status()?
         .success()

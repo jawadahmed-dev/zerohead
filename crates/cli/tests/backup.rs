@@ -52,6 +52,52 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
             .iter()
             .any(|h| h.reason == HoldReason::Restored)
     );
+    drop(copy);
+    let second = live.dir.path().join("second.age");
+    fs::write(dest.join("unknown"), "left out").unwrap();
+    let saved = Command::new(env!("CARGO_BIN_EXE_zerohead"))
+        .arg("export")
+        .arg(&second)
+        .arg("--home")
+        .arg(&dest)
+        .arg("--password-file")
+        .arg(&password_file)
+        .output()
+        .unwrap();
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let output = String::from_utf8_lossy(&saved.stdout);
+    assert!(
+        output.contains("Example") && output.contains("Left out: unknown"),
+        "{output}"
+    );
+    let mut start = Command::new(env!("CARGO_BIN_EXE_zerohead"));
+    start.args(["restore", "--start-here", "--home"]).arg(&dest);
+    for (answers, success) in [("yes\nno\n", false), ("yes\nyes\n", true)] {
+        use std::io::Write;
+        let mut cmd = start
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        cmd.stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        let out = cmd.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.success(),
+            success,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(Store::open(&dest).unwrap().restore_marked(), !success);
+    }
     live.stop().await;
 }
 
