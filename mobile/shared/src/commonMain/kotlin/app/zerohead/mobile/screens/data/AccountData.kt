@@ -30,7 +30,7 @@ class AccountData(private val account: Account, private val beside: ServerBeside
             beside?.let { member.attach(it) }
             // One that may not approve would only wait here. There is a screen of its own for that.
             if (!member.state.value.mayApprove) throw AccountProblem("Another device of yours has to approve this computer first. Open Account and devices, and add this computer there.")
-            account.addThisComputer()
+            val _ = account.addThisComputer()
         }
     }
 
@@ -50,7 +50,7 @@ class AccountData(private val account: Account, private val beside: ServerBeside
     }
 
     /** Everything that is not an answer is an outage. */
-    private suspend fun told(work: suspend () -> Any?) {
+    private suspend fun told(work: suspend () -> Unit) {
         try {
             work()
         } catch (error: CancellationException) {
