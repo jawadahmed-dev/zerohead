@@ -44,6 +44,7 @@ mod voice_install;
 mod ws;
 
 pub use account::access::FILE as ACCESS_FILE;
+pub use account::commands as command_device;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
@@ -665,7 +666,6 @@ impl Server {
             .map_err(StoreError::Io)?;
         let listener = listener.take().expect("socket moves only on success");
         let _ = app_state_slot.set(state.clone());
-        state.engine.start();
         let upload_store = state.store.clone();
         match tokio::task::spawn_blocking(move || {
             voice::sweep_orphaned_tmp_files(upload_store.root());
@@ -719,6 +719,21 @@ impl Server {
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
         let account = tokio::spawn(account::keep_in_step(state.clone()));
+        if state.account.has_list() {
+            // This computer may have been off when somebody took it out of the account, or moved
+            // its agents. An outage never holds them longer than this.
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    // Nothing may start once the server stops.
+                    biased;
+                    () = state.shutdown.cancelled() => {}
+                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
+                }
+            });
+        } else {
+            state.engine.start();
+        }
         let app = router(state.clone(), config.web_dir.as_deref());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
@@ -820,6 +835,7 @@ impl Server {
             signature_header,
         )
         .await
+            != chat::WhatsappHook::NotOurs
     }
 
     #[cfg(feature = "test-chat")]
@@ -831,6 +847,7 @@ impl Server {
     ) -> bool {
         chat::maybe_handle_whatsapp_hook(&self.state, received_at_ms, raw_body, signature_header)
             .await
+            != chat::WhatsappHook::NotOurs
     }
 
     /// Drops wake-ups that waited more than a week for the OpenRouter key, as saving a key does

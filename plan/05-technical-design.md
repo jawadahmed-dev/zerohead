@@ -17,7 +17,7 @@ crates/
   engine/           zerohead-engine      wakeups, scheduler, task checkout, run lifecycle, budgets, approvals
   server/           zerohead-server      HTTP + WebSocket API, agent tool endpoint (MCP), pairing, static web app
   link/             zerohead-link        zerohead Connect client: relay socket and end-to-end encryption
-  client/           zerohead-client      a program beside the server: the automatic local pairing (`tui-device.json`) and the `/ws` request and event client
+  client/           zerohead-client      a program beside the server: signing in with the access file after the server proved that it wrote it (`plan/61-build-plan.md` §2), and the `/ws` request and event client
   update/           zerohead-update      finding a signed release, verifying its statement (Ed25519, built-in keys), downloading and checking the program (`plan/10`). A library: no database, no server methods, no swap of any program (the `zerohead update` command in `cli` does the swap)
   cli/              zerohead             the binary: serve, pair, tui, status, update, service, harness, connect
   fake-agent/       zerohead-fake-agent  test-only fake agent CLI, and a library that finds its built binary

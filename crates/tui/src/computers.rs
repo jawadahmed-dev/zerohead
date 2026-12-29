@@ -24,7 +24,6 @@ use zerohead_core::rpc::{ConnectStatusResult, Empty, RemotesListResult};
 use zerohead_core::{Company, CompanyId, RemoteComputer, RemoteId};
 
 use crate::TuiError;
-use crate::auth;
 use crate::client::{RpcClient, ServerMessage, SocketFlags, TuiCalls};
 use crate::memory_ui::{bold, clean, fit, muted_line, paint, text_line};
 use crate::problems::{Problem, ProblemKind, Retry, classify_close, problem_of, remote_copy};
@@ -429,13 +428,9 @@ pub async fn open_computer(
     let remote = target.is_some();
     let (client, login, events, flags) = match target {
         None => RpcClient::connect_local(home, addr).await?,
-        Some(id) => {
-            let token = auth::local_token(home, addr)?
-                .ok_or_else(|| TuiError::Protocol("this terminal is not signed in".into()))?;
-            RpcClient::connect_bound(addr, &token, Some(id))
-                .await
-                .map_err(|error| problem_of_error(error, None))?
-        }
+        Some(id) => RpcClient::connect_bound(home, addr, Some(id))
+            .await
+            .map_err(|error| problem_of_error(error, None))?,
     };
     match read_computer(&client, login, remote).await {
         Ok(read) => Ok(Opened {

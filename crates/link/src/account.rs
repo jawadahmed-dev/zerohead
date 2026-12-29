@@ -312,6 +312,18 @@ pub async fn me(cfg: &ConnectConfig, bearer: &str) -> Result<Me> {
     read(answer["user"].take())
 }
 
+/// The names of the computers that are linked to the account (`GET /v1/computers`), with a session.
+/// Somebody else chose them.
+pub async fn computer_names(cfg: &ConnectConfig, session: &str) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Named {
+        name: String,
+    }
+    let mut answer = call(cfg, session, Method::GET, "v1/computers", None).await?;
+    let computers: Vec<Named> = read(answer["computers"].take())?;
+    Ok(computers.into_iter().map(|one| one.name).collect())
+}
+
 /// Sends the six digits that confirm the address (§15.2). `false` when it is confirmed already.
 pub async fn send_email_code(cfg: &ConnectConfig, session: &str) -> Result<bool> {
     let answer = call(cfg, session, Method::POST, "v1/me/email/code", None).await?;

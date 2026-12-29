@@ -8,41 +8,11 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use zerohead_store::hmac_sha256;
 
 use crate::chat::telegram::InlineButton;
 
 pub(crate) const DEFAULT_WHATSAPP_BASE_URL: &str = "https://graph.facebook.com/v21.0";
-
-/// RFC 2104 HMAC-SHA256 using `sha2::Sha256`.
-fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut k = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        let digest = Sha256::digest(key);
-        k[..32].copy_from_slice(&digest);
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut ipad = [0x36u8; BLOCK];
-    let mut opad = [0x5cu8; BLOCK];
-    for i in 0..BLOCK {
-        ipad[i] ^= k[i];
-        opad[i] ^= k[i];
-    }
-    let mut inner = Sha256::new();
-    inner.update(ipad);
-    inner.update(data);
-    let inner_hash = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_hash);
-    let out = outer.finalize();
-    let mut result = [0u8; 32];
-    result.copy_from_slice(&out);
-    result
-}
 
 /// Computes `sha256=<lowercase hex>` for a Meta webhook body.
 pub(crate) fn sign_whatsapp_body(app_secret: &str, raw_body: &[u8]) -> String {

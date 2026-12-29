@@ -18,13 +18,13 @@ pub(crate) mod remote;
 pub(crate) mod remotes;
 pub(crate) mod remotes_store;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::{Notify, broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
 use zerohead_core::rpc::{ConnectDeviceParams, ConnectStatusResult};
 use zerohead_core::{
     ConnectAccount, ConnectDevice, ConnectStatus, DeviceId, PushSubscription, RelayState,
@@ -71,6 +71,27 @@ struct Live {
     closer: Option<SessionCloser>,
 }
 
+/// The refused devices: their IDs, each with its key when that is known.
+#[derive(Default, PartialEq)]
+struct Refused(HashMap<String, Option<Vec<u8>>>);
+
+impl Refused {
+    fn has(&self, connect_device_id: &str, key: &[u8]) -> bool {
+        self.0.contains_key(connect_device_id)
+            || self.0.values().flatten().any(|refused| refused == key)
+    }
+}
+
+/// While it lives, this computer has no connection to the service and makes none. See
+/// [`Connect::stop_link`].
+pub(crate) struct LinkStopped(Arc<Connect>);
+
+impl Drop for LinkStopped {
+    fn drop(&mut self) {
+        self.0.stops.send_modify(|stops| *stops -= 1);
+    }
+}
+
 struct Inner {
     service_url: Option<String>,
     computer_id: Option<String>,
@@ -100,9 +121,12 @@ pub(crate) struct Connect {
     removed: broadcast::Sender<RemoteId>,
     /// One add, rename, or remove at a time, so two of them cannot both redeem and both save.
     remotes_gate: tokio::sync::Mutex<()>,
-    /// Refused Connect device IDs, read by the link as sockets open. The database is the truth;
-    /// this copy is refreshed from it every [`RECONCILE_EVERY`].
-    refused: Arc<Mutex<HashSet<String>>>,
+    /// The refused devices, read by the link as sockets open. The database is the truth; this copy
+    /// is refreshed from it every [`RECONCILE_EVERY`].
+    refused: Arc<Mutex<Refused>>,
+    /// How many want the link to be stopped, and whether it is.
+    stops: watch::Sender<usize>,
+    stopped: watch::Sender<bool>,
     inner: Mutex<Inner>,
     /// Set by every status change; the publisher turns a burst of them into one event.
     dirty: Notify,
@@ -121,7 +145,10 @@ impl Connect {
             remote_events: broadcast::channel(64).0,
             removed: broadcast::channel(16).0,
             remotes_gate: tokio::sync::Mutex::new(()),
-            refused: Arc::new(Mutex::new(HashSet::new())),
+            refused: Arc::default(),
+            stops: watch::channel(0).0,
+            // Nothing runs before the supervisor does.
+            stopped: watch::channel(true).0,
             inner: Mutex::new(Inner {
                 service_url: None,
                 computer_id: None,
@@ -180,10 +207,22 @@ impl Connect {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn refused(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+    fn refused(&self) -> std::sync::MutexGuard<'_, Refused> {
         self.refused
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Ends the connection to the service with every session it carries, and returns when it is
+    /// over. What a session has to be may then change without anyone coming in by the rule from
+    /// before. The connection comes back by itself, when there still is a link that may run, once
+    /// the answer is dropped.
+    pub(crate) async fn stop_link(self: &Arc<Self>) -> LinkStopped {
+        self.stops.send_modify(|stops| *stops += 1);
+        let stopped = LinkStopped(self.clone());
+        // The sender is in `self`, so this cannot fail.
+        let _ = self.stopped.subscribe().wait_for(|stopped| *stopped).await;
+        stopped
     }
 
     /// The status as the app sees it. Reads the database: call it on a blocking thread.
@@ -255,24 +294,15 @@ impl Connect {
         let _ = tokio::task::spawn_blocking(move || connect.record_blocking(announce)).await;
     }
 
-    /// Closes every open session of a device with `code`, at once (`Session::close`). Each
-    /// returned handle resolves once nothing more can be sent to that session.
-    fn close_sessions_of(
-        &self,
-        connect_device_id: &str,
-        code: u16,
-        reason: &str,
-    ) -> Vec<zerohead_link::CloseDone> {
+    /// Closes every open session of a device that is refused, under whatever ID it came.
+    fn close_refused(&self) -> Vec<zerohead_link::CloseDone> {
+        let refused = self.refused();
         let mut inner = self.lock();
-        let mut closed = Vec::new();
-        for live in inner.sessions.values_mut() {
-            if live.connect_device_id == connect_device_id
-                && let Some(closer) = live.closer.take()
-            {
-                closed.push(closer.close(code, reason));
-            }
-        }
-        closed
+        let live = inner.sessions.values_mut();
+        live.filter(|live| refused.has(&live.connect_device_id, &live.public_key))
+            .filter_map(|live| live.closer.take())
+            .map(|closer| closer.close(4401, zerohead_link::DEVICE_REFUSED))
+            .collect()
     }
 
     /// Closes every open session of a device, named by its ID and key, that may not stay.
@@ -361,7 +391,7 @@ impl Connect {
 struct Pins {
     state: AppState,
     pinned: Pinned,
-    refused: Arc<Mutex<HashSet<String>>>,
+    refused: Arc<Mutex<Refused>>,
 }
 
 struct Pinned {
@@ -396,6 +426,10 @@ impl Pinned {
 impl DevicePins for Pins {
     /// With a list of trusted devices only that list counts, and the devices from before it.
     fn judge(self: Arc<Self>, hello: DeviceHello) -> Judgement {
+        // Its ID was looked at when the socket opened. Only now its key is known.
+        if (self.state.connect.refused()).has(&hello.device_id, &hello.public_key) {
+            return Box::pin(std::future::ready(Err(zerohead_link::DEVICE_REFUSED)));
+        }
         let pin = self.get(&hello.device_id);
         match self.state.account.judge_at_once(&hello, pin.as_deref()) {
             Some(verdict) => Box::pin(std::future::ready(verdict)),
@@ -412,7 +446,7 @@ impl DevicePins for Pins {
     }
 
     fn pin(&self, device_id: &str, public_key: &[u8]) {
-        if !self.state.account.has_list() {
+        if !self.state.account.had_list() {
             self.pinned.pin(device_id, public_key);
         }
     }
@@ -421,7 +455,8 @@ impl DevicePins for Pins {
         self.refused
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(device_id)
+            .0
+            .contains_key(device_id)
     }
 }
 
@@ -452,10 +487,27 @@ pub(crate) async fn supervise(state: AppState) {
     let mut knock_at: Option<tokio::time::Instant> = None;
     let mut tick = tokio::time::interval(RECONCILE_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut stops = connect.stops.subscribe();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
+            _ = stops.changed() => {}
             () = state.shutdown.cancelled() => break,
+        }
+        if *stops.borrow_and_update() > 0 {
+            if let Some(current) = running.take() {
+                connect.lock().active = None;
+                current.stop().await;
+            }
+            // Read again afterwards, whatever it says then.
+            identity = Some("stopped".to_owned());
+            connect.stopped.send_replace(true);
+            continue;
+        }
+        connect.stopped.send_replace(false);
+        // Whoever asked before that waits for the next turn, and whoever asks after it too.
+        if *stops.borrow() > 0 {
+            continue;
         }
         // The first look only records the status for the CLI: an install that is not linked
         // has nothing to announce.
@@ -479,8 +531,8 @@ pub(crate) async fn supervise(state: AppState) {
         let next = match &loaded {
             Ok(None) => None,
             Ok(Some(link)) => Some(format!(
-                "{}|{}",
-                link.service_url, link.computer.computer_id
+                "{}|{}|{:?}",
+                link.service_url, link.computer.computer_id, link.list_id
             )),
             Err(error) => Some(format!("error|{error}")),
         };
@@ -629,10 +681,11 @@ pub(crate) async fn supervise(state: AppState) {
         } else {
             None
         };
-        if let Some(Ok(refused)) = refusals {
+        if let Some(Ok(refused)) = refusals.map(|read| read.map(Refused)) {
             let added: Vec<String> = {
                 let mut current = connect.refused();
-                let added = refused.difference(&current).cloned().collect();
+                let new = refused.0.keys().filter(|id| !current.0.contains_key(*id));
+                let added = new.cloned().collect();
                 if *current != refused {
                     *current = refused;
                     changed = true;
@@ -642,8 +695,8 @@ pub(crate) async fn supervise(state: AppState) {
             // Refused from the CLI: close what is open now.
             for device in added {
                 state.account.forget_before(&device);
-                connect.close_sessions_of(&device, 4401, zerohead_link::DEVICE_REFUSED);
             }
+            connect.close_refused();
         }
 
         if changed {
@@ -655,6 +708,7 @@ pub(crate) async fn supervise(state: AppState) {
     if let Some(current) = running {
         current.stop().await;
     }
+    connect.stopped.send_replace(true);
     publisher.abort();
 }
 
@@ -702,7 +756,7 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     .map_err(|error| error.to_string())?;
     let connect = state.connect.clone();
     // Refusals are in place before the first socket can open.
-    *connect.refused() = refused;
+    *connect.refused() = Refused(refused);
     let (writes, mut pending) = mpsc::unbounded_channel::<(String, Vec<u8>)>();
     let store = state.store.clone();
     tokio::spawn(async move {
@@ -745,7 +799,30 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     // Trigger events, one at a time in the order they came; each acknowledged only when it was
     // handled for good (`crate::triggers`).
     let hooks = tokio::spawn(async move {
-        while let Some(delivery) = hooks.recv().await {
+        // Messages for the chat bridge that came while something holds the agents. The service
+        // keeps them until they are acknowledged, so none is lost when this ends before, and it
+        // gives out no more than a few at a time.
+        let mut waiting = std::collections::VecDeque::new();
+        loop {
+            let held = hook_state.engine.agents_held();
+            let delivery = tokio::select! {
+                biased;
+                () = std::future::ready(()), if !held && !waiting.is_empty() => {
+                    waiting.pop_front()
+                }
+                delivery = hooks.recv() => delivery,
+                () = tokio::time::sleep(HELD_EVERY), if !waiting.is_empty() => continue,
+            };
+            let Some(delivery) = delivery else {
+                break;
+            };
+            if delivery.kind.is_none()
+                && crate::chat::is_whatsapp_webhook(&delivery.body)
+                && hook_state.engine.agents_held()
+            {
+                waiting.push_back(delivery);
+                continue;
+            }
             // What the service received itself, and no webhook could be taken for.
             if let Some(kind) = &delivery.kind {
                 if kind == zerohead_link::APP_SIGN_IN_KIND {
@@ -759,16 +836,23 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
                 delivery.ack();
                 continue;
             }
-            if crate::chat::maybe_handle_whatsapp_hook(
+            let answer = crate::chat::maybe_handle_whatsapp_hook(
                 &hook_state,
                 delivery.received_at_ms,
                 &delivery.body,
                 delivery.webhook_signature.as_deref(),
-            )
-            .await
-            {
-                delivery.ack();
-                continue;
+            );
+            match answer.await {
+                crate::chat::WhatsappHook::NotOurs => {}
+                crate::chat::WhatsappHook::Done => {
+                    delivery.ack();
+                    continue;
+                }
+                // The hold began meanwhile.
+                crate::chat::WhatsappHook::Held => {
+                    waiting.push_back(delivery);
+                    continue;
+                }
             }
             let input = crate::triggers::HookInput {
                 received_at_ms: delivery.received_at_ms,
@@ -798,16 +882,19 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     })
 }
 
+/// How often a message that waits for the end of a hold is looked at.
+const HELD_EVERY: Duration = Duration::from_secs(1);
+
 /// One verified session, from the link to the end.
 async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
     let connect = state.connect.clone();
     let (parts, closer) = session.split();
     let connect_device_id = parts.device_id.clone();
-    if connect.refused().contains(&connect_device_id) {
+    let public_key = parts.public_key.clone();
+    if connect.refused().has(&connect_device_id, &public_key) {
         closer.close(4401, zerohead_link::DEVICE_REFUSED);
         return;
     }
-    let public_key = parts.public_key.clone();
     let listed = state.account.listed(&public_key);
     let store = state.store.clone();
     let id = connect_device_id.clone();
@@ -848,9 +935,7 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
         id
     };
     // Refused between the check above and now: the refusal could not see this session yet.
-    if connect.refused().contains(&connect_device_id) {
-        connect.close_sessions_of(&connect_device_id, 4401, zerohead_link::DEVICE_REFUSED);
-    }
+    connect.close_refused();
     // The same for one that left the list meanwhile.
     connect.close_unless(|id, key| state.account.takes(id, key));
     connect.publish().await;
@@ -921,12 +1006,9 @@ pub(crate) fn status(state: &AppState) -> Outcome<ConnectStatusResult> {
 /// are turned away as they open, and it leaves the device list.
 fn refuse_blocking(state: &AppState, connect_device_id: &str) -> Outcome<()> {
     let removed = state.store.refuse_connect_device(connect_device_id)?;
-    state.connect.refused().insert(connect_device_id.to_owned());
+    *state.connect.refused() = Refused(state.store.connect_refused()?);
     state.account.forget_before(connect_device_id);
-    let closing =
-        state
-            .connect
-            .close_sessions_of(connect_device_id, 4401, zerohead_link::DEVICE_REFUSED);
+    let closing = state.connect.close_refused();
     // Answer once the sessions are closed (nothing more can reach them), or after one second.
     if !closing.is_empty()
         && let Ok(runtime) = tokio::runtime::Handle::try_current()
@@ -958,7 +1040,7 @@ pub(crate) fn allow(state: &AppState, p: ConnectDeviceParams) -> Outcome<Connect
     if !state.store.allow_connect_device(&id)? {
         return Err(RpcError::not_found(format!("Connect device {id} not found")).into());
     }
-    state.connect.refused().remove(&id);
+    *state.connect.refused() = Refused(state.store.connect_refused()?);
     state.connect.publish_blocking();
     status(state)
 }
@@ -1055,6 +1137,17 @@ pub(crate) fn push(
     payload: &[u8],
     audience: crate::push::Audience,
 ) {
+    // Its address is kept until it is known that the device is gone (two versions of the list, a
+    // write that failed), but what happens here is not for it meanwhile.
+    match state.store.connect_device_key(connect_device_id) {
+        Ok(key) if (state.account).takes(connect_device_id, key.as_deref().unwrap_or_default()) => {
+        }
+        Ok(_) => return,
+        Err(error) => {
+            tracing::error!(%error, "could not read a device; this notification was not sent");
+            return;
+        }
+    }
     let Some(active) = state.connect.lock().active.clone() else {
         tracing::info!("a Connect device's notification was not sent: Connect is not running");
         return;
