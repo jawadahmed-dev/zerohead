@@ -1132,6 +1132,38 @@ mod tests {
         ));
     }
 
+    /// The routine skips its times until the owner has closed it, and he reads that in his Inbox.
+    #[test]
+    fn a_task_in_review_says_that_its_routine_waits() {
+        let (_dir, db) = company_db();
+        let agent = db.create_agent(new_agent("A", None)).unwrap();
+        let routine = routine_for(&db, &agent.id, false);
+        let fire = fire_for(&routine, routine.next_due_at, 3_600_000);
+        let RoutineFired::Created { task, .. } = db.fire_routine(&routine.id, &fire).unwrap()
+        else {
+            panic!("expected a scheduled task");
+        };
+        let patch = TaskPatch {
+            status: Some(TaskStatus::InReview),
+            ..Default::default()
+        };
+        db.update_task_with_side_effects(&task.id, patch, &Actor::Agent(agent.id.clone()))
+            .unwrap();
+        let inbox = db
+            .list_inbox_items(false, zerohead_core::now_ms())
+            .unwrap()
+            .items;
+        let item = inbox
+            .iter()
+            .find(|item| item.kind == zerohead_core::InboxItemKind::InReview)
+            .expect("it is in his Inbox");
+        assert!(
+            item.body.contains("Its routine makes no new task until"),
+            "{}",
+            item.body
+        );
+    }
+
     #[test]
     fn a_due_time_is_decided_once_and_a_stale_one_writes_nothing() {
         let (_dir, db) = company_db();

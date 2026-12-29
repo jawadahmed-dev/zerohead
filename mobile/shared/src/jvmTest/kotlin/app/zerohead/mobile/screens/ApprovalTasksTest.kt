@@ -52,6 +52,24 @@ class ApprovalTasksTest {
     }
 
     @Test
+    fun aRequestThatWasCutSaysSoAndOffersNoYes() {
+        val asks = """{"id":"p1","kind":"external_action","title":"Use a tool: send","details":"","agent_id":"a2","run_id":"r0","task_id":"t1","status":"pending","created_at":$NOW,
+            "external":{"connector_id":"__tool__","connector_name":"Gemini CLI","tool":"action","arguments_summary":"send"}}"""
+        openApp(ANSWERS + mapOf(
+            "approvals.get" to """{"approval":$asks}""",
+            "approvals.payload" to """{"parts":[{"label":"In its own words","text":"send"}],"more":false,"hidden":false,"missing":"Gemini CLI did not say all of it, so you can only say no.","only_no":true}""",
+        )) {
+            press("More")
+            press("Inbox")
+            scrollTo("Send the order to the supplier")
+            press("Send the order to the supplier")
+            scrollTo("Gemini CLI did not say all of it, so you can only say no.")
+            scrollTo("Reject")
+            assertFalse(presses("Approve"))
+        }
+    }
+
+    @Test
     fun approvalsList() = everyLook("approvals-list") {
         press("More")
         press("Approvals")

@@ -136,6 +136,7 @@ pub(crate) fn approvals_payload(
     let nothing =
         || RpcError::invalid("This request sends nothing outside. Its details say what it is.");
     let mut hidden = false;
+    let mut left_out = None;
     let mut parts: Vec<(Option<String>, String)> = Vec::new();
     if approval.kind == TRACKER_WRITE_KIND {
         let request: TrackerWriteRequest =
@@ -156,7 +157,9 @@ pub(crate) fn approvals_payload(
             parts.push((None, call.arguments_summary));
         } else if call.connector_id == zerohead_store::TOOL_ACTION {
             // In the order they are read (`engine/src/tool_desk.rs`).
-            for part in call.arguments.as_array().into_iter().flatten() {
+            left_out = zerohead_store::LeftOut::in_arguments(&call.arguments);
+            let all = call.arguments.as_array().into_iter().flatten();
+            for part in all.filter(|part| part["label"].is_string()) {
                 parts.push((
                     part["label"].as_str().map(str::to_owned),
                     part["text"].as_str().unwrap_or_default().to_owned(),
@@ -211,6 +214,10 @@ pub(crate) fn approvals_payload(
         more: params.whole != Some(true) && chars > APPROVAL_PAYLOAD_CHARS,
         hidden,
         chars: i64::try_from(chars).unwrap_or(i64::MAX),
+        only_no: left_out
+            .as_ref()
+            .and_then(|left_out| left_out.only_no.then_some(true)),
+        missing: left_out.map(|left_out| zerohead_core::show_hidden_chars(&left_out.words)),
     })
 }
 

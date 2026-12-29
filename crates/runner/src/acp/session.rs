@@ -11,7 +11,7 @@ use tokio::task::{AbortHandle, Id, JoinError, JoinSet};
 use tokio::time::Instant;
 use zerohead_core::{AcpTool, EffortLevel, ModelOption, ToolAbilities};
 
-use super::ask::{self, DeskAnswer, OwnerDesk, ToolAsk};
+use super::ask::{self, DeskAnswer, OwnerDesk, Replies, ToolAsk};
 use super::stream::Stream;
 use super::tools::{Tool, tool};
 use super::wire::{Fault, Incoming, Link, NOT_SIGNED_IN};
@@ -32,13 +32,18 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// How many questions of one tool wait at once, and how often one may change while it waits.
 const QUESTIONS: usize = 20;
 const CHANGES: u8 = 3;
+/// How many questions a tool may take back in one run, or change. Each was a notification.
+const TAKEN_BACK: usize = 10;
 
 /// Why the work with a tool ended early.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Trouble {
     NotSignedIn,
-    /// The owner is asked, and the run ends until he has answered.
-    Waits,
+    /// The owner is asked, and the run ends until he has answered. `cut`: what he allowed before
+    /// and what was still going on, each in one line.
+    Waits {
+        cut: Vec<String>,
+    },
     /// In words, without the tool's name in front.
     Plain(String),
 }
@@ -213,10 +218,34 @@ impl Offers {
     }
 }
 
+/// Gives the call an ID that no call of another session has.
+fn in_session(update: &mut Value, helper: Option<&str>) {
+    if let Some(helper) = helper
+        && let Some(id) = update.get_mut("toolCallId")
+        && let Some(own) = id.as_str()
+    {
+        *id = format!("{}:{helper}:{own}", helper.len()).into();
+    }
+}
+
 fn named(value: &Value) -> Option<(String, String, Option<String>)> {
     let id = value["value"].as_str()?.to_owned();
     let name = value["name"].as_str().unwrap_or(&id).to_owned();
     Some((id, name, value["description"].as_str().map(str::to_owned)))
+}
+
+/// Which call it is. The same ID in the session of a helper is another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CallId {
+    helper: bool,
+    id: String,
+}
+
+impl CallId {
+    fn of(update: &Value, helper: bool) -> Option<Self> {
+        let id = update["toolCallId"].as_str()?.to_owned();
+        Some(Self { helper, id })
+    }
 }
 
 /// A question the owner is asked now.
@@ -227,8 +256,8 @@ struct Open {
     gone: oneshot::Receiver<()>,
     /// The request of the tool, which gets one answer.
     id: Value,
-    call: Option<String>,
-    options: Value,
+    call: Option<CallId>,
+    replies: Replies,
     /// Exactly what he reads.
     ask: ToolAsk,
     changed: u8,
@@ -243,9 +272,24 @@ pub(super) struct Session {
     secrets: Vec<String>,
     folder: String,
     pub stream: Stream,
+    /// What the tool's helpers do, each in a session of its own. Nothing of it is told. It is here
+    /// because a helper asks too.
+    helpers: Stream,
     answers: Answers,
-    asked: JoinSet<DeskAnswer>,
+    asked: JoinSet<(DeskAnswer, ToolAsk)>,
     open: Vec<Open>,
+    /// How many the tool took back or changed.
+    taken_back: usize,
+    /// A yes that is on its way to the tool.
+    unheard: Option<ToolAsk>,
+    /// What the owner allowed and what is not over yet, with its line.
+    allowed: Vec<(CallId, String)>,
+    /// A question waited too long, so the run ends once nothing he allowed goes on, or at this time.
+    leaves: Option<Instant>,
+    /// Questions that came after that. They get no answer.
+    too_late: Vec<Value>,
+    /// The time at which it leaves at the latest.
+    pub leaves_by: Option<Instant>,
     /// The agent asks first, so the tool has to stay in a mode in which it does.
     must_ask: bool,
     /// An answer that came in while something else was looked at.
@@ -272,17 +316,29 @@ impl Session {
         folder: &Path,
         answers: Answers,
     ) -> Self {
+        let known = tool(kind);
+        let stream =
+            || Stream::new(kind.label(), secrets.clone()).with_titles_as_names(known.title_is_name);
+        let mut helpers = stream();
+        helpers.begin(true);
         Self {
             label: name.unwrap_or(kind.label()).to_owned(),
-            known: tool(kind),
+            stream: stream(),
+            helpers,
+            known,
             link,
             events,
             folder: folder.to_string_lossy().into_owned(),
-            stream: Stream::new(kind.label(), secrets.clone()),
             secrets,
             answers,
             asked: JoinSet::new(),
             open: Vec::new(),
+            taken_back: 0,
+            unheard: None,
+            allowed: Vec::new(),
+            leaves: None,
+            too_late: Vec::new(),
+            leaves_by: None,
             must_ask: false,
             early: None,
             session: None,
@@ -333,6 +389,7 @@ impl Session {
             } else if flush_at.is_none() {
                 flush_at = Some(Instant::now() + PAUSE);
             }
+            let leaves = self.leaves;
             tokio::select! {
                 message = self.link.incoming.recv() => match message {
                     None => return Err(plain("It ended before it was done")),
@@ -346,6 +403,10 @@ impl Session {
                     let events = self.stream.pause();
                     self.tell(events).await;
                 }
+                () = tokio::time::sleep_until(leaves.unwrap_or_else(Instant::now)), if leaves.is_some() => {
+                    let cut = self.allowed.drain(..).map(|(_, line)| line).collect();
+                    return Err(Trouble::Waits { cut });
+                }
                 () = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                     return Err(plain(format!(
                         "It did not answer within {} seconds",
@@ -358,17 +419,16 @@ impl Session {
 
     async fn hear(&mut self, message: Incoming) -> Result<(), Trouble> {
         match message {
-            Incoming::Note { method, params } if method == "session/update" => {
-                // What a helper of the tool does is not what the agent says.
-                let ours = self.session.is_none()
-                    || params["sessionId"].as_str() == self.session.as_deref();
-                if ours {
-                    self.update(&params["update"]).await?;
-                }
+            Incoming::Note { method, mut params } if method == "session/update" => {
+                let helper = self.helper_of(&params);
+                let update = params.get_mut("update").map(Value::take);
+                let mut update = update.unwrap_or_default();
+                in_session(&mut update, helper.as_deref());
+                self.update(&update, helper.is_some()).await?;
             }
             Incoming::Request { id, method, params } => {
                 if method == "session/request_permission" {
-                    self.question(id, &params).await;
+                    self.question(id, &params).await?;
                 } else {
                     self.link.refuse(&id, &method);
                 }
@@ -384,7 +444,7 @@ impl Session {
                 "It asked for more and more and read no answer, so it was stopped",
             ));
         }
-        if self.stream.is_too_much() {
+        if self.stream.is_too_much() || self.helpers.is_too_much() {
             return Err(plain(
                 "It began more and more and ended nothing, so it was stopped",
             ));
@@ -392,61 +452,108 @@ impl Session {
         Ok(())
     }
 
-    async fn update(&mut self, update: &Value) -> Result<(), Trouble> {
-        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-        match kind {
-            "config_option_update" => self.offers.take(update),
-            "current_mode_update" => {
-                if let Some(mode) = update["currentModeId"].as_str() {
-                    self.offers.is_in_mode(mode);
-                }
-            }
-            _ => {}
-        }
-        self.still_asks()?;
-        let events = self.stream.update(update);
-        self.tell(events).await;
-        let of = update["toolCallId"].as_str().filter(|of| {
-            matches!(kind, "tool_call" | "tool_call_update")
-                && self
-                    .open
-                    .iter()
-                    .any(|open| open.call.as_deref() == Some(of))
-        });
-        let Some(of) = of else { return Ok(()) };
-        match update["status"].as_str() {
-            Some("completed") => Err(plain(
-                "It did something before you answered. Look at what it did before you start it \
-                 again",
-            )),
-            // It is over, so there is nothing left to allow.
-            Some("failed" | "cancelled") => {
-                for open in self.about(of) {
-                    open.stop.abort();
-                    self.reply(&open.id, None);
-                }
-                Ok(())
-            }
-            _ => {
-                self.ask_again(of).await;
-                Ok(())
-            }
+    /// The session of a helper of the tool, when this comes from one.
+    fn helper_of(&self, params: &Value) -> Option<String> {
+        let own = self.session.as_deref()?;
+        let of = params["sessionId"].as_str().unwrap_or_default();
+        (of != own).then(|| of.to_owned())
+    }
+
+    fn stream_of(&self, call: &CallId) -> &Stream {
+        if call.helper {
+            &self.helpers
+        } else {
+            &self.stream
         }
     }
 
+    async fn update(&mut self, update: &Value, helper: bool) -> Result<(), Trouble> {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        if helper {
+            // What a helper does is not what the agent says.
+            self.helpers.update(update);
+        } else {
+            match kind {
+                "config_option_update" => self.offers.take(update),
+                "current_mode_update" => {
+                    if let Some(mode) = update["currentModeId"].as_str() {
+                        self.offers.is_in_mode(mode);
+                    }
+                }
+                _ => {}
+            }
+            self.still_asks()?;
+            let events = self.stream.update(update);
+            self.tell(events).await;
+        }
+        let of =
+            CallId::of(update, helper).filter(|_| matches!(kind, "tool_call" | "tool_call_update"));
+        let Some(of) = of else { return Ok(()) };
+        match update["status"].as_str() {
+            Some("completed") => {
+                if self.open.iter().any(|open| open.call.as_ref() == Some(&of)) {
+                    return Err(plain(
+                        "It did something before you answered. Look at what it did before you \
+                         start it again",
+                    ));
+                }
+                self.is_over(&of)
+            }
+            // It is over, so there is nothing left to allow.
+            Some("failed" | "cancelled") => {
+                for open in self.about(&of) {
+                    open.stop.abort();
+                    self.reply(&open.id, None);
+                    self.took_one_back()?;
+                }
+                self.is_over(&of)
+            }
+            _ => self.ask_again(&of).await,
+        }
+    }
+
+    /// Something that he may have allowed is over.
+    fn is_over(&mut self, call: &CallId) -> Result<(), Trouble> {
+        self.allowed.retain(|(of, _)| of != call);
+        self.leave_when_free()
+    }
+
+    fn leave_when_free(&self) -> Result<(), Trouble> {
+        if self.leaves.is_some() && self.allowed.is_empty() {
+            return Err(Trouble::Waits { cut: Vec::new() });
+        }
+        Ok(())
+    }
+
+    /// The tool took a question back, or changed it.
+    fn took_one_back(&mut self) -> Result<(), Trouble> {
+        self.taken_back += 1;
+        if self.taken_back > TAKEN_BACK {
+            return Err(plain(format!(
+                "It took back or changed more than {TAKEN_BACK} of its questions to you, so it \
+                 was stopped"
+            )));
+        }
+        Ok(())
+    }
+
     /// The questions about this call. They are not open any more.
-    fn about(&mut self, call: &str) -> Vec<Open> {
+    fn about(&mut self, call: &CallId) -> Vec<Open> {
         self.open
-            .extract_if(.., |open| open.call.as_deref() == Some(call))
+            .extract_if(.., |open| open.call.as_ref() == Some(call))
             .collect()
     }
 
     /// The tool said something new about what it wants to do. A question that reads in another way
     /// now is taken back and asked anew: an answer is only for what the owner has read.
-    async fn ask_again(&mut self, of: &str) {
+    async fn ask_again(&mut self, of: &CallId) -> Result<(), Trouble> {
+        if self.leaves.is_some() {
+            // Nobody waits for an answer here any more.
+            return Ok(());
+        }
         for open in self.about(of) {
-            let now = match self.stream.call(of) {
-                Some(call) => self.words(call, &open.options),
+            let now = match self.stream_of(of).call(&of.id) {
+                Some(call) => self.words(call, &open.replies),
                 None => Err("It did not say what it wants to do.".to_owned()),
             };
             if now.as_ref() == Ok(&open.ask) {
@@ -456,6 +563,10 @@ impl Session {
             open.stop.abort();
             // Gone for the owner before the next one is there.
             let _ = open.gone.await;
+            if let Err(trouble) = self.took_one_back() {
+                self.reply(&open.id, None);
+                return Err(trouble);
+            }
             let asked = match now {
                 Ok(_) if open.changed >= CHANGES => {
                     Err("It keeps changing what it wants to do.".to_owned())
@@ -463,64 +574,94 @@ impl Session {
                 Ok(ask) => self.ask_owner(
                     open.id.clone(),
                     open.call,
-                    open.options.clone(),
+                    open.replies.clone(),
                     ask,
-                    open.changed + 1,
+                    Some((open.ask.digest, open.changed + 1)),
                 ),
                 Err(why) => Err(why),
             };
             if let Err(why) = asked {
-                self.say_no(&open.id, &open.options, &why).await;
+                self.say_no(&open.id, &open.replies, &why).await;
             }
         }
+        Ok(())
     }
 
-    fn words(&self, call: &super::stream::Call, options: &Value) -> Result<ToolAsk, String> {
-        let (_, yes) = ask::yes(options)?;
-        ask::ask_about(call, &self.folder, &yes, &self.secrets)
+    fn words(&self, call: &super::stream::Call, replies: &Replies) -> Result<ToolAsk, String> {
+        let (_, yes) = replies.yes.as_ref().map_err(Clone::clone)?;
+        ask::ask_about(
+            call,
+            &self.folder,
+            yes,
+            &self.known,
+            &self.label,
+            &self.secrets,
+        )
     }
 
-    async fn question(&mut self, id: Value, params: &Value) {
-        let (told, options) = (&params["toolCall"], params["options"].clone());
+    async fn question(&mut self, id: Value, params: &Value) -> Result<(), Trouble> {
+        let replies = ask::replies(&params["options"], &self.secrets);
         if self.stopping {
-            return self.reply(&id, None);
+            self.reply(&id, None);
+            return Ok(());
         }
         if matches!(self.answers, Answers::No) {
-            return self.reply(&id, ask::no(&options));
+            self.reply(&id, replies.no);
+            return Ok(());
         }
+        let mut told = params["toolCall"].clone();
         if !told.is_object() {
             let why = "It did not say what it wants to do.";
-            return self.say_no(&id, &options, why).await;
+            self.say_no(&id, &replies, why).await;
+            return Ok(());
         }
-        let about = self.stream.question(told);
+        let helper = self.helper_of(params);
+        in_session(&mut told, helper.as_deref());
+        let of = CallId::of(&told, helper.is_some());
+        let stream = if helper.is_some() {
+            &mut self.helpers
+        } else {
+            &mut self.stream
+        };
+        let about = stream.question(&told);
         self.tell(about.events).await;
-        let of = told["toolCallId"].as_str().map(str::to_owned);
         // It may have said something new about what an earlier question is about.
         if let Some(of) = &of {
-            self.ask_again(of).await;
+            self.ask_again(of).await?;
         }
         // zerohead's own tools have their own rules at `/mcp`.
         if matches!(self.answers, Answers::Yes) || about.ours {
-            return match ask::yes(&options) {
-                Ok((yes, _)) => self.reply(&id, Some(yes)),
-                Err(why) => self.say_no(&id, &options, &why).await,
-            };
+            match &replies.yes {
+                Ok((yes, _)) => self.reply(&id, Some(yes.clone())),
+                Err(why) => self.say_no(&id, &replies, why).await,
+            }
+            return Ok(());
+        }
+        if self.leaves.is_some() {
+            // The run is about to end. A no now could stop what he allowed.
+            self.too_late.push(id);
+            if self.too_late.len() >= QUESTIONS {
+                self.leaves = Some(Instant::now());
+            }
+            return Ok(());
         }
         let asked = self
-            .words(&about.call, &options)
-            .and_then(|ask| self.ask_owner(id.clone(), of, options.clone(), ask, 0));
+            .words(&about.call, &replies)
+            .and_then(|ask| self.ask_owner(id.clone(), of, replies.clone(), ask, None));
         if let Err(why) = asked {
-            self.say_no(&id, &options, &why).await;
+            self.say_no(&id, &replies, &why).await;
         }
+        Ok(())
     }
 
+    /// `before`: the digest of the question this one stands for, and how often it changed so far.
     fn ask_owner(
         &mut self,
         id: Value,
-        call: Option<String>,
-        options: Value,
+        call: Option<CallId>,
+        replies: Replies,
         ask: ToolAsk,
-        changed: u8,
+        before: Option<(String, u8)>,
     ) -> Result<(), String> {
         let Answers::Ask(desk) = &self.answers else {
             return Err("There is no way to ask you here.".to_owned());
@@ -528,12 +669,19 @@ impl Session {
         if self.open.len() >= QUESTIONS {
             return Err("Too many of its questions wait already.".to_owned());
         }
-        let (desk, about) = (desk.clone(), ask.clone());
+        let (instead_of, changed) = before.unzip();
+        let (desk, about) = (
+            desk.clone(),
+            ToolAsk {
+                instead_of,
+                ..ask.clone()
+            },
+        );
         let (here, gone) = oneshot::channel::<()>();
         let stop = self.asked.spawn(async move {
             // Dropped after everything the question holds.
             let _here = here;
-            desk.ask(about).await
+            (desk.ask(about.clone()).await, about)
         });
         self.open.push(Open {
             task: stop.id(),
@@ -541,16 +689,24 @@ impl Session {
             gone,
             id,
             call,
-            options,
+            replies,
             ask,
-            changed,
+            changed: changed.unwrap_or_default(),
         });
         Ok(())
     }
 
-    async fn answered(&mut self, done: Result<(Id, DeskAnswer), JoinError>) -> Result<(), Trouble> {
+    async fn answered(
+        &mut self,
+        done: Result<(Id, (DeskAnswer, ToolAsk)), JoinError>,
+    ) -> Result<(), Trouble> {
         let (task, answer) = match done {
-            Ok(done) => done,
+            Ok((task, (answer, ask))) => {
+                if answer == DeskAnswer::Yes {
+                    self.unheard = Some(ask);
+                }
+                (task, answer)
+            }
             Err(error) if error.is_cancelled() => return Ok(()),
             Err(error) => {
                 let why = "zerohead could not ask you.".to_owned();
@@ -565,29 +721,50 @@ impl Session {
                 self.hear(message).await?;
             }
         }
-        let Some(at) = self.open.iter().position(|open| open.task == task) else {
+        let at = self.open.iter().position(|open| open.task == task);
+        let Some(at) = at.filter(|_| self.leaves.is_none()) else {
+            // It asks something else by now, or the run is about to end.
+            self.give_back().await;
             return Ok(());
         };
         if answer == DeskAnswer::Later {
-            return Err(Trouble::Waits);
+            // Nobody would hear the answers to the others.
+            for open in &self.open {
+                open.stop.abort();
+            }
+            self.leaves = Some(self.leaves_by.unwrap_or_else(Instant::now));
+            return self.leave_when_free();
         }
         let open = self.open.remove(at);
         match answer {
             DeskAnswer::Yes => {
-                let yes = ask::yes(&open.options).ok().map(|(yes, _)| yes);
+                let yes = open.replies.yes.ok().map(|(yes, _)| yes);
                 self.reply(&open.id, yes);
+                self.unheard = None;
+                if let Some(call) = open.call {
+                    self.allowed.push((call, open.ask.title));
+                }
             }
-            DeskAnswer::CannotAsk(why) => self.say_no(&open.id, &open.options, &why).await,
-            _ => self.reply(&open.id, ask::no(&open.options)),
+            DeskAnswer::CannotAsk(why) => self.say_no(&open.id, &open.replies, &why).await,
+            _ => self.reply(&open.id, open.replies.no),
         }
         Ok(())
     }
 
+    /// The tool never heard of this yes, so it is not used up.
+    async fn give_back(&mut self) {
+        if let Some(ask) = self.unheard.take()
+            && let Answers::Ask(desk) = &self.answers
+        {
+            desk.give_back(&ask).await;
+        }
+    }
+
     /// A no nobody gave but zerohead, so the run says why.
-    async fn say_no(&self, id: &Value, options: &Value, why: &str) {
+    async fn say_no(&self, id: &Value, replies: &Replies, why: &str) {
         let line = format!("zerohead said no for you. {why}");
         self.tell(vec![RunEvent::Stderr { line }]).await;
-        self.reply(id, ask::no(options));
+        self.reply(id, replies.no.clone());
     }
 
     fn reply(&self, id: &Value, option: Option<String>) {
@@ -917,6 +1094,11 @@ impl Session {
         let answer = self.answer_to(id, None).await;
         let events = self.stream.rest();
         self.tell(events).await;
+        if answer.is_ok() && self.leaves.is_some() {
+            // It ended while the run waited for what he allowed, which is over with it.
+            self.prompt = None;
+            return Err(Trouble::Waits { cut: Vec::new() });
+        }
         match answer? {
             Ok(answer) => {
                 self.prompt = None;
@@ -942,14 +1124,24 @@ impl Session {
     /// itself. What it still reports counts.
     pub async fn stop(&mut self, grace: Duration) {
         self.stopping = true;
+        self.leaves = None;
+        self.allowed.clear();
+        self.give_back().await;
         self.asked.abort_all();
-        while self.asked.join_next().await.is_some() {}
+        while let Some(done) = self.asked.join_next().await {
+            if let Ok((DeskAnswer::Yes, ask)) = done {
+                self.unheard = Some(ask);
+                self.give_back().await;
+            }
+        }
         if let Some(session) = &self.session {
             self.link
                 .notify("session/cancel", json!({"sessionId": session}));
         }
-        for open in std::mem::take(&mut self.open) {
-            self.reply(&open.id, None);
+        let open = std::mem::take(&mut self.open);
+        let unanswered = open.into_iter().map(|open| open.id);
+        for id in unanswered.chain(std::mem::take(&mut self.too_late)) {
+            self.reply(&id, None);
         }
         self.must_ask = false;
         if let Some(prompt) = self.prompt.take() {

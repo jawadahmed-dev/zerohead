@@ -1098,6 +1098,18 @@ fn last_agent_comment_for_task(tx: &Transaction<'_>, task_id: &TaskId) -> Result
         .optional()?)
 }
 
+/// Said where a task of a routine waits for the owner: the routine skips its times until then.
+pub(super) const ROUTINE_WAITS: &str = "Its routine makes no new task until you close this one.";
+
+/// Whether a routine made this task, or it is a step of one.
+pub(super) fn is_of_a_routine(tx: &Transaction<'_>, task_id: &TaskId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND routine_id IS NOT NULL)",
+        [task_id.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
 /// Keeps task-derived Inbox items in sync inside the task's own transaction:
 /// - team task waiting on owner to pick an agent (`team_task:<id>`)
 /// - task moved to In review by an agent (`task_in_review:<id>`)
@@ -1180,9 +1192,13 @@ pub(super) fn sync_task_inbox(
     if after.status == TaskStatus::InReview {
         let just_entered = before.is_none_or(|b| b.status != TaskStatus::InReview);
         if just_entered && matches!(actor, Actor::Agent(_)) {
-            let body = last_agent_comment_for_task(tx, &after.id)?
+            let mut body = last_agent_comment_for_task(tx, &after.id)?
                 .or(last_run_result_for_task(tx, &after.id)?)
                 .unwrap_or_default();
+            if is_of_a_routine(tx, &after.id)? {
+                let room = INBOX_BODY_CHARS - ROUTINE_WAITS.len() - 2;
+                body = format!("{}\n\n{ROUTINE_WAITS}", clip_chars(body.trim(), room));
+            }
             upsert_system_item(
                 tx,
                 SystemInboxDraft {

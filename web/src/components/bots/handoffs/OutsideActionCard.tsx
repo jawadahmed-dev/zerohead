@@ -66,18 +66,20 @@ export function OutsideActionCard({ action, now, main = false, settled, onApprov
 export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; lead?: readonly Fact[] }) {
   const inSheet = useInSheet();
   const { tool } = action;
+  const asker: Fact = { label: "Asked by", value: <span dir="auto">{outsideAsker(action)}</span> };
+  const work: Fact = { label: "For", value: <span dir="auto">{outsideTask(action)}</span> };
+  // In a dialog the lead says who asks and in which task, unless another bot asked for the work.
   const facts: Fact[] = tool ? [
-    ...(inSheet ? [] : [{ label: "Asked by", value: <span dir="auto">{outsideAsker(action)}</span> }]),
+    ...(inSheet && !action.task ? [] : [asker]),
+    ...(action.task ? [work] : []),
     { label: "Tool", value: <span dir="auto">{tool}</span> },
-  ] : [
-    { label: "Asked by", value: <span dir="auto">{outsideAsker(action)}</span> },
-    { label: "For", value: <span dir="auto">{outsideTask(action)}</span> },
-    { label: "Goes to", value: <span dir="auto">{action.to}</span> },
-  ];
+  ] : [asker, work, { label: "Goes to", value: <span dir="auto">{action.to}</span> }];
   const { content } = action;
   // What is here is shown, also when it is not enough to approve.
   const ready = !content || content.state === "ready";
-  const cut = action.shortened
+  const cut = action.missing
+    ? action.missing
+    : action.shortened
     ? "Secrets were taken out and long values cut here, so this is not every word of it."
     : action.hidden
       ? "A stored sign-in was taken out here. Everything else is word for word."
@@ -102,7 +104,7 @@ export function OutsideDetails({ action, lead = [] }: { action: OutsideAction; l
             ))
           : null}
         {rest}
-        {ready ? <p className="tk-note">{cut} It allows this one time and nothing else.</p> : null}
+        {ready ? <p className="tk-note">{action.only_no ? cut : `${cut} It allows this one time and nothing else.`}</p> : null}
       </>
     );
   }
