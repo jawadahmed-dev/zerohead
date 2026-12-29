@@ -58,6 +58,10 @@ on:
         description: The website's types, tests, export, links and policy
         type: boolean
         default: false
+      move:
+        description: Move a synthetic installation from Linux to Windows and macOS
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -432,3 +436,59 @@ jobs:
       - run: pnpm generate
       - run: pnpm links
       - run: node scripts/csp.mjs --verify out
+
+  move_from:
+    name: Save on Linux
+    if: inputs.move
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-rust
+      - name: Save through the local server and restore on Linux
+        env:
+          ZEROHEAD_MOVE_FILE: ${{ runner.temp }}/p5.age
+          ZEROHEAD_COMPUTER_NAME: Sample computer
+        run: cargo test -p zerohead-server --test account move_save_on_linux -- --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-move
+          path: ${{ runner.temp }}/p5.age
+          if-no-files-found: error
+          retention-days: 1
+
+  move_to:
+    name: Restore on ${{ matrix.system }}
+    if: inputs.move
+    needs: move_from
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-move
+          path: ${{ runner.temp }}
+      - name: Restore the Linux file through the local server
+        env:
+          ZEROHEAD_MOVE_FILE: ${{ runner.temp }}/p5.age
+        run: cargo test -p zerohead-server --test account move_restore_from_linux -- --nocapture

@@ -317,7 +317,10 @@ async fn online(
         let method = tokio::select! {
             event=events.recv()=>match event {
                 Some(zerohead_client::ServerMessage::InstallEvent(frame))=>{
-                    if let zerohead_core::InstallEvent::BackupChanged{status:next}=frame.event {
+                    // A restore.check response can be followed by its queued checking/idle
+                    // events. Only the terminal event for the requested job supersedes polling.
+                    if let zerohead_core::InstallEvent::BackupChanged{status:next}=frame.event
+                        && next.phase==BackupPhase::RestartNeeded && stop.is_none() {
                         status=next;
                     }
                     continue;

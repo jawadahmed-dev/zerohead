@@ -3,6 +3,8 @@
 //! service that somebody broke into could.
 
 mod common;
+#[path = "common/move_install.rs"]
+mod move_install;
 
 use std::path::PathBuf;
 use std::time::Duration;
