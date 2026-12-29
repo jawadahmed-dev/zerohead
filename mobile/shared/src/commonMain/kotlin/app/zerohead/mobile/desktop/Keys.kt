@@ -78,6 +78,9 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     MAP_RIGHT("The graph", "Move the map right", false, Chord(Key.DirectionRight, "→", shift = true)),
 
     MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true)),
+    TEAMMATE_UP("The team", "Move the teammate one place up", false, Chord(Key.DirectionUp, "↑", alt = true)),
+    TEAMMATE_DOWN("The team", "Move the teammate one place down", false, Chord(Key.DirectionDown, "↓", alt = true)),
+
     UP("Lists and edges", "The one above", false, Chord(Key.DirectionUp, "↑")),
     DOWN("Lists and edges", "The one below", false, Chord(Key.DirectionDown, "↓")),
     PICK("Lists and edges", "Choose it", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.Tab, "Tab")),

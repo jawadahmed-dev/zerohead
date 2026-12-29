@@ -1,6 +1,7 @@
 package app.zerohead.mobile.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -8,6 +9,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.SettingsStore
@@ -39,6 +44,28 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+
+    /** Whether somebody can see the window. The screens take it for a phone's "in the foreground". */
+    val seen = Seen()
+}
+
+/**
+ * The window is on the screen, whether it has the keyboard or not. Compose itself counts a window
+ * that lost the keyboard as paused, which would stop a reply that is being read beside something
+ * else, and one in the tray as open, which would tell the computer that its owner is reading.
+ */
+class Seen internal constructor() : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    private var on = true
+    override val lifecycle: Lifecycle get() = registry
+
+    /** Only on the window's own thread. */
+    fun set(on: Boolean) {
+        this.on = on
+        registry.currentState = if (on) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
+    }
+
+    internal fun begin() = set(on)
 }
 
 val LocalDesk = staticCompositionLocalOf<Desk?> { null }
@@ -80,6 +107,13 @@ internal interface DeskFiles {
 
     /** Where to write a file called [name]. The system asks before it takes one that is there. */
     suspend fun target(title: String, name: String): String? = null
+}
+
+/** A dialog brings a "seen" of its own, and in a window that is not the app's. */
+@Composable
+internal fun StillSeen(content: @Composable () -> Unit) {
+    val seen = LocalDesk.current?.seen ?: return content()
+    CompositionLocalProvider(LocalLifecycleOwner provides seen, content)
 }
 
 /** Under a dialog no key of the app does anything. Called by every dialog. */

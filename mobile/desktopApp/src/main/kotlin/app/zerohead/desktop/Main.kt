@@ -26,6 +26,7 @@ import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.desktopDesk
 import app.zerohead.mobile.platform.Pressed
+import app.zerohead.mobile.shell.placeOf
 import org.jetbrains.skia.Image
 import java.awt.Desktop
 import java.awt.Dimension
@@ -34,14 +35,13 @@ import kotlin.system.exitProcess
 
 /**
  * A place in the app, from `zerohead-trial://tasks/<id>` or `--open /tasks/<id>`. It only shows
- * something: no link does anything by itself.
+ * something: no link does anything by itself, and one to nowhere only brings the window forward.
  */
 internal fun linkOf(args: List<String>): String? {
-    val said = args.indexOf("--open").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) } ?: args.firstOrNull { it.startsWith(SCHEME) }?.removePrefix(SCHEME)?.let { "/" + it.trim('/') }
-    return said?.takeIf { it.length < 500 && it.startsWith("/") && !it.startsWith("//") }
+    val scheme = "${DesktopProduct.SCHEME}://"
+    val said = if ("--open" in args) args.getOrNull(args.indexOf("--open") + 1) else args.firstOrNull { it.startsWith(scheme, ignoreCase = true) }?.drop(scheme.length)?.let { "/$it" }
+    return said?.takeIf { it.startsWith("/") }?.let(::placeOf)
 }
-
-private const val SCHEME = "zerohead-trial://"
 
 /** With `--hidden` it starts in the tray, as at login. With `--check` it proves that what was packed is complete, says so and ends (`Check.kt`). */
 fun main(args: Array<String>) {
@@ -75,6 +75,7 @@ fun main(args: Array<String>) {
         val place = remember { readPlace(platform.settings) }
         DesktopBackground(desk, state)
         LaunchedEffect(over) { if (over) exitApplication() }
+        LaunchedEffect(place) { snapshotFlow { shown && !place.isMinimized }.collect { desk.seen.set(it) } }
         LaunchedEffect(Unit) {
             only.listen(::open)
             if (Os.now == Os.MAC) Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
