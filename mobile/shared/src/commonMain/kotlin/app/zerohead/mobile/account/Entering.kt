@@ -148,6 +148,12 @@ class Entering internal constructor(
      */
     private suspend fun keys(why: String): FreshDevice? {
         fresh?.let { return it }
+        // What was refused can only go out again with its own key, so that one is kept for as long as nobody was shown it.
+        val refused = saved.refused?.takeIf { !saved.offered }
+        val key = refused?.let { mine.sign.load(why) }
+        if (key != null && keyId(key.publicKey) == refused.keyId) {
+            return FreshDevice((readEntry(refused.entries.first().fromBase64Url()).entry.body as Body.Recover).device, key).also { fresh = it }
+        }
         return if (mayMakeKeys()) platform.freshDevice(why, saved.spare).also { fresh = it } else null
     }
 
@@ -248,6 +254,7 @@ class Entering internal constructor(
     private suspend fun approve(join: SavedJoin?) {
         // One that was pressed already has its keys, and another number is never made for it.
         val device = if (join != null) checkNotNull(Offer.parse(join.offer.fromBase64Url()).device) else (keys("Let this ${platform.noun} into your account") ?: return).record
+        if (join == null && saved.refused != null) hold(saved.copy(offered = true))
         val joiner = Joiner(platform, service, session.token, device, own = null, withComputer, pace, now, join, { hold(saved.copy(join = it)) }) { joined ->
             enter(joined.list, joined.entries, joined.accountId, joined.keyId, checkNotNull(joined.credential), null, attach = joined.computer)
         }
@@ -455,7 +462,7 @@ class Entering internal constructor(
             val exists = begun.kind == Begun.Kind.START && error.code == "list_exists"
             // It can be this very one.
             if (!exists || service.list(session.token).list?.id != readEntry(entries.single()).hash) {
-                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER }))
+                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER } ?: saved.refused, offered = false))
                 if (exists) return next()
                 if (error.code != "computer_credential_needed") throw error
                 _step.value = EnterStep.NeedsComputer

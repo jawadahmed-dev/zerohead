@@ -74,7 +74,15 @@ class SignedInTest {
 
         fun account(platform: app.zerohead.mobile.platform.Platform, opens: Boolean = true) = Account(platform, scope, computers, 5.milliseconds, { service.now() }, opens)
 
-        fun does(work: suspend () -> Unit) = runBlocking { scope.launch { work() }.join() }
+        /** The window that is open. Whatever it has begun goes on only while this thread draws it. */
+        var window: TestPhone? = null
+
+        fun does(work: suspend () -> Unit) {
+            val done = kotlinx.coroutines.CompletableDeferred<Result<Unit>>()
+            scope.launch { done.complete(runCatching { work() }) }
+            window?.waitFor("it to be done") { done.isCompleted }
+            runBlocking { done.await() }.getOrThrow()
+        }
 
         /** A phone that is in the account and may approve. */
         fun phone(): Account = account(MemoryPlatform(SERVICE, service = service.engine, deviceName = "Pixel 9")).also {
@@ -126,20 +134,15 @@ class SignedInTest {
                 DesktopBackground(desk, state, gate)
                 CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
             }
-            window.test(Window(gate, desk, state))
+            this@opens.window = window
+            try {
+                window.test(Window(gate, desk, state))
+            } finally {
+                this@opens.window = null
+            }
         }
         assertEquals(emptyList(), table.refused.distinct(), "the computer refuses these")
         assertEquals(emptyList(), service.unchecked)
-    }
-
-    /** [does] for what asks the zerohead on this computer: its connection lives in the window, which has to go on meanwhile. */
-    private fun World.goesOn(phone: TestPhone, work: suspend () -> Unit) {
-        var over = false
-        scope.launch {
-            work()
-            over = true
-        }
-        phone.waitFor("it to be done") { over }
     }
 
     /** The first device of a new account, up to the page about this computer. */
@@ -417,7 +420,7 @@ class SignedInTest {
             assertEquals(EMAIL, data.email)
             // The page about another account has to be answered first.
             var said: String? = null
-            goesOn(this) { said = runCatching { data.letIn(app.zerohead.mobile.data.Computer(app.zerohead.mobile.rpc.RpcClient { error("nobody asks it") })) }.exceptionOrNull()?.message }
+            does { said = runCatching { data.letIn(app.zerohead.mobile.data.Computer(app.zerohead.mobile.rpc.RpcClient { error("nobody asks it") })) }.exceptionOrNull()?.message }
             assertTrue("used with another account" in said.orEmpty(), said)
             assertTrue(service.list!!.hosts.isEmpty())
 
@@ -436,7 +439,7 @@ class SignedInTest {
             press("Account and devices")
             see("It counts as a device of its own")
             waitFor("this computer to go along") { window.gate.owner!!.account.member!!.state.value.mine.isNotEmpty() }
-            goesOn(this) { data.leave() }
+            does { data.leave() }
             assertTrue(service.list!!.hosts.isEmpty())
             assertEquals(true, pc.stopped)
             assertNull(data.email)

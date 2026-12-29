@@ -101,6 +101,8 @@ internal data class SavedEntering(
     val spare: Boolean = false,
     /** A way back in that was signed and refused. The same bytes go first the next time. */
     val refused: Begun? = null,
+    /** The keys of [refused] were offered to another device since. After that they are offered to nobody again. */
+    val offered: Boolean = false,
 ) {
     /** Something may have come of it, so its keys are not given up for another sign-in. */
     val unfinished: Boolean get() = begun != null || join != null || refused != null
