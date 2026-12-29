@@ -9,6 +9,8 @@
 
 `chat_kept_hooks` belongs to this computer alone. A WhatsApp delivery waiting here is never part of the file or imported into a restored installation. An older copy without the table migrates to an empty queue.
 
+For archived agents that were not deleted, restore sets `agents.archived_at` to the time of the restore. The 30-day sweep skips every installation still held for restore.
+
 ```text
 instance.account: one state service account_id email computer_id list_id other_list created_at updated_at
 instance.account_last: one head chosen_head accepted_account accepted_list

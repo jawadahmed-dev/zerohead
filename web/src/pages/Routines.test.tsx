@@ -1,9 +1,10 @@
 import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Routine } from "../api/types";
+import type { Routine, Task } from "../api/types";
 import { useApi } from "../api/provider";
 import { ADA, COMPANY, renderInShell, type RpcHandlers } from "../test/harness";
+import { waitsForOwner } from "../lib/routines";
 import { RoutineDetailPage } from "./RoutineDetailPage";
 import { RoutinesPage, visibleRoutines } from "./RoutinesPage";
 
@@ -73,6 +74,24 @@ describe("Routines (plan/20)", () => {
     expect(await screen.findByRole("dialog", { name: "Give Ada this task now?" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Go back" }));
     expect(calls.filter((c) => c.method === "routines.run_now")).toEqual([]);
+  });
+});
+
+describe("a routine whose last task waits for the owner", () => {
+  const waiting = { ...ROUTINE, time_zone: "Asia/Kuala_Lumpur", open_task_id: "task-9" };
+  const task = { id: "task-9", status: "in_review", created_at: Date.UTC(2026, 11, 11, 23, 0) } as Task;
+
+  it("says which one, by its day in the zone of the routine", () => {
+    expect(waitsForOwner(waiting, [task])).toEqual({ id: "task-9", what: "the task of 12 December" });
+    expect(waitsForOwner({ ...waiting, time_zone: "Nowhere" }, [task])?.what).toBe("the task of 11 December");
+  });
+
+  it("says nothing while the agent works on it, once it is closed, or while the routine is paused", () => {
+    for (const status of ["in_progress", "done", "blocked"] as const) {
+      expect(waitsForOwner(waiting, [{ ...task, status }])).toBeNull();
+    }
+    expect(waitsForOwner({ ...waiting, paused: true }, [task])).toBeNull();
+    expect(waitsForOwner(waiting, [])).toBeNull();
   });
 });
 

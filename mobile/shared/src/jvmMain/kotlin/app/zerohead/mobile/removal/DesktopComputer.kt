@@ -2,6 +2,7 @@ package app.zerohead.mobile.removal
 
 import app.zerohead.mobile.desktop.DesktopHelpers
 import app.zerohead.mobile.desktop.DesktopPlatform
+import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.THIS_SYSTEM
@@ -12,9 +13,13 @@ import app.zerohead.mobile.screens.data.Removed
 import app.zerohead.mobile.screens.data.ThisComputer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.awt.Desktop
 import java.awt.FileDialog
+import java.awt.GraphicsEnvironment
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -23,9 +28,11 @@ class DesktopComputer internal constructor(
     private val platform: DesktopPlatform,
     private val runner: Runner,
     private val os: Os,
+    /** Shows a folder, and says whether it could. A test gives another one, so that nothing opens. */
+    private val show: (Path) -> Boolean = ::showFolder,
     private val quit: () -> Unit,
 ) : ThisComputer {
-    constructor(platform: DesktopPlatform, quit: () -> Unit) : this(platform, Runner.Real, Os.now, quit)
+    constructor(platform: DesktopPlatform, quit: () -> Unit) : this(platform, Runner.Real, Os.now, quit = quit)
 
     override suspend fun target(place: String, name: String): ChosenFile? {
         val _ = distribution(place)
@@ -65,7 +72,7 @@ class DesktopComputer internal constructor(
         return program()?.let { Service(listOf(it.toString()), null, runner).home(30.seconds) } ?: dataFolder(os = os)?.toString()
     }
 
-    override suspend fun remove(place: String, data: Boolean): Removed {
+    override suspend fun remove(place: String, data: Boolean, home: String?): Removed {
         val distribution = distribution(place)
         // The program of Windows knows nothing of a service in Linux, so there its own is used.
         val service = if (distribution != null) Service(emptyList(), distribution, runner) else {
@@ -73,7 +80,8 @@ class DesktopComputer internal constructor(
             Service(listOf(program.toString()), null, runner)
         }
         // It waits for agents to stop, and a large folder takes a while to delete.
-        val removed = service.uninstall(data, 10.minutes)
+        val folder = if (distribution == null || home == null) home else WslPaths(distribution, runner).inside(home)
+        val removed = service.uninstall(data, folder, 10.minutes)
         return if (distribution == null) removed else Removed(removed.home?.let { WslPaths.outside(distribution, it) }, removed.left)
     }
 
@@ -83,9 +91,30 @@ class DesktopComputer internal constructor(
         Path.of(System.getProperty("user.home"), ".local", "bin", "zerohead").takeIf { os != Os.WINDOWS },
     )
 
+    override suspend fun stillThere(home: String, names: List<String>): List<String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val folder = Path.of(home)
+            when {
+                // The person deleted it, or its whole disk is not there now.
+                !Files.isDirectory(folder) -> if (folder.toAbsolutePath().parent?.let { Files.isDirectory(it) } == true) emptyList() else null
+                DATABASE !in names && Files.exists(folder.resolve(DATABASE)) -> emptyList()
+                // A name that this system cannot write is taken to be there.
+                else -> names.filter { name -> '\uFFFD' in name || runCatching { !Files.notExists(folder.resolve(name), LinkOption.NOFOLLOW_LINKS) }.getOrDefault(true) }
+            }
+        }.getOrNull()
+    }
+
+    override suspend fun openFolder(home: String) = withContext(Dispatchers.IO) {
+        val folder = Path.of(home)
+        // A file would be started with its program.
+        check(Files.isDirectory(folder)) { "This folder is not there any more." }
+        check(show(folder)) { "This computer could not show the folder. It is $home." }
+    }
+
     override fun forget(place: String, data: Boolean, keys: Boolean) {
         if (distribution(place) != null) return
         AppRecord.forget(platform.settings, dataFolder(os = os))
+        DesktopState.forget(platform.settings, place)
         if (data) platform.forget(keys)
     }
 
@@ -113,5 +142,23 @@ class DesktopComputer internal constructor(
     private companion object {
         /** As `LocalFinder` names them. */
         const val WSL = "wsl/"
+
+        /** Only a folder that zerohead uses has it. */
+        const val DATABASE = "instance.sqlite"
     }
+}
+
+private fun showFolder(folder: Path): Boolean {
+    val shown = runCatching {
+        !GraphicsEnvironment.isHeadless() && Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN) && Desktop.getDesktop().open(folder.toFile()).let { true }
+    }.getOrDefault(false)
+    // Java knows only some of the desktops of Linux.
+    if (shown || Os.now != Os.LINUX) return shown
+    return runCatching {
+        val builder = ProcessBuilder("xdg-open", folder.toString()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        for (name in Runner.Real.ours) builder.environment().remove(name)
+        val process = builder.start()
+        // On some desktops it stays for as long as the folder is open.
+        !process.waitFor(3, TimeUnit.SECONDS) || process.exitValue() == 0
+    }.getOrDefault(false)
 }

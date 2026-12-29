@@ -314,6 +314,8 @@ export function outsideAction(
     to: handoff?.destination ?? "Nowhere",
     sends: (payload?.parts ?? []).map(({ label, text }) => ({ ...(label ? { label: fieldWords(label) } : {}), text })),
     ...(payload?.hidden ? { hidden: true } : {}),
+    ...(payload?.missing ? { missing: payload.missing } : {}),
+    ...(payload?.only_no ? { only_no: true } : {}),
     content,
   };
 }

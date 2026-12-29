@@ -6,4 +6,10 @@ export type AccountHostOfferParams = { service: string,
  * the service that this app is on this computer, which is good for ten minutes. Without it
  * the service refuses that the app joins the computer.
  */
-app?: string, };
+app?: string, 
+/**
+ * The person at this computer said that another account may use what is here. The answer is
+ * then an offer for that account, also while this server is still in the one before, which
+ * goes on until `account.attach`. Not together with `app`.
+ */
+anew?: boolean, };

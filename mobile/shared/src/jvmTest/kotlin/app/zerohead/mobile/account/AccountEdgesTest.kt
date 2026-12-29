@@ -8,6 +8,7 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.Stage
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.HostOffer
+import app.zerohead.mobile.platform.OwnPlace
 import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
@@ -104,6 +105,7 @@ class AccountEdgesTest {
         override suspend fun trust(accountId: String, listId: String) {
             trusted = accountId to listId
         }
+        override suspend fun ownPlace(accountId: String, listId: String) = computerId?.let { OwnPlace(it, server) }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             this.computerId = computerId
         }

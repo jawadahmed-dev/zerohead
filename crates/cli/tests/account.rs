@@ -1088,3 +1088,41 @@ async fn the_command_that_turns_a_device_away_works_as_it_is_printed() {
         "`zerohead {command}` ended well: {ok}, and the device is still in"
     );
 }
+
+/// The link from before lists is of another account, so its key and its place stay there.
+#[tokio::test]
+async fn a_computer_with_an_old_link_goes_into_another_account() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let (server, link) = linked_before(&service).await;
+    let other = StoredLink {
+        account: AccountInfo {
+            id: "another".into(),
+            ..link.account.clone()
+        },
+        ..link.clone()
+    };
+    connect_link::save(&home(&server), &other).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let address = service.service();
+    let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+    let person = async {
+        talk.hear("Trust this list?").await;
+        talk.say("y").await;
+        talk.hear("Do they match?").await;
+        talk.say("y").await;
+        talk.end().await
+    };
+    let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+    assert!(ok, "{said}");
+    let now = status(&server).await;
+    server.stop().await;
+    assert_eq!(now["account_id"], *service.user_id());
+    assert_ne!(now["computer_id"], *link.computer.computer_id);
+    assert_ne!(
+        now["host_key"],
+        account::base64url(&link.keys.public_key),
+        "the key of the account before"
+    );
+}

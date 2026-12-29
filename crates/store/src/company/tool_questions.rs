@@ -8,7 +8,7 @@
 
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use zerohead_core::{
-    Approval, ApprovalId, ApprovalStatus, EXTERNAL_APPROVAL_TTL_MS, RunId, TaskId, now_ms,
+    Actor, Approval, ApprovalId, ApprovalStatus, EXTERNAL_APPROVAL_TTL_MS, RunId, TaskId, now_ms,
 };
 
 use super::approvals::{approval_from_row, retire_in};
@@ -19,6 +19,12 @@ use crate::{Result, StoreError};
 /// The connector ID of an action of the agent's own tool, which goes to no connector.
 pub const TOOL_ACTION: &str = "__tool__";
 
+/// Why a question ended whose place another one took. The answer to that one is what counts.
+const CHANGED: &str = "The tool changed what it wants to do, so you were asked again.";
+
+/// Why a question ended that the tool took back while the run went on.
+const TAKEN_BACK: &str = "It was taken back before you answered.";
+
 /// How a question stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolAnswer {
@@ -26,6 +32,9 @@ pub enum ToolAnswer {
     /// Yes, for this one action. It is used up now.
     Yes,
     No,
+    /// It is over, and nobody said no: the same thing was asked twice at once, and his yes went to
+    /// the other one, or it was taken back with that one. So it is asked again.
+    Gone,
 }
 
 fn read(tx: &Transaction<'_>, id: &ApprovalId) -> Result<Option<Approval>> {
@@ -47,12 +56,17 @@ fn take(tx: &Transaction<'_>, id: &ApprovalId, run: &RunId, now: i64) -> Result<
     let used = approval
         .external
         .as_ref()
-        .is_none_or(|call| call.used_at.is_some());
+        .is_some_and(|call| call.used_at.is_some());
+    // Anything else that ends a question, such as a stop of the work, is a no.
+    let by_nobody = approval.decided_by.as_deref() == Some(Actor::System.to_string().as_str())
+        && [Some(TAKEN_BACK), Some(CHANGED)].contains(&approval.reason.as_deref());
     let answer = match approval.status {
         ApprovalStatus::Pending => return Ok(ToolAnswer::Waiting),
+        ApprovalStatus::Rejected if by_nobody => return Ok(ToolAnswer::Gone),
         ApprovalStatus::Rejected => ToolAnswer::No,
+        ApprovalStatus::Approved if used => return Ok(ToolAnswer::Gone),
         ApprovalStatus::Approved
-            if used
+            if approval.external.is_none()
                 || approval
                     .decided_at
                     .is_none_or(|at| at + EXTERNAL_APPROVAL_TTL_MS < now)
@@ -69,8 +83,11 @@ fn take(tx: &Transaction<'_>, id: &ApprovalId, run: &RunId, now: i64) -> Result<
          WHERE id = ?1 AND held_by = ?2",
         params![id.as_str(), run.as_str(), now],
     )?;
-    // Somebody else has it, or had it already.
-    Ok(if changed == 1 { answer } else { ToolAnswer::No })
+    Ok(match answer {
+        // Somebody else has it.
+        ToolAnswer::Yes if changed != 1 => ToolAnswer::Gone,
+        answer => answer,
+    })
 }
 
 impl CompanyDb {
@@ -156,9 +173,42 @@ impl CompanyDb {
         Ok(answer)
     }
 
-    /// The run is over, or its tool took the question back: what it held is answered with no, and
-    /// a yes it never heard is void. Wakes nobody. Returns the questions the owner had not
-    /// answered, and the tasks they had blocked.
+    /// The tool never heard of this yes, which the run had taken already. It counts again for exactly
+    /// that action in its task, as if it had come after the run. Wakes nobody.
+    pub fn give_tool_answer_back(&self, id: &ApprovalId, run: &RunId) -> Result<()> {
+        self.conn().execute(
+            "UPDATE approvals SET used_at = NULL, updated_at = ?3,
+                 included_in_run_id = nullif(included_in_run_id, ?2)
+             WHERE id = ?1 AND status = 'approved' AND external_connector_id = ?4",
+            params![id.as_str(), run.as_str(), now_ms(), TOOL_ACTION],
+        )?;
+        Ok(())
+    }
+
+    /// The tool changed what it wants to do, and the owner was asked about the new version. So the
+    /// one before is no no of his. `digest` is the one the question before was asked with.
+    pub fn tool_question_changed(&self, run: &RunId, digest: &str) -> Result<()> {
+        let conn = self.conn();
+        let stored = super::approvals::stored_digest(&conn, run, TOOL_ACTION, digest)?;
+        conn.execute(
+            "UPDATE approvals SET reason = ?1
+             WHERE run_id = ?2 AND external_connector_id = ?3 AND external_digest = ?4
+               AND status = 'rejected' AND decided_by = ?5",
+            params![
+                CHANGED,
+                run.as_str(),
+                TOOL_ACTION,
+                stored,
+                Actor::System.to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The run is over, or (`only`) its tool took one question back: what it held is answered with
+    /// no. A yes the tool never heard is void when the run is over. When only its question is gone,
+    /// it still counts for exactly that action. Wakes nobody. Returns the questions the owner had
+    /// not answered, and the tasks they had blocked.
     pub fn take_tool_questions_back(
         &self,
         run: &RunId,
@@ -177,11 +227,17 @@ impl CompanyDb {
                 approval_from_row,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let retired = retire_in(&tx, &pending, "The run ended before you answered.", now)?;
+        let because = match only {
+            Some(_) => TAKEN_BACK,
+            None => "The run ended before you answered.",
+        };
+        let retired = retire_in(&tx, &pending, because, now)?;
         tx.execute(
             "UPDATE approvals SET held_by = NULL,
-                 used_at = CASE WHEN status = 'approved' THEN coalesce(used_at, ?3) ELSE used_at END,
-                 included_in_run_id = coalesce(included_in_run_id, ?1)
+                 used_at = CASE WHEN status = 'approved' AND ?2 IS NULL
+                     THEN coalesce(used_at, ?3) ELSE used_at END,
+                 included_in_run_id = CASE WHEN status = 'approved' AND ?2 IS NOT NULL
+                     THEN included_in_run_id ELSE coalesce(included_in_run_id, ?1) END
              WHERE held_by = ?1 AND (?2 IS NULL OR id = ?2)",
             params![run.as_str(), only.map(ApprovalId::as_str), now],
         )?;
@@ -201,14 +257,62 @@ pub(super) fn is_held(tx: &Transaction<'_>, id: &ApprovalId) -> Result<bool> {
 }
 
 /// Whether the owner said no to something the run's tool wanted to do, or was asked and has not
-/// answered. Then what the task is about may not have happened, and only he knows what is next.
+/// answered. Then what the task is about may not have happened, and only he knows what is next. A
+/// question the tool changed is none of these: what counts is the one that took its place.
 pub(super) fn was_refused(tx: &Transaction<'_>, run: &RunId) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM approvals WHERE external_connector_id = ?2
-             AND status = 'rejected' AND ?1 IN (run_id, included_in_run_id))",
-        [run.as_str(), TOOL_ACTION],
+             AND status = 'rejected' AND ?1 IN (run_id, included_in_run_id)
+             AND NOT (decided_by = ?3 AND reason IS ?4))",
+        params![
+            run.as_str(),
+            TOOL_ACTION,
+            Actor::System.to_string(),
+            CHANGED
+        ],
         |row| row.get(0),
     )?)
+}
+
+/// What the tool left out of its question, as it is kept beside the words (`arguments`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    pub words: String,
+    /// There is no yes to it.
+    pub only_no: bool,
+}
+
+impl LeftOut {
+    pub fn to_part(&self) -> serde_json::Value {
+        serde_json::json!({"left_out": self.words, "only_no": self.only_no})
+    }
+
+    pub fn in_arguments(arguments: &serde_json::Value) -> Option<Self> {
+        arguments.as_array()?.iter().find_map(|part| {
+            Some(Self {
+                words: part["left_out"].as_str()?.to_owned(),
+                only_no: part["only_no"] == true,
+            })
+        })
+    }
+}
+
+/// Why this question cannot be answered with yes, whatever an app offers.
+pub(super) fn only_no(tx: &Transaction<'_>, id: &ApprovalId) -> Result<Option<String>> {
+    let external: Option<String> = tx
+        .query_row(
+            "SELECT external FROM approvals WHERE id = ?1 AND external_connector_id = ?2",
+            [id.as_str(), TOOL_ACTION],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let external: serde_json::Value = external
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    Ok(LeftOut::in_arguments(&external["arguments"])
+        .filter(|left_out| left_out.only_no)
+        .map(|left_out| left_out.words))
 }
 
 #[cfg(test)]
@@ -250,6 +354,12 @@ mod tests {
 
     impl Work {
         fn ask(&self, words: &str) -> (Approval, bool) {
+            self.ask_with(words, None)
+        }
+
+        fn ask_with(&self, words: &str, left_out: Option<&LeftOut>) -> (Approval, bool) {
+            let mut arguments = vec![serde_json::json!({"label": "Command", "text": words})];
+            arguments.extend(left_out.map(LeftOut::to_part));
             let external = ExternalRequest {
                 source_note_path: None,
                 agent_id: self.agent.to_string(),
@@ -257,7 +367,7 @@ mod tests {
                 connector_name: "Gemini CLI".into(),
                 tool: "execute".into(),
                 exposed_name: "execute".into(),
-                arguments: serde_json::json!([{"label": "Command", "text": words}]),
+                arguments: arguments.into(),
                 arguments_digest: format!("d-{words}"),
                 arguments_summary: words.into(),
             };
@@ -313,7 +423,7 @@ mod tests {
         );
         assert_eq!(
             work.db.tool_answer(&asked.id, &work.run).unwrap(),
-            ToolAnswer::No
+            ToolAnswer::Gone
         );
         assert!(
             work.db
@@ -421,6 +531,110 @@ mod tests {
                 },
             )
             .unwrap();
+    }
+
+    /// His yes came in the same moment in which the run let go of another question, or in which the
+    /// tool took this one back. The next run hears of it, and it is good for one action.
+    #[test]
+    fn a_yes_the_tool_never_heard_counts_again() {
+        let work = work();
+        let (taken, _) = work.ask("make");
+        work.decide(&taken.id, ApprovalDecision::Approved);
+        assert_eq!(
+            work.db.tool_answer(&taken.id, &work.run).unwrap(),
+            ToolAnswer::Yes
+        );
+        work.db.give_tool_answer_back(&taken.id, &work.run).unwrap();
+        let (held, _) = work.ask("test");
+        work.decide(&held.id, ApprovalDecision::Approved);
+        let (gone, _) = work
+            .db
+            .take_tool_questions_back(&work.run, Some(&held.id))
+            .unwrap();
+        assert!(gone.is_empty());
+        // The end of the run takes neither.
+        work.db.take_tool_questions_back(&work.run, None).unwrap();
+        let notes = work
+            .db
+            .approval_notes(&work.agent, Some(&work.task))
+            .unwrap();
+        assert_eq!(notes.len(), 2);
+        for asked in [taken, held] {
+            let claim = || {
+                work.db
+                    .claim_external_approval(&asked.id, &work.agent, &work.run)
+                    .unwrap()
+            };
+            assert!(claim());
+            assert!(!claim(), "for exactly one action");
+        }
+        assert_eq!(work.wakeups(), 0);
+    }
+
+    #[test]
+    fn a_question_that_was_replaced_is_no_no_and_one_that_was_taken_back_is() {
+        let refused = |changed: bool| {
+            let work = work();
+            let (asked, _) = work.ask("make");
+            work.db
+                .take_tool_questions_back(&work.run, Some(&asked.id))
+                .unwrap();
+            assert_eq!(
+                work.db.tool_answer(&asked.id, &work.run).unwrap(),
+                ToolAnswer::Gone
+            );
+            if changed {
+                work.db.tool_question_changed(&work.run, "d-make").unwrap();
+            }
+            let mut conn = work.db.conn();
+            let tx = conn.transaction().unwrap();
+            was_refused(&tx, &work.run).unwrap()
+        };
+        assert!(!refused(true));
+        assert!(refused(false));
+    }
+
+    /// Nobody is asked again about work that was stopped.
+    #[test]
+    fn a_question_that_ended_with_its_work_is_a_no() {
+        let work = work();
+        let (asked, _) = work.ask("make");
+        {
+            let mut conn = work.db.conn();
+            let tx = conn.transaction().unwrap();
+            let pending = [asked.clone()];
+            retire_in(&tx, &pending, "This request was stopped.", now_ms()).unwrap();
+            tx.commit().unwrap();
+        }
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::No
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_read_whole_can_only_be_rejected() {
+        let work = work();
+        let left_out = LeftOut {
+            words: "Gemini CLI did not say all of it.".into(),
+            only_no: true,
+        };
+        let (asked, _) = work.ask_with("send", Some(&left_out));
+        let refused = work
+            .db
+            .decide_approval(&asked.id, ApprovalDecision::Approved, None, "user", None)
+            .err()
+            .unwrap();
+        assert!(refused.to_string().contains(&left_out.words), "{refused}");
+        assert_eq!(
+            work.db.get_approval(&asked.id).unwrap().status,
+            ApprovalStatus::Pending
+        );
+        work.decide(&asked.id, ApprovalDecision::Rejected);
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::No
+        );
     }
 
     /// A crash between the end of a run and the end of its questions.

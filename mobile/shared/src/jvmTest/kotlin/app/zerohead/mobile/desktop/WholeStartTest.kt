@@ -3,7 +3,7 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.ANSWERS

@@ -31,27 +31,35 @@ class CompanyThings(val company: Company, val projects: List<Project>, val conne
  * kept by nobody.
  */
 class YourDataApi internal constructor(private val computer: Computer) {
-    suspend fun plan(): BackupPlan = computer.read("backup.plan", LONG).whole()
+    /** Everything that is begun here gets an ID from [newKey]: [status] and [cancel] are about that one only. */
+    suspend fun plan(id: String): BackupPlan = computer.read("backup.plan", LONG) { put("id", id) }.whole()
 
     suspend fun suggestPassword(): String = computer.read("backup.suggest_password").whole<SuggestedPassword>().password
 
-    suspend fun save(path: String, password: String, stopRuns: Boolean): BackupStatus = computer.change("backup.start") {
+    suspend fun save(id: String, path: String, password: String, stopRuns: Boolean): BackupStatus = computer.change("backup.start") {
+        put("id", id)
         put("path", path)
         put("password", password)
         put("stop_runs", stopRuns)
     }.whole()
 
-    suspend fun status(): BackupStatus = computer.read("backup.status").whole()
+    /**
+     * How far the one with [id] is, or how it ended. When zerohead knows of no such one the answer has no ID:
+     * it was started again since, or that one never began. Without [id] it is whatever goes on or was last.
+     */
+    suspend fun status(id: String? = null): BackupStatus = computer.read("backup.status") { if (id != null) put("id", id) }.whole()
 
-    /** Stops what is going on, a look into a file too. What it became is said by [status]. */
-    suspend fun cancel(): BackupStatus = computer.change("backup.cancel").whole()
+    /** Stops the one with [id], a look into a file too, and nothing else. What it became is said by [status]. */
+    suspend fun cancel(id: String): BackupStatus = computer.change("backup.cancel") { put("id", id) }.whole()
 
-    suspend fun check(path: String, password: String): RestoreCheck = computer.read("restore.check", LONG) {
+    suspend fun check(id: String, path: String, password: String): RestoreCheck = computer.read("restore.check", LONG) {
+        put("id", id)
         put("path", path)
         put("password", password)
     }.whole()
 
-    suspend fun setUp(path: String, password: String, replace: Boolean): BackupStatus = computer.change("restore.start") {
+    suspend fun setUp(id: String, path: String, password: String, replace: Boolean): BackupStatus = computer.change("restore.start") {
+        put("id", id)
         put("path", path)
         put("password", password)
         put("replace", replace)
@@ -76,6 +84,16 @@ class YourDataApi internal constructor(private val computer: Computer) {
         runs.map { AtWork(names[it.agentId] ?: "An agent", company.name, it.startedAt ?: it.createdAt) }
     }
 
+    /**
+     * Whether an agent or a person did something after [then], in milliseconds. The newest runs and the newest line of
+     * each company's activity say so. A yes is certain. A no is not, because neither of them tells everything.
+     */
+    suspend fun workSince(then: Long): Boolean = computer.companies().any { company ->
+        val api = computer.company(company.id)
+        api.runs.list(limit = 20).any { it.status == "running" || maxOf(it.createdAt, it.startedAt ?: 0, it.finishedAt ?: 0) > then } ||
+            api.projects.activity(limit = 1).any { it.createdAt > then }
+    }
+
     suspend fun things(): List<CompanyThings> = computer.companies().map { company ->
         val api = computer.company(company.id)
         CompanyThings(company, api.projects.list(), api.connectors.list())
@@ -83,6 +101,9 @@ class YourDataApi internal constructor(private val computer: Computer) {
 }
 
 object YourDataChanges {
+    /** Something that a saved file may not have. */
+    fun work(event: ServerEvent): Boolean = RunChanges.list(event) || ProjectChanges.activity(event)
+
     /** How far a file is. An event tells it, and nothing has to be asked. */
     fun status(event: ServerEvent): BackupStatus? =
         if (event.name == "backup.changed") runCatching { event.data.field<BackupStatus>("status") }.getOrNull() else null

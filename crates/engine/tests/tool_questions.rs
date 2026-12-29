@@ -590,26 +590,67 @@ async fn after_a_late_yes_the_agent_is_told_every_word_of_what_it_may_do() {
     assert!(missing.is_empty(), "it is not told all of: {missing:?}");
 }
 
-/// The words a model writes about a command are other ones the next time.
+/// The words a model writes about a command are other ones the next time. Gemini CLI sends them in
+/// brackets behind the folder, and the command as the title.
 #[tokio::test]
 async fn a_late_yes_to_a_command_is_good_when_the_agent_describes_it_in_other_words() {
-    let ask = |title: &str| {
+    let work = work(asking("text_only"), Duration::from_millis(300));
+    let folder = work.file.parent().unwrap().to_owned();
+    let ask = |words: &str| {
+        let text = format!("[current working directory {}] ({words})", folder.display());
         script(
-            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": title,
-            "rawInput": {"command": "make"}}}}, {"say": "I was told {told}."}]),
+            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "make",
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]}}},
+                {"say": "I was told {told}."}]),
         )
     };
-    let work = work(ask("Build it"), Duration::from_millis(300));
+    let says = |words: &str| {
+        let mut agent = work.agent.clone();
+        agent.adapter_config = ask(words);
+        work.db.save_agent(&agent).unwrap();
+    };
+    says("Builds it");
     work.pass().await;
     work.ended(1).await;
     let asked = work.pending().pop().expect("the question stays");
     work.decide(&asked, ApprovalDecision::Approved);
-    let mut agent = work.agent.clone();
-    agent.adapter_config = ask("Build the whole project");
-    work.db.save_agent(&agent).unwrap();
+    says("Builds the whole project");
     work.pass().await;
     let run = work.ended(2).await;
     assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+}
+
+/// Gemini CLI leaves words out of a long request for a tool from outside. He reads that, and can
+/// only say no, whatever an app offers.
+#[tokio::test]
+async fn a_request_that_was_cut_cannot_be_approved() {
+    let steps = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": "send",
+            "_meta": {"gemini-cli": {"mcp": {"server_name": "mail", "tool_name": "send"}}},
+            "content": [{"type": "content", "content": {"type": "text",
+                "text": "[Payload omitted due to length with parameters: command, body]"}}]}}},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work.question().await;
+    let words = "Gemini CLI did not say all of it";
+    assert!(asked.details.starts_with(words), "{}", asked.details);
+    let refused = work
+        .engine
+        .decide_approval(
+            &work.company.id,
+            &asked.id,
+            ApprovalDecision::Approved,
+            None,
+        )
+        .err()
+        .unwrap();
+    assert!(refused.to_string().contains(words), "{refused}");
+    assert_eq!(work.pending().len(), 1, "it still waits");
+    work.decide(&asked, ApprovalDecision::Rejected);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told no."));
 }
 
 #[tokio::test]
@@ -702,4 +743,110 @@ async fn a_run_that_is_over_asks_nothing_more() {
         asked.is_err() && work.pending().is_empty(),
         "it waits for ever"
     );
+}
+
+// ---- What the second review of 2026-12-30 found ---------------------------------------------------
+
+/// As goose asks about a tool from outside: which one it is stands only in the title.
+fn mail(id: &str, what: &str) -> Value {
+    json!({"toolCallId": id, "kind": "other", "title": format!("mail: {what} message"),
+        "rawInput": {"id": "5"}})
+}
+
+#[tokio::test]
+async fn a_late_yes_to_one_tool_is_none_for_another_one_with_the_same_input() {
+    let ask = |what: &str| {
+        script(json!([{"ask": {"toolCall": mail("c", what)}}, {"say": "I was told {told}."}]))
+    };
+    let work = work(ask("read"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().expect("the question stays");
+    assert!(asked.details.contains("read message"), "{}", asked.details);
+    work.decide(&asked, ApprovalDecision::Approved);
+    let mut agent = work.agent.clone();
+    agent.adapter_config = ask("delete");
+    work.db.save_agent(&agent).unwrap();
+    work.pass().await;
+    let run = work.ended(2).await;
+    assert_ne!(
+        run.result_text.as_deref(),
+        Some("I was told once."),
+        "he allowed it to read the message, and it was allowed to delete it"
+    );
+}
+
+#[tokio::test]
+async fn two_things_asked_at_once_are_two_questions() {
+    let steps = json!([
+        {"ask": {"toolCall": mail("a", "read")}, "wait": false},
+        {"ask": {"toolCall": mail("b", "delete")}, "wait": false},
+        {"hear": true},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    work.question().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let titles: Vec<_> = work.pending().into_iter().map(|one| one.details).collect();
+    let run = work.runs().remove(0);
+    work.engine.cancel_run(&work.company.id, &run.id).unwrap();
+    work.ended(1).await;
+    assert_eq!(titles.len(), 2, "he reads only {titles:?}");
+}
+
+/// He said yes to what the tool wanted in the end. The first version was taken back by zerohead.
+#[tokio::test]
+async fn a_request_that_changed_is_no_no() {
+    let steps = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Tidy up",
+            "rawInput": {"command": "rm old.txt"}}}, "wait": false},
+        {"pause": 1500},
+        {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "c",
+            "title": "Tidy up a little"}},
+        {"hear": true},
+        {"say": "I was told {told}."},
+    ]);
+    let work = work(script(steps), Duration::from_secs(60));
+    work.pass().await;
+    let asked = work
+        .until("the last question alone", || {
+            let mut pending = work.pending();
+            let last = pending.pop()?;
+            (pending.is_empty() && last.details.contains("a little")).then_some(last)
+        })
+        .await;
+    work.decide(&asked, ApprovalDecision::Approved);
+    let run = work.ended(1).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told once."));
+    let said = work.db.list_comments(&work.task).unwrap();
+    let said: Vec<_> = said.into_iter().map(|one| one.body).collect();
+    assert_eq!(
+        work.db.get_task(&work.task).unwrap().status,
+        TaskStatus::Done,
+        "{said:?}"
+    );
+}
+
+/// A yes is for one action, so the second one needs another. Nobody said no to it.
+#[tokio::test]
+async fn the_same_thing_asked_twice_at_once_is_refused_by_nobody() {
+    let make = |id: &str| {
+        json!({"ask": {"toolCall": {"toolCallId": id, "kind": "execute", "title": "Make",
+            "rawInput": {"command": "make"}}}, "wait": false})
+    };
+    let work = work(
+        script(json!([make("a"), make("b"), {"pause": 6000}])),
+        Duration::from_secs(60),
+    );
+    work.pass().await;
+    let asked = work.question().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    work.decide(&asked, ApprovalDecision::Approved);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let again = work.pending().len();
+    let run = work.runs().remove(0);
+    work.engine.cancel_run(&work.company.id, &run.id).unwrap();
+    work.ended(1).await;
+    assert_eq!(again, 1, "the second one got a no that he never gave");
 }

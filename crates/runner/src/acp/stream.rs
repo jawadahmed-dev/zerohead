@@ -35,7 +35,7 @@ pub(super) struct Call {
     /// What the tool wrote for people. A model may have written it, so nothing is decided by it.
     pub title: String,
     pub kind: String,
-    /// The name of its function, where it says so.
+    /// The name of the tool, where the program says it in a field of its own.
     pub name: Option<String>,
     /// The server and the tool on it, when it is a tool from outside.
     pub server: Option<(String, String)>,
@@ -78,9 +78,7 @@ impl Call {
         if let Some(kind) = text("kind") {
             self.kind = kind;
         }
-        if let Some(name) = text("name") {
-            self.name = Some(name);
-        }
+        let name = name_in(update);
         if let Some(input) = update.get("rawInput").filter(|input| !input.is_null()) {
             self.input = input.clone();
         }
@@ -94,13 +92,32 @@ impl Call {
                 .map(str::to_owned)
                 .collect();
         }
+        if let Some(name) = name {
+            self.is_named(name);
+        }
         if let Some(server) = server_in(&update["_meta"]) {
             self.server = Some(server);
-        } else if self.server.is_none()
-            && let Some(name) = &self.name
-        {
-            self.server = server_of(name);
         }
+    }
+
+    /// Whose tool it is follows its name, also when that is another one than before.
+    fn is_named(&mut self, name: String) {
+        self.server = server_of(&name);
+        self.name = Some(name);
+    }
+
+    fn names_nothing(&self) -> bool {
+        self.name.is_none() && self.server.is_none()
+    }
+
+    /// All it said is which call it is about.
+    fn says_nothing(&self) -> bool {
+        self.names_nothing()
+            && self.title.is_empty()
+            && self.kind.is_empty()
+            && self.input.is_null()
+            && self.content.is_empty()
+            && self.places.is_empty()
     }
 
     fn take_output(&mut self, update: &Value, secrets: &[String]) {
@@ -141,14 +158,30 @@ impl Call {
         }
     }
 
-    /// One of zerohead's own tools, by what the program says about it and never by its title. A
-    /// command or a change of a file is none of them, whatever its name.
+    /// One of zerohead's own tools, by what the program says about it and never by what a model
+    /// wrote. A command or a change of a file is none of them, whatever its name.
     pub fn is_ours(&self) -> bool {
-        !matches!(self.kind.as_str(), "execute" | "edit" | "delete" | "move")
+        !self.does_more()
             && self
                 .server
                 .as_ref()
                 .is_some_and(|(server, tool)| server == SERVER && is_our_tool(tool))
+    }
+
+    fn does_more(&self) -> bool {
+        matches!(self.kind.as_str(), "execute" | "edit" | "delete" | "move")
+    }
+
+    /// Whether this title is the one goose makes of the name of that tool: "zerohead: task get" for
+    /// `zerohead__task_get`, with " · " and the first of what it gets behind it.
+    fn is_titled_as(&self, other: &Self) -> bool {
+        let Some((server, tool)) = &other.server else {
+            return false;
+        };
+        let title = format!("{server}: {}", tool.replace('_', " "));
+        self.title
+            .strip_prefix(&title)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(" · "))
     }
 
     /// The name the apps have words for, and what it is done to. Secrets go before anything is cut
@@ -224,6 +257,25 @@ fn is_our_tool(tool: &str) -> bool {
         || (tool.starts_with("x_") && !tool.contains("__"))
 }
 
+/// The name of the tool, in the fields the tools use for it: Qwen Code, Mistral Vibe and goose have
+/// one of their own each, because the protocol has none. Two that differ name none we know.
+fn name_in(update: &Value) -> Option<String> {
+    let meta = &update["_meta"];
+    let mut names: Vec<&str> = Vec::new();
+    for field in [
+        &update["name"],
+        &meta["toolName"],
+        &meta["tool_name"],
+        &meta["goose"]["toolCall"]["toolName"],
+    ] {
+        let name = field.as_str().map(str::trim).unwrap_or_default();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| names.join(" / "))
+}
+
 /// `{"<any tool's name>": {"mcp": {"server_name": …, "tool_name": …}}}`, as Gemini CLI says it.
 fn server_in(meta: &Value) -> Option<(String, String)> {
     meta.as_object()?.values().find_map(|value| {
@@ -271,13 +323,15 @@ struct Total {
 pub(super) struct Question {
     /// Everything that was said about it so far.
     pub call: Call,
-    /// It is about one of zerohead's own tools, and the question itself says so.
+    /// It is about one of zerohead's own tools.
     pub ours: bool,
     pub events: Vec<RunEvent>,
 }
 
 pub(super) struct Stream {
     label: &'static str,
+    /// The title of a question is the name of the tool.
+    title_is_name: bool,
     secrets: Vec<String>,
     /// Text that was not sent on yet.
     piece: String,
@@ -286,6 +340,9 @@ pub(super) struct Stream {
     message: Option<String>,
     /// The last message, which is the answer when nothing comes after it.
     answer: String,
+    /// Letters from before a report that stand at its beginning. They count only when they are the
+    /// beginning of a secret.
+    lead: String,
     after_answer: bool,
     /// What the tool does now.
     calls: HashMap<String, Call>,
@@ -304,11 +361,13 @@ impl Stream {
     pub fn new(label: &'static str, secrets: Vec<String>) -> Self {
         Self {
             label,
+            title_is_name: false,
             secrets,
             piece: String::new(),
             held: 0,
             message: None,
             answer: String::new(),
+            lead: String::new(),
             after_answer: false,
             calls: HashMap::new(),
             over: VecDeque::new(),
@@ -319,6 +378,11 @@ impl Stream {
             context_used: 0,
             tokens: (0, 0),
         }
+    }
+
+    pub fn with_titles_as_names(mut self, titles: bool) -> Self {
+        self.title_is_name = titles;
+        self
     }
 
     /// The session is there and the prompt goes out now. What a new one has cost is nothing. What
@@ -341,7 +405,7 @@ impl Stream {
 
     /// The same tool, and nothing heard of it yet.
     pub fn again(&self) -> Self {
-        Self::new(self.label, self.secrets.clone())
+        Self::new(self.label, self.secrets.clone()).with_titles_as_names(self.title_is_name)
     }
 
     /// Whether there is text to send on now.
@@ -355,7 +419,16 @@ impl Stream {
     }
 
     pub fn answer(&self) -> Option<String> {
-        let answer = self.answer.trim();
+        let mut answer = redact(&self.answer, &self.secrets);
+        if answer.starts_with(&self.lead) {
+            answer.drain(..self.lead.len());
+        }
+        let half = partial_secret(&answer, &self.secrets);
+        if half >= MIN_SECRET {
+            answer.truncate(answer.len() - half);
+            answer.push_str(REDACTED);
+        }
+        let answer = answer.trim();
         (!answer.is_empty()).then(|| answer.to_owned())
     }
 
@@ -384,6 +457,9 @@ impl Stream {
     pub fn question(&mut self, update: &Value) -> Question {
         let mut own = Call::default();
         own.take(update);
+        if self.title_is_name && own.names_nothing() && !own.title.is_empty() {
+            own.is_named(own.title.clone());
+        }
         let ours = own.is_ours();
         let Some(id) = id_of(update).map(str::to_owned) else {
             // Without an ID nobody can tell which one it is, so it is only what it says itself.
@@ -396,15 +472,27 @@ impl Stream {
         // The same ID after it was over is something new.
         self.over.retain(|over| *over != id);
         let before = self.calls.get(&id);
-        let ours = ours
-            && before.is_none_or(|before| {
-                (before.name.is_none() || own.name.is_none() || before.name == own.name)
+        let ours = match before {
+            None => ours,
+            Some(before) if own.names_nothing() => {
+                // goose and Vibe name the tool only in the report before. That counts for a question
+                // that is about nothing else, or whose title is the one goose makes of that name.
+                before.is_ours() && (own.says_nothing() || own.is_titled_as(before))
+            }
+            Some(before) => {
+                ours && (before.name.is_none() || own.name.is_none() || before.name == own.name)
                     && (before.server.is_none() || before.server == own.server)
-            });
+            }
+        };
         let mut seen = update.clone();
         seen["sessionUpdate"] = "tool_call_update".into();
         // It is not over while it is asked about.
         seen["status"] = Value::Null;
+        if self.title_is_name
+            && let Some(name) = &own.name
+        {
+            seen["name"] = name.as_str().into();
+        }
         let events = self.update(&seen);
         let call = self.calls.get(&id).cloned().unwrap_or(own);
         Question {
@@ -480,11 +568,17 @@ impl Stream {
     fn text(&mut self, text: &str, message: Option<&str>, out: &mut Vec<RunEvent>) {
         let other =
             message.is_some() && self.message.is_some() && self.message.as_deref() != message;
+        if other {
+            // Nothing that follows belongs to it.
+            self.flush(out, true);
+        }
         if self.after_answer || other {
-            if !self.after_answer && !self.answer.is_empty() {
+            // A report can come in the middle of a word, and so in the middle of a secret.
+            self.lead.clone_from(&self.piece);
+            self.answer.clone_from(&self.piece);
+            if !self.after_answer {
                 self.piece.push_str("\n\n");
             }
-            self.answer.clear();
             self.after_answer = false;
         }
         self.message = message.map(str::to_owned);
@@ -549,7 +643,7 @@ impl Stream {
             }
         }
         if !found.is_empty() {
-            self.flush(out, true);
+            self.flush(out, false);
             self.after_answer = true;
             out.append(&mut found);
         }
@@ -788,6 +882,97 @@ mod tests {
         assert!(call(
             json!({"kind": "other", "name": "mcp__zerohead__x_github_list"})
         ));
+    }
+
+    #[test]
+    fn the_name_of_a_tool_is_found_where_each_tool_says_it() {
+        for update in [
+            json!({"name": "send"}),
+            json!({"_meta": {"toolName": "send"}}),
+            json!({"_meta": {"tool_name": "send", "effect_kind": "other"}}),
+            json!({"_meta": {"goose": {"toolCall": {"toolName": "send"}}}}),
+        ] {
+            assert_eq!(name_in(&update).as_deref(), Some("send"), "{update}");
+        }
+        assert_eq!(name_in(&json!({"title": "send"})), None);
+        // Another name later is another tool.
+        let mut call = Call::default();
+        call.take(&json!({"_meta": {"toolName": "mcp__zerohead__task_get"}}));
+        assert!(call.is_ours());
+        call.take(&json!({"_meta": {"toolName": "send"}}));
+        assert!(!call.is_ours() && call.server.is_none());
+        // And two at once are none of ours.
+        call.take(&json!({"name": "mcp__zerohead__task_get", "_meta": {"toolName": "send"}}));
+        assert!(!call.is_ours(), "{:?}", call.name);
+    }
+
+    /// goose names the tool in the report before the question, and Vibe asks with nothing but the ID.
+    #[test]
+    fn a_question_that_names_no_tool_is_ours_only_when_it_is_about_that_one() {
+        let ours = |reported: &str, question: Value| {
+            let mut stream = begun(true);
+            stream.update(
+                &json!({"sessionUpdate": "tool_call", "toolCallId": "1", "status": "pending",
+                "title": "Look at the task", "rawInput": {"task_id": "t"},
+                "_meta": {"goose": {"toolCall": {"toolName": reported}}}}),
+            );
+            let mut question = question;
+            question["toolCallId"] = json!("1");
+            stream.question(&question).ours
+        };
+        let own = "zerohead__task_get";
+        let titled = |title: &str| {
+            json!({"kind": "other", "title": title,
+            "rawInput": {"task_id": "t"}})
+        };
+        assert!(ours(own, json!({})));
+        assert!(ours(own, titled("zerohead: task get")));
+        assert!(ours(own, titled("zerohead: task get · t")));
+        assert!(!ours(own, titled("zerohead: task get everything")));
+        assert!(!ours(own, titled("mail: delete message")));
+        assert!(!ours(
+            own,
+            json!({"kind": "execute", "title": "zerohead: task get"})
+        ));
+        assert!(!ours("mail__send", titled("zerohead: task get")));
+        assert!(!ours("mail__send", json!({})));
+        // Without the report nobody knows.
+        assert!(!begun(true).question(&titled("zerohead: task get")).ours);
+    }
+
+    /// Kimi Code writes the name of the tool as the title of a question, and only there.
+    #[test]
+    fn the_title_is_a_name_only_where_the_tool_is_known_to_write_it_so() {
+        let question =
+            json!({"toolCallId": "1", "kind": "other", "title": "mcp__zerohead__task_get"});
+        for (titles, ours) in [(true, true), (false, false)] {
+            let mut stream = begun(true).with_titles_as_names(titles);
+            stream.update(
+                &json!({"sessionUpdate": "tool_call", "toolCallId": "1", "title": "Reading"}),
+            );
+            let found = stream.question(&question);
+            assert_eq!((found.ours, found.call.name.is_some()), (ours, titles));
+        }
+    }
+
+    #[test]
+    fn letters_before_a_report_are_no_part_of_the_answer_after_it() {
+        let secret = ["made", "up", "secret"].join("-");
+        let report = |status: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "1", "kind": "read",
+            "status": status, "locations": [{"path": "/a"}]})
+        };
+        let mut stream = Stream::new("goose", vec![secret.clone()]);
+        stream.begin(true);
+        let mut all = stream.update(&say("Here I am", "1"));
+        all.extend(stream.update(&report("completed")));
+        all.extend(stream.update(&say("Done.", "1")));
+        all.extend(stream.rest());
+        assert_eq!(stream.answer().unwrap(), "Done.");
+        assert_eq!(texts(&all), "Here I amDone.", "no letter is lost");
+        // A half of it at the very end.
+        let _ = stream.update(&say(&format!("It is {}", &secret[..12]), "2"));
+        assert_eq!(stream.answer().unwrap(), "It is [redacted]");
     }
 
     #[test]

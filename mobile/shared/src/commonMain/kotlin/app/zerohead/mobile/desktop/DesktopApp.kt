@@ -125,6 +125,14 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     /** The zerohead on this computer that the account is about: the one the owner opens, or the first. */
     internal val here: Place? get() = local.firstOrNull { it.here && it.id == chosen } ?: local.firstOrNull { it.here }
 
+    /** Nothing is at [place] any more. It is not waited for, and one can be set up again. */
+    internal fun forget(place: Place) {
+        if (chosen == place.id) chosen = null
+        forget(settings, place.id)
+        local = local.filter { it.id != place.id }
+        turn++
+    }
+
     fun show(place: Place) {
         chosen = place.id
         settings.set(CHOSEN, place.id)
@@ -139,10 +147,15 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         settings.set(ALONE, place.id)
     }
 
-    private companion object {
-        const val CHOSEN = "zerohead.computer"
-        const val ALONE = "zerohead.only_computer"
-        const val ELSEWHERE = "zerohead.agents_elsewhere"
+    internal companion object {
+        private const val CHOSEN = "zerohead.computer"
+        private const val ALONE = "zerohead.only_computer"
+        private const val ELSEWHERE = "zerohead.agents_elsewhere"
+
+        /** The zerohead at the place [id] was removed. The app no longer waits for it, and offers to set one up. */
+        fun forget(settings: SettingsStore, id: String) {
+            for (name in listOf(CHOSEN, ALONE)) if (settings.get(name) == id) settings.set(name, null)
+        }
     }
 }
 

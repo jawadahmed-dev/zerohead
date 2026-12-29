@@ -22,7 +22,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use zerohead_core::{AcpTool, EffortLevel};
 
-pub use ask::{DeskAnswer, OwnerDesk, ToolAsk};
+pub use ask::{DeskAnswer, Missing, OwnerDesk, ToolAsk};
 pub use probe::{Found, SignInWay, probe, sign_in, sign_in_way};
 use session::{Answers, Session, Trouble};
 pub use tools::{Tool, tool};
@@ -43,6 +43,8 @@ use crate::{
 
 /// After a stop a tool has this long to end by itself.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// A run that waits for something the owner allowed ends this long before its time is up.
+const LEAVE_BEFORE: Duration = Duration::from_secs(10);
 /// After its last answer it has this long to put its session away.
 const LEAVE_GRACE: Duration = Duration::from_secs(2);
 
@@ -277,12 +279,25 @@ fn verdict(label: &str, ended: Result<session::Ended, Trouble>) -> (RunOutcome, 
         Err(Trouble::NotSignedIn) => failed(format!(
             "{label} is not signed in. Sign in to it under Agent tools."
         )),
-        Err(Trouble::Waits) => (RunOutcome::Succeeded, None),
+        Err(Trouble::Waits { .. }) => (RunOutcome::Succeeded, None),
         Err(Trouble::Plain(words)) => failed(format!(
             "{label} did not finish. {}.",
             words.trim_end_matches('.')
         )),
     }
+}
+
+/// What a run says that ends because the owner has not answered yet.
+fn waiting_words(label: &str, answer: Option<String>, cut: &[String]) -> String {
+    let words = answer.unwrap_or_else(|| "I wait for your answer before I go on.".to_owned());
+    if cut.is_empty() {
+        return words;
+    }
+    format!(
+        "{words}\n\n{label} was stopped in the middle of something you allowed: {}. Look at what \
+         it did before you answer.",
+        cut.join("; ")
+    )
 }
 
 enum End {
@@ -316,6 +331,9 @@ async fn supervise(
         &work.spec.cwd,
         work.answers.clone(),
     );
+    let timeout = work.spec.timeout;
+    session.leaves_by =
+        Some(tokio::time::Instant::now() + (timeout - LEAVE_BEFORE.min(timeout / 4)));
     let ended = tokio::select! {
         done = drive(&mut session, &work) => End::Done(done),
         () = cancel.cancelled() => End::Cancelled,
@@ -333,7 +351,10 @@ async fn supervise(
     let _ = finish_task(stderr, DRAIN).await;
 
     let label = session.label.clone();
-    let waits = matches!(ended, End::Done(Err(Trouble::Waits)));
+    let mut answer = session.stream.answer();
+    if let End::Done(Err(Trouble::Waits { cut })) = &ended {
+        answer = Some(waiting_words(&label, answer, cut));
+    }
     let (outcome, error) = match ended {
         End::Done(done) => verdict(&label, done),
         End::Cancelled => (RunOutcome::Cancelled, Some("cancelled".to_owned())),
@@ -349,10 +370,7 @@ async fn supervise(
     let mut finished = RunEvent::Finished {
         outcome,
         exit_code: None,
-        result_text: session
-            .stream
-            .answer()
-            .or_else(|| waits.then(|| "I wait for your answer before I go on.".to_owned())),
+        result_text: answer,
         error,
     };
     redact_event(&mut finished, &work.secrets);

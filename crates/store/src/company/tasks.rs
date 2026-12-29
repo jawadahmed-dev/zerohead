@@ -915,7 +915,11 @@ impl CompanyDb {
             id: CommentId::new(),
             task_id: task_id.clone(),
             author: Actor::System,
-            body: note.to_owned(),
+            body: if refused && super::inbox::is_of_a_routine(tx, task_id)? {
+                format!("{note} {}", super::inbox::ROUTINE_WAITS)
+            } else {
+                note.to_owned()
+            },
             invocation: None,
             created_at: now,
         };

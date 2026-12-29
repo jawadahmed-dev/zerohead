@@ -3,6 +3,7 @@ package app.zerohead.mobile.lib
 import app.zerohead.mobile.model.CostRow
 import app.zerohead.mobile.model.Routine
 import app.zerohead.mobile.model.RoutineSchedule
+import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.model.UsageWindow
 import kotlinx.serialization.json.*
 import kotlin.test.*
@@ -21,6 +22,17 @@ class MobileWorkRulesTest {
         val third = first.copy(id = "three", paused = true, nextDueAt = null)
         assertEquals(listOf(second, first, third), visibleRoutines(listOf(first, third, second), "all", "", "due"))
         assertEquals(listOf(third), visibleRoutines(listOf(first, third, second), "paused", "", "list"))
+    }
+
+    @Test
+    fun aRoutineSaysWhichTaskItWaitsFor() {
+        val routine = Routine("r", "R", agentId = "a", schedule = RoutineSchedule("daily"), timeZone = "Asia/Kuala_Lumpur", openTaskId = "t")
+        // 11 December 2026, 23:00 in UTC.
+        val task = Task("t", 9, "Morning check", status = "in_review", createdAt = 1_797_030_000_000)
+        assertEquals("t" to "Waits until you close the task of 12 December.", waitsForOwner(routine, listOf(task)))
+        for (status in listOf("in_progress", "done", "blocked")) assertNull(waitsForOwner(routine, listOf(task.copy(status = status))))
+        assertNull(waitsForOwner(routine.copy(paused = true), listOf(task)))
+        assertNull(waitsForOwner(routine, emptyList()))
     }
 
     @Test

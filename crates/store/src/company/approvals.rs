@@ -131,7 +131,7 @@ fn same_place(row: &str, run: &str) -> String {
 /// for the same call then get two approvals. The agent's own digest stays in `external`.
 /// So does a task in work another bot asked for.
 /// And so does the task for a question of the agent's own tool: a yes is for the work he read about.
-fn stored_digest(
+pub(super) fn stored_digest(
     conn: &rusqlite::Connection,
     run_id: &RunId,
     connector_id: &str,
@@ -984,6 +984,11 @@ impl CompanyDb {
             return Err(StoreError::Invalid(
                 "Answer this one with Allow once, Always allow or No.".into(),
             ));
+        }
+        if decision == ApprovalDecision::Approved
+            && let Some(words) = super::tool_questions::only_no(&tx, id)?
+        {
+            return Err(StoreError::Invalid(words));
         }
         let mut status = decision.status();
         let mut reason = reason.map(str::to_owned);

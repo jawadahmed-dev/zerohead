@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::owner::safe;
 use anyhow::{Result, bail};
 use serde_json::json;
-use zerohead_backup::{self as backup, ExportHold, ExposeSecret, Progress, SecretString};
+use zerohead_backup::{self as backup, ExposeSecret, Progress, SecretString};
 use zerohead_client::RpcClient;
 use zerohead_core::{BackupPhase, BackupStatus, HoldReason, RestoreCheck, RestoreChecklist};
 use zerohead_store::Store;
@@ -77,7 +77,8 @@ pub fn run(
             let progress = Progress {
                 cancelled: &cancelled,
                 report: &|status| {
-                    let now = (status.phase, status.bytes / (16 << 20));
+                    let counted = status.total_bytes > 0;
+                    let now = (status.phase, counted, status.bytes / (16 << 20));
                     if last.replace(Some(now)) != Some(now) {
                         show(&status);
                     }
@@ -87,14 +88,13 @@ pub fn run(
                 bail!("Restart zerohead to finish restoring your data.");
             }
             backup::sweep(home)?;
-            let store = Arc::new(Store::open(home)?);
-            store.release_hold(HoldReason::Export)?;
             if stop.is_some() {
-                let hold = ExportHold::take(store)?;
-                let info = backup::export(&hold, &file, &password, &progress)?;
+                let info = backup::export_offline(home, &file, &password, &progress)?;
                 describe(&info);
                 println!("Your file is saved and checked.");
             } else {
+                let store = Store::open(home)?;
+                store.release_hold(HoldReason::Export)?;
                 let info = backup::preview(&store, &file, &password, &progress)?;
                 confirm_restore(&info, yes)?;
                 backup::prepare_replacing(
@@ -299,6 +299,9 @@ async fn online(
         params["replace"] = (!info.replaces.is_empty()).into();
         "restore.start"
     };
+    // Every question and Ctrl+C is about this copy, and never about another one that goes on.
+    let id = zerohead_core::DeviceId::new().to_string();
+    params["id"] = id.as_str().into();
     let mut status: BackupStatus = client.call(method, &params).await?;
     drop(params);
     drop(password);
@@ -320,7 +323,7 @@ async fn online(
                     // A restore.check response can be followed by its queued checking/idle
                     // events. Only the terminal event for the requested job supersedes polling.
                     if let zerohead_core::InstallEvent::BackupChanged{status:next}=frame.event
-                        && next.phase==BackupPhase::RestartNeeded && stop.is_none() {
+                        && next.id==id && next.phase==BackupPhase::RestartNeeded && stop.is_none() {
                         status=next;
                     }
                     continue;
@@ -335,7 +338,7 @@ async fn online(
             _ = tokio::signal::ctrl_c() => "backup.cancel",
             () = tokio::time::sleep(Duration::from_millis(500)) => "backup.status",
         };
-        match client.call(method, &json!({})).await {
+        match client.call(method, &json!({"id":id})).await {
             Ok(next) => status = next,
             Err(
                 zerohead_client::ClientError::ConnectionClosed
