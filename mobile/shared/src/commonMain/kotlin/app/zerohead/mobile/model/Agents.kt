@@ -39,6 +39,7 @@ data class Agent(
     @SerialName("project_ids") val projectIds: List<String> = emptyList(),
     @SerialName("default_project_id") val defaultProjectId: String? = null,
     val instructions: String = "",
+    @SerialName("instructions_author") val instructionsAuthor: String? = null,
     @SerialName("heartbeat_interval_s") val heartbeatInterval: Int? = null,
     @SerialName("can_edit_own_instructions") val canEditOwnInstructions: Boolean? = null,
     @SerialName("use_all_connectors") val useAllConnectors: Boolean? = null,

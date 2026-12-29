@@ -73,6 +73,8 @@ fun AgentScreen(here: Here, id: String) {
     var details by rememberSaveable(here.company.id, id) { mutableStateOf(false) }
     val liveTasks = here.all.tasks
     val liveRuns = here.all.runs
+    val chats = rememberLive(here.computer, here.key("agent/$id/chats"), TaskChanges::list, ask = agent != null && agent.instructions.isEmpty()) { here.api.tasks.chatsOf(id) }
+    val itsWork = liveTasks.value.orEmpty() + chats.value.orEmpty()
     val itsTasks = liveTasks.value.orEmpty().filter { it.assigneeAgentId == id }.sortedWith(compareByDescending<app.zerohead.mobile.model.Task> { it.open }.thenByDescending { it.updatedAt })
     val allAgentRuns = rememberLive(here.computer, here.key("agent/$id/runs/$runLimit"), RunChanges::list, ask = allRuns) {
         here.api.agents.recentRuns(id, runLimit)
@@ -120,7 +122,10 @@ fun AgentScreen(here: Here, id: String) {
     @Composable
     fun Settings(agent: Agent) {
         Label("Instructions and settings")
-        AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, ::saved)
+        AgentLines(here, agent, defaults.value, files.value, retired, budget, { asking = "budget" }, files::refresh, ::saved,
+            none = if (introductionUnderway(agent, itsWork, liveRuns.value.orEmpty(), held = waitingFor(agent, here.all.tools.value) != null || agent.holds.isNotEmpty()))
+                "${agent.name} is reading ${memoryOf(agent)} and writing its instructions."
+            else "No instructions yet. ${agent.name} works from the task and from what is in memory.")
         if (agent.deletedAt == null) Loaded(files, "Loading files…") { view ->
             BotFiles(here, agent.name, view, retired) { notice = it; files.refresh() }
         }
@@ -246,25 +251,33 @@ fun AgentScreen(here: Here, id: String) {
                         Note("The agent runs again, once, after you decide.")
                         MainButton("Open approvals") { here.go(ApprovalsRoute) }
                     }
-                    if (desk && agent.status == "active" && routerKey.value?.key?.set == false && needsInstallKey(agent)) Raised(Modifier.padding(top = 12.dp)) {
+                    if (routerKey.value?.key?.set == false && needsInstallKey(agent)) Raised(Modifier.padding(top = 12.dp)) {
                         Text("Waiting for an OpenRouter key.")
                         Note("${agent.name} starts no run until you add one.")
                         TextLink("Add your OpenRouter key in Settings") { here.go(app.zerohead.mobile.screens.settings.SettingsRoute("tools")) }
                     }
-                    if (desk && agent.status == "paused" && agent.instructions.isBlank() && liveRuns.value?.none { it.agentId == id } == true) Note(
-                        "${agent.name} is paused. Resume starts its introduction: it reads ${if (agent.independent) "its own memory" else "company memory"} and writes its instructions.",
+                    if (introductionWaits(agent, itsWork, liveRuns.value.orEmpty())) Note(
+                        "${agent.name} is paused. Resume starts its introduction: it reads ${memoryOf(agent)} and writes its instructions." +
+                            if (agent.adapter in listOf("http", "process")) "" else " What it says is in its chat.",
                         Modifier.padding(top = 12.dp),
                     )
-                    for (hold in agentHolds(agent, here.all.now)) Raised(Modifier.padding(top = 12.dp)) {
-                        Text(hold.title)
-                        Note(hold.ends)
-                        TextLink(hold.words) {
+                    for (hold in agentHolds(agent, here.all.now)) {
+                        val way = {
                             here.go(when (hold.place) {
                                 HoldPlace.SPENDING -> SpendingRoute
                                 HoldPlace.USAGE -> UsageRoute
                                 HoldPlace.RUNS -> RunsRoute
                                 HoldPlace.PROJECTS -> ProjectsRoute
                             })
+                        }
+                        // One that ends by itself is only said.
+                        if (hold.needsYou) Raised(Modifier.padding(top = 12.dp)) {
+                            Text(hold.title)
+                            Note(hold.ends)
+                            OutlineButton(hold.words, onClick = way)
+                        } else {
+                            Note("${hold.title} ${hold.ends}", Modifier.padding(top = 12.dp))
+                            TextLink(hold.words, onClick = way)
                         }
                     }
                 }
@@ -341,3 +354,5 @@ fun AgentScreen(here: Here, id: String) {
         }
     }
 }
+
+private fun memoryOf(agent: Agent) = if (agent.independent) "its own memory" else "company memory"

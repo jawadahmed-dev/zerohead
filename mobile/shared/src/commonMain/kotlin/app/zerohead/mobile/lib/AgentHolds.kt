@@ -1,6 +1,8 @@
 package app.zerohead.mobile.lib
 
 import app.zerohead.mobile.model.Agent
+import app.zerohead.mobile.model.Run
+import app.zerohead.mobile.model.Task
 
 /* Why an agent starts nothing, as `agentHolds` of `web/src/lib/governance.ts` says it. */
 
@@ -71,4 +73,26 @@ fun agentHolds(agent: Agent, now: Long): List<HoldNote> {
         )
     }
     return typed.distinctBy { it.title } + listOfNotNull(usage, hourly)
+}
+
+/** The task in which it introduces itself, while that is still to do (`openIntroduction` of `web/src/lib/team.ts`). */
+private fun introduction(agent: Agent, tasks: List<Task>): Task? {
+    if (agent.archivedAt != null || agent.deletedAt != null) return null
+    // A first draft that another agent wrote does not end it.
+    val draft = agent.instructionsAuthor?.let { it.startsWith("agent:") && it != "agent:${agent.id}" } == true
+    if (agent.instructions.isNotEmpty() && !draft) return null
+    return tasks.find { it.assigneeAgentId == agent.id && it.createdBy == "user" && it.createdAt == agent.createdAt }?.takeIf { it.open }
+}
+
+/** Made with "Wait before its first run", so that Resume is what starts its introduction. */
+fun introductionWaits(agent: Agent, tasks: List<Task>, runs: List<Run>): Boolean =
+    agent.status == "paused" && introduction(agent, tasks)?.let { task -> runs.none { it.agentId == agent.id && it.taskId == task.id } } == true
+
+/** It reads what is in memory and writes its instructions now. */
+fun introductionUnderway(agent: Agent, tasks: List<Task>, runs: List<Run>, held: Boolean): Boolean {
+    if (held || agent.status != "active") return false
+    val task = introduction(agent, tasks) ?: return false
+    val its = runs.filter { it.agentId == agent.id && it.taskId == task.id }
+    val going = its.count { it.status == "queued" || it.status == "running" }
+    return going > 0 && (task.kind != "chat" || going == its.size)
 }

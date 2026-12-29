@@ -40,6 +40,9 @@ data class NewTask(
 class TasksApi internal constructor(private val company: CompanyApi) {
     suspend fun list(): List<Task> = company.read("tasks.list").field("tasks")
 
+    /** The chats of [agent], which are in no list of tasks. */
+    suspend fun chatsOf(agent: String): List<Task> = company.read("tasks.list") { put("assignee_agent_id", agent); put("kind", "chat") }.field("tasks")
+
     suspend fun get(task: String): Task = company.read("tasks.get") { put("task_id", task) }.field("task")
 
     /** The occasion a task is a step of, when it is one. */
