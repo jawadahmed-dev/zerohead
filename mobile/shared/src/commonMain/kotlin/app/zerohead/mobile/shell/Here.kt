@@ -22,6 +22,7 @@ import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.desktop.Over
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.platform.Platform
@@ -91,9 +92,19 @@ class Sections internal constructor(private val current: androidx.compose.runtim
     /** Opened over the section as soon as it is there. */
     internal var waiting by mutableStateOf<Any?>(null)
 
+    /** [waiting] is opened over the first screen of its section, and over nothing that was there. */
+    internal var fresh = false
+
     fun open(section: Section, over: Any? = null) {
+        fresh = false
         waiting = over
         current.value = section
+    }
+
+    /** As the sidebar of the desktop app opens a chat: the one before it is not under it. */
+    internal fun start(section: Section, over: Any) {
+        open(section, over)
+        fresh = true
     }
 }
 
@@ -109,6 +120,12 @@ class Here(
     val all: Overview,
     val sections: Sections,
     val nav: NavHostController,
+    /** In a window: what stands over the open screen. Null on a phone. */
+    internal val over: Over? = null,
+    /** This is for what stands over it, whose way back is to close. */
+    private val inside: Boolean = false,
+    /** Set for a list that stays beside what it opens: the next one takes the place of the last. */
+    private val under: Any? = null,
     /** Shows another company. Nothing of this one stays. */
     val choose: (String) -> Unit,
 ) {
@@ -119,18 +136,31 @@ class Here(
 
     /** Opens [route] over this screen. A second press while it opens does nothing. */
     fun go(route: Any) {
-        if (settled) nav.navigate(route)
+        if (over != null && over.takes(route)) {
+            over.route = route
+            return
+        }
+        if (inside) over?.route = null
+        if (!settled) return
+        if (under != null) nav.popBackStack(under, inclusive = false)
+        nav.navigate(route)
     }
+
+    internal fun inside() = Here(phone, company, companies, api, levels, all, sections, nav, over, inside = true, choose = choose)
+
+    internal fun beside(under: Any) = Here(phone, company, companies, api, levels, all, sections, nav, over, under = under, choose = choose)
 
     /** Opens [route] in place of this screen, such as a new task after it was written. */
     fun replace(route: Any) {
+        if (inside) return go(route)
         if (!settled) return
         nav.popBackStack()
         nav.navigate(route)
     }
 
     fun back() {
-        if (settled) nav.popBackStack()
+        if (inside) over?.route = null
+        else if (settled) nav.popBackStack()
     }
 
     /** The way back for the top of a screen, or null for the first one of its section. */

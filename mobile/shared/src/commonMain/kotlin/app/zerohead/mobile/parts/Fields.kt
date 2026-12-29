@@ -109,13 +109,15 @@ fun Input(
         else -> Zh.type.field
     }
     val style = if (ticket && rows > 1) base.copy(lineHeight = 30.sp) else base
+    // Without an action of its own, Compose never tells anybody that Enter was pressed.
+    val keyboard = if (onGo != null && options.imeAction in setOf(ImeAction.Default, ImeAction.Unspecified)) options.copy(imeAction = ImeAction.Go) else options
     Entry(
         value, onValue,
         modifier.fillMaxWidth().semantics {
             contentDescription = label
             problem?.let { error(it) }
         },
-        style, if (rows == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(rows), interactions, enabled, readOnly = false, options, onGo,
+        style, if (rows == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(rows), interactions, enabled, readOnly = false, keyboard, onGo,
     ) { inner ->
         FieldBox(focused, enabled, ticket, rows > 1) {
             if (value.isEmpty() && placeholder != null) {

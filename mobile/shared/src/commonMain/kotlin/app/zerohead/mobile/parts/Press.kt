@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,8 +44,8 @@ val InputShape: Shape @Composable get() = corner(10.dp)
 /** The landscape and what stands under it (`--rounded-scene`). */
 val SceneShape: Shape @Composable get() = corner(14.dp)
 
-/** The smallest thing a finger is asked to hit. */
-val Finger = 44.dp
+/** The smallest thing a finger is asked to hit. A mouse is more exact. */
+val Finger: Dp @Composable get() = if (Zh.desk) 34.dp else 44.dp
 
 /** Something that is pressed. Every one says what it is ([role]) and, without words of its own, its [label]. */
 @Composable
@@ -53,7 +55,8 @@ fun Modifier.press(
     shape: Shape = ControlShape,
     label: String? = null,
     onClick: () -> Unit,
-): Modifier = clip(shape).clickable(enabled = enabled, onClickLabel = label, role = role, onClick = onClick)
+): Modifier = clip(shape).then(if (Zh.desk && enabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+    .clickable(enabled = enabled, onClickLabel = label, role = role, onClick = onClick)
 
 /** A press fills the thing with the hover colour, and a keyboard's focus draws a line around it. */
 @Stable

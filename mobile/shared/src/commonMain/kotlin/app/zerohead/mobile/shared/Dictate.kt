@@ -116,13 +116,13 @@ fun DictateButton(here: Here, enabled: Boolean = true, onText: (String) -> Unit)
         }
     }
     if (recording != null) {
-        Sheet("Voice dictation active", ::cancel, out = { PlainButton("Cancel dictation", onClick = ::cancel) },
-            main = { MainButton("Stop dictation", onClick = ::finish) }) {
+        Sheet("Voice dictation active", { cancel() }, out = { PlainButton("Cancel dictation", onClick = { cancel() }) },
+            main = { MainButton("Stop dictation", onClick = { finish() }) }) {
             Note("Recording… ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
         }
     }
     if (processing) {
-        Sheet("Transcribing recording", ::cancel, out = { PlainButton("Cancel transcription", onClick = ::cancel) }) {
+        Sheet("Transcribing recording", { cancel() }, out = { PlainButton("Cancel transcription", onClick = { cancel() }) }) {
             Note(if (progress < 100) "Uploading… $progress%" else "Transcribing…")
         }
     }

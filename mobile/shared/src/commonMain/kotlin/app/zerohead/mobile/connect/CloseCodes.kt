@@ -16,6 +16,16 @@ class ChannelClosed(val code: Int, val reason: String = "") : Exception("channel
         const val DEVICE_NOT_FOUND = 4901
         const val COMPUTER_NOT_FOUND = 4902
         const val SERVICE_ERROR = 4904
+
+        // The desktop app's own, for the zerohead on the same computer.
+        const val NOT_RUNNING = 4910
+        const val NOT_LET_IN = 4911
+
+        /** It cannot prove that it is the zerohead that wrote the access file, so it was told nothing. */
+        const val NOT_OURS = 4912
+
+        /** It is from before there was such a proof. */
+        const val NO_PROOF = 4913
     }
 }
 

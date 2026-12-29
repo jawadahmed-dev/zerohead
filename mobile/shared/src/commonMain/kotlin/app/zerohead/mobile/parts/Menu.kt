@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import app.zerohead.mobile.desktop.arrowKeys
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.theme.Zh
@@ -72,7 +73,7 @@ fun Menu(
     Popup(place, onClose, PopupProperties(focusable = true)) {
         val colors = Zh.colors
         Column(
-            Modifier.width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
+            Modifier.arrowKeys().width(IntrinsicSize.Max).widthIn(min = minWidth, max = maxWidth).heightIn(max = 640.dp).clip(CardShape)
                 .background(colors.raised).border(1.dp, if (LocalInTicket.current) colors.fieldLine else colors.line, CardShape)
                 .verticalScroll(rememberScrollState()).padding(6.dp).semantics { paneTitle = title },
             content = content,
