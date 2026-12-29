@@ -607,6 +607,10 @@ async fn the_first_computer_of_an_account_makes_way_for_its_own_app() {
         "the recovery code is kept nowhere"
     );
 
+    let narrowed =
+        zerohead_runner::platform::private::make_private(&home(&server).join("cli-device.json"));
+    assert!(!narrowed.unwrap(), "others could read the keys");
+
     // The service says without a signature that this device is gone, also while an entry of it is
     // on the way. Its keys stay.
     let path = home(&server).join("cli-device.json");

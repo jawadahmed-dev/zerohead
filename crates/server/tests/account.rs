@@ -313,6 +313,12 @@ async fn only_the_access_file_may_change_the_account() {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    // On every system: `false` means that nothing had to be narrowed.
+    for file in [&path, &connect_link::path(&home(&a.server))] {
+        let narrowed = zerohead_runner::platform::private::make_private(file).unwrap();
+        assert!(!narrowed, "{}", file.display());
+    }
+
     let mut paired = a.server.client().await;
     let mut phone = open(&a.service, &a.phone).await;
     for method in [
