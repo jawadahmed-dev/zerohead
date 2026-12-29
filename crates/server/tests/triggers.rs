@@ -106,6 +106,10 @@ async fn start(
     .unwrap();
     let fake = zerohead_fake_agent::binary_path();
     for kind in zerohead_runner::harness::HARNESSES {
+        // As `TestServer::connect_harnesses`: the stand-in needs a scenario for those.
+        if matches!(kind, zerohead_core::AdapterKind::Acp(_)) {
+            continue;
+        }
         server
             .harnesses()
             .connect(kind, fake.to_str())

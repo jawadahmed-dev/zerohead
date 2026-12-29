@@ -625,6 +625,8 @@ async fn every_method_in_the_design_is_implemented() {
     let access = std::fs::read(server.dir.path().join("data/access.json")).unwrap();
     let token = serde_json::from_slice::<Value>(&access).unwrap()["token"].clone();
     client.ok("auth.login", json!({"token": token})).await;
+    // An export of nothing is refused.
+    client.ok("companies.create", json!({"name": "Acme"})).await;
     for method in METHODS {
         if method == "auth.login" {
             continue;
