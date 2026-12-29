@@ -158,7 +158,10 @@ class DeskScreensTest {
         waitFor("the task to be asked for") { computer.params("tasks.get").isNotEmpty() }
         assertEquals("t1", computer.params("tasks.get").first().word("task_id"))
         gone("Ask / Plan")
-        see("Order the parts")
+        val asked = computer.params("tasks.get").last()
+        assertEquals("t1", asked.word("id") ?: asked.word("task_id"))
+        // The test's computer has this one answer for every task.
+        see("Compare the prices of three suppliers")
     }
 
     @Test
