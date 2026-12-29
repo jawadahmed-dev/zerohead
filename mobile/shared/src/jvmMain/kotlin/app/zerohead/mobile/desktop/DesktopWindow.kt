@@ -27,13 +27,13 @@ object DesktopWindow {
     fun handle(): Long = nativeHandle()
 
     /** The owner asked the system for less motion. */
-    var still by mutableStateOf(false)
+    var still by mutableStateOf(java.lang.Boolean.getBoolean("zerohead.still"))
 
     /** Asks the system. Java does not know it, so only a Linux desktop with GNOME's setting answers. */
     suspend fun askForStillness() {
         if (Os.now != Os.LINUX) return
         val said = Programs.Real.run(listOf("gsettings", "get", "org.gnome.desktop.interface", "enable-animations"))?.decodeToString()?.trim()
-        still = said == "false"
+        if (said == "false") still = true
     }
 }
 

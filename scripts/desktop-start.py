@@ -213,6 +213,53 @@ def resting(app, seconds=20):
     return round((used() - before) / seconds, 2)
 
 
+def threads(app, seconds=10):
+    """Which threads are busy, on Linux, where they have names."""
+    def used():
+        found = {}
+        for p in app.processes():
+            for one in pathlib.Path(f"/proc/{p.pid}/task").glob("*"):
+                words = (one / "stat").read_text().rsplit(")", 1)
+                found[one.name] = (words[0].split("(", 1)[1], sum(map(int, words[1].split()[11:13])))
+        return found
+    before = used()
+    time.sleep(seconds)
+    busy = [(round((spent - before.get(at, (name, 0))[1]) / os.sysconf("SC_CLK_TCK") / seconds, 3), name) for at, (name, spent) in used().items()]
+    return [one for one in sorted(busy, reverse=True) if one[0] > 0.004][:8]
+
+
+def why(old, new, screen, result):
+    """What keeps the app busy while nobody does anything, on Today."""
+    fps = "-Dskiko.fps.enabled=true -Dskiko.fps.periodSeconds=5"
+    ways = {"as it is": fps, "characters still": f"{fps} -Dzerohead.still=true", "software": f"{fps} -Dskiko.renderApi=SOFTWARE", "software, still": f"{fps} -Dskiko.renderApi=SOFTWARE -Dzerohead.still=true"}
+    rows = []
+    measure(old, screen, "why-old")
+    time.sleep(10)
+    rows.append(["0.41.0", resting(old), ""])
+    old.stop()
+    for name, flags in ways.items():
+        new.env["JAVA_TOOL_OPTIONS"] = flags
+        begin = new.log.tell()
+        measure(new, screen, f"why-{name}")
+        time.sleep(10)
+        row = [name, resting(new), threads(new) if sys.platform == "linux" else ""]
+        new.stop()
+        with open(new.log.name, "rb") as log:
+            log.seek(begin)
+            row.append([line for line in log.read().decode(errors="replace").splitlines() if "FPS" in line.upper()][-3:])
+        rows.append(row)
+        print("why", row, flush=True)
+    del new.env["JAVA_TOOL_OPTIONS"]
+    new.command.append("--hidden")
+    new.start()
+    time.sleep(20)
+    rows.append(["hidden", resting(new), ""])
+    new.stop()
+    new.command.pop()
+    result["why"] = rows
+    print("why", rows, flush=True)
+
+
 def main():
     global OUT
     want = argparse.ArgumentParser()
@@ -220,6 +267,7 @@ def main():
         want.add_argument(f"--{name}", required=True)
     want.add_argument("--starts", type=int, default=10)
     want.add_argument("--rest", type=int, default=0, help="minutes that both stay open at the end, for their memory")
+    want.add_argument("--why", action="store_true", help="only what keeps the apps busy at rest")
     said = want.parse_args()
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Only on a clean machine: the old app installs itself.")
@@ -289,6 +337,8 @@ def main():
 
     result = {"system": f"{platform.system()} {platform.release()} {platform.machine()}, {os.cpu_count()} processors", "old": [], "new": []}
     try:
+        if said.why:
+            return why(old, new, screen, result)
         for turn in range(said.starts + 1):
             for app in (old, new):
                 one = measure(app, screen, f"{app.name}-{turn:02}")

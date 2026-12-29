@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       starts:
-        description: How many starts of each
+        description: How many starts of each, or 0 to only see what keeps them busy at rest
         type: string
         default: '10'
       rest:
@@ -207,6 +207,7 @@ jobs:
           "$python" -m pip install -q mss==10.2.0 numpy pillow psutil==7.2.2 websocket-client==1.9.2 pynput
           image=$(ls -d mobile/desktopApp/build/compose/binaries/main/app/zerohead*)
           run=("$python" -u scripts/desktop-start.py --old "./old$file" --sha256 "$sum" --new "$image" --server "target/release/zerohead$ext" --out start --starts "$STARTS" --rest "$REST")
+          if [ "$STARTS" = 0 ]; then run+=(--why); fi
           if [ "$RUNNER_OS" = Linux ]; then
             export XDG_RUNTIME_DIR="/run/user/$(id -u)" DISPLAY=:97
             Xvfb :97 -screen 0 1600x1000x24 > /dev/null 2>&1 &
@@ -215,6 +216,7 @@ jobs:
             run=(dbus-run-session -- "${run[@]}")
           fi
           "${run[@]}"
+          if [ "$STARTS" = 0 ]; then exit 0; fi
           cat start/result.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: "!cancelled()"
