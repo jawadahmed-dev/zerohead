@@ -605,6 +605,61 @@ fn cases() -> Vec<Value> {
         Refusal::NotAllowed,
     );
 
+    // One computer whose zerohead was there before its app.
+    let named = |app: Option<u8>, name: &str| {
+        let mut same = host(1, "srv_a", 1);
+        same.app = app.map(id);
+        same.name = name.into();
+        Body::Host(same)
+    };
+    let headless = two.clone().with(1, named(None, "PC 1"));
+    all.ok(
+        "an app joins the zerohead that was there before it",
+        &headless,
+        headless.signed(1, named(Some(2), "PC 1")),
+    );
+    all.ok(
+        "a computer with another name",
+        &pc,
+        pc.signed(1, named(Some(1), "Office")),
+    );
+    all.refused(
+        "a computer named again as it is",
+        &pc,
+        pc.signed(1, named(Some(1), "PC 1")),
+        Refusal::NoChange,
+    );
+    all.refused(
+        "an app takes a zerohead from another one",
+        &pc_two,
+        pc_two.signed(1, named(Some(2), "PC 1")),
+        Refusal::NotAllowed,
+    );
+    all.refused(
+        "an app gives its zerohead away",
+        &pc,
+        pc.signed(1, named(None, "PC 1")),
+        Refusal::NotAllowed,
+    );
+    all.refused(
+        "a stranger joins a zerohead",
+        &headless,
+        headless.signed(1, named(Some(9), "PC 1")),
+        Refusal::UnknownTarget,
+    );
+    all.refused(
+        "a device that may not approve joins a zerohead by itself",
+        &headless,
+        headless.signed(2, named(Some(2), "PC 1")),
+        Refusal::NotAllowed,
+    );
+    let new_app = pc.clone().with(1, add_device(2, true, Some(id(1))));
+    all.ok(
+        "a new app takes over from the one it replaced",
+        &new_app,
+        new_app.signed(2, named(Some(2), "PC 1")),
+    );
+
     let own = pc_two.clone().with(1, {
         let mut own = host(3, "srv_c", 1);
         own.app = Some(id(2));
