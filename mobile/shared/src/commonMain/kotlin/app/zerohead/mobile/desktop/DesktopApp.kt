@@ -69,11 +69,11 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
         private set
 
     /** The owner works with another computer, so nothing is looked for here. */
-    private var isElsewhere by mutableStateOf(settings.get(ELSEWHERE) != null)
+    private var usesOther by mutableStateOf(settings.get(ELSEWHERE) != null)
     var elsewhere: Boolean
-        get() = isElsewhere
+        get() = usesOther
         set(value) {
-            isElsewhere = value
+            usesOther = value
             settings.set(ELSEWHERE, if (value) "yes" else null)
         }
 
