@@ -656,7 +656,7 @@ The commands use the local connection. They refuse inside a run (`ZEROHEAD_AGENT
 
 Before it, a command goes over the repository for each name that is gone. After it: a fresh install on three systems, and an update from the release before.
 
-**Stage G: after.** Automatic saving to a folder. The move (§12). Document preview. `mobile/` becomes `apps/`.
+**Stage G: after.** Automatic saving to a folder. The move (§12). Document preview. `mobile/` becomes `apps/`. Ideas that nobody has approved yet are in [plan 62](62-future-ideas.md).
 
 **Stage H: iPhone**, as soon as there is an Apple account, also earlier: Sign in with Apple, TestFlight for the owner, notifications through APNs with an extension that opens them, and Connect as sender, then the App Store. Its review needs an account with a computer behind it, already approved, and answers about privacy and encryption. Until then the website says that there is no iPhone app.
 
