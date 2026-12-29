@@ -331,7 +331,9 @@ async fn a_no_is_not_asked_around() {
         let evil = TestApp::new("Pixel 9");
         service.start_list(&evil);
         let first = says_no(&cfg, &service, &evil, &server).await;
-        service.sign(&evil, Body::Host(first.clone()));
+        // The computer gave its place back, which does not keep such a service from this.
+        let added = evil.sign(&service.trust_list(), Body::Host(first.clone()));
+        service.show_list([service.trust_entries(), vec![added]].concat());
         let second = says_no(&cfg, &service, &evil, &server).await;
         assert_ne!(second.host_key, first.host_key, "that key is over");
         let now = status(&server).await;
@@ -394,7 +396,7 @@ async fn after_an_outage_only_the_own_list_needs_no_number() {
     service.set_silent(true);
     talk.say(&last).await;
     tokio::time::timeout(PATIENCE, async {
-        while service.trust_entries().is_empty() {
+        while !service.has_list() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })

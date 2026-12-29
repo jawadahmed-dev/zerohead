@@ -31,6 +31,7 @@ use zerohead_store::{AgentNoticeParams, ApprovalRequest, NewAgent, NewTask};
 #[derive(Default)]
 struct TgState {
     expected_token: String,
+    given: Vec<Value>,
     updates: VecDeque<Value>,
     sent_messages: Vec<Value>,
     edited_messages: Vec<Value>,
@@ -61,6 +62,15 @@ impl TelegramStandin {
                      State(st): State<Arc<Mutex<TgState>>>,
                      Json(body): Json<Value>| async move {
                         if method == "getUpdates" {
+                            // What was given out before and is not confirmed comes again.
+                            let next = body["offset"].as_i64().unwrap_or(i64::MIN);
+                            let mut g = st.lock().unwrap();
+                            for update in std::mem::take(&mut g.given).into_iter().rev() {
+                                if update["update_id"].as_i64().unwrap() >= next {
+                                    g.updates.push_front(update);
+                                }
+                            }
+                            drop(g);
                             // As Telegram does, it answers when there is news. An empty answer at
                             // once makes a loop that uses up every port Windows has.
                             for _ in 0..100 {
@@ -88,6 +98,7 @@ impl TelegramStandin {
                                 while let Some(u) = g.updates.pop_front() {
                                     batch.push(u);
                                 }
+                                g.given = batch.clone();
                                 Json(json!({ "ok": true, "result": batch }))
                             }
                             "sendMessage" => {

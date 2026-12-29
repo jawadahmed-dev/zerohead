@@ -160,6 +160,10 @@ impl FakeService {
         }
     }
 
+    pub fn has_list(&self) -> bool {
+        self.trust().has_list()
+    }
+
     /// Every entry, also those the service keeps to itself.
     pub fn trust_entries(&self) -> Vec<Vec<u8>> {
         let trust = self.trust();

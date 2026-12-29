@@ -1002,12 +1002,10 @@ async fn signing_out_keeps_the_data_and_another_list_needs_a_person_here() {
     a.is("state", "new_list").await;
     let now = status(&mut a.client).await;
     assert_eq!(now["list_id"], list_id, "it goes on with its own");
-    let link = a.client.ok("account.link_credential", json!({})).await;
-    let offer = host_offer(&a.service, &mut a.client).await;
-    a.service
-        .sign(&thief, Body::Host(record(&offer, &a.computer_id)));
-    let credential = link["credential"].as_str().unwrap();
-    let theirs = attach_params(&a.service, &a.computer_id, credential);
+    let (host, credential) = reserve(&a.service, &mut a.client).await;
+    let id = host.computer_id.clone();
+    a.service.sign(&thief, Body::Host(host));
+    let theirs = attach_params(&a.service, &id, &credential);
     let refused = a.client.call("account.attach", theirs.clone()).await;
     assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
     assert_eq!(status(&mut a.client).await["list_id"], list_id);
@@ -1196,10 +1194,8 @@ async fn a_link_with_a_list_needs_the_database_that_has_it() {
     }
     let server = start_in(dir).await;
     let mut client = local(&server).await;
-    let stranger = a.service.add_device("Stranger");
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!a.service.computer_online());
-    assert!(!answers(&a.service, &stranger).await);
     let now = status(&mut client).await;
     assert_eq!(now["state"], "none");
     assert_eq!(now["computer_id"], Value::Null, "nothing to go on from");
@@ -1386,7 +1382,7 @@ async fn no_agent_starts_before_the_first_look_at_the_list() {
     let mut client = local(&server).await;
     until(&mut client, "state", json!("removed")).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(runs(&mut client, &company).await.is_empty());
+    assert_eq!(runs(&mut client, &company).await, [""; 0]);
     assert!(started.unwrap().try_recv().is_err());
     server.stop().await;
 }

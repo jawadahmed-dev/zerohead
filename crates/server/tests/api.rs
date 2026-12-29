@@ -631,7 +631,11 @@ async fn every_method_in_the_design_is_implemented() {
         }
         let expects_success = matches!(
             method,
-            "devices.list"
+            "backup.plan"
+                | "backup.status"
+                | "backup.cancel"
+                | "restore.checklist"
+                | "devices.list"
                 | "companies.list"
                 | "usage.windows"
                 | "connectors.presets"
