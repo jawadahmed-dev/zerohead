@@ -194,7 +194,7 @@ private fun MemoryEditor(
                 drafts.set("$kept/from", revision)
             }
         }
-        val forget = {
+        val forget: () -> Unit = {
             drafts?.set(kept.orEmpty(), "")
             drafts?.set("$kept/from", "")
         }
