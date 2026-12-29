@@ -5,7 +5,7 @@ import { ConnectError } from "../errors.js";
 import { approvedOffer, wrongState, type Approval } from "./approvals.js";
 import { parseEntry, TrustError, type DeviceRecord, type HostRecord } from "./entry.js";
 import { disconnect } from "./notify.js";
-import { ACTIVE, Change, checkLimit, current, display, installations, moved, notHere, refused, summary, verified } from "./store.js";
+import { ACTIVE, Change, checkLimit, current, display, installations, join, moved, notHere, refused, summary, verified } from "./store.js";
 
 type Source =
   | { kind: "entries"; device: AccountDevice }
@@ -94,6 +94,11 @@ export async function append(env: Env, user: string, entries: unknown, source: S
           (!servers.has(host.serverId) && host.epoch !== offer.host.epoch))) refused("offer_mismatch");
         if (source.kind === "recover" && (host.app !== recoveredKey || signer !== recoveredKey)) refused("not_allowed");
         const replaced = hosts.get(host.serverId);
+        if (replaced === host.computerId) {
+          computerId = host.computerId;
+          join(change, host, now);
+          break;
+        }
         if (replaced) change.removeHost(replaced, number);
         hosts.set(host.serverId, host.computerId);
         computerId = host.computerId;

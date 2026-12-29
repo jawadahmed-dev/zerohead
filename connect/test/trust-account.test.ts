@@ -212,6 +212,50 @@ describe("A signed list at Connect", () => {
     expect((await call(app.token, "me")).usage.devices).toBe(3);
   });
 
+  it("counts two PCs with agents of their own and a phone that opens both as three", async () => {
+    const { call, first, begin, list, session, host, request, add } = await fixture();
+    await begin();
+    const devices = async () => (await call(first.token, "me")).usage.devices;
+    // PC A: the first app, and the zerohead it sets up.
+    const a = await host(first.token, first);
+    const withA = await first.sign(3, a.record, list);
+    await call(first.token, "trust/entries", { entries: [withA.entry] });
+    expect(await devices()).toBe(1);
+    // PC B: its zerohead was signed in by command, before its app.
+    const b = await host(session);
+    const alone = await request(withA.list, undefined, b.record, b.credential);
+    await alone.confirm();
+    const withB = await first.sign(3, b.record, withA.list);
+    await call(first.token, `${alone.path}/approve`, { entries: [withB.entry] });
+    expect(await devices()).toBe(2);
+    const app = await identity();
+    const joined = join(b.record.slice(0, -1), 1, hexDecode(app.id));
+    const both = await request(withB.list, app, joined);
+    await both.confirm();
+    const next = await first.sign(2, join(app.device, 0, 0), withB.list);
+    const same = await first.sign(3, joined, next.list);
+    await call(first.token, `${both.path}/approve`, { entries: [next.entry, same.entry] });
+    expect(await devices()).toBe(2);
+    expect((await call(both.ticket, "approvals/mine")).approval).toMatchObject({ computer_id: b.id });
+    expect((await call(b.credential, "computers/me")).computer).toMatchObject({ id: b.id, state: "active" });
+    // The phone opens both, and is still one.
+    const phone = await identity();
+    const withPhone = await add(same.list, phone);
+    expect(await devices()).toBe(3);
+    const { devices: known } = await call(phone.token, "devices");
+    const id = (key: string) => known.find(device => device.key_id === key)!.id;
+    for (const who of [first, app, phone]) {
+      for (const computer of [a, b]) {
+        await call(who.token, `computers/${computer.id}/access-pass`, { device_id: id(who.id) });
+      }
+    }
+    expect(await devices()).toBe(3);
+    // A second phone is the fourth. It may take the place of the first one.
+    expect((await add(withPhone.list, await identity(), undefined, 403)).error.code).toBe("plan_limit_exceeded");
+    await add(withPhone.list, await identity(), phone);
+    expect(await devices()).toBe(3);
+  });
+
   it("rejects a mismatched commitment, expired tickets and simultaneous requests by another principal", async () => {
     const { call, first, begin, list, request, host, user } = await fixture();
     await begin();
