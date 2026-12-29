@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+desktop, phone and web (the website)
 
 ## Users
 
@@ -12,36 +12,38 @@ The first user is a solo technical founder who runs a small company of AI agents
 
 zerohead is a general platform: an agent can hold any role (engineer, designer, researcher, support), so later users are anyone who wants agents to work as a team under their control.
 
-**Most users are not developers** (the owner, 2026-12-24). They do not know what an API key, a token, a webhook or a terminal is. The main way to set anything up is a button and a sign-in in the browser. Anything that needs a key or a command is under Advanced, and never the only way when a sign-in exists.
+**Most users are not developers** (the owner, 2026-12-24). They do not know what an API key, a token, a webhook or a terminal is. The main way to set anything up is a button and a sign-in. Anything that needs a key or a command is under Advanced, and never the only way when a sign-in exists.
 
 ## Product Purpose
 
-zerohead is a control plane for a company of AI agents. Agents work as employees in an org tree. Each has a role, a manager and instructions. They pick up tasks, work in short runs that always end, write what they learn into a shared company memory, and stay inside the budgets and approvals the owner sets. The owner watches and steers from a web app.
+zerohead is a control plane for a company of AI agents. Agents work as employees in an org tree. Each has a role, a manager and instructions. They pick up tasks, work in short runs that always end, write what they learn into a shared company memory, and stay inside the budgets and approvals the owner sets. The owner watches and steers from an app on their computer and on their phone.
 
 Success means the owner hands real work to agents and trusts the result. They decide only what needs a decision, and they never lose money to a runaway agent.
 
 ## Positioning
 
-- **It runs on the owner's computer.** One Rust server and a web app. Every company lives in its own SQLite file and git repository in the owner's data folder. Agents use the owner's own command-line tools and subscriptions.
+- **It runs on the owner's computer.** One Rust server, and an app for Windows, macOS, Linux and Android. Every company lives in its own SQLite file and git repository in the owner's data folder. Agents use the owner's own command-line tools and subscriptions.
 - **It cannot run away with the owner's money.** Nothing retries by itself. A run whose budget cannot be checked does not start. Reports and notifications never wake an agent; only the owner's decision on an approval does, once, and an app event the owner set a trigger to turn into a task, one open task at a time and within the trigger's caps. A bot that asks another bot for work starts work too, only where the owner lets it, at most three bots deep and within the twelve runs of the message or task it began with. Usage with an unknown price is never counted as free.
 - **Company memory is alive.** Markdown pages in git that agents read and write through tools. Every change is a commit the owner can undo, and changes by agents the owner trusts less wait for approval.
 
 ## Operating Context
 
-- The owner works on a desktop browser at the computer that runs the server, and from a phone, on the same network, through zerohead Connect from anywhere, or through the optional Chat bridge (Telegram, Slack, or WhatsApp).
-- Agents are driven through their own command-line tools (Claude Code, Codex, OpenCode, Cursor, Pi) or as a script or an HTTP service. Each run spends the owner's subscription or API budget.
+- The owner works in the desktop app at the computer that runs the server, from another computer or from a phone through zerohead Connect, or through the optional Chat bridge (Telegram, Slack, or WhatsApp).
+- zerohead needs an account, which holds an email address and a signed list of the owner's devices. A new device is approved on one that is in the list, by comparing a number. A free account has 3 devices. When Connect is down, the agents and the app on the same computer go on.
+- Agents are driven through their own command-line tools (Claude Code, Codex, OpenCode, Cursor, Pi, Antigravity, and seven more through the Agent Client Protocol) or as a script or an HTTP service. Each run spends the owner's subscription or API budget.
 - What reaches the owner: approvals (a risky step, an outside tool call), memory proposals waiting for review, agents held by a budget, failed runs, and a company stopped because spend could not be recorded or its budget is used up. A full usage window pauses agents until it resets; the owner is told, but there is nothing to decide.
 
 ## Capabilities and Constraints
 
-- Built: the server, seven agent adapters, company memory, budgets and usage windows, approvals, Web Push, connectors to outside MCP servers, and zerohead Connect (hosted at `connect.zerohead.app`). `plan/06-build-log.md` lists what is verified and what is not.
-- Users install, never build: on Linux x86_64 one command (`curl -fsSL https://zerohead.app/install.sh | sh`) installs a single static program for the user, runs it as a `systemd --user` service and prints a pairing link. Releases are published since 0.1.0 (2026-12-01). macOS and Windows come later. Building from source is for contributors only.
-- The hosted build of the app runs under a strict Content-Security-Policy: no inline script or style, nothing from another address, no `data:` images. Fonts, icons and images ship as files from the same address.
+- Built: the server, the agent adapters, company memory, budgets and usage windows, approvals, notifications, connectors to outside MCP servers, the desktop and phone apps, and zerohead Connect (hosted at `connect.zerohead.app`). `plan/06-build-log.md` lists what is verified and what is not.
+- Users install, never build: they download the desktop app, which sets up the background service for the user. A server without a screen uses one command (`install.sh`, `install.ps1`) and `zerohead sign-in`. The Windows and Mac apps are not signed, so the system warns once. There is no iPhone app. Building from source is for contributors only.
+- The way devices are let in, and the encryption between them, were designed and reviewed with AI models and not by a person who works in that field. Never advertise them as audited.
+- Everything can be saved to one file that only its password opens, and another computer can be set up from it. Nobody can open a file whose password is lost.
 - In work one bot asked another for, every action outside through zerohead waits for the owner. A bot that can run commands on the computer can still reach the outside by itself, so never promise more.
 - Secrets never reach a client: an agent's `env` and `headers` values show as "set".
 - Terminology: company, agent, task, run, company memory (pages), approval, budget, usage window, connector, the owner, chat, thread.
 - Every agent that can talk has one main chat that never ends, and threads beside it for one subject each. The owner always sees all of it. The agent is given the newest messages and a summary of the older ones. **Start fresh** makes it forget the talk and keeps the messages and its memory. What is said in a thread stays there until the owner brings it over. A bot can start threads and work of its own from its chat. The chat shows what each does and costs, with **Stop**. The result of a thread waits for the owner, who can also let final answers come over by themselves.
-- The app and the website have two looks, Ashfall and Photocopy, each in light and dark, chosen in Settings and in the website's top bar. Undecided: paid tiers. The owner sets up the website's domain and Cloudflare account.
+- The app and the website have two looks, Ashfall and Photocopy, each in light and dark, chosen in Settings and in the website's top bar. Undecided: paid tiers.
 
 ## Brand Commitments
 
@@ -67,6 +69,6 @@ Success means the owner hands real work to agents and trusts the result. They de
 
 ## Accessibility & Inclusion
 
-WCAG 2.2 AA: text contrast at least 4.5:1 against what it actually sits on, full keyboard use with visible focus, state never carried by colour alone (always a word too), touch targets of at least 44 px on a phone, and every animation off under `prefers-reduced-motion`.
+WCAG 2.2 AA: text contrast at least 4.5:1 against what it actually sits on, full keyboard use with visible focus, state never carried by colour alone (always a word too), touch targets of at least 44 px on a phone, and every animation off when the system asks for less motion. The keyboard reaches everything in the desktop app, and every button and field has a name. Screen readers do not work with the desktop app on Linux, nor on Windows until Java's helper for them is turned on.
 
 One exception, asked for by the owner (2026-12-24): the thread rows under a bot in Chats are 22 px on a computer and 28 px on a phone. WCAG 2.2 AA allows less than 24 px when the same action has a bigger target on the page: the bot's panel lists the same threads in rows of 28 px, and of 44 px on a phone.
