@@ -103,7 +103,7 @@ impl<E: Enclave> SystemKeys for EnclaveKeys<E> {
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos {
-    //! `unsafe` only to call the three functions of `enclave.swift`. They keep no pointer after
+    //! `unsafe` only to call the functions of `enclave.swift`. They keep no pointer after
     //! they return.
     #![allow(unsafe_code)]
 
@@ -202,20 +202,114 @@ pub(crate) mod macos {
 
     #[cfg(test)]
     mod tests {
+        use std::io::Write as _;
+
         use super::*;
+
+        unsafe extern "C" {
+            fn zerohead_enclave_last_error(text: *mut u8, capacity: isize) -> isize;
+        }
+
+        fn last_error() -> String {
+            let mut text = vec![0; 1024];
+            // SAFETY: it writes at most as many bytes as it is told there is room for.
+            let length = unsafe { zerohead_enclave_last_error(text.as_mut_ptr(), 1024) };
+            text.truncate(length.try_into().unwrap_or(0));
+            String::from_utf8_lossy(&text).into_owned()
+        }
+
+        fn step(text: &str) {
+            println!("\n{text}");
+        }
 
         /// Asks a person, so it never runs by itself. On a Mac with a Secure Enclave, in Terminal
         /// (not over SSH): `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`
+        ///
+        /// It says what came of each step and ends with one line that says what this Mac can do.
+        /// Nothing in what it writes is secret. The key it makes is kept nowhere.
         #[test]
         #[ignore = "needs a person at a Mac with a Secure Enclave"]
         fn this_mac_asks() {
-            println!("Say yes once, then cancel once. One yes has to be enough for two entries.");
-            let (key, public_key) = Chip.create().unwrap();
+            let version = std::process::Command::new("sw_vers").output();
+            let version = version.map_or_else(
+                |error| error.to_string(),
+                |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+            );
+            println!("\n{version}");
+            let result = go_through_it();
+            let (Ok(line) | Err(line)) = &result;
+            println!("\nThis Mac: the approval key {line}.\n");
+            assert!(result.is_ok(), "see the line above");
+        }
+
+        /// The rest of the sentence "The approval key …".
+        fn go_through_it() -> Result<String, String> {
+            step("1. How would it ask?");
+            let way = match Chip.way() {
+                Some(Way::TouchId) => "Touch ID",
+                Some(_) => "the password of the Mac",
+                None => {
+                    let why = "there is no Secure Enclave, or this Mac has no password";
+                    return Err(format!("does not work, because {why} ({})", last_error()));
+                }
+            };
+            println!("    with {way}");
+
+            step("2. Making a key. Nobody should be asked.");
+            let (key, public_key) = Chip.create().map_err(|failure| {
+                let why = format!("no key could be made ({failure:?}, {})", last_error());
+                format!("does not work, because {why}")
+            })?;
+            println!("    made, its block has {} bytes", key.len());
+
+            step("3. Signing two messages. SAY YES, and count how often you are asked.");
+            println!("   The words should be: \"zerohead is trying to use the approval key once\"");
             let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
-            let signed = Chip.sign(&key, "try the approval key", &messages).unwrap();
-            assert!(crate::sealed::verify(&public_key, &messages, &signed));
-            let again = Chip.sign(&key, "be cancelled", &messages);
-            assert_eq!(again, Err(Failure::Cancelled));
+            let start = std::time::Instant::now();
+            let signed = match Chip.sign(&key, "use the approval key once", &messages) {
+                Ok(signed) => signed,
+                Err(Failure::Cancelled) => {
+                    let what = "a question was answered with no. Run it again";
+                    return Err(format!(
+                        "is not known yet, because {what} ({})",
+                        last_error()
+                    ));
+                }
+                Err(failure) => {
+                    let why = format!("it does not sign ({failure:?}, {})", last_error());
+                    return Err(format!("does not work, because {why}"));
+                }
+            };
+            if !crate::sealed::verify(&public_key, &messages, &signed) {
+                return Err("does not work, because a signature is wrong".to_owned());
+            }
+            println!("    both are right, after {:.1?}", start.elapsed());
+            // Only the person knows: the system does not tell a program that it asked again.
+            print!("    How often were you asked just now? Type the number and press Enter: ");
+            let _ = std::io::stdout().flush();
+            let mut typed = String::new();
+            let _ = std::io::stdin().read_line(&mut typed);
+            let typed = typed.trim();
+
+            step("4. The last question. CANCEL THIS ONE.");
+            let no = match Chip.sign(&key, "be cancelled", &messages) {
+                Err(Failure::Cancelled) => Ok(()),
+                Ok(_) => Err("the last question was answered with yes or never came".to_owned()),
+                Err(failure) => Err(format!(
+                    "a no is not understood ({failure:?}, {})",
+                    last_error()
+                )),
+            };
+            println!("    {no:?}, {}", last_error());
+
+            let works = format!("works with {way}");
+            match (typed, no) {
+                (_, Err(what)) => Err(format!("{works}, but {what}")),
+                ("1", Ok(())) => Ok(format!("{works}, and one yes is enough for two entries")),
+                (times, Ok(())) => Err(format!(
+                    "{works}, but asked \"{times}\" times for two entries instead of once"
+                )),
+            }
         }
     }
 }

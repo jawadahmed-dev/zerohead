@@ -4,39 +4,61 @@
 //! the call and comes with its length, or to text that ends with a NUL. It keeps none of them.
 #![allow(unsafe_code)]
 
+use std::ffi::c_void;
+use std::fmt::Display;
+
 use windows::Security::Credentials::KeyCredentialManager;
 use windows_sys::Win32::Foundation::{
-    E_INVALIDARG, NTE_AUTHENTICATION_IGNORED, NTE_BAD_FLAGS, NTE_BAD_KEYSET, NTE_BAD_TYPE,
-    NTE_INVALID_PARAMETER, NTE_NO_KEY, NTE_NOT_FOUND, NTE_NOT_SUPPORTED, NTE_USER_CANCELLED,
-    SCARD_W_CANCELLED_BY_USER, SCARD_W_CHV_BLOCKED, TPM_20_E_LOCKOUT, TPM_E_DEFEND_LOCK_RUNNING,
+    E_INVALIDARG, E_NOTIMPL, NTE_AUTHENTICATION_IGNORED, NTE_BAD_DATA, NTE_BAD_FLAGS,
+    NTE_BAD_KEYSET, NTE_BAD_LEN, NTE_BAD_TYPE, NTE_INVALID_PARAMETER, NTE_NO_KEY, NTE_NOT_FOUND,
+    NTE_NOT_SUPPORTED, NTE_USER_CANCELLED, SCARD_W_CANCELLED_BY_USER, SCARD_W_CHV_BLOCKED,
+    TPM_20_E_LOCKOUT, TPM_E_DEFEND_LOCK_RUNNING,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_OAEP_PADDING_INFO, BCRYPT_RSA_ALGORITHM, BCRYPT_RSAPUBLIC_BLOB, BCRYPT_SHA256_ALGORITHM,
     MS_NGC_KEY_STORAGE_PROVIDER, NCRYPT_ALLOW_DECRYPT_FLAG, NCRYPT_ALLOW_KEY_IMPORT_FLAG,
     NCRYPT_ALLOW_SIGNING_FLAG, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_USAGE_PROPERTY,
-    NCRYPT_LENGTH_PROPERTY, NCRYPT_PAD_OAEP_FLAG, NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY,
-    NCRYPT_SILENT_FLAG, NCRYPT_USE_CONTEXT_PROPERTY, NCRYPT_WINDOW_HANDLE_PROPERTY,
-    NCryptCreatePersistedKey, NCryptDecrypt, NCryptDeleteKey, NCryptEncrypt, NCryptExportKey,
-    NCryptFinalizeKey, NCryptFreeObject, NCryptGetProperty, NCryptOpenKey,
-    NCryptOpenStorageProvider, NCryptSetProperty,
+    NCRYPT_LENGTH_PROPERTY, NCRYPT_PAD_OAEP_FLAG, NCRYPT_PAD_PKCS1_FLAG,
+    NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY, NCRYPT_SILENT_FLAG, NCRYPT_USE_CONTEXT_PROPERTY,
+    NCRYPT_WINDOW_HANDLE_PROPERTY, NCryptCreatePersistedKey, NCryptDecrypt, NCryptDeleteKey,
+    NCryptEncrypt, NCryptExportKey, NCryptFinalizeKey, NCryptFreeObject, NCryptGetProperty,
+    NCryptOpenKey, NCryptOpenStorageProvider, NCryptSetProperty,
 };
 use windows_sys::core::{HRESULT, PCWSTR, w};
 use zeroize::Zeroizing;
 
-use super::Hello;
+use super::{Hello, Silently};
+use crate::file::Padding;
 use crate::helper::Ask;
 use crate::protocol::{Detail, Failure};
 use crate::sealed::SealingKey;
 
+/// A property of a key, with its name to read.
+#[derive(Clone, Copy)]
+struct Property(&'static str, PCWSTR);
+
+const LENGTH: Property = Property("Length", NCRYPT_LENGTH_PROPERTY);
+const KEY_USAGE: Property = Property("Key Usage", NCRYPT_KEY_USAGE_PROPERTY);
+const WINDOW: Property = Property("HWND Handle", NCRYPT_WINDOW_HANDLE_PROPERTY);
+const CONTEXT: Property = Property("Use Context", NCRYPT_USE_CONTEXT_PROPERTY);
+const GESTURE: Property = Property(
+    "PinCacheIsGestureRequired",
+    NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY,
+);
 /// `NCRYPT_NGC_CACHE_TYPE_PROPERTY`, and its name on older versions. In no public header, see
 /// `hello.rs`.
-const CACHE_TYPE: [PCWSTR; 2] = [w!("NgcCacheType"), w!("NgcCacheTypeProperty")];
+const CACHE_TYPE: [Property; 2] = [
+    Property("NgcCacheType", w!("NgcCacheType")),
+    Property("NgcCacheTypeProperty", w!("NgcCacheTypeProperty")),
+];
 /// `NCRYPT_NGC_CACHE_TYPE_PROPERTY_AUTH_MANDATORY_FLAG`: every use asks.
 const AUTH_MANDATORY: u32 = 1;
 const RSA_BITS: u32 = 2048;
 const RSA_BYTES: usize = RSA_BITS as usize / 8;
 /// `ERROR_CANCELLED` as an HRESULT.
 const CANCELLED: HRESULT = 0x8007_04C7_u32 as HRESULT;
+/// `ERROR_NOT_SUPPORTED` as an HRESULT.
+const NOT_SUPPORTED: HRESULT = 0x8007_0032_u32 as HRESULT;
 
 pub(crate) struct WindowsHello;
 
@@ -63,7 +85,7 @@ impl Hello for WindowsHello {
         let name = full_name(name)?;
         let mut key = 0;
         // SAFETY: see the top of this file. A key of this name makes it fail.
-        said(unsafe {
+        said("NCryptCreatePersistedKey", unsafe {
             NCryptCreatePersistedKey(
                 storage.0,
                 &mut key,
@@ -74,15 +96,15 @@ impl Hello for WindowsHello {
             )
         })?;
         let key = Handle(key);
-        key.set(NCRYPT_LENGTH_PROPERTY, RSA_BITS)?;
+        key.set(LENGTH, RSA_BITS)?;
         // Only decrypting is needed. The pair is what is known to be taken.
         let usage = NCRYPT_ALLOW_DECRYPT_FLAG | NCRYPT_ALLOW_SIGNING_FLAG;
-        key.set(NCRYPT_KEY_USAGE_PROPERTY, usage)?;
+        key.set(KEY_USAGE, usage)?;
         key.set(CACHE_TYPE[0], AUTH_MANDATORY)
             .or_else(|_| key.set(CACHE_TYPE[1], AUTH_MANDATORY))?;
         key.show(ask)?;
         // SAFETY: the key is open. This asks the person.
-        said(unsafe { NCryptFinalizeKey(key.0, 0) })?;
+        said("NCryptFinalizeKey", unsafe { NCryptFinalizeKey(key.0, 0) })?;
         key.asks_each_time()?;
         key.public()
     }
@@ -93,51 +115,70 @@ impl Hello for WindowsHello {
         key.public()
     }
 
-    fn wrap(&self, name: &str, key: &SealingKey) -> Result<Vec<u8>, Failure> {
+    fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure> {
         let to = open(name, NCRYPT_SILENT_FLAG)?;
+        let (info, flag) = padding_for(padding);
         let mut wrapped = vec![0; RSA_BYTES];
         let mut length = 0;
         // SAFETY: see the top of this file.
-        said(unsafe {
+        let status = unsafe {
             NCryptEncrypt(
                 to.0,
                 key.as_ptr(),
                 key.len() as u32,
-                std::ptr::from_ref(&OAEP).cast(),
+                info,
                 wrapped.as_mut_ptr(),
                 wrapped.len() as u32,
                 &mut length,
-                NCRYPT_PAD_OAEP_FLAG | NCRYPT_SILENT_FLAG,
+                flag | NCRYPT_SILENT_FLAG,
             )
-        })?;
+        };
+        said(format_args!("NCryptEncrypt with {padding:?}"), status)?;
         wrapped.truncate(length as usize);
         Ok(wrapped)
     }
 
     /// Windows has to refuse, and not because it cannot do this at all.
-    fn would_ask(&self, name: &str, wrapped: &[u8]) -> bool {
+    fn unwrap_silently(&self, name: &str, wrapped: &[u8], padding: Padding) -> Silently {
         let Ok(key) = open(name, NCRYPT_SILENT_FLAG) else {
-            return false;
+            return Silently::CannotDo;
         };
-        let (status, _) = key.decrypt(wrapped, NCRYPT_SILENT_FLAG);
-        status < 0
-            && !matches!(
-                status,
-                NTE_NOT_SUPPORTED
-                    | NTE_BAD_FLAGS
-                    | NTE_BAD_TYPE
-                    | NTE_INVALID_PARAMETER
-                    | E_INVALIDARG
-            )
+        let (status, _) = key.decrypt(wrapped, padding, NCRYPT_SILENT_FLAG);
+        heard(
+            format_args!("NCryptDecrypt with {padding:?}, where no question may be shown"),
+            status,
+        );
+        match status {
+            0.. => Silently::Worked,
+            NTE_NOT_SUPPORTED
+            | NOT_SUPPORTED
+            | E_NOTIMPL
+            | NTE_BAD_FLAGS
+            | NTE_BAD_TYPE
+            | NTE_BAD_DATA
+            | NTE_BAD_LEN
+            | NTE_INVALID_PARAMETER
+            | E_INVALIDARG => Silently::CannotDo,
+            _ => Silently::Refused,
+        }
     }
 
-    fn unwrap(&self, name: &str, wrapped: &[u8], ask: &Ask<'_>) -> Result<SealingKey, Failure> {
+    fn unwrap(
+        &self,
+        name: &str,
+        wrapped: &[u8],
+        padding: Padding,
+        ask: &Ask<'_>,
+    ) -> Result<SealingKey, Failure> {
         let key = open(name, 0)?;
         key.asks_each_time()?;
         key.show(ask)?;
-        key.set(NCRYPT_PIN_CACHE_IS_GESTURE_REQUIRED_PROPERTY, 1)?;
-        let (status, bytes) = key.decrypt(wrapped, 0);
-        said(status)?;
+        key.set(GESTURE, 1)?;
+        let (status, bytes) = key.decrypt(wrapped, padding, 0);
+        said(
+            format_args!("NCryptDecrypt with {padding:?} and a question"),
+            status,
+        )?;
         let bytes = bytes.as_slice().try_into();
         bytes
             .map(Zeroizing::new)
@@ -150,7 +191,9 @@ impl Hello for WindowsHello {
         };
         // SAFETY: the key is open. Deleting it also lets the handle go, so it must not be let go
         // again then. Nothing more can be done when it fails: without our file the key is of no use.
-        if unsafe { NCryptDeleteKey(key.0, NCRYPT_SILENT_FLAG) } >= 0 {
+        let status = unsafe { NCryptDeleteKey(key.0, NCRYPT_SILENT_FLAG) };
+        heard("NCryptDeleteKey", status);
+        if status >= 0 {
             std::mem::forget(key);
         }
     }
@@ -162,21 +205,33 @@ const OAEP: BCRYPT_OAEP_PADDING_INFO = BCRYPT_OAEP_PADDING_INFO {
     cbLabel: 0,
 };
 
+/// What `ncrypt.dll` wants to know about a padding, and its flag.
+fn padding_for(padding: Padding) -> (*const c_void, NCRYPT_FLAGS) {
+    match padding {
+        Padding::Oaep => (std::ptr::from_ref(&OAEP).cast(), NCRYPT_PAD_OAEP_FLAG),
+        Padding::Pkcs1 => (std::ptr::null(), NCRYPT_PAD_PKCS1_FLAG),
+    }
+}
+
 impl Handle {
-    fn set(&self, property: PCWSTR, value: u32) -> Result<(), Failure> {
+    fn set(&self, property: Property, value: u32) -> Result<(), Failure> {
         self.set_bytes(property, &value.to_ne_bytes())
     }
 
-    fn set_bytes(&self, property: PCWSTR, value: &[u8]) -> Result<(), Failure> {
+    fn set_bytes(&self, property: Property, value: &[u8]) -> Result<(), Failure> {
+        let Property(name, property) = property;
         // SAFETY: see the top of this file.
-        said(unsafe { NCryptSetProperty(self.0, property, value.as_ptr(), value.len() as u32, 0) })
+        let status =
+            unsafe { NCryptSetProperty(self.0, property, value.as_ptr(), value.len() as u32, 0) };
+        said(format_args!("set \"{name}\""), status)
     }
 
-    fn get(&self, property: PCWSTR) -> Result<u32, Failure> {
+    fn get(&self, property: Property) -> Result<u32, Failure> {
+        let Property(name, property) = property;
         let mut value = [0; 4];
         let mut length = 0;
         // SAFETY: see the top of this file.
-        said(unsafe {
+        let status = unsafe {
             NCryptGetProperty(
                 self.0,
                 property,
@@ -185,29 +240,32 @@ impl Handle {
                 &mut length,
                 0,
             )
-        })?;
-        Ok(u32::from_ne_bytes(value))
+        };
+        let value = u32::from_ne_bytes(value);
+        if status >= 0 {
+            heard(format_args!("read \"{name}\", which is {value:#x}"), status);
+            return Ok(value);
+        }
+        said(format_args!("read \"{name}\""), status)?;
+        Err(Failure::Failed(Detail::System))
     }
 
     /// What stands in the question, and the window it stands in front of.
     fn show(&self, ask: &Ask<'_>) -> Result<(), Failure> {
         if let Some(window) = ask.window {
             // It still asks when the window is gone, only somewhere else.
-            let _ = self.set_bytes(
-                NCRYPT_WINDOW_HANDLE_PROPERTY,
-                &(window as usize).to_ne_bytes(),
-            );
+            let _ = self.set_bytes(WINDOW, &(window as usize).to_ne_bytes());
         }
-        let words = wide(&format!("zerohead is trying to {}.", ask.reason));
+        let words = wide(&sentence(ask));
         let bytes: Vec<u8> = words.iter().flat_map(|unit| unit.to_ne_bytes()).collect();
         // Never a question that does not say what it is about.
-        self.set_bytes(NCRYPT_USE_CONTEXT_PROPERTY, &bytes)
+        self.set_bytes(CONTEXT, &bytes)
     }
 
     /// A key of our name that lets itself be used without a question, or that was brought here
     /// from outside so that somebody may know it, is not the one we made.
     fn asks_each_time(&self) -> Result<(), Failure> {
-        let usage = self.get(NCRYPT_KEY_USAGE_PROPERTY)?;
+        let usage = self.get(KEY_USAGE)?;
         let cache = self
             .get(CACHE_TYPE[0])
             .or_else(|_| self.get(CACHE_TYPE[1]))?;
@@ -222,7 +280,7 @@ impl Handle {
         let mut blob = vec![0; 1024];
         let mut length = 0;
         // SAFETY: see the top of this file.
-        said(unsafe {
+        said("NCryptExportKey, of the public half", unsafe {
             NCryptExportKey(
                 self.0,
                 0,
@@ -239,7 +297,13 @@ impl Handle {
     }
 
     /// What Windows answered, and what came out.
-    fn decrypt(&self, wrapped: &[u8], flags: NCRYPT_FLAGS) -> (HRESULT, Zeroizing<Vec<u8>>) {
+    fn decrypt(
+        &self,
+        wrapped: &[u8],
+        padding: Padding,
+        flags: NCRYPT_FLAGS,
+    ) -> (HRESULT, Zeroizing<Vec<u8>>) {
+        let (info, flag) = padding_for(padding);
         let mut out = Zeroizing::new(vec![0; RSA_BYTES]);
         let mut length = 0;
         // SAFETY: see the top of this file.
@@ -248,11 +312,11 @@ impl Handle {
                 self.0,
                 wrapped.as_ptr(),
                 wrapped.len() as u32,
-                std::ptr::from_ref(&OAEP).cast(),
+                info,
                 out.as_mut_ptr(),
                 out.len() as u32,
                 &mut length,
-                NCRYPT_PAD_OAEP_FLAG | flags,
+                flag | flags,
             )
         };
         out.truncate(length as usize);
@@ -263,7 +327,9 @@ impl Handle {
 fn storage() -> Result<Handle, Failure> {
     let mut storage = 0;
     // SAFETY: see the top of this file.
-    said(unsafe { NCryptOpenStorageProvider(&mut storage, MS_NGC_KEY_STORAGE_PROVIDER, 0) })?;
+    said("NCryptOpenStorageProvider", unsafe {
+        NCryptOpenStorageProvider(&mut storage, MS_NGC_KEY_STORAGE_PROVIDER, 0)
+    })?;
     Ok(Handle(storage))
 }
 
@@ -272,7 +338,9 @@ fn open(name: &str, flags: NCRYPT_FLAGS) -> Result<Handle, Failure> {
     let name = full_name(name)?;
     let mut key = 0;
     // SAFETY: see the top of this file.
-    said(unsafe { NCryptOpenKey(storage.0, &mut key, name.as_ptr(), 0, flags) })?;
+    said("NCryptOpenKey", unsafe {
+        NCryptOpenKey(storage.0, &mut key, name.as_ptr(), 0, flags)
+    })?;
     Ok(Handle(key))
 }
 
@@ -287,7 +355,21 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-fn said(status: HRESULT) -> Result<(), Failure> {
+fn sentence(ask: &Ask<'_>) -> String {
+    format!("zerohead is trying to {}.", ask.reason)
+}
+
+/// Only for `windows_hello_asks`, which says what Windows answered to each call. Outside of tests
+/// this does nothing, and nothing secret is ever given to it.
+fn heard(call: impl Display, status: HRESULT) {
+    #[cfg(test)]
+    tests::heard(&call.to_string(), status);
+    #[cfg(not(test))]
+    let _ = (call, status);
+}
+
+fn said(call: impl Display, status: HRESULT) -> Result<(), Failure> {
+    heard(call, status);
     match status {
         0.. => Ok(()),
         NTE_USER_CANCELLED | NTE_AUTHENTICATION_IGNORED | SCARD_W_CANCELLED_BY_USER | CANCELLED => {
@@ -303,38 +385,214 @@ fn said(status: HRESULT) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::path::Path;
 
+    use windows_sys::Win32::Foundation::{NTE_SILENT_CONTEXT, NTE_UI_REQUIRED};
+    use windows_sys::Win32::Security::Cryptography::{
+        NCRYPT_IMPL_HARDWARE_FLAG, NCRYPT_IMPL_SOFTWARE_FLAG, NCRYPT_IMPL_TYPE_PROPERTY,
+        NCRYPT_IMPL_VIRTUAL_ISOLATION_FLAG,
+    };
+
     use super::*;
-    use crate::file::Bytes;
-    use crate::hello::HelloKeys;
+    use crate::file::{Bytes, KeyFile, Protection};
+    use crate::hello::{HelloKeys, name_for};
     use crate::helper::SystemKeys as _;
+
+    const ASK: Ask<'_> = Ask {
+        reason: "use the approval key once",
+        window: None,
+    };
+    const AGAIN: &str = "is not known yet, because a question was answered with no. Run it again";
+
+    thread_local! {
+        /// What Windows refused, for the last line.
+        static REFUSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn heard(call: &str, status: HRESULT) {
+        let meaning = match status {
+            0.. => "",
+            NTE_SILENT_CONTEXT => " NTE_SILENT_CONTEXT, it would have to ask",
+            NTE_UI_REQUIRED => " NTE_UI_REQUIRED, it would have to ask",
+            NTE_USER_CANCELLED => " NTE_USER_CANCELLED",
+            NTE_NOT_SUPPORTED => " NTE_NOT_SUPPORTED",
+            NTE_INVALID_PARAMETER => " NTE_INVALID_PARAMETER",
+            NTE_BAD_FLAGS => " NTE_BAD_FLAGS",
+            NTE_BAD_DATA => " NTE_BAD_DATA",
+            NTE_BAD_KEYSET | NTE_NO_KEY | NTE_NOT_FOUND => " no such key",
+            _ => "",
+        };
+        println!("    {call}: {status:#010x}{meaning}");
+        // Looking for a key that is not there is a part of every run.
+        if status < 0 && !matches!(status, NTE_BAD_KEYSET | NTE_NO_KEY | NTE_NOT_FOUND) {
+            REFUSED.with_borrow_mut(|all| all.push(format!("{call}: {status:#010x}{meaning}")));
+        }
+    }
+
+    fn refused() -> String {
+        match REFUSED.take() {
+            all if all.is_empty() => "no call says why".to_owned(),
+            all => format!("Windows answered [{}]", all.join("; ")),
+        }
+    }
+
+    fn step(text: &str) {
+        println!("\n{text}");
+    }
+
+    /// Takes the key away in every case, also when the test breaks off.
+    struct Clean(String);
+
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            step("Taking the key away again, if there is one.");
+            WindowsHello.delete(&self.0);
+        }
+    }
 
     /// Asks a person, so it never runs by itself. On a Windows PC with Hello set up:
     /// `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`
+    ///
+    /// It goes the way of the app, says what Windows answered to each call, and ends with one line
+    /// that says what this PC can do. Nothing in what it writes is secret.
     #[test]
     #[ignore = "needs a person at a Windows PC with Windows Hello"]
     fn windows_hello_asks() {
-        println!("Say yes to two questions of Windows Hello, and close the third.");
-        println!("Each has to say what zerohead is trying to do.");
-        let keys = HelloKeys::new(WindowsHello);
-        assert!(keys.way().is_some(), "Windows Hello is not set up here");
-        let ask = Ask {
-            reason: "use the approval key once",
-            window: None,
-        };
-        let path = Path::new("zerohead-presence-test");
-        let (file, _) = keys.create(path, &ask).expect(
-            "no key: this Windows does not take OAEP here, or its key does not ask each time",
+        let version = std::process::Command::new("cmd")
+            .args(["/c", "ver"])
+            .output();
+        let version = version.map_or_else(
+            |error| error.to_string(),
+            |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
         );
-        let key = file.key().unwrap();
-        let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
-        let signed = keys.sign(&file.protection, &key, &messages, &ask).unwrap();
-        assert!(crate::sealed::verify(&key, &messages, &signed));
-        let closed = keys.sign(&file.protection, &key, &messages, &ask);
+        println!("\n{version}");
+        println!("Say yes to each question of Windows Hello, until this window says otherwise.");
+        println!(
+            "Each one should have these words in it: \"{}\"",
+            sentence(&ASK)
+        );
+        println!("If one has other words or none, please say so.");
+
+        let path = Path::new("zerohead-presence-test");
+        let clean = Clean(name_for(path));
+        let result = go_through_it(path, &clean.0);
+        drop(clean);
+        let (Ok(line) | Err(line)) = &result;
+        println!("\nThis PC: Windows Hello {line}.\n");
+        assert!(result.is_ok(), "see the line above");
+    }
+
+    /// The rest of the sentence "Windows Hello …".
+    fn go_through_it(path: &Path, name: &str) -> Result<String, String> {
+        let keys = HelloKeys::new(WindowsHello);
+        step("1. Is it set up?");
+        if keys.way().is_none() {
+            return Err("does not work, because no PIN is set up for it".to_owned());
+        }
+        println!("    yes");
+
+        step("2. Making a key, as the app does. SAY YES. There should be one question.");
+        let file = match keys.create(path, &ASK) {
+            Ok((file, _)) => file,
+            Err(Failure::Cancelled) => return Err(AGAIN.to_owned()),
+            Err(failure) => {
+                let why = format!("no key could be made ({failure:?}, {})", refused());
+                return Err(format!("does not work, because {why}. {}", by_hand(name)));
+            }
+        };
+        println!("    a key was made. {}", chip(name));
+        let Protection::Hello { padding, .. } = &file.protection else {
+            return Err("does not work, because the file is not of its kind".to_owned());
+        };
+        let works = match padding {
+            Padding::Oaep => "works with OAEP",
+            Padding::Pkcs1 => "works with PKCS#1 v1.5",
+        };
+        refused();
+
+        step("3. Signing two messages with it. SAY YES. There should be one question.");
+        match sign(&keys, &file) {
+            Ok(true) => println!("    both signatures are right"),
+            Ok(false) => return Err("does not work, because a signature is wrong".to_owned()),
+            Err(Failure::Cancelled) => return Err(AGAIN.to_owned()),
+            Err(failure) => {
+                let why = format!("the key does not open ({failure:?}, {})", refused());
+                return Err(format!("does not work, because {why}. {}", by_hand(name)));
+            }
+        }
+
+        step("4. The last question. CLOSE THIS ONE, or press Cancel.");
+        match sign(&keys, &file) {
+            Err(Failure::Cancelled) => println!("    understood as a no"),
+            Ok(_) => {
+                let what = "the last question was answered with yes or never came";
+                return Err(format!("{works}, but {what}"));
+            }
+            Err(failure) => {
+                let what = format!("a no is not understood ({failure:?}, {})", refused());
+                return Err(format!("{works}, but {what}"));
+            }
+        }
+
+        step("5. Forgetting the key. Nobody should be asked.");
         keys.forget(&file.protection);
-        assert_eq!(closed, Err(Failure::Cancelled));
-        let gone = Err(Failure::Failed(Detail::Gone));
-        assert_eq!(keys.check(&file.protection), gone);
+        match keys.check(&file.protection) {
+            Err(Failure::Failed(Detail::Gone)) => Ok(works.to_owned()),
+            other => Err(format!("{works}, but its key is still there ({other:?})")),
+        }
+    }
+
+    fn sign(keys: &HelloKeys<WindowsHello>, file: &KeyFile) -> Result<bool, Failure> {
+        let key = file.key().ok_or(Failure::Failed(Detail::Damaged))?;
+        let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
+        let signed = keys.sign(&file.protection, &key, &messages, &ASK)?;
+        Ok(crate::sealed::verify(&key, &messages, &signed))
+    }
+
+    /// Goes on where the app gives up, in case it only takes an answer for something else: does
+    /// each padding work when the person is asked?
+    fn by_hand(name: &str) -> String {
+        step("This is where the app gives up. Each way by hand now. SAY YES each time.");
+        if WindowsHello.public_key(name).is_err() {
+            WindowsHello.delete(name);
+            if let Err(failure) = WindowsHello.create(name, &ASK) {
+                return format!("By hand no key can be made either ({failure:?})");
+            }
+            println!("    a key was made. {}", chip(name));
+        }
+        let secret: SealingKey = Zeroizing::new(crate::sealed::random());
+        let answers = [Padding::Oaep, Padding::Pkcs1].map(|padding| {
+            let opened = WindowsHello
+                .wrap(name, &secret, padding)
+                .and_then(|wrapped| WindowsHello.unwrap(name, &wrapped, padding, &ASK));
+            let answer = match opened {
+                Ok(opened) if *opened == *secret => "works".to_owned(),
+                Ok(_) => "gives something else".to_owned(),
+                Err(failure) => format!("does not work ({failure:?})"),
+            };
+            format!("{padding:?} {answer}")
+        });
+        format!("By hand and with a question, {}", answers.join(" and "))
+    }
+
+    fn chip(name: &str) -> String {
+        let property = Property("Impl Type", NCRYPT_IMPL_TYPE_PROPERTY);
+        let of_key = open(name, NCRYPT_SILENT_FLAG).and_then(|key| key.get(property));
+        let flags = of_key.or_else(|_| storage().and_then(|storage| storage.get(property)));
+        let Ok(flags) = flags else {
+            return "Windows does not say whether it is in a TPM.".to_owned();
+        };
+        let mut kinds = Vec::new();
+        for (flag, kind) in [
+            (NCRYPT_IMPL_HARDWARE_FLAG, "in hardware, so in a TPM"),
+            (NCRYPT_IMPL_SOFTWARE_FLAG, "in software"),
+            (NCRYPT_IMPL_VIRTUAL_ISOLATION_FLAG, "kept apart by VBS"),
+        ] {
+            if flags & flag != 0 {
+                kinds.push(kind);
+            }
+        }
+        format!("Windows says it is [{}] ({flags:#x}).", kinds.join(", "))
     }
 }

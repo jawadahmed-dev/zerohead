@@ -79,8 +79,9 @@ pub(crate) enum Protection {
         /// The SHA-256 of the credential's public key. It shows without a prompt that Windows
         /// Hello was reset and the credential is another one now.
         credential: Bytes,
-        /// The key that `sealed` is encrypted with, for the credential alone (RSA-OAEP).
+        /// The key that `sealed` is encrypted with, for the credential alone.
         wrapped: Bytes,
+        padding: Padding,
         nonce: Bytes,
         sealed: Bytes,
     },
@@ -88,6 +89,16 @@ pub(crate) enum Protection {
         /// What CryptoKit calls the key's data representation: encrypted, for this Mac's chip.
         key: Bytes,
     },
+}
+
+/// How a key is encrypted for a key of Windows Hello (`hello.rs`). There is no third way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Padding {
+    /// RSA-OAEP with SHA-256.
+    Oaep,
+    /// RSAES-PKCS1-v1_5.
+    Pkcs1,
 }
 
 /// Wrong passwords since the last right one.
@@ -162,6 +173,7 @@ impl Protection {
                 name,
                 credential,
                 wrapped,
+                padding,
                 ..
             } => {
                 add(b"hello");
@@ -169,6 +181,10 @@ impl Protection {
                 add(name.as_bytes());
                 add(&credential.0);
                 add(&wrapped.0);
+                add(match padding {
+                    Padding::Oaep => b"oaep",
+                    Padding::Pkcs1 => b"pkcs1",
+                });
             }
             Self::Enclave { .. } => {
                 add(b"enclave");
@@ -386,18 +402,20 @@ mod tests {
 
     #[test]
     fn what_a_key_is_bound_to_differs_in_every_part() {
-        let hello = |name: &str, wrapped: &[u8]| Protection::Hello {
+        let hello = |name: &str, wrapped: &[u8], padding| Protection::Hello {
             name: name.to_owned(),
             credential: Bytes(vec![1; 32]),
             wrapped: Bytes(wrapped.to_vec()),
+            padding,
             nonce: Bytes::default(),
             sealed: Bytes::default(),
         };
         let all = [
             password_file(3).protection.bound_to(&[4; 65]),
             password_file(3).protection.bound_to(&[5; 65]),
-            hello("a", b"bc").bound_to(&[4; 65]),
-            hello("ab", b"c").bound_to(&[4; 65]),
+            hello("a", b"bc", Padding::Oaep).bound_to(&[4; 65]),
+            hello("ab", b"c", Padding::Oaep).bound_to(&[4; 65]),
+            hello("ab", b"c", Padding::Pkcs1).bound_to(&[4; 65]),
             Protection::Enclave {
                 key: Bytes::default(),
             }

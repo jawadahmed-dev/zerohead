@@ -23,11 +23,16 @@
 //! **What is not documented.** Microsoft names this storage and its properties for the words and the
 //! window. That a key asks for every use is set with a property (`NgcCacheType`) that is in no public
 //! header we found. `KeePassWinHello` uses it the same way, and the names of the keys are built as it
-//! does (<https://github.com/sirAndros/KeePassWinHello>). It decrypts with PKCS#1 v1.5, and that this
-//! storage also takes OAEP is not known from any page. So nothing of it is believed:
+//! does (<https://github.com/sirAndros/KeePassWinHello>). So nothing of it is believed:
 //! [`HelloKeys::make`] tries to decrypt without a question, and only when Windows refuses that, and
 //! for no other reason that we know, does a key depend on it. Otherwise Hello counts as
 //! `unavailable`, and the person gets an approval password.
+//!
+//! **Two paddings.** That this storage takes RSA-OAEP is not known from any page. `KeePassWinHello`
+//! uses PKCS#1 v1.5, so that one is tried when OAEP is not taken, and the file says which it is.
+//! v1.5 is known for attacks that learn a secret from how thousands of changed messages are
+//! answered. They are no danger here: every decryption needs a yes of the person, so nobody can ask
+//! thousands of times, and whoever gets one yes has the key at once and needs no attack.
 //!
 //! **Another program of this user** can open the same Hello key by its name and ask with words of its
 //! choice, because Windows keeps these keys for a user and not for a program. It cannot do so
@@ -48,7 +53,7 @@ use p256::ecdsa::SigningKey;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
-use crate::file::{Bytes, Key, KeyFile, Protection};
+use crate::file::{Bytes, Key, KeyFile, Padding, Protection};
 use crate::helper::{Ask, SystemKeys};
 use crate::protocol::{Detail, Failure, Signature, Way};
 use crate::sealed::{self, SealingKey};
@@ -67,16 +72,33 @@ pub(crate) trait Hello {
     fn public_key(&self, name: &str) -> Result<Vec<u8>, Failure>;
 
     /// Encrypts for the key. Asks nobody.
-    fn wrap(&self, name: &str, key: &SealingKey) -> Result<Vec<u8>, Failure>;
+    fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure>;
 
-    /// Whether decrypting would ask the person. Asks nobody.
-    fn would_ask(&self, name: &str, wrapped: &[u8]) -> bool;
+    /// Tries to decrypt where no question may be shown.
+    fn unwrap_silently(&self, name: &str, wrapped: &[u8], padding: Padding) -> Silently;
 
     /// Asks the person.
-    fn unwrap(&self, name: &str, wrapped: &[u8], ask: &Ask<'_>) -> Result<SealingKey, Failure>;
+    fn unwrap(
+        &self,
+        name: &str,
+        wrapped: &[u8],
+        padding: Padding,
+        ask: &Ask<'_>,
+    ) -> Result<SealingKey, Failure>;
 
     /// Asks nobody, and does nothing when there is no such key.
     fn delete(&self, name: &str);
+}
+
+/// What came of decrypting without a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Silently {
+    /// It needs the person, as it should.
+    Refused,
+    /// This storage cannot do it at all.
+    CannotDo,
+    /// The key does not ask, so it protects nothing.
+    Worked,
 }
 
 pub(crate) struct HelloKeys<H> {
@@ -96,16 +118,25 @@ impl<H: Hello> HelloKeys<H> {
         };
         let credential = self.hello.create(name, ask).map_err(or_password)?;
         let with: SealingKey = Zeroizing::new(sealed::random());
-        let wrapped = self.hello.wrap(name, &with).map_err(or_password)?;
-        if !self.hello.would_ask(name, &wrapped) {
+        let mut taken = [Padding::Oaep, Padding::Pkcs1]
+            .into_iter()
+            .filter_map(|padding| {
+                let wrapped = self.hello.wrap(name, &with, padding).ok()?;
+                match self.hello.unwrap_silently(name, &wrapped, padding) {
+                    Silently::CannotDo => None,
+                    answer => Some((padding, wrapped, answer)),
+                }
+            });
+        let Some((padding, wrapped, Silently::Refused)) = taken.next() else {
             return Err(Failure::Unavailable);
-        }
+        };
         let key = sealed::new_key();
         let public_key = sealed::public_key(&key);
         let mut protection = Protection::Hello {
             name: name.to_owned(),
             credential: Bytes(Sha256::digest(&credential).to_vec()),
             wrapped: Bytes(wrapped),
+            padding,
             nonce: Bytes::default(),
             sealed: Bytes::default(),
         };
@@ -181,6 +212,7 @@ impl<H: Hello> SystemKeys for HelloKeys<H> {
         let Protection::Hello {
             name,
             wrapped,
+            padding,
             nonce,
             sealed,
             ..
@@ -188,7 +220,7 @@ impl<H: Hello> SystemKeys for HelloKeys<H> {
         else {
             return Err(Failure::Failed(Detail::Gone));
         };
-        let with = self.hello.unwrap(name, &wrapped.0, ask)?;
+        let with = self.hello.unwrap(name, &wrapped.0, *padding, ask)?;
         let bound = protection.bound_to(public_key);
         let key = sealed::open(&with, nonce, sealed, &bound, public_key)
             .ok_or(Failure::Failed(Detail::Damaged))?;
@@ -213,12 +245,13 @@ pub(crate) mod tests {
     use super::*;
 
     /// Windows Hello as far as this code can tell: a key is a number, and what is encrypted for it
-    /// has the number in front.
+    /// has the number and the padding in front.
     #[derive(Clone, Default)]
     pub(crate) struct StandIn {
         pub(crate) off: Rc<Cell<bool>>,
         never_asks: Rc<Cell<bool>>,
-        cannot_encrypt: Rc<Cell<bool>>,
+        cannot_encrypt: Rc<RefCell<Vec<Padding>>>,
+        cannot_decrypt: Rc<RefCell<Vec<Padding>>>,
         pub(crate) says: Rc<RefCell<Option<Failure>>>,
         pub(crate) asked: Rc<RefCell<Vec<String>>>,
         pub(crate) window: Rc<Cell<Option<u64>>>,
@@ -265,21 +298,39 @@ pub(crate) mod tests {
             Ok(self.number(name)?.to_vec())
         }
 
-        fn wrap(&self, name: &str, key: &SealingKey) -> Result<Vec<u8>, Failure> {
-            if self.cannot_encrypt.get() {
+        fn wrap(&self, name: &str, key: &SealingKey, padding: Padding) -> Result<Vec<u8>, Failure> {
+            if self.cannot_encrypt.borrow().contains(&padding) {
                 return Err(Failure::Failed(Detail::System));
             }
-            Ok([self.number(name)?.as_slice(), key.as_slice()].concat())
+            Ok([
+                self.number(name)?.as_slice(),
+                &[padding as u8],
+                key.as_slice(),
+            ]
+            .concat())
         }
 
-        fn would_ask(&self, _: &str, _: &[u8]) -> bool {
-            !self.never_asks.get()
+        fn unwrap_silently(&self, _: &str, _: &[u8], padding: Padding) -> Silently {
+            if self.cannot_decrypt.borrow().contains(&padding) {
+                Silently::CannotDo
+            } else if self.never_asks.get() {
+                Silently::Worked
+            } else {
+                Silently::Refused
+            }
         }
 
-        fn unwrap(&self, name: &str, wrapped: &[u8], ask: &Ask<'_>) -> Result<SealingKey, Failure> {
+        fn unwrap(
+            &self,
+            name: &str,
+            wrapped: &[u8],
+            padding: Padding,
+            ask: &Ask<'_>,
+        ) -> Result<SealingKey, Failure> {
             self.prompt(ask)?;
             let key = wrapped
                 .strip_prefix(&self.number(name)?)
+                .and_then(|rest| rest.strip_prefix(&[padding as u8]))
                 .ok_or(Failure::Failed(Detail::System))?;
             Ok(Zeroizing::new(key.try_into().unwrap()))
         }
@@ -314,16 +365,84 @@ pub(crate) mod tests {
         assert_eq!(hello.credentials(), 0);
     }
 
+    const BOTH: [Padding; 2] = [Padding::Oaep, Padding::Pkcs1];
+
+    fn padding_of(file: &KeyFile) -> Padding {
+        match &file.protection {
+            Protection::Hello { padding, .. } => *padding,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
-    fn a_hello_that_does_not_ask_or_cannot_encrypt_is_no_hello() {
-        for (never_asks, cannot_encrypt) in [(true, false), (false, true)] {
+    fn the_older_padding_is_taken_only_where_oaep_is_not() {
+        let message = [Bytes(b"one".to_vec())];
+        let hello = StandIn::default();
+        let file = create(&HelloKeys::new(hello), "/key").unwrap();
+        assert_eq!(padding_of(&file), Padding::Oaep);
+
+        for refuse in [
+            |hello: &StandIn| hello.cannot_encrypt.borrow_mut().push(Padding::Oaep),
+            |hello: &StandIn| hello.cannot_decrypt.borrow_mut().push(Padding::Oaep),
+        ] {
             let hello = StandIn::default();
-            hello.never_asks.set(never_asks);
-            hello.cannot_encrypt.set(cannot_encrypt);
+            refuse(&hello);
+            let keys = HelloKeys::new(hello.clone());
+            let file = create(&keys, "/key").unwrap();
+            assert_eq!(padding_of(&file), Padding::Pkcs1);
+            assert_eq!(hello.asked.borrow().len(), 1, "still one question");
+            let key = file.key().unwrap();
+            let signed = keys.sign(&file.protection, &key, &message, &ASK).unwrap();
+            assert!(sealed::verify(&key, &message, &signed));
+        }
+    }
+
+    #[test]
+    fn a_hello_that_does_not_ask_or_takes_no_padding_is_no_hello() {
+        for break_it in [
+            |hello: &StandIn| hello.never_asks.set(true),
+            |hello: &StandIn| hello.cannot_encrypt.borrow_mut().extend(BOTH),
+            |hello: &StandIn| hello.cannot_decrypt.borrow_mut().extend(BOTH),
+            |hello: &StandIn| {
+                // The one that is left does not ask.
+                hello.cannot_decrypt.borrow_mut().push(Padding::Oaep);
+                hello.never_asks.set(true);
+            },
+        ] {
+            let hello = StandIn::default();
+            break_it(&hello);
             let made = create(&HelloKeys::new(hello.clone()), "/key");
             assert_eq!(made, Err(Failure::Unavailable));
             assert_eq!(hello.credentials(), 0, "nothing is left");
         }
+    }
+
+    #[test]
+    fn a_file_whose_padding_was_changed_does_not_open() {
+        let hello = StandIn::default();
+        let keys = HelloKeys::new(hello.clone());
+        let mut file = create(&keys, "/key").unwrap();
+        let key = file.key().unwrap();
+        let message = [Bytes(b"one".to_vec())];
+        let sign = |file: &KeyFile| keys.sign(&file.protection, &key, &message, &ASK);
+
+        // Any third one is not read at all.
+        let text = serde_json::to_string(&file).unwrap();
+        assert!(serde_json::from_str::<KeyFile>(&text).is_ok());
+        for other in ["\"none\"", "\"OAEP\"", "null"] {
+            let text = text.replace("\"oaep\"", other);
+            assert!(serde_json::from_str::<KeyFile>(&text).is_err());
+        }
+
+        if let Protection::Hello { padding, .. } = &mut file.protection {
+            *padding = Padding::Pkcs1;
+        }
+        assert_eq!(sign(&file), Err(Failure::Failed(Detail::System)));
+        // Also when the right key comes out: what it opens is bound to the padding.
+        if let Protection::Hello { wrapped, .. } = &mut file.protection {
+            wrapped.0[8] = Padding::Pkcs1 as u8;
+        }
+        assert_eq!(sign(&file), Err(Failure::Failed(Detail::Damaged)));
     }
 
     #[test]
@@ -402,7 +521,7 @@ pub(crate) mod tests {
         let key = file.key().unwrap();
         if let Protection::Hello { name, wrapped, .. } = &mut file.protection {
             let other = Zeroizing::new([7; 32]);
-            wrapped.0 = hello.wrap(name, &other).unwrap();
+            wrapped.0 = hello.wrap(name, &other, Padding::Oaep).unwrap();
         }
         let message = [Bytes(b"one".to_vec())];
         let signed = keys.sign(&file.protection, &key, &message, &ASK);

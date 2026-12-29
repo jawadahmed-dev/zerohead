@@ -5,7 +5,7 @@ A small program that the desktop app starts when it needs a signature for the tr
 | Computer | How the person says yes | Where the key is |
 |---|---|---|
 | Mac with a Secure Enclave | Touch ID, or the Mac's own password | In the chip. The file has an encrypted block that only this chip can use |
-| Windows with Hello | Face, finger or PIN | In the file, encrypted for a key of Windows Hello |
+| Windows with Hello | Face, finger or PIN | In the file, encrypted for a key of Windows Hello (RSA-OAEP, or PKCS#1 v1.5 where it does not take that) |
 | Everything else | An approval password | In the file, encrypted with a key made from the password (Argon2id, 256 MiB, 4 passes) |
 
 `src/enclave.rs` and `src/hello.rs` say why it is done this way, with links to Apple's and Microsoft's pages, and what is not documented there.
@@ -83,9 +83,9 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 
 `cargo test -p zerohead-presence` shows no prompt on any system. A Mac needs Xcode's command line tools, because the part for the chip is Swift (`build.rs`).
 
-These need a person, and have not been run yet:
+These need a person, and have not been run yet. Each says what the system answered at every step and ends with one line that says what this computer can do. What they write has no secrets in it, so all of it can be sent on. They say when to answer yes and when no.
 
-- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Say yes twice and close the third question. Each has to say "zerohead is trying to use the approval key once." If no key can be made, this storage does not take RSA-OAEP, or its key can be used without a question. The app then offers the approval password.
-- **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Say yes once, then cancel once. If it asks twice for the first two messages, one yes is not enough for several entries. Also with the lid closed, where it asks for the password.
+- **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Three questions when all goes well. The last line is "This PC: Windows Hello works with OAEP", "works with PKCS#1 v1.5" or "does not work, because …". Where it does not work, the app offers the approval password, and the test tries each way by hand to show why.
+- **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Two questions when all goes well, and it asks how many you saw. The last line begins with "This Mac:". Once more with the lid closed, where it asks for the password.
 
 How long a password takes here (about a second on a PC of 2026): `cargo test --release -p zerohead-presence -- --ignored --nocapture strong`.

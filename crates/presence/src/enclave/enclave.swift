@@ -25,11 +25,16 @@ private func access() -> SecAccessControl? {
 /// How this Mac asks, without asking: 0 not at all, 1 for the password, 2 for Touch ID.
 @_cdecl("zerohead_enclave_ways")
 public func zeroheadEnclaveWays() -> Int32 {
-  guard SecureEnclave.isAvailable else { return 0 }
+  guard SecureEnclave.isAvailable else {
+    lastError = "SecureEnclave.isAvailable is false"
+    return 0
+  }
   let context = LAContext()
   defer { context.invalidate() }
   if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) { return 2 }
-  if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) { return 1 }
+  var error: NSError?
+  if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) { return 1 }
+  note(error)
   return 0
 }
 
@@ -42,7 +47,11 @@ public func zeroheadEnclaveCreate(
   guard SecureEnclave.isAvailable, let access = access() else { return unavailable }
   // It asks nobody, so whatever goes wrong here is this Mac's: a program without the right to use the
   // chip, for example. An approval password still works then.
-  guard let made = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: access) else {
+  let made: SecureEnclave.P256.Signing.PrivateKey
+  do {
+    made = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access)
+  } catch {
+    note(error)
     return unavailable
   }
   let representation = made.dataRepresentation
@@ -81,10 +90,14 @@ public func zeroheadEnclaveSign(
 
   // Opening the representation asks nothing. It fails when another Mac made the key.
   let representation = Data(bytes: key, count: keyLength)
-  guard
-    let signer = try? SecureEnclave.P256.Signing.PrivateKey(
+  let signer: SecureEnclave.P256.Signing.PrivateKey
+  do {
+    signer = try SecureEnclave.P256.Signing.PrivateKey(
       dataRepresentation: representation, authenticationContext: context)
-  else { return gone }
+  } catch {
+    note(error)
+    return gone
+  }
 
   let answer = Answer()
   let answered = DispatchSemaphore(value: 0)
@@ -95,7 +108,10 @@ public func zeroheadEnclaveSign(
     answered.signal()
   }
   answered.wait()
-  guard answer.given else { return outcome(answer.error) }
+  guard answer.given else {
+    note(answer.error)
+    return outcome(answer.error)
+  }
 
   var start = 0
   for index in 0..<count {
@@ -106,10 +122,31 @@ public func zeroheadEnclaveSign(
       guard signature.count == 64 else { return failed }
       signature.copyBytes(to: signatures + index * 64, count: 64)
     } catch {
+      note(error)
       return outcome(error)
     }
   }
   return ok
+}
+
+/// The last error as the system gave it, for `this_mac_asks`, which is the only one to read it.
+private var lastError = ""
+
+private func note(_ error: Error?) {
+  guard let error else {
+    lastError = "no error was given"
+    return
+  }
+  let general = error as NSError
+  lastError = "\(general.domain) \(general.code), \(String(describing: error))"
+}
+
+/// Writes the last error to `text`, as much of it as fits, and gives its length.
+@_cdecl("zerohead_enclave_last_error")
+public func zeroheadEnclaveLastError(_ text: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int {
+  let bytes = Array(lastError.utf8.prefix(capacity))
+  for (index, byte) in bytes.enumerated() { text[index] = byte }
+  return bytes.count
 }
 
 /// What an error means for the person. LocalAuthentication, the Security framework below CryptoKit and
