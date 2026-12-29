@@ -30,6 +30,30 @@ private val answers = SETTINGS_ANSWERS + mapOf(
 
 class SettingsDeskTest {
     @Test
+    fun onlyAutomaticMayBringTheServiceAlong() {
+        for (mode in listOf("off", "notify", "auto")) {
+            val system = object : DeskSystem by DeskSystem.None {
+                override val followsUpdates = true
+                override val appUpdate = AppUpdate.Service("0.36.0")
+                var heard: Boolean? = null
+                override fun service(version: String, automatic: Boolean): Boolean {
+                    heard = automatic
+                    return true // Even a mistaken request must not override the owner's choice.
+                }
+            }
+            val status = answers.getValue("update.status").replace("notify", mode)
+            openDesk(answers + ("update.status" to status), system = system) {
+                waitFor("the update mode") { system.heard != null }
+                assertEquals(mode == "auto", system.heard)
+                if (mode == "auto") sent("update.apply") else {
+                    see("zerohead 0.36.0 is available.")
+                    assertTrue(computer.params("update.apply").isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
     fun theAppUpdateWaitsForUnsentWork() {
         var restarted = false
         val system = object : DeskSystem by DeskSystem.None {
