@@ -481,7 +481,7 @@ internal suspend fun SavedMembership.settled(list: TrustList): SavedMembership {
 }
 
 /** The name of the device or the computer that these entries put into the list, if they do. */
-internal suspend fun SavedSent.device(): String? = entries.firstNotNullOfOrNull {
+internal suspend fun SavedSent.letIn(): String? = entries.firstNotNullOfOrNull {
     when (val body = readEntry(it.fromBase64Url()).entry.body) {
         is Body.Device -> body.device.name
         is Body.Host -> body.host.name

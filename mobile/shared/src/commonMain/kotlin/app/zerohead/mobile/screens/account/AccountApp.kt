@@ -36,6 +36,7 @@ import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
+import app.zerohead.mobile.account.letIn
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
 import app.zerohead.mobile.data.Account
@@ -151,7 +152,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
         account.notice != null -> Line(account.notice.orEmpty(), null) { Button("I have read it") { account.notice = null } }
         state.saved.turnedUp.isNotEmpty() -> {
             val turnedUp = state.saved.turnedUp.first()
-            val name by produceState<String?>(null, turnedUp) { value = turnedUp.device()?.let(::shown) }
+            val name by produceState<String?>(null, turnedUp) { value = turnedUp.letIn()?.let(::shown) }
             when {
                 turnedUp.recovery != null -> Line("A new recovery code counts now, although making it had failed. Nobody saw that code, and the one you have stopped working.", work.error) {
                     if (state.mayApprove) Button("Make one now", enabled = !work.busy) { work.run { account.newCode = account.stay { member.newRecoveryCode() } } }
