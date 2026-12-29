@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -455,18 +456,20 @@ private fun Doing(line: app.zerohead.mobile.lib.AgentLine?) {
     if (line != null && line.short.isNotBlank()) Note(line.short, color = if (line.needsYou) Zh.colors.light else Zh.colors.textSecondary)
 }
 
-/** While somebody is held at the top or the bottom, the list goes on under it. */
+/** While somebody is held at the top or the bottom, the list goes on under it, and nothing is drawn again anywhere else. */
 @Composable
 private fun MoveOn(moves: Moves, list: LazyListState, place: () -> Rect) {
-    if (moves.held != null) LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos {}
-            val by = when {
+    val by by remember(moves) {
+        derivedStateOf {
+            when {
+                moves.held == null -> 0f
                 moves.mouse.y < place().top + 48 -> -9f
                 moves.mouse.y > place().bottom - 48 -> 9f
                 else -> 0f
             }
-            if (by != 0f) list.scrollBy(by)
         }
+    }
+    if (by != 0f) LaunchedEffect(by) {
+        do withFrameNanos {} while (list.scrollBy(by) != 0f)
     }
 }

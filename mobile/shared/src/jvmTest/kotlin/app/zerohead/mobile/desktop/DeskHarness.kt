@@ -64,7 +64,13 @@ internal fun openDesk(
             DesktopBackground(desk, state)
             CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
         }
-        window.test(TestDesk(desk, platform, files, state))
+        try {
+            window.test(TestDesk(desk, platform, files, state))
+        } catch (problem: Throwable) {
+            // The end of the window may fail too, and would hide this one.
+            problem.printStackTrace()
+            throw problem
+        }
     }
     assertEquals(emptyList(), computer.refused.distinct(), "the computer refuses these")
 }

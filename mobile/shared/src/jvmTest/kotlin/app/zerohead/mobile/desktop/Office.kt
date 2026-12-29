@@ -63,6 +63,7 @@ internal val OFFICE: Map<String, String> = ANSWERS + mapOf(
     "agents.list archived=true" to """{"agents":[${agentJson("a7", "Uma", "Answered the phone", ""","archived_at":${NOW - 3 * DAY}""")}]}""",
     "agents.list deleted=true" to """{"agents":[]}""",
     "agents.get" to """{"agent":$ADA}""",
+    "agents.get agent_id=a2" to """{"agent":${PEOPLE[1]}}""",
     "agents.update" to """{"agent":$ADA}""",
     "agents.run_now" to "{}",
     "agents.arrange" to """{"agent_ids":[]}""",

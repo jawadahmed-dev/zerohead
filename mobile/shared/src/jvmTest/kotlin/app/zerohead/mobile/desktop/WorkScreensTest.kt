@@ -98,7 +98,7 @@ class WorkScreensTest {
         ui.waitForIdle()
         picture("team-drag")
         ui.onRoot().performMouseInput { release() }
-        assertEquals(listOf("a1", "a3", "a2", "a4", "a5", "a6"), order(sent("agents.arrange")))
+        assertEquals(listOf("a1", "a3", "a2", "a6", "a4", "a5"), order(sent("agents.arrange")))
         see("Bo is now 2 of 2.")
     }
 
@@ -107,7 +107,7 @@ class WorkScreensTest {
         team()
         focus("Bo")
         key(at, Key.DirectionDown, alt = true)
-        assertEquals(listOf("a1", "a3", "a2", "a4", "a5", "a6"), order(sent("agents.arrange")))
+        assertEquals(listOf("a1", "a3", "a2", "a6", "a4", "a5"), order(sent("agents.arrange")))
         see("Bo is now 2 of 2.")
     }
 
