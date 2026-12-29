@@ -23,13 +23,15 @@ rpmbuild -bb --define "_topdir $stage/rpm" --define "payload $root" --define "ve
 cp "$stage"/rpm/RPMS/x86_64/*.rpm "$release/$prefix.rpm"
 
 # Only the runtime stub, checked before use. The filesystem comes from the same jpackage image.
-curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$stage/runtime"
-test "$(sha "$stage/runtime")" = 617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+# A dated release, because the files of "continuous" are replaced.
+curl -fsSL --retry 3 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 -o "$stage/runtime"
+test "$(sha "$stage/runtime")" = 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 cp "$bundle/zerohead.desktop" "$app/"
 cp desktop/icons/icon.png "$app/zerohead.png"
 ln -s zerohead.png "$app/.DirIcon"
 sed -i 's/^Exec=zerohead-desktop /Exec=AppRun /' "$app/zerohead.desktop"
 ln -s bin/zerohead "$app/AppRun"
 mksquashfs "$app" "$stage/fs" -root-owned -noappend -no-progress -comp zstd -Xcompression-level 19
-cat "$stage/runtime" "$stage/fs" > "$release/$prefix.AppImage"
+# The updater replaces only a file that ends with this mark (APPIMAGE_MARK in crates/update/src/desktop.rs).
+{ cat "$stage/runtime" "$stage/fs"; printf '\nzerohead-desktop-appimage-v1\n'; } > "$release/$prefix.AppImage"
 chmod 755 "$release/$prefix.AppImage"

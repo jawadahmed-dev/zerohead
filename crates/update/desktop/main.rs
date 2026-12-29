@@ -130,8 +130,8 @@ fn validate(app: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "linux") {
         let mut header = [0; 11];
         std::fs::File::open(app)?.read_exact(&mut header)?;
-        if &header[8..] != b"AI\x02" {
-            return Err("not an AppImage".into());
+        if &header[8..] != b"AI\x02" || !desktop::is_ours(app)? {
+            return Err("not the AppImage of zerohead".into());
         }
     } else {
         let helper = if cfg!(windows) {

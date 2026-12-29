@@ -2,6 +2,7 @@ package app.zerohead.mobile.removal
 
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.dataFolder
+import app.zerohead.mobile.desktop.ownAppImage
 import app.zerohead.mobile.desktop.privateFile
 import app.zerohead.mobile.platform.SettingsStore
 import kotlinx.serialization.Serializable
@@ -65,9 +66,9 @@ object AppRecord {
         Os.WINDOWS -> null
         Os.MAC -> launcher?.substringBefore(".app/Contents/", "")?.takeIf { it.isNotEmpty() && "/AppTranslocation/" !in it }?.let { AppPlace(1, "mac_app", "$it.app") }
         Os.LINUX -> {
-            val image = env("APPIMAGE")?.takeIf { it.startsWith("/") }
+            val image = ownAppImage(launcher, env)
             when {
-                image != null -> AppPlace(1, "appimage", image)
+                image != null -> AppPlace(1, "appimage", image.toString())
                 launcher != null && (launcher.startsWith("/opt/") || launcher.startsWith("/usr/")) -> AppPlace(1, if (debian) "deb" else "rpm", launcher)
                 else -> null
             }

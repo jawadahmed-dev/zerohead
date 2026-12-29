@@ -4,6 +4,7 @@ import app.zerohead.mobile.desktop.BoardWords
 import app.zerohead.mobile.desktop.DeskSystem
 import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.ownAppImage
 import java.awt.AlphaComposite
 import java.awt.CheckboxMenuItem
 import java.awt.Color
@@ -194,7 +195,7 @@ internal class LoginEntry(
 
         /** Null in a run from source, which has no program that could be started. */
         fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { path ->
-            LoginEntry(if (Os.now == Os.LINUX) System.getenv("APPIMAGE") ?: path else path).also {
+            LoginEntry(if (Os.now == Os.LINUX) ownAppImage(path)?.toString() ?: path else path).also {
                 if (DesktopProduct.shipping && it.on) it.set(true)
             }
         }

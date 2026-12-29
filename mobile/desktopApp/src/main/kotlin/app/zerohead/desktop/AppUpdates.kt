@@ -9,6 +9,7 @@ import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.UpdateAttempts
+import app.zerohead.mobile.desktop.ownAppImage
 import java.awt.Desktop
 import java.awt.EventQueue
 import java.net.URI
@@ -28,7 +29,7 @@ internal class AppUpdates(private val platform: DesktopPlatform, private val qui
     private val target = when (Os.now) {
         Os.WINDOWS -> installed?.parent
         Os.MAC -> installed?.parent?.parent?.parent
-        Os.LINUX -> System.getenv("APPIMAGE")?.let(Path::of)
+        Os.LINUX -> ownAppImage()
     }
     private val home = DesktopProduct.folder()
 

@@ -2,7 +2,7 @@
 //! desktop index is for self-update. A system package may check but never replace itself.
 use super::{Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -56,6 +56,7 @@ impl Updater {
             || !suffix.is_some_and(|s| release.file.ends_with(s))
             || app.is_symlink()
             || !launcher(app).is_file()
+            || !is_ours(app)?
         {
             return Err(io::Error::other("wrong application"));
         }
@@ -84,7 +85,8 @@ impl Updater {
             fs::rename(archive, &new)?;
             super::make_executable(&new)?;
         }
-        if !launcher(&new).is_file() {
+        // Without the mark it would be the last update this computer gets.
+        if !launcher(&new).is_file() || !is_ours(&new)? {
             return Err(io::Error::other("missing launcher"));
         }
         Ok(Staged {
@@ -105,6 +107,27 @@ pub fn launcher(app: &Path) -> PathBuf {
     } else {
         app.to_owned()
     }
+}
+
+/// What `scripts/desktop-linux.sh` writes at the end of our AppImage, behind its file system.
+pub const APPIMAGE_MARK: &[u8] = b"\nzerohead-desktop-appimage-v1\n";
+
+/// Whether an AppImage is ours. Its path comes from `APPIMAGE`, which another program can have set, so
+/// the file itself has to say it before anything is written. Elsewhere the folder says it (`validate`
+/// in `desktop/main.rs`).
+pub fn is_ours(app: &Path) -> io::Result<bool> {
+    if !cfg!(target_os = "linux") {
+        return Ok(true);
+    }
+    let mut file = fs::File::open(app)?;
+    let length = APPIMAGE_MARK.len() as u64;
+    if file.metadata()?.len() < length {
+        return Ok(false);
+    }
+    file.seek(io::SeekFrom::End(-(length as i64)))?;
+    let mut end = Vec::new();
+    file.take(length).read_to_end(&mut end)?;
+    Ok(end == APPIMAGE_MARK)
 }
 
 pub struct Staged {
@@ -166,7 +189,7 @@ impl Staged {
 
     /// Called by the separate helper only after the app has closed its pipe.
     pub fn replace(self) -> io::Result<()> {
-        if launcher(&self.app).metadata()?.modified()? != self.before {
+        if launcher(&self.app).metadata()?.modified()? != self.before || !is_ours(&self.app)? {
             return Err(io::Error::other("the app changed while waiting"));
         }
         let work = self.work.keep();

@@ -2,6 +2,7 @@ package app.zerohead.mobile.removal
 
 import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.Os
+import app.zerohead.mobile.desktop.ownAppImage
 import app.zerohead.mobile.desktop.privateFolder
 import app.zerohead.mobile.screens.data.RemoveFailed
 import kotlinx.coroutines.runBlocking
@@ -150,7 +151,7 @@ class RemovalTest {
 
     @Test
     fun whereTheAppIs() {
-        fun find(os: Os, launcher: String?, image: String? = null, debian: Boolean = true) = AppRecord.find(os, { if (it == "APPIMAGE") image else null }, launcher, debian)
+        fun find(os: Os, launcher: String?, image: String? = null, debian: Boolean = true) = AppRecord.find(os, { mapOf("APPIMAGE" to image, "APPDIR" to image?.let { "/tmp/.mount_x" })[it] }, launcher, debian)
         assertEquals(AppPlace(1, "mac_app", "/Applications/zerohead.app"), find(Os.MAC, "/Applications/zerohead.app/Contents/MacOS/zerohead"))
         assertNull(find(Os.MAC, "/private/var/folders/x/AppTranslocation/1/d/zerohead.app/Contents/MacOS/zerohead"))
         assertEquals(AppPlace(1, "deb", "/opt/zerohead/bin/zerohead-desktop"), find(Os.LINUX, "/opt/zerohead/bin/zerohead-desktop"))
@@ -166,6 +167,25 @@ class RemovalTest {
     fun anotherProgramsAppImageIsNotThisApp() {
         val place = AppRecord.find(Os.LINUX, { if (it == "APPIMAGE") "/home/jo/Browser.AppImage" else null }, "/opt/zerohead/bin/zerohead", debian = true)
         assertEquals(AppPlace(1, "deb", "/opt/zerohead/bin/zerohead"), place)
+        fun own(launcher: String?, mounted: String?) = ownAppImage(launcher) { mapOf("APPIMAGE" to "/home/jo/Browser.AppImage", "APPDIR" to mounted)[it] }
+        for (mounted in listOf(null, "", "/", "/tmp/.mount_browser", "/opt/zero")) assertNull(own("/opt/zerohead/bin/zerohead", mounted), mounted)
+        assertNull(own(null, "/tmp/.mount_x"))
+        assertEquals("/home/jo/Browser.AppImage", own("/tmp/.mount_x/bin/zerohead", "/tmp/.mount_x").toString())
+    }
+
+    /** What counts is where the launcher really is, whatever the name it was started by. */
+    @Test
+    fun aLinkIntoAnotherAppImageDoesNotMakeItOurs() {
+        if (Os.now == Os.WINDOWS) return
+        val mounted = Files.createDirectories(folder.resolve("mount"))
+        val installed = Files.createDirectories(folder.resolve("opt"))
+        Files.writeString(installed.resolve("zerohead"), "")
+        Files.createSymbolicLink(mounted.resolve("zerohead"), installed.resolve("zerohead"))
+        Files.createSymbolicLink(folder.resolve("other name"), mounted)
+        Files.writeString(mounted.resolve("packed"), "")
+        fun own(name: String, dir: String) = ownAppImage(folder.resolve(name).toString()) { if (it == "APPIMAGE") "/home/jo/a.AppImage" else folder.resolve(dir).toString() }
+        assertNull(own("mount/zerohead", "mount"))
+        assertEquals("/home/jo/a.AppImage", own("mount/packed", "other name").toString())
     }
 
     @Test
