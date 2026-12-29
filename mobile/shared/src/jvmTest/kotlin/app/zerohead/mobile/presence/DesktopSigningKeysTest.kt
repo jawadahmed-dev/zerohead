@@ -304,7 +304,7 @@ class DesktopSigningKeysTest {
         assertEquals(Reason.FAILED, refusal { val _ = store(quick = 3.seconds).asks() })
         val key = loaded(store(person = 3.seconds), "windows_hello", "HANG")
         assertEquals(Reason.SAID_NO, refusal { val _ = key.sign(one) }, "the question ran out")
-        for (missing in listOf(PresenceHelper(null), PresenceHelper(folder.resolve("nothing")))) {
+        for (missing in listOf(PresenceHelper(null as Path?), PresenceHelper(folder.resolve("nothing")))) {
             assertEquals(Reason.FAILED, refusal { val _ = DesktopSigningKeys(keyFile, missing).asks() })
         }
     }

@@ -38,10 +38,10 @@ use crate::protocol::{Detail, Failure};
 /// <https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestsignforwindowasync>
 #[interface("30B1B9C9-61EF-43E8-88AC-CC433B38D1A6")]
 unsafe trait ICreateForWindow: IUnknown {
-    fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
-    fn GetRuntimeClassName(&self, name: *mut *mut c_void) -> HRESULT;
-    fn GetTrustLevel(&self, level: *mut i32) -> HRESULT;
-    fn RequestCreateForWindowAsync(
+    fn get_iids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
+    fn get_runtime_class_name(&self, name: *mut *mut c_void) -> HRESULT;
+    fn get_trust_level(&self, level: *mut i32) -> HRESULT;
+    fn request_create_for_window_async(
         &self,
         window: WindowId,
         name: *mut c_void,
@@ -52,10 +52,10 @@ unsafe trait ICreateForWindow: IUnknown {
 
 #[interface("050DEB3B-B19C-4635-9DF6-5650D66C62B1")]
 unsafe trait ISignForWindow: IUnknown {
-    fn GetIids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
-    fn GetRuntimeClassName(&self, name: *mut *mut c_void) -> HRESULT;
-    fn GetTrustLevel(&self, level: *mut i32) -> HRESULT;
-    fn RequestSignForWindowAsync(
+    fn get_iids(&self, count: *mut u32, iids: *mut *mut GUID) -> HRESULT;
+    fn get_runtime_class_name(&self, name: *mut *mut c_void) -> HRESULT;
+    fn get_trust_level(&self, level: *mut i32) -> HRESULT;
+    fn request_sign_for_window_async(
         &self,
         window: WindowId,
         data: *mut c_void,
@@ -155,7 +155,7 @@ fn create_for_window(
     // null.
     unsafe {
         let name = std::mem::transmute_copy(name);
-        let asked = manager.RequestCreateForWindowAsync(window, name, option, &mut operation);
+        let asked = manager.request_create_for_window_async(window, name, option, &mut operation);
         asked.ok().ok()?;
         started(operation)
     }
@@ -172,7 +172,7 @@ fn sign_for_window(
     // SAFETY: `data` lives through the call, and Windows writes an operation that is ours to
     // `operation`, or leaves it null.
     unsafe {
-        let asked = credential.RequestSignForWindowAsync(window, data.as_raw(), &mut operation);
+        let asked = credential.request_sign_for_window_async(window, data.as_raw(), &mut operation);
         asked.ok().ok()?;
         started(operation)
     }
