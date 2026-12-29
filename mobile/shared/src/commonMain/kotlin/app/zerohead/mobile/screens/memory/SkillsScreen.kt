@@ -13,6 +13,12 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.SkillSummary
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
+
+@Composable
+internal fun NewSkillScreen(here: Here, personal: Boolean, agent: String?) = Screen(here.onBack, "Skills") {
+    item { SkillEditor(here, personal, agent, null, here::back) { here.replace(if (personal) SkillRoute(it) else CompanySkillRoute(it, agent)) } }
+}
 
 @Composable
 internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
@@ -26,6 +32,7 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
         here.api.skills().commands()
     }
     val refreshing = rememberWork()
+    val desk = Zh.desk
     val owner = !companyOnly && scope in listOf("all", "personal", "commands")
     fun reload() {
         if (!companyOnly) personal.refresh()
@@ -50,7 +57,7 @@ internal fun SkillsScreen(here: Here, companyOnly: Boolean, agent: String?) {
             MemoryReadOnly(here, agent)
             if (here.canWriteMemory(agent) && scope != "commands") Actions(Modifier.padding(top = 12.dp)) {
                 if (agent == null) OutlineButton("Import / Link folder", icon = Lucide.Folder) { folders = true }
-                MainButton("New skill", icon = Lucide.Plus) { create = true }
+                MainButton("New skill", icon = Lucide.Plus) { if (desk) here.go(NewSkillRoute(owner, agent)) else create = true }
             }
             if (!companyOnly) Filters(
                 listOf(Filter("all", "All"), Filter("personal", "Personal"), Filter("company", "Company & Teams"), Filter("linked", "Linked"), Filter("commands", "Slash commands")),

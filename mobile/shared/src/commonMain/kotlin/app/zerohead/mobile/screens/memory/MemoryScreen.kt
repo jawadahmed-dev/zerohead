@@ -1,14 +1,18 @@
 package app.zerohead.mobile.screens.memory
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.MemoryAuthor
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.delay
 
 internal fun Here.canWriteMemory(agent: String?) = agent == null || all.agentList.any { it.id == agent && it.status != "archived" }
@@ -41,6 +45,7 @@ internal fun MemoryScreen(here: Here, agent: String?) {
     var titleSort by rememberSaveable { mutableStateOf(false) }
     var all by rememberSaveable { mutableStateOf(false) }
     val current = proposals.value.orEmpty().sortedBy { it.createdAt }
+    val desk = Zh.desk
     Screen(here.onBack) {
         live(pages, "Loading your memory.") { list ->
             item {
@@ -99,7 +104,18 @@ internal fun MemoryScreen(here: Here, agent: String?) {
                 }.let { subset ->
                     if (titleSort) subset.sortedWith(compareBy({ it.title.lowercase() }, { it.path })) else subset.byMemoryRecency()
                 }
-                item {
+                if (desk) item {
+                    Actions(Modifier.padding(top = 12.dp, bottom = 6.dp)) {
+                        Select("Folder", listOf(Option("", "All folders")) + folders, selectedFolder, { folder = it }, compact = true)
+                        Select("Last editor", listOf(Option("", "All editors")) + editors, selectedEditor, { editor = it }, compact = true)
+                        Select("Sort by", listOf(Option(false, "Newest change"), Option(true, "Title, A to Z")), titleSort, { titleSort = it }, compact = true)
+                        if (selectedFolder.isNotEmpty() || selectedEditor.isNotEmpty() || titleSort) PlainButton("Reset") {
+                            folder = ""
+                            editor = ""
+                            titleSort = false
+                        }
+                    }
+                } else item {
                     Field("Folder") { Select("Folder", listOf(Option("", "All folders")) + folders, selectedFolder, { folder = it }) }
                     Field("Last editor") { Select("Last editor", listOf(Option("", "All editors")) + editors, selectedEditor, { editor = it }) }
                     Field("Sort by") { Select("Sort by", listOf(Option(false, "Newest change"), Option(true, "Title, A to Z")), titleSort, { titleSort = it }) }
@@ -153,7 +169,9 @@ private fun MemorySearchResults(here: Here, agent: String?, input: String) {
         results.forEach { hit ->
             val place = if (hit.scope == "company") null else agent
             val snippet = hit.snippet.joinToString("") { it.text }
-            ListRow(hit.title, listOf(hit.path, snippet).filter { it.isNotBlank() }.joinToString("\n"), { here.go(MemoryPageRoute(hit.path, place)) }, noteLines = Int.MAX_VALUE)
+            if (Zh.desk) ListRow(hit.title, hit.path, { here.go(MemoryPageRoute(hit.path, place)) }, under = {
+                if (snippet.isNotBlank()) Text(rich { hit.snippet.forEach { if (it.matched) bold(it.text) else append(it.text) } }, style = Zh.type.small, color = Zh.colors.textSecondary, maxLines = 3)
+            }) else ListRow(hit.title, listOf(hit.path, snippet).filter { it.isNotBlank() }.joinToString("\n"), { here.go(MemoryPageRoute(hit.path, place)) }, noteLines = Int.MAX_VALUE)
         }
     }
 }

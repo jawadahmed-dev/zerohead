@@ -58,6 +58,7 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     PASTE("Writing", "Paste text, a picture or files", false, command(Key.V, "V"), Chord(Key.Insert, "Insert", shift = true)),
     SEND("Writing", "Send", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter")),
     NEW_LINE("Writing", "New line", false, Chord(Key.Enter, "Enter", shift = true), Chord(Key.NumPadEnter, "Enter", shift = true)),
+    SAVE("Writing", "Save the page", true, command(Key.S, "S")),
 
     FIND("Chats", "Find in this chat", true, command(Key.F, "F")),
     FIND_NEXT("Chats", "The message found before this one", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.F3, "F3")),
