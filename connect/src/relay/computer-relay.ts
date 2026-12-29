@@ -22,6 +22,7 @@ interface ComputerAttachment {
   sessionId: string;
   /** The computer said it takes hook deliveries (PROTOCOL.md §12.4); only then are they sent. */
   hooks?: boolean;
+  account?: boolean;
   connectedAt: number;
   rateWindowStart: number;
   rateCount: number;
@@ -51,6 +52,7 @@ const DEFAULT_HOOK_QUEUE_TTL_MS = 72 * 60 * 60 * 1000;
 const DEFAULT_HOOK_IN_FLIGHT = 16;
 
 export class ComputerRelay extends DurableObject<Env> {
+  private revision = 0;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
 
@@ -181,19 +183,27 @@ export class ComputerRelay extends DurableObject<Env> {
 
     const role = request.headers.get("x-relay-role");
     const computerId = request.headers.get("x-relay-computer-id") ?? "";
+    // Registration and this upgrade cross a Worker/DO boundary. A removal in between
+    // must win even if its disconnect RPC ran before the socket existed.
+    const revision = this.revision;
+    const deviceId = request.headers.get("x-relay-device-id") ?? "";
+    const valid = await this.env.DB.prepare(`SELECT 1 FROM computers c WHERE c.id = ? AND state = 'active'
+      AND (? = 'computer' OR EXISTS (SELECT 1 FROM devices d WHERE d.id = ? AND d.user_id = c.user_id
+        AND (d.key_id IS NULL OR d.credential_hash IS NOT NULL)))`).bind(computerId, role, deviceId).first();
+    if (!valid || revision !== this.revision) return new Response("Registration changed", { status: 403 });
 
     if (role === "computer") {
-      return this.handleComputerConnect(computerId, request.headers.get("x-zerohead-hooks") === "1");
+      return this.handleComputerConnect(computerId, request.headers.get("x-zerohead-hooks") === "1",
+        request.headers.get("x-zerohead-account") === "1");
     }
     if (role === "device") {
-      const deviceId = request.headers.get("x-relay-device-id") ?? "";
       return this.handleDeviceConnect(computerId, deviceId);
     }
 
     return new Response("Invalid relay role", { status: 400 });
   }
 
-  private handleComputerConnect(computerId: string, hooks: boolean): Response {
+  private handleComputerConnect(computerId: string, hooks: boolean, account: boolean): Response {
     const newSessionId = crypto.randomUUID();
 
     // Replace any existing computer socket and close devices tied to the old session.
@@ -219,6 +229,7 @@ export class ComputerRelay extends DurableObject<Env> {
       computerId,
       sessionId: newSessionId,
       hooks,
+      account,
       connectedAt: Date.now(),
       rateWindowStart: Date.now(),
       rateCount: 0,
@@ -440,7 +451,7 @@ export class ComputerRelay extends DurableObject<Env> {
       return;
     }
 
-    if (frame.type === RelayFrameType.OPEN || frame.type === RelayFrameType.HOOK) {
+    if (frame.type === RelayFrameType.OPEN || frame.type === RelayFrameType.HOOK || frame.type === RelayFrameType.ACCOUNT) {
       this.closeDevicesForSession(
         att.sessionId,
         RELAY_CLOSE.COMPUTER_OFFLINE.code,
@@ -654,6 +665,11 @@ export class ComputerRelay extends DurableObject<Env> {
     return this.getActiveComputerSocket() !== null;
   }
 
+  async accountChanged(): Promise<void> {
+    const active = this.getActiveComputerSocket();
+    if (active?.attachment.account) active.ws.send(encodeRelayFrame(RelayFrameType.ACCOUNT, 1));
+  }
+
   async getStatus(): Promise<{ online: boolean; device_connections: number }> {
     const active = this.getActiveComputerSocket();
     if (!active) {
@@ -674,6 +690,7 @@ export class ComputerRelay extends DurableObject<Env> {
    * Immediately closes the computer socket and all connected device sockets.
    */
   async unlink(): Promise<void> {
+    this.revision++;
     this.ctx.storage.sql.exec(`DELETE FROM hook_queue`);
     for (const devWs of this.ctx.getWebSockets("device")) {
       this.safeClose(
@@ -696,6 +713,7 @@ export class ComputerRelay extends DurableObject<Env> {
    * Immediately closes all active sockets for that device and informs the computer.
    */
   async disconnectDevice(deviceId: string): Promise<void> {
+    this.revision++;
     for (const devWs of this.ctx.getWebSockets(`dev:${deviceId}`)) {
       const att = devWs.deserializeAttachment() as DeviceAttachment | null;
       if (att?.role === "device") {

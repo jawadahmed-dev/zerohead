@@ -3,7 +3,7 @@ title: Privacy policy
 description: What zerohead, this website and zerohead Connect keep about you, and why.
 ---
 
-Effective 29 December 2026.
+Updated 29 December 2026.
 
 zerohead runs on your own computer. Your companies, agents, tasks, memory and keys stay there, and we cannot see them. Once a day it sends us usage statistics, which you can turn off. This page says what reaches us and what you can do about it.
 
@@ -76,6 +76,9 @@ Connect is the optional service that lets you reach your computer from another d
 - **Your account:** your name, your email address and a hash of your password. We never see the password itself. If you choose to sign in with Google, Google tells us your name, your email address and an ID for you, and learns that you signed in to zerohead. We keep those three, and nothing that would let us into your Google account.
 - **Your sessions:** when you sign in, the IP address and browser you signed in from, so a session can be checked and ended.
 - **Your computers and devices:** their names, their public keys, and when each was last connected. A computer is first named by its system's host name when you link it; you can rename it in the list of your computers.
+- **Your signed list of devices:** the names and systems you approved, public keys, IDs, dates, which devices can approve others, and records of additions, removals and changes. Earlier entries stay so your devices can check the history, even after a device leaves. The list stays until you start a new one or delete the account. Connect holds the public key for recovery. It never receives your recovery code or private keys.
+- **Sign-in requests:** the name, system, public keys and numbers the devices use to check that they agree. A request lasts 10 minutes. We keep a record for an hour to limit requests. A new computer waiting for approval expires after 24 hours. We keep only hashes of the secrets a computer or device uses to connect and of the ticket for a request.
+- **Changes to your account:** we keep a request to start a new list, including the proposed first entry, or to delete your account for up to seven days. If a device on your list was seen in the last 30 days, or you lost your linked computer before making your first list, we wait seven days before starting again. You can cancel a pending change. On Android, Firebase also delivers a short notice that something about your account changed. It contains no name, code or details of the change.
 - **Pairing codes:** only as a hash. A code works for 10 minutes and its record is deleted a day later. To stop someone guessing a code, Connect counts wrong codes by a hash of the address they came from. Its logs record that a code was made, used or refused, with the computer's and device's IDs.
 - **Notifications:** the address your browser gives for push notifications. The message itself is encrypted on your computer, and Connect cannot read it. That includes a live notification, which names the agents and what they are doing and is replaced in place until they are quiet. It goes straight from your computer to the push service, or encrypted through Connect. Connect keeps the address, not the message. zerohead's Android app has no such address. If you turn on notifications there, Google's Firebase service gives the app an ID, and Connect keeps that ID instead. Google delivers the encrypted messages and sees the ID and when each one is sent, but not what it says. The app does not contact Firebase before you turn them on, and gives the ID back when you turn them off.
 - **News by email:** whether you asked for news about zerohead by email, and the date you last changed that. See "Email from us" below.
@@ -90,7 +93,7 @@ If you turn on the **Chat bridge** for Telegram, Slack, or WhatsApp, your comput
 
 ## Email from us
 
-**About your account.** When someone asks to confirm your address or to set a new password for your account, we send you a code. It works for 10 minutes, and Connect keeps only a hash of it. We send these emails because the account needs them, whether or not you want news.
+**About your account.** We send you a code to confirm your address, set a new password, start a new list of devices or request deletion. It works for 10 minutes, and Connect keeps only a hash of it. We also tell you when a device joins, someone uses your recovery code, or someone asks to start again or delete your account. These emails go to your confirmed address whether or not you want news.
 
 **News.** We send news only if you asked. When you create a Connect account, the box **Email me news about zerohead** is unticked, and an account made before the box existed is not opted in.
 
@@ -117,7 +120,9 @@ We don't sell your data, share it for advertising or use it to train AI models. 
 
 The data on your computer is yours. Removing zerohead's data folder deletes it.
 
-In Connect, you can remove a paired device yourself in Settings → Remote access. Running `zerohead disconnect` on a computer unlinks it and deletes its record. To delete your Connect account and everything it holds, email [support@zerohead.app](mailto:support@zerohead.app) from the address you signed up with. If you were getting news by email, that also deletes your contact at Resend. You can also ask us for a copy of what we hold about you, or to correct it.
+You can remove a paired device in Settings → Remote access. With a signed list, use Account and devices to remove a device or delete your account. Removing a device ends its access and removes its notification address. Connect keeps a hash of its sign-in secret for 400 days so it can tell the device it was removed. A removed computer can still read the signed list during that time to check whether its agents should stop.
+
+Deleting your account removes your account and ends your sessions. For 400 days we keep hashes of sign-in secrets and, if a trusted device signed the deletion, that signed instruction. Computers that were offline need the earlier signed entries to check the instruction. We keep those entries, including device names, until every computer on the list confirms it has read the end, for at most 400 days. A computer removed earlier can read only the history up to its removal, which we keep for 400 days from that removal. Your files stay on your computers. If you were getting news, we keep your address in a queue until Resend removes your contact. For help deleting your account, a copy of what we hold or a correction, email [support@zerohead.app](mailto:support@zerohead.app) from the address you signed up with.
 
 ## Changes
 

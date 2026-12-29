@@ -934,8 +934,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await visible(company).waitFor({ timeout: 30_000 });
     });
 
-    // ---- The plan: a second device does not fit ---------------------------------------------------
+    // ---- The plan: a fourth device does not fit ---------------------------------------------------
     await check(`${viewport.name}: the free plan's device limit is explained, and removing the other device frees it`, async () => {
+      for (const name of ["Extra phone", "Extra tablet"]) {
+        await accountApi("POST", "/v1/devices", { name, public_key: base64UrlEncode(createECDH("prime256v1").generateKeys()) });
+      }
       const second = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, baseURL: origin });
       cleanups.push(() => second.close());
       const other = await second.newPage();

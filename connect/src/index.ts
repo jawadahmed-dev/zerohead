@@ -3,6 +3,7 @@ import { createApp } from "./app.js";
 import { dropOldAppSignIns } from "./app-sign-in/db.js";
 import type { Env } from "./env.js";
 import { runMarketingCron } from "./marketing/resend.js";
+import { runTrustCron } from "./trust/lifecycle.js";
 
 export { ComputerRelay } from "./relay/computer-relay.js";
 export { createApp } from "./app.js";
@@ -20,6 +21,7 @@ export default {
   scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
     ctx.waitUntil(dropOldAppSignIns(env.DB, Date.now()));
     ctx.waitUntil(dropOldCodes(env.DB));
+    ctx.waitUntil(runTrustCron(env));
     ctx.waitUntil(runMarketingCron(env, (url, init) => fetch(url, init)));
   },
 } satisfies ExportedHandler<Env>;

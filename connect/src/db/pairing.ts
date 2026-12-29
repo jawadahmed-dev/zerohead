@@ -10,7 +10,7 @@ import type { Env } from "../env.js";
 import { parsePositiveInt } from "../env.js";
 import { ConnectError } from "../errors.js";
 import type { ComputerRecord, DeviceRecord } from "./repository.js";
-import { validateDisplayName } from "./repository.js";
+import { approvalNeeded, DEVICE_COLUMNS, hasList, validateDisplayName } from "./repository.js";
 
 /**
  * Pairing by code (PROTOCOL.md §10).
@@ -156,6 +156,7 @@ export async function createPairingCode(
   computer: ComputerRecord,
 ): Promise<{ id: string; code: string; expires_at: number }> {
   const db = env.DB;
+  if (await hasList(db, computer.user_id)) throw approvalNeeded();
   const now = Date.now();
   const limit = pairedDevicesPerComputer(env);
   if ((await pairedDeviceCount(db, computer.id)) >= limit) throw tooManyPaired(limit);
@@ -176,16 +177,17 @@ export async function createPairingCode(
   const id = crypto.randomUUID();
   const code = generatePairingCode();
   const expiresAt = now + PAIRING_CODE_TTL_MS;
-  await db.batch([
+  const made = await db.batch([
     db.prepare(`DELETE FROM pairing_codes WHERE computer_id = ? AND redeemed_at IS NULL`).bind(computer.id),
     db.prepare(`DELETE FROM pairing_codes WHERE expires_at < ?`).bind(now - KEEP_CODES_MS),
     db
       .prepare(
         `INSERT INTO pairing_codes (id, computer_id, code_hash, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
+         SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?)`,
       )
-      .bind(id, computer.id, await hashCode(env, code), now, expiresAt),
+      .bind(id, computer.id, await hashCode(env, code), now, expiresAt, computer.user_id),
   ]);
+  if (!made[2]!.meta.changes) throw approvalNeeded();
   console.log(JSON.stringify({ event: "pairing.created", computer_id: computer.id, pairing_id: id }));
   return { id, code, expires_at: expiresAt };
 }
@@ -407,13 +409,15 @@ export async function redeemPairingCode(env: Env, input: RedeemInput): Promise<R
       .bind(computer.id, key.hash)
       .first<{ id: string }>();
     const [, inserted] = await db.batch([
-      db.prepare(`DELETE FROM devices WHERE computer_id = ? AND public_key_hash = ?`).bind(computer.id, key.hash),
+      db.prepare(`DELETE FROM devices WHERE computer_id = ? AND public_key_hash = ?
+                  AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?)`).bind(computer.id, key.hash, computer.user_id),
       db
         .prepare(
           `INSERT INTO devices
              (id, user_id, name, public_key, public_key_hash, computer_id, credential_hash, created_at, updated_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
-           WHERE (SELECT COUNT(*) FROM devices WHERE computer_id = ?) < ?`,
+           WHERE (SELECT COUNT(*) FROM devices WHERE computer_id = ?) < ?
+             AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)`,
         )
         .bind(
           id,
@@ -430,6 +434,7 @@ export async function redeemPairingCode(env: Env, input: RedeemInput): Promise<R
         ),
     ]);
     if ((inserted!.meta.changes ?? 0) === 0) {
+      if (await hasList(db, computer.user_id)) throw invalidCode();
       // The code was right, so this is not a guess: it is given back (below) and the reason said.
       throw tooManyPaired(limit);
     }
@@ -481,22 +486,29 @@ export async function redeemPairingCode(env: Env, input: RedeemInput): Promise<R
 export async function authenticateDeviceCredential(
   db: D1Database,
   credential: string,
-): Promise<(DeviceRecord & { computer_id: string }) | null> {
+): Promise<DeviceRecord | null> {
   if (!credential.startsWith(DEVICE_CREDENTIAL_PREFIX) || credential.length < 16 || credential.length > 128) {
     return null;
   }
   const hash = await sha256Hex(credential);
   const row = await db
     .prepare(
-      `SELECT id, user_id, name, public_key, public_key_hash, computer_id, credential_hash, created_at, updated_at
+      `SELECT ${DEVICE_COLUMNS}, credential_hash
        FROM devices WHERE credential_hash = ?`,
     )
     .bind(hash)
     .first<DeviceRecord & { credential_hash: string }>();
-  if (!row || row.computer_id === null) return null;
+  if (!row) return null;
   if (!constantTimeEqual(utf8Encode(row.credential_hash), utf8Encode(hash))) return null;
+  if (row.computer_id === null && (!row.key_id || !/^zhd_[A-Za-z0-9_-]{43}$/.test(credential))) return null;
+  const now = Date.now();
+  if (!row.last_seen_at || row.last_seen_at < now - 60_000) {
+    await db.prepare(`UPDATE devices SET last_seen_at = ? WHERE id = ? AND credential_hash = ?`)
+      .bind(now, row.id, hash).run();
+    row.last_seen_at = now;
+  }
   const { credential_hash: _hash, ...device } = row;
-  return device as DeviceRecord & { computer_id: string };
+  return device;
 }
 
 /** A computer by ID alone, for the device that belongs to it. */
