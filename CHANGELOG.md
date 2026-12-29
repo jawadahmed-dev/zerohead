@@ -7,14 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-29
+
 ### Added
 
 - **Work that runs out of time goes on by itself, once.** The next run looks at what is already done and goes on from there. When it runs out of time again, one item in the Inbox asks you, with **Continue**. You can switch this off in **Settings → General → Continue by itself when time runs out**.
 - **Time limit of one run** in **Settings → General**: from 5 minutes to 4 hours, 30 minutes as before unless you change it.
 - **Put your team in your own order.** Drag somebody in the sidebar or on the Team page, use the arrows under **Rearrange**, or press Alt with an arrow key. The order is the same on all your devices. Dropping somebody on another team asks first, and then moves them there.
-- **Each team has a dotted outline** around everyone in it, in the sidebar, on the Team page and in the phone app.
+- **Each team has a dotted outline** around everyone in it, in the sidebar and on the Team page.
 - **Library → Documents** holds PDFs, XLSX spreadsheets, CSV, text and Markdown files you and your agents attach to tasks, comments and chats. Search by name, read a PDF page by page, read text or check a CSV table, and download the original. Open spreadsheets in your usual app.
 - **Steps that follow each other.** A routine, or an app trigger that creates tasks, can name who takes over when its task is done: Ada writes a post, then Bo checks it, then Cy publishes it. Up to five steps can follow, set up in sentences under **What follows**. Each step gets the result of the one before it. The routine's page and the task show how far it came. When a step is cancelled or its agent is gone, the rest stops, your Inbox says so, and **Go on** takes it up again.
+
+### Fixed
+
+- **Passwords and keys are hidden** in more of the commands your agents ran, and in the raw log. Common forms are recognised, such as quoted values, `-u name:password` and addresses with a password in them.
 
 ## [0.38.0] - 2026-12-28
 
