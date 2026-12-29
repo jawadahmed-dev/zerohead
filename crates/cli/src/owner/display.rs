@@ -4,7 +4,7 @@ use std::fmt::Write;
 use unicode_width::UnicodeWidthChar;
 use zerohead_core::is_hidden_char;
 
-pub(super) fn safe(text: &str) -> String {
+pub(crate) fn safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = None;
     for c in text.chars() {

@@ -137,6 +137,7 @@ fun NewAgentScreen(here: Here) {
                 }
                 connected.forEach { harness ->
                     Choice(harness.label, toolSpecs[harness.harness]?.summary, tool == harness.harness, !work.busy) { selected = harness.harness }
+                    if (tool == harness.harness) harness.notes.forEach { Note(it) }
                 }
                 if (routers.isNotEmpty()) Choice("OpenRouter", "Choose a model from OpenRouter.", tool == "openrouter", !work.busy) { selected = "openrouter" }
                 if (tool == "openrouter" && throughTool != null) {

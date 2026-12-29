@@ -13,14 +13,14 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
-use zerohead_core::rpc::{AuthLoginParams, AuthLoginResult};
-use zerohead_core::{ErrorCode, EventFrame, InstallEventFrame, RemoteId, Request, Response};
+use zerohead_core::rpc::{
+    AuthChallengeParams, AuthChallengeResult, AuthLoginParams, AuthLoginResult,
+};
+use zerohead_core::{EventFrame, InstallEventFrame, RemoteId, Request, Response};
 
 use crate::ClientError;
-use crate::auth;
+use crate::auth::{self, Access};
 
-/// Held while this terminal pairs itself as a device of the local server (`connect_local`).
-static PAIRING: Mutex<()> = Mutex::const_new(());
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// A connector test connects, then lists tools, each with its own 15 second limit on the server.
 const SLOW_CALL_TIMEOUT: Duration = Duration::from_secs(45);
@@ -92,10 +92,11 @@ pub struct RpcClient {
 }
 
 impl RpcClient {
-    /// Connects to `ws://<addr>/ws` and authenticates with `auth.login {token}`.
-    pub async fn connect_with_token(
+    /// Signs in to the server of this data directory with its access file. Before that whoever is at
+    /// the port has to show that it wrote the file, or nothing is sent to it.
+    pub async fn connect_local(
+        home: &Path,
         addr: SocketAddr,
-        token: &str,
     ) -> Result<
         (
             Self,
@@ -105,15 +106,33 @@ impl RpcClient {
         ),
         ClientError,
     > {
-        Self::connect_bound(addr, token, None).await
+        Self::connect_bound(home, addr, None).await
     }
 
-    /// Connects and signs in, bound to a remembered computer when `remote_id` is given
+    /// The same at the address the access file names.
+    pub async fn connect_here(
+        home: &Path,
+    ) -> Result<
+        (
+            Self,
+            AuthLoginResult,
+            mpsc::Receiver<ServerMessage>,
+            Arc<SocketFlags>,
+        ),
+        ClientError,
+    > {
+        let addr = auth::load_access(home)
+            .and_then(|access| access.address())
+            .ok_or(ClientError::NotRunning)?;
+        Self::connect_bound(home, addr, None).await
+    }
+
+    /// Like [`RpcClient::connect_local`], bound to a remembered computer when `remote_id` is given
     /// (`plan/08` §4.1). The local server dials that computer before it answers, so the answer
     /// can be slow, and a failed dial is a close frame whose code says why (`ClientError::Closed`).
     pub async fn connect_bound(
+        home: &Path,
         addr: SocketAddr,
-        token: &str,
         remote_id: Option<RemoteId>,
     ) -> Result<
         (
@@ -124,6 +143,12 @@ impl RpcClient {
         ),
         ClientError,
     > {
+        let access = auth::load_access(home).ok_or(ClientError::ServerUnreachable { addr })?;
+        match access.address() {
+            Some(runs) if runs == addr => {}
+            Some(runs) => return Err(ClientError::RunsElsewhere { runs, addr }),
+            None => return Err(ClientError::NotRunning),
+        }
         let url = format!("ws://{addr}/ws");
         let (socket, _) = tokio_tungstenite::connect_async(&url)
             .await
@@ -184,8 +209,19 @@ impl RpcClient {
             tasks: Arc::new(TaskGuard([read_task.abort_handle(), write_abort])),
         };
 
+        let nonce = Access::new_nonce();
+        let ask = AuthChallengeParams {
+            nonce: nonce.clone(),
+        };
+        let shown: Result<AuthChallengeResult, _> = client
+            .call_within("auth.challenge", &ask, CALL_TIMEOUT)
+            .await;
+        if !shown.is_ok_and(|shown| access.is_proof(&nonce, &shown.proof)) {
+            client.close();
+            return Err(ClientError::NotOurs { addr });
+        }
         let params = AuthLoginParams {
-            token: token.to_owned(),
+            token: access.token.clone(),
             remote_id,
         };
         let limit = if bound {
@@ -210,63 +246,6 @@ impl RpcClient {
 
         client.api_level = login.server.as_ref().map_or(0, |server| server.api_level);
         Ok((client, login, event_rx, flags))
-    }
-
-    /// Signs in to the local server with its access file. Without one that works, with
-    /// `<home>/tui-device.json`, pairing once if no credential is saved or if the saved device was
-    /// revoked.
-    pub async fn connect_local(
-        home: &Path,
-        addr: SocketAddr,
-    ) -> Result<
-        (
-            Self,
-            AuthLoginResult,
-            mpsc::Receiver<ServerMessage>,
-            Arc<SocketFlags>,
-        ),
-        ClientError,
-    > {
-        // A server from before the access file, or one that did not get to remove it, is signed in
-        // to as a device of its own.
-        if let Some(token) = auth::access_token(home, addr) {
-            match Self::connect_with_token(addr, &token).await {
-                Err(ClientError::Rpc { error, .. }) if error.code == ErrorCode::Unauthenticated => {
-                }
-                other => return other,
-            }
-        }
-        let mut refused = None;
-        if let Some(device) = auth::load_device(home)? {
-            match Self::connect_with_token(addr, &device.token).await {
-                Ok(connected) => return Ok(connected),
-                // Saved device was revoked or DB was reset: pair again, once (below).
-                Err(ClientError::Rpc { error, .. }) if error.code == ErrorCode::Unauthenticated => {
-                    refused = Some(device.token);
-                }
-                Err(other) => return Err(other),
-            }
-        }
-
-        // One pairing at a time. A revocation closes the shown socket and the control socket
-        // together, and both reconnect: the one that waits here finds the token the other saved
-        // and uses it, instead of pairing a second device.
-        let _pairing = PAIRING.lock().await;
-        if let Some(device) = auth::load_device(home)?
-            && refused.as_deref() != Some(device.token.as_str())
-        {
-            return Self::connect_with_token(addr, &device.token).await;
-        }
-        let _ = auth::remove_device(home);
-        let home_owned = home.to_path_buf();
-        let name = auth::default_device_name();
-        let paired =
-            tokio::task::spawn_blocking(move || auth::pair_local(&home_owned, addr, &name))
-                .await
-                .map_err(|error| {
-                    ClientError::Protocol(format!("pairing task failed: {error}"))
-                })??;
-        Self::connect_with_token(addr, &paired.token).await
     }
 
     /// True when this socket targets a remote Connect computer or a non-loopback server host.
@@ -302,7 +281,7 @@ impl RpcClient {
         self.call_within(method, params, SLOW_CALL_TIMEOUT).await
     }
 
-    async fn call_within<P: Serialize, R: DeserializeOwned>(
+    pub async fn call_within<P: Serialize, R: DeserializeOwned>(
         &self,
         method: &str,
         params: &P,

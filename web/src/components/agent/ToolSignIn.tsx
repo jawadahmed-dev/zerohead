@@ -22,7 +22,9 @@ export function ToolSignIn({ info }: { info: HarnessInfo }) {
   const sending = useRef(false);
   const { harness, label, signing_in: going } = info;
   const signedOut = info.check?.sign_in === "not_signed_in";
-  if (!going && !signedOut) return null;
+  // The newer tools often cannot say it, and still have a sign-in to offer.
+  const unsure = info.can_sign_in && harness.startsWith("acp_") && info.check?.sign_in === "unknown";
+  if (!going && !signedOut && !unsure) return null;
   if (!info.can_sign_in) {
     const advice = signInAdvice(info);
     return advice ? <p className="tool-note" role="status">{advice}</p> : null;
@@ -64,7 +66,10 @@ export function ToolSignIn({ info }: { info: HarnessInfo }) {
       {!going || state === "failed" ? (
         <div className="tool-ask">
           <p role={state === "failed" ? "alert" : undefined}>
-            {going?.error ?? `${label} is not signed in, so your bots cannot answer with it yet.`}
+            {going?.error ??
+              (unsure
+                ? `${label} cannot say whether it is signed in. Sign in if you never did.`
+                : `${label} is not signed in, so your bots cannot answer with it yet.`)}
           </p>
           <button type="button" className="btn btn-main" disabled={busy} onClick={begin}>
             {state === "failed" ? "Try again" : `Sign in to ${label}`}
@@ -105,7 +110,9 @@ export function ToolSignIn({ info }: { info: HarnessInfo }) {
         </>
       ) : (
         <div className="tool-ask">
-          <p role="status">{state === "finishing" ? "Checking the sign-in…" : `Getting the sign-in page of ${label}…`}</p>
+          <p role="status">{state === "waiting" && going.on_computer
+            ? `${label} opened its sign-in page in the browser of the computer zerohead runs on. Sign in there.`
+            : state === "finishing" ? "Checking the sign-in…" : `Getting the sign-in page of ${label}…`}</p>
           {stop}
         </div>
       )}

@@ -529,7 +529,7 @@ pub(crate) fn build_config_json(
         AdapterKind::Cursor => {
             map.insert("allow_force".into(), Value::Bool(false));
         }
-        AdapterKind::Http | AdapterKind::Process => {}
+        AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => {}
     }
     Value::Object(map)
 }

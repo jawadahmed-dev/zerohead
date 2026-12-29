@@ -11,6 +11,7 @@ mod company;
 mod composio;
 mod connect;
 mod db;
+pub use db::check_backup_schema;
 mod fallback;
 mod harness;
 mod instance;
@@ -68,7 +69,7 @@ pub use company::{
     BotFileProblem, BotFileQuestionChange, BotFileReview, BotFileRow, BotReviewSource,
     BotReviewState, BotText,
 };
-pub use company::{BotView, ChatView, EntryView};
+pub use company::{BotView, ChatPageView, ChatView, EntryView};
 pub use company::{
     ChatForRun, ChatLine, ChatStart, ChatSummary, OpenWork, RunRefusal, START_MAX_CHARS,
     SUMMARY_MAX_CHARS, SummaryKind, SummaryProblem, SummaryState, SummaryWork, ThreadStatus,
@@ -84,6 +85,7 @@ pub use company::{
 };
 pub use company::{NewSignIn, StoredSignIn};
 pub use company::{StoredTracker, TrackerEdit, TrackerImport, TrackerImportResult};
+pub use company::{TOOL_ACTION, ToolAnswer};
 pub use composio::StoredComposioConfig;
 pub use connect::{StoredConnectDevice, UNNAMED_CONNECT_DEVICE};
 pub use instance::Store;
@@ -91,7 +93,7 @@ pub use models::CachedModelCatalog;
 pub use openrouter::StoredOpenRouterConfig;
 pub use operator::OperatorUsage;
 pub use push::{StoredSubscription, VAPID_PRIVATE_SETTING};
-pub use secret::new_token;
+pub use secret::{access_proof, hmac_sha256, new_token};
 pub use standalone_chat::{
     ExpectedStandaloneChatCompaction, ExpectedStandaloneChatConfig, NewStandaloneChat,
     StandaloneChatCost, StandaloneChatFinish, StandaloneChatPatch, StoredStandaloneChat,

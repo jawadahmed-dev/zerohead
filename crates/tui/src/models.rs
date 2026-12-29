@@ -372,7 +372,7 @@ pub fn fallback_catalog(harness: AdapterKind) -> HarnessModels {
                 false,
             ),
         ],
-        AdapterKind::Http | AdapterKind::Process => Vec::new(),
+        AdapterKind::Http | AdapterKind::Process | AdapterKind::Acp(_) => Vec::new(),
     };
     HarnessModels {
         harness,

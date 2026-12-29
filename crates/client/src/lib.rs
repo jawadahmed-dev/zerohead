@@ -1,9 +1,8 @@
 //! How a program on the same computer signs in to the local zerohead server and calls it over
-//! `/ws`: the automatic pairing that keeps `<data dir>/tui-device.json`, and the request and
+//! `/ws`: the access file that the running server leaves for programs of this user, and the request and
 //! event client. The command line and the terminal UI use it.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 
 use thiserror::Error;
 use zerohead_core::RpcError;
@@ -19,12 +18,15 @@ pub enum ClientError {
         "cannot reach the zerohead server at http://{addr}. Make sure `zerohead serve` is running."
     )]
     ServerUnreachable { addr: SocketAddr },
+    #[error("zerohead does not run here, or it is older than this program. Start it again.")]
+    NotRunning,
+    #[error("zerohead runs at http://{runs} with this data, and not at http://{addr}")]
+    RunsElsewhere { runs: SocketAddr, addr: SocketAddr },
+    /// Nothing was sent to it.
     #[error(
-        "no zerohead data found in {path}. Start `zerohead serve` with this data directory first."
+        "something else than your zerohead answers at http://{addr}, so nothing was sent to it. Restart zerohead."
     )]
-    NoDataDirectory { path: PathBuf },
-    #[error("could not pair this terminal with http://{addr}: {message}")]
-    PairingFailed { addr: SocketAddr, message: String },
+    NotOurs { addr: SocketAddr },
     #[error("RPC error ({method}): {error}")]
     Rpc { method: String, error: RpcError },
     #[error("connection closed")]

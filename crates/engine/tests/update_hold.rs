@@ -446,7 +446,7 @@ async fn agents_on_hold_start_nothing_until_the_last_reason_ends() {
     let agent = f.agent("Ada", "", Some(60));
     let later = agent.created_at + 3 * 3_600_000;
     f.task("Waits", &agent);
-    let hold = |reason| f.engine.hold_agents(reason, None, false);
+    let hold = |reason| f.engine.hold_agents(reason, None);
     hold(HoldReason::SignedOut).await.unwrap();
     hold(HoldReason::Restored).await.unwrap();
     // Another engine on the same data, as after a restart.
@@ -466,6 +466,16 @@ async fn agents_on_hold_start_nothing_until_the_last_reason_ends() {
     assert!(f.runs().is_empty(), "the other reason still holds");
 
     assert!(f.engine.release_hold(HoldReason::Restored).unwrap());
+    let marker = f.store.root().join(zerohead_store::Store::RESTORE_HOLD);
+    std::fs::write(&marker, []).unwrap();
+    f.engine.tick_at(later).await.unwrap();
+    assert!(f.runs().is_empty());
+    assert_eq!(
+        f.pending(),
+        1,
+        "a missing database hold cannot start the check-in"
+    );
+    std::fs::remove_file(marker).unwrap();
     f.engine.tick().await.unwrap();
     f.settle().await;
     f.engine.tick().await.unwrap();
@@ -474,23 +484,26 @@ async fn agents_on_hold_start_nothing_until_the_last_reason_ends() {
 }
 
 #[tokio::test]
-async fn a_hold_ends_the_runs_going_only_when_asked_to() {
+async fn a_hold_ends_the_runs_going_when_its_reason_asks_for_it() {
     let f = fixture(Duration::from_secs(60));
     let agent = f.agent("Ada", "hang", None);
     f.task("Never ends", &agent);
     f.engine.tick().await.unwrap();
     assert_eq!(f.engine.runs_going(), 1);
 
-    let hold = |stop| {
-        f.engine
-            .hold_agents(HoldReason::Elsewhere, Some("PC"), stop)
-    };
-    hold(false).await.unwrap();
+    f.engine
+        .hold_agents(HoldReason::Export, None)
+        .await
+        .unwrap();
+    f.engine.tick().await.unwrap();
     assert_eq!(f.runs()[0].status, RunStatus::Running);
-    hold(true).await.unwrap();
+    // Only stored, as when whoever stored it was cut off right after: the next pass ends it.
+    f.store
+        .hold_agents(HoldReason::Elsewhere, Some("PC"))
+        .unwrap();
+    f.engine.tick().await.unwrap();
     f.settle().await;
     assert_eq!(f.runs()[0].status, RunStatus::Cancelled);
-    assert_eq!(f.store.agent_holds().unwrap().len(), 1);
 }
 
 /// A pass that read the holds just before one was stored has claimed a run: it is ended too.
@@ -506,13 +519,10 @@ async fn a_run_claimed_while_the_hold_was_stored_is_ended() {
 
     let run = f.runs().remove(0);
     let token = f.engine.run_cancel_token(&run.id).unwrap();
-    let (held, passed) = tokio::join!(
-        f.engine.hold_agents(HoldReason::Removed, None, true),
-        async {
-            parked.gate.add_permits(1);
-            pass.await.unwrap()
-        }
-    );
+    let (held, passed) = tokio::join!(f.engine.hold_agents(HoldReason::Removed, None), async {
+        parked.gate.add_permits(1);
+        pass.await.unwrap()
+    });
     held.unwrap();
     passed.unwrap();
     assert!(token.is_cancelled(), "the claimed run goes on");

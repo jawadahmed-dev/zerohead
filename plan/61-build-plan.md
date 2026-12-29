@@ -16,19 +16,30 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 **The access file.** At each start the server writes `<data dir>/access.json` for this user alone (`platform::private`), and takes it away when it stops:
 
 ```json
-{ "version": 1, "url": "http://127.0.0.1:4747", "token": "zha_…", "server_id": "…", "pid": 1234 }
+{ "version": 1, "url": "http://127.0.0.1:4747", "token": "zha_…", "proof_key": "…", "server_id": "…", "pid": 1234 }
 ```
 
 The token is new at each start and is only in memory otherwise. `auth.login { "token": "zha_…" }` makes a **local** session with every right that `zerohead tui` has now. `zerohead access --json` prints the file's content for the app on Windows, which runs it with `wsl.exe` in the distribution where zerohead is.
 
-The same token works together with `remote_id` in `auth.login`. A file left by a server that was killed names a server that is gone, so a refused token means: read the file again, or show that zerohead does not run. The token is this computer's own, so an export leaves out `access.json`, and also `cli-device.json`, the keys of the commands when they are a trusted device.
+**The proof comes first.** A server that was killed leaves its file, and then another program or another user can take its port. So nobody sends the token, or anything else, before whoever is there has shown that it wrote the file. On every new connection, also when it is made again:
+
+1. Make 16 to 128 random visible ASCII characters (32 random bytes as base64url are good). They are new for each connection.
+2. Send `auth.challenge { "nonce": "…" }` as the first message. It needs no sign-in. The answer is `{ "proof": "…" }`.
+3. Compute HMAC-SHA-256. The key is the text of `proof_key` as UTF-8, not decoded. The message is `zerohead-access-v1`, a line feed (`0x0A`), the `url` exactly as the file has it, a line feed, and the nonce. No line feed at the end. The result is 64 lowercase hex characters.
+4. Compare it with `proof` in constant time. Only when both are the same, send `auth.login` with the token on this same connection.
+5. With anything else, also an error or no answer in 15 seconds: close the connection, read the file again once, and then say that something else answers at that address. Never send the token, and never offer to go on anyway.
+
+To check an implementation: key `key`, url `http://127.0.0.1:4747`, nonce `0123456789abcdef` give `650d3c0b3608781d02b778e17890f9af8cbadce01eff86cf208762860692099f`. A file without `proof_key` counts as no file. `zerohead tui` and the commands do the same and have no other way in: they do not pair themselves any more, and `tui-device.json` is not used.
+
+The same token works together with `remote_id` in `auth.login`. A refused token after a right proof means that the server started again meanwhile: read the file again. The token is this computer's own, so an export leaves out `access.json`, and also `cli-device.json`, the keys of the commands when they are a trusted device.
 
 **New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `contract/generated`.
 
 | Method | Does |
 |---|---|
-| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "branch" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held, new_list_id, belongs_to, branches }`. `belongs_to` is the account and list the data was used with last: another one needs `account.trust_new_list` first. `branches` has both versions while `state` is `branch`, the one the server goes by first, each with `head`, `count`, `devices` and `computers` |
+| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "branch" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held, new_list_id, belongs_to, branches, devices_from_before, commands_may_approve, link_problem }`. `belongs_to` is the account and list the data was used with last: another one needs `account.trust_new_list` first. `branches` has both versions while `state` is `branch`, the one the server goes by first, each with `head`, `count`, `devices`, `computers`, and what choosing it means here: `account_closed`, `computer_removed`, `runs_elsewhere`, `stops_agents`. Say that before the choice. `devices_from_before` (`{ connect_device_id, name }`) still use this computer with every right, so show them, with a way to turn each away (`connect.refuse`). `commands_may_approve`: every program of this user could approve devices, see "The commands' keys". `link_problem` is `left_over` (signed out, and the file with the old sign-in could not be deleted; it lets nobody in, and `account.detach` tries again) or `missing` (in the account, but its own sign-in is gone; signing in again helps) |
 | `account.host_offer { service, app? }` | The host record to offer or to sign, without a `computer_id`: `{ server_id, host_key, epoch, name, platform }`. Makes the key when there is none for this service. When this server is in the list already, the answer is its record there, with its `computer_id`, so that an app that comes later can join it (`PROTOCOL.md` §17.3, the exception in 5) and both count as one device (each further computer of the same app is one more). With `app`, the key ID of the app that asks, the server first tells Connect with its own credential that this app is on it (`POST /v1/computers/me/app`, good for 10 minutes). Without that Connect refuses the join with `computer_did_not_agree`, so ask with `app` right before the approval. When Connect cannot be reached this is a conflict in plain words. While the data comes from a saved file (`restored`), or when the list let go of the key, the answer has a new key, no `computer_id` and the next epoch |
+| `account.withdraw_offer { service }` | What this server offered is over for good: the next offer has a new key, and no list with the old one is ever taken. See "When a number is needed". A conflict when this server is in the account already |
 | `account.attach { service, account_id, email, computer_id, credential, entries }` | Checks the whole chain, that the account and service are the ones named, and that it has a host entry with this `server_id`, key and `computer_id`. Then keeps it and connects. Ends the holds `signed_out`, `removed`, `closed` and `elsewhere`, never `restored` or `export`. A conflict while there are two versions of the list |
 | `account.detach { stop_agents }` | Signs this server out: holds the agents or lets them work, drops the link and the list. Data stays |
 | `account.trust_new_list { account_id, list_id }` | The person at this computer accepts another account or list. The server then waits for `account.attach` |
@@ -44,7 +55,20 @@ The same token works together with `remote_id` in `auth.login`. A file left by a
 
 **Agents on hold.** `instance.sqlite` keeps the reason (`signed_out`, `removed`, `closed`, `elsewhere`, `restored`, `export`). While there is one the scheduler starts nothing, also after a restart. There can be several reasons, and agents start again when the last one ends. `agents.hold_status` (also from afar) answers `{ holds: [{ reason, since, detail }] }`. `agents.release_hold { reason }` answers the same and ends `signed_out`, `removed` and `closed`. The others have a way of their own: `restored` ends with **Start agents here**, `export` when the file is written, and `elsewhere` when this computer takes part again with a newer epoch.
 
-**A list for an old link.** A server that is linked the way it was before has `state: "none"` with the `service`, `account_id` and `computer_id` of the link. Once it has a list, `connect.account` and `connect.pair_start` are conflicts, because only a trusted device lets another one in.
+`signed_out`, `removed`, `closed` and `elsewhere` also end the runs that are going, again at every pass of the scheduler, so a stop that was cut short is finished. After a start the agents of a computer with a list wait for the first look at it, for at most 10 seconds, so an outage never holds them. While anything holds the agents, the chat bridge takes no message from Telegram, Slack or WhatsApp and sends none: another computer may read the same ones.
+
+**When a number is needed.** Always, before this server is attached to a list. Nothing that Connect answers takes its place, not the list, not that this server is in it already, not an earlier try. Only these two need none:
+
+- the first entry of the list is the one this app signed itself and kept (compare the hash with the list's ID), and this app signs the entry for the server;
+- the server is in the list already with `account.host_offer` answering its `computer_id`, so an app only joins it.
+
+An app that approves others also has to go by its own list: keep the ID and the newest head it saw, and refuse a list with another ID or without that head before it shows or signs anything. A list with this app's public keys in it is no sign that it is the right one, because anybody can write them into a list of his own.
+
+When the person says that the numbers do not match, when the approval fails after the offer was revealed, and when the list has the offered key although nobody here pressed **They match**: call `account.withdraw_offer`, give back the reserved computer, and begin again with a new offer. Call `account.trust_new_list` only right before `account.attach`, after the number, never when the person only looked at the list. A server that is attached and sees a `new_list` needs both.
+
+**The commands' keys.** `zerohead sign-in` on a computer that was linked before lists makes the commands the first trusted device, with keys in `cli-device.json` that every program of this user can read. As soon as another device in the list may approve, the server signs them out of it and deletes them. Until then `account.status` has `commands_may_approve: true`, and an app should ask the person to add a phone or this app.
+
+**A list for an old link.** A server that is linked the way it was before has `state: "none"` with the `service`, `account_id` and `computer_id` of the link. Once it had a list, `connect.account` and `connect.pair_start` are conflicts, because only a trusted device lets another one in. That stays so after signing out, and a link without a list counts for nothing then. `connect-link.json` has the list's ID, and a server whose database does not know that list refuses the file.
 
 **Where the app is.** At each start the app writes `<data dir>/app.json` for this user alone, and only where it set up the service itself:
 
@@ -114,4 +138,14 @@ A second model compared the three verifiers byte for byte and found that they ag
 - Every computer in the list counts, plus every app without one. A list has at most 1,000 entries.
 - A plain `401` never makes a device, a computer or a command forget its keys.
 
-Not reviewed yet: the computer's side (being done), key storage on each system, and the verifiers on a real iPhone and Android phone.
+**After that** (2026-12-29, also by AI models): the account on the computer, export and restore, the approval key, and sign-in and approvals in the apps. Their findings are fixed or being fixed, and each part is read once more by a fresh reviewer after its fixes. What they changed in the rules:
+
+| Finding | Answer |
+|---|---|
+| Connect knows the public recovery key and could begin a list of its own with it, which the person's code would fit | The key is made from the code and the list's first device (`PROTOCOL.md` §17.4) |
+| Connect alone said whether an account has a list, and without one an app opened a computer with nothing compared | An app goes the old way only back to a computer it knew before there were lists. Everybody else is sent to their computer first |
+| A plain `401` or another list could delete the keys of a trusted device | Nothing is deleted before the device is in again, a removal verifies, or the person signs out |
+| A thief could date a new list back | Connect refuses a `start` that is more than 7 days old or a day ahead (§18.4) |
+| A new app in place of an old one also signed the old one's other computers out | They stay, and the page names them |
+
+Not reviewed or tried yet: anything on a real iPhone, Android phone, Mac or Windows PC, and all of it by a person who works in this field.

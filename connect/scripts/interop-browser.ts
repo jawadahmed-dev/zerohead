@@ -361,23 +361,23 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     });
 
     /**
-     * The layout of a screen only the hosted app has: nothing wider than the screen, fields at
-     * 16 px (no zoom on a phone), and, on a phone, every button, tab and field at least 44 px tall.
+     * The layout of a screen only the hosted app has: nothing wider than the screen, and,
+     * on a phone, fields at 16 px (no zoom) and every button, tab and field at least 44 px tall.
      */
     async function audit(name: string, target: Page = page) {
       const found = await target.evaluate((isPhone: boolean) => {
         const issues: string[] = [];
         if (document.documentElement.scrollWidth > window.innerWidth) issues.push("the page scrolls sideways");
         for (const found of Array.from(document.querySelectorAll("button, input, select, [role=tab]")) as HTMLElement[]) {
-          // A checkbox is pressed through its label, which is the target that is measured.
+          // A field inside a label is pressed anywhere on it, so the label is the target that is measured.
           const isBox = found.tagName === "INPUT" && (found as HTMLInputElement).type === "checkbox";
-          const el = isBox ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
+          const el = found.tagName === "INPUT" ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
           const box = el.getBoundingClientRect();
           if (box.width === 0 || box.height === 0) continue;
-          const label = (el.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
+          const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
           if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
           if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (el.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(el).fontSize) < 16) issues.push(`${label} text is under 16 px`);
+          if (isPhone && found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
         }
         return issues;
       }, viewport.name === "phone");
@@ -959,7 +959,8 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await shot("13-device-removed", page, true);
       await other.getByRole("button", { name: /Register this device again/ }).click();
       // The only computer opens at once, so the list of computers is not there to be waited for.
-      await visible(company, other).waitFor({ timeout: 30_000 });
+      // It shows the first company, because it does not know which one the other browser chose.
+      await visible(/^ZH-COMPANY/, other).waitFor({ timeout: 30_000 });
       await second.close();
       // Free the slot again, then register the first browser again.
       for (const device of (await accountApi("GET", "/v1/devices"))["devices"] as Json[]) {

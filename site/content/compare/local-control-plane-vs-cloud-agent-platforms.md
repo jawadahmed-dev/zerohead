@@ -14,12 +14,13 @@ Both architectures solve real problems and carry real tradeoffs. This page lays 
 | Dimension | Local control plane (zerohead) | Cloud-hosted agent platforms |
 |---|---|---|
 | **Where the server runs** | Single Rust binary on your computer (Linux `x86_64`, Apple Silicon macOS, Windows 10/11 `x64`) | Vendor-managed cloud infrastructure |
+| **Account** | Needed. It holds your email address and the list of your devices, never your agents or their work. The computer your agents run on goes on when the account service is down | Needed. Your agents, their work and their data are in it |
 | **Data & memory storage** | Local SQLite files and git repositories in your data folder | Vendor cloud database and storage |
 | **Model & tool billing** | Uses your existing signed-in agent CLIs (Claude Code, Antigravity, Codex, OpenCode, Cursor, Pi), OpenRouter key, or local scripts/HTTP | Often requires API keys uploaded to vendor servers, platform credit markups, or seat subscriptions |
 | **Secrets & credentials** | Sealed locally with a key on your computer; never uploaded to a third-party control plane | Stored in vendor secret managers or OAuth vaults |
 | **Access to local repositories** | Direct access to local Git folders, per-task Git worktrees, and local tools; optional Docker or SSH sandboxes | Requires GitHub/cloud repo access and remote build environments |
 | **Uptime when laptop sleeps** | Stops when your machine shuts down or logs out (unless hosted on an always-on home/office box or Linux with `loginctl enable-linger`) | Runs 24/7 regardless of whether your computer is on |
-| **Phone & remote access** | Optional end-to-end encrypted zerohead Connect relay (`connect.zerohead.app`) or optional Chat bridge (Telegram, Slack, WhatsApp) with zero open ports | Native cloud web dashboard and hosted integrations |
+| **Phone & remote access** | A phone app and other computers through zerohead Connect, encrypted from one end to the other, or an optional Chat bridge (Telegram, Slack, WhatsApp). You open no port | Native cloud web dashboard and hosted integrations |
 | **Process isolation by default** | No OS sandbox by default (agents run as your user unless you configure Docker/SSH project sandboxes or adapter sandboxes) | Typically runs each task in ephemeral cloud containers/VMs |
 | **Multi-user team administration** | Designed for a single owner managing a company of agents | Built for multi-human organizations with SSO, RBAC, and shared billing |
 
@@ -30,21 +31,21 @@ Choose a local control plane like zerohead when:
 - **You already pay for CLI subscriptions and local tools.** zerohead drives the command-line agents already installed and signed in on your machine ([Claude Code](/docs/agents/claude-code) and [Antigravity](/docs/agents/antigravity) are the most actively tested; [Codex](/docs/agents/codex), [OpenCode](/docs/agents/opencode), [Cursor](/docs/agents/cursor), and [Pi](/docs/agents/pi) are built in, less tested) instead of asking you to duplicate accounts or pay per-run cloud markup.
 - **You want your repos, memory, and keys to stay on your machine.** Company memory is plain Markdown inside a local git repository where every commit is inspectable and reversible, and connector credentials are sealed with a local key that never leaves your computer.
 - **You want strict spend boundaries.** zerohead never retries failed runs by itself, checks monthly dollar budgets and subscription windows fail-closed before every run, stops a company if spend cannot be recorded, and lets you gate outside tool calls per call.
-- **You want zero-infrastructure portability.** One MIT-licensed binary installs for your user without `sudo`, runs a web app and terminal UI (`zerohead tui`), and exports companies as secret-stripped archives you can import paused-first on another machine.
+- **You want zero-infrastructure portability.** One MIT-licensed binary installs for your user without `sudo`, with an app of its own. You can save everything to one locked file and set up another computer from it, or export a company without its secrets as a template.
 
 ## Where a cloud-hosted agent platform fits better
 
 A cloud-hosted platform is usually the better fit when:
 
 - **You need guaranteed 24/7 availability without keeping a machine running.** If your only computer is a laptop you close every evening and you rely on overnight webhooks or continuous background jobs, a cloud service stays online without you maintaining a dedicated box.
-- **Multiple human teammates need shared access, SSO, and per-person RBAC.** zerohead is built around one owner steering a company of agents (from desktop, terminal, or paired devices), not multi-tenant enterprise user management.
+- **Multiple human teammates need shared access, SSO, and per-person RBAC.** zerohead is built around one owner steering a company of agents (from your own computers and phone), not multi-tenant enterprise user management.
 - **You want ephemeral cloud sandboxes without managing Docker or SSH.** zerohead runs agents directly as your local user by default (with optional per-project [Docker or SSH sandboxes](/docs/using-zerohead/worktrees)). If you never want agent processes touching a local machine at all, managed cloud sandboxes remove that local setup step.
 
 ## A note on hybrid privacy
 
 Even with a local control plane, opting into external services changes your trust boundary. zerohead makes those boundaries explicit in its [Privacy policy](/privacy):
 
-- **zerohead Connect** encrypts traffic end to end between your paired device and your computer; the relay carries ciphertext only.
+- **zerohead Connect** keeps your account and carries what passes between your devices. That is encrypted from one end to the other, and Connect cannot read it.
 - **Optional Chat bridge** (Telegram, Slack, WhatsApp) transmits alerts and replies through those chat providers' servers without end-to-end encryption (use **Titles only** to omit body snippets).
 - **Outside AI providers and connectors** talk directly from your computer under your own accounts and keys.
 

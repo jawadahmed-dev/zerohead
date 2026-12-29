@@ -44,6 +44,7 @@ mod voice_install;
 mod ws;
 
 pub use account::access::FILE as ACCESS_FILE;
+pub use account::commands as command_device;
 pub use connect::STATUS_SETTING as CONNECT_STATUS_SETTING;
 pub use connect::stored as connect_link;
 pub use instance_settings::{
@@ -83,6 +84,7 @@ pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
 /// How long a pairing code works.
 pub const PAIRING_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
+#[derive(Clone)]
 pub struct Config {
     /// The data directory.
     pub home: PathBuf,
@@ -241,6 +243,9 @@ impl PairingFailures {
 
 /// A running server.
 pub struct Server {
+    // The engine's bridge starter keeps only a weak reference. A cycle through AppState
+    // would keep SQLite files open after shutdown, preventing a Windows restore.
+    bridge_state: Arc<std::sync::OnceLock<AppState>>,
     server_lock: Arc<std::fs::File>,
     address: SocketAddr,
     state: AppState,
@@ -365,6 +370,7 @@ impl Server {
         };
         let listener = TcpListener::bind(requested).await.map_err(bind_error)?;
         let address = listener.local_addr().map_err(bind_error)?;
+        let mut listener = Some(listener);
 
         // Binding a different port must not let a second server recover live
         // work. Ordinary Store opens (including CLI readers) need no lock.
@@ -386,7 +392,57 @@ impl Server {
         })?;
 
         // The data directory is this server's from here on, and nothing in it is open yet.
-        zerohead_backup::apply_pending(&config.home)?;
+        if let Err(error) = zerohead_backup::sweep(&config.home) {
+            tracing::warn!(%error,"could not clear abandoned copies");
+        }
+        if zerohead_backup::installed(&config.home)
+            && config.home.join(".restore-installed/removing").exists()
+        {
+            zerohead_backup::failed_start(&config.home)?;
+        }
+        if let Err(error) = zerohead_backup::apply_pending(&config.home) {
+            tracing::warn!(%error,"restore could not be installed");
+            if zerohead_backup::pending(&config.home) {
+                return Err(error.into());
+            }
+        }
+        if zerohead_backup::installed(&config.home) {
+            match Self::open_data(
+                config.clone(),
+                connectors.clone(),
+                composio.clone(),
+                server_lock.clone(),
+                &mut listener,
+                address,
+            )
+            .await
+            {
+                Ok(server) => return Ok(server),
+                Err(error) => {
+                    tracing::warn!(%error,"could not start with the saved data; putting the previous data back");
+                    zerohead_backup::failed_start(&config.home)?;
+                }
+            }
+        }
+        Self::open_data(
+            config,
+            connectors,
+            composio,
+            server_lock,
+            &mut listener,
+            address,
+        )
+        .await
+    }
+
+    async fn open_data(
+        config: Config,
+        connectors: Arc<connectors::ConnectorRuntime>,
+        composio: Arc<composio::ComposioRuntime>,
+        server_lock: Arc<std::fs::File>,
+        listener: &mut Option<TcpListener>,
+        address: SocketAddr,
+    ) -> Result<Self, ServerError> {
         let store = Arc::new(Store::open(&config.home)?);
         // Owning server.lock proves that the export from the previous process is over.
         store.release_hold(zerohead_core::HoldReason::Export)?;
@@ -394,15 +450,15 @@ impl Server {
             Arc::new(std::sync::OnceLock::new());
         let mcp_bridges: Arc<tokio::sync::Mutex<HashMap<IpAddr, mcp_bridge::McpBridge>>> =
             Arc::new(tokio::sync::Mutex::new(HashMap::new()));
-        let bridge_state = app_state_slot.clone();
+        let bridge_state = Arc::downgrade(&app_state_slot);
         let bridge_map = mcp_bridges.clone();
         let mcp_bridge_starter: zerohead_engine::McpBridgeStarter = Arc::new(move |mode| {
             let bridge_state = bridge_state.clone();
             let bridge_map = bridge_map.clone();
             Box::pin(async move {
                 let state = bridge_state
-                    .get()
-                    .cloned()
+                    .upgrade()
+                    .and_then(|slot| slot.get().cloned())
                     .ok_or_else(|| "server state not initialized yet".to_owned())?;
                 let (bind_ip, host_override): (IpAddr, Option<&str>) = match mode {
                     zerohead_core::SandboxMode::Docker => {
@@ -527,7 +583,6 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        engine.start();
         let push = config
             .push
             .clone()
@@ -599,6 +654,18 @@ impl Server {
             captures: Arc::new(capture::CaptureUploadManager::new()),
             browser,
         };
+        // Finish every fallible step before spawning a scheduler or exposing the socket.
+        state
+            .account
+            .access
+            .write(
+                &config.home,
+                &format!("http://{}", local_address(address)),
+                &state.store.server_identity()?.server_id,
+            )
+            .map_err(StoreError::Io)?;
+        let listener = listener.take().expect("socket moves only on success");
+        let _ = app_state_slot.set(state.clone());
         let upload_store = state.store.clone();
         match tokio::task::spawn_blocking(move || {
             voice::sweep_orphaned_tmp_files(upload_store.root());
@@ -640,7 +707,6 @@ impl Server {
                 }
             })
         };
-        let _ = app_state_slot.set(state.clone());
         let updating = tokio::spawn(update::supervise(updates, on_trial));
         tokio::spawn(telemetry::send_daily(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
@@ -653,6 +719,21 @@ impl Server {
         tokio::spawn(async move { live::listen(live_state, live_events).await });
         let connect = tokio::spawn(connect::supervise(state.clone()));
         let account = tokio::spawn(account::keep_in_step(state.clone()));
+        if state.account.has_list() {
+            // This computer may have been off when somebody took it out of the account, or moved
+            // its agents. An outage never holds them longer than this.
+            let state = state.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    // Nothing may start once the server stops.
+                    biased;
+                    () = state.shutdown.cancelled() => {}
+                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
+                }
+            });
+        } else {
+            state.engine.start();
+        }
         let app = router(state.clone(), config.web_dir.as_deref());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
@@ -663,20 +744,11 @@ impl Server {
                 tracing::error!(%error, "the server stopped");
             }
         });
-        // From here on it answers, so this is when a program on this computer may find it.
-        state
-            .account
-            .access
-            .write(
-                &config.home,
-                &format!("http://{}", local_address(address)),
-                &state.store.server_identity()?.server_id,
-            )
-            .map_err(StoreError::Io)?;
         if let Err(error) = zerohead_backup::completed_start(&config.home) {
             tracing::warn!(%error, "could not remove the previous data after restore");
         }
         Ok(Self {
+            bridge_state: app_state_slot,
             server_lock,
             address,
             state,
@@ -763,6 +835,7 @@ impl Server {
             signature_header,
         )
         .await
+            != chat::WhatsappHook::NotOurs
     }
 
     #[cfg(feature = "test-chat")]
@@ -774,6 +847,7 @@ impl Server {
     ) -> bool {
         chat::maybe_handle_whatsapp_hook(&self.state, received_at_ms, raw_body, signature_header)
             .await
+            != chat::WhatsappHook::NotOurs
     }
 
     /// Drops wake-ups that waited more than a week for the OpenRouter key, as saving a key does
@@ -891,6 +965,8 @@ impl Server {
             .standalone_chat
             .shutdown(Duration::from_secs(10))
             .await;
+        drop(self.bridge_state);
+        drop(self.state);
         // Given back here and not only by closing the file: a program that is just starting has a
         // copy of it for a moment, and the next server would be refused.
         if let Err(error) = self.server_lock.unlock() {

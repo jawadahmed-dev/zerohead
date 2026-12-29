@@ -160,6 +160,10 @@ impl FakeService {
         }
     }
 
+    pub fn has_list(&self) -> bool {
+        self.trust().has_list()
+    }
+
     /// Every entry, also those the service keeps to itself.
     pub fn trust_entries(&self) -> Vec<Vec<u8>> {
         let trust = self.trust();
@@ -319,7 +323,9 @@ pub async fn answer_approval(
     .unwrap();
     let (offer, random) = loop {
         let asked = account::waiting_approval(cfg, credential).await.unwrap();
-        match asked.expect("the request").revealed() {
+        let asked = asked.expect("the request");
+        assert!(!asked.state.is_over(), "the request was taken back");
+        match asked.revealed() {
             Some(shown) => break shown,
             None => tokio::time::sleep(wait).await,
         }
@@ -922,6 +928,10 @@ async fn approve(
     let new = entries_of(&body);
     let mut credential_hash = None;
     let checked = inner.on_theirs(&headers, Some(&id), |asked, _, _| {
+        // One that is over never gets confirmed, so nobody may wait for it.
+        if matches!(asked.state, "refused" | "cancelled" | "expired") {
+            return Err(refused("approval_state"));
+        }
         if asked.state != "confirmed" {
             return Err(refused("not_confirmed"));
         }

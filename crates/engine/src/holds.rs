@@ -14,6 +14,9 @@ impl Engine {
     /// Whether something keeps every agent from starting. When that cannot be read, nothing
     /// starts either.
     pub fn agents_held(&self) -> bool {
+        if self.inner.store.restore_marked() {
+            return true;
+        }
         match self.inner.store.agent_holds() {
             Ok(holds) => !holds.is_empty(),
             Err(error) => {
@@ -23,26 +26,43 @@ impl Engine {
         }
     }
 
-    /// Puts every agent on hold and, with `stop`, ends the runs that are going.
-    pub async fn hold_agents(
-        &self,
-        reason: HoldReason,
-        detail: Option<&str>,
-        stop: bool,
-    ) -> Result<()> {
+    /// Puts every agent on hold and, when the reason asks for it, ends the runs that are going.
+    pub async fn hold_agents(&self, reason: HoldReason, detail: Option<&str>) -> Result<()> {
         self.inner.store.hold_agents(reason, detail)?;
-        if stop {
-            self.stop_runs().await;
-        }
+        self.stop_held_runs().await;
         Ok(())
     }
 
-    /// Ends every run that is going. Call it after the hold is stored: a pass that had read
-    /// before that is over then, and the runs it claimed are among those that end.
+    /// Ends every run that is going, whatever holds the agents. An export asks for it when the
+    /// owner does not want to wait.
     pub async fn stop_runs(&self) {
         let _between_passes = self.inner.tick_lock.lock().await;
+        self.end_runs();
+    }
+
+    fn end_runs(&self) {
         for run in lock(&self.inner.active).values() {
             run.cancel.cancel();
+        }
+    }
+
+    /// Ends the runs that a stored hold does not let go on. Call it after the hold is stored: a
+    /// pass that had read before that is over then, and the runs it claimed are among those that
+    /// end. The scheduler does the same at each pass, so a hold is enough by itself when whoever
+    /// stored it did not get here.
+    pub async fn stop_held_runs(&self) {
+        let _between_passes = self.inner.tick_lock.lock().await;
+        self.end_held_runs();
+    }
+
+    /// The same, for whoever has `tick_lock`.
+    pub(crate) fn end_held_runs(&self) {
+        // When the holds cannot be read nothing starts, but what is going is not ended for that.
+        let Ok(holds) = self.inner.store.agent_holds() else {
+            return;
+        };
+        if holds.iter().any(|hold| hold.reason.stops_runs()) {
+            self.end_runs();
         }
     }
 

@@ -826,12 +826,23 @@ async fn an_event_while_the_agents_are_on_hold_is_listed_and_starts_nothing() {
     let rig = rig();
     rig.trigger(|_| {});
     let reason = zerohead_core::HoldReason::Removed;
-    rig.engine.hold_agents(reason, None, false).await.unwrap();
+    rig.engine.hold_agents(reason, None).await.unwrap();
     assert_eq!(
         rig.event("a", mail(1), T0),
         Some(TriggerOutcome::NotHandled)
     );
     rig.engine.release_hold(reason).unwrap();
+    let marker = rig
+        .engine
+        .store()
+        .root()
+        .join(zerohead_store::Store::RESTORE_HOLD);
+    std::fs::write(&marker, []).unwrap();
+    assert_eq!(
+        rig.event("b", mail(2), T0 + 1),
+        Some(TriggerOutcome::NotHandled)
+    );
+    std::fs::remove_file(marker).unwrap();
     assert_eq!(rig.event("a", mail(1), T0 + 1), None, "it came once");
     rig.run_once().await;
     assert!(rig.tasks().is_empty());

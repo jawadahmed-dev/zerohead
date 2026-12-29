@@ -1354,7 +1354,7 @@ What asks to be let in (N) makes an **offer**: `1 (u8) | flag, device | flag, ho
 
 ### 17.6 What a computer checks
 
-Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back:
+Once a computer has a list, step 4 of §7.3 is replaced, and the computer never goes back, also not after it left the account:
 
 - `pkS` MUST be the agreement key of a device in **its own copy** of the list. A valid pass alone opens nothing.
 - Message 0 may carry more than the pass: `"trust_head"` (the hex hash of the newest entry the app has) and `"trust_entries"` (a list of entries, base64url, from the start).
@@ -1362,6 +1362,8 @@ Once a computer has a list, step 4 of §7.3 is replaced, and the computer never 
 - An app gives every computer it can reach each new entry over the open channel (`trust.follow`), at once when it signed a removal.
 - After each new entry the computer ends the open sessions of every device that is no longer in the list, before it does anything else.
 - **From before.** When a computer takes its first list, it notes the devices it knew then, by their ID and agreement key as it had pinned them. Exactly those keep working. They are removed at the computer or by a device in the list, and the note only gets shorter. The service cannot add to it.
+- A device that was turned away at the computer is known by its key, not only by the ID the service gives it, and no answer of the service lifts that.
+- After a person chose between two versions (§17.3), another version counts only when its first entry is signed by a key that may approve in the chosen one, at that moment or now, or by the recovery key.
 - An app takes the host key from the list, never from the answer of §4.5, and refuses a computer that is not in its list. A computer that is ahead gives the app its entries over the open channel (`trust.entries`).
 
 ---
@@ -1414,6 +1416,7 @@ For 400 days after deletion a computer or device gets `410 account_closed` with 
 - `remove` of a device ends its credential, its sockets (`4004`) and its push address at once. `remove` of a host closes its sockets (`4003`).
 - **The limit** counts installations when one is added. An app and **one** host whose `app` it is count as one. Each further host counts as one more, as does each host with no remaining app. Equivalently, count every host plus every app without a host. PC A and PC B with an app and zerohead each, plus a phone, count as 3. Connections never count. `403 plan_limit_exceeded` with `resource: "device"`, `limit` and `current`. The check uses the final count of the batch and allows a count that did not grow, even over the limit. A lost app's host still counts. On a full account send its signed `remove` or a `host` entry joining the replacement app to it (§18.5) in the same batch. `GET /v1/me` has `usage.devices`, `usage.trusted` and `plan.max_trusted` (3). `free` has `max_devices` 3. `max_computers` is no longer checked for an account with a list.
 - A list takes **1,000 entries** including `start`. Only `remove`, `recover` and `close` may be at number 1000 or later. Other entries give `400 entry_refused` with `details.reason: "list_full"`. All checks apply at preflight and when written.
+- **A new list is new.** `POST /v1/trust/start` and `POST /v1/trust/restart` refuse a `start` whose `at` is more than 7 days before the service's clock or a day after it: `400 entry_refused` with `details.reason: "clock"`. An app shows this date to a person who joins the list, and a thief who began it wrote it. For every other verifier `at` stays no rule (§17.2).
 
 **`GET /v1/devices`** also takes a device credential and answers, for the list, `devices: [{ id, key_id, name, last_seen_at, from_before, may_approve, … }]`, including the legacy paired devices when the caller has an account device credential. **`PATCH /v1/devices/me`** (account device credential, `{ "name": "…" }` → `{ "device": … }`) and the names in the list are separate things: a name in the list is what was approved. **`DELETE /v1/devices/me`** signs the last approver out of the service without an entry (`409 entry_needed` for other listed devices). This revokes its credential and drops its push address, but the signed entry remains in the list.
 

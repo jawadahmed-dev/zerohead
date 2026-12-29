@@ -68,6 +68,7 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
   "connect.pair_cancel",
   "connect.remove_device",
   "account.host_offer",
+  "account.withdraw_offer",
   "account.attach",
   "account.detach",
   "account.trust_new_list",
@@ -231,9 +232,11 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
 
 export const READING_METHODS: ReadonlySet<string> = new Set([
   "backup.plan",
+  "backup.suggest_password",
   "backup.status",
   "restore.check",
   "restore.checklist",
+  "auth.challenge",
   "auth.login",
   "events.subscribe",
   "events.unsubscribe",

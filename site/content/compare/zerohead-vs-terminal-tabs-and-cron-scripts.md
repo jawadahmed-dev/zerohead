@@ -13,12 +13,12 @@ For many tasks, that is the right tool. Adding a control plane only makes sense 
 
 | Dimension | Raw terminal tabs & cron scripts | Local control plane (zerohead) |
 |---|---|---|
-| **Setup overhead** | Zero beyond the agent CLI itself | One local install command; runs as your user's background service |
+| **Setup overhead** | Zero beyond the agent CLI itself | Install the app and sign in once; the agents run in the background as your user |
 | **Parallel coding tasks** | Manual `git worktree` commands or risking edits colliding in one checkout | Automatic per-task Git branch and worktree, unified diff viewer, clean merge/PR actions, and safe cleanup |
 | **Runaway & retry risk** | Easy for a cron job or wrapper loop to overlap or retry repeatedly | Finite runs (30-min default timeout), zero automatic retries, hourly run caps, and routines that skip while a previous task is still open |
 | **Spend & usage limits** | Tracked manually across provider dashboards | Company, team, and agent monthly budgets (fail-closed), subscription window tracking, and automatic fallback models for rate limits |
 | **Shared memory & playbooks** | Scattered `README` notes or copy-pasted prompts across repos | Git-backed Markdown company memory and [Company Skills](/docs/using-zerohead/skills) with commit history, undo, low-trust proposals, and run feedback |
-| **Approvals & attention** | Scroll every terminal tab to see which prompt is stuck waiting for you | One calm, decision-only [Inbox](/docs/using-zerohead/inbox) plus optional encrypted phone access (zerohead Connect) or Telegram/Slack/WhatsApp Chat bridge |
+| **Approvals & attention** | Scroll every terminal tab to see which prompt is stuck waiting for you | One calm, decision-only [Inbox](/docs/using-zerohead/inbox) plus an encrypted connection from your phone, or Telegram/Slack/WhatsApp Chat bridge |
 | **Multi-agent delegation** | Manual copy-paste between terminals | Org tree with managers, nested teams, task handoffs, and employee `report_up` escalation |
 | **Process isolation** | Runs as your local user unless you script Docker/SSH wrappers yourself | Also runs as your local user by default, with built-in optional per-project Docker or SSH sandboxes |
 

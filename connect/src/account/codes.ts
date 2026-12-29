@@ -312,7 +312,10 @@ export async function resetPassword(env: Env, input: Record<string, unknown>, ip
   throw new ConnectError(500, "reset_incomplete", "Ask for a new code and set the password again.");
 }
 
-/** Codes nobody used, and the day's counts, go. Both hold an email address or a hash of one. */
+/**
+ * What has ended goes: codes nobody used, sign-ins that ran out, and the day's counts. They hold an
+ * email address, a browser's name or a hash of a network, and no window of a count is longer than a day.
+ */
 export async function dropOldCodes(db: D1Database, now = Date.now()): Promise<void> {
   await db.batch([
     db.prepare(`DELETE FROM password_requests WHERE expires_at <= ?`).bind(now),
@@ -320,6 +323,9 @@ export async function dropOldCodes(db: D1Database, now = Date.now()): Promise<vo
     db.prepare(`DELETE FROM password_attempts WHERE at <= ?`).bind(now - DAY_MS),
     db.prepare(`DELETE FROM sign_in_networks WHERE seen_at <= ?`).bind(now - LOGIN_NETWORK_LIFE),
     db.prepare(`DELETE FROM verification WHERE expiresAt < ?`).bind(new Date(now).toISOString()),
-    db.prepare(`DELETE FROM pairing_attempts WHERE bucket LIKE 'account:%' AND window_start < ?`).bind(now - DAY_MS),
+    db.prepare(`DELETE FROM session WHERE expiresAt < ?`).bind(new Date(now).toISOString()),
+    // A day longer, so that a command that still waits hears that its code ran out.
+    db.prepare(`DELETE FROM deviceCode WHERE expiresAt < ?`).bind(new Date(now - DAY_MS).toISOString()),
+    db.prepare(`DELETE FROM pairing_attempts WHERE window_start < ?`).bind(now - DAY_MS),
   ]);
 }
