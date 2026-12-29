@@ -145,7 +145,7 @@ private val DATA = SETTINGS_ANSWERS + mapOf(
     "agents.hold_status" to """{"holds":[]}""",
     "restore.checklist" to NO_LIST,
     "backup.status" to status("idle", id = "", kind = "none"),
-    "backup.cancel" to status("idle", id = "", kind = "none"),
+    "backup.cancel" to status("cancelled"),
     "backup.plan" to """{"companies":["Acme Robotics"],"linked_skills":[],"bytes":3500000000,"parts":[],"excluded":[],"folders_outside":[],"renamed":[],"uncommitted":[]}""",
     "backup.suggest_password" to """{"password":"abcd-efgh-jkmn-pqrs-tuvw-xyz2"}""",
     "backup.start" to status("waiting_for_runs", message = "Waiting for running work to finish…"),
@@ -303,6 +303,8 @@ class DataScreensTest {
         press("Save")
         see("Waiting for running work")
         waitFor("the button") { enabled("Stop the work and save now") }
+        // It says so before it has stopped, and is asked again until it has.
+        computer.answers["backup.cancel"] = status("waiting_for_runs")
         computer.onAsk = { method ->
             if (method == "backup.cancel") computer.answers["backup.status"] = status("cancelled", message = "Cancelled.")
             if (method == "backup.start") computer.answers["backup.status"] = status("copying", 500_000_000, 3_500_000_000)
@@ -551,7 +553,7 @@ class DataScreensTest {
         openDesk(held, local = GivenComputer(), gate = GateWith(account)) {
             press("What is left to do")
             press("Start my agents here…")
-            see("Close it there first.")
+            see("Remove zerohead there, or switch that computer off.")
             assertFalse(has("leaves your account"))
             press("Not yet")
             account.before = "Laptop"
