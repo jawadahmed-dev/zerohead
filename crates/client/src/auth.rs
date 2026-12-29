@@ -14,7 +14,7 @@ use zerohead_store::{access_proof, new_token};
 pub const ACCESS_FILE: &str = "access.json";
 
 /// What the running server left for programs of this user on this computer.
-#[derive(Deserialize)]
+#[derive(PartialEq, Deserialize)]
 pub struct Access {
     url: String,
     pub(crate) token: String,

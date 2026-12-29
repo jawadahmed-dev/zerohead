@@ -1,15 +1,32 @@
 package app.zerohead.mobile.screens.work
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.DeskRow
+import app.zerohead.mobile.desktop.Tiles
+import app.zerohead.mobile.desktop.throughRows
+import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.model.LensPart
 import app.zerohead.mobile.model.SavedLens
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 
 private val sectionOptions = listOf(
     Option("filtered_tasks", "Recent tasks"), Option("team_budget_summary", "Team budgets"),
@@ -29,7 +46,8 @@ internal fun ViewsScreen(here: Here, id: String? = null) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val selected = lenses.value?.firstOrNull { it.id == id }
-    Screen(here.onBack, "All views") {
+    val desk = Zh.desk
+    Screen(here.onBack, "All views", wide = if (desk && !editing) Wide.LIST else Wide.WORDS) {
         live(lenses, "Loading views…") { list ->
             when {
                 editing && (id == null || selected != null) -> item {
@@ -40,13 +58,30 @@ internal fun ViewsScreen(here: Here, id: String? = null) {
                     }
                 }
                 selected != null -> item {
-                    ViewDetail(here, selected)
-                    Actions {
+                    ViewDetail(here, selected) {
+                        PlainButton("Edit view", icon = Lucide.Pencil) { editing = true }
+                        PlainButton("Delete view", icon = Lucide.Trash2) { deleting = true }
+                    }
+                    if (!desk) Actions {
                         PlainButton("Edit view") { editing = true }
                         PlainButton("Delete view") { deleting = true }
                     }
                 }
                 id != null -> item { Note("This view is unavailable.") }
+                desk -> item {
+                    Top("Views", "Save up to four sections together. Each view refreshes when you open it.", Modifier.padding(bottom = 20.dp)) {
+                        if (list.size < 10) MainButton("New view", icon = Lucide.Plus) { editing = true }
+                    }
+                    Tiles(list.size, least = 300.dp) { at ->
+                        val lens = list[at]
+                        Card(Modifier.throughRows().press { here.go(ViewRoute(lens.id)) }) {
+                            Text(lens.title, style = Zh.type.strong)
+                            lens.description?.takeIf(String::isNotBlank)?.let { Note(it) }
+                            Note(lens.sections.joinToString(" · ") { part -> sectionOptions.find { it.value == part.kind }?.label ?: part.kind }, color = Zh.colors.textMuted)
+                        }
+                    }
+                    if (list.size >= 10) Note("All 10 views are in use. Delete a view to make room.", Modifier.padding(top = 16.dp))
+                }
                 else -> {
                     item { Say("Views", "Save up to four sections together. Each view refreshes when you open it.") }
                     items(list, key = { it.id }) { lens ->
@@ -71,18 +106,23 @@ internal fun ViewsScreen(here: Here, id: String? = null) {
 }
 
 @Composable
-private fun ViewDetail(here: Here, lens: SavedLens) {
+private fun ViewDetail(here: Here, lens: SavedLens, acts: @Composable () -> Unit) {
     val evaluated = rememberLive(here.computer, here.key("lenses/evaluate/${lens.id}/${lens.updatedAt}"), { false }) {
         here.api.views.evaluate(lens.id)
     }
-    Say(lens.title, lens.description)
+    val desk = Zh.desk
+    if (desk) Top(lens.title, lens.description, Modifier.padding(bottom = 20.dp)) {
+        PlainButton("Refresh", icon = Lucide.RefreshCw) { evaluated.refresh() }
+        acts()
+    } else Say(lens.title, lens.description)
     Loaded(evaluated, "Loading view…") { sections ->
-        sections.forEach { section ->
+        val part: @Composable (Int) -> Unit = { at ->
+            val section = sections[at]
             Card {
-                section.title?.let { Label(it) }
+                section.title?.let { if (desk) Text(it, style = Zh.type.strong) else Label(it) }
                 when (section.kind) {
                     "metric_table" -> {
-                        section.rows.forEach { row ->
+                        if (desk) Table(section.columns, section.rows) else section.rows.forEach { row ->
                             Facts(section.columns.zip(row).map { (label, value) -> Fact(label, value) })
                         }
                         section.footnote?.let { Note(it) }
@@ -91,18 +131,39 @@ private fun ViewDetail(here: Here, lens: SavedLens) {
                         val task = here.all.tasks.value.orEmpty().firstOrNull { it.id == ref.id }
                         val agent = here.all.agentList.firstOrNull { it.id == ref.id }
                         when (ref.kind) {
-                            "task" -> if (task != null) ListRow(task.title, task.status, { here.go(TaskRoute(task.id)) }) else Note("Task unavailable.")
-                            "agent" -> if (agent != null) ListRow(agent.name, agent.status, { here.go(AgentRoute(agent.id)) }) else Note("Agent unavailable.")
+                            "task" -> if (task != null) Line(task.title, taskStatus(task.status), { here.go(TaskRoute(task.id)) }) else Note("Task unavailable.")
+                            "agent" -> if (agent != null) Line(agent.name, capitalize(agent.status), { here.go(AgentRoute(agent.id)) }) else Note("Agent unavailable.")
                             "team" -> Text(here.all.teams.value.orEmpty().firstOrNull { it.id == ref.id }?.name ?: "Team unavailable.")
-                            "routine" -> ListRow("Routine", null, { here.go(RoutineRoute(ref.id)) })
+                            "routine" -> Line("Routine", null, { here.go(RoutineRoute(ref.id)) })
                             else -> Note(ref.kind)
                         }
                     }
                 }
             }
         }
+        if (desk) Tiles(sections.size, least = 420.dp, tile = part) else for (at in sections.indices) part(at)
     }
-    PlainButton("Refresh") { evaluated.refresh() }
+    if (!desk) PlainButton("Refresh") { evaluated.refresh() }
+}
+
+@Composable
+private fun Line(title: String, note: String?, open: () -> Unit) =
+    if (Zh.desk) DeskRow(AnnotatedString(title), open) { if (note != null) Note(note) } else ListRow(title, note, open)
+
+/** The first column is what a row is about, and the others are its numbers. */
+@Composable
+private fun Table(columns: List<String>, rows: List<List<String>>) = Column(Modifier.fillMaxWidth()) {
+    @Composable
+    fun Line(cells: List<String>, head: Boolean) = Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp)) {
+        cells.forEachIndexed { at, cell ->
+            Text(cell, Modifier.weight(if (at == 0) 1.5f else 1f), Zh.type.small, if (head) Zh.colors.textMuted else Zh.colors.text, if (at == 0) TextAlign.Start else TextAlign.End)
+        }
+    }
+    Line(columns, head = true)
+    for (row in rows) {
+        Hairline()
+        Line(row, head = false)
+    }
 }
 
 @Composable

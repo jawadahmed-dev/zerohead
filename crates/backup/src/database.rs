@@ -47,7 +47,18 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
         [saved.to_str().ok_or(Error::Unsafe)?],
     )?;
     let tx = db.transaction()?;
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| r.get::<_,bool>(0))? && !(old.join(Store::RESTORE_HOLD).is_file() && tx.query_row("SELECT EXISTS(SELECT 1 FROM here.agent_holds WHERE reason='restored') AND EXISTS(SELECT 1 FROM here.settings WHERE key='restore_checklist') AND NOT EXISTS(SELECT 1 FROM here.settings WHERE key='restore_started')",[],|r|r.get::<_,bool>(0))?) {
+    let occupied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| {
+        r.get(0)
+    })?;
+    let never_started = old.join(Store::RESTORE_HOLD).is_file()
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM here.agent_holds WHERE reason='restored')
+         AND EXISTS(SELECT 1 FROM here.settings WHERE key='restore_checklist')
+         AND NOT EXISTS(SELECT 1 FROM here.settings WHERE key='restore_started')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if occupied && !never_started {
         return Err(Error::Companies);
     }
     for table in [
@@ -91,11 +102,28 @@ pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
     .map_err(|_| Error::Damaged)?;
     let connected = strings(&tx, "SELECT harness FROM main.harness_connections")?;
     list.ai_tools.retain(|kind| !connected.contains(kind));
-    let tools = strings(
-        &tx,
-        "SELECT c.path || ' ' || coalesce(d.args,'[]') FROM main.harness_connections c LEFT JOIN main.harness_details d USING(harness)",
-    )?;
-    list.programs.extend(tools);
+    {
+        let mut tools=tx.prepare("SELECT c.harness,c.path,coalesce(d.args,'[]') FROM main.harness_connections c LEFT JOIN main.harness_details d USING(harness)")?;
+        let mut rows = tools.query([])?;
+        while let Some(row) = rows.next()? {
+            let mut command = vec![row.get::<_, String>(1)?];
+            if let Some(zerohead_core::AdapterKind::Acp(kind)) =
+                zerohead_core::parse_enum(&row.get::<_, String>(0)?)
+            {
+                command.extend(
+                    zerohead_runner::acp::tool(kind)
+                        .start
+                        .iter()
+                        .map(|s| s.to_string()),
+                );
+            }
+            let args: Vec<String> =
+                serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::Damaged)?;
+            command.extend(args);
+            list.programs
+                .push(serde_json::to_string(&command).map_err(|_| Error::Damaged)?);
+        }
+    }
     list.programs.extend(strings(&tx,"SELECT binary_path FROM main.browser_config WHERE binary_path IS NOT NULL UNION SELECT whisper_path FROM main.voice_config WHERE whisper_path IS NOT NULL UNION SELECT json_extract(config_json,'$.whisper_path') FROM main.chat_bridges WHERE json_extract(config_json,'$.whisper_path') IS NOT NULL")?);
     list.programs.sort();
     list.programs.dedup();
@@ -135,9 +163,9 @@ const PRIVATE: &str = "
 
 fn clear_local_data(db: &Connection) -> Result<()> {
     db.execute_batch(PRIVATE)?;
-    // A disputed list and the rejected heads are device data too. Older snapshots
-    // and the minimal account stand-in have neither table.
-    for table in ["trust_branch", "trust_rejected"] {
+    // Earlier installations can lack the queue. Never move a signed delivery, alternate
+    // list or rejected list head to the computer that is being set up.
+    for table in ["trust_branch", "trust_rejected", "chat_kept_hooks"] {
         if db.table_exists(Some("main"), table)? {
             db.execute(&format!("DELETE FROM {table}"), [])?;
         }
@@ -212,10 +240,22 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
         if matches!(e, Error::Cancelled) {
             e
         } else {
-            Error::Source("instance.sqlite".into())
+            Error::Source("the installation settings and history".into())
         }
     })?;
     clear_local_data(&db)?;
+    // ANALYZE rows can hold samples of the data we just removed. They are optional,
+    // and SQLite will rebuild them locally when needed.
+    for table in [
+        "sqlite_stat1",
+        "sqlite_stat2",
+        "sqlite_stat3",
+        "sqlite_stat4",
+    ] {
+        if db.table_exists(Some("main"), table)? {
+            db.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+    }
     db.execute_batch("VACUUM")?;
     let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
     if ids.is_empty() {
@@ -226,11 +266,13 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
             return Err(Error::Unsafe);
         }
         let path = format!("companies/{id}/company.sqlite");
+        let company: String =
+            db.query_row("SELECT name FROM companies WHERE id=?1", [id], |r| r.get(0))?;
         copy(&root.join(&path), &dest.join(&path), progress).map_err(|e| {
             if matches!(e, Error::Cancelled) {
                 e
             } else {
-                Error::Source(path)
+                Error::Company(company)
             }
         })?;
     }
@@ -540,12 +582,29 @@ fn alternate_device_lists_do_not_travel() {
         "CREATE TABLE IF NOT EXISTS trust_branch(number INTEGER PRIMARY KEY, entry BLOB, created_at INTEGER);
          CREATE TABLE IF NOT EXISTS trust_rejected(hash TEXT PRIMARY KEY);
          INSERT INTO trust_branch VALUES (1,x'00',1);
-         INSERT INTO trust_rejected VALUES ('head');",
+         INSERT INTO trust_rejected VALUES ('head');
+         INSERT INTO chat_kept_hooks(body,received_at) VALUES(x'01',1);",
     ).unwrap();
     clear_local_data(&db).unwrap();
-    for name in ["trust_branch", "trust_rejected"] {
+    for name in ["trust_branch", "trust_rejected", "chat_kept_hooks"] {
         let sql = format!("SELECT count(*) FROM {name}");
         let count: i64 = db.query_row(&sql, [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
     }
+    db.execute_batch("DROP TABLE chat_kept_hooks; PRAGMA user_version=29;")
+        .unwrap();
+    clear_local_data(&db).unwrap();
+    drop(db);
+    zerohead_store::check_backup_schema(
+        &root.path().canonicalize().unwrap().join("instance.sqlite"),
+        false,
+    )
+    .unwrap();
+    drop(Store::open(root.path()).unwrap());
+    let migrated = Connection::open(root.path().join("instance.sqlite")).unwrap();
+    assert!(
+        migrated
+            .table_exists(Some("main"), "chat_kept_hooks")
+            .unwrap()
+    );
 }

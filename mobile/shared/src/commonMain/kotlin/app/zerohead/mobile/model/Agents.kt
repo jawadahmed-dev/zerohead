@@ -12,6 +12,10 @@ data class AgentHold(
     /** Of a budget: `company`, `team` or `agent`. */
     val scope: String? = null,
     @SerialName("budget_id") val budgetId: String? = null,
+    val adapter: String? = null,
+    /** Which of the tool's usage windows is full. */
+    val label: String? = null,
+    val reasons: List<String> = emptyList(),
     @SerialName("resets_at") val resetsAt: Long? = null,
     @SerialName("earliest_retry_at") val earliestRetryAt: Long? = null,
 )
@@ -35,6 +39,7 @@ data class Agent(
     @SerialName("project_ids") val projectIds: List<String> = emptyList(),
     @SerialName("default_project_id") val defaultProjectId: String? = null,
     val instructions: String = "",
+    @SerialName("instructions_author") val instructionsAuthor: String? = null,
     @SerialName("heartbeat_interval_s") val heartbeatInterval: Int? = null,
     @SerialName("can_edit_own_instructions") val canEditOwnInstructions: Boolean? = null,
     @SerialName("use_all_connectors") val useAllConnectors: Boolean? = null,
