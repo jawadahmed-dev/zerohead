@@ -20,6 +20,11 @@ pub(crate) fn asks_first(kind: AdapterKind, config: &Value) -> bool {
     matches!(kind, AdapterKind::Acp(_)) && config["permission"] == "ask"
 }
 
+/// Whether the tool has a mode in which it asks. One without it asks only what it likes.
+pub(crate) fn promises_to_ask(kind: AdapterKind) -> bool {
+    matches!(kind, AdapterKind::Acp(tool) if !zerohead_runner::acp::tool(tool).ask_modes.is_empty())
+}
+
 fn delegated_key(key: &str) -> bool {
     matches!(key, "model" | "effort" | "provider" | "thinking" | "agent")
 }

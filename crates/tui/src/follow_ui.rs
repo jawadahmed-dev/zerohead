@@ -409,8 +409,15 @@ fn render_approval(
             }
         }
     } else if exact && approval.status == ApprovalStatus::Pending {
+        let tool = approval.external.as_ref();
+        let tool = tool.filter(|call| crate::actions::is_tool_question(Some(call)));
+        lines.extend(tool.map(|call| text_line(external_line(call), palette)));
         lines.push(muted_line(
-            "a shows exactly what would be sent, before you approve it.",
+            if tool.is_some() {
+                "a shows exactly what it wants to do, before you approve it."
+            } else {
+                "a shows exactly what would be sent, before you approve it."
+            },
             palette,
         ));
     } else if let Some(tracker_req) = crate::trackers::tracker_write_from_approval(approval) {

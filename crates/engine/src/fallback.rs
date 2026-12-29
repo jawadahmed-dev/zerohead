@@ -792,7 +792,7 @@ impl Engine {
             }
             // An agent that asks before it does something never goes on with a tool that does not.
             let asks = agent_config::asks_first(agent.adapter, &effective_config);
-            if asks && !matches!(target.adapter, AdapterKind::Acp(_)) {
+            if asks && !agent_config::promises_to_ask(target.adapter) {
                 reasons.push(format!(
                     "{} cannot ask you first",
                     adapter_display_name(target.adapter)
@@ -874,6 +874,39 @@ impl Engine {
             });
         }
         Ok(Resolution::Exhausted)
+    }
+
+    /// Why no other tool was tried after a run that failed for want of its tool: the agent asks
+    /// first, and the others do not promise that.
+    pub(crate) fn kept_from_fallback(
+        &self,
+        db: &CompanyDb,
+        context: &crate::RunContext,
+    ) -> Option<String> {
+        let agent = db.get_agent(&context.agent_id).ok()?;
+        let task = context.task_id.as_ref().map(|id| db.get_task(id));
+        let task = task.transpose().ok()?;
+        let tools = crate::chat_options::for_task(db, &agent, task.as_ref()).ok()?;
+        let agent = tools.selected.as_ref();
+        let cooldowns = self.inner.store.list_adapter_cooldowns(now_ms()).ok()?;
+        if !agent_config::asks_first(agent.adapter, &agent.adapter_config)
+            || (!cooldowns.iter().any(|one| one.adapter == agent.adapter)
+                && self.usage_hold(agent.adapter, now_ms()).ok()?.is_none())
+        {
+            return None;
+        }
+        let mut names: Vec<_> = effective_chain(agent, &db.company_settings().ok()?)
+            .iter()
+            .filter(|target| !agent_config::promises_to_ask(target.adapter))
+            .map(|target| adapter_display_name(target.adapter))
+            .collect();
+        names.dedup();
+        (!names.is_empty()).then(|| {
+            format!(
+                "It waits for its own tool, because it asks you first and {} cannot promise that.",
+                names.join(" and ")
+            )
+        })
     }
 
     /// Lists all active install-wide adapter cooldowns.

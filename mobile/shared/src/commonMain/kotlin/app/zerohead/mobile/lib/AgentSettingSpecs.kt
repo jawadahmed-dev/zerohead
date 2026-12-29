@@ -291,7 +291,7 @@ private fun newer(label: String) = ToolSpec(
     ),
     SecretSpec("env", "Environment", "Variables the program starts with, such as an API key. A saved value is never shown again in this app.", "Variable name", "OPENAI_API_KEY", "Add variable"),
     listOf(
-        "Your yes counts for one action. zerohead never tells $label to stop asking. After 10 minutes without an answer the run ends, and your answer starts it once more.",
+        "Your yes counts for one action. zerohead never tells $label to stop asking. After 9 minutes without an answer, and sooner in a chat, the run ends, and your answer starts it once more.",
         "A tool that runs commands can get around a question. What goes out through your connected apps keeps its own rules.",
         "$label cannot be used for Answer only, for summaries or in a sandbox.",
     ),
