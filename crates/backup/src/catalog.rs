@@ -137,7 +137,8 @@ pub(crate) fn collect(home: &Path, progress: &Progress<'_>) -> Result<Catalog> {
             if !tree.try_exists()? {
                 continue;
             }
-            let label = format!("{project} / {title} ({})", tree.display());
+            let project_path = plain_path(tree.clone());
+            let label = format!("{project} / {title} ({})", project_path.display());
             if tree.canonicalize()? != tree
                 || tree
                     .join(".git")
@@ -159,11 +160,14 @@ pub(crate) fn collect(home: &Path, progress: &Progress<'_>) -> Result<Catalog> {
                 patch = format!("patches/{id}/{task_id}-{serial}.patch");
             }
             let dest = job.temp.path().join(&patch);
-            if let Err(error) = zerohead_runner::git::check(&tree, Path::new("git"), false) {
+            // Git for Windows also reads the config path as a command argument. Keep
+            // the verbatim path for the filesystem checks, not for Git or the report.
+            if let Err(error) = zerohead_runner::git::check(&project_path, Path::new("git"), false)
+            {
                 job.plan.excluded.push(format!("{label}: {error}"));
                 continue;
             }
-            match omitted_work(&tree, progress, &mut job.plan.excluded) {
+            match omitted_work(&project_path, progress, &mut job.plan.excluded) {
                 Ok(()) => (),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(_) => job.plan.excluded.push(format!(
@@ -764,14 +768,13 @@ fn submodule_changes(path: &Path, head: Option<&[u8]>, progress: &Progress<'_>) 
     if !path.try_exists()? {
         return Ok(1);
     }
-    if path.canonicalize()? != path {
+    if zerohead_runner::platform::canonicalize(path)? != path {
         return Err(Error::Unsafe);
     }
     if fs::read_dir(path)?.next().is_none() {
         return Ok(0);
     }
-    let path = plain_path(path.to_owned());
-    let inspect = || zerohead_runner::git::inspect_submodule(&path, Path::new("git"));
+    let inspect = || zerohead_runner::git::inspect_submodule(path, Path::new("git"));
     let commit = inspect()?
         .args(["rev-parse", "--verify", "HEAD"])
         .output()?;
