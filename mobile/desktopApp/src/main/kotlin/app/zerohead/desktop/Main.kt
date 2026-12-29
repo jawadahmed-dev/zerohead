@@ -71,7 +71,7 @@ fun main(args: Array<String>) {
     val gate = NoAccountYet
     val icon = BitmapPainter(Image.makeFromEncoded(checkNotNull(Keys::class.java.getResource("/icon.png")).readBytes()).toComposeImageBitmap())
 
-    application {
+    application(exitProcessOnExit = false) {
         val place = remember { readPlace(platform.settings) }
         DesktopBackground(desk, state)
         LaunchedEffect(over) { if (over) exitApplication() }
@@ -102,6 +102,7 @@ fun main(args: Array<String>) {
     }
     system.close()
     only.close()
+    exitProcess(0)
 }
 
 private const val TOLD = "zerohead.tray_told"
