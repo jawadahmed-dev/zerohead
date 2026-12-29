@@ -5,6 +5,22 @@ use serde_json::json;
 use std::time::Duration;
 
 #[tokio::test]
+async fn shutdown_releases_the_installation_before_the_next_restore() {
+    let TestServer { server, dir } = TestServer::start_unconnected().await;
+    let store = std::sync::Arc::downgrade(server.store());
+    server.shutdown().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while store.strong_count() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old server still owns its database");
+    let instance = dir.path().join("data/instance.sqlite");
+    std::fs::rename(&instance, instance.with_extension("previous")).unwrap();
+}
+
+#[tokio::test]
 async fn restore_marker_alone_holds_chat_check_in_and_manual_work() {
     let server = TestServer::start().await;
     let store = server.server.store();
