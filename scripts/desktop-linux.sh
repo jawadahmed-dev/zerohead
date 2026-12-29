@@ -30,6 +30,6 @@ cp desktop/icons/icon.png "$app/zerohead.png"
 ln -s zerohead.png "$app/.DirIcon"
 sed -i 's/^Exec=zerohead-desktop /Exec=AppRun /' "$app/zerohead.desktop"
 ln -s bin/zerohead "$app/AppRun"
-mksquashfs "$app" "$stage/fs" -root-owned -noappend -no-progress -comp xz
+mksquashfs "$app" "$stage/fs" -root-owned -noappend -no-progress -comp zstd -Xcompression-level 19
 cat "$stage/runtime" "$stage/fs" > "$release/$prefix.AppImage"
 chmod 755 "$release/$prefix.AppImage"

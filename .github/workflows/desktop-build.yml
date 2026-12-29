@@ -6,6 +6,10 @@ on:
       label:
         type: string
         required: true
+      system:
+        type: choice
+        options: [all, linux-x86_64, macos-aarch64, windows-x86_64]
+        default: all
   workflow_call:
     inputs:
       part:
@@ -17,12 +21,14 @@ on:
 permissions:
   contents: read
 jobs:
-  servers:
+  web:
     if: inputs.part == ''
     uses: ./.github/workflows/release-build.yml
+    with:
+      part: web
 
   hello:
-    if: inputs.part == ''
+    if: inputs.part == '' && inputs.system == 'all'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -54,15 +60,16 @@ jobs:
           retention-days: 7
 
   app:
-    needs: servers
-    # A dry run can lose one server runner. Test every artifact that did arrive.
-    if: ${{ !cancelled() }}
+    needs: web
+    # In a dry run the same runner builds the server and app, so one missing Mac
+    # cannot hold up Windows or Linux or leave a second Mac with nothing to pack.
+    if: ${{ !cancelled() && !failure() }}
     strategy:
       fail-fast: false
       matrix:
-        system: ${{ fromJSON(inputs.part && format('["{0}"]', inputs.part) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
+        system: ${{ fromJSON(inputs.part && format('["{0}"]', inputs.part) || inputs.system != 'all' && format('["{0}"]', inputs.system) || '["linux-x86_64","macos-aarch64","windows-x86_64"]') }}
     runs-on: ${{ startsWith(matrix.system, 'linux') && 'ubuntu-22.04' || startsWith(matrix.system, 'macos') && 'macos-latest' || 'windows-latest' }}
-    timeout-minutes: 55
+    timeout-minutes: 85
     defaults:
       run:
         shell: bash
@@ -82,15 +89,31 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.part != ''
         with:
           name: build-${{ matrix.system }}
           path: server
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y rpm squashfs-tools xvfb xauth libasound2 libgl1
+          sudo apt-get install -y rpm squashfs-tools xvfb xauth libasound2 libgl1 musl-tools
+          rustup target add x86_64-unknown-linux-musl
       - if: runner.os == 'Windows'
         run: choco install nsis -y --no-progress
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        if: inputs.part == ''
+        with:
+          shared-key: release-2-${{ matrix.system }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: inputs.part == ''
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build the server for a dry run
+        if: inputs.part == ''
+        env:
+          ZEROHEAD_EMBED_WEB_DIR: ${{ github.workspace }}/web/dist
+        run: scripts/release-"${SYSTEM%%-*}".sh server
       - name: Build the desktop app and its helpers
         run: bash scripts/desktop-common.sh "$SYSTEM" server dist
       - name: Install, draw a window, update, roll back and remove

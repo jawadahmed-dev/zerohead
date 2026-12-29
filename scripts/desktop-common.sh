@@ -21,7 +21,7 @@ case "$system" in
   windows-x86_64)
     ext=.exe
     export RUSTFLAGS='-C target-feature=+crt-static'
-    tar.exe -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$stage")" ;;
+    "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$stage")" ;;
   linux-x86_64|macos-aarch64) tar -xzf "$archive" -C "$stage" ;;
   *) exit 2 ;;
 esac
