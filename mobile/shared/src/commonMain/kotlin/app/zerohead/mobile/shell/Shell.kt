@@ -79,7 +79,7 @@ fun Shell(phone: Phone) {
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
     val notifications = phone.account.notifications
     val desk = LocalDesk.current
-    val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow(null) }
+    val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow<app.zerohead.mobile.platform.Pressed?>(null) }
     val pressed by asked.collectAsStateWithLifecycle()
     LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
         val to = pressed ?: return@LaunchedEffect
