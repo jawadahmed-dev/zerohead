@@ -232,7 +232,9 @@ fn digest(call: &Call, folder: &str, yes: &str, known: &Tool) -> String {
 /// the names in place of the values, or three dots after 500 characters (`extractToolExplanation`
 /// in its `mcp-tool.ts`). It counts as JavaScript does.
 fn is_cut(call: &Call, known: &Tool) -> bool {
-    let Some(limit) = known.cuts_at.filter(|_| call.kind != "execute") else {
+    // The words beside a command of its own shell are not cut.
+    let from_outside = call.server.is_some() || call.kind != "execute";
+    let Some(limit) = known.cuts_at.filter(|_| from_outside) else {
         return false;
     };
     let mut texts = call

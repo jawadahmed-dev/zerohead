@@ -1149,7 +1149,10 @@ mod tests {
         };
         db.update_task_with_side_effects(&task.id, patch, &Actor::Agent(agent.id.clone()))
             .unwrap();
-        let inbox = db.list_inbox_items(false, now_ms()).unwrap().items;
+        let inbox = db
+            .list_inbox_items(false, zerohead_core::now_ms())
+            .unwrap()
+            .items;
         let item = inbox
             .iter()
             .find(|item| item.kind == zerohead_core::InboxItemKind::InReview)

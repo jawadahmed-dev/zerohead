@@ -22,6 +22,9 @@ pub const TOOL_ACTION: &str = "__tool__";
 /// Why a question ended whose place another one took. The answer to that one is what counts.
 const CHANGED: &str = "The tool changed what it wants to do, so you were asked again.";
 
+/// Why a question ended that the tool took back while the run went on.
+const TAKEN_BACK: &str = "It was taken back before you answered.";
+
 /// How a question stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolAnswer {
@@ -54,7 +57,9 @@ fn take(tx: &Transaction<'_>, id: &ApprovalId, run: &RunId, now: i64) -> Result<
         .external
         .as_ref()
         .is_some_and(|call| call.used_at.is_some());
-    let by_nobody = approval.decided_by.as_deref() == Some(Actor::System.to_string().as_str());
+    // Anything else that ends a question, such as a stop of the work, is a no.
+    let by_nobody = approval.decided_by.as_deref() == Some(Actor::System.to_string().as_str())
+        && [Some(TAKEN_BACK), Some(CHANGED)].contains(&approval.reason.as_deref());
     let answer = match approval.status {
         ApprovalStatus::Pending => return Ok(ToolAnswer::Waiting),
         ApprovalStatus::Rejected if by_nobody => return Ok(ToolAnswer::Gone),
@@ -223,7 +228,7 @@ impl CompanyDb {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let because = match only {
-            Some(_) => "It was taken back before you answered.",
+            Some(_) => TAKEN_BACK,
             None => "The run ended before you answered.",
         };
         let retired = retire_in(&tx, &pending, because, now)?;
@@ -587,6 +592,24 @@ mod tests {
         };
         assert!(!refused(true));
         assert!(refused(false));
+    }
+
+    /// Nobody is asked again about work that was stopped.
+    #[test]
+    fn a_question_that_ended_with_its_work_is_a_no() {
+        let work = work();
+        let (asked, _) = work.ask("make");
+        {
+            let mut conn = work.db.conn();
+            let tx = conn.transaction().unwrap();
+            let pending = [asked.clone()];
+            retire_in(&tx, &pending, "This request was stopped.", now_ms()).unwrap();
+            tx.commit().unwrap();
+        }
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::No
+        );
     }
 
     #[test]
