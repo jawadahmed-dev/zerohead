@@ -672,23 +672,12 @@ Before it, a command goes over the repository for each name that is gone. After 
 | No way in from an iPhone | Accepted: nobody uses one. Said on the website until stage H |
 | Work is done twice after a restore | Hold, epoch, question. The one case left open is named in §11 |
 | A forgotten export password | Said when it is chosen, and typed twice |
-| A desktop trusted by a computer where agents run commands | Phones are the better approver. Not trusted by default. Later Windows Hello and Touch ID |
+| A desktop trusted by a computer where agents run commands | Phones are the better approver. Not trusted by default. Windows Hello, Touch ID or an approval password for every approval |
 | The service removes itself although the app is still there, for example on a disk that is not connected | Only when the app's own folder is there and the app is not in it, or it is in the Bin. The place is written down at each start of the app, and an update sets a mark first. The data is never touched |
 | Two sets of screens during the work | Web app frozen except for fixes |
 | Installed Tauri apps or phones left behind | One user today. The last releases carry him over, and are tested from the versions he has |
 
 **Not checked by me:** whether the Compose app behaves well in any of the points of §7, on any system; how the updater of today's Tauri app takes the new installer; which plan the owner's account is on; whether Compose works with NVDA; and the Google and Apple steps, which I know only from their documentation.
-
-## Sources
-
-Read on 2026-12-29.
-
-- Google: [sign-in from installed apps](https://developers.google.com/identity/protocols/oauth2/native-app) (system browser, loopback for desktops only, PKCE, no web view)
-- Apple: [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), 4.8 (another sign-in beside Google) and 5.1.1(v) (deleting the account in the app)
-- Android: [developer verification](https://developer.android.com/developer-verification)
-- Compose: [packages](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html) (formats, one system at a time, starting faster, unsigned Mac apps, Conveyor), [accessibility on the desktop](https://kotlinlang.org/docs/multiplatform/compose-desktop-accessibility.html)
-- Better Auth: [email and password](https://www.better-auth.com/docs/authentication/email-password), [accounts, linking and deletion](https://www.better-auth.com/docs/concepts/users-accounts)
-- Cloudflare: [R2 prices](https://developers.cloudflare.com/r2/pricing/)
 
 ## 16. More AI tools through ACP
 
@@ -711,7 +700,7 @@ The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agen
 |---|---|
 | **Version** | Offers the stable version (1). Another answer ends the check with "needs a newer zerohead" or "needs a newer version of the tool". Version 2 is a preview and comes later |
 | **What a tool can do** | Read from `initialize` and the session's options at every check, kept with the check: models, effort levels, pictures, going on with a session, sign-in ways. Never guessed from the tool's name. A check sends no prompt and costs nothing |
-| **zerohead's own tools** | The run's `/mcp` address with its token, when the tool can use HTTP. Otherwise a small bridge that the zerohead program itself is, started by the tool. A tool that can use neither cannot be connected |
+| **zerohead's own tools** | The run's `/mcp` address with its token, when the tool can use HTTP. Otherwise a small bridge that the zerohead program itself is, started by the tool. The standard says that every tool has to accept such a bridge. The token goes in its environment, never in an argument |
 | **Instructions** | As the system prompt where the tool offers it, otherwise at the start of the prompt, as for Cursor |
 | **Replies** | Message, thought, tool and plan updates become the run's events of today, so chats, tasks and "What happened" need no change. An unknown kind of update is passed over, never an error |
 | **Going on** | `session/resume` or `session/load` where offered. Otherwise a fresh session with the history that zerohead puts into every prompt |
@@ -732,3 +721,15 @@ A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: stream
 ### Open
 
 - Which tools are on the first list. Proposed: Gemini CLI, GitHub Copilot, goose, Qwen Code, Kimi Code, Mistral Vibe and Grok Build, as far as each passes I3. **For the owner to say which plans he has to try them with.**
+
+## Sources
+
+Read on 2026-12-29.
+
+- Google: [sign-in from installed apps](https://developers.google.com/identity/protocols/oauth2/native-app) (system browser, loopback for desktops only, PKCE, no web view)
+- Apple: [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), 4.8 (another sign-in beside Google) and 5.1.1(v) (deleting the account in the app)
+- Android: [developer verification](https://developer.android.com/developer-verification)
+- Compose: [packages](https://kotlinlang.org/docs/multiplatform/compose-native-distribution.html) (formats, one system at a time, starting faster, unsigned Mac apps, Conveyor), [accessibility on the desktop](https://kotlinlang.org/docs/multiplatform/compose-desktop-accessibility.html)
+- Better Auth: [email and password](https://www.better-auth.com/docs/authentication/email-password), [accounts, linking and deletion](https://www.better-auth.com/docs/concepts/users-accounts)
+- Cloudflare: [R2 prices](https://developers.cloudflare.com/r2/pricing/)
+- Agent Client Protocol: [prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn.md) (updates, permission, usage, stopping), [initialization](https://agentclientprotocol.com/protocol/v1/initialization.md), [session setup](https://agentclientprotocol.com/protocol/v1/session-setup.md), [registry](https://agentclientprotocol.com/get-started/registry.md)
