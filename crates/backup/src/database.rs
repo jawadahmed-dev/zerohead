@@ -12,6 +12,70 @@ use zerohead_store::Store;
 
 use crate::{Error, Progress, Result, catalog::safe};
 
+pub(crate) fn contains_data(path: &Path) -> Result<bool> {
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    for table in [
+        "standalone_chats",
+        "personal_skill_sources",
+        "harness_connections",
+        "openrouter_config",
+        "voice_config",
+        "browser_config",
+        "composio_config",
+        "chat_bridges",
+        "operator_config",
+        "update_state",
+    ] {
+        if db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM {table})"), [], |r| {
+            r.get::<_, bool>(0)
+        })? {
+            return Ok(true);
+        }
+    }
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key NOT LIKE 'connect_%' AND key NOT LIKE 'vapid_%' AND key <> 'telemetry')",[], |r|r.get(0))?)
+}
+
+/// Copy the destination's *latest* signed-in state with the service stopped. Never attach
+/// the source database to a live store. A restart during this phase repeats this transaction.
+pub(crate) fn keep_account(old: &Path, next: &Path) -> Result<()> {
+    let saved = old.join("instance.sqlite");
+    let target = next.join("instance.sqlite");
+    if !saved.is_file() || !target.is_file() {
+        return Err(Error::Damaged);
+    }
+    let mut db = verified(&target)?;
+    db.execute(
+        "ATTACH DATABASE ?1 AS here",
+        [saved.to_str().ok_or(Error::Unsafe)?],
+    )?;
+    let tx = db.transaction()?;
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM here.companies)", [], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        return Err(Error::Companies);
+    }
+    for table in [
+        "account",
+        "account_last",
+        "trust_entries",
+        "trust_branch",
+        "trust_rejected",
+        "devices",
+        "connect_devices",
+        "push_subscriptions",
+        "pairing_codes",
+    ] {
+        tx.execute_batch(&format!(
+            "DELETE FROM main.{table}; INSERT INTO main.{table} SELECT * FROM here.{table};"
+        ))?;
+    }
+    tx.execute_batch("INSERT OR REPLACE INTO main.settings SELECT * FROM here.settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%';
+        INSERT OR REPLACE INTO main.agent_holds SELECT * FROM here.agent_holds WHERE reason IN ('removed','closed','signed_out','elsewhere');")?;
+    tx.commit()?;
+    db.execute_batch("PRAGMA main.wal_checkpoint(TRUNCATE); DETACH DATABASE here;")?;
+    Ok(())
+}
+
 const PRIVATE: &str = "
     DELETE FROM push_subscriptions;
     DELETE FROM connect_devices;
@@ -22,10 +86,13 @@ const PRIVATE: &str = "
     DELETE FROM trust_entries;
     DELETE FROM agent_holds;
     DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key='restore_checklist';
-    DELETE FROM update_state;
+    INSERT OR REPLACE INTO update_state(id,mode) SELECT id,mode FROM update_state;
+    UPDATE settings SET value=json_remove(value,'$.install_id','$.sent_at') WHERE key='telemetry' AND json_valid(value);
     UPDATE standalone_chats SET harness_session_id=NULL;
     DELETE FROM chat_callbacks;
-    UPDATE chat_bridges SET pair_code_hash=NULL, pair_code_expires_at=NULL, hook_url=NULL;
+    DELETE FROM chat_deliveries; DELETE FROM chat_inbound_seen; DELETE FROM chat_rate_limits;
+    UPDATE chat_bridges SET paired_chat_id=NULL,paired_user_id=NULL,paired_label=NULL,paired_at=NULL,
+        pair_code_hash=NULL, pair_code_expires_at=NULL, hook_url=NULL;
     UPDATE composio_config SET triggers_on=0,triggers_since=NULL,webhook_subscription_id=NULL,webhook_secret_sealed=NULL;
 ";
 
@@ -41,7 +108,7 @@ fn clear_local_data(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn strings(db: &Connection, sql: &str) -> Result<Vec<String>> {
+pub(crate) fn strings(db: &Connection, sql: &str) -> Result<Vec<String>> {
     let mut stmt = db.prepare(sql)?;
     Ok(stmt
         .query_map([], |r| r.get(0))?
@@ -78,23 +145,44 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
         &root.join("instance.sqlite"),
         &dest.join("instance.sqlite"),
         progress,
-    )?;
+    )
+    .map_err(|e| {
+        if matches!(e, Error::Cancelled) {
+            e
+        } else {
+            Error::Source("instance.sqlite".into())
+        }
+    })?;
     clear_local_data(&db)?;
     db.execute_batch("VACUUM")?;
     let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
+    if ids.is_empty() {
+        return Err(Error::Empty);
+    }
     for id in &ids {
         if !safe(id) {
             return Err(Error::Unsafe);
         }
         let path = format!("companies/{id}/company.sqlite");
-        copy(&root.join(&path), &dest.join(&path), progress)?;
+        copy(&root.join(&path), &dest.join(&path), progress).map_err(|e| {
+            if matches!(e, Error::Cancelled) {
+                e
+            } else {
+                Error::Source(path)
+            }
+        })?;
     }
     Ok(ids)
 }
 
-type OpenChanges = Vec<(String, String)>;
+pub(crate) struct Changes {
+    pub id: String,
+    pub title: String,
+    pub project: String,
+    pub base: String,
+}
 
-pub(crate) fn project_data(path: &Path) -> Result<(Vec<OutsideFolder>, OpenChanges)> {
+pub(crate) fn project_data(path: &Path) -> Result<(Vec<OutsideFolder>, Vec<Changes>)> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut stmt = db.prepare("SELECT name,path FROM projects WHERE path<>'' ORDER BY id")?;
     let folders = stmt
@@ -106,11 +194,18 @@ pub(crate) fn project_data(path: &Path) -> Result<(Vec<OutsideFolder>, OpenChang
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = db.prepare(
-        "SELECT task_id,title FROM task_worktrees JOIN tasks ON tasks.id=task_id
-        WHERE tasks.status NOT IN ('done','cancelled') AND cleaned_at IS NULL ORDER BY task_id",
+        "SELECT task_id,title,projects.name,w.base_branch FROM task_worktrees w JOIN tasks ON tasks.id=w.task_id
+         JOIN projects ON projects.id=w.project_id ORDER BY w.task_id",
     )?;
     let tasks = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([], |r| {
+            Ok(Changes {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                project: r.get(2)?,
+                base: r.get(3)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok((folders, tasks))
 }
@@ -168,6 +263,22 @@ fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> R
 /// its ID: IDs read from SQLite are strings, not necessarily well-formed UUIDs.
 pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let instance = root.join("instance.sqlite");
+    zerohead_store::check_backup_schema(&instance, false)
+        .map_err(|_| Error::Schema("instance.sqlite".into()))?;
+    let db = Connection::open_with_flags(&instance, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let ids = strings(&db, "SELECT id FROM companies")?;
+    if ids.is_empty() {
+        return Err(Error::Empty);
+    }
+    for id in &ids {
+        if !safe(id) {
+            return Err(Error::Unsafe);
+        }
+        let name = format!("companies/{id}/company.sqlite");
+        zerohead_store::check_backup_schema(&root.join(&name), true)
+            .map_err(|_| Error::Schema(name))?;
+    }
+    drop(db);
     drop(verified(&instance)?);
     let store = Store::open(root)?;
     let identity = store.server_identity()?;
@@ -178,6 +289,7 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         server_id: identity.server_id,
         epoch: identity.epoch,
         held: true,
+        computer: info.computer.clone(),
         uncommitted: info.uncommitted.clone(),
         renamed: info.renamed.clone(),
         ..Default::default()
@@ -199,6 +311,8 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         r.get(0)
     })?;
     list.ai_tools = strings(&db, "SELECT harness FROM harness_connections")?;
+    list.linked_skills = strings(&db, "SELECT path FROM personal_skill_sources")?;
+    list.chat_bridges = strings(&db, "SELECT platform FROM chat_bridges")?;
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM composio_config WHERE calls_via='cli')",
         [],
@@ -225,6 +339,44 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         let db = verified(&path)?;
         attachments(&db, info, Some(company.id.as_str()))?;
         list.project_folders.extend(project_data(&path)?.0);
+        list.linked_skills
+            .extend(strings(&db, "SELECT path FROM skill_sources")?);
+        list.waiting_tasks += db.query_row(
+            "SELECT count(DISTINCT task_id) FROM wakeups WHERE status='pending' AND task_id IS NOT NULL",
+            [],
+            |r| r.get::<_, u32>(0),
+        )?;
+        list.routines
+            .extend(strings(&db, "SELECT title FROM routines WHERE paused=0")?);
+        let mut agents =
+            db.prepare("SELECT name,adapter,adapter_config FROM agents WHERE status<>'deleted'")?;
+        let mut rows = agents.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(0)?;
+            let adapter: String = row.get(1)?;
+            let config: serde_json::Value =
+                serde_json::from_str(&row.get::<_, String>(2)?).map_err(|_| Error::Damaged)?;
+            if let Some(env) = config["env"].as_object() {
+                list.environment_names
+                    .extend(env.keys().map(|key| format!("{name}: {key}")));
+            }
+            if adapter == "process" {
+                let program = config["command"]
+                    .as_str()
+                    .or_else(|| config["command"][0].as_str())
+                    .unwrap_or("Custom program");
+                list.programs.push(format!("{name}: {program}"));
+            }
+            if adapter == "http" {
+                // Credentials, query parameters and path components may contain secrets.
+                let address = config["url"]
+                    .as_str()
+                    .and_then(|s| url::Url::parse(s).ok())
+                    .map(|url| url.origin().ascii_serialization())
+                    .unwrap_or_else(|| "Custom address".into());
+                list.addresses.push(format!("{name}: {address}"));
+            }
+        }
         list.apps.extend(strings(
             &db,
             "SELECT name FROM connectors JOIN connector_sign_ins ON connector_id=id ORDER BY name",
@@ -247,12 +399,20 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
                 WHERE adapter NOT IN ('http','process') AND json_valid(adapter_config);
             UPDATE projects SET path=''; UPDATE connector_sign_ins SET needs_sign_in=1,renewing=0;
             UPDATE triggers SET paused=1; UPDATE tracker_integrations SET webhook_enabled=0;
-            UPDATE runs SET runtime_handle=NULL;",
+            UPDATE runs SET runtime_handle=NULL,pid=NULL,process_started_at=NULL;",
         )?;
     }
     list.ai_tools.sort();
     list.ai_tools.dedup();
     store.hold_agents(HoldReason::Restored, None)?;
+    if !store
+        .agent_holds()?
+        .iter()
+        .any(|h| h.reason == HoldReason::Restored)
+    {
+        return Err(Error::Damaged);
+    }
+    fs::File::create_new(root.join(Store::RESTORE_HOLD))?.sync_all()?;
     store.set_setting(
         "restore_checklist",
         &serde_json::to_string(&list).map_err(|_| Error::Damaged)?,

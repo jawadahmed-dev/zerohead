@@ -83,6 +83,7 @@ pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
 /// How long a pairing code works.
 pub const PAIRING_CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
+#[derive(Clone)]
 pub struct Config {
     /// The data directory.
     pub home: PathBuf,
@@ -365,6 +366,7 @@ impl Server {
         };
         let listener = TcpListener::bind(requested).await.map_err(bind_error)?;
         let address = listener.local_addr().map_err(bind_error)?;
+        let mut listener = Some(listener);
 
         // Binding a different port must not let a second server recover live
         // work. Ordinary Store opens (including CLI readers) need no lock.
@@ -386,7 +388,57 @@ impl Server {
         })?;
 
         // The data directory is this server's from here on, and nothing in it is open yet.
-        zerohead_backup::apply_pending(&config.home)?;
+        if let Err(error) = zerohead_backup::sweep(&config.home) {
+            tracing::warn!(%error,"could not clear abandoned copies");
+        }
+        if zerohead_backup::installed(&config.home)
+            && config.home.join(".restore-installed/removing").exists()
+        {
+            zerohead_backup::failed_start(&config.home)?;
+        }
+        if let Err(error) = zerohead_backup::apply_pending(&config.home) {
+            tracing::warn!(%error,"restore could not be installed");
+            if zerohead_backup::pending(&config.home) {
+                return Err(error.into());
+            }
+        }
+        if zerohead_backup::installed(&config.home) {
+            match Self::open_data(
+                config.clone(),
+                connectors.clone(),
+                composio.clone(),
+                server_lock.clone(),
+                &mut listener,
+                address,
+            )
+            .await
+            {
+                Ok(server) => return Ok(server),
+                Err(error) => {
+                    tracing::warn!(%error,"could not start with the saved data; putting the previous data back");
+                    zerohead_backup::failed_start(&config.home)?;
+                }
+            }
+        }
+        Self::open_data(
+            config,
+            connectors,
+            composio,
+            server_lock,
+            &mut listener,
+            address,
+        )
+        .await
+    }
+
+    async fn open_data(
+        config: Config,
+        connectors: Arc<connectors::ConnectorRuntime>,
+        composio: Arc<composio::ComposioRuntime>,
+        server_lock: Arc<std::fs::File>,
+        listener: &mut Option<TcpListener>,
+        address: SocketAddr,
+    ) -> Result<Self, ServerError> {
         let store = Arc::new(Store::open(&config.home)?);
         // Owning server.lock proves that the export from the previous process is over.
         store.release_hold(zerohead_core::HoldReason::Export)?;
@@ -527,7 +579,6 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        engine.start();
         let push = config
             .push
             .clone()
@@ -599,6 +650,18 @@ impl Server {
             captures: Arc::new(capture::CaptureUploadManager::new()),
             browser,
         };
+        // Finish every fallible step before spawning a scheduler or exposing the socket.
+        state
+            .account
+            .access
+            .write(
+                &config.home,
+                &format!("http://{}", local_address(address)),
+                &state.store.server_identity()?.server_id,
+            )
+            .map_err(StoreError::Io)?;
+        let listener = listener.take().expect("socket moves only on success");
+        state.engine.start();
         let upload_store = state.store.clone();
         match tokio::task::spawn_blocking(move || {
             voice::sweep_orphaned_tmp_files(upload_store.root());
@@ -663,16 +726,6 @@ impl Server {
                 tracing::error!(%error, "the server stopped");
             }
         });
-        // From here on it answers, so this is when a program on this computer may find it.
-        state
-            .account
-            .access
-            .write(
-                &config.home,
-                &format!("http://{}", local_address(address)),
-                &state.store.server_identity()?.server_id,
-            )
-            .map_err(StoreError::Io)?;
         if let Err(error) = zerohead_backup::completed_start(&config.home) {
             tracing::warn!(%error, "could not remove the previous data after restore");
         }

@@ -9,11 +9,12 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use crate::owner::safe;
 use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use serde_json::json;
 use zerohead_backup::{self as backup, ExportHold, ExposeSecret, Progress, SecretString};
 use zerohead_client::RpcClient;
-use zerohead_core::{BackupPhase, BackupStatus, HoldReason};
+use zerohead_core::{BackupPhase, BackupStatus, HoldReason, RestoreCheck, RestoreChecklist};
 use zerohead_store::Store;
 
 fn read_password(file: Option<PathBuf>, saving: bool) -> Result<SecretString> {
@@ -45,9 +46,13 @@ pub fn run(
     file: PathBuf,
     stop: Option<bool>,
     password_file: Option<PathBuf>,
+    yes: bool,
 ) -> Result<()> {
     if std::env::var_os("ZEROHEAD_AGENT_SESSION").is_some() {
         bail!("Only the owner can save or restore a copy.");
+    }
+    if stop.is_some() && !home.join("instance.sqlite").is_file() {
+        bail!(backup::Error::Empty);
     }
     let file = std::path::absolute(file)?;
     let password = read_password(password_file, stop.is_some())?;
@@ -81,20 +86,24 @@ pub fn run(
             if backup::pending(home) {
                 bail!("Restart zerohead to finish restoring your data.");
             }
+            backup::sweep(home)?;
             let store = Arc::new(Store::open(home)?);
             store.release_hold(HoldReason::Export)?;
             if stop.is_some() {
                 let hold = ExportHold::take(store)?;
                 let info = backup::export(&hold, &file, &password, &progress)?;
-                for excluded in info.excluded {
-                    eprintln!("Left out: {excluded}");
-                }
-                for task in info.uncommitted {
-                    eprintln!("{}: {}", task.title, task.patch);
-                }
+                describe(&info);
                 println!("Your file is saved and checked.");
             } else {
-                backup::prepare(&store, &file, &password, &progress)?;
+                let info = backup::preview(&store, &file, &password, &progress)?;
+                confirm_restore(&info, yes)?;
+                backup::prepare_replacing(
+                    &store,
+                    &file,
+                    &password,
+                    &progress,
+                    !info.replaces.is_empty(),
+                )?;
                 drop(store);
                 backup::apply_pending(home)?;
                 let restored = Store::open(home)?;
@@ -103,25 +112,173 @@ pub fn run(
                     bail!("Could not verify the hold on restored agents.");
                 }
                 println!(
-                    "Your data is restored. Your agents are on hold. Open zerohead to finish setting up."
+                    "Your data is restored. Your agents are on hold. Review it with zerohead restore --start-here."
                 );
             }
             Ok(())
         }
-        Err(std::fs::TryLockError::WouldBlock) => rt.block_on(online(home, &file, stop, password)),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            rt.block_on(online(home, &file, stop, password, yes))
+        }
         Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
     }
 }
 
 fn show(status: &BackupStatus) {
     if status.total_bytes == 0 {
-        eprintln!("{}", status.message);
+        eprintln!("{}", safe(&status.message));
     } else {
         eprintln!(
             "{} {} of {} bytes",
-            status.message, status.bytes, status.total_bytes
+            safe(&status.message),
+            status.bytes,
+            status.total_bytes
         );
     }
+}
+
+fn describe(info: &RestoreCheck) {
+    println!(
+        "{} companies from {} on {} (zerohead {})",
+        info.companies.len(),
+        safe(&info.computer),
+        safe(&info.date),
+        safe(&info.version)
+    );
+    for name in &info.companies {
+        println!("Company: {}", safe(name));
+    }
+    for item in &info.excluded {
+        println!("Left out: {}", safe(item));
+    }
+    for folder in &info.folders_outside {
+        println!(
+            "Project {}: copy {} separately",
+            safe(&folder.project),
+            safe(&folder.path)
+        );
+    }
+    for path in &info.linked_skills {
+        println!("Link skills again: {}", safe(path));
+    }
+    for item in &info.renamed {
+        println!(
+            "Renamed {} to {}",
+            safe(&item.original),
+            safe(&item.saved_as)
+        );
+    }
+    for task in &info.uncommitted {
+        for name in [&task.patch, &task.bundle].into_iter().flatten() {
+            println!(
+                "{} / {}: {}",
+                safe(&task.project),
+                safe(&task.title),
+                safe(name)
+            );
+        }
+    }
+    for part in &info.replaces {
+        println!(
+            "Will replace {} ({} bytes). The old copy stays in a before-restore folder.",
+            safe(&part.name),
+            part.bytes
+        );
+    }
+}
+
+fn ask(words: &str) -> Result<()> {
+    eprintln!("{words} Type yes to continue.");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    if !line.trim().eq_ignore_ascii_case("yes") {
+        bail!("Cancelled.");
+    }
+    Ok(())
+}
+
+fn confirm_restore(info: &RestoreCheck, yes: bool) -> Result<()> {
+    describe(info);
+    if !yes {
+        ask("Restore these companies on this computer? Your agents will stay on hold.")?;
+    }
+    Ok(())
+}
+
+fn confirm_start(list: &RestoreChecklist) -> Result<()> {
+    if !list.held {
+        bail!("There is no restored work waiting to start.");
+    }
+    for (label, items) in [
+        ("Program", &list.programs),
+        ("Address", &list.addresses),
+        ("Environment name", &list.environment_names),
+        ("Routine", &list.routines),
+        ("Pair again", &list.chat_bridges),
+        ("Connect", &list.ai_tools),
+        ("Sign in", &list.apps),
+        ("Link skills", &list.linked_skills),
+    ] {
+        for item in items {
+            println!("{label}: {}", safe(item));
+        }
+    }
+    for part in &list.previous {
+        println!("Previous data: {} ({} bytes)", safe(&part.name), part.bytes);
+    }
+    println!("Waiting tasks: {}", list.waiting_tasks);
+    ask(&format!(
+        "Is zerohead stopped on {}? Otherwise the same work may run twice.",
+        safe(&list.computer)
+    ))?;
+    ask(
+        "Each computer counts its budget separately, so you could pay twice. Start waiting work and routines here now?",
+    )
+}
+
+pub fn start_here(home: &Path) -> Result<()> {
+    if std::env::var_os("ZEROHEAD_AGENT_SESSION").is_some() {
+        bail!("Only the owner can start restored work.");
+    }
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join("server.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {
+            let store = Store::open(home)?;
+            confirm_start(&backup::checklist(&store)?)?;
+            backup::start_here(&store, true)?;
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {
+            tokio::runtime::Runtime::new()?.block_on(async {
+                let client = local(home).await?;
+                let list: RestoreChecklist = client.call("restore.checklist", &json!({})).await?;
+                confirm_start(&list)?;
+                let _: RestoreChecklist = client
+                    .call("restore.start_here", &json!({"confirmed":true}))
+                    .await?;
+                Ok::<(), anyhow::Error>(())
+            })?
+        }
+        Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+    }
+    println!("Restored work is allowed to start here.");
+    Ok(())
+}
+
+async fn local(home: &Path) -> Result<RpcClient> {
+    let access = zerohead_client::auth::load_access(home)
+        .context("Wait for zerohead to finish starting, then try again.")?;
+    let address = access
+        .address()
+        .filter(|addr| addr.ip().is_loopback())
+        .context("Could not find zerohead on this computer.")?;
+    let (client, _, mut events, _) = RpcClient::connect_with_token(address, &access.token).await?;
+    tokio::spawn(async move { while events.recv().await.is_some() {} });
+    Ok(client)
 }
 
 async fn online(
@@ -129,27 +286,19 @@ async fn online(
     file: &Path,
     stop: Option<bool>,
     password: SecretString,
+    yes: bool,
 ) -> Result<()> {
-    let access: Value = serde_json::from_slice(
-        &fs::read(home.join("access.json"))
-            .context("Wait for zerohead to finish starting, then try again.")?,
-    )?;
-    let address: std::net::SocketAddr = access["url"]
-        .as_str()
-        .and_then(|s| s.trim_end_matches('/').strip_prefix("http://"))
-        .and_then(|s| s.parse().ok())
-        .context("Could not find zerohead on this computer.")?;
-    if !address.ip().is_loopback() || access["version"] != 1 || !access["token"].is_string() {
-        bail!("Could not find zerohead on this computer.");
-    }
-    let (client, _, mut events, _) =
-        RpcClient::connect_with_token(address, access["token"].as_str().unwrap()).await?;
-    tokio::spawn(async move { while events.recv().await.is_some() {} });
+    let client = local(home).await?;
     let mut params = json!({"path":file,"password":password.expose_secret()});
     let method = if let Some(stop) = stop {
         params["stop_runs"] = stop.into();
         "backup.start"
     } else {
+        let info: RestoreCheck = client
+            .call_within("restore.check", &params, Duration::from_secs(3600))
+            .await?;
+        confirm_restore(&info, yes)?;
+        params["replace"] = (!info.replaces.is_empty()).into();
         "restore.start"
     };
     let mut status: BackupStatus = client.call(method, &params).await?;
@@ -157,6 +306,9 @@ async fn online(
     drop(password);
     loop {
         show(&status);
+        if let Some(info) = &status.report {
+            describe(info);
+        }
         match status.phase {
             BackupPhase::Done | BackupPhase::RestartNeeded => return Ok(()),
             BackupPhase::Failed | BackupPhase::Cancelled | BackupPhase::Idle => {

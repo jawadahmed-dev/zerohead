@@ -17,6 +17,14 @@ pub struct BackupStartParams {
 pub struct RestoreParams {
     pub path: String,
     pub password: String,
+    #[ts(optional)]
+    pub replace: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SuggestedPassword {
+    pub password: String,
 }
 
 #[derive(Deserialize, TS)]
@@ -28,6 +36,8 @@ pub struct RestoreHereParams {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct BackupPlan {
+    pub companies: Vec<String>,
+    pub linked_skills: Vec<String>,
     #[ts(type = "number")]
     pub bytes: u64,
     pub parts: Vec<BackupPart>,
@@ -66,7 +76,11 @@ pub struct TaskPatchFile {
     pub task_id: String,
     pub title: String,
     /// Relative name in the export. Never the patch itself.
-    pub patch: String,
+    pub patch: Option<String>,
+    #[serde(default)]
+    pub bundle: Option<String>,
+    #[serde(default)]
+    pub project: String,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -95,11 +109,26 @@ pub struct BackupStatus {
     #[ts(type = "number")]
     pub total_bytes: u64,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub report: Option<Box<RestoreCheck>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct RestoreCheck {
+    #[serde(default)]
+    pub companies: Vec<String>,
+    #[serde(default)]
+    pub computer: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub folders_outside: Vec<OutsideFolder>,
+    #[serde(default)]
+    pub linked_skills: Vec<String>,
+    #[serde(default)]
+    pub replaces: Vec<BackupPart>,
     pub server_id: String,
     #[ts(type = "number")]
     pub epoch: u32,
@@ -113,8 +142,19 @@ pub struct RestoreCheck {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default)]
 #[ts(export)]
 pub struct RestoreChecklist {
+    pub previous: Vec<BackupPart>,
+    pub problem: Option<String>,
+    pub programs: Vec<String>,
+    pub addresses: Vec<String>,
+    pub environment_names: Vec<String>,
+    pub waiting_tasks: u32,
+    pub routines: Vec<String>,
+    pub chat_bridges: Vec<String>,
+    pub linked_skills: Vec<String>,
+    pub computer: String,
     pub held: bool,
     pub server_id: String,
     #[ts(type = "number")]
