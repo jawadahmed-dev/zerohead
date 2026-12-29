@@ -179,21 +179,21 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       const buffer = await page.screenshot({ fullPage: false });
       for (const dir of SCREENSHOT_DIRS) fs.writeFileSync(path.join(dir, `pair-code-${viewport.name}-${name}.png`), buffer);
     };
-    /** Nothing sideways, fields at 16 px, and on a phone every control at least 44 px tall. */
+    /** Nothing sideways, and on a phone fields at 16 px (no zoom) and every control at least 44 px tall. */
     const audit = async (page: Page, name: string) => {
       const found = await page.evaluate((isPhone: boolean) => {
         const issues: string[] = [];
         if (document.documentElement.scrollWidth > window.innerWidth) issues.push("the page scrolls sideways");
         for (const found of Array.from(document.querySelectorAll("button, input, select, [role=tab]")) as HTMLElement[]) {
-          // A checkbox is pressed through its label, which is the target that is measured.
+          // A field inside a label is pressed anywhere on it, so the label is the target that is measured.
           const isBox = found.tagName === "INPUT" && (found as HTMLInputElement).type === "checkbox";
-          const el = isBox ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
+          const el = found.tagName === "INPUT" ? ((found.closest("label") as HTMLElement | null) ?? found) : found;
           const box = el.getBoundingClientRect();
           if (box.width === 0 || box.height === 0) continue;
-          const label = (el.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
+          const label = (found.getAttribute("aria-label") ?? el.textContent ?? el.getAttribute("name") ?? "").trim().slice(0, 30);
           if (box.right > window.innerWidth + 1) issues.push(`${label} runs off the screen`);
           if (isPhone && box.height < 43.5) issues.push(`${label} is ${Math.round(box.height)} px tall`);
-          if (el.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(el).fontSize) < 16) issues.push(`${label} text is under 16 px`);
+          if (isPhone && found.tagName === "INPUT" && !isBox && parseFloat(getComputedStyle(found).fontSize) < 16) issues.push(`${label} text is under 16 px`);
         }
         return issues;
       }, viewport.name === "phone");
@@ -217,7 +217,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await firstCompany.fill("Acme Robotics");
       await computerPage.getByRole("button", { name: "Create company" }).click();
     }
-    await computerPage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 30_000 });
+    await computerPage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 30_000 });
     await computerPage.goto("/settings/devices");
     const card = computerPage.getByTestId("pair-device");
 
@@ -286,7 +286,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await devicePage.getByLabel("Name of this device").fill("Chrome on Mac");
       await devicePage.getByRole("button", { name: "Pair this device" }).click();
       // The computer's own app, through the encrypted relay: its shell, with the Settings link.
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await shot(devicePage, "device-opened");
       await audit(devicePage, "the opened computer");
       const mine = proxy.requests.slice(mark).filter((r) => r.path.startsWith("/api/auth/") && r.path !== "/api/auth/get-session");
@@ -319,7 +319,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
 
     await check(`${viewport.name}: the device comes back later with no code, and its Settings say it is paired`, async () => {
       await devicePage.reload();
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
       await devicePage.goto("/settings/devices");
       await devicePage.getByText(/Paired with a code/).first().waitFor({ timeout: 30_000 });
       await devicePage.getByRole("button", { name: /Forget this device/ }).waitFor();
@@ -350,7 +350,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       await shot(devicePage, "device-refused");
       await row.getByRole("button", { name: "Allow" }).click();
       await devicePage.reload();
-      await devicePage.getByRole("link", { name: /Home/ }).first().waitFor({ timeout: 60_000 });
+      await devicePage.getByRole("link", { name: /Today/ }).first().waitFor({ timeout: 60_000 });
     });
 
     await check(`${viewport.name}: removing the device on the computer ends it, and it has to pair again`, async () => {

@@ -228,6 +228,14 @@ pub(crate) async fn handle(
                     .await
                     .unwrap_or_default()
                 };
+                if target.as_deref() == Some(zerohead_store::TOOL_ACTION) {
+                    let outcome = Err(
+                        "That was for something your own tool does. Do it again, in \
+                         the same words: it is allowed once."
+                            .to_owned(),
+                    );
+                    return success(id, tool_result(outcome)).into_response();
+                }
                 // Words that leave a thread reach no server. They go on like any other tool.
                 if target.as_deref() != Some(THREAD_WORDS) {
                     let browser = crate::browser::BROWSER_APPROVAL_CONNECTOR_ID;
@@ -629,7 +637,7 @@ const TOOLS: [Tool; 50] = [
                       model selection, heartbeat_interval_s, trust (never higher than yours), \
                       can_edit_own_instructions, use_all_connectors, or team_id. You do not need \
                       to stop: you are run again when the owner decides.",
-        properties: r#"{"name": {"type": "string"}, "title": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity"]}, "model": {"type": "string"}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": "integer"}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": "boolean"}, "use_all_connectors": {"type": "boolean"}, "team_id": {"type": "string"}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": "string"}, "instructions": {"type": "string"}, "reason": {"type": "string"}}"#,
+        properties: r#"{"name": {"type": "string"}, "title": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity", "acp_gemini", "acp_grok", "acp_copilot", "acp_goose", "acp_qwen", "acp_kimi", "acp_vibe"]}, "model": {"type": "string"}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": "integer"}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": "boolean"}, "use_all_connectors": {"type": "boolean"}, "team_id": {"type": "string"}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": "string"}, "instructions": {"type": "string"}, "reason": {"type": "string"}}"#,
         required: &["name", "title", "adapter", "instructions", "reason"],
     },
     Tool {
@@ -638,7 +646,7 @@ const TOOLS: [Tool; 50] = [
                       (at any depth, never yourself, never status, and never to higher memory trust \
                       than yours). Use adapter_config for model and effort settings. You can only \
                       attach projects that are attached to you. Wakes nobody.",
-        properties: r#"{"agent_id": {"type": "string"}, "name": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity"]}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": ["integer", "null"]}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": ["boolean", "null"]}, "use_all_connectors": {"type": ["boolean", "null"]}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": ["string", "null"]}}"#,
+        properties: r#"{"agent_id": {"type": "string"}, "name": {"type": "string"}, "title": {"type": "string"}, "instructions": {"type": "string"}, "adapter": {"type": "string", "enum": ["claude_code", "codex", "opencode", "cursor", "pi", "antigravity", "acp_gemini", "acp_grok", "acp_copilot", "acp_goose", "acp_qwen", "acp_kimi", "acp_vibe"]}, "adapter_config": {"type": "object"}, "heartbeat_interval_s": {"type": ["integer", "null"]}, "trust": {"type": "string", "enum": ["trusted", "low"]}, "can_edit_own_instructions": {"type": ["boolean", "null"]}, "use_all_connectors": {"type": ["boolean", "null"]}, "project_ids": {"type": "array", "items": {"type": "string"}}, "default_project_id": {"type": ["string", "null"]}}"#,
         required: &["agent_id"],
     },
     Tool {
@@ -1613,6 +1621,20 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// A tool an agent may choose for another one. A program only the owner knows is his to choose.
+fn agent_tool(name: &str) -> Result<zerohead_core::AdapterKind, String> {
+    parse_enum(name)
+        .filter(|kind| *kind != zerohead_core::AdapterKind::Acp(zerohead_core::AcpTool::Other))
+        .ok_or_else(|| {
+            let known: Vec<&str> = zerohead_runner::harness::HARNESSES
+                .iter()
+                .map(|kind| kind.as_str())
+                .filter(|name| *name != "acp_other")
+                .collect();
+            format!("unknown tool `{name}`: use one of {}", known.join(", "))
+        })
+}
+
 #[derive(Deserialize)]
 struct HireAgentArgs {
     name: String,
@@ -2212,12 +2234,7 @@ impl Caller<'_> {
     /// it). Records an approval (or hires at once when the company setting is on); never leaks
     /// secrets in its answer.
     fn hire_agent(&self, args: HireAgentArgs) -> ToolOutcome {
-        let adapter = parse_enum(&args.adapter).ok_or_else(|| {
-            format!(
-                "unknown tool `{}`: use claude_code, codex, opencode, cursor, pi or antigravity",
-                args.adapter
-            )
-        })?;
+        let adapter = agent_tool(&args.adapter)?;
         let fallback_mode = args
             .fallback_mode
             .as_deref()
@@ -2314,17 +2331,7 @@ impl Caller<'_> {
                     .ok_or_else(|| format!("unknown trust `{value}`: use trusted or low"))
             })
             .transpose()?;
-        let adapter = args
-            .adapter
-            .as_deref()
-            .map(|value| {
-                parse_enum(value).ok_or_else(|| {
-                    format!(
-                        "unknown tool `{value}`: use claude_code, codex, opencode, cursor, pi or antigravity"
-                    )
-                })
-            })
-            .transpose()?;
+        let adapter = args.adapter.as_deref().map(agent_tool).transpose()?;
         for text in [&args.name, &args.title, &args.instructions]
             .into_iter()
             .flatten()

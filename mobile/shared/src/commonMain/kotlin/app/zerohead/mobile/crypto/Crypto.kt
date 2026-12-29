@@ -25,8 +25,9 @@ interface AgreementKey {
 }
 
 /**
- * One P-256 key that signs entries of the trust list and nothing else. On a phone it stays in the
- * system's key hardware, which may ask for the fingerprint or the screen lock.
+ * One P-256 key that signs entries of the trust list and nothing else. It stays in the system's key
+ * hardware where there is any, which asks the person first. So signing can take minutes, and it throws
+ * `SigningRefused` when the person said no.
  */
 interface SigningKey {
     /** 65 bytes, uncompressed. */
@@ -34,6 +35,9 @@ interface SigningKey {
 
     /** ES256 over [message], as `r || s`. */
     suspend fun sign(message: ByteArray): ByteArray
+
+    /** All of [messages] with one question to the person, or none. */
+    suspend fun signAll(messages: List<ByteArray>): List<ByteArray> = messages.map { sign(it) }
 }
 
 /** The few primitives the channel is built from, each done by the platform's own library. */

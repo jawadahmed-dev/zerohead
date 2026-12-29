@@ -207,6 +207,9 @@ pub enum BotWait {
     /// Every agent of this computer is on hold (`agents.hold_status`).
     OnHold,
     Paused,
+    ProjectFolder {
+        project: String,
+    },
     /// This run is the one before it.
     LaneBusy {
         run_id: RunId,

@@ -49,7 +49,7 @@ fn host(n: u8, server: &str, epoch: u32) -> HostRecord {
 }
 
 fn recovery(code: &str) -> RecoveryKey {
-    RecoveryKey::from_code(code, ACCOUNT).unwrap()
+    RecoveryKey::from_code(code, ACCOUNT, &id(1)).unwrap()
 }
 
 fn add_device(n: u8, may_approve: bool, replaces: Option<KeyId>) -> Body {
@@ -1130,19 +1130,22 @@ fn approvals() -> Vec<Value> {
 
 fn recoveries() -> Value {
     let keys = [
-        (CODE, ACCOUNT),
+        (CODE, ACCOUNT, 1),
         (
             "o1234\u{2013}56789\u{a0}abcde-fghjk\r\n mnpqr-stvwx",
             ACCOUNT,
+            1,
         ),
-        (CODE, "acct_other"),
-        (CODE_2, ACCOUNT),
+        (CODE, "acct_other", 1),
+        (CODE, ACCOUNT, 2),
+        (CODE_2, ACCOUNT, 1),
     ]
-    .map(|(typed, account_id)| {
-        let made = RecoveryKey::from_code(typed, account_id).unwrap();
+    .map(|(typed, account_id, first)| {
+        let made = RecoveryKey::from_code(typed, account_id, &id(first)).unwrap();
         json!({
             "typed": typed,
             "account_id": account_id,
+            "first_device": hex::encode(id(first)),
             "public_key": hex::encode(made.public_key()),
         })
     });
@@ -1155,7 +1158,8 @@ fn recoveries() -> Value {
         "é123456789ABCDEFGHJKMNPQRSTVWX",
     ];
     for typed in refused {
-        assert!(RecoveryKey::from_code(typed, ACCOUNT).is_none(), "{typed}");
+        let made = RecoveryKey::from_code(typed, ACCOUNT, &id(1));
+        assert!(made.is_none(), "{typed}");
     }
     json!({"keys": keys, "refused": refused})
 }
@@ -1191,8 +1195,31 @@ fn a_new_code_is_30_letters_and_makes_a_key() {
         code.split('-').all(|part| part.len() == 5) && code.split('-').count() == 6,
         "six groups of five"
     );
-    assert!(RecoveryKey::from_code(&code, ACCOUNT).is_some());
+    assert!(RecoveryKey::from_code(&code, ACCOUNT, &id(1)).is_some());
     assert_ne!(*code, *new_recovery_code());
+}
+
+/// The service knows the public half of the code and can begin a list of its own with it. That list
+/// is sound, and only the code can tell that it is not the person's.
+#[test]
+fn a_code_fits_only_the_list_it_was_made_for() {
+    let fits = |list: &TrustList| {
+        let typed = RecoveryKey::from_code(CODE, list.account_id(), list.first_device());
+        typed.unwrap().public_key() == *list.recovery_key()
+    };
+    let own = Chain::new()
+        .with(1, add_device(2, true, None))
+        .with(2, Body::Remove(Target::Device(id(1))));
+    assert!(fits(&own.list), "also when the first device has left");
+    let mut copied = start_entry();
+    copied.signer = id(9);
+    let Body::Start { device: first, .. } = &mut copied.body else {
+        unreachable!()
+    };
+    *first = device(9);
+    let copied = TrustList::start(&sign(&copied, &key(9))).unwrap();
+    assert_eq!(copied.recovery_key(), own.list.recovery_key());
+    assert!(!fits(&copied));
 }
 
 #[test]

@@ -1,0 +1,400 @@
+//! What an agent's tool asks before it does something (`plan/61` §16). The question is an approval
+//! of kind `external_action` for the connector ID [`TOOL_ACTION`], with every word of the action.
+//!
+//! While the run waits it holds the question: the task is not blocked, and a decision goes to the
+//! run and wakes nobody. When the run has waited long enough it lets go. Then the approval is like
+//! any other one: it blocks its task, and the decision wakes the agent once. When the run ends in
+//! any other way, what it still held is taken back.
+
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use zerohead_core::{
+    Approval, ApprovalId, ApprovalStatus, EXTERNAL_APPROVAL_TTL_MS, RunId, TaskId, now_ms,
+};
+
+use super::approvals::{approval_from_row, retire_in};
+use super::{ApprovalRequest, CompanyDb, ExternalRequest};
+use crate::Result;
+
+/// The connector ID of an action of the agent's own tool, which goes to no connector.
+pub const TOOL_ACTION: &str = "__tool__";
+
+/// How a question stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolAnswer {
+    Waiting,
+    /// Yes, for this one action. It is used up now.
+    Yes,
+    No,
+}
+
+fn read(tx: &Transaction<'_>, id: &ApprovalId) -> Result<Option<Approval>> {
+    Ok(tx
+        .query_row(
+            "SELECT * FROM approvals WHERE id = ?1",
+            [id.as_str()],
+            approval_from_row,
+        )
+        .optional()?)
+}
+
+/// Takes the answer for the run that holds the question. A yes is spent in this step, and both
+/// count as told, so no later run hears of them again.
+fn take(tx: &Transaction<'_>, id: &ApprovalId, run: &RunId, now: i64) -> Result<ToolAnswer> {
+    let Some(approval) = read(tx, id)? else {
+        return Ok(ToolAnswer::No);
+    };
+    let used = approval
+        .external
+        .as_ref()
+        .is_none_or(|call| call.used_at.is_some());
+    let answer = match approval.status {
+        ApprovalStatus::Pending => return Ok(ToolAnswer::Waiting),
+        ApprovalStatus::Rejected => ToolAnswer::No,
+        ApprovalStatus::Approved
+            if used
+                || approval
+                    .decided_at
+                    .is_none_or(|at| at + EXTERNAL_APPROVAL_TTL_MS < now)
+                || super::guard::refusal(tx, id, Some(run))?.is_some() =>
+        {
+            ToolAnswer::No
+        }
+        ApprovalStatus::Approved => ToolAnswer::Yes,
+    };
+    let changed = tx.execute(
+        "UPDATE approvals SET held_by = NULL, updated_at = ?3,
+             used_at = CASE WHEN status = 'approved' THEN coalesce(used_at, ?3) ELSE used_at END,
+             included_in_run_id = coalesce(included_in_run_id, ?2)
+         WHERE id = ?1 AND held_by = ?2",
+        params![id.as_str(), run.as_str(), now],
+    )?;
+    // Somebody else has it, or had it already.
+    Ok(if changed == 1 { answer } else { ToolAnswer::No })
+}
+
+impl CompanyDb {
+    /// Asks the owner, and holds the question for the run. The same action that waits already is
+    /// asked once (`false`), also when an earlier run asked it.
+    pub fn hold_tool_question(
+        &self,
+        request: &ApprovalRequest,
+        external: &ExternalRequest,
+    ) -> Result<(Approval, bool)> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (approval, created) =
+            Self::insert_approval_in(&tx, request, Some(external), None, None)?;
+        if !created {
+            tx.execute(
+                "UPDATE approvals SET held_by = ?2 WHERE id = ?1 AND status = 'pending'",
+                params![approval.id.as_str(), request.run_id.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok((approval, created))
+    }
+
+    pub fn tool_answer(&self, id: &ApprovalId, run: &RunId) -> Result<ToolAnswer> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let answer = take(&tx, id, run, now_ms())?;
+        tx.commit()?;
+        Ok(answer)
+    }
+
+    /// The run waits no longer. An answer that came in the meantime still counts. Otherwise the
+    /// question stays with the owner, its task is blocked, and his decision wakes the agent.
+    pub fn let_tool_question_go(&self, id: &ApprovalId, run: &RunId) -> Result<ToolAnswer> {
+        let now = now_ms();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let answer = take(&tx, id, run, now)?;
+        if answer == ToolAnswer::Waiting {
+            let blocked = match read(&tx, id)?.and_then(|approval| approval.task_id) {
+                Some(task) => {
+                    tx.execute(
+                        "UPDATE tasks SET status = 'blocked',
+                             status_version = status_version + 1, updated_at = ?2
+                         WHERE id = ?1 AND kind != 'personal'
+                           AND status NOT IN ('done', 'cancelled', 'blocked')",
+                        params![task.as_str(), now],
+                    )? == 1
+                }
+                None => false,
+            };
+            tx.execute(
+                "UPDATE approvals SET held_by = NULL, updated_at = ?3,
+                     blocked_task = max(blocked_task, ?4)
+                 WHERE id = ?1 AND held_by = ?2",
+                params![id.as_str(), run.as_str(), now, i64::from(blocked)],
+            )?;
+        }
+        tx.commit()?;
+        Ok(answer)
+    }
+
+    /// The run is over, or its tool took the question back: what it held is answered with no, and
+    /// a yes it never heard is void. Wakes nobody. Returns the questions the owner had not
+    /// answered, and the tasks they had blocked.
+    pub fn take_tool_questions_back(
+        &self,
+        run: &RunId,
+        only: Option<&ApprovalId>,
+    ) -> Result<(Vec<Approval>, Vec<TaskId>)> {
+        let now = now_ms();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let pending = tx
+            .prepare(
+                "SELECT * FROM approvals WHERE held_by = ?1 AND status = 'pending'
+                   AND (?2 IS NULL OR id = ?2)",
+            )?
+            .query_map(
+                params![run.as_str(), only.map(ApprovalId::as_str)],
+                approval_from_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let retired = retire_in(&tx, &pending, "The run ended before you answered.", now)?;
+        tx.execute(
+            "UPDATE approvals SET held_by = NULL,
+                 used_at = CASE WHEN status = 'approved' THEN coalesce(used_at, ?3) ELSE used_at END,
+                 included_in_run_id = coalesce(included_in_run_id, ?1)
+             WHERE held_by = ?1 AND (?2 IS NULL OR id = ?2)",
+            params![run.as_str(), only.map(ApprovalId::as_str), now],
+        )?;
+        tx.commit()?;
+        Ok(retired)
+    }
+}
+
+/// Whether a run waits for this decision right now.
+pub(super) fn is_held(tx: &Transaction<'_>, id: &ApprovalId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT held_by IS NOT NULL FROM approvals WHERE id = ?1",
+        [id.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use zerohead_core::{Actor, ApprovalDecision, EXTERNAL_ACTION_KIND, TaskStatus, WakeReason};
+
+    use super::*;
+    use crate::company::RunFinish;
+    use crate::company::tasks::tests::new_task;
+    use crate::company::tests::{company_db, new_agent};
+
+    struct Work {
+        db: CompanyDb,
+        agent: zerohead_core::AgentId,
+        task: TaskId,
+        run: RunId,
+        _dir: tempfile::TempDir,
+    }
+
+    fn work() -> Work {
+        let (_dir, db) = company_db();
+        let agent = db.create_agent(new_agent("Ada", None)).unwrap().id;
+        let task = db.create_task(new_task("Tidy", Some(&agent))).unwrap().id;
+        db.add_wakeup(&agent, Some(&task), WakeReason::Assignment)
+            .unwrap();
+        let wakeup = db.pending_wakeups().unwrap().remove(0);
+        let run = db.claim_wakeup(&wakeup).unwrap().unwrap().id;
+        for waiting in db.pending_wakeups().unwrap() {
+            db.drop_wakeup(&waiting.id).unwrap();
+        }
+        Work {
+            db,
+            agent,
+            task,
+            run,
+            _dir,
+        }
+    }
+
+    impl Work {
+        fn ask(&self, words: &str) -> (Approval, bool) {
+            let external = ExternalRequest {
+                source_note_path: None,
+                agent_id: self.agent.to_string(),
+                connector_id: TOOL_ACTION.into(),
+                connector_name: "Gemini CLI".into(),
+                tool: "execute".into(),
+                exposed_name: "execute".into(),
+                arguments: serde_json::json!([{"label": "Command", "text": words}]),
+                arguments_digest: format!("d-{words}"),
+                arguments_summary: words.into(),
+            };
+            self.db
+                .hold_tool_question(
+                    &ApprovalRequest {
+                        kind: EXTERNAL_ACTION_KIND.into(),
+                        title: format!("Run a command: {words}"),
+                        details: words.into(),
+                        agent_id: self.agent.clone(),
+                        run_id: self.run.clone(),
+                        task_id: Some(self.task.clone()),
+                        actor: Actor::Agent(self.agent.clone()).to_string(),
+                    },
+                    &external,
+                )
+                .unwrap()
+        }
+
+        fn decide(&self, id: &ApprovalId, decision: ApprovalDecision) {
+            self.db
+                .decide_approval(id, decision, None, &Actor::User.to_string(), None)
+                .unwrap();
+        }
+
+        fn status(&self) -> TaskStatus {
+            self.db.get_task(&self.task).unwrap().status
+        }
+
+        fn wakeups(&self) -> usize {
+            self.db.pending_wakeups().unwrap().len()
+        }
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_run_that_waits_once_and_wakes_nobody() {
+        let work = work();
+        let before = work.status();
+        let (asked, created) = work.ask("make");
+        assert!(created && !asked.blocked_task);
+        assert_eq!(work.status(), before, "the task goes on");
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::Waiting
+        );
+        // Asked twice in one run it is one question.
+        assert!(!work.ask("make").1);
+        work.decide(&asked.id, ApprovalDecision::Approved);
+        assert_eq!(work.wakeups(), 0);
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::Yes
+        );
+        assert_eq!(
+            work.db.tool_answer(&asked.id, &work.run).unwrap(),
+            ToolAnswer::No
+        );
+        assert!(
+            work.db
+                .approval_notes(&work.agent, Some(&work.task))
+                .unwrap()
+                .is_empty()
+        );
+        // The same action again needs another yes.
+        let (again, created) = work.ask("make");
+        assert!(created);
+        work.decide(&again.id, ApprovalDecision::Rejected);
+        assert_eq!(
+            work.db.tool_answer(&again.id, &work.run).unwrap(),
+            ToolAnswer::No
+        );
+        assert_eq!(work.wakeups(), 0);
+    }
+
+    #[test]
+    fn an_answer_after_the_run_let_go_wakes_the_agent_once() {
+        let work = work();
+        let (asked, _) = work.ask("make");
+        assert_eq!(
+            work.db.let_tool_question_go(&asked.id, &work.run).unwrap(),
+            ToolAnswer::Waiting
+        );
+        assert_eq!(work.status(), TaskStatus::Blocked);
+        // The end of the run leaves it where it is.
+        assert!(
+            work.db
+                .take_tool_questions_back(&work.run, None)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        work.decide(&asked.id, ApprovalDecision::Approved);
+        assert_eq!(work.status(), TaskStatus::Todo);
+        assert_eq!(work.wakeups(), 1);
+        let usable = || {
+            work.db
+                .usable_external_approval(
+                    &work.agent,
+                    &work.run,
+                    TOOL_ACTION,
+                    "execute",
+                    "d-make",
+                    None,
+                )
+                .unwrap()
+        };
+        assert!(usable().is_some());
+        let claim = || {
+            work.db
+                .claim_external_approval(&asked.id, &work.agent, &work.run)
+                .unwrap()
+        };
+        assert!(claim());
+        assert!(!claim(), "for exactly one action");
+        assert!(usable().is_none());
+    }
+
+    #[test]
+    fn an_answer_in_the_last_moment_still_counts() {
+        let work = work();
+        let (asked, _) = work.ask("make");
+        work.decide(&asked.id, ApprovalDecision::Approved);
+        assert_eq!(
+            work.db.let_tool_question_go(&asked.id, &work.run).unwrap(),
+            ToolAnswer::Yes
+        );
+        assert_ne!(work.status(), TaskStatus::Blocked);
+    }
+
+    #[test]
+    fn a_run_that_ends_takes_its_questions_back_and_a_yes_nobody_heard_is_void() {
+        let work = work();
+        let (open, _) = work.ask("make");
+        let (answered, _) = work.ask("test");
+        work.decide(&answered.id, ApprovalDecision::Approved);
+        let (retired, _) = work.db.take_tool_questions_back(&work.run, None).unwrap();
+        assert_eq!(retired.len(), 1);
+        assert_eq!(retired[0].id, open.id);
+        assert_eq!(retired[0].status, ApprovalStatus::Rejected);
+        assert_eq!(work.wakeups(), 0);
+        assert!(
+            !work
+                .db
+                .claim_external_approval(&answered.id, &work.agent, &work.run)
+                .unwrap()
+        );
+        assert!(
+            work.db
+                .approval_notes(&work.agent, Some(&work.task))
+                .unwrap()
+                .is_empty()
+        );
+        work.db
+            .finish_run(
+                &work.run,
+                RunFinish {
+                    status: zerohead_core::RunStatus::Cancelled,
+                    exit_code: None,
+                    error: None,
+                    result_text: None,
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn five_may_wait_and_no_more() {
+        let work = work();
+        for n in 0..5 {
+            work.ask(&format!("step {n}"));
+        }
+        let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work.ask("one more")));
+        assert!(asked.is_err());
+    }
+}

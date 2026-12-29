@@ -65,6 +65,7 @@ fn eligibility(adapter: AdapterKind) -> OperatorAdapterInfo {
         Antigravity => "Sandbox mode cannot exclude all built-in tools.",
         Http => "An outside endpoint controls its own tools.",
         Process => "An arbitrary program cannot enforce the inspector tool list.",
+        Acp(_) => "Its own tools cannot be kept off.",
     };
     OperatorAdapterInfo {
         adapter,

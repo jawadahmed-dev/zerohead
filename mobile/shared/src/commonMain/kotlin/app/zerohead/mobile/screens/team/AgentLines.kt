@@ -155,7 +155,7 @@ internal fun AgentLines(
     EditableAgentRow("Budget", spend, !readOnly) { editBudget() }
     Label("How it runs")
     Hairline()
-    EditableAgentRow("Runs on", adapterLabel(agent.adapter), !readOnly) { select("adapter") }
+    EditableAgentRow("Runs on", toolName(agent.adapter, here.all.tools.value), !readOnly) { select("adapter") }
     val openRouter = openRouterModel(agent)
     if (agent.adapter in listOf("pi", "opencode")) EditableAgentRow("Use OpenRouter", openRouter ?: "Off", !readOnly) { select("openrouter") }
     val toolLines = shownToolSettings(agent.adapter, config)
@@ -164,7 +164,7 @@ internal fun AgentLines(
         val shown = when (field.input) {
             "checkbox" -> switchWord((config[field.key] as? JsonPrimitive)?.booleanOrNull ?: field.defaultValue)
             "ticks" -> splitTicks(value).joinToString(", ").ifEmpty { "None" }
-            else -> value.ifEmpty { field.defaultLabel }
+            else -> if (value.isEmpty()) field.defaultLabel else if (field.key == "permission") field.options[value] ?: value else value
         }
         val label = when (field.key) {
             "effort" -> effortLabels[shown] ?: shown
@@ -178,6 +178,7 @@ internal fun AgentLines(
         EditableAgentRow(spec.label, names.joinToString("\n") { "$it set" }.ifEmpty { "None" }, !readOnly) { select("secrets") }
     }
     if (!readOnly) Trouble(work.error)
+    if (canAskFirst(agent.adapter)) here.all.tools.value?.find { it.harness == agent.adapter }?.notes?.forEach { Note(it) }
     if (tool == null) {
         Note("${adapterLabel(agent.adapter)} is not available yet, so this agent cannot run. Choose something else for it to run on to give it settings.")
         listOf("command", "model").forEach { key -> if (config.setting(key).isNotEmpty()) Facts(listOf(Fact(capitalize(key), config.setting(key)))) }
@@ -190,7 +191,7 @@ internal fun AgentLines(
     val close = { editing = null }
     val save: suspend (JsonObject) -> Unit = { patch -> saved(here.api.agents.update(agent.id, patch)) }
     when (val field = editing) {
-        "adapter" -> AgentAdapterSheet(agent, close, save)
+        "adapter" -> AgentAdapterSheet(here, agent, close, save)
         "openrouter" -> AgentOpenRouterSheet(here, agent, config, close, save)
         "project_ids" -> AgentProjectsSheet(here, agent, close, save)
         "secrets" -> tool?.secrets?.let { SecretListEditor(here, agent, it, config, close, save) }
@@ -340,7 +341,7 @@ private fun ModelEditSheet(here: Here, agent: Agent, config: JsonObject, close: 
 }
 
 @Composable
-private fun AgentAdapterSheet(agent: Agent, close: () -> Unit, save: suspend (JsonObject) -> Unit) {
+private fun AgentAdapterSheet(here: Here, agent: Agent, close: () -> Unit, save: suspend (JsonObject) -> Unit) {
     var kind by remember { mutableStateOf(agent.adapter) }
     var required by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -366,12 +367,13 @@ private fun AgentAdapterSheet(agent: Agent, close: () -> Unit, save: suspend (Js
             }
         },
     ) {
-        PickRow("Runs on", (toolSpecs.keys + agent.adapter).distinct().map { Option(it, adapterLabel(it)) }, kind, { kind = it; required = ""; problem = null })
+        PickRow("Runs on", (toolsToOffer(here.all.tools.value, agent.adapter) + agent.adapter).distinct().map { Option(it, toolName(it, here.all.tools.value)) }, kind, { kind = it; required = ""; problem = null })
         requiredField?.let { field ->
             Field(field.label, hint = field.hint) { Input(required, { required = it }, field.label, placeholder = field.placeholder, mono = true) }
         }
         if (kind != agent.adapter) Note("Settings do not carry over to another tool. Its own are set here once it is changed.")
         candidate?.summary?.let { Note(it) }
+        here.all.tools.value?.find { it.harness == kind }?.notes?.forEach { Note(it) }
     }
 }
 

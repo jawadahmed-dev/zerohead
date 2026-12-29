@@ -2,17 +2,25 @@ package app.zerohead.mobile
 
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
+import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.platform.ApprovalPassword
+import app.zerohead.mobile.platform.BrowserSignIn
+import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.DeviceKeyStore
 import app.zerohead.mobile.platform.PhoneNotifications
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.SecretStore
+import app.zerohead.mobile.platform.ServerBeside
 import app.zerohead.mobile.platform.SettingsStore
+import app.zerohead.mobile.platform.SigningKeyStore
+import app.zerohead.mobile.platform.SigningRefused
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.security.SecureRandom
 
 /** A phone that keeps everything in memory. */
 internal class MemoryPlatform(
@@ -21,10 +29,15 @@ internal class MemoryPlatform(
     override val notifications: MemoryNotifications? = null,
     /** Answers for the service. Without it the real address is asked. */
     private val service: MockEngine? = null,
+    override val deviceName: String = "Test phone",
+    override val system: String = "android",
+    override val browser: BrowserSignIn? = null,
+    override val beside: ServerBeside? = null,
 ) : Platform {
-    override val deviceName = "Test phone"
     override val appVersion = "0.1.0"
     override val deviceKeys = MemoryKeys()
+    override val accountKeys = MemoryKeys()
+    override val signingKeys = MemorySigningKeys()
     override val secrets = object : SecretStore {
         private val values = mutableMapOf<String, String>()
         override suspend fun get(name: String) = values[name]
@@ -44,6 +57,50 @@ internal class MemoryPlatform(
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = if (service != null) HttpClient(service) { configure() } else HttpClient(OkHttp) { configure() }
 }
 
+/** Signs without asking anybody, unless [refuse] says how the phone answers. */
+class MemorySigningKeys : SigningKeyStore {
+    private var key: SigningKey? = null
+    var refuse: SigningRefused? = null
+
+    /** A desktop asks in another way, and its store may ask when the key is made too. */
+    var with = Confirmation.SCREEN_LOCK
+    var refuseMaking: SigningRefused? = null
+    var made = 0
+
+    /** One for each question to the person, however much was signed with it. */
+    val asked = mutableListOf<String>()
+
+    override suspend fun asks() = with
+
+    /** What a store with an approval password has for the screens. */
+    override var password: ApprovalPassword? = null
+
+    override suspend fun load(why: String): SigningKey? = key?.let { asking(it, why) }
+
+    override suspend fun createNew(why: String): SigningKey {
+        check(key == null) { "somebody else's key" }
+        refuseMaking?.let { throw it }
+        made++
+        return asking(Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }, why)
+    }
+
+    private fun asking(held: SigningKey, why: String): SigningKey {
+        return object : SigningKey {
+            override val publicKey = held.publicKey
+            override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
+            override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
+                asked += why
+                refuse?.let { throw it }
+                return held.signAll(messages)
+            }
+        }
+    }
+
+    override suspend fun delete() {
+        key = null
+    }
+}
+
 class MemoryKeys(private var key: AgreementKey? = null) : DeviceKeyStore {
     override suspend fun loadOrCreate() = key ?: Crypto.ephemeralKey().also { key = it }
     override suspend fun delete() {
@@ -55,6 +112,7 @@ class MemoryKeys(private var key: AgreementKey? = null) : DeviceKeyStore {
 class MemoryNotifications(override val key: MemoryKeys = MemoryKeys()) : PhoneNotifications {
     override var allowed = true
     override val pressed = MutableStateFlow<Pressed?>(null)
+    override val accountNews = MutableStateFlow(0)
     var address = "installation-1-abcdef"
     var registered = false
     var cleared = 0

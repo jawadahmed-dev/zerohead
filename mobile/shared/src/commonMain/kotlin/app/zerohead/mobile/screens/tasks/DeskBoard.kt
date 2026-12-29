@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -219,23 +221,22 @@ private fun BoardCard(
     ) { content() }
 }
 
-/** While a card is held at the left or right end, the board moves on under it. */
+/** While a card is held at the left or right end, the board moves on under it, as far as it goes. */
 @Composable
 private fun AtTheEdge(hand: Hand, across: ScrollState, board: () -> Rect) {
-    if (hand.task != null) LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos {}
-            val left = board().left
-            val right = board().right
-            val near = 56f
-            val by = when {
-                hand.mouse.x < left + near -> -10f
-                hand.mouse.x > right - near -> 10f
-                else -> 0f
+    val near = with(LocalDensity.current) { 56.dp.toPx() }
+    val way by remember(hand, across, near) {
+        derivedStateOf {
+            val at = board()
+            when {
+                hand.task == null -> 0
+                hand.mouse.x < at.left + near && across.canScrollBackward -> -1
+                hand.mouse.x > at.right - near && across.canScrollForward -> 1
+                else -> 0
             }
-            if (by != 0f) across.scrollBy(by)
         }
     }
+    if (way != 0) LaunchedEffect(way) { while (true) withFrameNanos {}.also { across.scrollBy(way * 10f) } }
 }
 
 /** Shows that there are more columns, because a mouse has no other way to them than Shift and its wheel. */

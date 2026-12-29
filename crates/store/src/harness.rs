@@ -2,7 +2,9 @@
 //! in one company.
 
 use rusqlite::{OptionalExtension, Row, params};
-use zerohead_core::{AdapterKind, HarnessCommands, HarnessConnection, enum_str, parse_enum};
+use zerohead_core::{
+    AdapterKind, HarnessCommands, HarnessConnection, HarnessDetails, enum_str, parse_enum,
+};
 
 use crate::Result;
 use crate::db::bad_value;
@@ -100,6 +102,56 @@ impl Store {
             .optional()?)
     }
 
+    /// What is kept about a tool besides its connection. Nothing kept is the default.
+    pub fn harness_details(&self, harness: AdapterKind) -> Result<HarnessDetails> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT args, name, abilities FROM harness_details WHERE harness = ?1",
+                [enum_str(&harness)],
+                |row| {
+                    let args: String = row.get(0)?;
+                    let abilities: Option<String> = row.get(2)?;
+                    Ok(HarnessDetails {
+                        args: serde_json::from_str(&args)
+                            .map_err(|error| bad_value("args", &error.to_string()))?,
+                        name: row.get(1)?,
+                        abilities: abilities
+                            .map(|text| serde_json::from_str(&text))
+                            .transpose()
+                            .map_err(|error| bad_value("abilities", &error.to_string()))?,
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_harness_details(
+        &self,
+        harness: AdapterKind,
+        details: &HarnessDetails,
+    ) -> Result<()> {
+        let json = |error: serde_json::Error| crate::StoreError::Invalid(error.to_string());
+        self.conn().execute(
+            "INSERT INTO harness_details (harness, args, name, abilities) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (harness) DO UPDATE SET
+                 args = excluded.args, name = excluded.name, abilities = excluded.abilities",
+            params![
+                enum_str(&harness),
+                serde_json::to_string(&details.args).map_err(json)?,
+                details.name,
+                details
+                    .abilities
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(json)?,
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Forgets the connection. `false` when there was none.
     pub fn delete_harness_connection(&self, harness: AdapterKind) -> Result<bool> {
         let deleted = self.conn().execute(
@@ -170,5 +222,27 @@ mod tests {
                 .as_deref(),
             Some("/b/pi")
         );
+    }
+
+    #[test]
+    fn what_a_tool_can_do_is_kept_for_each_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let other = AdapterKind::Acp(zerohead_core::AcpTool::Other);
+        assert_eq!(store.harness_details(other).unwrap(), Default::default());
+        let mut details = HarnessDetails {
+            args: vec!["acp".into(), "--quiet".into()],
+            name: Some("My agent".into()),
+            abilities: None,
+        };
+        store.set_harness_details(other, &details).unwrap();
+        details.abilities = Some(zerohead_core::ToolAbilities {
+            pictures: true,
+            ..Default::default()
+        });
+        store.set_harness_details(other, &details).unwrap();
+        assert_eq!(store.harness_details(other).unwrap(), details);
+        let gemini = AdapterKind::Acp(zerohead_core::AcpTool::Gemini);
+        assert_eq!(store.harness_details(gemini).unwrap(), Default::default());
     }
 }

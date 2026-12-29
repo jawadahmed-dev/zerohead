@@ -42,7 +42,10 @@ it("limits password sign-in by network and normalized address in D1, and reset a
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
   expect((await login(address, "192.0.2.201")).status).toBe(401);
   const f = await fixture();
-  for (let n = 1; n <= 5; n++) await f.call(f.session, "password/reset", {}, n === 5 ? 429 : 400);
+  for (let n = 1; n <= 31; n++) {
+    expect((await f.call(f.session, "password/reset", {}, n === 31 ? 429 : 400)).error.code).toBe("invalid_code");
+  }
+  await f.reset(); // A live reset request on this network has its own five tries.
 });
 
 it("credits an owner's refusal toward the session allowance but keeps the sixty-request ceiling", async () => {
@@ -133,6 +136,21 @@ it("rejects an already allocated computer hash on every device intake, including
   expect(real.error).toEqual(preview.error);
   expect((await f.call(f.session, "trust")).list).toEqual(f.list);
 });
+
+it("takes no new list that claims to be old, or to come from tomorrow", async () => {
+  const f = await fixture();
+  const start = (at: number, status: number) => candidate(f.user, at).then(next => f.call(f.session, "trust/start", next.input, status));
+  for (const at of [Date.now() - 8 * DAY, Date.now() + 2 * DAY, 0]) {
+    expect((await start(at, 400)).error).toMatchObject({ code: "entry_refused", details: { reason: "clock" } });
+  }
+  const next = await candidate(f.user, Date.now() - 6 * DAY);
+  await f.call(f.session, "trust/start", next.input, 201);
+  const old = await candidate(f.user, Date.now() - 8 * DAY);
+  const code = await f.code("restart");
+  expect((await f.call(f.session, "trust/restart", { ...old.input, code }, 400)).error.details.reason).toBe("clock");
+  // The code was not used up by it.
+  await f.call(f.session, "trust/restart", { ...(await candidate(f.user)).input, code });
+}, 30_000);
 
 it.each([true, false])("a password reset cancels a pending restart and approval, listed=%s", async listed => {
   const f = await fixture();

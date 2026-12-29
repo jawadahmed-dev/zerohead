@@ -1,0 +1,5 @@
+# What the account service offers. While google is false, the site and the privacy page say nothing
+# about signing in with Google. Set it to true when Connect has its Google settings
+# (connect/README.md) and the apps show **Continue with Google**, and set the date at the top of
+# privacy.md to that day. The site then shows the `::if-google` parts of its pages.
+google: false

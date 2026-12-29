@@ -4,6 +4,7 @@ import type { HarnessCheck } from "./HarnessCheck";
 import type { HarnessInstall } from "./HarnessInstall";
 import type { HarnessSignIn } from "./HarnessSignIn";
 import type { HarnessState } from "./HarnessState";
+import type { ToolAbilities } from "./ToolAbilities";
 
 /**
  * One row of the Agent tools list.
@@ -44,4 +45,13 @@ can_sign_in?: boolean,
 /**
  * The sign-in that is going, or how the last one failed.
  */
-signing_in?: HarnessSignIn | null, install: HarnessInstall, };
+signing_in?: HarnessSignIn | null, install: HarnessInstall, 
+/**
+ * What the owner should know before he chooses it: what it needs, and what it cannot do
+ * (API level 90).
+ */
+notes?: Array<string>, 
+/**
+ * What the tool said it can do at its last check, or when it was connected.
+ */
+abilities?: ToolAbilities, };

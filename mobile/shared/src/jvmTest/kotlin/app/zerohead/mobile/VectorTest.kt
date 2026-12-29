@@ -1,6 +1,7 @@
 package app.zerohead.mobile
 
 import app.zerohead.mobile.connect.ChannelClosed
+import app.zerohead.mobile.connect.Hello
 import app.zerohead.mobile.connect.Session
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
@@ -71,7 +72,7 @@ class VectorTest {
             device = KnownKey(vector.hex("device_private_key_hex"), vector.hex("device_public_key_hex")),
             computerKey = vector.hex("computer_public_key_hex"),
             computerId = vector.text("computer_id"),
-            accessPass = vector.text("access_pass"),
+            hello = Hello(vector.text("access_pass")),
             ephemeral = KnownKey(seed, handshake.copyOfRange(1, 66)),
         )
     }

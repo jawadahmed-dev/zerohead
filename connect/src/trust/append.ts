@@ -40,7 +40,7 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     change.require(`EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, source.sessionId, user);
     change.write(`UPDATE devices SET joined_session = NULL WHERE user_id = ? AND joined_session = ?`, user, source.sessionId);
     change.write(`DELETE FROM session WHERE userId = ? AND id != ?`, user, source.sessionId);
-    change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
+    change.endSignIns();
   } else change.deviceCaller(source.device.id, !!approval);
   let removeOther = false;
   const joining = new Map<string, string | null>();
@@ -189,7 +189,7 @@ export async function append(env: Env, user: string, entries: unknown, source: S
   if (removeOther && source.kind !== "recover") {
     change.write(`DELETE FROM session WHERE userId = ? AND NOT EXISTS (SELECT 1 FROM devices
       WHERE user_id = ? AND joined_session = session.id AND credential_hash IS NOT NULL)`, user, user);
-    change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
+    change.endSignIns();
     change.write(`DELETE FROM computers WHERE user_id = ? AND state = 'waiting' AND reserved_session IS NOT NULL`, user);
   }
   change.write(`UPDATE trust_heads SET head = ?, count = ?, installations = ?, trusted = ?, recovery_id = ? WHERE user_id = ?`,

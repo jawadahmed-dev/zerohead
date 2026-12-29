@@ -112,7 +112,7 @@ class DeskScreensTest {
     }
 
     @Test
-    fun theBoardMovesACardWithTheMouse() = openDesk(WORKING + ("tasks.update" to """{"task":{"id":"t2","number":2,"title":"Compare the prices of three suppliers","status":"in_review","kind":"work"}}""")) {
+    fun theBoardMovesACardWithTheMouse() = openDesk(WORKING + ("tasks.update" to """{"task":{"id":"t2","number":2,"title":"Compare the prices of three suppliers","status":"todo","kind":"work"}}""")) {
         see("working")
         press("Tasks")
         press("Board")
@@ -120,7 +120,7 @@ class DeskScreensTest {
         picture("desk-board")
         check("the board")
         val card = place("Compare the prices of three suppliers")
-        val column = place("In review")
+        val column = place("To do")
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
             moveTo(card); press(); moveTo(card + Offset(20f, 8f)); moveTo(Offset(column.x, card.y + 30f)); moveTo(Offset(column.x + 4f, card.y + 34f))
         }
@@ -129,7 +129,7 @@ class DeskScreensTest {
         ui.onAllNodes(isRoot()).onFirst().performMouseInput { release() }
         val asked = sent("tasks.update")
         assertEquals("t2", asked.word("task_id"))
-        assertEquals("in_review", asked.word("status"))
+        assertEquals("todo", asked.word("status"))
     }
 
     private fun TestPhone.focused(): String? = ui.onAllNodes(isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrNull(SemanticsProperties.EditableText)?.text

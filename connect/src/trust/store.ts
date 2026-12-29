@@ -44,6 +44,13 @@ export function refused(reason: string): never {
   throw new ConnectError(400, "entry_refused", "The entry was refused", { reason });
 }
 
+/** The date of a list is shown to a person who joins it, and whoever began it wrote it. So a new
+ * list cannot claim to be old. A signed start may still wait out a week without the service. */
+export function checkBegun(list: TrustList, now = Date.now()) {
+  const at = list.devices[0]!.addedAt;
+  if (at < now - 7 * 86_400_000 || at > now + 86_400_000) refused("clock");
+}
+
 export function notHere(): never {
   throw new ConnectError(400, "entry_not_here", "This entry needs a different request");
 }
@@ -155,6 +162,13 @@ export class Change {
     return !!await this.db.prepare(`SELECT 1 WHERE ${this.conditions.join(" AND ")}`).bind(...this.values).first();
   }
 
+  /** For device codes, beside the sessions that the caller ends: one that is approved goes, and
+   * one that is being exchanged at this moment finds the counter moved. */
+  endSignIns() {
+    this.write(`DELETE FROM deviceCode WHERE userId = ?`, this.user);
+    this.write(`UPDATE user SET sessions_ended = sessions_ended + 1 WHERE id = ?`, this.user);
+  }
+
   append(list: TrustList, raw: Uint8Array) {
     this.write(`INSERT INTO trust_entries (user_id, list_id, number, hash, bytes) SELECT ?, ?, ?, ?, ? WHERE 1`,
       this.user, list.id, list.length - 1, list.head, toArrayBuffer(raw));
@@ -248,6 +262,8 @@ export async function start(env: Env, user: string, raw: Uint8Array, hash: strin
   const db = env.DB;
   const list = await TrustList.start(raw);
   checkOwner(env, user, list);
+  // One that is there already is answered as before, whatever the date is by now.
+  if ((await current(db, user))?.id !== list.id) checkBegun(list);
   const change = new Change(db, user);
   const computer = typeof proof === "string" && /^zhc_[A-Za-z0-9_-]{43}$/.test(proof)
     ? await sha256Hex(proof) : "";

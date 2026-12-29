@@ -23,12 +23,12 @@ import type {
 } from "../../api/types";
 import {
   AVAILABLE_KINDS,
-  KIND_SPECS,
   OTHER_CHOICE,
   refusalWords,
   rowsToConfig,
   ruleProblem,
   settingProblem,
+  isNamedOnly,
   specFor,
   shownFields,
   RETIRED_SETTINGS,
@@ -1843,7 +1843,7 @@ export function AgentLines({
             {...line}
             id="adapter"
             label="Runs on"
-            shown={spec ? toolName : `${toolName} ${"(not available yet)"}`}
+            shown={spec || isNamedOnly(agent.adapter) ? toolName : `${toolName} ${"(not available yet)"}`}
             saved={{ kind: agent.adapter, need: "" }}
             clean={(draft) => ({ kind: draft.kind, need: draft.kind === agent.adapter ? "" : draft.need.trim() })}
             check={(draft) => {
@@ -1867,7 +1867,8 @@ export function AgentLines({
                   >
                     {spec ? null : (
                       <option value={agent.adapter} disabled>
-                        {toolName} (not available yet)
+                        {toolName}
+                        {isNamedOnly(agent.adapter) ? null : " (not available yet)"}
                       </option>
                     )}
                     {AVAILABLE_KINDS.filter(
@@ -2142,8 +2143,9 @@ export function AgentLines({
         {spec ? null : (
           <>
             <p className="home-note" role="status">
-              {toolName} is not available yet, so this agent cannot run. Choose something else for it
-              to run on to give it settings.
+              {isNamedOnly(agent.adapter)
+                ? `Change the settings of ${toolName} in the zerohead app for your phone or your desktop.`
+                : `${toolName} is not available yet, so this agent cannot run. Choose something else for it to run on to give it settings.`}
             </p>
             <UnavailableSettings config={config} />
           </>
@@ -2189,5 +2191,5 @@ export function AgentLines({
 
 /** The one setting a tool cannot run without (a program's command, a web service's address). */
 function requiredOf(kind: AdapterKind): SettingField | null {
-  return KIND_SPECS[kind].fields.find((field) => "required" in field && field.required === true) ?? null;
+  return specFor(kind)?.fields.find((field) => "required" in field && field.required === true) ?? null;
 }

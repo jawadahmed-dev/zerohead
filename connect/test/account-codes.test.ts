@@ -244,4 +244,21 @@ describe("the routes behind the codes", () => {
     await dropOldCodes(env.DB, Date.now() + 11 * 60 * 1000);
     expect(await left()).toBe(0);
   });
+
+  it("keep no sign-in that ran out, and no old count", async () => {
+    const s = service();
+    const who = await signUp(s);
+    const count = (sql: string, ...values: unknown[]) => env.DB.prepare(sql).bind(...values).first<number>("n");
+    const sessions = () => count(`SELECT COUNT(*) AS n FROM session WHERE userId = (SELECT id FROM user WHERE email = ?)`, who.email);
+    const counts = () => count(`SELECT COUNT(*) AS n FROM pairing_attempts WHERE bucket = 'old-test'`);
+    await env.DB.prepare(`INSERT INTO pairing_attempts (bucket, window_start, count) VALUES ('old-test', ?, 1)`).bind(Date.now()).run();
+    await dropOldCodes(env.DB);
+    expect([await sessions(), await counts()]).toEqual([1, 1]);
+    const ends = Date.parse((await env.DB.prepare(`SELECT expiresAt FROM session WHERE userId = (SELECT id FROM user WHERE email = ?)`)
+      .bind(who.email).first<string>("expiresAt"))!);
+    await dropOldCodes(env.DB, ends - 1000);
+    expect([await sessions(), await counts()]).toEqual([1, 0]);
+    await dropOldCodes(env.DB, ends + 1000);
+    expect(await sessions()).toBe(0);
+  });
 });

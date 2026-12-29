@@ -123,6 +123,53 @@ class SettingsFlowsTest {
     }
 
     @Test
+    fun aNewerToolSaysWhatItNeedsAndAProgramByItsPathIsUnderAdvanced() {
+        val goose = """{"harness":"acp_goose","label":"goose","state":"not_connected","program":"goose","path":"/bin/goose","notes":["goose needs a model provider of your own."],"check":{"sign_in":"unknown"}}"""
+        val other = """{"harness":"acp_other","label":"Another program","state":"not_installed","program":"","notes":["zerohead does not know this program."],"install":{"supported":false,"command":"","vendor_url":""}}"""
+        openApp(SETTINGS_ANSWERS + mapOf(
+            "harness.list" to """{"harnesses":[$settingsHarness,$goose,$other]}""",
+            "harness.connect" to """{"harness":$goose}""",
+        )) {
+            openSettings("Apps and tools")
+            press("Open the list")
+            scrollTo("goose needs a model provider of your own.")
+            picture("settings-tool-newer")
+            press("Connect goose")
+            assertFalse("args" in sent("harness.connect"))
+            scrollTo("Advanced")
+            assertFalse(has("zerohead does not know this program."))
+            press("Advanced")
+            scrollTo("zerohead does not know this program.")
+            assertFalse(has("cannot install"))
+            scrollTo("What stands behind the path")
+            type("Full path", " /home/studio/bin/agent ")
+            type("Behind the path", "acp --stdio")
+            picture("settings-tool-other")
+            press("Connect")
+            waitFor("the program is connected") { computer.params("harness.connect").size == 2 }
+            assertEquals("""{"harness":"acp_other","path":"/home/studio/bin/agent","args":["acp","--stdio"]}""", computer.params("harness.connect").last().toString())
+        }
+    }
+
+    @Test
+    fun aToolThatSignsInOnTheComputerSaysSo() {
+        fun tool(more: String) = """{"harness":"acp_gemini","label":"Gemini CLI","state":"connected","program":"gemini","can_sign_in":true,"check":{"sign_in":"unknown"}$more}"""
+        val waiting = tool(""","signing_in":{"state":"waiting","takes_code":false,"on_computer":true,"started_at":$NOW}""")
+        openApp(SETTINGS_ANSWERS + mapOf(
+            "harness.list" to """{"harnesses":[${tool("")}]}""",
+            "harness.sign_in_start" to """{"harness":$waiting}""",
+        )) {
+            openSettings("Apps and tools")
+            press("Open the list")
+            see("cannot say whether it is signed in")
+            computer.answers["harness.list"] = """{"harnesses":[$waiting]}"""
+            press("Sign in to Gemini CLI")
+            see("in the browser of the computer")
+            assertFalse(has("Open the sign-in page"))
+        }
+    }
+
+    @Test
     fun agentToolInstallationDisplaysTheExactCommandFirst() = openApp(SETTINGS_ANSWERS +
         ("harness.install" to """{"harness":$codexInstaller}"""),
     ) {
@@ -142,7 +189,7 @@ class SettingsFlowsTest {
 
     @Test
     fun revokingUsesTheInstallDeviceId() = openApp(SETTINGS_ANSWERS + ("devices.revoke" to "{}")) {
-        openSettings("Phone and other devices")
+        openSettings("Account and devices")
         scrollTo("Studio tablet")
         scrollTo("Revoke")
         press("Revoke")
