@@ -35,7 +35,7 @@ afterEach(() => {
 async function week(routines: Routine[], handlers: RpcHandlers = {}) {
   const view = await renderInShell({
     entry: "/week",
-    routes: [{ path: "week", element: <WeekView companyId={COMPANY.id} /> }],
+    routes: [{ path: "week", element: <WeekView companyId={COMPANY.id} creating={false} onCreating={() => undefined} /> }],
     serverApiLevel: ROUTINES_API_LEVEL,
     handlers: { "agents.list": () => ({ agents: [ADA] }), "routines.list": () => ({ routines }), ...handlers },
   });
@@ -101,11 +101,9 @@ describe("Every week", () => {
     expect(sent("routines.run_now")).toEqual([ONE]);
   });
 
-  it("says when nothing is regular yet, and offers to add something", async () => {
+  it("says when nothing is regular yet", async () => {
     await week([]);
     expect(await screen.findByText(/^Nothing is regular yet\./)).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "The next seven days" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add something regular" }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });

@@ -1,11 +1,7 @@
 /* Tasks, Every week (plan/56): seven days beside each other, and under each other on a phone. Tokens only. */
-.week-acts {
-  position: absolute;
-  top: 0;
-  right: 0;
-}
-.week-acts .btn {
-  gap: 7px;
+.week-view {
+  /* The sidebar can be made wider, so the days go by the room they have and not by the window. */
+  container-type: inline-size;
 }
 .week-said {
   margin: 14px 0 0;
@@ -71,8 +67,9 @@
   margin-bottom: 7px;
   white-space: nowrap;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
@@ -136,7 +133,7 @@
 }
 
 /* Seven columns need room for a word in each. */
-@media (max-width: 1099.98px) {
+@container (max-width: 739.98px) {
   .week {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -171,16 +168,21 @@
     margin: 0 0 0 -2px;
   }
 }
-@media (max-width: 599.98px) {
-  .week-acts {
-    position: static;
-    margin-top: 12px;
-  }
+@container (max-width: 519.98px) {
   .week-day {
     grid-template-columns: 66px minmax(0, 1fr);
   }
   .week-day li a {
     grid-template-columns: 112px minmax(0, 1fr);
     gap: 0 10px;
+  }
+}
+@container (max-width: 299.98px) {
+  .week-day li a {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 6px 0;
+  }
+  .week-day li small {
+    grid-column: 1;
   }
 }

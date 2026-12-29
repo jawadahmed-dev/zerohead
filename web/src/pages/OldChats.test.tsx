@@ -9,7 +9,7 @@ import { ADA, COMPANY, renderInShell, RpcFailure, type RpcHandlers } from "../te
 const old: StandaloneChatSummary = {
   id: "old", title: "Packing list", adapter: "claude_code", model: null, effort: null,
   company_id: null, company_name: null, created_at: 1, updated_at: 2, last_message_at: 2,
-  last_preview: "Bring a rope", archived_at: 3, is_running: false,
+  last_preview: "Bring a **rope**", archived_at: 3, is_running: false,
 };
 
 async function open(entry: string, level: number, initial = [old], companies: Company[] = [COMPANY], extra: RpcHandlers = {}) {
@@ -153,6 +153,8 @@ describe("Old chats", () => {
     const search = await screen.findByRole("searchbox", { name: "Search old chats" });
     await userEvent.type(search, "ROPE");
     expect(within(screen.getByTestId("chat-list")).getAllByRole("link")).toHaveLength(1);
+    // The line under the title has no Markdown marks.
+    expect(screen.getByTestId("chat-list")).toHaveTextContent("Bring a rope");
     await userEvent.click(screen.getByRole("link", { name: /Packing list/ }));
     expect(await screen.findByText("rope")).toBeInTheDocument();
     const transcript = within(screen.getByTestId("chat-messages"));
