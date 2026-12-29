@@ -5,4 +5,8 @@
  * list that has the old one is taken. After a number that did not match, and whenever a list has
  * the offered key although nobody at this computer said that the numbers match.
  */
-export type AccountWithdrawOfferParams = { service: string, };
+export type AccountWithdrawOfferParams = { service: string, 
+/**
+ * As it was in `account.host_offer`.
+ */
+anew?: boolean, };
