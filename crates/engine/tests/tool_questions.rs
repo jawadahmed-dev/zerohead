@@ -455,16 +455,18 @@ async fn a_no_does_not_finish_the_task() {
     );
 }
 
-/// Grok Build, GitHub Copilot and an unknown program have no mode in which they ask.
-#[tokio::test]
-async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question() {
-    const GROK: AdapterKind = AdapterKind::Acp(AcpTool::Grok);
-    let mut settings = asking("error");
-    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
+fn script(steps: Value) -> Value {
+    json!({"permission": "ask", "env": {"ZEROHEAD_FAKE_SCENARIO": "script",
+        "ZEROHEAD_FAKE_SCRIPT": steps.to_string()}})
+}
+
+/// An agent that asks, whose tool ends with an error that lets another tool be tried. Whether that
+/// error was understood, and whether the other tool was started.
+async fn goes_on_with(other: AdapterKind, settings: Value) -> (bool, bool) {
     let work = work(settings, Duration::from_secs(5));
     work.store
         .set_harness_connection(&HarnessConnection {
-            harness: GROK,
+            harness: other,
             path: zerohead_fake_agent::binary_path()
                 .to_string_lossy()
                 .into_owned(),
@@ -476,7 +478,7 @@ async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question(
     let mut agent = work.agent.clone();
     agent.fallback_mode = Some(FallbackMode::Custom);
     agent.fallback_chain = vec![FallbackTarget {
-        adapter: GROK,
+        adapter: other,
         model: None,
         provider: None,
         effort: None,
@@ -487,14 +489,97 @@ async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question(
     for _ in 0..3 {
         work.pass().await;
     }
-    let went_on = work
-        .runs()
-        .iter()
-        .any(|run| run.effective_adapter == Some(GROK));
-    assert!(
-        !went_on,
-        "it went on with a tool that asks only what it likes"
-    );
+    let understood = !work
+        .store
+        .list_adapter_cooldowns(now_ms())
+        .unwrap()
+        .is_empty();
+    let runs = work.runs();
+    let went_on = runs.iter().any(|run| run.effective_adapter == Some(other));
+    (understood, went_on)
+}
+
+/// Grok Build, GitHub Copilot and an unknown program have no mode in which they ask.
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_a_tool_that_promises_no_question() {
+    let limit = script(json!([{"fault": "HTTP 429 Too Many Requests"}]));
+    let found = goes_on_with(AdapterKind::Acp(AcpTool::Grok), limit).await;
+    assert_eq!(found, (true, false), "(understood, went on)");
+}
+
+/// The same as `an_agent_that_asks_never_goes_on_with_a_tool_that_does_not`, whose error is the
+/// value of a variable. That is hidden before anybody reads it, so no other tool is ever tried.
+#[tokio::test]
+async fn an_agent_that_asks_never_goes_on_with_claude_code() {
+    let limit = script(json!([{"fault": "HTTP 429 Too Many Requests"}]));
+    let found = goes_on_with(AdapterKind::ClaudeCode, limit).await;
+    assert_eq!(found, (true, false), "(understood, went on)");
+}
+
+#[tokio::test]
+async fn the_error_of_the_older_test_is_understood() {
+    let mut settings = asking("error");
+    settings["env"]["ZEROHEAD_FAKE_ERROR"] = json!("HTTP 429 Too Many Requests");
+    let found = goes_on_with(AdapterKind::ClaudeCode, settings).await;
+    assert!(found.0, "it was hidden, so that test proves nothing");
+}
+
+/// It may do exactly that, in the same words. So it has to be told all of them.
+#[tokio::test]
+async fn after_a_late_yes_the_agent_is_told_every_word_of_what_it_may_do() {
+    let long = format!("write {} end-of-it", "x ".repeat(400));
+    let mut missing = Vec::new();
+    for (what, call, words) in [
+        (
+            "a long command",
+            json!({"toolCallId": "c", "kind": "execute", "title": "Write",
+                "rawInput": {"command": long}}),
+            "end-of-it",
+        ),
+        (
+            "a change of a file",
+            json!({"toolCallId": "c", "kind": "edit", "title": "Edit the prices",
+                "content": [{"type": "diff", "path": "prices.csv", "oldText": "poster,12.00",
+                    "newText": "poster,15.00"}]}),
+            "poster,15.00",
+        ),
+    ] {
+        let steps = json!([{"ask": {"toolCall": call}}, {"say": "{prompt}"}]);
+        let work = work(script(steps), Duration::from_millis(300));
+        work.pass().await;
+        work.ended(1).await;
+        let asked = work.pending().pop().expect("the question stays");
+        work.decide(&asked, ApprovalDecision::Approved);
+        work.pass().await;
+        let prompt = work.ended(2).await.result_text.unwrap();
+        assert!(prompt.contains("Do exactly that now"), "{prompt}");
+        if !prompt.contains(words) {
+            missing.push(what);
+        }
+    }
+    assert!(missing.is_empty(), "it is not told all of: {missing:?}");
+}
+
+/// The words a model writes about a command are other ones the next time.
+#[tokio::test]
+async fn a_late_yes_to_a_command_is_good_when_the_agent_describes_it_in_other_words() {
+    let ask = |title: &str| {
+        script(
+            json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": title,
+            "rawInput": {"command": "make"}}}}, {"say": "I was told {told}."}]),
+        )
+    };
+    let work = work(ask("Build it"), Duration::from_millis(300));
+    work.pass().await;
+    work.ended(1).await;
+    let asked = work.pending().pop().expect("the question stays");
+    work.decide(&asked, ApprovalDecision::Approved);
+    let mut agent = work.agent.clone();
+    agent.adapter_config = ask("Build the whole project");
+    work.db.save_agent(&agent).unwrap();
+    work.pass().await;
+    let run = work.ended(2).await;
+    assert_eq!(run.result_text.as_deref(), Some("I was told once."));
 }
 
 #[tokio::test]
