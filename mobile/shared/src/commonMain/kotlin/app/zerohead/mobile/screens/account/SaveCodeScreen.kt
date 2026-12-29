@@ -65,7 +65,7 @@ fun SaveCodeScreen(code: String, email: String, onDone: suspend (kept: Boolean) 
                 }
             }
             keep.copy?.let { copy ->
-                Button("Copy", enabled = !work.busy, icon = Lucide.Copy) { work.run { copy(code); kept = "The code is copied for 2 minutes. Paste it into your password manager now." } }
+                Button("Copy", enabled = !work.busy, icon = Lucide.Copy) { work.run { copy(code); kept = "The code is copied for 2 minutes. Paste it into your password manager now." + if (keep.copyIsKept) " If this computer keeps a history of what you copy, delete it there." else "" } }
             }
             keep.print?.let { print -> Button("Print", enabled = !work.busy) { work.run { if (print(text)) kept = "It is on its way to the printer." } } }
         }

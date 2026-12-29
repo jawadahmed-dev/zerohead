@@ -27,8 +27,8 @@ import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.install
 import app.zerohead.mobile.data.rememberLive
-import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.AppUpdate
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.canApply

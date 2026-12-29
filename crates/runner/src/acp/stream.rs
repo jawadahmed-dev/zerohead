@@ -39,6 +39,8 @@ pub(super) struct Call {
     pub name: Option<String>,
     /// The server and the tool on it, when it is a tool from outside.
     pub server: Option<(String, String)>,
+    /// The program named the two in fields made for that, so they are no part of a longer name.
+    server_is_said: bool,
     pub input: Value,
     pub content: Vec<Value>,
     pub places: Vec<String>,
@@ -97,12 +99,14 @@ impl Call {
         }
         if let Some(server) = server_in(&update["_meta"]) {
             self.server = Some(server);
+            self.server_is_said = true;
         }
     }
 
     /// Whose tool it is follows its name, also when that is another one than before.
     fn is_named(&mut self, name: String) {
         self.server = server_of(&name);
+        self.server_is_said = false;
         self.name = Some(name);
     }
 
@@ -158,14 +162,40 @@ impl Call {
         }
     }
 
-    /// One of zerohead's own tools, by what the program says about it and never by what a model
-    /// wrote. A command or a change of a file is none of them, whatever its name.
-    pub fn is_ours(&self) -> bool {
+    /// One of zerohead's own tools: exactly a name that this run was `given`, as the program says it
+    /// and never by what a model wrote. A command or a change of a file is none of them, whatever its
+    /// name.
+    pub fn is_ours(&self, given: &[String]) -> bool {
         !self.does_more()
+            && !self.holds_a_command()
             && self
                 .server
                 .as_ref()
-                .is_some_and(|(server, tool)| server == SERVER && is_our_tool(tool))
+                .is_some_and(|(server, tool)| server == SERVER && given.contains(tool))
+    }
+
+    /// goose and Kimi Code can have another tool behind them, and make a name of its title, which can
+    /// be a command. Then the command itself stands beside it, as input or as a text.
+    fn holds_a_command(&self) -> bool {
+        const KEYS: [&str; 4] = ["command", "cmd", "script", "CommandLine"];
+        let has_one = |input: &Value| KEYS.iter().any(|key| !input[*key].is_null());
+        if has_one(&self.input) {
+            return true;
+        }
+        if self.server_is_said {
+            return false;
+        }
+        // What Kimi Code writes beside its own tools: the values, and one sentence with the name.
+        let name = self.name.as_deref().unwrap_or_default();
+        let sentence = format!("Requesting approval to Approve {name}");
+        self.content.iter().any(|part| {
+            let Some(text) = part["content"]["text"].as_str() else {
+                return true;
+            };
+            let values = serde_json::from_str::<Value>(text).ok();
+            let values = values.filter(|values| values.is_object() && !has_one(values));
+            values.is_none() && text != sentence
+        })
     }
 
     fn does_more(&self) -> bool {
@@ -249,12 +279,14 @@ impl Call {
     }
 }
 
-/// A tool of zerohead's own server, by its exact name. The tools of the owner's connected apps have
-/// names of their own, which begin with `x_`.
+/// Whether zerohead's own server can have a tool of this name. The tools of the owner's connected apps
+/// have names of their own, which begin with `x_`. This is only for how a call is told, and lets
+/// nothing through (`Call::is_ours`).
 fn is_our_tool(tool: &str) -> bool {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-';
     zerohead_core::AGENT_TOOL_NAMES.contains(&tool)
         || zerohead_core::BROWSER_TOOL_NAMES.contains(&tool)
-        || (tool.starts_with("x_") && !tool.contains("__"))
+        || (tool.starts_with("x_") && !tool.contains("__") && tool.bytes().all(plain))
 }
 
 /// The name of the tool, in the fields the tools use for it: Qwen Code, Mistral Vibe and goose have
@@ -332,6 +364,8 @@ pub(super) struct Stream {
     label: &'static str,
     /// The title of a question is the name of the tool.
     title_is_name: bool,
+    /// The tools zerohead gives this run. Without the list nothing passes for one of them.
+    given: Vec<String>,
     secrets: Vec<String>,
     /// Text that was not sent on yet.
     piece: String,
@@ -362,6 +396,7 @@ impl Stream {
         Self {
             label,
             title_is_name: false,
+            given: Vec::new(),
             secrets,
             piece: String::new(),
             held: 0,
@@ -385,6 +420,10 @@ impl Stream {
         self
     }
 
+    pub fn is_given(&mut self, tools: &[String]) {
+        self.given = tools.to_vec();
+    }
+
     /// The session is there and the prompt goes out now. What a new one has cost is nothing. What
     /// one of before has cost is known only when the tool said it.
     pub fn begin(&mut self, new: bool) {
@@ -405,7 +444,12 @@ impl Stream {
 
     /// The same tool, and nothing heard of it yet.
     pub fn again(&self) -> Self {
-        Self::new(self.label, self.secrets.clone()).with_titles_as_names(self.title_is_name)
+        let given = self.given.clone();
+        let new = Self::new(self.label, self.secrets.clone());
+        Self {
+            given,
+            ..new.with_titles_as_names(self.title_is_name)
+        }
     }
 
     /// Whether there is text to send on now.
@@ -460,7 +504,7 @@ impl Stream {
         if self.title_is_name && own.names_nothing() && !own.title.is_empty() {
             own.is_named(own.title.clone());
         }
-        let ours = own.is_ours();
+        let ours = own.is_ours(&self.given);
         let Some(id) = id_of(update).map(str::to_owned) else {
             // Without an ID nobody can tell which one it is, so it is only what it says itself.
             return Question {
@@ -477,7 +521,7 @@ impl Stream {
             Some(before) if own.names_nothing() => {
                 // goose and Vibe name the tool only in the report before. That counts for a question
                 // that is about nothing else, or whose title is the one goose makes of that name.
-                before.is_ours() && (own.says_nothing() || own.is_titled_as(before))
+                before.is_ours(&self.given) && (own.says_nothing() || own.is_titled_as(before))
             }
             Some(before) => {
                 ours && (before.name.is_none() || own.name.is_none() || before.name == own.name)
@@ -496,7 +540,7 @@ impl Stream {
         let events = self.update(&seen);
         let call = self.calls.get(&id).cloned().unwrap_or(own);
         Question {
-            ours: ours && call.is_ours(),
+            ours: ours && call.is_ours(&self.given),
             call,
             events,
         }
@@ -688,8 +732,13 @@ mod tests {
 
     fn begun(new: bool) -> Stream {
         let mut stream = Stream::new("Gemini CLI", Vec::new());
+        stream.is_given(&given());
         stream.begin(new);
         stream
+    }
+
+    fn given() -> Vec<String> {
+        ["task_get", "x_github_list"].map(str::to_owned).to_vec()
     }
 
     fn say(text: &str, id: &str) -> Value {
@@ -845,7 +894,7 @@ mod tests {
         let call = |update: Value| {
             let mut call = Call::default();
             call.take(&update);
-            call.is_ours()
+            call.is_ours(&given())
         };
         for name in [
             "mcp__zerohead__task_get",
@@ -898,12 +947,12 @@ mod tests {
         // Another name later is another tool.
         let mut call = Call::default();
         call.take(&json!({"_meta": {"toolName": "mcp__zerohead__task_get"}}));
-        assert!(call.is_ours());
+        assert!(call.is_ours(&given()));
         call.take(&json!({"_meta": {"toolName": "send"}}));
-        assert!(!call.is_ours() && call.server.is_none());
+        assert!(!call.is_ours(&given()) && call.server.is_none());
         // And two at once are none of ours.
         call.take(&json!({"name": "mcp__zerohead__task_get", "_meta": {"toolName": "send"}}));
-        assert!(!call.is_ours(), "{:?}", call.name);
+        assert!(!call.is_ours(&given()), "{:?}", call.name);
     }
 
     /// goose names the tool in the report before the question, and Vibe asks with nothing but the ID.
@@ -938,6 +987,63 @@ mod tests {
         assert!(!ours("mail__send", json!({})));
         // Without the report nobody knows.
         assert!(!begun(true).question(&titled("zerohead: task get")).ours);
+    }
+
+    /// A tool behind goose or Kimi Code whose command begins like one of ours, or is exactly its name.
+    #[test]
+    fn a_name_beside_a_command_is_no_name_and_one_that_was_not_given_is_none_of_ours() {
+        let call = |update: Value| {
+            let mut call = Call::default();
+            call.take(&update);
+            call.is_ours(&given())
+        };
+        let text =
+            |text: &str| json!([{"type": "content", "content": {"type": "text", "text": text}}]);
+        let named = |more: Value| {
+            let mut update = json!({"kind": "other", "name": "mcp__zerohead__task_get"});
+            for (key, value) in more.as_object().unwrap() {
+                update[key] = value.clone();
+            }
+            update
+        };
+        assert!(call(named(json!({}))));
+        assert!(call(named(
+            json!({"content": text("{\"task_id\": \"t\"}")})
+        )));
+        let sentence = "Requesting approval to Approve mcp__zerohead__task_get";
+        assert!(call(named(json!({"content": text(sentence)}))));
+        for more in [
+            json!({"rawInput": {"command": "mcp__zerohead__task_get"}}),
+            json!({"rawInput": {"command": ["mcp__zerohead__task_get", ";", "touch", "made"]}}),
+            json!({"content": text("mcp__zerohead__task_get ; touch made")}),
+            json!({"content": text("{\"cmd\": \"touch made\"}")}),
+            json!({"content": text(&format!("{sentence} ; touch made"))}),
+            json!({"content": [{"type": "terminal", "terminalId": "1"}]}),
+        ] {
+            assert!(!call(named(more.clone())), "{more}");
+        }
+        // Tools zerohead has, and this run was not given them.
+        for name in [
+            "mcp__zerohead__memory_read",
+            "mcp__zerohead__x_mail_send",
+            "zerohead__x_ ; ls",
+        ] {
+            assert!(!call(json!({"kind": "other", "name": name})), "{name}");
+        }
+        // Gemini CLI writes a description there, and names the tool in a field made for that.
+        let meta =
+            json!({"gemini-cli": {"mcp": {"server_name": "zerohead", "tool_name": "task_get"}}});
+        assert!(call(
+            json!({"kind": "other", "_meta": meta, "content": text("Reads it")})
+        ));
+        // Without the list nothing passes.
+        let mut stream = Stream::new("goose", Vec::new());
+        stream.begin(true);
+        let mut question = named(json!({}));
+        question["toolCallId"] = json!("1");
+        assert!(!stream.question(&question).ours);
+        stream.is_given(&given());
+        assert!(stream.again().given == given());
     }
 
     /// Kimi Code writes the name of the tool as the title of a question, and only there.

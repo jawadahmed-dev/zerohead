@@ -14,6 +14,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.account.Entering
 import app.zerohead.mobile.account.ListChanged
+import app.zerohead.mobile.account.TakesMore
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
@@ -126,6 +127,11 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
             } catch (changed: ListChanged) {
                 onChanged(changed.list)
                 throw changed
+            } catch (more: TakesMore) {
+                lost = lost + more.devices
+                if (more.computers) gone = true
+                if (more.stopsAgents) stop = true
+                throw more
             }
         }
     }

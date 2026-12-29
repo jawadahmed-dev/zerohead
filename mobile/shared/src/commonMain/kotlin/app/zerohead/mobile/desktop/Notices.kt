@@ -3,10 +3,10 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.Computer
-import app.zerohead.mobile.data.install
 import app.zerohead.mobile.data.NOTICES_API_LEVEL
+import app.zerohead.mobile.data.WireJson
+import app.zerohead.mobile.data.install
 import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState

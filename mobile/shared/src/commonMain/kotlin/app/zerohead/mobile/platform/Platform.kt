@@ -101,14 +101,21 @@ interface ServerBeside {
     /**
      * `account.host_offer`. [app] is this app's key ID, when it has one: a computer that is in the list
      * already then vouches for it at the service for ten minutes, which joining it needs (PROTOCOL.md §18.5).
+     *
+     * [anew]: the person here said that this account may use what is on it, and it is in another one still. It then
+     * offers itself with another key and without a place, and stays in the other account until [attach]. Without [app].
      */
-    suspend fun offer(service: String, app: String?): HostOffer
+    suspend fun offer(service: String, app: String?, anew: Boolean = false): HostOffer
+
+    /** Which zerohead it is. A computer can have two, such as one in Windows and one in Linux. */
+    suspend fun serverId(): String
 
     /**
      * `account.withdraw_offer`: what it offered to [service] is over for good, and the next offer has another
      * key. For a request that ended without **They match** after the key was shown (`plan/61-build-plan.md` §2).
+     * [anew] as it was in [offer].
      */
-    suspend fun withdraw(service: String)
+    suspend fun withdraw(service: String, anew: Boolean = false)
 
     /**
      * `account.link_credential`: the computer's own credential from before there were lists, or null. It

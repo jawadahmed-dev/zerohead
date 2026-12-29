@@ -47,6 +47,7 @@ import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.screens.account.ApprovalSteps
 import app.zerohead.mobile.screens.account.Head
 import app.zerohead.mobile.screens.start.Frame
+import app.zerohead.mobile.theme.Zh
 import app.zerohead.mobile.trust.TrustList
 import kotlinx.coroutines.CancellationException
 
@@ -56,17 +57,18 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
     Frame("zerohead", if (others.isEmpty()) "One more step" else "Your agents", now.saved.email) {
         if (others.isNotEmpty()) {
             Head("Where are your agents?")
-            for (place in others) Card(pad = 20.dp) {
-                Head("On ${place.name}", "Your agents keep working there, and you see and steer them from here. ${place.name} has to be on.")
-                Button("Use ${place.name}", Modifier.fillMaxWidth(), ButtonKind.PRIMARY) { gate.useOther(place) }
-            }
+            for (place in others) OtherCard(gate, place, ButtonKind.PRIMARY)
         }
         Card(pad = 20.dp) {
             if (others.isEmpty()) Head("Set up zerohead on this computer", "Your agents run here, in the background, also while this window is closed. What they make stays on this computer.")
             else Head("Also run zerohead on this computer", "This computer gets its own agents and companies, beside the others. You switch between them at the top left.")
             if (gate.canSetUp) {
-                Button("Set up zerohead here", Modifier.fillMaxWidth(), if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY, onClick = gate::setUpHere)
-                Note("Do you have a saved file? Set up zerohead here first. The next page then takes the file.")
+                Button("Set up zerohead here", Modifier.fillMaxWidth(), if (others.isEmpty()) ButtonKind.PRIMARY else ButtonKind.SECONDARY, onClick = { gate.setUpHere() })
+                val data = LocalDesk.current?.data
+                if (data != null) {
+                    Button("Open a saved file", Modifier.fillMaxWidth()) { gate.setUpHere { data.wantsFile = true } }
+                    Note("With a saved file your companies come back as they were. zerohead is set up here first, and then it asks for the file.")
+                }
             } else Note("This app came without the program that does it. Start zerohead on this computer, and this goes on by itself.")
             gate.trouble?.let { Alert(it) }
         }
@@ -74,10 +76,60 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
     }
 
 @Composable
+private fun OtherCard(gate: SignedIn, place: Place, kind: ButtonKind) = Card(pad = 20.dp) {
+    Head("On ${place.name}", "Your agents keep working there, and you see and steer them from here. ${place.name} has to be on.")
+    Button("Use ${place.name}", Modifier.fillMaxWidth(), kind) { gate.useOther(place) }
+}
+
+/**
+ * zerohead is on this computer, and this app cannot open it as it is. So nothing here offers to set one up
+ * or to take a file: the companies are there.
+ */
+@Composable
+internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others: List<Place> = emptyList(), last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
+    val kept = "Your companies and everything your agents made stay as they are."
+    Card(pad = 20.dp) {
+        when (there) {
+            is Already.Older -> {
+                Head("zerohead ${there.version} on this computer has to be updated first", "This app needs a newer one. $kept")
+                Note("If agents are at work, the update waits until they have finished.")
+                gate.trouble?.let { Alert(it) }
+                Button("Update", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, onClick = { gate.setUpHere() })
+            }
+            is Already.ByHand -> {
+                Head("zerohead ${there.version} on this computer has to be updated first", "Somebody started it by hand, so this app cannot do it while it runs. Close it where it was started, for example the window it runs in. $kept")
+                Note("This page goes on by itself as soon as it is closed.")
+            }
+            is Already.Stopped -> {
+                Head("zerohead does not run at the moment", "It is set up on this computer, and your companies are there." + if (there.older) " It is also brought up to date when it starts." else "")
+                gate.trouble?.let { Alert(it) }
+                Button("Start it", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, onClick = { gate.setUpHere() })
+            }
+            is Already.InLinux -> {
+                val address = there.address
+                when {
+                    !there.older -> Head("zerohead in ${there.name} does not run at the moment", "${there.name} is a Linux on this computer, and this app cannot start zerohead in there. Open ${there.name} from the Start menu. If zerohead does not start with it, start it there the way you did before.")
+                    address != null -> Head("zerohead ${there.version} in ${there.name} has to be updated first", "${there.name} is a Linux on this computer, and this app cannot update zerohead in there. Open its page in your browser, go to Settings, then Updates, and press Update now. $kept")
+                    else -> Head("zerohead ${there.version} in ${there.name} has to be updated first", "${there.name} is a Linux on this computer, and zerohead does not run in there at the moment. Open ${there.name} from the Start menu and start zerohead the way you did before. This page then says how to update it. $kept")
+                }
+                gate.trouble?.let { Alert(it) }
+                if (there.older && address != null) Button("Open it in my browser", Modifier.fillMaxWidth(), ButtonKind.PRIMARY) { gate.openInBrowser(address) }
+                Note("This page goes on by itself.")
+            }
+        }
+    }
+    for (place in others) OtherCard(gate, place, ButtonKind.SECONDARY)
+    last()
+}
+
+@Composable
 internal fun SettingUpScreen(gate: SignedIn, step: SetUpStep) = Frame("zerohead", "Setting up") {
     Card(pad = 20.dp) {
         when (step) {
-            is SetUpStep.Working -> Loading(step.words)
+            is SetUpStep.Working -> {
+                Loading(step.words)
+                step.note?.let { Note(it) }
+            }
             is SetUpStep.NeedsGit -> {
                 Head("Your agents also need Git", "Git keeps every version of the files they work on. It is free, and most programs for code use it.")
                 step.words?.let { Alert(it, tone = AlertTone.WARNING) } ?: if (!gate.canGetGit) Note(gate.gitWords) else Unit
@@ -91,8 +143,11 @@ internal fun SettingUpScreen(gate: SignedIn, step: SetUpStep) = Frame("zerohead"
 }
 
 /** Whether the data here was used with another account, or another list of this one. */
-internal fun ServerAccount.isForeign(now: MemberState): Boolean =
+internal fun ServerAccount.isForeign(now: MemberState): Boolean = isInAnother(now) ||
     belongsTo?.let { it.accountId != now.saved.accountId || (it.listId != null && it.listId != now.list.id) } == true
+
+/** It is in another account at this moment, and would leave it. */
+private fun ServerAccount.isInAnother(now: MemberState): Boolean = (state == "attached" || state == "branch") && accountId != now.saved.accountId
 
 /** The zerohead on this computer is not in the account. What is on it is only used after a yes at this computer. */
 @Composable
@@ -121,6 +176,7 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
                     if (same) "The companies here were used with an earlier list of your devices. If you started that list again, say yes."
                     else "The companies here were used with another account${said.email?.takeIf { it != now.saved.email }?.let { ", ${shown(it)}" }.orEmpty()}. After a yes, every device of ${now.saved.email} can open them.",
                 )
+                if (said.isInAnother(now)) Note("It leaves ${said.email?.let(::shown) ?: "the other account"}. Devices of that account can no longer open it. It stays in that account’s list until you remove it there.", color = Zh.colors.textSecondary)
                 // Whoever took over the account made a list too. The person knows their own devices.
                 Alert("${listWords(now.list)} If you do not know one of them, say no.", tone = AlertTone.WARNING)
             }
@@ -131,11 +187,11 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
             gate.trouble?.let { Alert(it) }
             Button(if (foreign) "Yes, add this computer" else "Add this computer", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !pressed, busy = pressed) {
                 pressed = true
-                gate.add(accepted = foreign)
+                gate.add(yesFor = said.serverId.takeIf { foreign })
             }
             PlainButton("Not now", enabled = !pressed) { gate.putOff(said.serverId) }
         }
-        Note("Until then only this app can open it, and your agents go on as before.")
+        Note(if (said.isInAnother(now)) "Until then it stays in the other account, and your agents go on as before." else "Until then only this app can open it, and your agents go on as before.")
         PlainButton("Account and devices", icon = Lucide.Shield) { account.showing = true }
     }
 
@@ -199,13 +255,21 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
     val said = server?.account?.collectAsState()?.value
     val old = server?.old?.collectAsState()?.value == true
     val busy = gate.step != null || gate.adding != null
+    val there = gate.already.takeIf { server == null }
+    if (server == null && gate.canSetUp) LaunchedEffect(Unit) { gate.lookHere() }
     when {
         old -> SettingRow("zerohead on this computer", "It is too old for your account. Update it first.") {
-            if (gate.canSetUp) Button("Update it", enabled = !busy, onClick = gate::setUpHere)
+            if (gate.canSetUp) Button("Update it", enabled = !busy, onClick = { gate.setUpHere() })
         }
         said == null && server != null -> SettingRow("zerohead on this computer", "It does not answer at the moment.")
+        there is Already.Older -> SettingRow("zerohead on this computer", "It is version ${there.version}, and this app needs a newer one. If agents are at work, the update waits for them.") {
+            Button("Update it", enabled = !busy) { gate.setUpHere() }
+        }
+        there is Already.Stopped -> SettingRow("zerohead on this computer", "It does not run at the moment.") { Button("Start it", enabled = !busy) { gate.setUpHere() } }
+        // What to do is on the page about it.
+        there != null -> SettingRow("zerohead on this computer", "This app cannot open it as it is.")
         said == null -> SettingRow("No agents run here", "You can also run zerohead on this computer. It then gets its own agents and companies.") {
-            if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = gate::setUpHere)
+            if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = { gate.setUpHere() })
         }
         said.isIn(now.saved.accountId, now.list.id) -> {
             val alone = now.list.host(said.computerId.orEmpty())?.record?.let { it.app != now.saved.keyId } == true
@@ -215,7 +279,7 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
             if (said.runsElsewhere) Note("Another computer runs these companies now, so the agents here are on hold.")
             if (said.linkProblem == "missing") Alert("It cannot reach your other devices, because its own sign-in is gone. Sign out this computer below, and sign in again.", tone = AlertTone.WARNING)
         }
-        now.saved.attach != null -> SettingRow("Runs agents", "Your account has it, and it is told as soon as it answers.")
+        now.hearsLater(said.serverId) -> SettingRow("Runs agents", "Your account has it, and it is told as soon as it answers.")
         else -> SettingRow("Runs agents", "It is not in your account, so only this app can open it.") {
             Button("Add it…", enabled = !busy) { gate.askAgain() }
         }

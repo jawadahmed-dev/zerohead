@@ -42,13 +42,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-/** On the first screen of a computer without companies. Nothing on a phone or for another computer. */
+/** For a computer without companies. Nothing on a phone or for another computer. [first]: on its first screen. */
 @Composable
-internal fun SetUpEntry(computer: Computer) {
+internal fun SetUpEntry(computer: Computer, first: Boolean = false) {
     val place = LocalPlaces.current?.now?.takeIf { it.here } ?: return
-    val mine = LocalDesk.current?.data?.of(place.id) ?: return
+    val data = LocalDesk.current?.data ?: return
+    val mine = data.of(place.id)
     if (!rememberLevels(computer).hasYourData) return
     var open by remember { mutableStateOf(false) }
+    if (first && data.wantsFile) LaunchedEffect(Unit) {
+        open = true
+        data.wantsFile = false
+    }
     // One can go on from before this app was opened.
     LaunchedEffect(computer) {
         try {

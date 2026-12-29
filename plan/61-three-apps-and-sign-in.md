@@ -247,7 +247,7 @@ Built after the old apps are gone. The person picks **Move everything from Offic
 |---|---|
 | Start until Today can be used | It takes over 3 seconds, or over 1 second longer than now |
 | Memory after an hour, with everything the app starts | Over 150 MB more than now |
-| Download | Over 150 MB |
+| Download | Over 250 MB (the owner, 2026-12-30: size matters less than a smooth and fast app) |
 | Typing in a chat of 2,000 messages | You notice a delay, or it is over 50 ms |
 | Selecting and copying text | You cannot select across paragraphs of a message, or copying loses the text's structure |
 | Scrolling back in a long chat while a bot writes | The text jumps |
@@ -731,6 +731,7 @@ A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: stream
 - **An agent that asks never falls back to a tool that cannot ask**, and an agent cannot change this setting, also not for the agents below it.
 - **After the safety review of 2026-12-29:** the mode in which a tool asks is set last and watched to the end, and a tool that leaves it or acts before the answer is stopped. A yes counts only for what the owner read: a request that changes is asked anew, and a late yes only for the same action in the same task. A tool that offers several answers that allow it gets a no. Falling back is only to tools with a mode in which they ask. A task whose run got a no, or no answer, waits in review and is not marked done.
 - **After the second review of 2026-12-30:** a yes counts for everything the owner read, with one exception: the words a model writes about a command of the tool's own shell, and only in the exact form a tool is known to send. Any other form is asked about again. The question shows the name the program gives its tool, and says so when there is none. Gemini CLI leaves words out of long requests, and those can only be refused. What the owner allowed is finished before the run ends for another question, or the run says what was cut. A question the tool changed is no no of his. A tool that takes back or changes more than ten questions in a run is stopped. A routine whose task waits in review says which task it waits for.
+- **After the third review of 2026-12-30:** what a tool says is only taken for whole when its source shows that. Gemini CLI cuts long web requests and does not say what it tells another agent, its browser or a skill. A helper of Kimi Code shows only the start of an address. Such a question can only be refused, and says what the person can do instead. A command of Gemini CLI that may get more rights says so, and a yes to it is none to the plain command. zerohead's own tools pass without a question only when their exact name is on the list this run was given, and never when a command stands beside the name.
 - **A waiting question keeps its place** among the runs that go at once. The protocol does not say whether a tool only waits: it can do other things and spend money meanwhile, so more would run than the owner allows. And with its place gone, a yes would have to wait for a free one while the run's time goes on.
 - **A question is answered in zerohead**, not in Telegram, Slack or WhatsApp, because those cut long words.
 - **The old web app and the terminal app** only name these tools and show the questions. Their settings are in the phone and desktop apps.

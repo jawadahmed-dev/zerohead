@@ -2,11 +2,10 @@ package app.zerohead.mobile.screens.start
 
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.HoldRestart
 import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.desktop.THIS_SYSTEM
-import app.zerohead.mobile.theme.Zh
-import app.zerohead.mobile.data.*
 import app.zerohead.mobile.lib.firstTool
 import app.zerohead.mobile.model.Company
 import app.zerohead.mobile.parts.*
@@ -14,6 +13,7 @@ import app.zerohead.mobile.screens.chats.ChatRoute
 import app.zerohead.mobile.screens.settings.ToolSignIn
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.shell.Phone
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -41,7 +41,7 @@ fun FirstCompanyScreen(phone: Phone, tools: () -> Unit, starting: () -> Unit, cr
             }
             PlainButton("Start with a bot") { mode = null }
         }
-        app.zerohead.mobile.screens.data.SetUpEntry(computer)
+        app.zerohead.mobile.screens.data.SetUpEntry(computer, first = true)
         if (phone.account.member != null) PlainButton("Account and devices") { phone.account.showing = true }
         else if (paired && !Zh.desk) PlainButton("Forget this computer") { leaving = true }
     }

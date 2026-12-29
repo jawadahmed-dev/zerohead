@@ -136,6 +136,16 @@ pub fn status(service: &Service, wanted: &Wanted) -> Result<Value> {
         .and_then(|body| serde_json::from_str::<Value>(&body).ok())
         .and_then(|health| Some(health.get("version")?.as_str()?.to_owned()));
     let program = program_at(usual_folder()?.join(PROGRAM_FILE));
+    let runs = installed.as_ref().and_then(|installed| match &program {
+        Some(usual) if same_file(&usual.path, &installed.program) => Some(usual.clone()),
+        _ => program_at(installed.program.clone()),
+    });
+    let named = |program: Program| {
+        json!({
+            "path": program.path.display().to_string(),
+            "version": program.version.to_string(),
+        })
+    };
     let git = search_path::find_git(&service_path(installed.as_ref()));
     Ok(json!({
         "ok": true,
@@ -149,10 +159,9 @@ pub fn status(service: &Service, wanted: &Wanted) -> Result<Value> {
         "address": format!("http://localhost:{port}"),
         "port": port,
         "home": std::path::absolute(home)?.display().to_string(),
-        "program": program.map(|program| json!({
-            "path": program.path.display().to_string(),
-            "version": program.version.to_string(),
-        })),
+        "program": program.map(named),
+        // What the service runs, which can be in another folder.
+        "runs": runs.map(named),
         "git": {
             "found": git.is_some(),
             "path": git.map(|git| git.display().to_string()),

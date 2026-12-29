@@ -110,6 +110,9 @@ data class MemberState(
     /** The code of the list was made here, and not replaced since. */
     val recovery: SavedRecovery? get() = saved.recovery?.takeIf { it.key == list.recoveryKey }
 
+    /** The zerohead with [serverId] is in the list, and only has to hear of it. */
+    fun hearsLater(serverId: String): Boolean = saved.attach.any { list.host(it.computerId)?.record?.serverId == serverId }
+
     fun remindOfRecovery(now: Long): Boolean = mayApprove && recovery?.let { it.savedAt == null && it.remindAt <= now } == true
 }
 
@@ -205,6 +208,23 @@ class Member internal constructor(
         }
     }
 
+    /**
+     * After a way back in: takes away the lost [devices] and [computers], and with them whatever a lost device let in
+     * after [seen], the list that the person chose from. The names of those are added to [met].
+     */
+    internal suspend fun removeLost(devices: Set<Hex>, computers: Set<String>, stopAgents: Boolean, seen: TrustList, met: MutableSet<String>) = change("Remove devices") { list ->
+        val gone = devices.toMutableSet()
+        do {
+            val new = list.devices.filter { it.id != self && it.id !in gone && it.addedBy in gone && seen.device(it.id) == null }
+            gone += new.map { it.id }
+            met += new.map { shown(it.record.name) }
+        } while (new.isNotEmpty())
+        val hosts = list.hosts.map { it.record }.filter { it.computerId in computers || (it.app in gone && seen.host(it.computerId) == null) }
+        met += hosts.filter { seen.host(it.computerId) == null }.map { shown(it.name) }
+        // The devices first: after that they let nothing more in.
+        gone.filter { list.device(it) != null }.map { Body.RemoveDevice(it) } + hosts.map { Body.RemoveHost(it.computerId, stopAgents) }
+    }
+
     suspend fun mayApprove(device: Hex, may: Boolean) = change(if (may) "Let ${nameOf(device)} approve others" else "Take a right away") { list ->
         if (list.device(device)?.mayApprove == !may) listOf(Body.Right(device, may)) else emptyList()
     }
@@ -258,34 +278,50 @@ class Member internal constructor(
 
     /**
      * Adds the zerohead on this computer. Only a device that may approve can do it alone. Another one
-     * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
+     * asks with [Joiner]. One that is in the list already is joined, and nothing is registered. [accepted]: the person
+     * at it said that this account may use what is on it, also when it is in another one still.
      */
     suspend fun addComputer(beside: ServerBeside, accepted: Boolean = false) {
-        var offer = beside.offer(service.address, self)
+        // The other account's place of it does not hear of this app.
+        val app = self.takeIf { !accepted }
+        var offer = beside.offer(service.address, app)
         if (offer.computerId == null && platform.secrets.get(OFFERED) != null) {
             platform.takeBack(beside, service.address)
-            offer = beside.offer(service.address, self)
+            offer = beside.offer(service.address, app)
         }
+        fun isElsewhere() = offer.computerId != null && joined(state.value.list, offer) == null
         // It can know a newer list than this app.
-        if (offer.computerId != null && joined(state.value.list, offer) == null) sync()
-        if (offer.computerId != null && joined(state.value.list, offer) == null) throw AccountProblem(NOT_THIS_ACCOUNT)
+        if (isElsewhere()) sync()
+        if (isElsewhere() && accepted) {
+            if (platform.secrets.get(OFFERED) != null) platform.takeBack(beside, service.address, anew = true)
+            offer = beside.offer(service.address, null, anew = true)
+        }
+        if (isElsewhere()) throw AccountProblem(NOT_THIS_ACCOUNT)
         if (joined(state.value.list, offer) != null) {
+            if (accepted) {
+                val _ = beside.offer(service.address, self)
+            }
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
         // A try before this one may have arrived, and only its answer was lost. It is finished and not begun again:
         // the list takes the computer's key once, and the service says its credential once.
-        state.value.saved.attach?.let { pending ->
+        if (state.value.saved.attach.isNotEmpty()) {
             sync()
-            if (state.value.list.host(pending.computerId)?.record?.serverId == offer.serverId) return attach(beside)
+            state.value.saved.attach.firstOrNull { state.value.list.host(it.computerId)?.record?.serverId == offer.serverId }?.let { pending ->
+                // The yes can have come after that try.
+                if (accepted) attachLater(pending.copy(accepted = true))
+                return attach(beside)
+            }
         }
         val before = placeBefore(beside)?.computerId
         // From before there were lists it has its place at the service already.
-        val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it) }?.takeIf { state.value.list.host(it.computerId) == null }
+        val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it, linked = true) }?.takeIf { state.value.list.host(it.computerId) == null }
         val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
         val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.computerId, offer.epoch, recordName(offer.name), offer.platform, self)
-        // Kept first, because the service says a computer's credential once.
-        lock.withLock { keep { it.copy(attach = computer.copy(accepted = accepted)) } }
+        adding = true
         try {
+            // Kept first, because the service says a computer's credential once.
+            attachLater(computer.copy(accepted = accepted))
             change("Add this computer") { list ->
                 // Both in one step, or a full account has no room.
                 val gone = before?.takeIf { list.host(it) != null }
@@ -296,14 +332,31 @@ class Member internal constructor(
             throw error
         } catch (error: Exception) {
             if (state.value.saved.sent == null) {
-                lock.withLock { keep { it.copy(attach = null) } }
-                if (linked == null) {
-                    val _ = runCatching { service.discardComputer(computer.credential) }
-                }
+                adding = false
+                dropUnsigned()
             }
             throw error
+        } finally {
+            adding = false
         }
         attach(beside)
+    }
+
+    /** A zerohead is being added just now, so what is kept of it is no leftover. */
+    private var adding = false
+
+    /**
+     * What was kept to add a zerohead and has no entry, because the app was closed at the question or the entry was
+     * refused. Its place is given back, and the person is asked again.
+     */
+    internal suspend fun dropUnsigned() {
+        val now = state.value
+        val open = now.saved.attach.filter { now.list.host(it.computerId) == null }
+        if (adding || now.saved.sent != null || open.isEmpty()) return
+        lock.withLock { keep { it.copy(attach = it.attach - open.toSet()) } }
+        for (one in open) if (!one.linked) {
+            val _ = runCatching { service.discardComputer(one.credential) }
+        }
     }
 
     /**
@@ -319,13 +372,16 @@ class Member internal constructor(
     /** Tells the zerohead beside this app that it is in the account, once the list says so. */
     internal suspend fun attach(beside: ServerBeside) {
         val saved = state.value.saved
-        val computer = saved.attach?.takeIf { state.value.list.host(it.computerId) != null } ?: return
+        if (saved.attach.none { state.value.list.host(it.computerId) != null }) return
+        // The person's yes was for one zerohead, and another one on the same computer can be open by now.
+        val serverId = beside.serverId()
+        val computer = saved.attach.firstOrNull { state.value.list.host(it.computerId)?.record?.serverId == serverId } ?: return
         if (computer.accepted) beside.trust(saved.accountId, state.value.list.id)
         beside.attach(saved.service, saved.accountId, saved.email, computer.computerId, computer.credential, saved.entries)
-        lock.withLock { keep { it.copy(attach = null) } }
+        lock.withLock { keep { it.copy(attach = it.attach.filter { one -> one.computerId != computer.computerId }) } }
     }
 
-    internal suspend fun attachLater(computer: SavedAttach) = lock.withLock { keep { it.copy(attach = computer) } }
+    internal suspend fun attachLater(computer: SavedAttach) = lock.withLock { keep { it.copy(attach = it.attach.filter { one -> one.computerId != computer.computerId } + computer) } }
 
     /**
      * Signs what [bodies] asks for on top of the newest entry and sends it, as often as it has more to ask.
@@ -546,12 +602,13 @@ internal fun hostEntry(list: TrustList, record: HostRecord): Body.Host {
     return Body.Host(record.copy(epoch = there?.epoch ?: list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
 }
 
-/** Kept while a request offers the zerohead beside this app: the service that sees its key. */
+/** Kept while a request offers the zerohead beside this app: the service that sees its key, after [ANEW] when it was offered that way. */
 internal const val OFFERED = "offered_computer"
+internal const val ANEW = "anew "
 
 /** The key that the zerohead beside this app showed is over for good. No list may have it from now on. */
-internal suspend fun Platform.takeBack(beside: ServerBeside, service: String) {
-    beside.withdraw(service)
+internal suspend fun Platform.takeBack(beside: ServerBeside, service: String, anew: Boolean = false) {
+    beside.withdraw(service, anew || secrets.get(OFFERED)?.startsWith(ANEW) == true)
     secrets.set(OFFERED, null)
 }
 

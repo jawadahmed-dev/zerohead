@@ -287,7 +287,7 @@ pub(super) struct Session {
     /// A question waited too long, so the run ends once nothing he allowed goes on, or at this time.
     leaves: Option<Instant>,
     /// Questions that came after that. They get no answer.
-    too_late: Vec<Value>,
+    too_late: Vec<(Value, Option<CallId>)>,
     /// The time at which it leaves at the latest.
     pub leaves_by: Option<Instant>,
     /// The agent asks first, so the tool has to stay in a mode in which it does.
@@ -350,6 +350,12 @@ impl Session {
             prompt: None,
             stopping: false,
         }
+    }
+
+    /// The tools zerohead gives this run (`given`). Only these are used without a question.
+    pub fn is_given(&mut self, tools: &[String]) {
+        self.stream.is_given(tools);
+        self.helpers.is_given(tools);
     }
 
     pub async fn tell(&self, events: Vec<RunEvent>) {
@@ -491,7 +497,9 @@ impl Session {
         let Some(of) = of else { return Ok(()) };
         match update["status"].as_str() {
             Some("completed") => {
-                if self.open.iter().any(|open| open.call.as_ref() == Some(&of)) {
+                let open = self.open.iter().map(|open| &open.call);
+                let mut unanswered = open.chain(self.too_late.iter().map(|(_, call)| call));
+                if unanswered.any(|call| call.as_ref() == Some(&of)) {
                     return Err(plain(
                         "It did something before you answered. Look at what it did before you \
                          start it again",
@@ -593,6 +601,7 @@ impl Session {
             call,
             &self.folder,
             yes,
+            replies.remembers,
             &self.known,
             &self.label,
             &self.secrets,
@@ -639,7 +648,7 @@ impl Session {
         }
         if self.leaves.is_some() {
             // The run is about to end. A no now could stop what he allowed.
-            self.too_late.push(id);
+            self.too_late.push((id, of));
             if self.too_late.len() >= QUESTIONS {
                 self.leaves = Some(Instant::now());
             }
@@ -1140,7 +1149,8 @@ impl Session {
         }
         let open = std::mem::take(&mut self.open);
         let unanswered = open.into_iter().map(|open| open.id);
-        for id in unanswered.chain(std::mem::take(&mut self.too_late)) {
+        let too_late = std::mem::take(&mut self.too_late);
+        for id in unanswered.chain(too_late.into_iter().map(|(id, _)| id)) {
             self.reply(&id, None);
         }
         self.must_ask = false;

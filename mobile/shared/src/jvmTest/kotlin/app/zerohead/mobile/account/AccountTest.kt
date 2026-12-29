@@ -994,12 +994,13 @@ class AccountTest {
         var agrees = true
         var link: String? = null
         override suspend fun linkCredential(service: String) = link
-        override suspend fun offer(service: String, app: String?): HostOffer {
+        override suspend fun serverId() = server
+        override suspend fun offer(service: String, app: String?, anew: Boolean): HostOffer {
             val id = computerId
             if (id != null && app != null && agrees) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
         }
-        override suspend fun withdraw(service: String) {
+        override suspend fun withdraw(service: String, anew: Boolean) {
             withdrawn++
         }
         var trusted: Pair<String, String>? = null
@@ -1028,11 +1029,11 @@ class AccountTest {
         beside.fails = true
         assertFailsWith<Exception> { desktop.addThisComputer() }
         assertEquals(1, service.list?.hosts?.size)
-        assertNotNull(platform.saved<SavedMembership>(MEMBERSHIP)?.attach)
+        assertEquals(1, platform.saved<SavedMembership>(MEMBERSHIP)?.attach?.size)
         beside.fails = false
         desktop.look(desktop.member!!)
         assertEquals(service.entries, beside.attached)
-        assertNull(platform.saved<SavedMembership>(MEMBERSHIP)?.attach)
+        assertEquals(emptyList(), platform.saved<SavedMembership>(MEMBERSHIP)?.attach)
         val host = service.list!!.hosts.single().record
         assertEquals(service.list!!.devices.single().id, host.app)
         // The app and its computer count as one.

@@ -16,6 +16,8 @@ class KeepText(
     val shareWarns: String? = null,
     /** Puts it on the clipboard of this device alone, and takes it off again after [COPIED_FOR]. */
     val copy: (suspend (text: String) -> Unit)? = null,
+    /** This system or a program on it can have a history of the clipboard that nobody can keep the text out of. */
+    val copyIsKept: Boolean = false,
     val print: (suspend (text: String) -> Boolean)? = null,
 )
 

@@ -90,7 +90,13 @@ class MemorySigningKeys(internal val person: Person = Person()) : SigningKeyStor
     /** What a store with an approval password has for the screens. */
     override var password by person::password
 
-    override suspend fun load(why: String): SigningKey? = key?.let { asking(it, why) }
+    /** The key is there and cannot be used any more, as a desktop's store says it. */
+    var lost: SigningRefused? = null
+
+    override suspend fun load(why: String): SigningKey? {
+        lost?.let { throw it }
+        return key?.let { asking(it, why) }
+    }
 
     override suspend fun createNew(why: String): SigningKey {
         check(key == null) { "somebody else's key" }
@@ -119,6 +125,7 @@ class MemorySigningKeys(internal val person: Person = Person()) : SigningKeyStor
 
     override suspend fun delete() {
         key = null
+        lost = null
     }
 }
 

@@ -12,7 +12,6 @@ import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
 import app.zerohead.mobile.desktop.LocalFinder
 import app.zerohead.mobile.desktop.desktopDesk
-import kotlinx.coroutines.runBlocking
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,6 +19,7 @@ import javax.net.ssl.SSLContext
 import javax.sound.sampled.AudioSystem
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
+import kotlinx.coroutines.runBlocking
 
 /**
  * Whether what was packed is complete: a Java with too few parts only fails where one is missing. It
