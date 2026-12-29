@@ -17,6 +17,7 @@ import app.zerohead.mobile.desktop.Act
 import app.zerohead.mobile.desktop.WithActs
 import app.zerohead.mobile.desktop.apart
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.startingRule
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
@@ -177,6 +178,7 @@ internal fun Connector.stateWords(): String = when {
     signIn != null -> "Connected"
     composio?.accountStatus == "active" -> "Connected through Composio"
     composio?.accountStatus == "pending" -> "Waiting for you to sign in, through Composio"
+    composio?.accountStatus == "failed" -> "Sign-in was not finished, through Composio. Open it to start again."
     composio != null -> "Not connected, through Composio"
     else -> "Added by hand"
 }
@@ -207,6 +209,7 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
         rememberLive(here.computer, here.key("apps/sign-in/$id"), ConnectorChanges::signIn, every = 2.seconds) { api.signIn(id) }
     }
     val current = status?.value ?: initial
+    val policy = rememberLive(here.computer, here.key("work/settings"), ProjectChanges::settings) { here.api.projects.settings() }
     val ready = unavailable == null && current?.onlyOnComputer != true
     LaunchedEffect(current?.state) {
         if (current?.state == "connected") here.all.connectors.refresh()
@@ -258,7 +261,11 @@ internal fun DirectSignIn(here: Here, app: SignInApp, connector: String?, unavai
         app.can.forEach { Text("• $it") }
         app.note?.let { Note(it) }
         when (current?.state) {
-            "connected" -> Alert("${app.name} is connected.", tone = AlertTone.SUCCESS)
+            "connected" -> {
+                Alert("${app.name} is connected.", tone = AlertTone.SUCCESS)
+                val made = here.all.connectors.value.orEmpty().firstOrNull { it.id == current.connectorId }
+                if (made != null && policy.settled) Note(startingRule(made, policy.value?.outsideCallsNeedApproval))
+            }
             "waiting" -> if (opened) Note("Waiting for you to sign in. Come back here when you’re done.")
             "refused" -> Note("Sign-in was refused.")
             "ended" -> Note("This sign-in has ended.")
