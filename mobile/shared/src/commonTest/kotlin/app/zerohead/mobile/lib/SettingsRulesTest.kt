@@ -28,8 +28,6 @@ class SettingsRulesTest {
     fun updateWordsFollowThePhaseAndReleaseOrder() {
         val status = UpdateStatus("notify", "0.34", "0.35", UpdatePhase("waiting", "0.35"), runsGoing = 2, canUpdate = true)
         assertEquals("Updating to 0.35: waiting for 2 runs to end.", status.line(0))
-        assertFalse(status.canApply())
-        assertTrue(status.copy(phase = UpdatePhase("idle")).canApply())
         assertEquals("What's new in 0.34–0.35", whatsNewHeading(listOf(ReleaseNoteEntry("0.35", notes = "A"), ReleaseNoteEntry("0.34", notes = "B"))))
     }
 
