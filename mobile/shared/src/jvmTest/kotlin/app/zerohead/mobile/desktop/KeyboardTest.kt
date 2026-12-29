@@ -320,6 +320,13 @@ class KeyboardTest {
         assertEquals(emptySet(), Section.entries.toSet() - PARTS.values.flatMap { it.screens }.map { it.section }.toSet())
     }
 
+    /** `SelectionContainer` alone is a stop for Tab that nobody sees. */
+    @Test
+    fun wordsToSelectAreSelectable() {
+        val files = File("src/commonMain").walk().filter { it.extension == "kt" && it.name != "Selectable.kt" }
+        assertEquals(emptyList(), files.filter { "SelectionContainer" in it.readText() }.map { it.name }.toList(), "use `Selectable` of parts/ there")
+    }
+
     @Test
     fun noFolderWithDialogsIsLeftOut() {
         val home = File("src/commonMain/kotlin/app/zerohead/mobile")

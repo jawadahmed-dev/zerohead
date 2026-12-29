@@ -324,7 +324,7 @@ private fun ColumnScope.WhatWasLeft(home: String?, left: List<String>, desk: Des
     Label("Left in ${home ?: "the folder"}", top = 18.dp)
     Text("These were left, because other things are in this folder and they may be yours. Look through them and delete what you do not need.")
     val lines = left.map { stayedLine(it) }
-    SelectionContainer { Lines(lines.take(MOST)) }
+    Selectable { Lines(lines.take(MOST)) }
     if (lines.size > MOST) Names("All of them", lines)
     if (home != null) OutlineButton("Open the folder", Modifier.padding(top = 12.dp), enabled = !opening.busy) { opening.run { desk.data.computer.openFolder(home) } }
 }
