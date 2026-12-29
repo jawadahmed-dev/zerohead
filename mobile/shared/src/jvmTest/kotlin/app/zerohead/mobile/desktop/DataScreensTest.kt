@@ -5,6 +5,10 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.model.AgentsHold
 import app.zerohead.mobile.screens.ANSWERS
@@ -647,6 +651,115 @@ class DataScreensTest {
         press("Go on…")
         see("except from the file you saved")
         assertFalse(has("You did not save everything to a file."))
+    }
+
+    /** The app stays open in the tray for weeks, and the agents went on after that file was written. */
+    @Test
+    fun aFileFromWeeksAgoIsNotCalledEverything() {
+        val local = GivenComputer().apply { target = ChosenFile("/media/usb/office.zerohead", "/media/usb/office.zerohead", free = 64_000_000_000) }
+        openDesk(DATA, local = local) {
+            openSave()
+            press("Choose a place…")
+            see("/media/usb/office.zerohead")
+            type("Password", PASSWORD)
+            type("Password again", PASSWORD)
+            computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+            press("Save")
+            see("1 GB of 3.5 GB")
+            now(status("done", report = report(date = "2026-11-20T12:00:00Z")))
+            see("Everything is saved")
+            press("Done")
+            gone("Everything is saved")
+            // Weeks later, in the same window.
+            press("Remove zerohead from this computer…")
+            see("Also delete my companies from this computer")
+            waitFor("the button") { enabled("Remove") }
+            val said = has("20 November 2026")
+            val offered = presses("Save everything first…")
+            press("Also delete my companies from this computer")
+            press("Go on…")
+            see("for good?")
+            assertTrue(said || offered || has("20 November 2026"), "neither how old the file is, nor a way to save what was done since")
+        }
+    }
+
+    /** The dialog of the save was closed while it went on, as it says one may. */
+    @Test
+    fun whatTheFileDoesNotHaveIsReadBeforeItIsDeleted() = openDesk(DATA, local = GivenComputer()) {
+        openRemove()
+        press("Save everything first…")
+        see("3.5 GB")
+        fill()
+        computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+        press("Save")
+        see("1 GB of 3.5 GB")
+        press("Close")
+        see("You can remove zerohead as soon as the file is finished.")
+        now(status("done", report = report()))
+        see("Everything is saved")
+        var said = has("notes/locked.txt")
+        waitFor("the button") { enabled("Remove") }
+        press("Also delete my companies from this computer")
+        press("Go on…")
+        see("except from the file you saved")
+        said = said || has("notes/locked.txt")
+        assertTrue(said, "notes/locked.txt is not in the file, is deleted now, and nobody was told")
+    }
+
+    /** Many people press everything twice. */
+    @Test
+    fun aDoubleClickIsNotTheSecondYes() {
+        val deleted = mutableListOf<String>()
+        for ((width, height) in listOf(1280 to 800, 1000 to 700, 1000 to 560, 1920 to 1080)) for (saved in listOf(false, true)) for (account in listOf(false, true)) {
+            val local = GivenComputer()
+            openDesk(DATA, TestLook.LIGHT, width, height, local = local, gate = if (account) GateWith(GivenAccount()) else NoAccountYet) {
+                openRemove()
+                if (saved) {
+                    press("Save everything first…")
+                    see("3.5 GB")
+                    fill()
+                    computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
+                    press("Save")
+                    see("1 GB of 3.5 GB")
+                    press("Close")
+                    now(status("done", report = report()))
+                    waitFor("the button") { enabled("Remove") }
+                }
+                press("Also delete my companies from this computer")
+                val first = button("Go on…").fetchSemanticsNode().boundsInRoot
+                // The main thread presses, as the system does. The second press comes at once.
+                press("Go on…")
+                see("for good?")
+                val second = button("Delete and remove").fetchSemanticsNode().boundsInRoot
+                println("$width x $height, saved: $saved, account: $account: $first, then $second")
+                val at = first.center
+                if (second.contains(at)) {
+                    ui.onAllNodes(isRoot()).onLast().performMouseInput { click(at) }
+                    ui.waitForIdle()
+                    ui.waitUntil("it to end", 5_000) { local.removed.isNotEmpty() || !has("Delete and remove") }
+                    if (local.removed.isNotEmpty()) deleted += "$width x $height, saved: $saved, account: $account"
+                }
+            }
+        }
+        assertEquals(emptyList(), deleted, "a double click on “Go on…” deleted the companies")
+    }
+
+    /** Closing the app leaves its agents at work, and its own menu says so. */
+    @Test
+    fun theOtherComputerIsNotStoppedByClosingTheApp() {
+        val held = DATA + mapOf("restore.checklist" to CHECKLIST, "agents.hold_status" to """{"holds":[{"reason":"restored","since":1,"detail":null}]}""")
+        openDesk(held, local = GivenComputer()) {
+            press("What is left to do")
+            press("Start my agents here…")
+            see("Is zerohead still running on Office PC?")
+            assertFalse(has("Close it there first"), "“Quit (your agents keep working)”: then both work, and both are paid for")
+        }
+    }
+
+    /** The server writes it where the app is (`app_place`), so every save on a Mac or Linux has it on its list. */
+    @Test
+    fun whatIsOnlyAboutThisComputerIsNoLoss() {
+        assertEquals(emptyList(), leftOut(listOf("app.json", "app-seen.json"), emptyMap()).unexpected)
     }
 
     @Test
