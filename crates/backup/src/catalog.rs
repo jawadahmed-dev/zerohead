@@ -287,8 +287,14 @@ impl Catalog {
         progress: &Progress<'_>,
     ) -> Result<()> {
         match self.visit(path, name, copied, progress) {
-            Err(Error::Io(_) | Error::Git | Error::Limit) if optional(name) => {
+            Err(Error::Io(_) | Error::Git) if optional(name) => {
                 self.plan.excluded.push(name.into());
+                Ok(())
+            }
+            Err(Error::Limit) if optional(name) => {
+                self.plan.excluded.push(format!(
+                    "{name}: too many files or too large. Copy this folder separately."
+                ));
                 Ok(())
             }
             Err(Error::Io(_) | Error::Git) => Err(Error::Source(name.into())),
@@ -304,8 +310,11 @@ impl Catalog {
         progress: &Progress<'_>,
     ) -> Result<()> {
         progress.poll()?;
-        if self.count >= MAX_FILES
-            || self.name_bytes + name.len() > 128 << 20
+        // Reserve room for the remaining databases and managed repositories. A large
+        // generated folder must not consume their budget and stop the save later.
+        let spare = if optional(name) { 50_000 } else { 0 };
+        if self.count >= MAX_FILES - spare
+            || self.name_bytes + name.len() > (128 << 20) - spare * 256
             || name.len() > 4096
             || name.split('/').count() > 96
         {
@@ -374,7 +383,7 @@ impl Catalog {
         } else {
             let mut entries = vec![];
             for entry in source.read_dir(path)? {
-                if entries.len() + self.count >= MAX_FILES {
+                if entries.len() + self.count >= MAX_FILES - spare {
                     return Err(Error::Limit);
                 }
                 entries.push(entry?.file_name());
@@ -465,17 +474,21 @@ pub(crate) fn optional(name: &str) -> bool {
 }
 
 fn nested_git(name: &str) -> bool {
-    let components = name.split('/').collect::<Vec<_>>();
+    if !name.split('/').any(zerohead_runner::git::git_name) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    let components = lower.split('/').collect::<Vec<_>>();
     let inner = match components.as_slice() {
         ["skills", rest @ ..]
         | ["companies", _, "memory", rest @ ..]
         | ["companies", _, "agents", _, "memory", rest @ ..] => rest,
         _ => return false,
     };
-    inner
-        .iter()
-        .enumerate()
-        .any(|(i, part)| zerohead_runner::git::git_name(part) && !(i == 0 && *part == ".git"))
+    inner.iter().enumerate().any(|(i, part)| {
+        zerohead_runner::git::git_name(part)
+            && !(i == 0 && name.split('/').nth(components.len() - inner.len()) == Some(".git"))
+    })
 }
 
 fn excluded(name: &str, directory: bool) -> bool {

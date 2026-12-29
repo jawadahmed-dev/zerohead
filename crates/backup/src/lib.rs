@@ -59,7 +59,9 @@ pub enum Error {
     Limit,
     #[error("This copy contains a link or an unsafe file name.")]
     Unsafe,
-    #[error("This computer already has companies. Restore on a computer with none.")]
+    #[error(
+        "This computer already has companies. Choose a computer without companies, or replace a restore before starting its agents."
+    )]
     Companies,
     #[error("Choose a new file outside the zerohead data folder.")]
     Target,

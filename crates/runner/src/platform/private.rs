@@ -64,7 +64,7 @@ pub fn create_private(path: &Path) -> io::Result<std::fs::File> {
     #[cfg(windows)]
     {
         let descriptor = windows::Descriptor::for_this_user(false)?;
-        let file = windows::create_new(path, &descriptor)?;
+        let file = windows::create_new(path, &descriptor, false)?;
         if let Err(error) = windows::check(path, &descriptor) {
             drop(file);
             let _ = std::fs::remove_file(path);
@@ -80,6 +80,20 @@ pub fn create_private(path: &Path) -> io::Result<std::fs::File> {
             "cannot make a file private on this system",
         ))
     }
+}
+
+/// Unprivileged Windows programs cannot flush a volume. Write through the cache when
+/// extracting a restore there rather than issuing a separate flush for every file.
+pub fn create_restored(path: &Path) -> io::Result<std::fs::File> {
+    #[cfg(windows)]
+    {
+        let descriptor = windows::Descriptor::for_this_user(false)?;
+        let file = windows::create_new(path, &descriptor, true)?;
+        windows::check(path, &descriptor)?;
+        Ok(file)
+    }
+    #[cfg(not(windows))]
+    create_private(path)
 }
 
 /// The access list this code gives a key file, in Windows' SDDL: protected (`P`, nothing
@@ -290,7 +304,11 @@ mod windows {
     }
 
     /// Creates `path`, which must not exist, with the wanted access list on it from the start.
-    pub(super) fn create_new(path: &Path, descriptor: &Descriptor) -> io::Result<std::fs::File> {
+    pub(super) fn create_new(
+        path: &Path,
+        descriptor: &Descriptor,
+        through: bool,
+    ) -> io::Result<std::fs::File> {
         let name = wide(path.as_os_str());
         let attributes = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -306,7 +324,12 @@ mod windows {
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 &attributes,
                 CREATE_NEW,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL
+                    | if through {
+                        windows_sys::Win32::Storage::FileSystem::FILE_FLAG_WRITE_THROUGH
+                    } else {
+                        0
+                    },
                 std::ptr::null_mut(),
             )
         };

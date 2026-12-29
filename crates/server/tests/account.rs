@@ -3,6 +3,8 @@
 //! service that somebody broke into could.
 
 mod common;
+#[path = "common/move_install.rs"]
+mod move_install;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -634,13 +636,22 @@ async fn two_versions_of_the_list_let_in_only_devices_of_both() {
 
 /// A server that is linked the way it was before accounts had lists.
 async fn linked_before(service: &FakeService) -> (TestServer, Client, StoredLink) {
+    let link = legacy_link(service).await;
+    let server =
+        TestServer::start_with(|config| connect_link::save(&config.home, &link).unwrap()).await;
+    let mut client = local(&server).await;
+    until_online(service, &mut client).await;
+    (server, client, link)
+}
+
+async fn legacy_link(service: &FakeService) -> StoredLink {
     let cfg = ConnectConfig::new(service.url.clone()).unwrap();
     let session = AccountSession {
         token: SESSION.into(),
         expires_in: 60,
     };
     let keys = generate_computer_keys();
-    let link = StoredLink {
+    StoredLink {
         service_url: service.service(),
         computer: register_computer(&cfg, &session, "PC", &keys)
             .await
@@ -653,12 +664,7 @@ async fn linked_before(service: &FakeService) -> (TestServer, Client, StoredLink
         },
         linked_at: 1,
         list_id: None,
-    };
-    let server =
-        TestServer::start_with(|config| connect_link::save(&config.home, &link).unwrap()).await;
-    let mut client = local(&server).await;
-    until_online(service, &mut client).await;
-    (server, client, link)
+    }
 }
 
 #[tokio::test]
@@ -998,6 +1004,52 @@ async fn an_app_joins_the_server_that_was_there_before_it() {
 
 #[tokio::test]
 async fn restore_keeps_the_destination_sign_in_but_needs_a_host_for_the_restored_data() {
+    let (mut a, identity) = restore_unlisted_data().await;
+    let (host, credential) = reserve(&a.service, &mut a.client).await;
+    assert_eq!(host.epoch, identity.epoch + 1);
+    let id = host.computer_id.clone();
+    a.service.sign(&a.phone, Body::Host(host));
+    a.client
+        .ok(
+            "account.attach",
+            attach_params(&a.service, &id, &credential),
+        )
+        .await;
+    let result = a
+        .client
+        .ok("restore.start_here", json!({"confirmed":true}))
+        .await;
+    assert_eq!(result["held"], false);
+    assert_eq!(result["epoch"], identity.epoch + 1);
+    a.server.stop().await;
+}
+
+#[tokio::test]
+async fn restore_and_sign_out_never_forget_the_destination_trust_list() {
+    let (mut a, _) = restore_unlisted_data().await;
+    let had = a.server.server.store().account_last().unwrap().had;
+    assert!(had.is_some());
+    a.client
+        .ok("account.detach", json!({"stop_agents":false}))
+        .await;
+    (a.server, a.client) = restart(a.server).await;
+    assert_eq!(a.server.server.store().account_last().unwrap().had, had);
+    let other = FakeService::start().await;
+    connect_link::save(&home(&a.server), &legacy_link(&other).await).unwrap();
+    (a.server, a.client) = restart(a.server).await;
+    let stranger = other.add_device("Unlisted");
+    assert!(!other.computer_online() || !answers(&other, &stranger).await);
+    assert!(
+        a.client
+            .call("connect.pair_start", json!({}))
+            .await
+            .is_err()
+    );
+    assert_eq!(a.server.server.store().account_last().unwrap().had, had);
+    a.server.stop().await;
+}
+
+async fn restore_unlisted_data() -> (Account, zerohead_store::ServerIdentity) {
     let mut a = Account::new().await;
     let original = status(&mut a.client).await;
     let src = tempfile::tempdir().unwrap();
@@ -1060,23 +1112,7 @@ async fn restore_keeps_the_destination_sign_in_but_needs_a_host_for_the_restored
         std::fs::read_to_string(old.join("skills/page.md")).unwrap(),
         "previous"
     );
-    let (host, credential) = reserve(&a.service, &mut a.client).await;
-    assert_eq!(host.epoch, identity.epoch + 1);
-    let id = host.computer_id.clone();
-    a.service.sign(&a.phone, Body::Host(host));
-    a.client
-        .ok(
-            "account.attach",
-            attach_params(&a.service, &id, &credential),
-        )
-        .await;
-    let result = a
-        .client
-        .ok("restore.start_here", json!({"confirmed":true}))
-        .await;
-    assert_eq!(result["held"], false);
-    assert_eq!(result["epoch"], identity.epoch + 1);
-    a.server.stop().await;
+    (a, identity)
 }
 
 #[tokio::test]
