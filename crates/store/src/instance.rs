@@ -54,9 +54,25 @@ pub struct Store {
 }
 
 impl Store {
+    pub const RESTORE_HOLD: &'static str = ".restore-hold";
+
+    pub fn restore_marked(&self) -> bool {
+        !matches!(self.root.join(Self::RESTORE_HOLD).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+    }
+
+    fn check_pending(root: &Path) -> Result<()> {
+        if root.join(".restore-ready").try_exists()? {
+            return Err(StoreError::Conflict(
+                "Restart zerohead to finish restoring your data.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Opens the data directory, creating it and `instance.sqlite` if needed.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
+        Self::check_pending(&root)?;
         std::fs::create_dir_all(root.join("companies"))?;
         #[cfg(any(test, feature = "test-support"))]
         db::start_from_copy(&root.join("instance.sqlite"), MIGRATIONS)?;
@@ -76,6 +92,7 @@ impl Store {
     /// databases are never opened this way, so reading a company through it is an error.
     pub fn open_read_only(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
+        Self::check_pending(&root)?;
         let path = root.join("instance.sqlite");
         let instance = if path.is_file() {
             db::open_read_only(&path, MIGRATIONS)?

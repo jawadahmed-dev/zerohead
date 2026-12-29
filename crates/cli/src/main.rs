@@ -71,7 +71,14 @@ enum Command {
     },
     /// Set up from a saved file on a computer without companies. Agents stay on hold.
     Restore {
-        file: PathBuf,
+        #[arg(required_unless_present = "start_here", conflicts_with = "start_here")]
+        file: Option<PathBuf>,
+        /// Review waiting work and start the restored agents on this computer.
+        #[arg(long, conflicts_with_all=["yes","password_file"])]
+        start_here: bool,
+        /// Confirm replacement after printing the contents. Never starts agents.
+        #[arg(long)]
+        yes: bool,
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
@@ -488,11 +495,16 @@ fn run() -> Result<()> {
             file,
             stop_runs,
             password_file,
-        } => backup::run(&home, file, Some(stop_runs), password_file),
+        } => backup::run(&home, file, Some(stop_runs), password_file, false),
         Command::Restore {
             file,
             password_file,
-        } => backup::run(&home, file, None, password_file),
+            yes,
+            start_here: _,
+        } => match file {
+            Some(file) => backup::run(&home, file, None, password_file, yes),
+            None => backup::start_here(&home),
+        },
         Command::Serve {
             tick_ms,
             max_runs,
@@ -904,6 +916,10 @@ fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
     }
     println!("Data directory: {}", home.display());
     // Looking must not create anything.
+    if zerohead_backup::pending(home) {
+        println!("Restart zerohead to finish restoring your data.");
+        return Ok(());
+    }
     if !home.join("instance.sqlite").is_file() {
         println!("No data yet: the server has never run with this data directory.");
         println!("{}", update_line(None)?);

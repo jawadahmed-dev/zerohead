@@ -11,6 +11,7 @@ mod company;
 mod composio;
 mod connect;
 mod db;
+pub use db::check_backup_schema;
 mod fallback;
 mod harness;
 mod instance;

@@ -302,7 +302,7 @@ impl RpcClient {
         self.call_within(method, params, SLOW_CALL_TIMEOUT).await
     }
 
-    async fn call_within<P: Serialize, R: DeserializeOwned>(
+    pub async fn call_within<P: Serialize, R: DeserializeOwned>(
         &self,
         method: &str,
         params: &P,
