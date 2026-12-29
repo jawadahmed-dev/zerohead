@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.encoding.Base64
@@ -59,8 +60,10 @@ class DesktopSigningKeysTest {
     private fun heard(): List<String> = folder.resolve("heard").let { if (it.exists()) it.readLines() else emptyList() }
 
     private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, fresh: Duration = 1.minutes, window: Long = 0): DesktopSigningKeys {
+        // The stand-in and Kotlin's own library. Gradle's test process has another class path of its own.
+        val classes = listOf(DesktopSigningKeysTest::class, Unit::class).joinToString(File.pathSeparator) { Path.of(it.java.protectionDomain.codeSource.location.toURI()).toString() }
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val command = listOf(java, "-XX:TieredStopAtLevel=1", "-cp", System.getProperty("java.class.path"), "app.zerohead.mobile.presence.StandInHelperKt", folder.toString())
+        val command = listOf(java, "-XX:TieredStopAtLevel=1", "-cp", classes, "app.zerohead.mobile.presence.StandInHelperKt", folder.toString())
         return DesktopSigningKeys(keyFile, PresenceHelper(command, quick = quick, checking = quick, person = person, fresh = fresh), window = { window })
     }
 
