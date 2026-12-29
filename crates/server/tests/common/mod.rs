@@ -56,10 +56,14 @@ impl TestServer {
         server
     }
 
-    /// Connects Claude Code, Codex, Cursor, OpenCode and Pi, each with the stand-in program.
+    /// Connects every tool with an adapter of its own to the stand-in program. A test of the tools
+    /// that speak the Agent Client Protocol connects the one it needs.
     pub async fn connect_harnesses(&self) {
         let fake = zerohead_fake_agent::binary_path();
         for kind in zerohead_runner::harness::HARNESSES {
+            if matches!(kind, AdapterKind::Acp(_)) {
+                continue;
+            }
             self.server
                 .harnesses()
                 .connect(kind, fake.to_str())

@@ -19,15 +19,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.account.EnterStep
 import app.zerohead.mobile.account.Entering
+import app.zerohead.mobile.account.JoinState
 import app.zerohead.mobile.account.JoinStep
 import app.zerohead.mobile.account.Joiner
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.either
 import app.zerohead.mobile.account.noun
+import app.zerohead.mobile.account.shown
+import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.AlertTone
@@ -39,10 +43,12 @@ import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.SettingRow
 import app.zerohead.mobile.parts.Spinner
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
@@ -63,6 +69,7 @@ fun EnterScreens(account: Account, platform: Platform, entering: Entering) {
             Failed(now.words) { again.run { account.stay { entering.begin() } } }
         }
         is EnterStep.ConfirmEmail -> ConfirmEmailScreen(account, entering, now.email, leave)
+        is EnterStep.Protect -> ProtectScreen(account, platform, entering, now, leave)
         is EnterStep.Approve -> if (lost) LostScreen(account, platform, entering) { lost = false } else ApproveThisScreen(account, platform, entering, now.joiner, leave) { lost = true }
         EnterStep.NeedsComputer -> Frame("zerohead", "Signing in", entering.email, leave) {
             Card(pad = 20.dp) {
@@ -73,11 +80,14 @@ fun EnterScreens(account: Account, platform: Platform, entering: Entering) {
                 val again = rememberWork { it.accountTrouble() }
                 Button("Check again", enabled = !again.busy, icon = Lucide.RefreshCw) { again.run { account.stay { entering.begin() } } }
             }
+            var gone by rememberSaveable { mutableStateOf(false) }
+            if (gone) StartAgain(account, entering) else TextLink("I no longer have that computer") { gone = true }
         }
+        is EnterStep.KnownComputers -> KnownComputersScreen(account, platform, entering, now.computers, leave)
         is EnterStep.Restarting -> RestartingScreen(account, entering, now.at, leave)
         EnterStep.Stopped -> Frame("zerohead", "Signing in", entering.email, leave) {
             Card(pad = 20.dp) {
-                Head("Starting again was stopped", "One of your devices stopped it, so your list of devices is as it was. Get this ${platform.noun} approved there, or use your recovery code.")
+                Head("Starting again was stopped", "One of your devices or a new password stopped it, so your list of devices is as it was. Get this ${platform.noun} approved there, or use your recovery code.")
                 val again = rememberWork { it.accountTrouble() }
                 Button("Go on", kind = ButtonKind.PRIMARY, enabled = !again.busy) { again.run { account.stay { entering.begin() } } }
             }
@@ -138,24 +148,71 @@ fun ApprovalSteps(account: Account, joiner: Joiner, title: String, there: String
         JoinStep.COMPARE -> {
             Head("Does $there show the same number?", "Compare all six digits. Somebody else could be signing in at the same moment.")
             BigNumber(join.number.orEmpty())
+            Since(join)
             Button("They match", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Check, work.busy) { work.run { joiner.theyMatch() } }
             PlainButton("They are different", enabled = !work.busy) {
-                work.run { joiner.giveUp("The numbers were different, so nothing was joined. Press “This was not me” on the other device, and change your password if you did not sign in twice.") }
+                work.run { joiner.theyDiffer() }
             }
         }
         JoinStep.MATCHED -> {
             Head("Now press They match on $there too", "This device opens by itself after that.")
             BigNumber(join.number.orEmpty())
+            Since(join)
             Waits("Waiting for $there")
         }
         JoinStep.DONE -> Loading("You are in. Opening zerohead…")
-        JoinStep.OVER -> {
+        // Nothing to try again: what comes next is on the other device.
+        JoinStep.OVER -> if (join.alarm) {
+            Head("Someone may be between your devices")
+            Alert(join.words.orEmpty())
+        } else {
             Head("Not approved", join.words)
             if (onAgain != null) Button("Ask again", kind = ButtonKind.PRIMARY, enabled = !work.busy, icon = Lucide.RefreshCw) { work.run { account.stay { onAgain() } } }
         }
     }
     if (join.step != JoinStep.OVER) join.words?.let { Alert(it) }
     work.error?.let { Alert(it) }
+}
+
+/** Which device approves, and how old the list is. A list that is younger than the account is somebody else's. */
+@Composable
+private fun Since(join: JoinState) {
+    val since = join.since ?: return
+    Note("${join.approver} approves this one. Your list of devices exists since ${dayWords(since, year = true)}.", color = Zh.colors.textSecondary)
+}
+
+/** Before a key is made that asks the person, and when they said no. A phone only gets here with [EnterStep.Protect.words]. */
+@Composable
+private fun ProtectScreen(account: Account, platform: Platform, entering: Entering, step: EnterStep.Protect, leave: () -> Unit) = Frame("zerohead", "Signing in", entering.email, leave) {
+    val work = rememberWork { it.accountTrouble() }
+    Card(pad = 20.dp) {
+        when (step.with) {
+            Confirmation.PASSWORD -> Head("Choose an approval password", "zerohead asks for it before it lets another device in. It is only for this computer, and nobody can reset it.")
+            Confirmation.SCREEN_LOCK -> Head("Confirm that it is you", "zerohead asks for your fingerprint, your face or your screen lock before it lets another device in.")
+            else -> Head("Confirm with ${step.with.words}", "zerohead asks for ${step.with.words} before it lets another device in.")
+        }
+        if (step.with == Confirmation.WINDOWS_HELLO) Note("Windows asks for your face, your finger or your PIN.")
+        if (step.with != Confirmation.SCREEN_LOCK) Note("Say no whenever it asks and you did not just press something in zerohead.")
+        if (step.with == Confirmation.PASSWORD) Note("If you forget it, this computer has to be removed and approved again by another trusted device, or with your recovery code.")
+        step.words?.let { Alert(it) }
+        work.error?.let { Alert(it) }
+        Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy) { work.run { account.stay { entering.protect() } } }
+    }
+    if (step.words != null) Note("Nothing was changed on this ${platform.noun} or in your account.")
+}
+
+/** An older account gets its first list. Whoever had only the password could have linked a computer before. */
+@Composable
+private fun KnownComputersScreen(account: Account, platform: Platform, entering: Entering, computers: List<ConnectComputer>, leave: () -> Unit) = Frame("zerohead", "Signing in", entering.email, leave) {
+    val work = rememberWork { it.accountTrouble() }
+    Card(pad = 20.dp) {
+        Head("Do you know these computers?", "They are linked to your account from before. This ${platform.noun} becomes your first device, and it approves the others. Remove what you do not know.")
+        for (computer in computers) SettingRow(shown(computer.name), computer.lastSeenAt?.let { "last seen ${relativeTime(it, Clock.System.now().toEpochMilliseconds())}" } ?: "Not seen yet") {
+            Button("Remove", enabled = !work.busy) { work.run { account.stay { entering.removeComputer(computer.id) } } }
+        }
+        work.error?.let { Alert(it) }
+        Button("I know them all", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy) { work.run { account.stay { entering.knowComputers() } } }
+    }
 }
 
 @Composable
@@ -180,7 +237,7 @@ private fun RestartingScreen(account: Account, entering: Entering, at: Long, lea
         Card(pad = 20.dp) {
             Head(
                 "Your new list begins on ${dayWords(at, time = true)}",
-                "One of your devices was used not long ago, so there is a day to stop this. Every device of your account and your email were told.",
+                "One of your devices was used not long ago, so there is time to stop this until then, on a trusted device or with a new password. Every device of your account and your email were told.",
             )
             Note("After that this is your only device. Someone has to sit at each of your computers and press Trust the new list there. Until then they do not open for it.")
             work.error?.let { Alert(it) }

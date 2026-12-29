@@ -5,15 +5,22 @@ import app.zerohead.mobile.crypto.PUBLIC_KEY_BYTES
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.FirstEntry
 import app.zerohead.mobile.platform.SigningKeyStore
 import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.presence.PresenceHelper.Answer
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.TrustException
 import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.fromHex
+import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.readEntry
 import app.zerohead.mobile.trust.toHex
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.encoding.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,10 +28,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.io.encoding.Base64
 
 private const val MIN_CHARACTERS = 10
 private const val MAX_PASSWORD_BYTES = 1024
@@ -38,7 +41,7 @@ private const val MAX_MESSAGES = 8
  * the first one, because an unlocked key is never kept for later. Where the first signature is known when the
  * key is made, [createFirst] does both with one question.
  *
- * [SigningKeyStore.loadOrCreate]'s words are for the question about the approval password, which the app draws.
+ * The words that [load] is given are for the question about the approval password, which the app draws.
  * The system's own question says what the entries do, and [helper] makes those words itself.
  */
 class DesktopSigningKeys(
@@ -58,50 +61,42 @@ class DesktopSigningKeys(
         return confirmation(status.key?.way ?: status.ways.firstOrNull())
     }
 
-    override suspend fun loadOrCreate(why: String): SigningKey = lock.withLock {
-        val status = status()
-        val key = status.key
+    override suspend fun load(why: String): SigningKey? = lock.withLock {
+        val key = status().key ?: return@withLock null
         when {
-            key == null -> create(why, status.ways, null).key
             key.publicKey != null -> AskedKey(why, key.publicKey.point(), confirmation(key.way))
             key.problem == "file" -> throw cannotKeep()
             else -> throw SigningRefused.gone()
         }
     }
 
-    /**
-     * A key that was made just now, for a device that joins with new keys. One that is there already is
-     * refused and never taken: after [delete] only another program can have put it there.
-     */
-    suspend fun createNew(why: String): SigningKey = createHere(why, null).key
+    override suspend fun createNew(why: String): SigningKey = createHere(why, null).key
 
-    /** A new key and the first entry of a list, signed with it. */
-    class First(val key: SigningKey, val entry: ByteArray)
-
-    /**
-     * As [createNew], and signs [start] in the same step, so that the person is asked once for both. The key of
-     * the device in [start] is not known before, so what stands there does not matter. [at] is the time of the
-     * entry in Unix milliseconds.
-     */
-    suspend fun createFirst(why: String, at: Long, start: Body.Start): First {
-        val made = createHere(why, start to at)
+    /** Makes the key and signs in the same step, so that the person is asked once for both. */
+    override suspend fun createFirst(why: String, at: Long, start: Body.Start, recoveryKey: suspend (firstDevice: Hex) -> Hex): FirstEntry {
+        val first = First(at, start, recoveryKey)
+        val made = createHere(why, first)
         val entry = made.entry ?: throw PresenceHelper.broken()
+        val asked = start.copy(device = start.device.copy(signKey = made.key.publicKey.toHex()), recoveryKey = first.sent ?: throw PresenceHelper.broken())
         val right = try {
             // The signature, and that it is what was asked for.
             TrustList.start(entry)
             val read = readEntry(entry).entry
-            read.at == at && read.body == start.copy(device = start.device.copy(signKey = made.key.publicKey.toHex()))
+            read.at == at && read.body == asked
         } catch (_: TrustException) {
             false
         }
         if (!right) throw PresenceHelper.broken()
-        return First(made.key, entry)
+        return FirstEntry(made.key.publicKey, entry)
     }
 
-    private suspend fun createHere(why: String, start: Pair<Body.Start, Long>?): Made = lock.withLock {
+    /** A first entry that is being made. [sent] is the recovery key that the helper was given for it. */
+    private class First(val at: Long, val start: Body.Start, val recoveryKey: suspend (Hex) -> Hex, var sent: Hex? = null)
+
+    private suspend fun createHere(why: String, first: First?): Made = lock.withLock {
         val status = status()
         if (status.key != null) throw planted()
-        create(why, status.ways, start)
+        create(why, status.ways, first)
     }
 
     private class Made(val key: SigningKey, val entry: ByteArray?)
@@ -124,21 +119,21 @@ class DesktopSigningKeys(
 
     private suspend fun status(): Answer = helper.use { request("status", asksPerson = false, "file" to path) }.also { if (it.outcome != "ok") throw it.refused(null) }
 
-    private suspend fun create(why: String, ways: List<String>, start: Pair<Body.Start, Long>?): Made {
+    private suspend fun create(why: String, ways: List<String>, first: First?): Made {
         if (ways.firstOrNull() != "password") {
             // The system can turn out not to be able after all, and then the password is what is left.
-            make(why, "system", null, start)?.let { return it }
+            make(why, "system", null, first)?.let { return it }
         }
         var trouble: String? = null
         while (true) {
             val chosen = password.ask(why, new = true, trouble)
             trouble = problemOf(chosen)
-            if (trouble == null) return make(why, "password", chosen, start) ?: throw PresenceHelper.broken()
+            if (trouble == null) return make(why, "password", chosen, first) ?: throw PresenceHelper.broken()
         }
     }
 
     /** Null when the system cannot ask in this [way]. */
-    private suspend fun make(why: String, way: String, chosen: String?, start: Pair<Body.Start, Long>?): Made? {
+    private suspend fun make(why: String, way: String, chosen: String?, first: First?): Made? {
         withContext(Dispatchers.IO) {
             try {
                 Files.createDirectories(file.parent)
@@ -147,11 +142,19 @@ class DesktopSigningKeys(
             }
         }
         val answer = helper.use {
-            val asked = request(
+            var said = request(
                 "create", asksPerson = chosen == null,
-                "file" to path, "way" to JsonPrimitive(way), "window" to windowField(), "start" to start?.let { (body, at) -> body.json(at) },
+                "file" to path, "way" to JsonPrimitive(way), "window" to windowField(), "start" to first?.run { start.json(at) },
             )
-            if (chosen != null && asked.need == "password") password(chosen.encodeToByteArray()) else asked
+            if (chosen != null && said.need == "password") said = password(chosen.encodeToByteArray())
+            if (first != null && said.need == "recovery_key") {
+                val made = said.publicKey.point()
+                val recovery = first.recoveryKey(keyId(made)).also { first.sent = it }
+                // A Mac asks only now, because making the key asked nobody.
+                said = line(recovery.fromHex().text(), asksPerson = chosen == null)
+                if (said.outcome == "ok" && !said.publicKey.point().contentEquals(made)) throw PresenceHelper.broken()
+            }
+            said
         }
         return when {
             answer.outcome == "ok" -> Made(AskedKey(why, answer.publicKey.point(), confirmation(answer.way)), answer.entry?.bytes())
@@ -244,14 +247,10 @@ class DesktopSigningKeys(
     private fun cannotKeep() = SigningRefused.failed("zerohead cannot use the file with the key of this computer: $file")
 }
 
-// TODO: Confirmation.MAC_PASSWORD, once it is here (822c4180 on feature/shared-account has it). It is found by
-// its name until then, so that a Mac without Touch ID is named rightly from the merge on.
-private val macPassword = Confirmation.entries.find { it.name == "MAC_PASSWORD" } ?: Confirmation.TOUCH_ID
-
 private fun confirmation(way: String?): Confirmation = when (way) {
     "windows_hello" -> Confirmation.WINDOWS_HELLO
     "touch_id" -> Confirmation.TOUCH_ID
-    "mac_password" -> macPassword
+    "mac_password" -> Confirmation.MAC_PASSWORD
     "password" -> Confirmation.PASSWORD
     else -> throw PresenceHelper.broken()
 }
@@ -266,7 +265,7 @@ private fun problemOf(password: String): String? = when {
 
 private fun waitWords(seconds: Long) = "Wait ${if (seconds < 90) "$seconds seconds" else "${(seconds + 59) / 60} minutes"}, then try again."
 
-/** All of a first entry but the key that is about to be made. */
+/** All of a first entry but the key that is about to be made, and the recovery key that is made for it. */
 private fun Body.Start.json(at: Long) = JsonObject(
     mapOf(
         "at" to JsonPrimitive(at),
@@ -275,7 +274,6 @@ private fun Body.Start.json(at: Long) = JsonObject(
         "name" to JsonPrimitive(device.name),
         "platform" to JsonPrimitive(device.platform),
         "agree_key" to JsonPrimitive(device.agreeKey.fromHex().text()),
-        "recovery_key" to JsonPrimitive(recoveryKey.fromHex().text()),
     ),
 )
 

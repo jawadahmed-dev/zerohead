@@ -30,6 +30,7 @@ pub struct TrustList {
     hashes: Vec<Hash>,
     account_id: String,
     service: String,
+    first_device: KeyId,
     devices: Vec<Device>,
     hosts: Vec<Host>,
     recovery_key: PublicKey,
@@ -67,6 +68,7 @@ impl TrustList {
             hashes: vec![read.hash],
             account_id: account_id.clone(),
             service: service.clone(),
+            first_device: read.entry.signer,
             devices: Vec::new(),
             hosts: Vec::new(),
             recovery_key: *recovery_key,
@@ -228,6 +230,12 @@ impl TrustList {
             Some(epoch) => epoch.checked_add(1),
             None => Some(1),
         }
+    }
+
+    /// The device that began the list, which may have left since. Every recovery code of the list
+    /// belongs to it ([`RecoveryKey::from_code`](crate::RecoveryKey::from_code)).
+    pub fn first_device(&self) -> &KeyId {
+        &self.first_device
     }
 
     pub fn recovery_key(&self) -> &PublicKey {

@@ -95,6 +95,9 @@ class PresenceHelper(
             password.fill(0)
         }
 
+        /** Another line that belongs to the request before, and is no secret. */
+        suspend fun line(text: String, asksPerson: Boolean): Answer = exchange(text.encodeToByteArray(), if (asksPerson) person else checking, asksPerson)
+
         private suspend fun exchange(line: ByteArray, within: Duration, asksPerson: Boolean, secret: Boolean = false): Answer {
             val said = withTimeoutOrNull(within) {
                 suspendCancellableCoroutine { waiting: CancellableContinuation<ByteArray?> ->
@@ -108,7 +111,7 @@ class PresenceHelper(
                                 write('\n'.code)
                                 flush()
                                 // Written over what the buffer still has and not sent yet. The program ends
-                                // before that, or the spaces stand in front of the next request, where they
+                                // before that, or the spaces stand in front of the next line, where they
                                 // mean nothing.
                                 if (secret) write(ByteArray(line.size + 1) { ' '.code.toByte() })
                             }

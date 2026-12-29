@@ -366,7 +366,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 - An entry is valid only if its signer had the right at that point of the chain.
 - An entry that would leave more than 3 devices with `may_approve`, or none, is invalid. **This is how computers enforce the limit themselves.** A host is not a device and does not count here.
-- The recovery key is made from the code's 30 characters (150 random bits) with HKDF, on the device. Only its public half leaves it. `recover` is the only entry it can sign. It must remove enough devices to keep the limit of 3.
+- The recovery key is made from the code's 30 characters (150 random bits) with HKDF, on the device. Only its public half leaves it. The ID of the list's first device is mixed in, so that Connect cannot use the public half for a list of its own that the code would fit. `recover` is the only entry it can sign. It must remove enough devices to keep the limit of 3.
 - A host or app keeps the list's ID and the newest entry it has seen, and only ever moves forward along one chain. A second branch is refused and shown as a warning.
 - Connect adds an entry only if it follows the newest one (compare and swap). The loser of two entries at once signs again.
 
@@ -487,14 +487,17 @@ Installers and updates come from another place and carry their own signatures. W
 | `connector.key`, so sealed keys still open | Voice programs and models, updates, `tmp`, logs of the service |
 | `server_id` and `epoch` | The host key. A restored server makes a new one |
 
-- **Format:** a tar with a manifest (format version, zerohead version, system, `server_id`, a hash of each file), encrypted as an [age](https://age-encryption.org) file with a passphrase. That is a known format with its own chunk checks, and other tools can open it. The library has to be looked at before it is used.
-- **Consistent:** a new hold in the engine, like the one for updates (`hold_for_update`), but kept in the database so that a restart does not end it. It waits for runs, or stops them if the person asks. Databases are copied with SQLite's backup API, as in `crates/store/src/update.rs`. That code copies only databases, so the rest is new. The file is written beside its target, checked by reading it back, and then renamed.
-- **Worktrees** of open tasks hold full paths and belong to a project's repository. The export lists tasks with changes that are not committed, and carries them as patch files.
-- **Restoring** needs a server without companies, of the same or a newer version. It unpacks to a side folder, checks every hash, migrates, and swaps it in. A failure leaves the computer as it was. It then resets paths: projects without a folder, AI tools, Whisper and Chromium are "to be chosen". Agents without their tool or folder wait, and the checklist says why.
+- **Format:** a tar of files and folders with a manifest (format version, zerohead version, system, computer, date, companies, `server_id`, epoch, SHA-256 of each file), encrypted with the Rust [age](https://age-encryption.org) library (`crates/backup/src/lib.rs` records the review). Choose at least 12 characters. `backup.suggest_password` makes six groups with 120 random bits. The encrypted file alone may be on a disk without private file permissions. Check space first, write beside the destination, read back to authenticated EOF, publish without replacing another file and sync the folder on Unix.
+- **Consistent:** hold `export` waits for runs, or stops them on request. Only a process holding `server.lock` may clear an abandoned export and sweep its private `.saving-*` folders. SQLite's backup API copies each database including changes in the journal. Each managed memory or skills repository travels with the objects of a fixed set of refs, plus working files. Ordinary agent files that change or cannot be read are named as left out. A lost database, key or managed repository stops the save. The list includes other unknown entries, linked skills, outside folders and renamed files. An install with no companies cannot be exported.
+- **Worktrees:** include changes in every remaining task worktree, even after Done or Cancel. List the project and task, the patch of staged, unstaged and new files and a Git bundle when the branch has commits outside the base. These files stay under `patches/`; nothing applies them automatically. A missing repository is named in the list.
+- **Restoring** needs a server without companies, of the same or a newer version. `restore.check` shows the source, its contents and what would be replaced here. Existing data needs `replace: true`. `zerohead restore <file>` shows the list and asks; `--yes` confirms the restore only. The side folder is checked before a swap: each hash, each database schema against its own migration version before writing, then migrations, Git checks with fresh hook folders and local config, and a read-back of the new hold. Projects lose their paths. The checklist names the tools, projects, linked skills, sign-ins, addresses, programs, environment names, waiting work and routines.
+- **Restart:** `.restore-ready` blocks ordinary database opens. With the server lock, finish the swap or its undo before opening the store. Keep this computer's account, trust list, link and access. The incoming data supplies the server ID and epoch. If startup fails, put the old data back and report it in `restore.checklist`. Successful startup keeps the previous files in `before-restore-<date>` until the owner removes them. The checklist gives the folder and its size. These folders never travel. The update mode travels, the usage statistics ID and process IDs do not.
 - **Between systems:** memory pages already refuse names that Windows cannot store. Attachments and agents' folders may contain them. Such files get a safe name and are listed.
-- **Outside connections:** Composio triggers and WhatsApp use an address that belongs to a `computer_id`, so they are set up again. Telegram and Slack follow the hold. An app sign-in may have been renewed since the export and then asks again. An old token is never tried twice (`crates/connectors/DESIGN.md` §14).
+- **Outside connections:** set up Composio triggers and WhatsApp again and pair the owner again on every chat bridge. Telegram and Slack follow the hold. Direct app connections require a new sign-in: the old renewal might have been used since the save (`crates/connectors/DESIGN.md` §14).
 
-**Never twice.** The list says for each `server_id` where it runs, with an `epoch`. **Start my agents here** adds a `host` entry with the next epoch. A host that sees its `server_id` with a higher epoch and another key holds all runs and says so. If the old computer is offline, only the person can know, so the app asks. If the file came from another account, the warning is all there is.
+**Never twice.** Either the database hold `restored` or the independent `.restore-hold` file keeps all agents stopped. Only `restore.start_here` releases them. With an account, first approve a host entry for the restored `server_id`, with the next epoch and a new key. The existing sign-in alone cannot authorize that start. Another host that sees the higher epoch holds its work. Without an account, advance the epoch locally. `zerohead restore --start-here` asks whether the previous computer stopped, then warns that waiting work starts immediately and each computer counts its monthly budget separately. An offline computer or another account cannot see the handover.
+
+**Measurement (Linux, release, synthetic):** `cargo run --release -p zerohead-backup --example measure` creates and deletes its own temporary installation. 150,000 files totalling 3,500,000,000 bytes produced a 3,802,355,206-byte file. Export including read-back took 249.46 s, restore including checks and swap 114.66 s, peak resident memory 226,604 KiB (`/usr/bin/time -v` on the built example). These times exclude fixture creation and deletion and the optional preview pass.
 
 ## 12. The move, so that nothing blocks it
 
@@ -717,6 +720,17 @@ The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agen
 ### Tests
 
 A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: streams, asks, resumes, reports a cost or none or credits, answers with another version, ignores a stop, dies in the middle, sends nonsense and very long lines. No test or CI job starts a real tool. The official Rust library (`agent-client-protocol`, 5.10 on 2026-12-29) is looked at first: licence, size, and whether its types alone can be used.
+
+### Built on 2026-12-29, and what turned out differently
+
+- **No library.** Its types turn on an option of `serde_json` for the whole program that changes how the digests of approvals come out. The adapter reads the few messages itself (`crates/runner/src/acp/`).
+- **All seven tools are on the list.** What is known about each, from where, and what is only guessed is in `crates/runner/ADAPTER-NOTES.md`.
+- **A sign-in without a terminal** for Gemini CLI, Grok Build, GitHub Copilot, Kimi Code and Mistral Vibe. Gemini's page opens in the browser of the computer itself, so a phone cannot finish it. goose and Qwen Code are set up in a terminal once, and that is said before they are chosen.
+- **"Ask me" depends on the tool.** Gemini CLI, Qwen Code, Kimi Code, goose and Mistral Vibe have a mode for it. If the tool does not offer it, the run does not start. Grok Build and GitHub Copilot decide themselves what they ask about, and that is said too.
+- **An agent that asks never falls back to a tool that cannot ask**, and an agent cannot change this setting, also not for the agents below it.
+- **A question is answered in zerohead**, not in Telegram, Slack or WhatsApp, because those cut long words.
+- **The old web app and the terminal app** only name these tools and show the questions. Their settings are in the phone and desktop apps.
+- **Usage statistics:** the website refuses a message with a tool it does not know, so it is deployed before the release.
 
 ### Decided by the owner on 2026-12-29
 

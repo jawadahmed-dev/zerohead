@@ -31,7 +31,8 @@ pub(crate) enum Request {
         way: Kind,
         window: Option<u64>,
         /// Signs the first entry of a new list with the new key in the same step, with one
-        /// question for both. Without it `create` signs nothing.
+        /// question for both. The recovery key in it is asked for once the new key is there,
+        /// because it is made for that key (PROTOCOL.md §17.4). Without it `create` signs nothing.
         start: Option<Box<Start>>,
     },
     Sign {
@@ -165,6 +166,10 @@ pub(crate) enum Extra {
         ways: Vec<Way>,
         key: Option<KeyStatus>,
     },
+    /// With `need`: the key that was made and is not kept yet.
+    Made {
+        public_key: Bytes,
+    },
     Created {
         public_key: Bytes,
         way: Way,
@@ -206,6 +211,17 @@ impl Answer {
         Self {
             id: Some(id),
             need: Some("password"),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn recovery_key(id: u64, public_key: &Bytes) -> Self {
+        Self {
+            id: Some(id),
+            need: Some("recovery_key"),
+            result: Extra::Made {
+                public_key: public_key.clone(),
+            },
             ..Self::default()
         }
     }

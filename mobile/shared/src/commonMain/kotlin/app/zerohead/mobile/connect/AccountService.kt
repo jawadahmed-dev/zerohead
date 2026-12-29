@@ -19,6 +19,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -29,7 +30,10 @@ data class SignInOptions(val password: Boolean = true, val google: Boolean = fal
 
 /** Somebody who has signed in: enough to be let in and to change the account, and for nothing else. */
 @Serializable
-data class AccountSession(val token: String, val email: String, val google: Boolean = false)
+data class AccountSession(val token: String, val email: String, val google: Boolean = false) {
+    // A credential never gets into a log or a crash report, here and below.
+    override fun toString() = "AccountSession(google=$google)"
+}
 
 @Serializable
 data class AccountUser(val email: String, @SerialName("email_confirmed") val emailConfirmed: Boolean = false)
@@ -95,13 +99,17 @@ data class ApprovalView(
 )
 
 @Serializable
-data class AskedApproval(val id: String, val expiresAt: Long, val ticket: String)
+data class AskedApproval(val id: String, val expiresAt: Long, val ticket: String) {
+    override fun toString() = "AskedApproval($id)"
+}
 
 @Serializable
 data class AccountChanges(val head: Hex? = null, val approval: String? = null, val restart: Boolean = false, val deletion: Boolean = false)
 
 /** A computer as it was registered. Its credential is for the zerohead on it and is said once. */
-data class RegisteredComputer(val id: String, val credential: String)
+data class RegisteredComputer(val id: String, val credential: String) {
+    override fun toString() = "RegisteredComputer($id)"
+}
 
 /** The credential of a device, which it makes itself (PROTOCOL.md §18.1). */
 internal fun newCredential(): String = "zhd_" + CryptographyRandom.nextBytes(32).toBase64Url()
@@ -169,16 +177,19 @@ class AccountService(private val http: ConnectHttp) {
         post("/v1/me/email/confirm", session.token) { put("code", code) }
     }
 
-    suspend fun sendPasswordCode(email: String) {
-        post("/v1/password/code", null) { put("email", email.trim()) }
-    }
+    /** Gives what the reset has to say again. It is only for the screen that asked. [token] is this device's, when it is in the account. */
+    suspend fun sendPasswordCode(email: String, token: String? = null): String =
+        post("/v1/password/code", token) { put("email", email.trim()) }.jsonObject.getValue("request").read()
 
-    suspend fun resetPassword(email: String, code: String, password: String) {
-        post("/v1/password/reset", null) {
+    /** Whether computers were unlinked with it, which happens to an account whose address was never confirmed. */
+    suspend fun resetPassword(email: String, code: String, password: String, request: String): Boolean {
+        val cleared = post("/v1/password/reset", null) {
             put("email", email.trim())
             put("code", code)
             put("password", password)
-        }
+            put("request", request)
+        }.jsonObject["cleared"] as? JsonObject
+        return cleared != null && listOf("computers", "devices").any { ((cleared[it] as? JsonPrimitive)?.intOrNull ?: 0) > 0 }
     }
 
     /** Ends every other session of the account. Devices are not touched. */
@@ -206,6 +217,21 @@ class AccountService(private val http: ConnectHttp) {
     suspend fun addEntries(credential: String, entries: List<ByteArray>): ListHead =
         post("/v1/trust/entries", credential) { entries(entries) }.jsonObject.getValue("list").read()
 
+    /**
+     * Whether the service would take what is about to be signed (§18.4). Nothing is stored. [payloads] are
+     * the entries without their signatures, and [token] is the one the change itself is sent with.
+     */
+    suspend fun check(token: String, way: String, payloads: List<ByteArray>, approvalId: String? = null, session: String? = null, credential: String? = null) {
+        val hash = credential?.let { credentialHash(it) }
+        post("/v1/trust/check", token) {
+            put("for", way)
+            putJsonArray("payloads") { payloads.forEach { add(it.toBase64Url()) } }
+            approvalId?.let { put("approval_id", it) }
+            session?.let { put("session_token", it) }
+            hash?.let { put("credential_hash", it) }
+        }
+    }
+
     suspend fun devices(credential: String): List<ServiceDevice> = get("/v1/devices", credential).jsonObject.getValue("devices").read()
 
     suspend fun computers(token: String): List<ConnectComputer> = get("/v1/computers", token).jsonObject.getValue("computers").read()
@@ -228,6 +254,22 @@ class AccountService(private val http: ConnectHttp) {
         }.jsonObject
         return RegisteredComputer(answer.getValue("computer").jsonObject.getValue("id").read(), answer.getValue("credential").read())
     }
+
+    /** Computers that wait to be approved, or are left over from a list before. Only a device that may approve sees them. */
+    suspend fun waitingComputers(credential: String): List<ConnectComputer> = get("/v1/computers?waiting=1", credential).jsonObject.getValue("computers").read()
+
+    /** One of those. Before there is a list a session may do it too, with any computer. */
+    suspend fun discardComputer(token: String, id: String) {
+        ask(HttpMethod.Delete, "/v1/computers/${id.encodeURLPathPart()}", token)
+    }
+
+    /** With the credential of a computer that was registered here and is not wanted after all. */
+    suspend fun discardComputer(computerCredential: String) {
+        ask(HttpMethod.Delete, "/v1/computers/me", computerCredential)
+    }
+
+    /** Which computer a credential of its own is for. */
+    suspend fun ownComputer(computerCredential: String): ConnectComputer = get("/v1/computers/me", computerCredential).jsonObject.getValue("computer").read()
 
     internal suspend fun accessPass(credential: String, deviceId: String, computerId: String): String =
         post("/v1/computers/${computerId.encodeURLPathPart()}/access-pass", credential) { put("device_id", deviceId) }.jsonObject.getValue("token").read()
@@ -312,9 +354,9 @@ class AccountService(private val http: ConnectHttp) {
         ask(HttpMethod.Delete, "/v1/trust/restart", token)
     }
 
-    suspend fun deleteAccount(credential: String, session: AccountSession, close: ByteArray) {
+    suspend fun deleteAccount(credential: String, session: String, close: ByteArray) {
         ask(HttpMethod.Delete, "/v1/me", credential, buildJsonObject {
-            put("session_token", session.token)
+            put("session_token", session)
             put("entry", close.toBase64Url())
         })
     }

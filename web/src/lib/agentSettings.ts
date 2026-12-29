@@ -121,12 +121,18 @@ export interface KindSpec {
   notes: string[];
 }
 
+/** The tools of the newer adapter have their settings in the phone and desktop apps. Here they are only named. */
+export function isNamedOnly(kind: AdapterKind): boolean {
+  return kind.startsWith("acp_");
+}
+type KindWithSettings = Exclude<AdapterKind, `acp_${string}`>;
+
 /**
  * The kinds an agent can be given today: the ones that have an adapter behind them. A kind that
  * exists before its adapter is left out: Runs on does not offer it, and an agent saved with it
  * is shown as it is (see `specFor`).
  */
-export const AVAILABLE_KINDS: readonly AdapterKind[] = [
+export const AVAILABLE_KINDS: readonly KindWithSettings[] = [
   "claude_code",
   "codex",
   "opencode",
@@ -137,8 +143,8 @@ export const AVAILABLE_KINDS: readonly AdapterKind[] = [
   "process",
 ];
 
-export function isAvailableKind(kind: AdapterKind): boolean {
-  return AVAILABLE_KINDS.includes(kind);
+export function isAvailableKind(kind: AdapterKind): kind is KindWithSettings {
+  return (AVAILABLE_KINDS as readonly AdapterKind[]).includes(kind);
 }
 
 const ENV_LIST: SecretListSpec = {
@@ -284,7 +290,7 @@ function effortField(
   };
 }
 
-export const KIND_SPECS: Record<AdapterKind, KindSpec> = {
+export const KIND_SPECS: Record<KindWithSettings, KindSpec> = {
   claude_code: {
     summary: "Runs the Claude Code command-line tool once per run.",
     fields: [

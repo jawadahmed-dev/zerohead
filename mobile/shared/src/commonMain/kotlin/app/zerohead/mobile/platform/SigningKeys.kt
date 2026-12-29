@@ -1,12 +1,20 @@
 package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.Hex
+import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.keyId
+import app.zerohead.mobile.trust.sign
+import app.zerohead.mobile.trust.toHex
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The key that signs for this device (PROTOCOL.md §17.1). It signs entries of the trust list and nothing
@@ -17,23 +25,48 @@ interface SigningKeyStore {
     suspend fun asks(): Confirmation
 
     /**
-     * The key, made when there is none. **Making** one may ask the person, for the password that is to lock
-     * it or with Windows Hello, and throws [SigningRefused] and leaves no key when they say no. **Loading**
-     * one never asks, so its public half can be read at any time. [why] is for the question that is asked,
-     * here or by signing, such as "Approve Laptop".
+     * The key that is here, or null. It asks nobody, so its public half can be read at any time. [why] is for
+     * the question that signing asks, such as "Approve Laptop".
      *
      * [SigningKey.sign] and [SigningKey.signAll] suspend for as long as the person takes, which can be
      * minutes, and [SigningKey.signAll] asks once for all of its messages. When nothing is signed they
      * throw [SigningRefused]. A cancelled coroutine takes the question off the screen.
      */
-    suspend fun loadOrCreate(why: String): SigningKey
+    suspend fun load(why: String): SigningKey?
 
-    /** Forgets the key, and asks nobody. The next [loadOrCreate] makes another one, which is another device. */
+    /**
+     * Makes a key. It may ask the person, for the password that is to lock it or with Windows Hello, and
+     * throws [SigningRefused] and leaves no key when they say no. One that is here already is refused and
+     * never taken: after [delete] only another program can have put it there.
+     */
+    suspend fun createNew(why: String): SigningKey
+
+    /**
+     * Makes a key and signs the first entry of a list with it, with one question where that is possible, and
+     * leaves no key when nothing was signed. [start] is that entry without the two keys that cannot be known
+     * before: the new one, and the recovery key, which [recoveryKey] makes for the ID of the new one
+     * (PROTOCOL.md §17.4). What stands in their places does not matter.
+     */
+    suspend fun createFirst(why: String, at: Long, start: Body.Start, recoveryKey: suspend (firstDevice: Hex) -> Hex): FirstEntry {
+        val key = createNew(why)
+        try {
+            val whole = start.copy(device = start.device.copy(signKey = key.publicKey.toHex()), recoveryKey = recoveryKey(keyId(key.publicKey)))
+            return FirstEntry(key.publicKey, TrustList.first(at, whole).sign(key))
+        } catch (error: Throwable) {
+            withContext(NonCancellable) { delete() }
+            throw error
+        }
+    }
+
+    /** Forgets the key, and asks nobody. */
     suspend fun delete()
 
     /** Where a store with [Confirmation.PASSWORD] asks for it. The screens draw the question. */
     val password: ApprovalPassword? get() = null
 }
+
+/** A list that begins with the key that was made for it. */
+class FirstEntry(val publicKey: ByteArray, val entry: ByteArray)
 
 /** What the person does to say yes. [words] end a sentence, as in "Confirm with Windows Hello". */
 enum class Confirmation(val words: String) {
@@ -41,6 +74,9 @@ enum class Confirmation(val words: String) {
     SCREEN_LOCK("your fingerprint, your face or your screen lock"),
     WINDOWS_HELLO("Windows Hello"),
     TOUCH_ID("Touch ID"),
+
+    /** A Mac without Touch ID. */
+    MAC_PASSWORD("your Mac password"),
 
     /** A password that is only for this and only on this computer, asked with [ApprovalPassword]. */
     PASSWORD("your approval password"),

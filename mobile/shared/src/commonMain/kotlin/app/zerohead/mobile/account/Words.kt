@@ -13,15 +13,18 @@ import app.zerohead.mobile.trust.toHex
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlin.time.Instant
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** A step that ended for a reason a person has to read. */
 class AccountProblem(message: String) : Exception(message)
 
 internal class FreshCode(val words: String, val key: Hex)
 
-internal suspend fun freshCode(accountId: String): FreshCode {
+/** A new code for the list that [firstDevice] began. It fits no other one. */
+internal suspend fun freshCode(accountId: String, firstDevice: Hex): FreshCode {
     val words = recoveryCode(CryptographyRandom.nextBytes(30))
-    return FreshCode(words, checkNotNull(recoveryKey(words, accountId)).publicKey.toHex())
+    return FreshCode(words, checkNotNull(recoveryKey(words, accountId, firstDevice)).publicKey.toHex())
 }
 
 internal fun freshRandom(): ByteArray = CryptographyRandom.nextBytes(32)
@@ -52,14 +55,20 @@ fun shown(name: String): String =
 fun either(names: List<String>): String =
     if (names.size <= 1) names.firstOrNull() ?: "one of your devices" else names.dropLast(1).joinToString(", ") + " or " + names.last()
 
+/** A request before the other device has shown what it is. The name the service gives for it is not said, because it could be any. */
+const val NEW_DEVICE = "A new device wants to sign in"
+
 private val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
-/** "29 December", or with the time, "29 December, 14:05". */
-fun dayWords(at: Long, time: Boolean = false): String {
+/** "29 December", with the time "29 December, 14:05", or with the year "29 December 2026". */
+fun dayWords(at: Long, time: Boolean = false, year: Boolean = false): String {
     val then = Instant.fromEpochMilliseconds(at).toLocalDateTime(app.zerohead.mobile.lib.here)
-    val day = "${then.day} ${MONTHS[then.month.ordinal]}"
+    val day = "${then.day} ${MONTHS[then.month.ordinal]}" + if (year) " ${then.year}" else ""
     return if (time) "$day, ${then.hour.toString().padStart(2, '0')}:${then.minute.toString().padStart(2, '0')}" else day
 }
+
+/** Why the service did not take an entry (PROTOCOL.md §17.3 and §18.4). */
+private val ServiceError.refused: String? get() = (details?.get("reason") as? JsonPrimitive)?.contentOrNull
 
 /** What went wrong with an account, for people who are not developers. */
 fun Throwable.accountTrouble(): String = when (this) {
@@ -81,6 +90,7 @@ fun Throwable.accountTrouble(): String = when (this) {
         "CREDENTIAL_ACCOUNT_NOT_FOUND" -> "This account has no password yet. Use “Set a password by email”."
         "invalid_code" -> "That code is not right, or it ran out. Check it, or ask for a new one."
         "rate_limited" -> "Too many tries. Wait a while and try again."
+        "reset_incomplete" -> "Ask for new digits and set the password again."
         "email_unavailable" -> "This service sends no emails."
         "email_failed" -> "The email could not be sent. Try again."
         "email_not_confirmed" -> "Confirm your email address first."
@@ -93,6 +103,10 @@ fun Throwable.accountTrouble(): String = when (this) {
         "fresh_session_needed" -> "Sign in once more, then try again."
         "computer_credential_needed" -> "This account was used with zerohead before. Sign in on your computer first."
         "too_many_waiting_computers" -> "Several computers wait to be added already. Try again tomorrow, or approve one of them."
+        "no_list" -> "This account has no list of devices yet. Sign in on the computer you used it with."
+        "entry_refused" if refused == "computer_did_not_agree" -> "The zerohead on that computer did not confirm this app. Try again on that computer."
+        "entry_refused" if refused == "list_full" -> "This list of devices is full. Devices can still be removed. For anything else, start again with a new list: sign in and choose “I cannot use any of my other devices”."
+        "entry_refused", "entry_not_here" -> "zerohead Connect does not take this change. Look at the list of your devices again."
         "list_moved" -> "The list of your devices changed in between. Try again."
         "device_removed" -> "This device was signed out of your account."
         else -> if (status == 401) "You are signed out. Sign in again." else "The service did not do it. Try again later."

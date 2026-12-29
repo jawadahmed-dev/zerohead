@@ -100,6 +100,8 @@ export const sourceSchema = z.object({
   clone: text.optional(),
 })
 
+export const connectSchema = z.strictObject({ google: z.boolean() })
+
 export const switchesSchema = z.strictObject({
   ready: z.boolean(),
   macos_windows: z.boolean(),

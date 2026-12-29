@@ -25,6 +25,8 @@ data class ConnectComputer(
     val name: String,
     @SerialName("last_seen_at") val lastSeenAt: Long? = null,
     val online: Boolean = false,
+    /** `waiting` or `rejoin` for one that nobody approved. Only asked for with those. */
+    val state: String? = null,
 )
 
 @Serializable
@@ -46,6 +48,9 @@ data class SignIn(
     val computer: ConnectComputer? = null,
 ) {
     val paired: Boolean get() = email == null
+
+    /** Without the token, which never gets into a log or a crash report. */
+    override fun toString() = "SignIn(paired=$paired, device=${device?.id}, computer=${computer?.id})"
 }
 
 @Serializable

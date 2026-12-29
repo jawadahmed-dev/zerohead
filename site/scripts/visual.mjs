@@ -16,7 +16,7 @@ const scenarios = [
   ['install', '/docs/get-started/install'],
   ['table', '/docs/reference/settings'],
   ['guide', '/use-cases/solo-founders'],
-  ['search', '/docs/get-started/pair-a-browser'],
+  ['search', '/docs/get-started/sign-in'],
   ['menu', '/docs/get-started/install'],
   ['404', '/missing/deep'],
 ]

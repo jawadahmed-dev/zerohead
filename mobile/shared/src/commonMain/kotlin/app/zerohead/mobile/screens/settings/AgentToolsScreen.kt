@@ -19,8 +19,11 @@ import app.zerohead.mobile.data.agentTools
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.lib.OTHER_PROGRAM
+import app.zerohead.mobile.lib.abilityWords
 import app.zerohead.mobile.lib.signInAdvice
 import app.zerohead.mobile.lib.toolLine
+import app.zerohead.mobile.lib.wordsBehind
 import app.zerohead.mobile.model.HarnessInfo
 import app.zerohead.mobile.model.SettingsHarnessResult
 import app.zerohead.mobile.parts.*
@@ -39,7 +42,15 @@ internal fun AgentToolsScreen(here: Here) {
                 kind = if (here.all.tools.value.orEmpty().any { it.state == "connected" }) ButtonKind.PRIMARY else ButtonKind.SECONDARY) { here.sections.open(Section.TODAY) }
         }
         live(here.all.tools, "Looking for your agent tools…") { tools ->
-            tools.forEach { tool -> item(tool.harness) { AgentToolRow(here, tool) } }
+            val (other, known) = tools.partition { it.harness == OTHER_PROGRAM && it.state != "connected" }
+            known.forEach { tool -> item(tool.harness) { AgentToolRow(here, tool) } }
+            other.forEach { tool ->
+                item("advanced") {
+                    var advanced by rememberSaveable { mutableStateOf(false) }
+                    Hairline()
+                    Fold("Advanced", advanced, { advanced = it }) { AgentToolRow(here, tool) }
+                }
+            }
         }
     }
 }
@@ -58,9 +69,11 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
     var inspectModels by rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var path by remember { mutableStateOf("") }
+    var behind by remember { mutableStateOf("") }
+    val other = current.harness == OTHER_PROGRAM
     val uri = LocalUriHandler.current
     val run = current.install?.run
-    val showDetails = details || installing || run?.state == "failed" || lostAfterInstall
+    val showDetails = details || other && !present || installing || run?.state == "failed" || lostAfterInstall
     val act: (suspend () -> SettingsHarnessResult) -> Unit = { call ->
         work.run { answer = call(); here.all.tools.refresh() }
     }
@@ -78,7 +91,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
         Icon(if (current.harness == "claude_code") Lucide.Bot else Lucide.TerminalSquare, size = 17.dp)
         Column(Modifier.weight(1f)) {
             Text(current.label, style = Zh.type.cardTitle)
-            Note(toolLine(current))
+            Note(if (other && !present) "A program that is not on this list" else toolLine(current))
         }
         if (!installing) when {
             connected -> PlainButton("Disconnect", Modifier.semantics { contentDescription = "Disconnect ${current.label}" },
@@ -91,7 +104,9 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
         }
     }
     if (connected) ToolSignIn(here.computer, current) { here.all.tools.refresh() }
-    PlainButton(if (showDetails) "Hide details" else "Details", icon = if (showDetails) Lucide.ChevronDown else Lucide.ChevronRight) { details = !showDetails }
+    // What it needs and cannot do is said before it is chosen. After that it is under Details.
+    if (!connected || showDetails) current.notes.forEach { Note(it) }
+    if (!other || present) PlainButton(if (showDetails) "Hide details" else "Details", icon = if (showDetails) Lucide.ChevronDown else Lucide.ChevronRight) { details = !showDetails }
     answer?.notice?.let { Note(it) }
     Trouble(work.error)
     if (showDetails) {
@@ -104,6 +119,7 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 "unknown" -> "Not known"
                 else -> "Not checked"
             })
+            abilityWords(current)?.let { Note(it) }
             current.check?.problem?.let { Note(it) }
             if (!connected) signInAdvice(current)?.let { Note(it) }
             if (current.check?.signIn == "unknown") current.check.note?.let { Note(it) }
@@ -115,13 +131,18 @@ private fun AgentToolRow(here: Here, info: HarnessInfo) {
                 else "zerohead added one entry, zerohead, to $file. It holds no secret. While ${current.label} is connected, zerohead puts it back before each run. Disconnect removes it and nothing else.")
         }
         if (!present) {
-            current.install?.takeIf { !it.supported }?.let { install ->
+            current.install?.takeIf { !it.supported && !other }?.let { install ->
                 Note("zerohead cannot install ${current.label} on this computer. Follow the vendor's steps, then connect it here.")
                 if (install.vendorUrl.startsWith("https://")) TextLink("The vendor's steps") { uri.openUri(install.vendorUrl) }
             }
-            val connect: () -> Unit = { if (path.isNotBlank()) act { api.connect(current.harness, path.trim()) } }
-            Field("Installed somewhere else? Give its full path.") {
-                Input(path, { path = it }, "Full path", placeholder = "/home/you/bin/${current.program}", enabled = !work.busy, onGo = connect)
+            val connect: () -> Unit = {
+                if (path.isNotBlank()) act { api.connect(current.harness, path.trim(), if (other) wordsBehind(behind) else null) }
+            }
+            Field(if (other) "Where is the program? Give its full path. It has to speak the Agent Client Protocol." else "Installed somewhere else? Give its full path.") {
+                Input(path, { path = it }, "Full path", placeholder = "/home/you/bin/${current.program.ifEmpty { "my-agent" }}", enabled = !work.busy, onGo = connect)
+            }
+            if (other) Field("What stands behind the path, if anything. Its maker says what.") {
+                Input(behind, { behind = it }, "Behind the path", placeholder = "acp", enabled = !work.busy, onGo = connect)
             }
             Button("Connect", enabled = !work.busy && path.isNotBlank(), onClick = connect)
         }

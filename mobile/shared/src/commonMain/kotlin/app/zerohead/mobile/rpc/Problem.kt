@@ -55,9 +55,6 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "Restart zerohead on the computer and check that its clock is right. Then try again.",
         Retry.NEVER,
     ),
-    NOT_RUNNING("zerohead is not running", "Start zerohead on this computer. This connects by itself as soon as it runs.", Retry.HERE),
-    NOT_LET_IN("zerohead did not let this app in", "Restart zerohead on this computer. This tries again by itself.", Retry.SLOW),
-
     /** It does not know this device yet, and is told with the next connection (PROTOCOL.md §17.6). */
     BEHIND("Connecting again", "The computer is reading the list of your devices.", Retry.NORMAL),
     NOT_APPROVED(
@@ -65,6 +62,8 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "It does not take the list of your devices. If you started the list again, somebody has to accept the new one on that computer.",
         Retry.NEVER,
     ),
+    NOT_RUNNING("zerohead is not running", "Start zerohead on this computer. This connects by itself as soon as it runs.", Retry.HERE),
+    NOT_LET_IN("zerohead did not let this app in", "Restart zerohead on this computer. This tries again by itself.", Retry.SLOW),
     RESTARTING("zerohead on the computer is restarting", "This tries again by itself.", Retry.SLOW),
     NETWORK("Connection lost", "Reconnecting.", Retry.NORMAL),
     SERVICE_ERROR("Connect had a problem", "This tries again by itself.", Retry.SLOW),

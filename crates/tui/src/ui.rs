@@ -4347,6 +4347,8 @@ mod tests {
         app.company_data.agents.push(grace);
         app.harnesses = Some(vec![
             HarnessInfo {
+                notes: Vec::new(),
+                abilities: None,
                 harness: AdapterKind::ClaudeCode,
                 label: "Claude Code".into(),
                 program: "claude".into(),
@@ -4367,6 +4369,8 @@ mod tests {
                 },
             },
             HarnessInfo {
+                notes: Vec::new(),
+                abilities: None,
                 harness: AdapterKind::Codex,
                 label: "Codex".into(),
                 program: "codex".into(),
@@ -4584,6 +4588,8 @@ mod tests {
             app.company_data.agents.push(agent);
         }
         app.harnesses = Some(vec![HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness: AdapterKind::ClaudeCode,
             label: "Claude Code".into(),
             program: "claude".into(),

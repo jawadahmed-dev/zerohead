@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.words
+import app.zerohead.mobile.lib.TOOL_ACTION
 import app.zerohead.mobile.lib.decidedWords
 import app.zerohead.mobile.lib.approvalActor
 import app.zerohead.mobile.lib.trackerProvider
@@ -96,6 +97,8 @@ fun ApproveSheet(here: Here, approval: Approval, approve: Boolean = true, onClos
             val question = if (approval.kind == "tracker_write") {
                 val target = tracker?.let { "${trackerProvider(it.kind)} (${it.externalKey})" } ?: "the external tracker"
                 if (it) "Approve this request? Zerohead will send this update to $target." else "Reject this request? Nothing will be sent to $target."
+            } else if (approval.external?.connectorId == TOOL_ACTION) {
+                if (it) "Allow this, once? $bot waits for your answer and goes on with it." else "Say no to this? $bot goes on without it."
             } else "${if (it) "Approve" else "Reject"} this request? $bot will be woken once and told your decision."
             TicketText(question)
         }

@@ -21,13 +21,28 @@ pub use age::secrecy::{ExposeSecret, SecretString};
 pub use archive::{check, export};
 pub use catalog::plan;
 pub use restore::{
-    apply_pending, checklist, completed_start, next_epoch, pending, prepare, start_here,
+    apply_pending, checklist, completed_start, failed_start, installed, next_epoch, pending,
+    prepare, prepare_replacing, preview, start_here, sweep,
 };
 use zerohead_core::{BackupPhase, BackupStatus};
 use zerohead_store::Store;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0} does not have a zerohead database layout. Choose another copy.")]
+    Schema(String),
+    #[error("Could not save {0}. Check that it is readable and try again.")]
+    Source(String),
+    #[error("This computer already has data. Review what will be replaced and confirm first.")]
+    Replace,
+    #[error("There are no companies to save. Check which data folder you chose.")]
+    Empty,
+    #[error("Choose a password with at least 12 characters.")]
+    ShortPassword,
+    #[error("There is not enough space for {0}. Choose another disk or free up space.")]
+    Space(String),
+    #[error("This disk cannot hold a file this large. Choose another disk for {0}.")]
+    FileSize(String),
     #[error("That password did not open this file. Check it and try again.")]
     Password,
     #[error("This file is damaged or incomplete. Choose another copy.")]
@@ -57,7 +72,7 @@ pub enum Error {
     #[error("Restart zerohead to finish restoring your data.")]
     Pending,
     #[error(
-        "Is zerohead still running on the other computer? The same work could be done and paid for twice. Confirm to start here."
+        "Is zerohead still running on the other computer? Waiting work starts here immediately. Each computer counts its budget separately, so you could pay twice. Confirm to start here."
     )]
     Confirm,
     #[error("Approve this computer on your account before starting your agents here.")]
@@ -94,6 +109,7 @@ impl Progress<'_> {
             bytes,
             total_bytes,
             message: message.into(),
+            report: None,
         });
         Ok(())
     }
@@ -130,5 +146,36 @@ pub fn password(value: String) -> Result<SecretString> {
     if value.trim().is_empty() || value.len() > 4096 {
         return Err(Error::EmptyPassword);
     }
+    if value.trim().chars().count() < 12 {
+        return Err(Error::ShortPassword);
+    }
     Ok(value.into())
+}
+
+/// 120 independent random bits, grouped for copying by hand.
+pub fn suggest_password() -> Result<String> {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| Error::Io(std::io::Error::other("randomness unavailable")))?;
+    let alphabet: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .map(|b| alphabet[(b & 31) as usize] as char)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("-"))
+}
+
+fn sync_folder(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }

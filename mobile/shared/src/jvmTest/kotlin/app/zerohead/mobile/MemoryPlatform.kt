@@ -3,6 +3,7 @@ package app.zerohead.mobile
 import app.zerohead.mobile.crypto.AgreementKey
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.SigningKey
+import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.DeviceKeyStore
@@ -61,20 +62,36 @@ class MemorySigningKeys : SigningKeyStore {
     private var key: SigningKey? = null
     var refuse: SigningRefused? = null
 
+    /** A desktop asks in another way, and its store may ask when the key is made too. */
+    var with = Confirmation.SCREEN_LOCK
+    var refuseMaking: SigningRefused? = null
+    var made = 0
+
     /** One for each question to the person, however much was signed with it. */
     val asked = mutableListOf<String>()
 
-    override suspend fun asks() = Confirmation.SCREEN_LOCK
+    override suspend fun asks() = with
 
-    override suspend fun loadOrCreate(why: String): SigningKey {
-        val made = key ?: Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }
+    /** What a store with an approval password has for the screens. */
+    override var password: ApprovalPassword? = null
+
+    override suspend fun load(why: String): SigningKey? = key?.let { asking(it, why) }
+
+    override suspend fun createNew(why: String): SigningKey {
+        check(key == null) { "somebody else's key" }
+        refuseMaking?.let { throw it }
+        made++
+        return asking(Crypto.signingKey(SecureRandom().generateSeed(32).also { it[0] = 1 }).also { key = it }, why)
+    }
+
+    private fun asking(held: SigningKey, why: String): SigningKey {
         return object : SigningKey {
-            override val publicKey = made.publicKey
+            override val publicKey = held.publicKey
             override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
             override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
                 asked += why
                 refuse?.let { throw it }
-                return made.signAll(messages)
+                return held.signAll(messages)
             }
         }
     }

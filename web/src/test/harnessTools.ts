@@ -10,7 +10,7 @@ const LABELS: Record<string, [string, string]> = {
 
 /** One row of `harness.list`, not installed unless a test says otherwise. */
 export function tool(harness: HarnessInfo["harness"], over: Partial<HarnessInfo> = {}): HarnessInfo {
-  const [label, program] = LABELS[harness]!;
+  const [label, program] = LABELS[harness] ?? [harness, harness];
   return {
     harness,
     label,

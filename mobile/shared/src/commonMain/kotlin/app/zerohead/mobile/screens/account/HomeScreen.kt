@@ -88,10 +88,11 @@ fun OutScreen(account: Account, platform: Platform, member: Member, standing: St
                     "Your account has a new list of devices",
                     "$me does not take it by itself. If you started again somewhere, sign in here and get it approved there. If you did not, somebody else may have: do not press They match for a device you do not know.",
                 )
-                else -> Head("$me is signed out", "zerohead Connect does not know it any more, and none of your devices said why. Try again, or sign in again.")
+                else -> if (state.saidRemoved) Head("$me was removed from your account", "zerohead Connect says so. Sign in again to get it approved once more.")
+                else Head("$me is signed out", "zerohead Connect does not know it any more, and none of your devices said why. Nothing here was deleted. Try again, or sign in again and get it approved once more.")
             }
             work.error?.let { Alert(it) }
-            Button("Sign in again", kind = ButtonKind.PRIMARY, enabled = !work.busy, icon = Lucide.LogIn) { work.run { account.stay { account.forgetMember() } } }
+            Button("Sign in again", kind = ButtonKind.PRIMARY, enabled = !work.busy, icon = Lucide.LogIn) { work.run { account.signInAgain() } }
             if (standing == Standing.SIGNED_OUT || standing == Standing.NEW_LIST) Button("Try again", enabled = !work.busy, icon = Lucide.RefreshCw) { work.run { account.stay { member.sync() } } }
         }
     }

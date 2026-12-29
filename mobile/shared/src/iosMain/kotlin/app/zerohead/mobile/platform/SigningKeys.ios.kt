@@ -4,6 +4,8 @@ package app.zerohead.mobile.platform
 
 import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.rawSignature
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
@@ -12,8 +14,8 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDataRef
@@ -26,7 +28,6 @@ import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSNumber
-import platform.Foundation.NSProcessInfo
 import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
 import platform.Security.SecAccessControlCreateWithFlags
@@ -50,8 +51,9 @@ import platform.Security.kSecClass
 import platform.Security.kSecClassKey
 import platform.Security.kSecKeyAlgorithmECDSASignatureMessageX962SHA256
 import platform.Security.kSecPrivateKeyAttrs
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+
+/** Only the simulator has no Secure Enclave, and nothing worth keeping either. What is built for a phone has no such way. */
+internal expect val simulator: Boolean
 
 /**
  * The key that signs the list of devices, in the Secure Enclave. The iPhone asks for the face, the finger
@@ -62,13 +64,19 @@ internal class IosSigningKeys : SigningKeyStore {
     private val lock = Mutex()
     private val tag = "app.zerohead.account.sign".encodeToByteArray().toData()
 
-    // Only a simulator has no Secure Enclave, and nothing worth keeping either.
-    private val simulator = NSProcessInfo.processInfo.environment["SIMULATOR_UDID"] != null
-
     override suspend fun asks() = Confirmation.SCREEN_LOCK
 
-    override suspend fun loadOrCreate(why: String): SigningKey = lock.withLock {
-        AskedKey(why, tag, publicHalf(findKey(tag) ?: create()), asks = !simulator)
+    override suspend fun load(why: String): SigningKey? = lock.withLock {
+        findKey(tag)?.let { key -> key.using { AskedKey(why, tag, publicHalf(it)) } }
+    }
+
+    override suspend fun createNew(why: String): SigningKey = lock.withLock {
+        val planted = findKey(tag)
+        if (planted != null) {
+            CFRelease(planted)
+            throw SigningRefused.failed("There is a key on this iPhone already that zerohead did not make now. Try again.")
+        }
+        create().using { AskedKey(why, tag, publicHalf(it)) }
     }
 
     override suspend fun delete() = lock.withLock {
@@ -100,16 +108,31 @@ internal class IosSigningKeys : SigningKeyStore {
     }
 }
 
-private class AskedKey(private val why: String, private val tag: NSData, override val publicKey: ByteArray, private val asks: Boolean) : SigningKey {
+/** Whoever gets a key from the system gives it back. */
+private inline fun <T> SecKeyRef.using(use: (SecKeyRef) -> T): T = try {
+    use(this)
+} finally {
+    CFRelease(this)
+}
+
+private class AskedKey(private val why: String, private val tag: NSData, override val publicKey: ByteArray) : SigningKey {
     override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
 
     /** The answer is in the [LAContext], and the key that is found with it needs no other one. */
     override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
         val context = LAContext()
-        if (asks) context.ask()
-        return withContext(Dispatchers.IO) {
-            val private = findKey(tag, context.takeIf { asks }) ?: throw SigningRefused.gone()
-            messages.map { sign(private, it) }
+        // Unlocking the phone a moment ago is no yes to this.
+        context.touchIDAuthenticationAllowableReuseDuration = 0.0
+        context.localizedReason = why
+        try {
+            if (!simulator) context.ask()
+            return withContext(Dispatchers.IO) {
+                val key = findKey(tag, context.takeIf { !simulator }) ?: throw SigningRefused.gone()
+                key.using { private -> messages.map { sign(private, it) } }
+            }
+        } finally {
+            // The yes ends with this signing.
+            context.invalidate()
         }
     }
 

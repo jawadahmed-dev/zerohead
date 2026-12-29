@@ -139,7 +139,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
         SettingsSection.DEVICES -> here.phone.account.member?.let { member ->
             listOf(SettingsItem("account", OLD_DEVICE_CARDS) { AccountContent(here.phone.account, here.phone.platform, member) })
         } ?: listOfNotNull(
-            SettingsItem("account") { JoinCard(here) },
+            SettingsItem("account") { JoinCard(here) }.takeIf { !desk },
             SettingsItem("connection") { ConnectionCard(here) },
             SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
             SettingsItem("pair-device") { PairDeviceCard() },
@@ -152,8 +152,8 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val found = if (search.isBlank()) null else findSettings(search, visible.associate { it.id to it.label }, buildSet {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (left.isEmpty()) add("subscriptions")
-        if (desk) add("this-device")
         if (here.phone.account.member != null) addAll(OLD_DEVICE_CARDS)
+        if (desk) add("this-device")
     })
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }
     var cardHeight by remember(anchor) { mutableIntStateOf(0) }

@@ -160,7 +160,7 @@ internal fun SearchScreen(here: Here) {
         main = {},
     ) {
         Column(Modifier.arrowsThrough()) {
-        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
+        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = { enter() })
         OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
         Trouble(commandWork.error)

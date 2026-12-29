@@ -19,7 +19,7 @@ fun threadMood(state: String): Mood = when (state) {
 }
 
 /** The limits that the owner has to do something about. The others end by themselves. */
-private val WAITS_FOR_YOU = setOf("run_limit", "unknown_start", "spend_fault", "budget_reached", "sandbox_required", "not_connected", "key_missing")
+private val WAITS_FOR_YOU = setOf("run_limit", "unknown_start", "spend_fault", "budget_reached", "sandbox_required", "not_connected", "key_missing", "project_folder")
 
 /** The computer says `held` for every limit. Only one that needs the owner is shown as such. */
 fun shownState(bot: BotRow): String =

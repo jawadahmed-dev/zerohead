@@ -827,6 +827,7 @@ pub fn is_harness_adapter(adapter: AdapterKind) -> bool {
             | AdapterKind::Opencode
             | AdapterKind::Pi
             | AdapterKind::Antigravity
+            | AdapterKind::Acp(_)
     )
 }
 
@@ -12406,6 +12407,8 @@ mod tests {
         };
         app.companies.push(co.clone());
         app.harnesses = Some(vec![HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness: AdapterKind::ClaudeCode,
             label: "Claude Code".into(),
             program: "claude".into(),

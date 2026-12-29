@@ -55,8 +55,18 @@ pub(crate) struct Helper<'a> {
     now: fn() -> u64,
 }
 
-/// Where a password comes from when one is needed.
-type AskPassword<'a> = &'a mut dyn FnMut() -> Result<Zeroizing<Vec<u8>>, Failure>;
+/// What the app has to send in a line of its own.
+pub(crate) enum Need<'a> {
+    Password,
+    /// For the first entry of a list, with the key that was just made.
+    RecoveryKey(&'a Bytes),
+}
+
+/// Where such a line comes from. An empty one, or none, is a no.
+type AskApp<'a> = &'a mut dyn FnMut(Need<'_>) -> Result<Zeroizing<Vec<u8>>, Failure>;
+
+/// The app writes spaces over a password that it sent, and they come in front of its next line.
+const MAX_RECOVERY_LINE: usize = password::MAX_BYTES + 256;
 
 impl<'a> Helper<'a> {
     pub(crate) fn new(system: Option<&'a dyn SystemKeys>, cost: Cost) -> Self {
@@ -87,13 +97,23 @@ impl<'a> Helper<'a> {
             let answer = match serde_json::from_slice::<Request>(&line) {
                 Ok(request) => {
                     let id = request.id();
-                    let mut ask = || {
-                        protocol::write(&mut output, &Answer::password(id))
+                    let mut ask = |need: Need<'_>| {
+                        let (question, limit, wrong) = match need {
+                            Need::Password => {
+                                let limit = password::MAX_BYTES;
+                                (Answer::password(id), limit, Detail::BadPassword)
+                            }
+                            Need::RecoveryKey(key) => {
+                                let question = Answer::recovery_key(id, key);
+                                (question, MAX_RECOVERY_LINE, Detail::BadRequest)
+                            }
+                        };
+                        protocol::write(&mut output, &question)
                             .map_err(|_| Failure::Failed(Detail::System))?;
-                        match lines.next(password::MAX_BYTES) {
-                            Ok(Some(password)) if !password.is_empty() => Ok(password),
+                        match lines.next(limit) {
+                            Ok(Some(line)) if !line.is_empty() => Ok(line),
                             Ok(_) => Err(Failure::Cancelled),
-                            Err(_) => Err(Failure::Failed(Detail::BadPassword)),
+                            Err(_) => Err(Failure::Failed(wrong)),
                         }
                     };
                     match self.answer(&request, &mut ask) {
@@ -107,7 +127,7 @@ impl<'a> Helper<'a> {
         }
     }
 
-    fn answer(&self, request: &Request, ask: AskPassword<'_>) -> Result<Extra, Failure> {
+    fn answer(&self, request: &Request, ask: AskApp<'_>) -> Result<Extra, Failure> {
         let bad = Failure::Failed(Detail::BadRequest);
         if !request.valid() {
             return Err(bad);
@@ -192,20 +212,23 @@ impl<'a> Helper<'a> {
     }
 
     /// Makes a key and, when `start` is there, signs the first entry of a new list with it before
-    /// anything is written. Nothing of the key stays in memory after the answer.
+    /// anything is written. Nothing of the key stays in memory after the answer. While the app
+    /// makes the recovery key the new key is here and nowhere else, and all that a line can still
+    /// change is the recovery key of this one entry.
     fn create(
         &self,
         path: &Path,
         kind: Kind,
         window: Option<u64>,
         start: Option<&Start>,
-        ask: AskPassword<'_>,
+        ask: AskApp<'_>,
     ) -> Result<Extra, Failure> {
         let bad = || Failure::Failed(Detail::BadRequest);
-        // Tried with some key first, so that nobody is asked for what cannot be signed.
+        // Tried with some keys first, so that nobody is asked for what cannot be signed.
         let reason = match start {
             Some(start) => {
-                let entry = start.entry(&sealed::public_key(&sealed::new_key()));
+                let some = || sealed::public_key(&sealed::new_key());
+                let entry = start.entry(&some(), &some().into());
                 entries::words(&[entry.ok_or_else(bad)?])
             }
             None => "make the key with which this computer approves devices".to_owned(),
@@ -219,7 +242,7 @@ impl<'a> Helper<'a> {
             Kind::System => None,
             Kind::Password => {
                 free(path)?;
-                let password = ask()?;
+                let password = ask(Need::Password)?;
                 if !password::acceptable(&password) {
                     return Err(Failure::Failed(Detail::BadPassword));
                 }
@@ -240,10 +263,16 @@ impl<'a> Helper<'a> {
                 (file, key, way)
             }
         };
-        let finish = || {
-            let entry = start
-                .map(|start| self.first_entry(start, &file, key.as_ref(), &ask_system))
-                .transpose()?;
+        let mut finish = || {
+            let entry = match start {
+                Some(start) => {
+                    let line = ask(Need::RecoveryKey(&file.public_key))?;
+                    let recovery_key = recovery_key(&line)?;
+                    let key = key.as_ref();
+                    Some(self.first_entry(start, &recovery_key, &file, key, &ask_system)?)
+                }
+                None => None,
+            };
             file::write(path, &file)?;
             Ok(entry)
         };
@@ -264,13 +293,15 @@ impl<'a> Helper<'a> {
     fn first_entry(
         &self,
         start: &Start,
+        recovery_key: &Bytes,
         file: &KeyFile,
         key: Option<&SigningKey>,
         ask: &Ask<'_>,
     ) -> Result<Bytes, Failure> {
         let bad = || Failure::Failed(Detail::BadRequest);
         let public_key = file.key().ok_or_else(bad)?;
-        let payload = start.entry(&public_key).ok_or_else(bad)?.payload();
+        let entry = start.entry(&public_key, recovery_key).ok_or_else(bad)?;
+        let payload = entry.payload();
         let messages = [Bytes(Entry::message(&payload))];
         let signatures = match (key, self.system) {
             (Some(key), _) => sealed::sign(key, &messages),
@@ -287,7 +318,7 @@ impl<'a> Helper<'a> {
         expected: &Bytes,
         messages: &[Bytes],
         ask_system: &Ask<'_>,
-        ask: AskPassword<'_>,
+        ask: AskApp<'_>,
     ) -> Result<Vec<Signature>, Failure> {
         let file = file::read(path)?;
         let public_key = expected_key(&file, expected)?;
@@ -296,7 +327,7 @@ impl<'a> Helper<'a> {
             return system.sign(&file.protection, &public_key, messages, ask_system);
         };
         self.not_locked(tries)?;
-        let password = ask()?;
+        let password = ask(Need::Password)?;
 
         // The person typed for a while, so everything is read again, now with nobody beside us.
         let _lock = file::lock(path)?;
@@ -350,6 +381,14 @@ impl<'a> Helper<'a> {
     }
 }
 
+/// Whether it is a point is for the entry to say, which is read before it is signed.
+fn recovery_key(line: &[u8]) -> Result<Bytes, Failure> {
+    match line.trim_ascii() {
+        [] => Err(Failure::Cancelled),
+        text => Bytes::from_text(text).ok_or(Failure::Failed(Detail::BadRequest)),
+    }
+}
+
 /// A key is never written over: the trust list may still name it.
 fn free(path: &Path) -> Result<(), Failure> {
     match file::read(path) {
@@ -387,6 +426,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::rc::Rc;
+    use std::sync::OnceLock;
 
     use serde_json::{Value, json};
     use zerohead_trust::{Body, TrustList};
@@ -506,17 +546,63 @@ mod tests {
         json!({
             "at": 1, "account_id": "acc_1", "service": "https://connect.example", "name": "Desk",
             "platform": "linux", "agree_key": Bytes(device.agree_key.to_vec()),
-            "recovery_key": Bytes(device.sign_key.to_vec()),
         })
+    }
+
+    /// The line with a recovery key, the same one each time.
+    fn recovery() -> String {
+        static KEY: OnceLock<String> = OnceLock::new();
+        let line = KEY.get_or_init(|| {
+            let text = serde_json::to_string(&Bytes(device("Desk").sign_key.to_vec())).unwrap();
+            text.trim_matches('"').to_owned()
+        });
+        line.clone()
+    }
+
+    /// Everything that is said while a key and a first entry are made. `lines` is what the app
+    /// sends after its request.
+    fn first_talk(desk: &Desk, system: Option<&dyn SystemKeys>, lines: &[&str]) -> Vec<Value> {
+        let way = ["password", "system"][usize::from(system.is_some())];
+        let request = json!({
+            "id": 1, "command": "create", "file": desk.file(), "way": way, "start": start(),
+        });
+        let mut input = request.to_string();
+        for line in lines {
+            input.push('\n');
+            input.push_str(line);
+        }
+        input.push('\n');
+        let mut output = Vec::new();
+        // A line that cannot be read ends the program, after its answer.
+        let _ = Helper::new(system, CHEAP).serve(input.as_bytes(), &mut output);
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 
     /// Makes a key together with the first entry of a list.
     fn create_first(desk: &Desk, system: Option<&dyn SystemKeys>, passwords: &[&str]) -> Value {
-        let way = ["password", "system"][usize::from(passwords.is_empty())];
-        let request = json!({
-            "id": 1, "command": "create", "file": desk.file(), "way": way, "start": start(),
-        });
-        talk(system, &request, passwords).pop().unwrap()
+        let recovery = recovery();
+        let lines = [passwords, &[recovery.as_str()]].concat();
+        let mut answers = first_talk(desk, system, &lines);
+        // After a no before the recovery key was asked for, its line is a request of its own here.
+        // The app sends it only when it is asked.
+        let end = answers.iter().position(|one| one.get("outcome").is_some());
+        answers.truncate(end.unwrap() + 1);
+        let last = answers.pop().unwrap();
+        if last["outcome"] == "ok" {
+            let asked = answers.pop().unwrap();
+            assert_eq!(asked["need"], "recovery_key");
+            assert_eq!(asked["public_key"], last["public_key"]);
+            assert_eq!(
+                answers.len(),
+                passwords.len(),
+                "one question for a password"
+            );
+        }
+        last
     }
 
     fn list_of(made: &Value) -> TrustList {
@@ -566,6 +652,10 @@ mod tests {
         let list = list_of(&made);
         assert_eq!(list.account_id(), "acc_1");
         assert_eq!(list.devices()[0].record.name, "Desk");
+        assert_eq!(
+            Bytes(list.recovery_key().to_vec()),
+            Bytes::from_text(recovery().as_bytes()).unwrap()
+        );
 
         // The next signature asks, also in the same program.
         let desk = Desk::new();
@@ -599,6 +689,55 @@ mod tests {
         assert_eq!(list.trusted(), 2);
     }
 
+    /// Whatever is wrong with the line that follows the new key, there is no key afterwards.
+    #[test]
+    fn without_a_good_recovery_key_there_is_no_key_and_no_file() {
+        let none = json!({"id": 1, "outcome": "cancelled"});
+        let bad = json!({"id": 1, "outcome": "failed", "detail": "bad_request"});
+        let off_the_curve = "BAQE".to_owned() + &"B".repeat(84);
+        let long = "A".repeat(MAX_RECOVERY_LINE + 1);
+        let cases: [(&[&str], &Value); 7] = [
+            (&[], &none),
+            (&[""], &none),
+            (&["   "], &none),
+            (&["AAAA"], &bad),
+            (&["not base64!"], &bad),
+            (&[&off_the_curve], &bad),
+            (&[&long], &bad),
+        ];
+        let hello = hello::tests::StandIn::default();
+        let hello_keys = HelloKeys::new(hello.clone());
+        let chip = enclave::tests::StandIn::default();
+        let chip_keys = EnclaveKeys::new(chip.clone());
+        for (lines, outcome) in cases {
+            for system in [
+                None,
+                Some(&hello_keys as &dyn SystemKeys),
+                Some(&chip_keys as &dyn SystemKeys),
+            ] {
+                let desk = Desk::new();
+                let password: &[&str] = if system.is_some() { &[] } else { &[RIGHT] };
+                let answers = first_talk(&desk, system, &[password, lines].concat());
+                let asked = answers.iter().position(|one| one["need"] == "recovery_key");
+                let after = &answers[asked.expect("asked for it") + 1];
+                assert_eq!(after, outcome, "{lines:?}");
+                assert!(!desk.file().exists(), "{lines:?}");
+            }
+        }
+        assert_eq!(hello.credentials(), 0);
+        assert!(chip.asked.borrow().is_empty(), "nobody is asked for it");
+    }
+
+    /// The app writes spaces over the password it sent, and they come in front of the next line.
+    #[test]
+    fn spaces_in_front_of_the_recovery_key_mean_nothing() {
+        let desk = Desk::new();
+        let line = " ".repeat(password::MAX_BYTES + 1) + &recovery();
+        let made = first_talk(&desk, None, &[RIGHT, &line]).pop().unwrap();
+        list_of(&made);
+        assert!(desk.file().exists());
+    }
+
     #[test]
     fn a_first_entry_that_cannot_be_asks_nobody_and_makes_nothing() {
         let desk = Desk::new();
@@ -607,7 +746,8 @@ mod tests {
             ("account_id", json!("two words")),
             ("name", json!("x".repeat(129))),
             ("agree_key", json!("AAAA")),
-            ("recovery_key", json!(Bytes(vec![4; 65]))),
+            // It is asked for later, when the key is there.
+            ("recovery_key", json!(recovery())),
             ("at", json!(1u64 << 53)),
             ("more", json!(1)),
         ] {

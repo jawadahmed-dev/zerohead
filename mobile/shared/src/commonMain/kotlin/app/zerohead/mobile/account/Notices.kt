@@ -21,7 +21,7 @@ suspend fun accountNotice(platform: Platform, service: AccountService = AccountS
         val changes = service.changes(saved.credential)
         val asked = if (changes.approval != null) service.approval(saved.credential)?.takeIf { it.state == "waiting" } else null
         when {
-            asked != null -> PushNotice("New sign-in: ${shown(asked.name.orEmpty())}, ${systemName(asked.platform.orEmpty())}", "Is this you?", ACCOUNT_PATH)
+            asked != null -> PushNotice(NEW_DEVICE, "Is this you?", ACCOUNT_PATH)
             changes.restart -> PushNotice("Your list of devices is about to start again", "If this was not you, stop it now.", ACCOUNT_PATH)
             changes.deletion -> PushNotice("Your account is about to be deleted", "If this was not you, stop it now.", ACCOUNT_PATH)
             else -> null

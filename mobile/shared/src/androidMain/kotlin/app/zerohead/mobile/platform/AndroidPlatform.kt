@@ -1,5 +1,6 @@
 package app.zerohead.mobile.platform
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -27,6 +28,7 @@ import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
+import java.lang.ref.WeakReference
 import javax.crypto.KeyAgreement
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -43,10 +45,23 @@ class AndroidPlatform(
     override val system = "android"
     override val deviceKeys: DeviceKeyStore = AndroidKeys("zerohead.device")
     override val accountKeys: DeviceKeyStore = AndroidKeys("zerohead.account.agree")
-    override val signingKeys: SigningKeyStore = AndroidSigningKeys(context.applicationContext)
+    private val signing = AndroidSigningKeys(context.applicationContext)
+    override val signingKeys: SigningKeyStore get() = signing
     override val browser = AndroidBrowserSignIn(context.applicationContext)
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
+
+    /** The app's screen is in front. Its activity calls this and [paused]. */
+    fun resumed(activity: Activity) {
+        signing.front = WeakReference(activity)
+        browser.resumed(activity)
+    }
+
+    fun paused() = browser.paused()
+
+    fun destroyed(activity: Activity) {
+        if (signing.front.get() === activity) signing.front.clear()
+    }
 
     override fun httpClient(configure: HttpClientConfig<*>.() -> Unit) = HttpClient(OkHttp) {
         engine {

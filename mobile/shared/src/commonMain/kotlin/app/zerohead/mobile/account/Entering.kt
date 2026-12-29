@@ -6,27 +6,31 @@ import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ListPage
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.Waiting
-import app.zerohead.mobile.connect.bytesOrNull
 import app.zerohead.mobile.connect.newCredential
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.FirstEntry
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.Hex
-import app.zerohead.mobile.trust.TrustException
+import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
-import app.zerohead.mobile.trust.fromHex
 import app.zerohead.mobile.trust.keyId
+import app.zerohead.mobile.trust.payload
 import app.zerohead.mobile.trust.readEntry
 import app.zerohead.mobile.trust.recoveryKey
 import app.zerohead.mobile.trust.sign
+import app.zerohead.mobile.trust.signPayloads
 import app.zerohead.mobile.trust.toHex
+import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.time.Duration
 
 /** Where somebody is who has signed in and is not in the list yet. */
 sealed interface EnterStep {
@@ -36,11 +40,23 @@ sealed interface EnterStep {
     data class Failed(val words: String) : EnterStep
     data class ConfirmEmail(val email: String) : EnterStep
 
+    /**
+     * This device needs a key that asks the person, in the way of [with]. Shown before one is made where that
+     * asks something itself, and with [words] when the person said no or the device cannot ask yet.
+     */
+    data class Protect(val with: Confirmation, val words: String?) : EnterStep
+
     /** The account has a list. Somebody in it has to let this device in. */
     data class Approve(val joiner: Joiner) : EnterStep
 
-    /** From before there were lists, and only a computer of it may begin one (§18.3). */
+    /** From before there were lists, and only a computer of it may begin one, or a week of waiting (§18.3, §18.6). */
     data object NeedsComputer : EnterStep
+
+    /**
+     * Before the first list of an older account, on one of its computers: these are linked to it already. The
+     * person says that they know them all, or removes one.
+     */
+    data class KnownComputers(val computers: List<ConnectComputer>) : EnterStep
 
     /** The list begins again at [at], unless one of the old devices stops it. */
     data class Restarting(val at: Long) : EnterStep
@@ -64,10 +80,20 @@ class Entering internal constructor(
     private var saved: SavedEntering,
     /** An account without a list and with computers: everything stays as it was before. */
     private val onOld: suspend (AccountSession, List<ConnectComputer>) -> Unit,
+    /** The session is over before anything came of it. */
+    private val onOut: suspend () -> Unit,
     private val onEntered: suspend (Entered) -> Unit,
 ) {
     private val session get() = saved.session
     private var code: String? = null
+
+    /** The keys of this device, made once and used for the one thing that lets it in. */
+    private var fresh: FreshDevice? = null
+    private var agreed = false
+    private var knows = false
+
+    /** A desktop that also runs a zerohead offers both in one step. One that is in the list already always joins. */
+    var withComputer = false
     private val _step = MutableStateFlow<EnterStep>(EnterStep.Checking)
     val step: StateFlow<EnterStep> = _step.asStateFlow()
     val email: String get() = session.email
@@ -79,14 +105,60 @@ class Entering internal constructor(
             next()
         } catch (error: CancellationException) {
             throw error
+        } catch (error: SigningRefused) {
+            agreed = false
+            _step.value = EnterStep.Protect(platform.signingKeys.asks(), error.message)
         } catch (error: Exception) {
-            _step.value = EnterStep.Failed(error.accountTrouble())
+            if ((error as? ServiceError)?.status == 401 && saved.begun == null && saved.join == null) onOut() else _step.value = EnterStep.Failed(error.accountTrouble())
         }
+    }
+
+    /** The person read what the key is for, so it is made now. */
+    suspend fun protect() {
+        agreed = true
+        begin()
+    }
+
+    /**
+     * The keys of this device. Null when the page that says so comes first. Throws [SigningRefused] and
+     * leaves none when the person says no.
+     */
+    private suspend fun keys(why: String): FreshDevice? {
+        fresh?.let { return it }
+        return if (mayMakeKeys()) platform.freshDevice(why).also { fresh = it } else null
+    }
+
+    private class FirstList(val signed: FirstEntry, val code: FreshCode)
+
+    /** The first entry of a list, signed with new keys, and its recovery code. Null when the page that says so comes first. */
+    private suspend fun first(why: String, accountId: String): FirstList? {
+        if (!mayMakeKeys()) return null
+        fresh = null
+        platform.accountKeys.delete()
+        val device = DeviceRecord("", platform.accountKeys.loadOrCreate().publicKey.toHex(), recordName(platform.deviceName), platform.system)
+        var made: FreshCode? = null
+        val signed = platform.signingKeys.createFirst(why, now(), Body.Start(accountId, service.address, device, "")) { firstDevice -> freshCode(accountId, firstDevice).also { made = it }.key }
+        val code = checkNotNull(made)
+        check(TrustList.start(signed.entry).recoveryKey == code.key)
+        return FirstList(signed, code)
+    }
+
+    private suspend fun mayMakeKeys(): Boolean {
+        // A sign-in this device had before ends here, and not earlier: its keys go now.
+        platform.save<SavedMembership>(MEMBERSHIP, null)
+        // What an earlier try left would say how the old key asks.
+        platform.signingKeys.delete()
+        val with = platform.signingKeys.asks()
+        if (with != Confirmation.SCREEN_LOCK && !agreed) {
+            _step.value = EnterStep.Protect(with, null)
+            return false
+        }
+        return true
     }
 
     private suspend fun next() {
         saved.begun?.let { return goOn(it) }
-        if (saved.join != null) return approve()
+        saved.join?.let { return approve(it) }
         val page: ListPage? = try {
             service.list(session.token)
         } catch (error: ServiceError) {
@@ -95,12 +167,30 @@ class Entering internal constructor(
             null
         }
         val computers = if (page?.list == null) service.computers(session.token) else emptyList()
-        if (page == null || (page.list == null && computers.isNotEmpty())) return onOld(session, computers)
+        val proof = if (page != null && computers.isNotEmpty()) platform.beside?.linkCredential(service.address) else null
+        if (page == null || (page.list == null && computers.isNotEmpty() && proof == null)) return onOld(session, computers)
         if (!service.me(session.token).user.emailConfirmed && service.options().emailCodes) {
             _step.value = EnterStep.ConfirmEmail(email)
             return
         }
-        if (page.list == null) start(page.accountId) else approve()
+        if (page.list != null) return approve(null)
+        if (computers.isNotEmpty() && !knows) {
+            _step.value = EnterStep.KnownComputers(computers)
+            return
+        }
+        start(page.accountId, proof)
+    }
+
+    /** The person knows every computer that is linked. */
+    suspend fun knowComputers() {
+        knows = true
+        begin()
+    }
+
+    /** Only before there is a list. Afterwards it takes an entry. */
+    suspend fun removeComputer(id: String) {
+        service.discardComputer(session.token, id)
+        begin()
     }
 
     suspend fun sendEmailCode() = service.sendEmailCode(session)
@@ -112,77 +202,109 @@ class Entering internal constructor(
 
     // The first device
 
-    private suspend fun start(accountId: String) {
-        val fresh = freshCode(accountId)
-        val device = platform.freshDevice("Make this ${platform.noun} your first device")
-        val body = Body.Start(accountId, service.address, device, fresh.key)
-        val entry = TrustList.first(now(), body).sign(platform.signingKeys.loadOrCreate("Make this ${platform.noun} your first device"))
-        TrustList.start(entry)
-        code = fresh.words
-        goOn(Begun(Begun.Kind.START, entry.toBase64Url(), newCredential(), keyId(device.signKey.fromHex()), fresh.key))
+    private suspend fun start(accountId: String, proof: String?) {
+        val first = first("Make this ${platform.noun} your first device", accountId) ?: return
+        code = first.code.words
+        goOn(Begun(Begun.Kind.START, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key, proof = proof))
     }
 
     // Another device
 
-    private suspend fun approve() {
-        val joiner = Joiner(platform, service, session.token, platform.deviceName, null, pace, saved.join, { hold(saved.copy(join = it)) }) { joined ->
-            enter(joined.list, joined.entries, joined.accountId, checkNotNull(joined.keyId), checkNotNull(joined.credential), null)
+    private suspend fun approve(join: SavedJoin?) {
+        // One that was pressed already has its keys, and another number is never made for it.
+        val device = if (join != null) checkNotNull(Offer.parse(join.offer.fromBase64Url()).device) else (keys("Let this ${platform.noun} into your account") ?: return).record
+        val joiner = Joiner(platform, service, session.token, device, own = null, withComputer, pace, join, { hold(saved.copy(join = it)) }) { joined ->
+            enter(joined.list, joined.entries, joined.accountId, joined.keyId, checkNotNull(joined.credential), null, attach = joined.computer)
         }
         _step.value = EnterStep.Approve(joiner)
     }
 
-    /** Asks once more, with new keys: those of a request that is over may be in the list already. */
+    /** Asks once more, from the beginning. Keys that were shown to anybody are not offered again. */
     suspend fun askAgain() {
+        if ((_step.value as? EnterStep.Approve)?.joiner?.spent == true) fresh = null
         hold(saved.copy(join = null))
         begin()
     }
 
     // With the recovery code
 
-    /** The list of the account, when [typed] is its code. It is shown before anything is decided. */
+    /**
+     * The list of the account, when [typed] is its code. It is shown before anything is decided. A list that
+     * the service began itself is sound too, and it can have the person's public recovery key in it. The code
+     * does not fit it, because the device that began it is mixed into the key (PROTOCOL.md §17.4). So nothing
+     * of the list is shown or used before this comparison.
+     */
     suspend fun checkCode(typed: String): TrustList {
-        val (list, accountId) = readList(session.token)
-        val key = recoveryKey(typed, accountId) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
+        val list = soundList(service, session.token).list
+        val key = recoveryKey(typed, list.accountId, list.firstDevice) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
         if (key.publicKey.toHex() != list.recoveryKey) throw AccountProblem("That is not the recovery code of this account, or a newer one was made since.")
         return list
     }
 
-    /** Lets this device in with the code, in place of [lost]. The code stops working and there is a new one. */
-    suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean) {
+    /**
+     * Lets this device in with the code, in place of [lost], and takes their computers with it unless they
+     * are still there. The code stops working and there is a new one.
+     */
+    suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean, withComputers: Boolean = true) {
+        // One is on its way already, and another one for the same place is never signed.
+        if (saved.begun != null) return begin()
         stopAsking()
         var tries = 0
         while (true) {
             val list = checkCode(typed)
-            val key = checkNotNull(recoveryKey(typed, list.accountId))
-            val fresh = freshCode(list.accountId)
-            val device = platform.freshDevice("Get back into your account")
-            val body = Body.Recover(device, lost.filter { list.device(it) != null }, fresh.key)
-            val entry = list.next(keyId(key.publicKey), now(), body).sign(key)
-            list.add(entry)
-            code = fresh.words
-            val computers = list.hosts.filter { it.record.app in lost }.map { it.record.computerId }
+            val key = checkNotNull(recoveryKey(typed, list.accountId, list.firstDevice))
+            val made = freshCode(list.accountId, list.firstDevice)
+            val mine = keys("Get back into your account") ?: return
+            val self = keyId(mine.key.publicKey)
+            var planned = list
+            val payloads = mutableListOf<ByteArray>()
+            suspend fun plan(signer: Hex, body: Body) {
+                val entry = planned.next(signer, now(), body)
+                planned = planned.propose(entry)
+                payloads += entry.payload()
+            }
+            plan(keyId(key.publicKey), Body.Recover(mine.record, lost.filter { list.device(it) != null }, made.key))
+            // The zerohead beside this app may be one that a lost app had.
+            val beside = runCatching { platform.beside?.offer(service.address, self) }.getOrNull()?.let { joined(list, it) }?.takeIf { it.app == null || planned.device(it.app) == null }
+            if (beside != null) plan(self, Body.Host(beside.copy(app = self)))
+            val going = list.hosts.map { it.record }.filter { withComputers && it.app in lost && it.computerId != beside?.computerId }.map { it.computerId }
+            val now = going.take(MOST - payloads.size)
+            for (computer in now) plan(self, Body.RemoveHost(computer, stopAgents))
+            val credential = newCredential()
             try {
-                return goOn(Begun(Begun.Kind.RECOVER, entry.toBase64Url(), newCredential(), keyId(device.signKey.fromHex()), fresh.key, computers, stopAgents))
+                service.check(session.token, "recover", payloads, credential = credential)
+                val signed = key.signPayloads(payloads.take(1)) + if (payloads.size > 1) mine.key.signPayloads(payloads.drop(1)) else emptyList()
+                check(signed.fold(list) { held, entry -> held.add(entry) }.head == planned.head)
+                code = made.words
+                return sent { goOn(Begun(Begun.Kind.RECOVER, signed.asText(), credential, self, made.key, going - now.toSet(), stopAgents)) }
             } catch (error: ServiceError) {
                 if (error.code != "list_moved" || ++tries == 4) throw error
             }
         }
     }
 
+    /** What was sent and has no answer goes on from the page that says so, with the same bytes. */
+    private suspend fun sent(work: suspend () -> Unit) = try {
+        work()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        if (saved.begun == null) throw error
+        _step.value = EnterStep.Failed(error.accountTrouble())
+    }
+
     // Again from the beginning
 
     suspend fun sendRestartCode() = service.sendCode(session, "restart")
 
-    /** A new and empty list. It begins at once, or in a day when a device of the old one was there lately. */
+    /** A new and empty list. It begins at once, or later when a device of the old one was there lately. */
     suspend fun restart(emailCode: String) {
+        if (saved.begun != null) return begin()
         stopAsking()
         val accountId = service.list(session.token).accountId
-        val fresh = freshCode(accountId)
-        val device = platform.freshDevice("Start your list of devices again")
-        val entry = TrustList.first(now(), Body.Start(accountId, service.address, device, fresh.key)).sign(platform.signingKeys.loadOrCreate("Start your list of devices again"))
-        TrustList.start(entry)
-        code = fresh.words
-        goOn(Begun(Begun.Kind.RESTART, entry.toBase64Url(), newCredential(), keyId(device.signKey.fromHex()), fresh.key), emailCode)
+        val first = first("Start your list of devices again", accountId) ?: return
+        code = first.code.words
+        sent { goOn(Begun(Begun.Kind.RESTART, listOf(first.signed.entry.toBase64Url()), newCredential(), keyId(first.signed.publicKey), first.code.key), emailCode) }
     }
 
     suspend fun stopRestart() {
@@ -225,22 +347,23 @@ class Entering internal constructor(
             val _ = runCatching { service.signOut(session) }
         }
         platform.save<SavedEntering>(ENTERING, null)
-        platform.accountKeys.delete()
-        platform.signingKeys.delete()
+        platform.forgetKeys()
     }
 
     /** Sends what was begun, or finds out what became of it. */
     private suspend fun goOn(begun: Begun, emailCode: String? = null) {
         hold(saved.copy(begun = begun, join = null))
-        val entry = begun.entry.fromBase64Url()
+        // In the list from now on, or on the way there.
+        fresh = null
+        val entries = begun.entries.map { it.fromBase64Url() }
         try {
-            when (begun.kind) {
-                Begun.Kind.START -> service.start(session, entry, begun.credential)
-                Begun.Kind.RECOVER -> if (!known(begun)) service.recover(session, listOf(entry), begun.credential)
-                Begun.Kind.RESTART -> if (!known(begun)) {
-                    val waiting = if (emailCode != null) service.restart(session, emailCode, entry, begun.credential) else service.list(session.token).let { page ->
+            if (!known(begun)) when (begun.kind) {
+                Begun.Kind.START -> service.start(session, entries.single(), begun.credential, begun.proof)
+                Begun.Kind.RECOVER -> service.recover(session, entries, begun.credential)
+                Begun.Kind.RESTART -> {
+                    val waiting = if (emailCode != null) service.restart(session, emailCode, entries.single(), begun.credential) else service.list(session.token).let { page ->
                         // It neither waits nor happened: somebody stopped it.
-                        page.restart ?: if (page.list?.id == readEntry(entry).hash) null else return stopped()
+                        page.restart ?: if (page.list?.id == readEntry(entries.single()).hash) null else return stopped()
                     }
                     if (waiting != null) {
                         hold(saved.copy(begun = begun.copy(at = waiting.at)))
@@ -251,7 +374,7 @@ class Entering internal constructor(
             }
         } catch (error: ServiceError) {
             // Refused, so nothing of it is in any list. An outage leaves it, to be asked for again.
-            if (error.status in 400..499) hold(saved.copy(begun = null))
+            if (error.status in 400..499 && error.status != 408 && error.status != 429) hold(saved.copy(begun = null))
             when {
                 begun.kind == Begun.Kind.START && error.code == "list_exists" -> return next()
                 error.code == "computer_credential_needed" -> {
@@ -262,11 +385,10 @@ class Entering internal constructor(
             }
             throw error
         }
-        val (list, accountId, entries) = readList(begun.credential)
-        val hash = readEntry(entry).hash
-        val there = list.knows(hash) && list.device(begun.keyId) != null && (begun.kind == Begun.Kind.RECOVER || list.id == hash)
+        val sound = soundList(service, begun.credential)
+        val there = sound.list.device(begun.keyId) != null && entries.all { sound.list.knows(readEntry(it).hash) } && (begun.kind == Begun.Kind.RECOVER || sound.list.id == readEntry(entries.single()).hash)
         if (!there) throw AccountProblem("The list that came back is not the one that was made here. Try again later.")
-        enter(list, entries, accountId, begun.keyId, begun.credential, recovery(begun), begun)
+        enter(sound.list, sound.entries, sound.accountId, begun.keyId, begun.credential, recovery(begun), begun)
     }
 
     /** A code that nobody saw, because the app was closed in between, is asked for again at once. */
@@ -291,31 +413,18 @@ class Entering internal constructor(
         false
     }
 
-    private data class Read(val list: TrustList, val accountId: String, val entries: List<String>)
-
-    private suspend fun readList(token: String): Read {
-        val (entries, accountId) = wholeList(service, token)
-        val list = try {
-            TrustList.verify(entries.map { it.bytesOrNull() ?: throw AccountProblem(UNSOUND) })
-        } catch (_: TrustException) {
-            throw AccountProblem(UNSOUND)
-        }
-        if (list.accountId != accountId || list.service != service.address) throw AccountProblem(UNSOUND)
-        return Read(list, accountId, entries)
-    }
-
-    private suspend fun enter(list: TrustList, entries: List<String>, accountId: String, keyId: Hex, credential: String, recovery: SavedRecovery?, begun: Begun? = null) {
+    private suspend fun enter(list: TrustList, entries: List<String>, accountId: String, keyId: Hex, credential: String, recovery: SavedRecovery?, begun: Begun? = null, attach: SavedAttach? = null) {
         val deviceId = service.devices(credential).firstOrNull { it.keyId == keyId }?.id ?: error("the service does not know this device yet")
-        val membership = SavedMembership(service.address, accountId, session.email, session.google, deviceId, keyId, credential, entries, recovery)
+        val membership = SavedMembership(service.address, accountId, session.email, session.google, deviceId, keyId, credential, entries, recovery, attach = attach)
         platform.save(MEMBERSHIP, membership)
         val member = Member(platform, service, membership, list, now)
-        // From here on the credential does everything, and a session is only for changing the account.
-        val _ = runCatching { service.signOut(session) }
         platform.save<SavedEntering>(ENTERING, null)
         if (begun != null && begun.computers.isNotEmpty()) {
             val _ = runCatching { member.remove(emptySet(), begun.computers.toSet(), begun.stopAgents) }
         }
         onEntered(Entered(member, takeCode()))
+        // From here on the credential does everything, and a session is only for changing the account.
+        val _ = runCatching { service.signOut(session) }
     }
 
     private suspend fun hold(next: SavedEntering) {
@@ -324,6 +433,7 @@ class Entering internal constructor(
     }
 
     private companion object {
-        const val UNSOUND = "The list of your devices that zerohead Connect showed does not hold together, so nothing was changed. Try again later."
+        /** Entries in one request (PROTOCOL.md §18.6). */
+        const val MOST = 8
     }
 }

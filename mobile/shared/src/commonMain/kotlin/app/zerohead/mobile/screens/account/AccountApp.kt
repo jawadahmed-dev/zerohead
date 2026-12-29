@@ -32,12 +32,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import app.zerohead.mobile.account.ACCOUNT_PATH
 import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.NEW_DEVICE
 import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
 import app.zerohead.mobile.account.shown
-import app.zerohead.mobile.account.systemName
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Beside
@@ -48,9 +48,9 @@ import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
-import kotlin.time.Clock
 
 /**
  * What an account shows over the app or in its place: a new recovery code, a request, **Account and
@@ -59,6 +59,13 @@ import kotlin.time.Clock
  */
 @Composable
 fun AccountLayer(account: Account, platform: Platform, content: @Composable () -> Unit) {
+    Layer(account, platform, content)
+    // Over everything, because signing waits for it wherever it was asked for.
+    platform.signingKeys.password?.let { ApprovalPasswordSheet(it) }
+}
+
+@Composable
+private fun Layer(account: Account, platform: Platform, content: @Composable () -> Unit) {
     val member = account.member ?: return content()
     Watch(account, member)
     val state by member.state.collectAsStateWithLifecycle()
@@ -72,7 +79,7 @@ fun AccountLayer(account: Account, platform: Platform, content: @Composable () -
             if (saved) member.recoverySaved()
             account.newCode = null
         }
-        account.looking && approver != null -> RequestScreen(account, member, approver)
+        account.looking && approver != null -> RequestScreen(account, platform, member, approver)
         account.showing -> AccountScreen(account, platform, member) { account.showing = false }
         else -> kept.SaveableStateProvider("app") {
             Column(Modifier.fillMaxSize()) {
@@ -119,7 +126,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
     val deletion = state.deletion
     var later by remember(member) { mutableStateOf<String?>(null) }
     when {
-        request?.waits == true && later != request.id -> Line("New sign-in: ${request.name}, ${systemName(request.system)}. Is this you?", work.error) {
+        request?.waits == true && later != request.id -> Line("$NEW_DEVICE. Is this you?", work.error) {
             Button("Look at it") { account.looking = true }
             Button("Not now") { later = request.id }
         }
@@ -129,11 +136,11 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("I have read it", enabled = !work.busy) { work.run { member.putBranchAway() } }
         }
         restart != null -> Line(
-            "Somebody asked to start your list of devices again${restart.deviceName?.let { " on ${shown(it)}" }.orEmpty()}. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it and change your password.", work.error,
+            "Somebody asked to start your list of devices again. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it${if (state.mayApprove) " here" else " on a device that can approve others"}, or set a new password, which stops it too.", work.error,
         ) {
             if (state.mayApprove) Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopRestart(member.credential); member.sync() } } }
         }
-        deletion != null -> Line("Your account is deleted on ${dayWords(deletion.at, time = true)}. If it was not you, stop it and change your password.", work.error) {
+        deletion != null -> Line("Your account is deleted on ${dayWords(deletion.at, time = true)}. If it was not you, stop it here or set a new password, which stops it too.", work.error) {
             Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopDeletion(member.credential); member.sync() } } }
         }
         state.remindOfRecovery(now) -> Line("You have not saved your recovery code. Without it you cannot get back in when your devices are lost.", work.error) {

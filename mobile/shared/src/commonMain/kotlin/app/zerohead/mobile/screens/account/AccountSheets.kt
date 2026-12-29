@@ -54,12 +54,15 @@ internal sealed interface AccountSheet {
     data object NewCode : AccountSheet
     data object SignOut : AccountSheet
     data object Delete : AccountSheet
+
+    /** After a removal: whoever has that device may know the password too. */
+    data class Removed(val name: String) : AccountSheet
     data class Remove(val one: Installation) : AccountSheet
     data class RemoveOld(val device: ServiceDevice) : AccountSheet
 }
 
 @Composable
-internal fun AccountSheets(account: Account, platform: Platform, member: Member, sheet: AccountSheet?, onClose: () -> Unit) {
+internal fun AccountSheets(account: Account, platform: Platform, member: Member, sheet: AccountSheet?, onNext: (AccountSheet) -> Unit, onClose: () -> Unit) {
     when (sheet) {
         null -> Unit
         AccountSheet.Password -> Sheet("Your password", onClose, out = { PlainButton("Close", onClick = onClose) }) { ChangePassword(account, member, onClose) }
@@ -72,7 +75,11 @@ internal fun AccountSheets(account: Account, platform: Platform, member: Member,
         }
         AccountSheet.SignOut -> SignOutSheet(account, platform, member, onClose)
         AccountSheet.Delete -> DeleteSheet(account, platform, member, onClose)
-        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose)
+        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose) { onNext(AccountSheet.Removed(shown(sheet.one.name))) }
+        is AccountSheet.Removed -> ConfirmSheet(
+            "${sheet.name} is out", "If it was lost or stolen, set a new password too. Other sign-ins to your account were ended already, and your devices stay as they are.",
+            "Set a new password", onClose, out = "Not now",
+        ) { onNext(AccountSheet.Password) }
         is AccountSheet.RemoveOld -> RemoveOldSheet(account, platform, member, sheet.device, onClose)
     }
 }
@@ -83,12 +90,16 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
     val saved = member.state.value.saved
     var byEmail by remember { mutableStateOf(saved.google) }
     var done by remember { mutableStateOf(false) }
+    var cleared by remember { mutableStateOf(false) }
     if (done) {
-        Alert("The password is changed. Your devices stay as they are.", tone = AlertTone.SUCCESS)
+        Alert("The password is changed. Your devices stay as they are." + if (cleared) " $CLEARED" else "", tone = AlertTone.SUCCESS)
         Button("Done", kind = ButtonKind.PRIMARY, onClick = onDone)
         return
     }
-    if (byEmail) return PasswordByEmail(account, saved.email, null) { done = true }
+    if (byEmail) return PasswordByEmail(account, saved.email, null, saved.credential) { gone ->
+        cleared = gone
+        done = true
+    }
     val work = rememberWork { it.accountTrouble() }
     val now = remember { TextFieldState() }
     val new = remember { TextFieldState() }
@@ -117,7 +128,7 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
 }
 
 @Composable
-private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit) {
+private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val name = shown(one.name)
     val state = member.state.value
@@ -125,26 +136,35 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
     val approved = state.installations.filter { it.device != null && it.device.addedBy == one.device?.id && it.device.id != state.saved.keyId && it.key != one.key }
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
+    // A zerohead that goes on without its app counts as a device of its own.
+    var computers by remember { mutableStateOf(true) }
     val going = listOf(one) + approved.filter { it.key in also }
+    val removed = if (computers || one.device == null) going.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId } else mutableSetOf()
     Sheet(
         "Remove $name?", onClose, tone = SheetTone.CALM, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
         main = {
             OutlineButton("Remove", enabled = !work.busy) {
                 work.run {
-                    account.stay { account.removeDevices(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, going.flatMapTo(mutableSetOf()) { it.hosts }.mapTo(mutableSetOf()) { it.record.computerId }, stop) }
-                    onClose()
+                    account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop) }
+                    onRemoved()
                 }
             }
         },
     ) {
         TicketText("It can no longer open your computers. To come back it has to sign in and be approved again.")
-        if (going.any { it.runsAgents }) {
+        if (one.device != null && going.any { it.runsAgents }) {
+            Check("That computer is gone as well", computers, { computers = it }, hint = "The zerohead on it leaves your account too. Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
+        }
+        if (removed.isNotEmpty()) {
             Check("If it comes online again, its agents should stop", stop, { stop = it }, hint = "This is right for a computer that is lost, stolen or sold. Its files stay on it: they cannot be deleted from here.", enabled = !work.busy)
         }
         if (approved.isNotEmpty()) {
             TicketText("$name let these in. If it was stolen, tick the ones you do not know, and they go with it.")
             for (other in approved) Check(shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy)
+        }
+        if (one.device != null && state.list.hosts.any { it.record.computerId !in removed }) {
+            Alert("If someone else may have used it, also renew the trusted computers it could reach. To renew one, remove it here and sign in on it again.", tone = AlertTone.WARNING)
         }
     }
 }
@@ -180,7 +200,7 @@ private fun SignOutSheet(account: Account, platform: Platform, member: Member, o
             Choice("Let them work", "They go on, and nobody can open them from another device.", !stop, !work.busy) { stop = false }
         }
         if (state.lastTrusted) {
-            Alert("This is your only device that can approve others. You will need your recovery code to get back in.", tone = AlertTone.WARNING)
+            Alert("This is your only device that can approve others, so nobody can take it out of the list. It stays there, and this ${platform.noun} forgets its keys. You will need your recovery code to get back in.", tone = AlertTone.WARNING)
             Button("Make a new recovery code first", enabled = !work.busy, icon = Lucide.KeyRound) {
                 work.run {
                     account.newCode = account.stay { member.newRecoveryCode() }

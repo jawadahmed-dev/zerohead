@@ -11,6 +11,7 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
     let live = common::TestServer::start_unconnected().await;
     let home = live.server.store().root();
     live.server.store().create_company("Example").unwrap();
+    fs::write(home.join("unknown"), "left behind").unwrap();
     let dest = live.dir.path().join("other");
     let file = live.dir.path().join("copy.age");
     let password = zerohead_store::new_token();
@@ -18,8 +19,12 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
     fs::write(&password_file, format!("{password}\n")).unwrap();
     for (command, root) in [("export", home), ("restore", dest.as_path())] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_zerohead"));
-        cmd.arg(command)
-            .arg(&file)
+        if command == "restore" {
+            cmd.arg("restore").arg("--yes");
+        } else {
+            cmd.arg(command);
+        }
+        cmd.arg(&file)
             .arg("--home")
             .arg(root)
             .arg("--password-file")
@@ -33,6 +38,11 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
                 && !String::from_utf8_lossy(&result.stdout).contains(&password)
         );
         assert!(result.status.success(), "{err}");
+        let output = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            output.contains("Example") && output.contains("Left out: unknown"),
+            "{output}"
+        );
     }
     let copy = Store::open(&dest).unwrap();
     assert_eq!(copy.list_companies().unwrap()[0].name, "Example");
@@ -42,5 +52,66 @@ async fn commands_use_a_live_server_then_restore_offline_without_echoing_the_pas
             .iter()
             .any(|h| h.reason == HoldReason::Restored)
     );
+    drop(copy);
+    let second = live.dir.path().join("second.age");
+    fs::write(dest.join("unknown"), "left out").unwrap();
+    let saved = Command::new(env!("CARGO_BIN_EXE_zerohead"))
+        .arg("export")
+        .arg(&second)
+        .arg("--home")
+        .arg(&dest)
+        .arg("--password-file")
+        .arg(&password_file)
+        .output()
+        .unwrap();
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let output = String::from_utf8_lossy(&saved.stdout);
+    assert!(
+        output.contains("Example") && output.contains("Left out: unknown"),
+        "{output}"
+    );
+    let mut start = Command::new(env!("CARGO_BIN_EXE_zerohead"));
+    start.args(["restore", "--start-here", "--home"]).arg(&dest);
+    for (answers, success) in [("yes\nno\n", false), ("yes\nyes\n", true)] {
+        use std::io::Write;
+        let mut cmd = start
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        cmd.stdin
+            .take()
+            .unwrap()
+            .write_all(answers.as_bytes())
+            .unwrap();
+        let out = cmd.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.success(),
+            success,
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(Store::open(&dest).unwrap().restore_marked(), !success);
+    }
     live.stop().await;
+}
+
+#[test]
+fn no_empty_export_from_a_mistyped_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("missing");
+    let result = Command::new(env!("CARGO_BIN_EXE_zerohead"))
+        .arg("export")
+        .arg(temp.path().join("copy.age"))
+        .arg("--home")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(!root.exists());
 }

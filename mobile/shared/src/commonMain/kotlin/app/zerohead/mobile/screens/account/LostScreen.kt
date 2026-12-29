@@ -32,6 +32,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.rememberWork
+import app.zerohead.mobile.platform.KeepScreenPrivate
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.screens.start.Frame
 import app.zerohead.mobile.shell.Back
@@ -76,6 +77,7 @@ internal fun LostScreen(account: Account, platform: Platform, entering: Entering
 
 @Composable
 private fun TypeCode(entering: Entering, typed: String, onTyped: (String) -> Unit, onList: (TrustList) -> Unit) = Card(pad = 20.dp) {
+    KeepScreenPrivate()
     val work = rememberWork { it.accountTrouble() }
     fun go() = work.run { onList(entering.checkCode(typed)) }
     Head("Type your recovery code", "The 30 letters and digits you saved when the account was made, or later. Large or small letters and dashes do not matter.")
@@ -94,6 +96,7 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     val work = rememberWork { it.accountTrouble() }
     var lost by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
+    var gone by remember { mutableStateOf(true) }
     val room = list.trusted < MAX_TRUSTED || list.devices.any { it.mayApprove && it.id in lost }
     Head("Which devices did you lose?", "This ${platform.noun} takes their place.")
     for (device in list.devices) {
@@ -105,28 +108,27 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     }
     Alert("What you do not tick stays in your account and can open your computers. Tick everything you do not know.", tone = AlertTone.WARNING)
     if (list.hosts.any { it.record.app in lost }) {
-        Check("If one comes online again, its agents should stop", stop, { stop = it }, hint = "Its files stay on it. They cannot be deleted from here.", enabled = !work.busy)
+        Check("Their computers are gone as well", gone, { gone = it }, hint = if (gone) "The zerohead on them leaves your account too." else "The zerohead on them stays in your account and counts as a device.", enabled = !work.busy)
+        if (gone) Check("If one comes online again, its agents should stop", stop, { stop = it }, hint = "Its files stay on it. They cannot be deleted from here.", enabled = !work.busy)
     }
     if (!room) Note("3 devices can approve others, the most there can be. Tick at least one of them.")
     work.error?.let { Alert(it) }
     Button("Get back in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && room, busy = work.busy) {
         work.run {
-            account.stay {
-                entering.recover(typed, lost, stop)
-                account.tellComputers()
-            }
+            account.stay { entering.recover(typed, lost, stop, gone) }
         }
     }
     Note("The code you typed stops working, and you get a new one.")
 }
 
+/** Also for an account from before whose computer is gone. */
 @Composable
-private fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp) {
+internal fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp) {
     val work = rememberWork { it.accountTrouble() }
     var sent by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     Head("Start again with an empty list", "All your devices are signed out. Your computers keep everything on them and go on working, but each one has to accept the new list on its own screen.")
-    Note("If one of your devices was used in the last 30 days, this waits for 24 hours. Your devices and your email are told, and a trusted device can stop it.")
+    Note("If one of your devices was used in the last 30 days, this waits for 7 days. Your devices and your email are told, and a trusted device or a new password stops it.")
     fun send() = work.run {
         entering.sendRestartCode()
         sent = true
