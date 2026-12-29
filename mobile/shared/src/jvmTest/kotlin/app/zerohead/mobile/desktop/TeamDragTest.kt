@@ -85,7 +85,7 @@ class TeamDragTest {
     fun altAndAnArrowMoveTheOneWithTheFocus() = openDesk(team) { at ->
         see("Lea,")
         val row = ui.onAllNodes(hasContentDescription("Mo,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus)).onFirst().fetchSemanticsNode()
-        main { row.config[SemanticsActions.RequestFocus].action!!() }
+        main { assertTrue(row.config[SemanticsActions.RequestFocus].action!!()) }
         ui.waitForIdle()
         key(at, Key.DirectionUp, alt = true)
         assertEquals("""["a0","a3","a4","a1"]""", sent("agents.arrange").getValue("agent_ids").toString())

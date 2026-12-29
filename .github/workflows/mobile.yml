@@ -160,4 +160,4 @@ jobs:
 
       - name: Tests of the desktop app
         if: github.event_name == 'workflow_dispatch'
-        run: ./gradlew :shared:jvmTest --tests '*mobile.desktop.*'
+        run: ./gradlew :desktopApp:test :shared:jvmTest --tests '*mobile.desktop.*' --tests '*AroundTheWindowTest'
