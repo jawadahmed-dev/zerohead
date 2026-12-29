@@ -11,6 +11,12 @@ val updateModes = mapOf(
     "auto" to ("Automatic" to "Checks every day and updates by itself, between runs."),
 )
 
+/** From the download until the new version is trusted. */
+fun UpdateStatus.inProgress(): Boolean = phase.state !in setOf("idle", "done")
+
+/** A version waits, this computer can take it, and nothing goes on. */
+fun UpdateStatus.canApply(): Boolean = available != null && canUpdate && !inProgress()
+
 fun UpdateStatus.line(now: Long): String {
     val target = phase.version ?: available ?: running
     when (phase.state) {
@@ -80,8 +86,9 @@ fun openRouterSlugProblem(slug: String): String? = when {
 fun fallbackLabel(target: app.zerohead.mobile.model.FallbackTarget): String {
     val paid = isPaidFallback(target)
     val name = if (paid) "OpenRouter" else adapterLabel(target.adapter)
-    val model = if (paid) target.model?.removePrefix("openrouter/") ?: "default" else target.model
-    val parts = listOfNotNull(model, target.effort)
+    val model = target.model.orEmpty().trim()
+    val shown = if (paid) model.removePrefix("openrouter/").ifEmpty { "default" } else model
+    val parts = listOf(shown, target.effort.orEmpty().trim()).filter(String::isNotEmpty)
     return if (parts.isEmpty()) name else "$name (${parts.joinToString(" · ")})"
 }
 

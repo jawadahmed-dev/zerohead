@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -34,14 +36,15 @@ internal fun safeAddress(raw: String): String? = raw.trim().takeIf { address ->
  * fetched, because that would tell its server that it was read.
  */
 @Composable
-fun MarkdownText(text: String, modifier: Modifier = Modifier) {
+fun MarkdownText(text: String, modifier: Modifier = Modifier, /** Follows an address that is one of the app's own, and says whether it was. */ onLink: ((String) -> Boolean)? = null) {
     val colors = Zh.colors
     val type = Zh.type
     val opens = LocalUriHandler.current
+    val own by rememberUpdatedState(onLink)
     val safely = remember(opens) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                safeAddress(uri)?.let(opens::openUri)
+                if (own?.invoke(uri) != true) safeAddress(uri)?.let(opens::openUri)
             }
         }
     }

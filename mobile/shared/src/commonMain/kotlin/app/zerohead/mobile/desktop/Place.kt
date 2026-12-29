@@ -7,6 +7,9 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.Platform
 import app.zerohead.mobile.rpc.RpcClient
 
+/** The [Place] whose zerohead runs on the same system as this app, so both name a folder alike. */
+internal const val THIS_SYSTEM = "here"
+
 /**
  * A zerohead that this app can show: the one on this computer, one in Linux on Windows, or another
  * computer of the account. [note] says which of them it is where a name does not.

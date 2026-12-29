@@ -86,6 +86,8 @@ tasks.withType<Test>().configureEach {
     // The tests read what the app has to agree with: the vectors, contract/ and the tokens.
     val repo = rootDir.parentFile
     systemProperty("zerohead.repo", repo.path)
+    // On GitHub a line for each test: a run in which none ends any more is stopped (branch-tests.yml).
+    if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(repo.resolve("contract")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)

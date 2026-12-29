@@ -13,14 +13,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Act
+import app.zerohead.mobile.desktop.WithActs
+import app.zerohead.mobile.desktop.apart
+import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.model.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.settings.SettingsRoute
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
-import kotlin.time.Duration.Companion.seconds
 
 // The web shows these supported apps while Composio's live catalog is unavailable.
 private val featuredApps = listOf(
@@ -53,6 +57,8 @@ internal fun ConnectorsScreen(here: Here) {
     var advanced by rememberSaveable { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
     val importing = rememberWork()
+    val changing = rememberWork()
+    var removing by remember { mutableStateOf<Connector?>(null) }
     val apps = catalog.value?.apps.orEmpty()
     val connectors = here.all.connectors.value.orEmpty()
     val needle = query.trim()
@@ -73,13 +79,22 @@ internal fun ConnectorsScreen(here: Here) {
     Screen(here.onBack) {
         item {
             Say("Connectors", "The apps your bots can use.")
-            Input(query, { query = it }, "Search apps", placeholder = "Search apps")
+            Input(query, { query = it }, "Search apps", Modifier.apart(), placeholder = "Search apps")
+            Trouble(changing.error)
         }
         live(here.all.connectors, "Loading your apps…") {
             if (connected.isNotEmpty()) item { Label("Connected") }
             items(connected, key = { "connector/${it.id}" }) { connector ->
                 val who = if (granular.value == false && connector.enabled) "\nWho may use it: All your bots" else ""
-                AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) }
+                WithActs(connector.name, buildList {
+                    add(Act("Open", Lucide.ChevronRight) { here.go(ConnectorRoute(connector.id)) })
+                    if (here.levels.hasRemoteSettings) {
+                        add(Act(if (connector.enabled) "Turn off" else "Turn on", Lucide.Plug, enabled = !changing.busy) {
+                            changing.run { api.update(connector.id) { put("enabled", !connector.enabled) }; here.all.connectors.refresh() }
+                        })
+                        add(Act("Remove", Lucide.Trash2) { removing = connector })
+                    }
+                }) { AppLine(connector.name, connector.stateWords() + who) { here.go(ConnectorRoute(connector.id)) } }
             }
             item {
                 if (connectors.any { it.composio != null }) accounts.value?.let {
@@ -123,6 +138,17 @@ internal fun ConnectorsScreen(here: Here) {
                     Trouble(importing.error)
                 }
             }
+        }
+    }
+    removing?.let { connector ->
+        ConfirmSheet(
+            "Remove ${connector.name}?",
+            "Your bots can no longer use it, and requests that wait for you stop working. The call history stays.",
+            "Remove ${connector.name}", { removing = null }, calm = true,
+        ) {
+            api.delete(connector.id)
+            here.all.connectors.refresh()
+            removing = null
         }
     }
     app?.let { candidate ->

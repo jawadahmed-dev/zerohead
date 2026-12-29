@@ -50,7 +50,7 @@ It is called "zerohead trial" while it stands beside today's app, with a folder 
 |---|---|
 | Tests: encryption vectors, requests, every screen | `./gradlew :shared:jvmTest` (pictures of the screens: set `ZEROHEAD_SCREENSHOTS=<folder>`) |
 | Only the desktop app's | `./gradlew :shared:jvmTest --tests '*mobile.desktop.*'` |
-| The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root |
+| The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root. For the managed browser stage first run `pnpm --dir site install --frozen-lockfile` and `pnpm --dir site exec playwright install chromium` |
 | A real service and computer to try an app on | `pnpm --dir connect interop:mobile --hold`, then build with `-Pzerohead.connectUrl=<the address it prints>` and run `adb reverse tcp:<port> tcp:<port>` |
 | Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosSimulatorArm64` |
 
