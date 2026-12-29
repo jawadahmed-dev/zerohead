@@ -143,6 +143,9 @@ fn refused(error: AccountError) -> anyhow::Error {
             Some("list_full") => {
                 "the list of this account's devices is full. Devices can still be removed, but none can be added"
             }
+            Some("clock") => {
+                "Connect did not take today's date from this computer. Check its date and time. If they are right, your first try was more than a week ago. Run the command again either way: you get a new recovery code, and the old one does not count"
+            }
             _ => "",
         };
         if !words.is_empty() {
