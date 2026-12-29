@@ -12,6 +12,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
+import app.zerohead.mobile.shell.Section
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -113,14 +120,144 @@ internal fun GraphScreen(here: Here) {
         if (id == null) depth = 0
         selected = id
     }
-    Screen(here.onBack) {
+    val who = "${countWord(agents.size)} ${if (agents.size == 1) "agent" else "agents"}"
+    val groups = if (teams.isEmpty()) "" else " and ${countWord(teams.size)} ${if (teams.size == 1) "team" else "teams"}"
+    val title = if (agents.isEmpty() && teams.isEmpty()) "${here.company.name} has no agents yet." else "${here.company.name} has $who$groups."
+    val active = if (working.isEmpty()) "Nobody is at work" else "${countWord(working.size).replaceFirstChar { it.uppercase() }} at work"
+    val needs = if (needing.isEmpty()) "nobody needs you" else "${countWord(needing.size)} ${if (needing.size == 1) "needs" else "need"} you"
+    val sub = if (agents.isEmpty()) "Add an agent on Team and it shows here." else "$active, $needs."
+    val sources = listOf(here.all.teams, here.all.agents, here.all.projects, here.all.tasks, memory)
+    val counts = graphKinds.mapNotNull { (kind, label) ->
+        visible.count { it.kind == kind }.takeIf { it > 0 }?.let { "$it ${label.lowercase()}" }
+    }
+    val choices: @Composable () -> Unit = {
+        Select("Agents", listOf(Option("any", "Any status"), Option("you", "Needs you"), Option("working", "Working"), Option("paused", "Paused"), Option("idle", "Idle")), agentScope, { agentScope = it })
+        Select("Tasks", listOf(Option("open", "Open"), Option("you", "Waiting on you"), Option("running", "Running"), Option("blocked", "Blocked"), Option("unassigned", "Unassigned"), Option("finished", "Finished"), Option("all", "All")), taskScope, { taskScope = it })
+        Select("Memory folder", listOf(Option("all", "All memory")) + memoryFolders.map { Option(it.key, it.value) } + Option("teams", "Team memory"), memoryScope, { memoryScope = it })
+        if (graph.foldable.isNotEmpty()) Actions {
+            if (folded.isNotEmpty()) PlainButton("Unfold all") { folds = emptySet() }
+            if (folded != graph.foldable) PlainButton("Fold all") { folds = graph.foldable }
+        }
+        Label("Links")
+        LINK_WORDS.forEach { (kind, words) -> Check(words.key, kind !in linksOff, { linksOff = if (it) linksOff - kind else linksOff + kind }) }
+    }
+    val kinds: @Composable () -> Unit = {
+        graphKinds.forEach { (kind, label) ->
+            val on = kind !in hidden
+            Chip(label, on, Modifier.semantics { stateDescription = if (on) "Shown" else "Hidden" }, count = graph.nodes.count { it.kind == kind }, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                hidden = if (on) hidden + kind else hidden - kind
+                depth = 0
+            }
+        }
+    }
+    val failed: @Composable () -> Unit = {
+        if (sources.any { it.error != null }) Failed("Could not load part of the graph. What is missing here may still exist.", onRetry = {
+            sources.filter { it.error != null }.forEach { it.refresh() }
+        })
+    }
+    val limits: @Composable () -> Unit = {
+        if ("task" !in hidden && taskLimit < shownTasks.size && depth == 0) PlainButton("Show ${minOf(24, shownTasks.size - taskLimit)} more tasks") { taskLimit += 24 }
+        if (taskLimit > 24 && "task" !in hidden) PlainButton("Show fewer tasks") { taskLimit = 24 }
+        if ("memory" !in hidden && memoryLimit < shownMemory.size && depth == 0) PlainButton("Show ${minOf(120, shownMemory.size - memoryLimit)} more memory") { memoryLimit += 120 }
+        if (memoryLimit > 120 && "memory" !in hidden) PlainButton("Show fewer memory") { memoryLimit = 120 }
+    }
+    val foldNode = node?.takeIf { it.key in graph.foldable }?.let { one -> { folds = if (one.key in folded) folded - one.key else folded + one.key } }
+    if (Zh.desk) {
+        val tone: (CompanyNode) -> Tone = {
+            if (it.id in needing && it.kind == "agent" || it.id in needsTasks && it.kind == "task") Tone.YOU
+            else if (it.id in working && it.kind == "agent" || it.id in runningTasks && it.kind == "task") Tone.ALIVE else Tone.NONE
+        }
+        val words: (CompanyNode) -> String = { one ->
+            when (one.kind) {
+                "company" -> "You, the owner"
+                "agent" -> here.all.lines[one.id]?.text ?: one.detail.ifBlank { "Agent" }
+                "team" -> agents.count { it.teamId == one.id }.let { if (it == 0) "Nobody yet" else "$it ${if (it == 1) "agent" else "agents"}" }
+                "project" -> agents.count { one.id in it.projectIds }.let { if (it == 0) "No agent attached" else "$it ${if (it == 1) "agent" else "agents"} attached" }
+                "task" -> if (one.id in needsTasks) "Waiting on you" else if (one.id in runningTasks) "Working now" else
+                    (if (one.unassigned && one.open) "Unassigned · " else "") + one.detail.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                else -> one.detail.ifBlank { one.tags.take(2).joinToString(", ").ifEmpty { one.kindWords() } }
+            }
+        }
+        val leave = { id: String? ->
+            if (id != null) filters = false
+            pick(id)
+        }
+        DeskGraph(
+            head = { wide ->
+                val search: @Composable (Modifier) -> Unit = { size ->
+                    Box(size) {
+                        Input(query, { query = it }, "Search the graph", placeholder = "Search the graph", onGo = { results.firstOrNull()?.let { leave(it.key); query = "" } })
+                        if (query.isNotBlank()) Results(results, words, { leave(it); query = "" }) { query = "" }
+                    }
+                }
+                val more: @Composable () -> Unit = {
+                    val on = agentScope != "any" || taskScope != "open" || memoryScope != "all" || linksOff.isNotEmpty()
+                    Chip(if (on) "Filters (on)" else "Filters", filters, icon = Lucide.SlidersHorizontal, role = androidx.compose.ui.semantics.Role.Button) {
+                        filters = !filters
+                        if (filters) pick(null)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(title, Modifier.semantics { heading() }, Zh.type.ticketTitle)
+                        Note(sub)
+                    }
+                    if (wide) search(Modifier.width(260.dp))
+                }
+                if (!wide) search(Modifier.fillMaxWidth().padding(top = 8.dp))
+                Actions(Modifier.padding(top = 8.dp)) { more(); kinds() }
+                failed()
+            },
+            foot = {
+                Note(if (counts.isEmpty()) "Showing the company." else "Showing ${counts.joinToString(", ")}.", Modifier.weight(1f))
+                limits()
+                PlainButton(if (showNodes) "Show the map" else "Show as a list") { showNodes = !showNodes }
+            },
+            map = {
+                if (showNodes) Screen(wide = Wide.WORDS) {
+                    items(visible, key = { it.key }) { one -> ListRow(one.label, "${one.kindWords()} · ${words(one)}", { leave(one.key) }) }
+                } else DeskCanvas(here.company.name, visible, edges, selected, reset, graph::degree, tone, words, leave) {
+                    hidden = setOf("task")
+                    linksOff = emptySet()
+                    folds = null
+                    taskScope = "open"
+                    agentScope = "any"
+                    memoryScope = "all"
+                    taskLimit = 24
+                    memoryLimit = 120
+                    leave(null)
+                    reset++
+                }
+            },
+            panel = when {
+                filters -> ({ GraphPanel("Filters and key", null, { filters = false }) { Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(10.dp)) { choices() } } })
+                node != null -> ({
+                    GraphPanel(node.label, node.kindWords(), { leave(null) }) {
+                        StateWords(tone(node), words(node))
+                        if (node.kind == "agent" && node.detail.isNotBlank()) Note(node.detail)
+                        if (node.kind == "memory") Note(listOfNotNull(node.id, node.tags.takeIf { it.isNotEmpty() }?.joinToString(", ", "Tags: ")).joinToString("\n"))
+                        Actions(Modifier.padding(top = 12.dp)) {
+                            when (node.kind) {
+                                "company" -> OutlineButton("Open Today") { here.sections.open(Section.TODAY) }
+                                "team" -> OutlineButton("Open Team") { here.sections.open(Section.TEAM) }
+                                "agent" -> OutlineButton("Open agent") { here.go(AgentRoute(node.id)) }
+                                "task" -> OutlineButton("Open task") { here.go(TaskRoute(node.id)) }
+                                "memory" -> OutlineButton("Open page") { here.go(MemoryPageRoute(node.id)) }
+                                "project" -> OutlineButton("Open projects") { here.go(ProjectsRoute) }
+                            }
+                            if (foldNode != null) PlainButton(if (node.key in folded) "Unfold" else "Fold", onClick = foldNode)
+                        }
+                        Label("View", top = 16.dp)
+                        Segmented(listOf(Option(0, "All"), Option(1, "One step"), Option(2, "Two steps")), depth, { depth = it })
+                        NodeLinks(graph, node, linksOff, words) { leave(it) }
+                    }
+                })
+                else -> null
+            },
+        )
+    } else Screen(here.onBack) {
         item {
-            val who = "${countWord(agents.size)} ${if (agents.size == 1) "agent" else "agents"}"
-            val groups = if (teams.isEmpty()) "" else " and ${countWord(teams.size)} ${if (teams.size == 1) "team" else "teams"}"
-            val title = if (agents.isEmpty() && teams.isEmpty()) "${here.company.name} has no agents yet." else "${here.company.name} has $who$groups."
-            val active = if (working.isEmpty()) "Nobody is at work" else "${countWord(working.size).replaceFirstChar { it.uppercase() }} at work"
-            val needs = if (needing.isEmpty()) "nobody needs you" else "${countWord(needing.size)} ${if (needing.size == 1) "needs" else "need"} you"
-            Say(title, if (agents.isEmpty()) "Add an agent on Team and it shows here." else "$active, $needs.")
+            Say(title, sub)
             Input(query, { query = it }, "Search the graph", Modifier.padding(top = 12.dp), placeholder = "Search the graph")
             if (query.isNotBlank()) {
                 Note(if (results.isEmpty()) "Nothing here has that name." else "${results.size} ${if (results.size == 1) "match" else "matches"}")
@@ -130,20 +267,9 @@ internal fun GraphScreen(here: Here) {
             }
             Row(Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                 Chip("Filters", false, icon = Lucide.SlidersHorizontal, role = androidx.compose.ui.semantics.Role.Button) { filters = true }
-                graphKinds.forEach { (kind, label) ->
-                    val count = graph.nodes.count { it.kind == kind }
-                    val on = kind !in hidden
-                    Chip(label, on, Modifier.semantics { stateDescription = if (on) "Shown" else "Hidden" }, count = count, role = androidx.compose.ui.semantics.Role.Checkbox) {
-                        hidden = if (on) hidden + kind else hidden - kind
-                        depth = 0
-                    }
-                }
+                kinds()
             }
-            if (listOf(here.all.teams, here.all.agents, here.all.projects, here.all.tasks, memory).any { it.error != null }) {
-                Failed("Could not load part of the graph. What is missing here may still exist.", onRetry = {
-                    listOf(here.all.teams, here.all.agents, here.all.projects, here.all.tasks, memory).filter { it.error != null }.forEach { it.refresh() }
-                })
-            }
+            failed()
         }
         item {
             GraphCanvas(visible, edges, selected, reset, working, needing, ::pick)
@@ -157,33 +283,29 @@ internal fun GraphScreen(here: Here) {
         }
         node?.let {
             item {
-                val fold = if (node.key !in graph.foldable) null else {
-                    { folds = if (node.key in folded) folded - node.key else folded + node.key }
-                }
-                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, fold, ::pick)
+                GraphDetails(here, graph, node, linksOff, depth, { depth = it }, node.key in folded, foldNode, ::pick)
             }
         }
         item {
-            val counts = graphKinds.mapNotNull { (kind, label) ->
-                visible.count { it.kind == kind }.takeIf { it > 0 }?.let { "$it ${label.lowercase()}" }
-            }
             if (counts.isNotEmpty()) Note("Showing ${counts.joinToString(", ")}.")
-            if ("task" !in hidden && taskLimit < shownTasks.size && depth == 0) PlainButton("Show ${minOf(24, shownTasks.size - taskLimit)} more tasks") { taskLimit += 24 }
-            if (taskLimit > 24 && "task" !in hidden) PlainButton("Show fewer tasks") { taskLimit = 24 }
-            if ("memory" !in hidden && memoryLimit < shownMemory.size && depth == 0) PlainButton("Show ${minOf(120, shownMemory.size - memoryLimit)} more memory") { memoryLimit += 120 }
-            if (memoryLimit > 120 && "memory" !in hidden) PlainButton("Show fewer memory") { memoryLimit = 120 }
+            limits()
         }
     }
-    if (filters) Sheet("Filters", { filters = false }, out = { PlainButton("Close") { filters = false } }, main = {}) {
-        Select("Agents", listOf(Option("any", "Any status"), Option("you", "Needs you"), Option("working", "Working"), Option("paused", "Paused"), Option("idle", "Idle")), agentScope, { agentScope = it })
-        Select("Tasks", listOf(Option("open", "Open"), Option("you", "Waiting on you"), Option("running", "Running"), Option("blocked", "Blocked"), Option("unassigned", "Unassigned"), Option("finished", "Finished"), Option("all", "All")), taskScope, { taskScope = it })
-        Select("Memory folder", listOf(Option("all", "All memory")) + memoryFolders.map { Option(it.key, it.value) } + Option("teams", "Team memory"), memoryScope, { memoryScope = it })
-        if (graph.foldable.isNotEmpty()) Actions {
-            if (folded.isNotEmpty()) PlainButton("Unfold all") { folds = emptySet() }
-            if (folded != graph.foldable) PlainButton("Fold all") { folds = graph.foldable }
+    if (filters && !Zh.desk) Sheet("Filters", { filters = false }, out = { PlainButton("Close") { filters = false } }, main = {}) { choices() }
+}
+
+/** What the search found, under its field. The field keeps the focus, so Enter takes the first one. */
+@Composable
+private fun Results(found: List<CompanyNode>, words: (CompanyNode) -> String, pick: (String) -> Unit, close: () -> Unit) {
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 42.dp.roundToPx() }
+    androidx.compose.ui.window.Popup(offset = androidx.compose.ui.unit.IntOffset(0, gap), onDismissRequest = close) {
+        Column(Modifier.width(320.dp).background(Zh.colors.raised, CardShape).border(1.dp, Zh.colors.line, CardShape).padding(8.dp)) {
+            Note(
+                if (found.isEmpty()) "Nothing here has that name." else if (found.size > 8) "The first 8 of ${found.size} matches" else "${found.size} ${if (found.size == 1) "match" else "matches"}",
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            found.take(8).forEach { ListRow(it.label, "${it.kindWords()} · ${words(it)}", { pick(it.key) }, line = false) }
         }
-        Label("Links")
-        LINK_WORDS.forEach { (kind, words) -> Check(words.key, kind !in linksOff, { linksOff = if (it) linksOff - kind else linksOff + kind }) }
     }
 }
 
