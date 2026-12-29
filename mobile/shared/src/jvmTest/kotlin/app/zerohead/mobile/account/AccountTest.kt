@@ -460,7 +460,7 @@ class AccountTest {
         val held = phone.member!!.state.value.list
         for (lie in listOf<(JsonObject) -> JsonObject>({ it.with("list", null).with("entries", null) }, { it.with("account_id", "somebody") }, { it.with("entries", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("!!")))) })) {
             service.lie = { path, answer -> if (path == "GET /v1/trust") lie(answer) else answer }
-            runCatching { phone.member!!.sync() }
+            val _ = runCatching { phone.member!!.sync() }
             assertEquals(held, phone.member!!.state.value.list)
             assertEquals(Standing.IN, phone.member!!.state.value.standing)
         }

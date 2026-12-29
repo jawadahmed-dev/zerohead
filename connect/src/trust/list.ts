@@ -244,6 +244,14 @@ export class TrustList {
   /** A server that is here already moves: its new entry takes the place of the old one. */
   private addHost(record: HostRecord, addedAt: number): void {
     if (record.app !== null && !this.device(record.app)) throw new TrustError("unknown_target");
+    const known = this.hosts.find(
+      (host) =>
+        host.serverId === record.serverId &&
+        host.computerId === record.computerId &&
+        host.hostKey === record.hostKey &&
+        host.epoch === record.epoch,
+    );
+    if (known) return this.changeHost(known, record);
     const last = this.epochs.get(record.serverId);
     // A list that begins again does not know the epochs of the one before, so the first may be
     // any but 0.
@@ -255,5 +263,19 @@ export class TrustList {
     this.epochs.set(record.serverId, record.epoch);
     this.hosts = this.hosts.filter((host) => host.serverId !== record.serverId);
     this.hosts.push({ ...record, addedAt });
+  }
+
+  /**
+   * The same computer, named again: an app joins a zerohead that was there before it, and both are
+   * one installation from then on. An app that is still in the list keeps what it set up.
+   */
+  private changeHost(known: TrustHost, record: HostRecord): void {
+    if (known.app === record.app && known.name === record.name && known.platform === record.platform) {
+      throw new TrustError("no_change");
+    }
+    if (known.app !== record.app && known.app !== null && this.device(known.app)) {
+      throw new TrustError("not_allowed");
+    }
+    this.hosts = this.hosts.map((host) => (host === known ? { ...record, addedAt: known.addedAt } : host));
   }
 }
