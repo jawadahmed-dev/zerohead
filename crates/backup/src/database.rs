@@ -29,6 +29,18 @@ const PRIVATE: &str = "
     UPDATE composio_config SET triggers_on=0,triggers_since=NULL,webhook_subscription_id=NULL,webhook_secret_sealed=NULL;
 ";
 
+fn clear_local_data(db: &Connection) -> Result<()> {
+    db.execute_batch(PRIVATE)?;
+    // A disputed list and the rejected heads are device data too. Older snapshots
+    // and the minimal account stand-in have neither table.
+    for table in ["trust_branch", "trust_rejected"] {
+        if db.table_exists(Some("main"), table)? {
+            db.execute(&format!("DELETE FROM {table}"), [])?;
+        }
+    }
+    Ok(())
+}
+
 fn strings(db: &Connection, sql: &str) -> Result<Vec<String>> {
     let mut stmt = db.prepare(sql)?;
     Ok(stmt
@@ -67,7 +79,7 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
         &dest.join("instance.sqlite"),
         progress,
     )?;
-    db.execute_batch(PRIVATE)?;
+    clear_local_data(&db)?;
     db.execute_batch("VACUUM")?;
     let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
     for id in &ids {
@@ -171,7 +183,7 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         ..Default::default()
     };
     let db = verified(&instance)?;
-    db.execute_batch(PRIVATE)?;
+    clear_local_data(&db)?;
     attachments(&db, info, None)?;
     list.whatsapp = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_bridges WHERE platform='whatsapp')",
@@ -247,4 +259,23 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
     )?;
     drop(store);
     Ok(())
+}
+
+#[test]
+fn alternate_device_lists_do_not_travel() {
+    let root = tempfile::tempdir().unwrap();
+    drop(Store::open(root.path()).unwrap());
+    let db = Connection::open(root.path().join("instance.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS trust_branch(number INTEGER PRIMARY KEY, entry BLOB, created_at INTEGER);
+         CREATE TABLE IF NOT EXISTS trust_rejected(hash TEXT PRIMARY KEY);
+         INSERT INTO trust_branch VALUES (1,x'00',1);
+         INSERT INTO trust_rejected VALUES ('head');",
+    ).unwrap();
+    clear_local_data(&db).unwrap();
+    for name in ["trust_branch", "trust_rejected"] {
+        let sql = format!("SELECT count(*) FROM {name}");
+        let count: i64 = db.query_row(&sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
 }
