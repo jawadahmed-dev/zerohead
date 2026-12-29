@@ -55,7 +55,7 @@ private fun json(value: Any?): JsonElement = when (value) {
  */
 internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     class Device(val id: String, val keyId: String, val name: String, val hash: String, val before: Boolean = false, var seen: Long? = null, var gone: Boolean = false)
-    class Host(val id: String, val name: String, val key: String, val credential: String, val serverId: String?, var waiting: Boolean = false)
+    class Host(val id: String, val name: String, val key: String, val credential: String, val serverId: String?, var waiting: Boolean = false, var rejoin: Boolean = false)
     class Approval(
         val id: String, val ticket: String, val commitment: String, val kind: String, val name: String, val platform: String, val by: String,
         var state: String = "waiting", var random: String? = null, var listId: String? = null, var head: String? = null, var approver: Device? = null,
@@ -96,6 +96,9 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     /** No request to this path arrives. */
     var block: String? = null
     var down = false
+
+    /** It has lost every credential of a device, and says a plain 401. */
+    var unknown = false
     private var next = 0
 
     val engine = MockEngine { request ->
@@ -125,6 +128,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     private fun JsonObject.word(name: String): String = this[name]?.jsonPrimitive?.content ?: throw Refused(400, "invalid_request")
 
     private suspend fun device(token: String?): Device? {
+        if (unknown) return null
         val hash = credentialHash(token ?: return null)
         val device = devices.firstOrNull { it.hash == hash } ?: return null
         if (device.gone) throw Refused(401, "device_removed")
@@ -152,7 +156,14 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
 
     private fun head() = list?.let { of("id" to it.id, "head" to it.head, "count" to it.size) }
 
-    private fun installations(list: TrustList) = list.devices.size + list.hosts.count { host -> host.record.app?.let(list::device) == null }
+    /** Every computer, and every app without one (§18.4). */
+    private fun installations(list: TrustList) = list.hosts.size + list.devices.count { device -> list.hosts.none { it.record.app == device.id } }
+
+    /** Which app each computer vouched for (§18.5). */
+    val vouched = mutableMapOf<String, String>()
+
+    /** Why entries are refused, whatever they say. */
+    var refuseWith: String? = null
 
     /** All or none, with the limit where one is added. */
     private suspend fun add(given: List<String>, allowed: (Body) -> Boolean, signer: String?, signed: Boolean = true): TrustList {
@@ -165,6 +176,11 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
             if (signer != null && entry.signer != signer) throw Refused(400, "entry_refused")
             if (entry.previous != held.head) throw Refused(409, "list_moved", of("list" to head()))
             val after = if (signed) held.add(bytes) else held.propose(entry)
+            refuseWith?.let { throw Refused(400, "entry_refused", of("reason" to it)) }
+            (entry.body as? Body.Host)?.host?.takeIf { it.app != null && held.host(it.computerId) != null }?.let {
+                if (vouched[it.computerId] != it.app) throw Refused(400, "entry_refused", of("reason" to "computer_did_not_agree"))
+                if (signed) vouched -= it.computerId
+            }
             val grows = installations(after) > installations(held)
             if (grows && installations(after) > maxDevices) throw Refused(403, "plan_limit_exceeded", of("resource" to "device", "limit" to maxDevices, "current" to installations(held)))
             held = after
@@ -193,6 +209,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         val (_, entry, hash) = checkNotNull(restart)
         restart = null
         devices.forEach { it.gone = true }
+        computers.forEach { it.waiting = true; it.rejoin = true }
         approval = null
         begin(entry, TrustList.start(entry.fromBase64Url()), hash)
     }
@@ -280,8 +297,8 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
         }
         if (path.startsWith("DELETE /v1/computers/")) {
             val id = path.substringAfterLast('/')
-            if (id != "me") approver(token)
-            if (!computers.removeAll { it.waiting && if (id == "me") it.credential == token else it.id == id }) throw Refused(404, "computer_not_found")
+            if (id != "me") if (list == null) session(token) else approver(token)
+            if (!computers.removeAll { (it.waiting || list == null) && if (id == "me") it.credential == token else it.id == id }) throw Refused(404, "computer_not_found")
             return of("removed" to true)
         }
         return when (path) {
@@ -322,6 +339,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                 session(token)
                 if (body.word("currentPassword") != password) throw Refused(400, "INVALID_PASSWORD")
                 password = body.word("newPassword")
+                restart = null
                 of("ok" to true)
             }
             "POST /v1/sign-in/exchange" -> {
@@ -370,7 +388,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                     if (entries.first() != entry) throw Refused(409, "list_exists")
                     return of("device" to null, "list" to head())
                 }
-                if (computers.any { !it.waiting }) throw Refused(403, "computer_credential_needed")
+                if (computers.any { !it.waiting } && computers.none { it.credential == (body["computer_credential"] as? JsonPrimitive)?.content }) throw Refused(403, "computer_credential_needed")
                 begin(entry, TrustList.start(entry.fromBase64Url()), hash)
                 of("device" to of("id" to devices.last().id), "list" to head())
             }
@@ -413,10 +431,11 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                 device.gone = true
                 of("removed" to true)
             }
+            "GET /v1/computers/me" -> of("computer" to (computers.firstOrNull { it.credential == token } ?: throw Refused(401, "unauthenticated")).let { of("id" to it.id, "name" to it.name) })
             "GET /v1/computers" -> {
                 if (token !in sessions) member(token)
                 if (waiting) approver(token)
-                of("computers" to computers.filter { it.waiting == waiting }.map { of("id" to it.id, "name" to it.name, "online" to online, "last_seen_at" to now - 60_000) })
+                of("computers" to computers.filter { it.waiting == waiting }.map { of("id" to it.id, "name" to it.name, "online" to online, "last_seen_at" to now - 60_000, "state" to if (it.rejoin) "rejoin" else if (it.waiting) "waiting" else "active") })
             }
             "POST /v1/computers" -> {
                 if (token !in sessions) member(token)
@@ -465,11 +484,12 @@ internal class StandInHost(private val service: StandInConnect, val id: String, 
 
     /** How many entries each `trust.follow` had. */
     val told = mutableListOf<Int>()
-    val computer = TableComputer(answers)
 
     suspend fun open(agreeKey: ByteArray, computerKey: ByteArray, hello: Hello): MessageChannel {
         hellos += hello
         val why = refusal(agreeKey, computerKey, hello)
+        // A connection of its own each time, as a real one is.
+        val computer = TableComputer(answers)
         return if (why == null) object : MessageChannel by computer {
             override suspend fun send(text: String) {
                 val request = Json.parseToJsonElement(text).jsonObject

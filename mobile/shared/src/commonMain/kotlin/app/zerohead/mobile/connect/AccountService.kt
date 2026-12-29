@@ -244,17 +244,21 @@ class AccountService(private val http: ConnectHttp) {
         return RegisteredComputer(answer.getValue("computer").jsonObject.getValue("id").read(), answer.getValue("credential").read())
     }
 
-    /** Computers that were registered and that nobody approved yet. Only a device that may approve sees them. */
+    /** Computers that wait to be approved, or are left over from a list before. Only a device that may approve sees them. */
     suspend fun waitingComputers(credential: String): List<ConnectComputer> = get("/v1/computers?waiting=1", credential).jsonObject.getValue("computers").read()
 
-    suspend fun discardComputer(credential: String, id: String) {
-        ask(HttpMethod.Delete, "/v1/computers/${id.encodeURLPathPart()}", credential)
+    /** One of those. Before there is a list a session may do it too, with any computer. */
+    suspend fun discardComputer(token: String, id: String) {
+        ask(HttpMethod.Delete, "/v1/computers/${id.encodeURLPathPart()}", token)
     }
 
     /** With the credential of a computer that was registered here and is not wanted after all. */
     suspend fun discardComputer(computerCredential: String) {
         ask(HttpMethod.Delete, "/v1/computers/me", computerCredential)
     }
+
+    /** Which computer a credential of its own is for. */
+    suspend fun ownComputer(computerCredential: String): ConnectComputer = get("/v1/computers/me", computerCredential).jsonObject.getValue("computer").read()
 
     internal suspend fun accessPass(credential: String, deviceId: String, computerId: String): String =
         post("/v1/computers/${computerId.encodeURLPathPart()}/access-pass", credential) { put("device_id", deviceId) }.jsonObject.getValue("token").read()

@@ -136,7 +136,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("I have read it", enabled = !work.busy) { work.run { member.putBranchAway() } }
         }
         restart != null -> Line(
-            "Somebody asked to start your list of devices again${restart.deviceName?.let { " on ${shown(it)}" }.orEmpty()}. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it and change your password.", work.error,
+            "Somebody asked to start your list of devices again${restart.deviceName?.let { " on ${shown(it)}" }.orEmpty()}. It happens on ${dayWords(restart.at, time = true)}. If it was not you, stop it${if (state.mayApprove) " here" else " on a device that can approve others"}, or set a new password, which stops it too.", work.error,
         ) {
             if (state.mayApprove) Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopRestart(member.credential); member.sync() } } }
         }

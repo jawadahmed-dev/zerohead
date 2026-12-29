@@ -119,7 +119,7 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
     if (platform.noun == "phone") TextLink("I have a pairing code from an older zerohead") { go(PAIR) }
-    if (hasOld) PlainButton("Go back to your computer", icon = Lucide.ArrowLeft) { work.run { account.start() } }
+    if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }
 }
 
 /** A new password with a code that is sent to the address, for who forgot it or never had one. */

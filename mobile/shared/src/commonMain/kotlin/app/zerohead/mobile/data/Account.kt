@@ -154,6 +154,8 @@ class Account(
             val entering = platform.saved<SavedEntering>(ENTERING)
             val saved = platform.saved<SignIn>(SIGN_IN)
             when {
+                // Signing in again, and the keys of the time before are still there.
+                membership != null && entering != null -> enter(entering)
                 membership != null -> {
                     join(Member(platform, connect, membership, membership.list(), now))
                     goHome(membership.computerId)
@@ -196,7 +198,19 @@ class Account(
     }
 
     /** Whether there is an older sign-in to go back to. */
-    suspend fun hasOld(): Boolean = member == null && platform.saved<SignIn>(SIGN_IN) != null
+    suspend fun hasOld(): Boolean = member == null && (platform.saved<SignIn>(SIGN_IN) != null || platform.saved<SavedMembership>(MEMBERSHIP) != null)
+
+    /**
+     * The service does not take this device any more and showed no order for it. The person signs in once
+     * more, and until this device gets new keys everything it had stays, so there is a way back.
+     */
+    suspend fun signInAgain() = stay {
+        val gone = checkNotNull(member).state.value.run { standing == Standing.REMOVED || standing == Standing.CLOSED || saidRemoved }
+        if (gone) return@stay forgetMember()
+        close()
+        forgetScreens()
+        stage = Stage.SignedOut
+    }
 
     /** Stops signing in. A phone with an older sign-in goes back to it. */
     suspend fun stopEntering() = stay {
@@ -221,8 +235,7 @@ class Account(
     /** Signed out before this device was let in, for example with **This was not me** on another one. */
     private suspend fun sessionOver() {
         platform.save<SavedEntering>(ENTERING, null)
-        platform.accountKeys.delete()
-        platform.signingKeys.delete()
+        platform.forgetKeys()
         notice = "You were signed out before this device was approved. If you did not do that, sign in and change your password."
         start()
     }
@@ -387,13 +400,17 @@ class Account(
         platform.secrets.clear()
         platform.accountKeys.delete()
         platform.signingKeys.delete()
+        forgetScreens()
+        stage = Stage.SignedOut
+    }
+
+    private fun forgetScreens() {
         member = null
         approver = null
         channels = null
         newCode = null
         showing = false
         looking = false
-        stage = Stage.SignedOut
     }
 
     /** Opens [computerId], or the only one there is, or the list of them. */

@@ -50,6 +50,12 @@ sealed interface EnterStep {
     /** From before there were lists, and only a computer of it may begin one, or a week of waiting (§18.3, §18.6). */
     data object NeedsComputer : EnterStep
 
+    /**
+     * Before the first list of an older account, on one of its computers: these are linked to it already. The
+     * person says that they know them all, or removes one.
+     */
+    data class KnownComputers(val computers: List<ConnectComputer>) : EnterStep
+
     /** The list begins again at [at], unless one of the old devices stops it. */
     data class Restarting(val at: Long) : EnterStep
 
@@ -82,6 +88,7 @@ class Entering internal constructor(
     /** The keys of this device, made once and used for the one thing that lets it in. */
     private var fresh: FreshDevice? = null
     private var agreed = false
+    private var knows = false
 
     /** A desktop that also runs a zerohead offers both in one step. One that is in the list already always joins. */
     var withComputer = false
@@ -116,6 +123,8 @@ class Entering internal constructor(
      */
     private suspend fun keys(why: String): FreshDevice? {
         fresh?.let { return it }
+        // A sign-in this device had before ends here, and not earlier: its keys go now.
+        platform.save<SavedMembership>(MEMBERSHIP, null)
         // What an earlier try left would say how the old key asks.
         platform.signingKeys.delete()
         val with = platform.signingKeys.asks()
@@ -137,12 +146,30 @@ class Entering internal constructor(
             null
         }
         val computers = if (page?.list == null) service.computers(session.token) else emptyList()
-        if (page == null || (page.list == null && computers.isNotEmpty())) return onOld(session, computers)
+        val proof = if (page != null && computers.isNotEmpty()) platform.beside?.linkCredential(service.address) else null
+        if (page == null || (page.list == null && computers.isNotEmpty() && proof == null)) return onOld(session, computers)
         if (!service.me(session.token).user.emailConfirmed && service.options().emailCodes) {
             _step.value = EnterStep.ConfirmEmail(email)
             return
         }
-        if (page.list == null) start(page.accountId) else approve(null)
+        if (page.list != null) return approve(null)
+        if (computers.isNotEmpty() && !knows) {
+            _step.value = EnterStep.KnownComputers(computers)
+            return
+        }
+        start(page.accountId, proof)
+    }
+
+    /** The person knows every computer that is linked. */
+    suspend fun knowComputers() {
+        knows = true
+        begin()
+    }
+
+    /** Only before there is a list. Afterwards it takes an entry. */
+    suspend fun removeComputer(id: String) {
+        service.discardComputer(session.token, id)
+        begin()
     }
 
     suspend fun sendEmailCode() = service.sendEmailCode(session)
@@ -154,14 +181,14 @@ class Entering internal constructor(
 
     // The first device
 
-    private suspend fun start(accountId: String) {
+    private suspend fun start(accountId: String, proof: String?) {
         val why = "Make this ${platform.noun} your first device"
         val mine = keys(why) ?: return
         val made = freshCode(accountId)
         val entry = TrustList.first(now(), Body.Start(accountId, service.address, mine.record, made.key)).sign(mine.key)
         TrustList.start(entry)
         code = made.words
-        goOn(Begun(Begun.Kind.START, listOf(entry.toBase64Url()), newCredential(), keyId(mine.key.publicKey), made.key))
+        goOn(Begun(Begun.Kind.START, listOf(entry.toBase64Url()), newCredential(), keyId(mine.key.publicKey), made.key, proof = proof))
     }
 
     // Another device
@@ -216,7 +243,7 @@ class Entering internal constructor(
             }
             plan(keyId(key.publicKey), Body.Recover(mine.record, lost.filter { list.device(it) != null }, made.key))
             // The zerohead beside this app may be one that a lost app had.
-            val beside = runCatching { platform.beside?.offer(service.address) }.getOrNull()?.let { joined(list, it) }?.takeIf { it.app == null || planned.device(it.app) == null }
+            val beside = runCatching { platform.beside?.offer(service.address, self) }.getOrNull()?.let { joined(list, it) }?.takeIf { it.app == null || planned.device(it.app) == null }
             if (beside != null) plan(self, Body.Host(beside.copy(app = self)))
             val going = list.hosts.map { it.record }.filter { it.app in lost && it.computerId != beside?.computerId }.map { it.computerId }
             val now = going.take(MOST - payloads.size)
@@ -301,8 +328,7 @@ class Entering internal constructor(
             val _ = runCatching { service.signOut(session) }
         }
         platform.save<SavedEntering>(ENTERING, null)
-        platform.accountKeys.delete()
-        platform.signingKeys.delete()
+        platform.forgetKeys()
     }
 
     /** Sends what was begun, or finds out what became of it. */
@@ -313,7 +339,7 @@ class Entering internal constructor(
         val entries = begun.entries.map { it.fromBase64Url() }
         try {
             if (!known(begun)) when (begun.kind) {
-                Begun.Kind.START -> service.start(session, entries.single(), begun.credential)
+                Begun.Kind.START -> service.start(session, entries.single(), begun.credential, begun.proof)
                 Begun.Kind.RECOVER -> service.recover(session, entries, begun.credential)
                 Begun.Kind.RESTART -> {
                     val waiting = if (emailCode != null) service.restart(session, emailCode, entries.single(), begun.credential) else service.list(session.token).let { page ->

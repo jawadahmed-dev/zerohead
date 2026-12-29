@@ -26,9 +26,12 @@ import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.either
 import app.zerohead.mobile.account.noun
+import app.zerohead.mobile.account.shown
+import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
+import app.zerohead.mobile.lib.relativeTime
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.Alert
 import app.zerohead.mobile.parts.AlertTone
@@ -40,6 +43,7 @@ import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.PlainButton
+import app.zerohead.mobile.parts.SettingRow
 import app.zerohead.mobile.parts.Spinner
 import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
@@ -79,10 +83,11 @@ fun EnterScreens(account: Account, platform: Platform, entering: Entering) {
             var gone by rememberSaveable { mutableStateOf(false) }
             if (gone) StartAgain(account, entering) else TextLink("I no longer have that computer") { gone = true }
         }
+        is EnterStep.KnownComputers -> KnownComputersScreen(account, platform, entering, now.computers, leave)
         is EnterStep.Restarting -> RestartingScreen(account, entering, now.at, leave)
         EnterStep.Stopped -> Frame("zerohead", "Signing in", entering.email, leave) {
             Card(pad = 20.dp) {
-                Head("Starting again was stopped", "One of your devices stopped it, so your list of devices is as it was. Get this ${platform.noun} approved there, or use your recovery code.")
+                Head("Starting again was stopped", "One of your devices or a new password stopped it, so your list of devices is as it was. Get this ${platform.noun} approved there, or use your recovery code.")
                 val again = rememberWork { it.accountTrouble() }
                 Button("Go on", kind = ButtonKind.PRIMARY, enabled = !again.busy) { again.run { account.stay { entering.begin() } } }
             }
@@ -193,6 +198,20 @@ private fun ProtectScreen(account: Account, platform: Platform, entering: Enteri
     if (step.words != null) Note("Nothing was changed on this ${platform.noun} or in your account.")
 }
 
+/** An older account gets its first list. Whoever had only the password could have linked a computer before. */
+@Composable
+private fun KnownComputersScreen(account: Account, platform: Platform, entering: Entering, computers: List<ConnectComputer>, leave: () -> Unit) = Frame("zerohead", "Signing in", entering.email, leave) {
+    val work = rememberWork { it.accountTrouble() }
+    Card(pad = 20.dp) {
+        Head("Do you know these computers?", "They are linked to your account from before. This ${platform.noun} becomes your first device, and it approves the others. Remove what you do not know.")
+        for (computer in computers) SettingRow(shown(computer.name), computer.lastSeenAt?.let { "last seen ${relativeTime(it, Clock.System.now().toEpochMilliseconds())}" } ?: "Not seen yet") {
+            Button("Remove", enabled = !work.busy) { work.run { account.stay { entering.removeComputer(computer.id) } } }
+        }
+        work.error?.let { Alert(it) }
+        Button("I know them all", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy) { work.run { account.stay { entering.knowComputers() } } }
+    }
+}
+
 @Composable
 internal fun Waits(words: String) = Row(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
     Spinner(color = Zh.colors.textSecondary)
@@ -215,7 +234,7 @@ private fun RestartingScreen(account: Account, entering: Entering, at: Long, lea
         Card(pad = 20.dp) {
             Head(
                 "Your new list begins on ${dayWords(at, time = true)}",
-                "One of your devices was used not long ago, so there is time to stop this until then. Every device of your account and your email were told.",
+                "One of your devices was used not long ago, so there is time to stop this until then, on a trusted device or with a new password. Every device of your account and your email were told.",
             )
             Note("After that this is your only device. Someone has to sit at each of your computers and press Trust the new list there. Until then they do not open for it.")
             work.error?.let { Alert(it) }

@@ -52,7 +52,7 @@ enum class Standing {
     /** The account was deleted by one of its devices. */
     CLOSED,
 
-    /** The service no longer takes this device and shows no order for it. */
+    /** The service no longer takes this device and shows no order for it. Nothing is wiped for that. */
     SIGNED_OUT,
 
     /** The service has another list for the account. This device does not take it by itself. */
@@ -71,6 +71,8 @@ data class MemberState(
     val saved: SavedMembership,
     val list: TrustList,
     val standing: Standing = Standing.IN,
+    /** The service said that this device was removed, and not only that it does not know it. */
+    val saidRemoved: Boolean = false,
     val restart: Waiting? = null,
     val deletion: Waiting? = null,
     /** The plan and what is used of it. Null until the service said it. */
@@ -218,22 +220,26 @@ class Member internal constructor(
      * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
      */
     suspend fun addComputer(beside: ServerBeside) {
-        val offer = beside.offer(service.address)
+        val offer = beside.offer(service.address, self)
         if (joined(state.value.list, offer) != null) {
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
-        val computer = service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name))
-        val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.id, offer.epoch, recordName(offer.name), offer.platform, self)
+        // From before there were lists it has its place at the service already.
+        val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it) }?.takeIf { state.value.list.host(it.computerId) == null }
+        val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
+        val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.computerId, offer.epoch, recordName(offer.name), offer.platform, self)
         // Kept first, because the service says a computer's credential once.
-        lock.withLock { keep { it.copy(attach = SavedAttach(computer.id, computer.credential)) } }
+        lock.withLock { keep { it.copy(attach = computer) } }
         try {
-            change("Add this computer") { list -> if (list.host(computer.id) == null) listOf(hostEntry(list, record)) else emptyList() }
+            change("Add this computer") { list -> if (list.host(computer.computerId) == null) listOf(hostEntry(list, record)) else emptyList() }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             if (state.value.saved.sent == null) {
                 lock.withLock { keep { it.copy(attach = null) } }
-                val _ = runCatching { service.discardComputer(computer.credential) }
+                if (linked == null) {
+                    val _ = runCatching { service.discardComputer(computer.credential) }
+                }
             }
             throw error
         }
@@ -341,10 +347,10 @@ class Member internal constructor(
                 } else break
             }
             // What the service said before without an order is over.
-            _state.update { judged(it.copy(standing = Standing.IN)) }
+            _state.update { judged(it.copy(standing = Standing.IN, saidRemoved = false)) }
         } catch (error: ServiceError) {
             when (error.status) {
-                401 -> _state.update { if (it.standing == Standing.IN) it.copy(standing = Standing.SIGNED_OUT) else it }
+                401 -> _state.update { if (it.standing == Standing.IN) it.copy(standing = Standing.SIGNED_OUT, saidRemoved = error.code == "device_removed") else it }
                 410 -> readEnd(error)
                 else -> throw error
             }

@@ -124,7 +124,7 @@ internal fun StartAgain(account: Account, entering: Entering) = Card(pad = 20.dp
     var sent by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     Head("Start again with an empty list", "All your devices are signed out. Your computers keep everything on them and go on working, but each one has to accept the new list on its own screen.")
-    Note("If one of your devices was used in the last 30 days, this waits for 7 days. Your devices and your email are told, and a trusted device can stop it.")
+    Note("If one of your devices was used in the last 30 days, this waits for 7 days. Your devices and your email are told, and a trusted device or a new password stops it.")
     fun send() = work.run {
         entering.sendRestartCode()
         sent = true

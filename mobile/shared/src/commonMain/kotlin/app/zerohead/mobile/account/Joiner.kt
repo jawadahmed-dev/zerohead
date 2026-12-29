@@ -147,6 +147,10 @@ class Joiner internal constructor(
         keep(join)
         matched = true
         _state.update { it.copy(step = JoinStep.MATCHED) }
+        // What the computer beside this app said for it holds for ten minutes. The approval begins now.
+        if (join.computer == null && Offer.parse(join.offer.fromBase64Url()).host != null) {
+            val _ = runCatching { platform.beside?.offer(service.address, keyId(device.signKey.fromHex())) }
+        }
         try {
             service.confirm(join.ticket)
         } catch (error: CancellationException) {
@@ -177,8 +181,8 @@ class Joiner internal constructor(
         val id = keyId(device.signKey.fromHex())
         var computer: SavedAttach? = null
         val beside = platform.beside
-        val said = if (withComputer) checkNotNull(beside).offer(service.address) else try {
-            beside?.offer(service.address)
+        val said = if (withComputer) checkNotNull(beside).offer(service.address, id) else try {
+            beside?.offer(service.address, id)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

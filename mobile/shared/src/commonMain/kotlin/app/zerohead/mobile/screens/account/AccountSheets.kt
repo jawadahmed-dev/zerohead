@@ -54,12 +54,15 @@ internal sealed interface AccountSheet {
     data object NewCode : AccountSheet
     data object SignOut : AccountSheet
     data object Delete : AccountSheet
+
+    /** After a removal: whoever has that device may know the password too. */
+    data class Removed(val name: String) : AccountSheet
     data class Remove(val one: Installation) : AccountSheet
     data class RemoveOld(val device: ServiceDevice) : AccountSheet
 }
 
 @Composable
-internal fun AccountSheets(account: Account, platform: Platform, member: Member, sheet: AccountSheet?, onClose: () -> Unit) {
+internal fun AccountSheets(account: Account, platform: Platform, member: Member, sheet: AccountSheet?, onNext: (AccountSheet) -> Unit, onClose: () -> Unit) {
     when (sheet) {
         null -> Unit
         AccountSheet.Password -> Sheet("Your password", onClose, out = { PlainButton("Close", onClick = onClose) }) { ChangePassword(account, member, onClose) }
@@ -72,7 +75,11 @@ internal fun AccountSheets(account: Account, platform: Platform, member: Member,
         }
         AccountSheet.SignOut -> SignOutSheet(account, platform, member, onClose)
         AccountSheet.Delete -> DeleteSheet(account, platform, member, onClose)
-        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose)
+        is AccountSheet.Remove -> RemoveSheet(account, member, sheet.one, onClose) { onNext(AccountSheet.Removed(shown(sheet.one.name))) }
+        is AccountSheet.Removed -> ConfirmSheet(
+            "${sheet.name} is out", "If it was lost or stolen, set a new password too. Other sign-ins to your account were ended already, and your devices stay as they are.",
+            "Set a new password", onClose, out = "Not now",
+        ) { onNext(AccountSheet.Password) }
         is AccountSheet.RemoveOld -> RemoveOldSheet(account, platform, member, sheet.device, onClose)
     }
 }
@@ -117,7 +124,7 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
 }
 
 @Composable
-private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit) {
+private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val name = shown(one.name)
     val state = member.state.value
@@ -136,7 +143,7 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
             OutlineButton("Remove", enabled = !work.busy) {
                 work.run {
                     account.stay { member.remove(going.mapNotNullTo(mutableSetOf()) { it.device?.id }, removed, stop) }
-                    onClose()
+                    onRemoved()
                 }
             }
         },

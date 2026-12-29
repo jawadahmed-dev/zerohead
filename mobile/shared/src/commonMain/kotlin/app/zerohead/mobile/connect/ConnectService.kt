@@ -25,6 +25,8 @@ data class ConnectComputer(
     val name: String,
     @SerialName("last_seen_at") val lastSeenAt: Long? = null,
     val online: Boolean = false,
+    /** `waiting` or `rejoin` for one that nobody approved. Only asked for with those. */
+    val state: String? = null,
 )
 
 @Serializable

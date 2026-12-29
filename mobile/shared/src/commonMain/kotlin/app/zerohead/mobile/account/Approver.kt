@@ -69,7 +69,7 @@ data class RequestState(
     val moves: String? = null,
     /** An app that goes in any case, because the new one is on the same computer. */
     val instead: String? = null,
-    /** It is one more of what the account may have. */
+    /** It would be one more of what the account may have, so on a full one another has to go. */
     val oneMore: Boolean = true,
     val words: String? = null,
     /** Somebody may be between the devices. */
@@ -240,11 +240,10 @@ class Approver internal constructor(private val member: Member, private val pace
         // An app that is still in the list keeps its zerohead, so another one on that computer replaces it.
         val instead = before?.app?.takeIf { joins && it != id }?.let(list::device)
         if (instead?.id == self) throw AccountProblem("It is on the same computer as this app, so it was not let in. Use this one.")
-        val devices = list.devices.mapTo(mutableSetOf()) { it.id }.also { all ->
-            id?.let(all::add)
-            instead?.let { all -= it.id }
-        }
-        val apps = list.hosts.filter { it.record != before }.map { it.record.app } + listOfNotNull(host).map { it.app }
+        val devices = list.devices.mapTo(mutableSetOf()) { it.id }
+        val apps = list.hosts.map { it.record.app }
+        val devicesAfter = devices + listOfNotNull(id) - listOfNotNull(instead?.id).toSet()
+        val appsAfter = list.hosts.filter { it.record != before }.map { it.record.app } + listOfNotNull(host).map { it.app }
         return request.copy(
             step = RequestStep.COMPARE,
             name = shown(device?.name ?: checkNotNull(host).name),
@@ -254,7 +253,8 @@ class Approver internal constructor(private val member: Member, private val pace
             joins = before?.name?.takeIf { joins }?.let(::shown),
             moves = before?.name?.takeIf { !joins }?.let(::shown),
             instead = instead?.record?.name?.let(::shown),
-            oneMore = devices.size + apps.count { it == null || it !in devices } > member.state.value.installations.size,
+            // Whether it is one more, by the rule of §18.4. How many there are is only the service's to say.
+            oneMore = counted(devicesAfter, appsAfter) > counted(devices, apps),
             number = approvalNumber(checkNotNull(shown.bytes.bytesOrNull()), checkNotNull(shown.random.bytesOrNull()), ApprovalAnswer(mine.random.toHex(), mine.listId, mine.head, mine.approver)),
         )
     }
@@ -298,7 +298,11 @@ class Approver internal constructor(private val member: Member, private val pace
             if ((error as? ServiceError)?.code in listOf("approval_expired", "approval_not_found")) return stop(error.accountTrouble())
             // Nothing was signed, or nobody took it. The person decides again.
             decision = null
-            _state.update { it?.copy(step = RequestStep.COMPARE, words = error.accountTrouble()) }
+            val full = (error as? ServiceError)?.code == "plan_limit_exceeded"
+            if (full) {
+                val _ = runCatching { member.refresh() }
+            }
+            _state.update { it?.copy(step = RequestStep.COMPARE, words = error.accountTrouble(), oneMore = it.oneMore || full) }
         }
     }
 
@@ -326,6 +330,9 @@ class Approver internal constructor(private val member: Member, private val pace
     }
 
     private companion object {
+        /** Every computer, and every app without one. */
+        fun counted(devices: Set<Hex>, apps: List<Hex?>) = apps.size + devices.count { it !in apps }
+
         val OPEN = setOf("waiting", "opened", "revealed", "confirmed")
         const val GONE = "The request is over. If it was you, start it again there."
         const val BROKEN = "What arrived is not what the other device promised, so it was refused. Do not approve anything until you know why."

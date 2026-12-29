@@ -729,6 +729,12 @@ class AccountTest {
         assertEquals(listOf("Laptop"), state.list.devices.map { it.record.name })
         assertNotNull(state.recovery?.savedAt)
         assertIs<Stage.Home>(again.stage)
+        // What is left of the old computer can be put away.
+        again.member!!.refresh()
+        assertEquals("rejoin", again.member!!.state.value.waiting.single().state)
+        again.connect.discardComputer(state.saved.credential, office.id)
+        again.member!!.refresh()
+        assertTrue(again.member!!.state.value.waiting.isEmpty())
         // The old device keeps its own list, and the computer too.
         phone.member!!.sync()
         assertEquals(Standing.SIGNED_OUT, phone.member!!.state.value.standing)
@@ -786,7 +792,14 @@ class AccountTest {
         var attached: List<String>? = null
         var detached: Boolean? = null
         var fails = false
-        override suspend fun offer(service: String) = HostOffer(server, key, 1, name, "windows", computerId)
+        var agrees = true
+        var link: String? = null
+        override suspend fun linkCredential(service: String) = link
+        override suspend fun offer(service: String, app: String?): HostOffer {
+            val id = computerId
+            if (id != null && app != null && agrees) this.service.vouched[id] = app
+            return HostOffer(server, key, 1, name, "windows", id)
+        }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) error("it does not answer")
             assertTrue(this.service.computers.any { it.id == computerId && it.credential == credential })
@@ -907,6 +920,86 @@ class AccountTest {
         eventually("the second phone to be in") { second.member != null }
         assertEquals(listOf("PC A", "PC B app", "Pixel 10"), service.list!!.devices.map { it.record.name })
         assertEquals(2, service.list!!.hosts.size)
+    }
+
+    @Test
+    fun aComputerThatDoesNotVouchForTheAppIsNotJoined() = world {
+        val (platform, phone) = first()
+        val pc = Beside("server-b", "PC B", service)
+        val added = service.register("PC B", pc.key.toBase64Url(), "server-b").also { it.waiting = true }
+        phone.member!!.change("Add") { list -> if (list.host(added.id) == null) listOf(Body.Host(HostRecord("server-b", pc.key.toHex(), added.id, 1, "PC B", "windows", null))) else emptyList() }
+        pc.computerId = added.id
+        pc.agrees = false
+        val (_, app, joiner) = ask(phone, "PC B app", "windows", pc)
+        val before = platform.signingKeys.asked.size
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision())
+        eventually("the refusal") { phone.approver!!.state.value?.words != null }
+        assertEquals("The zerohead on that computer did not confirm this app. Try again on that computer.", phone.approver!!.state.value?.words)
+        assertEquals(before, platform.signingKeys.asked.size)
+        assertNull(app.member)
+    }
+
+    @Test
+    fun aFullListSaysSo() = world {
+        val (platform, phone) = first()
+        val before = platform.signingKeys.asked.size
+        service.refuseWith = "list_full"
+        assertTrue("list of devices is full" in runCatching { phone.member!!.newRecoveryCode() }.exceptionOrNull()?.accountTrouble().orEmpty())
+        assertEquals(before, platform.signingKeys.asked.size)
+    }
+
+    /** Whatever the service says without an order, the keys and the list stay until this device gets new ones. */
+    @Test
+    fun aPlainRefusalWipesNothing() = world {
+        val (platform, phone) = first()
+        val key = platform.signingKeys.loadOrCreate("test").publicKey
+        val saved = platform.secrets.get(MEMBERSHIP)
+        service.unknown = true
+        assertFailsWith<Exception> { phone.look(phone.member!!) }
+        assertEquals(Standing.SIGNED_OUT, phone.member!!.state.value.standing)
+        assertFalse(phone.member!!.state.value.saidRemoved)
+        phone.signInAgain()
+        assertEquals(Stage.SignedOut, phone.stage)
+        assertTrue(phone.hasOld())
+        assertEquals(saved, platform.secrets.get(MEMBERSHIP))
+        assertContentEquals(key, platform.signingKeys.loadOrCreate("test").publicKey)
+        // It was the service's mistake: everything goes on.
+        service.unknown = false
+        phone.start()
+        phone.look(phone.member!!)
+        assertEquals(Standing.IN, phone.member!!.state.value.standing)
+        assertEquals(service.list, phone.member!!.state.value.list)
+
+        // Said to be removed, there is nothing to come back to.
+        service.devices.single().gone = true
+        assertFailsWith<Exception> { phone.look(phone.member!!) }
+        assertTrue(phone.member!!.state.value.saidRemoved)
+        phone.signInAgain()
+        assertNull(platform.secrets.get(MEMBERSHIP))
+    }
+
+    @Test
+    fun theFirstListOfAnOlderAccountIsMadeOnItsComputer() = world {
+        service.email = EMAIL
+        service.password = PASSWORD
+        service.confirmed = true
+        val pc = Beside("server-a", "Office PC", service)
+        val linked = service.register("Office PC", pc.key.toBase64Url())
+        service.register("Nobody knows it", "key")
+        pc.link = linked.credential
+        val (_, desktop) = device("Office PC", "windows", beside = pc)
+        desktop.signIn(EMAIL, PASSWORD)
+        assertEquals(listOf("Office PC", "Nobody knows it"), assertIs<EnterStep.KnownComputers>(desktop.entering().step.value).computers.map { it.name })
+        assertNull(service.list)
+        desktop.entering().removeComputer(service.computers.last().id)
+        assertEquals(1, assertIs<EnterStep.KnownComputers>(desktop.entering().step.value).computers.size)
+        desktop.entering().knowComputers()
+        assertNotNull(desktop.member)
+        desktop.addThisComputer()
+        assertEquals(linked.id, service.list!!.hosts.single().record.computerId)
+        assertEquals(1, service.computers.size)
+        assertEquals(service.entries, pc.attached)
     }
 
     @Test

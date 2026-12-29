@@ -82,6 +82,8 @@ internal data class Begun(
     /** Computers of lost devices that did not fit in, and whether their agents stop. */
     val computers: List<String> = emptyList(),
     val stopAgents: Boolean = true,
+    /** The credential of a computer from before, for the first list of an older account. */
+    val proof: String? = null,
     /** When the list begins again. */
     val at: Long? = null,
     /** The recovery code was on the screen, and whether it was kept. */
@@ -131,6 +133,13 @@ internal fun recordName(name: String): String {
     // Not half of a letter that takes two.
     if (end > 0 && clean[end - 1].isHighSurrogate()) end--
     return clean.substring(0, end).trim().ifEmpty { "Device" }
+}
+
+/** Forgets keys of a try to get in. Those of a device that is in a list stay, whatever the service says. */
+internal suspend fun Platform.forgetKeys() {
+    if (secrets.get(MEMBERSHIP) != null) return
+    accountKeys.delete()
+    signingKeys.delete()
 }
 
 /** This device with new keys. [key] was just made, so a store may let it sign without asking a second time. */

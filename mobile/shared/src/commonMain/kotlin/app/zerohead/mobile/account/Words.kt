@@ -13,6 +13,8 @@ import app.zerohead.mobile.trust.toHex
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlin.time.Instant
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** A step that ended for a reason a person has to read. */
 class AccountProblem(message: String) : Exception(message)
@@ -61,6 +63,9 @@ fun dayWords(at: Long, time: Boolean = false, year: Boolean = false): String {
     return if (time) "$day, ${then.hour.toString().padStart(2, '0')}:${then.minute.toString().padStart(2, '0')}" else day
 }
 
+/** Why the service did not take an entry (PROTOCOL.md §17.3 and §18.4). */
+private val ServiceError.refused: String? get() = (details?.get("reason") as? JsonPrimitive)?.contentOrNull
+
 /** What went wrong with an account, for people who are not developers. */
 fun Throwable.accountTrouble(): String = when (this) {
     is AccountProblem, is SigningRefused -> message.orEmpty()
@@ -94,6 +99,8 @@ fun Throwable.accountTrouble(): String = when (this) {
         "computer_credential_needed" -> "This account was used with zerohead before. Sign in on your computer first."
         "too_many_waiting_computers" -> "Several computers wait to be added already. Try again tomorrow, or approve one of them."
         "no_list" -> "This account has no list of devices yet. Sign in on the computer you used it with."
+        "entry_refused" if refused == "computer_did_not_agree" -> "The zerohead on that computer did not confirm this app. Try again on that computer."
+        "entry_refused" if refused == "list_full" -> "This list of devices is full. Devices can still be removed. For anything else, start again with a new list: sign in and choose “I cannot use any of my other devices”."
         "entry_refused", "entry_not_here" -> "zerohead Connect does not take this change. Look at the list of your devices again."
         "list_moved" -> "The list of your devices changed in between. Try again."
         "device_removed" -> "This device was signed out of your account."

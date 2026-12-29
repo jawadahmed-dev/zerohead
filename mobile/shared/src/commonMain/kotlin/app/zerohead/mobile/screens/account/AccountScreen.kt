@@ -96,7 +96,7 @@ fun AccountContent(account: Account, platform: Platform, member: Member) {
         Button("Sign out this ${platform.noun}", icon = Lucide.LogOut) { sheet = AccountSheet.SignOut }
         AdvancedAccount(state) { sheet = AccountSheet.Delete }
     }
-    AccountSheets(account, platform, member, sheet) { sheet = null }
+    AccountSheets(account, platform, member, sheet, { sheet = it }) { sheet = null }
 }
 
 @Composable
@@ -159,9 +159,11 @@ private fun NotifyMe(account: Account, platform: Platform, member: Member) {
 @Composable
 private fun Devices(member: Member, state: MemberState, open: (AccountSheet) -> Unit) {
     val all = state.installations
+    // How many count is the service's to say: a second zerohead of one app is one more.
+    val used = state.me?.usage?.devices
     val limit = state.me?.plan?.maxDevices?.takeIf { it < 1000 }
     val work = rememberWork { it.accountTrouble() }
-    SettingsCard("Devices, ${all.size}" + limit?.let { " of $it" }.orEmpty(), Lucide.Laptop) {
+    SettingsCard("Devices" + used?.let { ", $it" + limit?.let { most -> " of $most" }.orEmpty() }.orEmpty(), Lucide.Laptop) {
         all.forEachIndexed { at, one ->
             if (at > 0) Hairline()
             DeviceRow(state, one, work.busy, { may -> work.run { member.mayApprove(checkNotNull(one.device).id, may) } }) { open(AccountSheet.Remove(one)) }
@@ -212,9 +214,9 @@ private fun DeviceRow(state: MemberState, one: Installation, busy: Boolean, onMa
 @Composable
 private fun WaitingComputers(account: Account, member: Member, computers: List<ConnectComputer>) = SettingsCard("Computers that wait to be added", Lucide.Clock) {
     val work = rememberWork { it.accountTrouble() }
-    Note("Somebody signed in and wants to add these. Nobody can open them, and they open nothing, until you approve them. Discard the ones you do not know.")
-    for (computer in computers) SettingRow(shown(computer.name), "Not approved") {
-        Button("Discard", enabled = !work.busy) {
+    Note("Nobody can open these, and they open nothing, until you approve them. Remove the ones you do not know or no longer have.")
+    for (computer in computers) SettingRow(shown(computer.name), if (computer.state == "rejoin") "From before you started again" else "Somebody signed in and wants to add it") {
+        Button("Remove", enabled = !work.busy) {
             work.run {
                 account.stay {
                     account.connect.discardComputer(member.state.value.saved.credential, computer.id)

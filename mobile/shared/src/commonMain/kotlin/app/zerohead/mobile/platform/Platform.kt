@@ -74,7 +74,17 @@ class HostOffer(val serverId: String, val hostKey: ByteArray, val epoch: Long, v
 
 /** The zerohead on this computer, over the local connection (`plan/61-build-plan.md` §2). */
 interface ServerBeside {
-    suspend fun offer(service: String): HostOffer
+    /**
+     * `account.host_offer`. [app] is this app's key ID, when it has one: a computer that is in the list
+     * already then vouches for it at the service for ten minutes, which joining it needs (PROTOCOL.md §18.5).
+     */
+    suspend fun offer(service: String, app: String?): HostOffer
+
+    /**
+     * `account.link_credential`: the computer's own credential from before there were lists, or null. It
+     * proves that the first list of an older account is made by its owner (PROTOCOL.md §18.3).
+     */
+    suspend fun linkCredential(service: String): String? = null
 
     /** `account.attach`: [entries] is the whole list as base64url, and [credential] the computer's own. */
     suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>)
