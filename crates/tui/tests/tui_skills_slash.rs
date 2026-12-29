@@ -15,7 +15,7 @@ use zerohead_core::{
 };
 use zerohead_engine::EngineConfig;
 use zerohead_server::{Config, PushMessage, PushTransport, Server};
-use zerohead_tui::client::RpcClient;
+use zerohead_tui::client::{RpcClient, TuiCalls};
 use zerohead_tui::skills::{
     PERSONAL_SKILLS_API_LEVEL, SkillEditor, SkillsCall, SkillsResult, SkillsState, StorageTarget,
     execute as execute_skills,

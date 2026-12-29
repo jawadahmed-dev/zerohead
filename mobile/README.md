@@ -39,7 +39,7 @@ It needs iOS 17 or newer.
 | A real service and computer to try an app on | `pnpm --dir connect interop:mobile --hold`, then build with `-Pzerohead.connectUrl=<the address it prints>` and run `adb reverse tcp:<port> tcp:<port>` |
 | Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosSimulatorArm64` |
 
-The tests in `contract/` fail when a field, method, event, level or colour used here is not in the generated types, `web/src/api` or `design/tokens.css` any more.
+The tests in `contract/` fail when a field, method, event, level or colour used here is not in `contract/` or `design/tokens.css` any more.
 
 ## Notifications (Android)
 

@@ -15,6 +15,9 @@ export interface PlanRecord {
 }
 
 export interface ComputerRecord {
+  state?: "active" | "waiting" | "rejoin";
+  server_id?: string | null;
+  attached_device_id?: string | null;
   id: string;
   user_id: string;
   name: string;
@@ -25,6 +28,10 @@ export interface ComputerRecord {
 }
 
 export interface DeviceRecord {
+  key_id?: string | null;
+  last_seen_at?: number | null;
+  from_before?: number;
+  may_approve?: number;
   id: string;
   user_id: string;
   name: string;
@@ -36,8 +43,16 @@ export interface DeviceRecord {
   updated_at: number;
 }
 
-const DEVICE_COLUMNS =
-  "id, user_id, name, public_key, public_key_hash, computer_id, created_at, updated_at";
+export const DEVICE_COLUMNS =
+  "id, user_id, name, public_key, public_key_hash, computer_id, created_at, updated_at, key_id, last_seen_at, from_before, may_approve";
+
+export function approvalNeeded(status = 409): ConnectError {
+  return new ConnectError(status, "approval_needed", "Approve this device first");
+}
+
+export async function hasList(db: D1Database, userId: string): Promise<boolean> {
+  return !!(await db.prepare(`SELECT 1 FROM trust_heads WHERE user_id = ?`).bind(userId).first());
+}
 
 export interface PushSubscriptionRecord {
   device_id: string;
@@ -99,25 +114,28 @@ export async function getAccountPlan(db: D1Database, userId: string): Promise<Pl
 export async function getAccountUsage(
   db: D1Database,
   userId: string,
-): Promise<{ computers: number; devices: number }> {
+): Promise<{ computers: number; devices: number; trusted: number }> {
   const row = await db
     .prepare(
       `SELECT
-        (SELECT COUNT(*) FROM computers WHERE user_id = ?) AS computers,
-        (SELECT COUNT(*) FROM devices WHERE user_id = ? AND computer_id IS NULL) AS devices`,
+        (SELECT COUNT(*) FROM computers WHERE user_id = ?1 AND state = 'active') AS computers,
+        COALESCE((SELECT installations FROM trust_heads WHERE user_id = ?1),
+          (SELECT COUNT(*) FROM devices WHERE user_id = ?1 AND computer_id IS NULL)) AS devices,
+        COALESCE((SELECT trusted FROM trust_heads WHERE user_id = ?1), 0) AS trusted`,
     )
-    .bind(userId, userId)
-    .first<{ computers: number; devices: number }>();
+    .bind(userId)
+    .first<{ computers: number; devices: number; trusted: number }>();
 
   return {
     computers: row?.computers ?? 0,
     devices: row?.devices ?? 0,
+    trusted: row?.trusted ?? 0,
   };
 }
 
 export async function registerComputer(
   db: D1Database,
-  input: { userId: string; name: unknown; publicKey: unknown },
+  input: { userId: string; name: unknown; publicKey: unknown; serverId?: unknown; requester?: string },
 ): Promise<{ computer: ComputerRecord; credential: string }> {
   const name = validateDisplayName(input.name);
   if (typeof input.publicKey !== "string") {
@@ -125,6 +143,11 @@ export async function registerComputer(
   }
   const validatedKey = await validateP256PublicKey(input.publicKey);
   const plan = await getAccountPlan(db, input.userId);
+  const waiting = await hasList(db, input.userId);
+  const server = input.serverId;
+  if (waiting && (typeof server !== "string" || !/^[!-~]{1,128}$/.test(server))) {
+    throw new ConnectError(400, "invalid_request", "server_id is required");
+  }
 
   const id = crypto.randomUUID();
   const credential = generateRandomToken("zhc_", 32);
@@ -133,9 +156,13 @@ export async function registerComputer(
 
   const insertResult = await db
     .prepare(
-      `INSERT INTO computers (id, user_id, name, public_key, credential_hash, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM computers WHERE user_id = ?) < ?`,
+      `INSERT INTO computers (id, user_id, name, public_key, credential_hash, created_at, updated_at,
+                              state, server_id, reserved_by, first_trust_proof)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9,
+              ?7 = 'active' AND NOT EXISTS (SELECT 1 FROM trust_legacy_accounts WHERE user_id = ?2)
+       WHERE (?7 = 'waiting') = EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)
+         AND (SELECT count(*) FROM computers WHERE user_id = ?2 AND state = ?7
+           AND (?7 != 'waiting' OR (reserved_by = ?9 AND created_at > ?6 - 86400000))) < ?10`,
     )
     .bind(
       id,
@@ -144,13 +171,16 @@ export async function registerComputer(
       validatedKey.normalized,
       credentialHash,
       now,
-      now,
-      input.userId,
-      plan.max_computers,
+      waiting ? "waiting" : "active",
+      waiting ? server : null,
+      waiting ? input.requester : null,
+      waiting ? 5 : plan.max_computers,
     )
     .run();
 
   if ((insertResult.meta.changes ?? 0) === 0) {
+    if (waiting) throw new ConnectError(409, "too_many_waiting_computers", "Five computers are waiting already");
+    if (await hasList(db, input.userId)) throw approvalNeeded();
     const usage = await getAccountUsage(db, input.userId);
     throw new ConnectError(
       403,
@@ -174,6 +204,7 @@ export async function registerComputer(
       created_at: now,
       updated_at: now,
       last_seen_at: null,
+      ...(waiting ? { state: "waiting" as const, server_id: server as string, attached_device_id: null } : {}),
     },
     credential,
   };
@@ -185,9 +216,9 @@ export async function listComputers(
 ): Promise<ComputerRecord[]> {
   const { results } = await db
     .prepare(
-      `SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at
+      `SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at, state, server_id, attached_device_id
        FROM computers
-       WHERE user_id = ?
+       WHERE user_id = ? AND state = 'active'
        ORDER BY created_at ASC`,
     )
     .bind(userId)
@@ -203,7 +234,7 @@ export async function getComputerForUser(
 ): Promise<ComputerRecord | null> {
   return db
     .prepare(
-      `SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at
+      `SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at, state, server_id, attached_device_id
        FROM computers
        WHERE id = ? AND user_id = ?`,
     )
@@ -215,17 +246,17 @@ export async function authenticateComputer(
   db: D1Database,
   credential: string,
 ): Promise<ComputerRecord | null> {
-  if (!credential || credential.length < 16) {
+  if (!/^zhc_[A-Za-z0-9_-]{43}$/.test(credential)) {
     return null;
   }
   const hash = await sha256Hex(credential);
   const row = await db
     .prepare(
-      `SELECT id, user_id, name, public_key, credential_hash, created_at, updated_at, last_seen_at
+      `SELECT id, user_id, name, public_key, credential_hash, created_at, updated_at, last_seen_at, state, server_id, attached_device_id
        FROM computers
-       WHERE credential_hash = ?`,
+       WHERE credential_hash = ? AND (state != 'waiting' OR created_at > ?)`,
     )
-    .bind(hash)
+    .bind(hash, Date.now() - 86_400_000)
     .first<ComputerRecord & { credential_hash: string }>();
 
   if (!row) {
@@ -243,6 +274,9 @@ export async function authenticateComputer(
     created_at: row.created_at,
     updated_at: row.updated_at,
     last_seen_at: row.last_seen_at,
+    state: row.state,
+    server_id: row.server_id,
+    attached_device_id: row.attached_device_id,
   };
 }
 
@@ -288,10 +322,12 @@ export async function deleteComputer(
   db: D1Database,
   userId: string,
   computerId: string,
+  self = false,
 ): Promise<boolean> {
   const res = await db
-    .prepare(`DELETE FROM computers WHERE id = ? AND user_id = ?`)
-    .bind(computerId, userId)
+    .prepare(`DELETE FROM computers WHERE id = ? AND user_id = ? AND (server_id IS NULL OR state = 'waiting')
+      AND (? = 1 OR NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2))`)
+    .bind(computerId, userId, Number(self))
     .run();
 
   return (res.meta.changes ?? 0) > 0;
@@ -315,7 +351,8 @@ export async function registerDevice(
     .prepare(
       `INSERT INTO devices (id, user_id, name, public_key, public_key_hash, created_at, updated_at)
        SELECT ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM devices WHERE user_id = ? AND computer_id IS NULL) < ?`,
+       WHERE (SELECT COUNT(*) FROM devices WHERE user_id = ? AND computer_id IS NULL) < ?
+         AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)`,
     )
     .bind(
       id,
@@ -331,6 +368,7 @@ export async function registerDevice(
     .run();
 
   if ((insertResult.meta.changes ?? 0) === 0) {
+    if (await hasList(db, input.userId)) throw approvalNeeded();
     const usage = await getAccountUsage(db, input.userId);
     throw new ConnectError(
       403,
@@ -365,15 +403,16 @@ export async function registerDevice(
 export async function listDevices(
   db: D1Database,
   userId: string,
+  includePaired = false,
 ): Promise<DeviceRecord[]> {
   const { results } = await db
     .prepare(
       `SELECT ${DEVICE_COLUMNS}
        FROM devices
-       WHERE user_id = ? AND computer_id IS NULL
+       WHERE user_id = ? AND (computer_id IS NULL OR ? = 1)
        ORDER BY created_at ASC`,
     )
-    .bind(userId)
+    .bind(userId, Number(includePaired))
     .all<DeviceRecord>();
 
   return results;
@@ -425,6 +464,7 @@ export async function deleteDevice(
   if (!existing) {
     return false;
   }
+  if (existing.key_id) throw new ConnectError(409, "entry_needed", "Remove this device with a signed entry");
 
   await db.batch([
     db
@@ -463,16 +503,18 @@ export async function upsertPushSubscription(
   }
 
   const now = Date.now();
-  await db
+  const saved = await db
     .prepare(
       `INSERT INTO push_subscriptions (device_id, user_id, endpoint, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+       SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND user_id = ?2
+          AND (key_id IS NULL OR credential_hash IS NOT NULL))
        ON CONFLICT(device_id) DO UPDATE SET
          endpoint = excluded.endpoint,
          updated_at = excluded.updated_at`,
     )
     .bind(input.deviceId, input.userId, endpoint, now, now)
     .run();
+  if (!saved.meta.changes) throw new ConnectError(404, "device_not_found", "Device not found");
 
   return {
     device_id: input.deviceId,

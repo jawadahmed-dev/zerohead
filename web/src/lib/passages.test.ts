@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Approval, Run, RunEvent, RunLogEntry, TaskComment } from "../api/types";
-import claudeTool from "./fixtures/events/claude-tool.json";
-import codexTool from "./fixtures/events/codex-tool.json";
-import cursorDocs from "./fixtures/events/cursor-docs.json";
-import cursorMcp from "./fixtures/events/cursor-mcp.json";
-import piTool from "./fixtures/events/pi-tool.json";
+import claudeTool from "../../../contract/fixtures/events/claude-tool.json";
+import codexTool from "../../../contract/fixtures/events/codex-tool.json";
+import cursorDocs from "../../../contract/fixtures/events/cursor-docs.json";
+import cursorMcp from "../../../contract/fixtures/events/cursor-mcp.json";
+import piTool from "../../../contract/fixtures/events/pi-tool.json";
 import {
   describeRun,
   errorWords,

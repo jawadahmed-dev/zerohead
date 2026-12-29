@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What an entry of the activity log says, as the words between who did it and what it was done to:
- * "You" + "created the task" + "#3 Close the books". A test holds it to `web/src/lib/activityWords.ts`.
+ * "You" + "created the task" + "#3 Close the books". A test holds it to `contract/activityWords.ts`.
  */
 internal val ACTIVITY_WORDS = mapOf(
     "agent.archived" to "archived",

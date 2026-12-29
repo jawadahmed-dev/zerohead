@@ -7,7 +7,7 @@ import app.zerohead.mobile.rpc.ConnectionState
 
 /**
  * What the computer's zerohead can do, by its `api_level`, under the names of
- * `web/src/api/serverInfo.ts`. This app needs level 78 (`RpcClient.MIN_SERVER_API_LEVEL`), so
+ * `contract/apiLevels.ts`. This app needs level 78 (`RpcClient.MIN_SERVER_API_LEVEL`), so
  * everything up to there is always there and has no question here.
  */
 class Levels(val level: Int) {

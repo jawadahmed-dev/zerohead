@@ -77,6 +77,17 @@ When you approve, you can also tick **This device may approve others**. It is of
 - An **approved device** can use everything on your computers. It only cannot let others in.
 - The **free account has 3 devices in total**. A phone counts as one. So does a desktop, also when it runs its own zerohead, and so does a computer without a screen.
 
+**Only devices count, never connections.** An example:
+
+| Device | What runs on it | Counts |
+|---|---|---|
+| PC A | The app and its own agents | 1 |
+| PC B | The app and its own agents. It also opens PC A | 1 |
+| Phone | The app. It opens PC A and PC B | 1 |
+| | **In total** | **3 of 3** |
+
+Each of them can switch between PC A and PC B. The limit belongs to your account, not to each computer, so the phone is not counted again at every computer it opens. zerohead in WSL and the Windows app on the same PC are one device, also when one of them was there first. A second phone would be the fourth.
+
 **A fourth device** says: "Your account has 3 devices, the most it can have. Approve this one on a trusted device and choose which one it replaces." The trusted device lists the three, and the swap is one step. The new device cannot remove anything itself, because a stolen password must not be able to throw you out. There is no upgrade button until there is something to buy.
 
 **Your own account** is not locked out. The limit is checked only when a device is added, so having more changes nothing for the ones you have. The entries from old sign-ins and codes go away when each device signs in the new way. As a safety net, your account is put on the existing `unlimited` plan before the limit changes. The limit of 3 trusted devices holds for you too.
@@ -152,7 +163,7 @@ Removing a computer that runs agents asks: "If it comes online again, should its
 | All trusted devices are lost, and there is no code | Sign in and confirm by email, then **Start again**. You get a new, empty list of devices. **Your old computers do not accept it.** Someone has to sit at each one and press **Trust the new list** |
 | The old computer is dead, stolen or was wiped | It stays in the list as "last seen 3 weeks ago" until a trusted device removes it |
 
-**Start again** waits 24 hours if another device of the account was seen in the last 30 days. Every device and your email get a notice, and each trusted device can stop it. You can use zerohead on the new computer in the meantime. It just cannot see the others.
+**Start again** waits 7 days (the owner, 2026-12-29; it was 24 hours) if another device of the account was seen in the last 30 days. Every device and your email get a notice, and each trusted device can stop it. You can use zerohead on the new computer in the meantime. It just cannot see the others.
 
 **Three things that sound alike:**
 
@@ -359,13 +370,13 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 - A host or app keeps the list's ID and the newest entry it has seen, and only ever moves forward along one chain. A second branch is refused and shown as a warning.
 - Connect adds an entry only if it follows the newest one (compare and swap). The loser of two entries at once signs again.
 
-**The limit of 3 in total** is Connect's. In the same transaction as an entry it counts installations: an app and the host it set up are one (`computers.attached_device_id`), a host without an app is one. `plans.max_devices` becomes the total, 3 on `free`. `max_computers` stops being checked. `GET /v1/me` answers `usage.devices` and `plan.max_devices` as before, plus `usage.trusted` and `max_trusted`. The error stays `plan_limit_exceeded` with `resource: "device"`. An entry that swaps devices passes on a full account. An account over the limit can swap and remove, and not add.
+**The limit of 3 in total** is Connect's. In the same transaction as an entry it counts installations: an app and the hosts it belongs to are one (`computers.attached_device_id`), a host without an app is one. An app that comes later to a computer with a zerohead joins it with a `host` entry that changes only the `app`. `plans.max_devices` becomes the total, 3 on `free`. `max_computers` stops being checked. `GET /v1/me` answers `usage.devices` and `plan.max_devices` as before, plus `usage.trusted` and `max_trusted`. The error stays `plan_limit_exceeded` with `resource: "device"`. An entry that swaps devices passes on a full account. An account over the limit can swap and remove, and not add.
 
 ### What a host checks
 
 `PROTOCOL.md` §7.3 step 4 is replaced. After the pass has been verified (§5.2 unchanged), the host requires that `pkS` belongs to an app that is in **its own copy** of the list and not removed. Otherwise it closes with `4401 device_not_approved`. The pass alone never opens a session.
 
-- The app sends the hash of its newest entry inside the encrypted channel. If the host is behind, it takes the missing entries from the app. So Connect cannot hide a removal from a host for longer than until one honest device connects.
+- The app sends the hash of its newest entry inside the encrypted channel. If the host is behind, it takes the missing entries from the app. So Connect cannot hide a removal from a host for longer than until one honest device connects. If two entries claim the same place, the host accepts from afar only devices that both versions have, until someone at the computer chooses.
 - A removal also goes directly to every host the remover can reach.
 - An app takes the host's key from the list, not from the pass's answer (§9.2). Trust on first use is gone for hosts.
 - Entries need no expiry date. A host that was off for a year verifies the chain from where it was.
@@ -380,7 +391,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 **N has to confirm too.** Without it, a broken Connect could show a new computer a false list, "approve" it, and the attacker would own the new computer.
 
-A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop the key is in a file only this user can read, wrapped with the system's own protection where there is one. Windows Hello and Touch ID are a later step.
+A request lives 10 minutes. There can be one at a time per account and 5 an hour, so nobody can be worn down with requests. On a phone, approving asks for the fingerprint or the screen lock (the signing key in the Android Keystore or Secure Enclave needs it). On a desktop it asks for Windows Hello or Touch ID, in the first version (the owner, 2026-12-29). Where there is neither, as on Linux, it asks for an approval password that the person chose. In each case the key cannot be used without the person, also not by a program of the same user.
 
 ### First trust, and the owner's account
 
@@ -416,7 +427,7 @@ The app on the same computer reads an access file that the server writes for the
 | It can | It cannot |
 |---|---|
 | Refuse service, or delete accounts and its copy of the list | Add a device, or make one trusted |
-| Delay a new entry, also a removal, until an honest device connects | Hide it for good, or go back |
+| Delay a new entry, also a removal, until an honest device connects | Hide it for good once an honest device has reached the computer, or make a computer go back |
 | See names of devices, when they connect and how much they send | Read what they send |
 | Say wrongly who is signed in | Open a computer with that |
 | Receive the outside events of `PROTOCOL.md` §12 before it seals them | Read what is sealed |
@@ -425,8 +436,8 @@ Installers and updates come from another place and carry their own signatures. W
 
 ### What this does not protect against
 
-- **An agent that can run commands** can read the desktop's keys, because it is the same user. On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Approving on a phone is therefore the safer place, a second desktop is not trusted by default, and Windows Hello and Touch ID come later. No tool of an agent can approve or sign anything.
-- **A stolen, unlocked trusted phone** can approve and remove. The fingerprint slows that down. The removal page lists the devices it approved, so they go in the same step. If it was the only trusted device, its thief can also stop **Start again**. Only the recovery code beats that, or else a new account and **Trust the new list** at each computer. This is the strongest reason to save the code or to trust a second device, and the app says so while there is only one.
+- **An agent that can run commands** can read the desktop's keys, because it is the same user. So whoever has *any* approved device, also one that may not approve others, could make an agent on a trusted desktop hand over its key. Removing that device is then not enough, and the page for removing says so: "If someone else may have used it, also renew the trusted computers it could reach." On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Windows Hello, Touch ID or the approval password stop this from happening silently. Such a program can still show a prompt of its own, or change the app. Approving on a phone is therefore the safer place, and a second desktop is not trusted by default. No tool of an agent can approve or sign anything.
+- **A stolen, unlocked trusted phone** can approve and remove. The fingerprint slows that down. The removal page lists the devices it approved, so they go in the same step. If it was the only trusted device, its thief can also stop **Start again**. The recovery code beats that only if the thief has not made a new one first, which on a phone needs your fingerprint or screen lock. Otherwise it takes a new account and **Trust the new list** at each computer. This is the strongest reason to save the code or to trust a second device, and the app says so while there is only one.
 - **Someone at the computer**, signed in as you, has everything.
 - **The recovery code and the sign-in together** open everything. That is their purpose.
 - Everything in `PROTOCOL.md` §7.7 about a stolen host key stays true. **The design has not been reviewed by a security expert**, like the encryption below it.

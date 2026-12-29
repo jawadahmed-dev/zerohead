@@ -32,7 +32,9 @@ internal object P256 {
         return multiply(y, y).contentEquals(right)
     }
 
+    /** From 1 to n - 1, which is also what each half of a signature has to be. */
     fun isPrivateKey(secret: ByteArray): Boolean {
+        if (secret.size != 4 * LIMBS) return false
         val value = number(secret)
         return !isZero(value) && compare(value, order) < 0
     }

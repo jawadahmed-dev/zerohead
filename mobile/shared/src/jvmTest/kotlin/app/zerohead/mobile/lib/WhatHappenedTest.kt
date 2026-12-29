@@ -13,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WhatHappenedTest {
-    private fun fixture(name: String) = entries(repo.resolve("web/src/lib/fixtures/events/$name.json").readText())
+    private fun fixture(name: String) = entries(repo.resolve("contract/fixtures/events/$name.json").readText())
     private fun entries(json: String) = Json.parseToJsonElement(json).jsonArray.mapIndexed { index, event ->
         RunLogEntry(index + 1L, index * 100L, event as JsonObject)
     }

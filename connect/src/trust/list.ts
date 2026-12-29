@@ -73,12 +73,30 @@ export class TrustList {
 
   /** Adds the next entry. A refused one leaves the list as it was. */
   async add(bytes: Uint8Array): Promise<Entry> {
+    return this.advance(bytes, true);
+  }
+
+  /** Preflight only. Project unsigned changes on a scratch copy. Never return a TrustList:
+   * nothing here verifies a signature, and callers cannot follow or persist this as a chain. */
+  async checkUnsigned(payloads: readonly Uint8Array[]) {
+    const scratch = this.copy();
+    const entries: Entry[] = [];
+    for (const payload of payloads) {
+      if (payload.length > 8192 - 64) throw new TrustError("malformed");
+      const bytes = new Uint8Array(payload.length + 64);
+      bytes.set(payload);
+      entries.push(await scratch.advance(bytes, false));
+    }
+    return { entries, devices: scratch.devices, hosts: scratch.hosts };
+  }
+
+  private async advance(bytes: Uint8Array, verifySignature: boolean): Promise<Entry> {
     const entry = await parseEntry(bytes);
     if (this.closed !== null) throw new TrustError("closed");
     if (entry.number !== this.hashes.length || entry.previous !== this.head) {
       throw new TrustError("not_next");
     }
-    await this.checkSigner(entry);
+    await this.checkSigner(entry, verifySignature);
     const next = this.copy();
     next.apply(entry);
     if (next.trusted === 0) throw new TrustError("none_trusted");
@@ -131,19 +149,20 @@ export class TrustList {
     next.computers = new Set(this.computers);
     next.epochs = new Map(this.epochs);
     next.devices = this.devices.map((device) => ({ ...device }));
-    next.hosts = [...this.hosts];
+    next.hosts = this.hosts.map(host => ({ ...host }));
     next.removedHosts = new Map(this.removedHosts);
     next.closed = this.closed;
     return next;
   }
 
-  private async checkSigner(entry: Entry): Promise<void> {
+  private async checkSigner(entry: Entry, verifySignature: boolean): Promise<void> {
     if (entry.body.kind === "recover") {
       // The one thing the recovery key signs, and no device signs it.
       if (entry.signer !== hexEncode(await sha256(hexDecode(this.recoveryKey)))) {
         throw new TrustError("unknown_signer");
       }
-      return checkSignature(entry, this.recoveryKey);
+      if (verifySignature) await checkSignature(entry, this.recoveryKey);
+      return;
     }
     const device = this.device(entry.signer);
     if (!device) throw new TrustError("unknown_signer");
@@ -153,7 +172,7 @@ export class TrustList {
       (body.kind === "remove_device" && body.device === entry.signer) ||
       (body.kind === "remove_host" && this.host(body.computerId)?.app === entry.signer);
     if (!device.mayApprove && !leaves) throw new TrustError("not_allowed");
-    return checkSignature(entry, device.signKey);
+    if (verifySignature) await checkSignature(entry, device.signKey);
   }
 
   private apply(entry: Entry): void {
@@ -225,6 +244,14 @@ export class TrustList {
   /** A server that is here already moves: its new entry takes the place of the old one. */
   private addHost(record: HostRecord, addedAt: number): void {
     if (record.app !== null && !this.device(record.app)) throw new TrustError("unknown_target");
+    const known = this.hosts.find(
+      (host) =>
+        host.serverId === record.serverId &&
+        host.computerId === record.computerId &&
+        host.hostKey === record.hostKey &&
+        host.epoch === record.epoch,
+    );
+    if (known) return this.changeHost(known, record);
     const last = this.epochs.get(record.serverId);
     // A list that begins again does not know the epochs of the one before, so the first may be
     // any but 0.
@@ -236,5 +263,19 @@ export class TrustList {
     this.epochs.set(record.serverId, record.epoch);
     this.hosts = this.hosts.filter((host) => host.serverId !== record.serverId);
     this.hosts.push({ ...record, addedAt });
+  }
+
+  /**
+   * The same computer, named again: an app joins a zerohead that was there before it, and both are
+   * one installation from then on. An app that is still in the list keeps what it set up.
+   */
+  private changeHost(known: TrustHost, record: HostRecord): void {
+    if (known.app === record.app && known.name === record.name && known.platform === record.platform) {
+      throw new TrustError("no_change");
+    }
+    if (known.app !== record.app && known.app !== null && this.device(known.app)) {
+      throw new TrustError("not_allowed");
+    }
+    this.hosts = this.hosts.map((host) => (host === known ? { ...record, addedAt: known.addedAt } : host));
   }
 }

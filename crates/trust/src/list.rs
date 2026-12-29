@@ -134,6 +134,25 @@ impl TrustList {
         Ok(self.hashes.len() - before)
     }
 
+    /// The other branch, after [`Refusal::Branch`]: `held` is the whole chain that is here, `given`
+    /// what someone sent. A computer that gets one lets in only devices that both lists have
+    /// ([`TrustList::has_same`]) until a person there chooses (`PROTOCOL.md` §17.3).
+    pub fn branch(held: &[Vec<u8>], given: &[Vec<u8>]) -> Result<Self, Refusal> {
+        let first = Entry::parse(given.first().ok_or(Refusal::NotAStart)?)?;
+        let common = held
+            .get(..first.entry.number as usize)
+            .ok_or(Refusal::NotNext)?;
+        Self::verify(common.iter().chain(given).map(Vec::as_slice))
+    }
+
+    /// Whether the device is here too, with the same two keys.
+    pub fn has_same(&self, device: &Device) -> bool {
+        self.devices.iter().any(|known| {
+            known.record.sign_key == device.record.sign_key
+                && known.record.agree_key == device.record.agree_key
+        })
+    }
+
     /// The hash of the first entry. It names the list.
     pub fn id(&self) -> Hash {
         self.hashes[0]
@@ -371,6 +390,14 @@ impl TrustList {
         {
             return Err(Refusal::UnknownTarget);
         }
+        if let Some(at) = self.hosts.iter().position(|host| {
+            host.record.server_id == record.server_id
+                && host.record.computer_id == record.computer_id
+                && host.record.host_key == record.host_key
+                && host.record.epoch == record.epoch
+        }) {
+            return self.change_host(at, record);
+        }
         // A list that begins again does not know the epochs of the one before, so the first may
         // be any but 0.
         let expected = match self.epochs.get(&record.server_id) {
@@ -391,6 +418,20 @@ impl TrustList {
             record: record.clone(),
             added_at,
         });
+        Ok(())
+    }
+
+    /// The same computer, named again: an app joins a zerohead that was there before it, and both
+    /// are one installation from then on. An app that is still in the list keeps what it set up.
+    fn change_host(&mut self, at: usize, record: &HostRecord) -> Result<(), Refusal> {
+        let known = &self.hosts[at].record;
+        if known == record {
+            return Err(Refusal::NoChange);
+        }
+        if known.app != record.app && known.app.is_some_and(|app| self.device(&app).is_some()) {
+            return Err(Refusal::NotAllowed);
+        }
+        self.hosts[at].record = record.clone();
         Ok(())
     }
 }
