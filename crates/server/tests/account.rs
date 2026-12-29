@@ -881,16 +881,10 @@ async fn an_app_joins_the_server_that_was_there_before_it() {
             .await
             .is_err()
     );
-    a.service.set_down(true);
-    let refused = a.client.call("account.host_offer", ask.clone()).await;
-    let refused = refused.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Conflict);
-    assert!(refused.message.contains("could not be reached"));
-    a.service.set_down(false);
     let odd = json!({ "service": a.service.service(), "app": "app" });
     assert!(a.client.call("account.host_offer", odd).await.is_err());
     assert!(!a.service.agreed(&a.computer_id, &desktop.id()));
-    assert_eq!(a.client.ok("account.host_offer", ask).await, offer);
+    assert_eq!(a.client.ok("account.host_offer", ask.clone()).await, offer);
     assert!(a.service.agreed(&a.computer_id, &desktop.id()));
 
     let joined = HostRecord {
@@ -913,6 +907,11 @@ async fn an_app_joins_the_server_that_was_there_before_it() {
     assert_eq!(runs(&mut a.client, &company).await, ["running"]);
     let offer = host_offer(&a.service, &mut a.client).await;
     assert_eq!(offer["name"], "My PC");
+
+    a.service.set_down(true);
+    let refused = a.client.call("account.host_offer", ask).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(refused.message.contains("could not be reached"));
     a.server.stop().await;
 }
 
