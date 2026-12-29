@@ -660,7 +660,7 @@ class DataScreensTest {
         pressReady("Go on…")
         see("Delete Acme Robotics for good?")
         see("You did not save everything to a file.")
-        see("They are in /home/jo/.local/share/zerohead.")
+        see("It is in /home/jo/.local/share/zerohead.")
         second()
         show("remove-sure")
         assertTrue(local.removed.isEmpty())
@@ -1164,12 +1164,12 @@ class DataScreensTest {
             openRemove()
             press("Also delete my companies from this computer")
             pressReady("Go on…")
-            see("They are in /home/jo/.local/share/zerohead.")
+            see("It is in /home/jo/.local/share/zerohead.")
             local.home = "/srv/zerohead"
             pressReady("Delete and remove")
             see("Nothing was changed.")
             pressReady("Go on…")
-            see("They are in /srv/zerohead.")
+            see("It is in /srv/zerohead.")
             local.fails = null
             pressReady("Delete and remove")
             see("Your companies were deleted from this computer.")

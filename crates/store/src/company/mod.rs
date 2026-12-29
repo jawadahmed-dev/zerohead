@@ -65,7 +65,7 @@ pub use steps::ChangedOccasion;
 mod tasks;
 mod teams;
 mod tool_questions;
-pub use tool_questions::{TOOL_ACTION, ToolAnswer};
+pub use tool_questions::{LeftOut, TOOL_ACTION, ToolAnswer};
 mod trackers;
 pub use trackers::*;
 mod telemetry;

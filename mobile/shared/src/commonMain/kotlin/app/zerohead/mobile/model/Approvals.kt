@@ -71,4 +71,12 @@ data class Approval(
 data class ApprovalPayloadPart(val label: String? = null, val text: String)
 
 @Serializable
-data class ApprovalPayload(val parts: List<ApprovalPayloadPart>, val more: Boolean = false, val hidden: Boolean = false)
+data class ApprovalPayload(
+    val parts: List<ApprovalPayloadPart>,
+    val more: Boolean = false,
+    val hidden: Boolean = false,
+    /** What the agent's own tool did not say, in one sentence. Then this is not everything. */
+    val missing: String? = null,
+    /** It can only be rejected, because of what is missing. */
+    @SerialName("only_no") val onlyNo: Boolean = false,
+)

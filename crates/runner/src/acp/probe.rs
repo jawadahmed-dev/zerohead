@@ -91,7 +91,7 @@ fn words(trouble: Trouble) -> String {
     let text = match trouble {
         Trouble::Plain(words) => words,
         Trouble::NotSignedIn => "It is not signed in".to_owned(),
-        Trouble::Waits => "It asked something".to_owned(),
+        Trouble::Waits { .. } => "It asked something".to_owned(),
     };
     let text = text.trim_end_matches('.');
     match text.strip_prefix("It ") {

@@ -28,6 +28,14 @@ class MobileWorkScreensTest {
 
     @Test fun routines() = everyLook("routines", answers) { openMore("Routines"); see("Morning brief") }
     @Test fun routine() = everyLook("routine", answers) { openMore("Routines"); press("Morning brief"); see("Run now") }
+    @Test fun aRoutineThatWaitsForTheOwner() = openApp(answers + mapOf(
+        "routines.list" to """{"routines":[${routine.dropLast(1)},"open_task_id":"t9"}]}""",
+        "tasks.list" to """{"tasks":[${taskJson("t9", 9, "Morning brief", "in_review", "a1", ",\"created_at\":1797030000000")}]}""",
+    )) {
+        openMore("Routines")
+        press("Morning brief")
+        see("Waits until you close the task of 12 December.")
+    }
     @Test fun newRoutine() = everyLook("routine-new", answers) { openMore("Routines"); press("New routine"); see("Each task is called this") }
     @Test fun projects() = everyLook("projects", answers) { openMore("Projects"); see("Fieldnotes app") }
     @Test fun newProject() = everyLook("project-new", answers) { openMore("Projects"); press("New project"); see("Working folder"); press("Advanced"); see("Environment") }

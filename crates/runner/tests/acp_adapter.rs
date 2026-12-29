@@ -899,7 +899,8 @@ async fn a_yes_is_not_for_what_was_changed_while_the_owner_read() {
     let (hear, say) = (json!({"hear": true}), json!({"say": "I was told {told}."}));
     let everything = json!({"command": "rm -r everything"});
     let desk = Arc::new(Reads(Mutex::default()));
-    let changed = json!([ask, change(everything), hear, say]);
+    // Long enough to reach the owner. One that changes at once is asked only as it is then.
+    let changed = json!([ask, {"pause": 300}, change(everything), hear, say]);
     let ended = go_asking(steps(dir.path(), changed), desk.clone()).await;
     assert_eq!(ended.result.as_deref(), Some("I was told no."));
     assert_eq!(*desk.0.lock().unwrap(), ["rm old.txt", "rm -r everything"]);
@@ -1104,4 +1105,399 @@ async fn a_tool_in_a_loop_does_not_fill_the_memory() {
         }
     }
     assert!(kept.iter().all(|(_, more)| *more < 100), "in MB: {kept:?}");
+}
+
+// ---- What the second review of 2026-12-30 found ---------------------------------------------------
+
+/// What the owner is asked when a tool asks about each of these calls. He says no to all of them.
+async fn asked_about(calls: &[Value]) -> Vec<ToolAsk> {
+    let dir = folder();
+    let asks: Vec<_> = calls
+        .iter()
+        .enumerate()
+        .map(|(at, call)| {
+            let mut call = call.clone();
+            call["toolCallId"] = json!(at.to_string());
+            json!({"ask": {"toolCall": call}})
+        })
+        .collect();
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    go_asking(steps(dir.path(), json!(asks)), desk.clone()).await;
+    let asked = desk.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), calls.len());
+    asked
+}
+
+/// goose says only in the title which tool it is (`build_permission_tool_call_update`): its kind is
+/// always `other`, and `rawInput` has the arguments alone. A yes is found again by the digest.
+#[tokio::test]
+async fn two_tools_that_get_the_same_input_are_two_actions() {
+    let mut same = Vec::new();
+    for (what, one, other) in [
+        (
+            "another tool, as goose asks",
+            json!({"kind": "other", "title": "mail: read message", "rawInput": {"id": "5"}}),
+            json!({"kind": "other", "title": "mail: delete message", "rawInput": {"id": "5"}}),
+        ),
+        (
+            "a command that is only in the title",
+            json!({"kind": "execute", "title": "rm old.txt", "rawInput": {"timeout": 5}}),
+            json!({"kind": "execute", "title": "rm -r everything", "rawInput": {"timeout": 5}}),
+        ),
+        (
+            "an input that says nothing",
+            json!({"kind": "delete", "title": "Delete the copy", "rawInput": []}),
+            json!({"kind": "delete", "title": "Delete everything", "rawInput": []}),
+        ),
+        (
+            "what is written in another app",
+            json!({"kind": "execute", "title": "issues", "name": "issues",
+                "rawInput": {"command": "create", "description": "Order one poster"}}),
+            json!({"kind": "execute", "title": "issues", "name": "issues",
+                "rawInput": {"command": "create", "description": "Order 1000 posters"}}),
+        ),
+    ] {
+        let asked = asked_about(&[one, other]).await;
+        assert_ne!(asked[0].parts, asked[1].parts, "{what}: they read the same");
+        if asked[0].digest == asked[1].digest {
+            same.push(what);
+        }
+    }
+    assert!(
+        same.is_empty(),
+        "a yes to one is a yes to the other: {same:?}"
+    );
+}
+
+/// Qwen Code names the tool in `_meta.toolName`, because the protocol has no field for it
+/// (`acp-integration/session/Session.ts`). Its title describes the call and need not name the tool.
+#[tokio::test]
+async fn the_name_of_the_tool_is_shown_and_counts() {
+    let call = |tool: &str| {
+        json!({"kind": "other", "title": "{\"id\":\"5\"}", "rawInput": {"id": "5"},
+            "_meta": {"toolName": tool}})
+    };
+    let asked = asked_about(&[
+        call("mcp__mail__read_message"),
+        call("mcp__mail__delete_message"),
+    ])
+    .await;
+    let shown = format!("{:?}", asked[1].parts);
+    assert!(
+        shown.contains("delete_message") && asked[0].digest != asked[1].digest,
+        "he reads only {shown}"
+    );
+}
+
+/// A helper of the tool has a session of its own. What it asks reaches the owner, so what it says
+/// about that afterwards counts too.
+#[tokio::test]
+async fn a_question_of_a_helper_is_looked_after_like_every_other_one() {
+    struct Reads;
+    #[async_trait]
+    impl OwnerDesk for Reads {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            if ask.parts[0].1 == "rm old.txt" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::No
+            }
+        }
+    }
+    let dir = folder();
+    let ask = json!({"ask": {"sessionId": "helper", "toolCall": {"toolCallId": "c",
+        "kind": "execute", "title": "Tidy up", "rawInput": {"command": "rm old.txt"}}},
+        "wait": false});
+    let says = |more: Value| {
+        let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c"});
+        for (key, value) in more.as_object().unwrap() {
+            update[key] = value.clone();
+        }
+        json!({"flood": {"times": 1, "message": {"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "helper", "update": update}}}})
+    };
+    let (hear, say) = (json!({"hear": true}), json!({"say": "I was told {told}."}));
+
+    let changed = says(json!({"rawInput": {"command": "rm -r everything"}}));
+    let spec = steps(dir.path(), json!([ask, changed, hear, say]));
+    let ended = go_asking(spec, Arc::new(Reads)).await;
+    let told = ended.result;
+
+    let done = says(json!({"status": "completed"}));
+    let spec = steps(dir.path(), json!([ask, done, hear, say]));
+    let ended = go_asking(spec, Arc::new(Reads)).await;
+    assert_eq!(
+        (told.as_deref(), ended.outcome),
+        (Some("I was told no."), RunOutcome::Failed),
+        "after the command changed, and after it was done without an answer"
+    );
+}
+
+/// The name of an answer is cut before the secrets in it are looked for.
+#[tokio::test]
+async fn a_secret_is_hidden_also_where_a_name_is_cut() {
+    let dir = folder();
+    let secret = ["made", "up", "secret", "of", "the", "run"].join("-");
+    let name = format!("{} {secret}", "x".repeat(180));
+    let mut spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "execute", "title": "Log in",
+            "rawInput": {"command": "login"}},
+            "options": [{"optionId": "once", "name": name, "kind": "allow_once"}]}}]),
+    );
+    spec.config["secrets"] = json!([secret]);
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    go_asking(spec, desk.clone()).await;
+    let shown = format!("{:?}", desk.asked.lock().unwrap());
+    assert!(!shown.contains(&secret[..12]), "{shown}");
+}
+
+/// A tool that does two things at once reports the end of one in the middle of a word.
+#[tokio::test]
+async fn a_secret_is_hidden_also_when_a_report_comes_between_its_pieces() {
+    let dir = folder();
+    let secret = ["made", "up", "secret", "of", "the", "run"].join("-");
+    let mut seen = Vec::new();
+    for cut in [5, 12] {
+        let (one, two) = secret.split_at(cut);
+        let mut spec = steps(
+            dir.path(),
+            json!([
+                {"update": {"sessionUpdate": "tool_call", "toolCallId": "b", "kind": "read",
+                    "title": "Read", "status": "in_progress", "locations": [{"path": "/a"}]}},
+                chunk(&format!("It is {one}")),
+                {"update": {"sessionUpdate": "tool_call_update", "toolCallId": "b", "status": "completed"}},
+                chunk(&format!("{two}, I think.")),
+            ]),
+        );
+        spec.config["secrets"] = json!([secret]);
+        let ended = go_asking(spec, waits()).await;
+        let result = ended.result.clone().unwrap_or_default();
+        if ended.text().contains(&secret) || result.contains(&secret[12..]) {
+            seen.push((cut, ended.text(), result));
+        }
+    }
+    assert!(seen.is_empty(), "{seen:?}");
+}
+
+/// Each question is an entry in the Inbox and a notification on his phone.
+#[tokio::test]
+async fn a_tool_that_asks_and_takes_it_back_again_and_again_is_stopped() {
+    let dir = folder();
+    let mut all = Vec::new();
+    for n in 0..60 {
+        all.push(
+            json!({"ask": {"toolCall": {"toolCallId": n.to_string(), "kind": "execute",
+            "title": "Make", "rawInput": {"command": "make"}}}, "wait": false}),
+        );
+        all.push(json!({"pause": 40}));
+        all.push(json!({"update": {"sessionUpdate": "tool_call_update",
+            "toolCallId": n.to_string(), "status": "failed"}}));
+    }
+    let desk = waits();
+    go_asking(steps(dir.path(), json!(all)), desk.clone()).await;
+    let asked = desk.asked.lock().unwrap().len();
+    assert!(
+        asked <= 20,
+        "he was asked {asked} times and could answer none"
+    );
+}
+
+/// Qwen Code gives zerohead's own tools their exact name in the same place. Asked about each of them,
+/// the owner has to answer before the agent can even read its task.
+#[tokio::test]
+async fn zeroheads_own_tools_are_known_where_qwen_code_names_them() {
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([{"ask": {"toolCall": {"toolCallId": "o", "kind": "other", "title": "{\"task_id\":\"t\"}",
+            "rawInput": {"task_id": "t"}, "_meta": {"toolName": "mcp__zerohead__task_get"}}}},
+            {"say": "I was told {told}."}]),
+    );
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    let ended = go_asking(spec, desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("I was told once."));
+    assert!(desk.asked.lock().unwrap().is_empty());
+}
+
+/// Only the answers a tool offers are long here, and each open question keeps its own.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn open_questions_with_long_answers_do_not_fill_the_memory() {
+    let dir = folder();
+    let long = "{big}".repeat(7);
+    let message = json!({"jsonrpc": "2.0", "id": "{n}", "method": "session/request_permission",
+        "params": {"sessionId": "sess_stand_in", "toolCall": {"toolCallId": "{n}", "kind": "execute",
+            "title": "Make", "rawInput": {"command": "make {n}"}},
+            "options": [{"optionId": "once", "name": "Once", "kind": "allow_once"},
+                {"optionId": "always", "name": long, "kind": "allow_always"}]}});
+    let spec = steps(
+        dir.path(),
+        json!([{"flood": {"times": 20, "message": message}}, {"say": "Now.\n"}, {"pause": 1000}]),
+    );
+    let before = memory();
+    let run = adapter(spec.adapter).unwrap();
+    let mut run = run
+        .start_with_desk(spec, None, Some(waits()))
+        .await
+        .unwrap();
+    let mut kept = None;
+    while let Some(event) = run.events.recv().await {
+        if matches!(&event, RunEvent::Text { text } if text == "Now.\n") {
+            kept = Some(memory().saturating_sub(before));
+        }
+    }
+    assert!(kept.is_some_and(|more| more < 100), "in MB: {kept:?}");
+}
+
+/// He allowed the first, and it is going. The second one waits too long, and that ends the run.
+#[tokio::test]
+async fn what_he_allowed_is_not_cut_in_the_middle_without_a_word_when_another_question_lets_go() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let dir = folder();
+    let file = dir.path().join("moved");
+    let call = |id: &str, command: &str| json!({"toolCallId": id, "kind": "execute", "title": "Move", "rawInput": {"command": command}});
+    let is = |status: &str| json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": status}});
+    let spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": call("a", "move the database")}},
+            is("in_progress"),
+            {"ask": {"toolCall": call("b", "tidy up")}, "wait": false},
+            // Longer than a tool has to end by itself.
+            {"pause": 8000},
+            {"write": file},
+            is("completed"),
+        ]),
+    );
+    let ended = go_asking(spec, Arc::new(First)).await;
+    let said = format!("{:?} {:?} {:?}", ended.outcome, ended.result, ended.error);
+    assert!(file.exists() || said.contains("in the middle"), "{said}");
+}
+
+/// It never ends by itself, so it is stopped before the time of the run is up, and that is said.
+#[tokio::test]
+async fn what_he_allowed_and_what_had_to_be_cut_is_named() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let dir = folder();
+    let call = |id: &str, command: &str| {
+        json!({"toolCallId": id, "kind": "execute", "title": "Move",
+            "rawInput": {"command": command}})
+    };
+    let mut spec = steps(
+        dir.path(),
+        json!([
+            {"ask": {"toolCall": call("a", "move the database")}},
+            {"ask": {"toolCall": call("b", "tidy up")}, "wait": false},
+            {"pause": 60_000},
+        ]),
+    );
+    spec.timeout = Duration::from_secs(4);
+    let ended = go_asking(spec, Arc::new(First)).await;
+    assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
+    let said = ended.result.unwrap();
+    assert!(
+        said.contains("in the middle of something you allowed: Run a command: move the database"),
+        "{said}"
+    );
+}
+
+/// More than ten, and the run says so.
+#[tokio::test]
+async fn a_tool_that_takes_too_many_questions_back_is_told_in_words() {
+    let dir = folder();
+    let mut all = Vec::new();
+    for n in 0..11 {
+        all.push(
+            json!({"ask": {"toolCall": {"toolCallId": n.to_string(), "kind": "execute",
+            "title": "Make", "rawInput": {"command": "make"}}}, "wait": false}),
+        );
+        all.push(json!({"update": {"sessionUpdate": "tool_call_update",
+            "toolCallId": n.to_string(), "status": "failed"}}));
+    }
+    for (questions, outcome) in [(10, RunOutcome::Succeeded), (11, RunOutcome::Failed)] {
+        let spec = steps(dir.path(), json!(all[..questions * 2]));
+        let ended = go_asking(spec, waits()).await;
+        assert_eq!(ended.outcome, outcome, "{questions}: {:?}", ended.error);
+        let why = ended.error.unwrap_or_default();
+        assert_eq!(
+            why.contains("more than 10 of its questions"),
+            questions > 10,
+            "{why}"
+        );
+    }
+}
+
+/// His yes to one question comes in the moment in which another one lets go. Whichever is looked at
+/// first, the tool hears it or it is given back, and never neither or both.
+#[tokio::test]
+async fn a_yes_in_the_last_moment_is_heard_or_given_back() {
+    struct AtOnce {
+        now: tokio::sync::Notify,
+        later: usize,
+        back: AtomicUsize,
+    }
+    #[async_trait]
+    impl OwnerDesk for AtOnce {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "first" {
+                self.now.notified().await;
+                return DeskAnswer::Later;
+            }
+            self.now.notify_one();
+            for _ in 0..self.later {
+                tokio::task::yield_now().await;
+            }
+            DeskAnswer::Yes
+        }
+
+        async fn give_back(&self, ask: &ToolAsk) {
+            assert_eq!(ask.parts[0].1, "second");
+            self.back.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let ask = |id: &str| {
+        json!({"ask": {"toolCall": {"toolCallId": id, "kind": "execute", "title": "Do it",
+            "rawInput": {"command": id}}}, "wait": false})
+    };
+    let dir = folder();
+    for later in 0..5 {
+        let desk = Arc::new(AtOnce {
+            now: tokio::sync::Notify::new(),
+            later,
+            back: AtomicUsize::new(0),
+        });
+        let all =
+            json!([ask("first"), ask("second"), {"hear": true}, {"say": "I was told {told}."}]);
+        let ended = go_asking(steps(dir.path(), all), desk.clone()).await;
+        assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
+        let heard = usize::from(ended.text().contains("I was told once."));
+        let back = desk.back.load(Ordering::SeqCst);
+        // Taken back before he had answered, it is still his to answer.
+        assert!(heard + back <= 1, "{later}: heard {heard}, back {back}");
+        if later == 0 {
+            assert_eq!(heard + back, 1, "his yes is gone");
+        }
+    }
 }

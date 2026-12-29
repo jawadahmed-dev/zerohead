@@ -242,8 +242,9 @@ private fun Sure(home: String?, companies: List<Company>?, mine: PlaceData, whol
         out = { OutlineButton("Delete and remove", Modifier.padding(start = 9.dp), enabled = ready && mine.saving?.going != true, onClick = onDelete) },
         main = { MainButton("Go back", onClick = back) },
     ) {
-        TicketText("Everything your agents made here is deleted with them. Nobody can bring it back" + if (saved != null) ", except from the file you saved." else ".")
-        if (home != null) SelectionContainer { Note("They are in $home.", Modifier.padding(top = 10.dp)) }
+        val one = names.size == 1
+        TicketText("Everything your agents made here is deleted with ${if (one) "it" else "them"}. Nobody can bring it back" + if (saved != null) ", except from the file you saved." else ".")
+        if (home != null) SelectionContainer { Note("${if (one) "It is" else "They are"} in $home.", Modifier.padding(top = 10.dp)) }
         if (saved == null) return@Sheet Alert("You did not save everything to a file.", Modifier.padding(top = 14.dp), AlertTone.WARNING)
         SavedFile(saved, whole)
         if (!whole) {

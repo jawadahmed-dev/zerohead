@@ -49,8 +49,11 @@ fun utcMonthStart(ms: Long, offset: Int = 0): Long {
     return kotlinx.datetime.LocalDate(month.floorDiv(12), month.mod(12) + 1, 1).toEpochDays() * 86_400_000L
 }
 
+/** "12 December", as the day is in this zone. */
+fun dayAndMonth(ms: Long, zone: TimeZone): String = at(ms, zone).let { "${it.day} ${MONTHS[it.month.ordinal]}" }
+
 /** "1 January", of a UTC day. */
-fun utcDay(ms: Long): String = at(ms, TimeZone.UTC).let { "${it.day} ${MONTHS[it.month.ordinal]}" }
+fun utcDay(ms: Long): String = dayAndMonth(ms, TimeZone.UTC)
 
 private fun minutesFrom(from: Long, to: Long) = maxOf(0, (to - from) / 60_000)
 

@@ -324,6 +324,7 @@ fun RoutineScreen(here: Here, id: String) {
                     PlainButton("Delete", enabled = !work.busy) { asking = "delete" }
                 }
                 routine.lastNote?.let { Note(it + (routine.lastAt?.let { at -> " ${dueWords(at, routine.timeZone, here.all.now)}." } ?: ""), if (Zh.desk) Modifier.padding(top = 8.dp) else Modifier) }
+                waitsForOwner(routine, tasks.value.orEmpty())?.let { (task, words) -> TextLink(words) { here.go(TaskRoute(task)) } }
                 notice?.let { Alert(it, tone = AlertTone.SUCCESS) }
                 Trouble(work.error)
                 Label("What to do")

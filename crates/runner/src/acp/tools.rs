@@ -17,6 +17,15 @@ pub struct Tool {
     /// Ways to sign in that only take up a sign-in of before, and open nothing, with the variable
     /// that has to be set for one. A tool that has any wants to hear it before the first session.
     pub quiet_sign_in: &'static [(&'static str, Option<&'static str>)],
+    /// The names its own shell has in the field that names a tool. A command of it comes with a
+    /// description by a model, which is no part of what the owner allows.
+    pub shell: &'static [&'static str],
+    /// A command of its shell comes as the title, with nothing that names the tool.
+    pub command_is_title: bool,
+    /// The title of a question is the name of the tool, written by the program and by no model.
+    pub title_is_name: bool,
+    /// It leaves words out of a longer request, and marks that.
+    pub cuts_at: Option<usize>,
     /// It opens no session before it is signed in, so an open one says that it is.
     pub needs_sign_in: bool,
     /// What the owner is told before he chooses it.
@@ -29,6 +38,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["--acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
+            shell: &[],
+            command_is_title: true,
+            title_is_name: false,
+            cuts_at: Some(500),
             needs_sign_in: true,
             notes: &[
                 "Google ended the free use of Gemini CLI, and the use with Google AI Pro and \
@@ -42,6 +55,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["--no-auto-update", "agent", "stdio"],
             ask_modes: &[],
             quiet_sign_in: &[("xai.api_key", Some("XAI_API_KEY")), ("cached_token", None)],
+            shell: &[],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: true,
             notes: &[
                 "Grok Build may not tell zerohead what a run costs. zerohead then counts an \
@@ -53,6 +70,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["--acp", "--stdio"],
             ask_modes: &[],
             quiet_sign_in: &[],
+            shell: &[],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: false,
             notes: &[
                 "Needs a GitHub account with Copilot.",
@@ -65,6 +86,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["acp"],
             ask_modes: &["approve"],
             quiet_sign_in: &[],
+            shell: &[],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: false,
             notes: &[
                 "goose has no AI of its own. You choose who provides it, and sign in there, when \
@@ -75,6 +100,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["--acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
+            shell: &["run_shell_command"],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: true,
             notes: &[
                 "You sign in when you open Qwen Code in a terminal for the first time.",
@@ -86,6 +115,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &["acp"],
             ask_modes: &["default"],
             quiet_sign_in: &[],
+            shell: &["Bash"],
+            command_is_title: false,
+            title_is_name: true,
+            cuts_at: None,
             needs_sign_in: false,
             notes: &[
                 "Kimi Code does not tell zerohead what a run costs. zerohead then counts an \
@@ -96,6 +129,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &[],
             ask_modes: &["ask", "default"],
             quiet_sign_in: &[],
+            shell: &["bash"],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: false,
             notes: &["Needs a Mistral account."],
         },
@@ -103,6 +140,10 @@ pub const fn tool(tool: AcpTool) -> Tool {
             start: &[],
             ask_modes: &[],
             quiet_sign_in: &[],
+            shell: &[],
+            command_is_title: false,
+            title_is_name: false,
+            cuts_at: None,
             needs_sign_in: false,
             notes: &[
                 "zerohead does not know this program. It cannot say who made it, what it costs \
