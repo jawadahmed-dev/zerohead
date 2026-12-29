@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.desktop.Tiles
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.model.UsageWindow
@@ -13,6 +14,7 @@ import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.screens.tasks.RunsRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlin.math.roundToInt
 
 @Composable
@@ -20,7 +22,8 @@ fun UsageScreen(here: Here) {
     val windows = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
     val cooldowns = rememberLive(here.computer, "usage/cooldowns", SpendingChanges::cooldowns) { here.computer.usage.cooldowns() }
     val now = here.all.now
-    Screen(spendingBack(here)) {
+    val desk = Zh.desk
+    Screen(spendingBack(here), wide = if (desk) Wide.LIST else Wide.WORDS) {
         item {
             SpendingTabs(here, "usage")
             SpendingHeading("Subscription usage", "How full each agent type's subscription windows are, as last reported by a run.")
@@ -32,7 +35,7 @@ fun UsageScreen(here: Here) {
                     TextLink("See recent runs") { here.go(RunsRoute) }
                 }
             }
-            items(groups, key = { it.first }) { (adapter, observed) ->
+            val tool: @Composable (Pair<String, List<UsageWindow>>) -> Unit = { (adapter, observed) ->
                 val exhausted = observed.any { (windowHoldEnd(it) ?: 0) > now }
                 val held = here.all.agentList.filter { it.adapter == adapter && (it.usageLimitedUntil ?: 0) > now }
                 Card(Modifier.padding(bottom = 12.dp)) {
@@ -47,6 +50,7 @@ fun UsageScreen(here: Here) {
                     }
                 }
             }
+            if (desk) item { Tiles(groups.size, least = 420.dp) { tool(groups[it]) } } else items(groups, key = { it.first }) { tool(it) }
         }
         live(cooldowns, "Loading fallback cooldowns…") { list ->
             val active = list.filter { it.untilAt > now }

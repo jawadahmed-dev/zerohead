@@ -57,12 +57,12 @@ internal fun WithActs(title: String, acts: List<Act>, modifier: Modifier = Modif
     }
 }
 
-/** The same behind a button. [title] is its name, such as "More for Pricing". */
+/** The same behind a button. [title] is its name, such as "More for Pricing". A [shy] one is only seen near the mouse, in a `Near`. */
 @Composable
-internal fun MoreButton(title: String, acts: List<Act>, modifier: Modifier = Modifier) {
+internal fun MoreButton(title: String, acts: List<Act>, modifier: Modifier = Modifier, shy: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        IconButton(Lucide.Ellipsis, title) { open = true }
+        IconButton(Lucide.Ellipsis, title, if (shy) Modifier.shyly(open) else Modifier) { open = true }
         if (open) Menu(title, { open = false }) { Items(acts) { open = false } }
     }
 }

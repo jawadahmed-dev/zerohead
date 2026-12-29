@@ -69,6 +69,7 @@ private fun onOffLine(key: String, label: String, value: Boolean, hint: String, 
 internal fun AgentLines(
     here: Here, agent: Agent, defaults: WorkSettings?, files: AgentBotFiles?,
     readOnly: Boolean, budget: Budget?, editBudget: () -> Unit, refreshFiles: () -> Unit, saved: (Agent) -> Unit,
+    /** What stands there while it has no instructions. */ none: String = "No instructions yet.",
 ) {
     var editing by remember(agent.id) { mutableStateOf<String?>(null) }
     val work = rememberWork { agentRefusal(it.words()) }
@@ -131,7 +132,7 @@ internal fun AgentLines(
         add(onOffLine("browser_enabled", "Managed browser", agent.browserEnabled,
             "Allow this agent to use the governed browser tools in this company's isolated browser profile."))
     }
-    val instructions = AgentLineField("instructions", "Instructions", agent.instructions, agent.instructions.ifEmpty { "No instructions yet." },
+    val instructions = AgentLineField("instructions", "Instructions", agent.instructions, agent.instructions.ifEmpty { none },
         "What this agent reads before it works.", rows = 6)
     val notes = notesFile?.let {
         AgentLineField("notes", "Notes", it.approved, it.approved.ifEmpty { "No notes yet. ${agent.name} writes here what it should not forget, and so can you." }, rows = 6)

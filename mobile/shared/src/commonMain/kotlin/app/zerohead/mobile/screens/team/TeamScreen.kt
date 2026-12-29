@@ -31,6 +31,7 @@ import kotlinx.serialization.json.put
 
 @Composable
 fun TeamScreen(here: Here) {
+    if (Zh.desk) return DeskTeam(here)
     val agents = here.all.agents
     val teams = here.all.teams.value.orEmpty()
     val archived = here.all.archivedAgents
@@ -153,13 +154,13 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset:
     Hairline()
 }
 
-private val OutlineBox.key get() = when (val row = row) {
+internal val OutlineBox.key get() = when (val row = row) {
     is OutlineRow.OfAgent -> "agent/${row.agent.id}"
     is OutlineRow.OfTeam -> "team/${row.team.id}"
 }
 
 @Composable
-private fun branch(inset: Int): Modifier {
+internal fun branch(inset: Int): Modifier {
     if (inset == 0) return Modifier
     val line = Zh.colors.line
     return Modifier.drawBehind {
@@ -171,7 +172,7 @@ private fun branch(inset: Int): Modifier {
 }
 
 @Composable
-private fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, waiting: Set<String>, inset: Int) {
+internal fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, waiting: Set<String>, inset: Int) {
     val ordered = work.sortedWith(compareBy<Handoff> {
         when (it.task.id) { in waiting -> 0; in running -> 1; else -> 2 }
     }.thenByDescending { it.task.updatedAt })
@@ -189,7 +190,7 @@ private fun Handoffs(here: Here, work: List<Handoff>, running: Set<String>, wait
 }
 
 @Composable
-private fun TeamSheet(here: Here, team: Team?, close: () -> Unit) {
+internal fun TeamSheet(here: Here, team: Team?, close: () -> Unit) {
     val work = rememberWork()
     val teams = here.all.teams.value.orEmpty()
     val agents = here.all.agentList
