@@ -1374,7 +1374,7 @@ Everything here is JSON over the routes of §4, with `Cache-Control: no-store`. 
 
 ### 18.1 Credentials
 
-An app **must not erase its keys on a plain `401`**. Erase them only on `device_removed`, an ended account or its own sign-out. The service never accepts a computer's credential hash as a new device's hash. A retired device stays removed even if the account later closes. A discarded or expired waiting reservation leaves no credential record.
+An app **must not erase its keys on a plain `401`**. Erase them only when an entry that it verified itself removes this device or closes the account, or on its own sign-out. `device_removed` without such an entry is only the service's word: the app says that it is signed out, and keeps its list and keys until it is let in again. The service never accepts a computer's credential hash as a new device's hash. A retired device stays removed even if the account later closes. A discarded or expired waiting reservation leaves no credential record.
 
 After `recover` or `restart` only the requesting session can remain. When one device removes or replaces another, the joining session of the removed device ends; sessions not associated with any remaining signed-in device end too. These changes also end outstanding device-code authorizations. `GET /api/auth/list-sessions` is disabled. A device credential cannot identify a separate session that the caller may also have. After a password reset, a removal can therefore end the caller's new session too: sign in again when a session is needed, keeping the device's keys and credential.
 
