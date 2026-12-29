@@ -51,6 +51,10 @@ import app.zerohead.mobile.theme.Appearance
 import app.zerohead.mobile.theme.ZeroheadTheme
 import app.zerohead.mobile.theme.Zh
 import io.ktor.client.engine.mock.MockEngine
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.imageio.ImageIO
+import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,10 +67,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
-import javax.imageio.ImageIO
-import kotlin.test.assertEquals
 
 /** The two looks a screen is drawn in. */
 enum class TestLook(val dark: Boolean) {
@@ -148,7 +148,7 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     }
 
     /** What was sent with every call of a method, in order. */
-    fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }
+    fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it["params"] as? JsonObject ?: JsonObject(emptyMap()) }
 }
 
 fun JsonObject.word(name: String): String? = this[name]?.jsonPrimitive?.content
@@ -164,7 +164,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     fun has(text: String): Boolean = all(hasText(text, substring = true) or hasContentDescription(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
 
-    fun see(text: String) = ui.waitUntil("“$text” on the screen", 10_000) { has(text) }
+    fun see(text: String) = waitFor("“$text” on the screen") { has(text) }
 
     /** Scrolls the list on the screen to [text], which may not be there before. */
     fun scrollTo(text: String) {
@@ -179,7 +179,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
         }
     }
 
-    fun gone(text: String) = ui.waitUntil("“$text” gone from the screen", 10_000) { !has(text) }
+    fun gone(text: String) = waitFor("“$text” gone from the screen") { !has(text) }
 
     /** When it never comes, the failure says what is on the screen instead. */
     fun waitFor(what: String, test: () -> Boolean) {
@@ -196,7 +196,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
     /** The last thing pressable with exactly this name, which is the one on top. */
     fun button(name: String): SemanticsNodeInteraction {
         val matcher = named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)
-        ui.waitUntil("“$name” to press", 10_000) { all(matcher).fetchSemanticsNodes().isNotEmpty() }
+        waitFor("“$name” to press") { all(matcher).fetchSemanticsNodes().isNotEmpty() }
         return all(matcher).let { it[it.fetchSemanticsNodes().lastIndex] }
     }
 
@@ -233,6 +233,7 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
     fun presses(name: String): Boolean = all(named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().isNotEmpty()
 
     fun type(field: String, text: String) {
+        waitFor("“$field” to type in") { all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).fetchSemanticsNodes().isNotEmpty() }
         val node = all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).onFirst()
         node.performSemanticsAction(SemanticsActions.SetText) { val _ = it(androidx.compose.ui.text.AnnotatedString(text)) }
         ui.waitForIdle()

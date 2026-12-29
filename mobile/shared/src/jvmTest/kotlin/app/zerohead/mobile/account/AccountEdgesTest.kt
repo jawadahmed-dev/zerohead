@@ -99,6 +99,10 @@ class AccountEdgesTest {
             if (id != null && app != null) this.service.vouched[id] = app
             return HostOffer(server, key, 1, name, "windows", id)
         }
+        var trusted: Pair<String, String>? = null
+        override suspend fun trust(accountId: String, listId: String) {
+            trusted = accountId to listId
+        }
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             this.computerId = computerId
         }

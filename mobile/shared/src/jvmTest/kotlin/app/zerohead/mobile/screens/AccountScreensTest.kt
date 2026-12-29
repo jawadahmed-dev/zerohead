@@ -14,9 +14,13 @@ import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.eventually
 import app.zerohead.mobile.account.request
 import app.zerohead.mobile.account.until
+import app.zerohead.mobile.connect.ConnectComputer
+import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.KeepText
@@ -39,6 +43,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
+import kotlinx.serialization.encodeToString
 
 private const val EMAIL = "jo@acme.example"
 private const val PASSWORD = "correct horse"
@@ -180,6 +185,30 @@ class AccountScreensTest {
             see("Password now")
         }
         assertEquals(1, service.list?.devices?.size)
+    }
+
+    /** A phone from before the list, whose session ended with a removal. Nothing is wrong with it. */
+    @Test
+    fun anOlderSignInThatEndedIsNoAlarm() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val first = first(account(device("Office PC", "windows")))
+        does {
+            platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(SignIn("ended", EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), ConnectComputer("computer-9", "Studio Mac"))))
+            platform.secrets.set("pin:computer-9", "key")
+        }
+        shows("account-session-ended", width, account(platform), platform, scale) {
+            see("Older sign-ins end when a device is removed")
+            assertFalse(has("You are signed out"))
+            check("ended")
+            picture("account-session-ended-page-$width-x$scale")
+            press("Sign in again")
+            see("Go back to what was here")
+            type("Password", PASSWORD)
+            press("Sign in")
+            see("Approve this phone on Office PC")
+        }
+        does { assertEquals("key", platform.secrets.get("pin:computer-9")) }
+        assertEquals(1, first.member!!.state.value.list.devices.size)
     }
 
     /** A stolen device let another one in, and that one a third. All of them stand on the page. */

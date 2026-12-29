@@ -35,6 +35,8 @@ import app.zerohead.mobile.rpc.Retry
 import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Zh
 
+internal const val ENDED = "Older sign-ins end when a device is removed from your account or its password changes. Nothing on this phone was deleted."
+
 /** Only a new sign-in or a new code helps with these. */
 private val GONE = setOf(Problem.SIGNED_OUT, Problem.DEVICE_REMOVED, Problem.COMPUTER_UNLINKED, Problem.NOT_APPROVED)
 
@@ -55,6 +57,8 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
     var before by remember { mutableStateOf<Problem?>(null) }
     if (said != null) SideEffect { before = said }
     val problem = said ?: before?.takeIf { it.retry == Retry.HERE }
+    // Its session ended, and nothing is wrong with it. The service does not say why, so both reasons stand here.
+    val ended = problem == Problem.SIGNED_OUT && !paired && phone.account.member == null
     val stopped = connection is ConnectionState.Blocked
     val work = rememberWork { it.accountWords() }
     var leaving by remember { mutableStateOf(false) }
@@ -68,16 +72,17 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 val place = Modifier.padding(top = 2.dp)
                 when {
                     problem == null -> Spinner(place, 20.dp)
+                    ended -> Icon(Lucide.LogIn, place, 20.dp, Zh.colors.textSecondary)
                     stopped -> Icon(Lucide.ShieldAlert, place, 20.dp)
                     problem == Problem.COMPUTER_OFFLINE || problem == Problem.NOT_RUNNING -> Icon(Lucide.WifiOff, place, 20.dp, Zh.colors.textSecondary)
                     else -> Icon(Lucide.AlertTriangle, place, 20.dp, Zh.colors.textSecondary)
                 }
                 Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
                     Text(
-                        problem?.title ?: "Connecting to ${stage.computer.name}…", Modifier.semantics { heading() },
+                        if (ended) "Sign in again" else problem?.title ?: "Connecting to ${stage.computer.name}…", Modifier.semantics { heading() },
                         Zh.type.field.copy(fontWeight = Zh.type.button.fontWeight),
                     )
-                    Text(problem?.message ?: if (desk) "This takes a moment." else "Opening an encrypted channel through the service.", color = Zh.colors.textSecondary)
+                    Text(if (ended) ENDED else problem?.message ?: if (desk) "This takes a moment." else "Opening an encrypted channel through the service.", color = Zh.colors.textSecondary)
                 }
             }
             work.error?.let { Alert(it) }
@@ -102,7 +107,7 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 }
                 if (phone.account.member != null) Button("Account and devices", kind = ButtonKind.GHOST) { phone.account.showing = true }
                 else if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
-                else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY) { leaving = true }
+                else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY, enabled = !work.busy) { work.run { phone.account.signInAgain() } }
             }
         }
         if (desk) OtherPlaces()

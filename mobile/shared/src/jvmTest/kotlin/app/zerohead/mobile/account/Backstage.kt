@@ -172,6 +172,10 @@ internal class LiveServer(val name: String, private val stage: Backstage, privat
         return read("account.link_credential").text("credential")
     }
 
+    override suspend fun trust(accountId: String, listId: String) {
+        change("account.trust_new_list", "account_id" to accountId, "list_id" to listId)
+    }
+
     override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
         change("account.attach", "service" to service, "account_id" to accountId, "email" to email, "computer_id" to computerId, "credential" to credential, "entries" to entries)
     }

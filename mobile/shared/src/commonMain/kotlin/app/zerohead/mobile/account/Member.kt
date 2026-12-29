@@ -83,9 +83,14 @@ data class MemberState(
     val computers: List<ConnectComputer> = emptyList(),
     /** Computers that wait to be added. Only a device that may approve sees them. */
     val waiting: List<ConnectComputer> = emptyList(),
+    /** The computer of the list that this app runs on, as the zerohead beside it says. */
+    val here: String? = null,
 ) {
     val self: TrustDevice? get() = list.device(saved.keyId)
     val mayApprove: Boolean get() = self?.mayApprove == true
+
+    /** The computers that go with this device: those it set up, and the one it runs on, also when the commands put that into the account. */
+    val mine: List<TrustHost> get() = list.hosts.filter { it.record.app == saved.keyId || (mayApprove && it.record.computerId == here) }
 
     /** It cannot remove itself, and only the recovery code brings anybody back in after it. */
     val lastTrusted: Boolean get() = mayApprove && list.trusted == 1
@@ -176,6 +181,9 @@ class Member internal constructor(
         val _ = follow(entries)
     }
 
+    /** The zerohead beside this app is in the list as [computerId], or in none. */
+    fun runsOn(computerId: String?) = _state.update { it.copy(here = computerId) }
+
     suspend fun remember(computerId: String?) = lock.withLock { keep { it.copy(computerId = computerId) } }
 
     /** A computer said that it knows another entry in the place of one of ours. */
@@ -224,7 +232,7 @@ class Member internal constructor(
      * wiped by whoever calls this.
      */
     suspend fun leave(stopAgents: Boolean) {
-        val hosts = state.value.list.hosts.filter { it.record.app == self }.mapTo(mutableSetOf()) { it.record.computerId }
+        val hosts = state.value.mine.mapTo(mutableSetOf()) { it.record.computerId }
         if (state.value.lastTrusted) {
             if (hosts.isNotEmpty()) remove(emptySet(), hosts, stopAgents)
             service.leave(credential)
@@ -248,7 +256,7 @@ class Member internal constructor(
      * Adds the zerohead on this computer. Only a device that may approve can do it alone. Another one
      * asks with [Joiner]. One that is in the list already is joined, and nothing is registered.
      */
-    suspend fun addComputer(beside: ServerBeside) {
+    suspend fun addComputer(beside: ServerBeside, accepted: Boolean = false) {
         var offer = beside.offer(service.address, self)
         if (offer.computerId == null && platform.secrets.get(OFFERED) != null) {
             platform.takeBack(beside, service.address)
@@ -265,7 +273,7 @@ class Member internal constructor(
         val computer = linked ?: service.registerComputer(credential, offer.serverId, offer.hostKey, recordName(offer.name)).let { SavedAttach(it.id, it.credential) }
         val record = HostRecord(offer.serverId, offer.hostKey.toHex(), computer.computerId, offer.epoch, recordName(offer.name), offer.platform, self)
         // Kept first, because the service says a computer's credential once.
-        lock.withLock { keep { it.copy(attach = computer) } }
+        lock.withLock { keep { it.copy(attach = computer.copy(accepted = accepted)) } }
         try {
             change("Add this computer") { list -> if (list.host(computer.computerId) == null) listOf(hostEntry(list, record)) else emptyList() }
         } catch (error: CancellationException) {
@@ -286,6 +294,7 @@ class Member internal constructor(
     internal suspend fun attach(beside: ServerBeside) {
         val saved = state.value.saved
         val computer = saved.attach?.takeIf { state.value.list.host(it.computerId) != null } ?: return
+        if (computer.accepted) beside.trust(saved.accountId, state.value.list.id)
         beside.attach(saved.service, saved.accountId, saved.email, computer.computerId, computer.credential, saved.entries)
         lock.withLock { keep { it.copy(attach = null) } }
     }

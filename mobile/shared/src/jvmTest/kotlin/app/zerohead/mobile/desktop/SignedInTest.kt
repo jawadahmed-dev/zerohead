@@ -17,12 +17,25 @@ import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.of
 import app.zerohead.mobile.account.request
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestPhone
+import app.zerohead.mobile.trust.Body
+import app.zerohead.mobile.trust.HostRecord
+import app.zerohead.mobile.trust.toHex
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,14 +43,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 private const val EMAIL = "jo@acme.example"
 private const val PASSWORD = "correct horse"
@@ -108,11 +113,12 @@ class SignedInTest {
         tray: DeskSystem = DeskSystem.None,
         table: TableComputer = TableComputer(emptyMap()),
         width: Int = 1100,
+        onSetUp: () -> Unit = {},
         test: TestPhone.(Window) -> Unit,
     ) {
         val desk = Desk(Keys(mac = false), GivenFiles(), platform.settings, system = tray)
         val state = DesktopState(found, platform.settings)
-        val gate = SignedIn(platform, state, setUp, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
+        val gate = SignedIn(platform, state, setUp, onSetUp, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
         runDesktopComposeUiTest(width, 800) {
             val window = TestPhone(this, table, 1f, width, finger = 28)
             setContent {
@@ -124,6 +130,18 @@ class SignedInTest {
         }
         assertEquals(emptyList(), table.refused.distinct(), "the computer refuses these")
         assertEquals(emptyList(), service.unchecked)
+    }
+
+    /** The first device of a new account, up to the page about this computer. */
+    private fun TestPhone.signUp() {
+        type("Email", EMAIL)
+        type("Password", PASSWORD)
+        press("Create account")
+        type("The 6 digits", "123456")
+        press("Go on")
+        see("Confirm with Windows Hello")
+        press("Go on")
+        press("I will do this later")
     }
 
     private fun world(test: World.() -> Unit) = World().let { world ->
@@ -243,7 +261,8 @@ class SignedInTest {
             override val gitWords = ""
             override suspend fun hasGit() = git
         }
-        opens(desktop(), found, setUp, table = pc.table) {
+        var noted = 0
+        opens(desktop(), found, setUp, table = pc.table, onSetUp = { noted++ }) {
             signIn()
             press("Go on")
             see("Approve this computer on Pixel 9")
@@ -273,6 +292,8 @@ class SignedInTest {
         }
         assertEquals(2, service.list!!.hosts.size)
         assertEquals(2, installed)
+        // Only the one that worked.
+        assertEquals(1, noted)
     }
 
     /** The zerohead that is here comes along with the app, with one number. */
@@ -304,13 +325,7 @@ class SignedInTest {
             email = "old@acme.example"
         }
         opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
-            type("Email", EMAIL)
-            type("Password", PASSWORD)
-            press("Create account")
-            type("The 6 digits", "123456")
-            press("Go on")
-            press("Go on")
-            press("I will do this later")
+            signUp()
             see("May this account use what is on this computer?")
             see("The companies here were used with another account, old@acme.example.")
             see("The devices of this account are Laptop.")
@@ -330,6 +345,115 @@ class SignedInTest {
             waitFor("it to be in") { pc.state == "attached" }
             // The list of this app, which it made or verified itself.
             assertEquals(service.accountId to service.list!!.id, pc.accepted)
+            assertEquals(listOf("account.trust_new_list", "account.attach"), pc.changes)
+            assertEquals(0, pc.early)
+        }
+    }
+
+    /** A yes to the account is no yes to a list. This computer hears of the list only after the number. */
+    @Test
+    fun noListIsTrustedBeforeTheNumber() = world {
+        val phone = phone()
+        val pc = LocalZerohead(service, "server-b", "Laptop").apply { belongs = "somebody-else" to "ab".repeat(32) }
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("May this account use what is on this computer?")
+            see("Nothing here is used before the numbers match.")
+            press("Yes, add this computer")
+            see("Say yes on Pixel 9")
+            looks(phone)
+            see("Does Pixel 9 show the same number?")
+            assertEquals(emptyList(), pc.changes)
+            press("They are different")
+            see("The other device showed another number")
+            assertNull(pc.accepted)
+            assertEquals("none", pc.state)
+            assertEquals(listOf("account.withdraw_offer"), pc.changes)
+
+            does {
+                phone.request(RequestStep.OVER)
+                phone.approver!!.close()
+            }
+            press("Yes, add this computer")
+            see("Say yes on Pixel 9")
+            looks(phone)
+            see("Does Pixel 9 show the same number?")
+            press("They match")
+            assertNull(pc.accepted)
+            yes(phone)
+            waitFor("it to be in") { pc.state == "attached" }
+            assertEquals(listOf("account.withdraw_offer", "account.trust_new_list", "account.attach"), pc.changes)
+            assertEquals(0, pc.early)
+        }
+    }
+
+    /** What saving, setting up from a file and removing ask of the account. */
+    @Test
+    fun theAccountForTheDataScreens() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop").apply { belongs = "somebody-else" to null }
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
+            waitFor("the account") { window.gate.data != null }
+            val data = window.gate.data!!
+            assertNull(data.email)
+            signUp()
+            press("Not now")
+            see("Tasks")
+            assertSame(data, window.gate.data)
+            assertEquals(EMAIL, data.email)
+            // The page about another account has to be answered first.
+            var said: String? = null
+            does { said = runCatching { data.letIn(app.zerohead.mobile.data.Computer(app.zerohead.mobile.rpc.RpcClient { error("nobody asks it") })) }.exceptionOrNull()?.message }
+            assertTrue("used with another account" in said.orEmpty(), said)
+            assertTrue(service.list!!.hosts.isEmpty())
+
+            // The commands put it into the account, so it is not this app's own. It goes with this computer all the same.
+            does {
+                val key = pc.key
+                val made = service.register("Laptop", key.toBase64Url(), "server-a")
+                val member = window.gate.owner!!.account.member!!
+                member.change("Add") { list -> if (list.host(made.id) == null) listOf(Body.Host(HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "windows", null))) else emptyList() }
+                pc.list = service.list
+                pc.computerId = made.id
+                pc.state = "attached"
+            }
+            pc.table.event("account.changed")
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("It counts as a device of its own")
+            waitFor("this computer to go along") { window.gate.owner!!.account.member!!.state.value.mine.isNotEmpty() }
+            does { data.leave() }
+            assertTrue(service.list!!.hosts.isEmpty())
+            assertEquals(true, pc.stopped)
+            assertNull(data.email)
+            assertSame(data, window.gate.data)
+            see("Create your account")
+        }
+    }
+
+    /** What the computer itself says about who can open it. */
+    @Test
+    fun whoStillOpensThisComputer() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signUp()
+            press("Add this computer")
+            see("Tasks")
+            pc.fromBefore = listOf("old-1" to "Old browser")
+            pc.commandsMayApprove = true
+            pc.table.event("account.changed")
+            press("Switch computer, now This computer")
+            press("Account and devices")
+            see("Every program on this computer can let devices into your account")
+            see("Old browser")
+            picture("desk-this-computer")
+            check("this computer")
+            press("Turn away")
+            gone("Old browser")
         }
     }
 
@@ -338,13 +462,7 @@ class SignedInTest {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         val platform = desktop()
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
-            type("Email", EMAIL)
-            type("Password", PASSWORD)
-            press("Create account")
-            type("The 6 digits", "123456")
-            press("Go on")
-            press("Go on")
-            press("I will do this later")
+            signUp()
             press("Add this computer")
             see("Order the parts")
             val list = service.list!!

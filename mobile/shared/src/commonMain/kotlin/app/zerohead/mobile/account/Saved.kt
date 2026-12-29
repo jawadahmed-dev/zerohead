@@ -71,7 +71,15 @@ data class SavedSent(
 
 /** A computer's own credential, which the service says once. */
 @Serializable
-data class SavedAttach(val computerId: String, val credential: String) {
+data class SavedAttach(
+    val computerId: String,
+    val credential: String,
+    /**
+     * What is on that computer was used with another account or list, and the person at it said that this one may
+     * use it. The computer is told right before it is attached, and not when the person pressed.
+     */
+    val accepted: Boolean = false,
+) {
     override fun toString() = "SavedAttach($computerId)"
 }
 

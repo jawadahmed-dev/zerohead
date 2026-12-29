@@ -187,7 +187,7 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
 private fun SignOutSheet(account: Account, platform: Platform, member: Member, onClose: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val state = member.state.value
-    val runsAgents = state.list.hosts.any { it.record.app == state.saved.keyId }
+    val runsAgents = state.mine.isNotEmpty()
     var stop by remember { mutableStateOf(true) }
     // The service could not be told once: then this device can still be cleared.
     val offline = work.error != null
