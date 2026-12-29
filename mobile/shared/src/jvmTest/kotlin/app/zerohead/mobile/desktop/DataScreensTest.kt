@@ -761,6 +761,17 @@ class DataScreensTest {
         }
     }
 
+    /** The computer names each part, and afterwards none of it is in the app any more: skills, old chats, keys of apps. */
+    @Test
+    fun whatMakesRoomIsNamedBeforeTheYes() {
+        val replaces = """"replaces":[{"name":"Settings, saved connections and chat history","bytes":9000000,"files":1},{"name":"Personal skills","bytes":3000000,"files":4}]"""
+        openDesk(empty + ("restore.check" to report().replace("\"replaces\":[]", replaces)), local = GivenComputer()) {
+            openFile()
+            see("(12 MB)")
+            assertTrue(has("Personal skills") && has("chat history"), "only a size is said")
+        }
+    }
+
     /** The server writes it where the app is (`app_place`), so every save on a Mac or Linux has it on its list. */
     @Test
     fun whatIsOnlyAboutThisComputerIsNoLoss() {
