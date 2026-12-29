@@ -18,11 +18,10 @@ Everyone signs in, with Google or with email and password. A new device then has
 
 The order: 0.41.0, then sign-in, then a **trial** of the new desktop app that can still be stopped, then the rest of it. The old apps are removed only after you have used the new one for a day or two. Until then you keep today's app.
 
-**Three things to know before you say yes:**
+**Two things to know before you say yes:**
 
-1. **iPhone.** The browser is the only way in from an iPhone today. When the web app goes, an iPhone has no way in until there is an iPhone app that people can install (§8).
-2. **Screen readers.** By its makers' own documentation, the technology of the new desktop app supports them on a Mac, on Windows only after a Windows helper is turned on, and on Linux not at all. A web page can be read by them on all three. This has to be tried, not only read about.
-3. **The trial is a real decision.** Text selection, long chats and starting speed are where this kind of app can feel worse than a web page. If it does, we stop there. You keep the new sign-in and the current app.
+1. **iPhone.** The browser is the only way in from an iPhone today. When the web app goes, an iPhone has no way in until there is an iPhone app. Nobody uses zerohead on one now, so this holds nothing up.
+2. **The trial is a real decision.** Text selection, long chats and starting speed are where this kind of app can feel worse than a web page. If it does, we stop there. You keep the new sign-in and the current app.
 
 ## 2. What is decided, and what I recommend
 
@@ -212,7 +211,12 @@ On the first screen of a new computer, or in Settings of one that has no compani
 **Remove zerohead from this computer…** in the app: "Save everything to a file first?", then **Remove**. It also takes the computer off your account, stops the service, and says where the data stays. **Also delete my companies from this computer** is a separate choice that is never ticked for you, and asks once more if no file was saved.
 
 - **Windows:** the uninstaller opens this same screen. A silent uninstall asks nothing and keeps the data.
-- **Mac and Linux:** the system does not tell an app that it is being removed. So the data is always kept, and the docs, the menu of the app and the last setup page name the right way. When the app set up the background service and is gone later, the service says so once with a system notice, and keeps working.
+- **Mac and Linux:** the system does not tell an app that it is being removed, but the background service can see that its app is gone. It then:
+  1. starts no new work at once;
+  2. waits 10 minutes, in case the app is only being moved, updated or installed again;
+  3. stops the agents, removes itself and its program, and says so in a system notice: "zerohead was removed. Your companies are still in …".
+
+  The data stays. Whoever installs the app again finds everything as it was. This only happens where the app set up the service, never for an install by command.
 
 **Saving by itself** (every night, to a folder you choose, which can be in OneDrive or on a USB disk) comes right after the first version, with the same file. I do not recommend keeping copies in Connect for now. The storage is cheap: 3.5 GB is about 6 US cents a month at Cloudflare's price from 2027. But we would then hold everyone's companies, even if locked, with the privacy, deletion and abuse questions that brings.
 
@@ -236,26 +240,20 @@ Built after the old apps are gone. The person picks **Move everything from Offic
 | Typing in a chat of 2,000 messages | You notice a delay, or it is over 50 ms |
 | Selecting and copying text | You cannot select across paragraphs of a message, or copying loses the text's structure |
 | Scrolling back in a long chat while a bot writes | The text jumps |
-| A screen reader (NVDA) | Today, a chat or a task cannot be used with it |
 | Your own feeling after two days | It is worse than now |
 
 The numbers are my proposal. The first two come from comparing, so I measure your current app before I build.
 
 **If it fails**, I say so with the numbers. Choices then: fix what is wrong and try once more, or keep the current desktop app and the web screens in it, with the new sign-in.
 
-## 8. Questions for the owner
+## 8. The owner's answers (2026-12-29)
 
-**1. When you approve a second computer that runs its own agents, should each be able to open the other?**
-Recommendation: **yes, both ways.** You have one account and one list of devices, and the approval says so. The other way is safer if one computer is taken over, for example by an agent that was tricked: it could then not reach the other one. The price is a question about direction at every approval that few people would understand. A computer without a screen gets the safer way anyway: others open it, and it opens nobody.
+1. **Two computers that both run agents can open each other:** yes. The price is that a computer that is taken over, for example by an agent that was tricked, can reach the other one. A computer without a screen only lets others in and opens nobody.
+2. **Apple Developer Program:** yes, and building does not wait for it. Until it is there, the Mac app has only an ad-hoc signature, and there is no iPhone app.
+3. **His own zerohead stays inside Linux on Windows (WSL).** The new Windows app uses it directly, without the internet. This has to work in the first trial.
+4. **When signing out, "Stop them" stands first.**
 
-**2. Will you join the Apple Developer Program (99 USD a year), and when?**
-Recommendation: **before the desktop app replaces the old one.** It gives the Mac app a proper signature, so it opens without a detour through System Settings. It is also the only way to an iPhone app others can install, and to notices on an iPhone. Without it the plan still works, but iPhone users have nothing once the web app is gone, and the website has to say so.
-
-**3. Your own zerohead runs inside Linux on your Windows PC (WSL). Keep it there?**
-Recommendation: **yes, for this plan.** The new Windows app can use it directly, without the internet, as today's does. Your projects and AI tools are there as well. This has to work in the first trial, or you would test the wrong thing. You can change to Windows later with a saved file.
-
-**4. When you sign out, which answer about the agents should stand first?**
-Recommendation: **Stop them.** Nobody sees their questions or their spending while the app is locked. If you often sign out for other reasons, the other answer is better.
+He also asked why screen readers matter. They are how blind people use an app. Nobody needs them in zerohead today, so they are no reason to stop the trial. Buttons and fields still get proper names, because that costs next to nothing and the tests find them by these names. The keyboard has to work everywhere in any case. What is not supported: Linux, and Windows until its Java helper is turned on. `PRODUCT.md` has to say so at the changeover.
 
 **What only you can do**, and when:
 
@@ -534,6 +532,10 @@ mobile/
 - **From the Tauri app:** the trial has its own name, folder and identifier, so both can be installed. The final app takes over product name, identifier `app.zerohead.desktop`, folder and uninstall entry. The last update that the Tauri app accepts (its own key and `latest/desktop-<system>.json`) is the new installer on Windows, the new bundle on a Mac and the new AppImage if we still make one. Otherwise people download it once. The data folder is not touched at all. Unsent words in chats are in the web view and are lost, so the last Tauri version sends or shows them first.
 - **Order:** the app changes in stage E, while the server still has the web app, so it does not matter which of the two updates first. The server loses the web app only in stage F. From then on its address shows a short page: "zerohead has a new app", with the download.
 
+### A service that notices its app is gone
+
+At each start the app writes where it is into the data folder. The server looks there every minute, only when `service install --from-app` made the service. On a Mac it also follows the app when it was moved, through a file bookmark, and counts the Bin as gone. Then it holds runs, waits, stops them, and runs what `service uninstall --from-app` runs today from a helper outside the service, like the updater. The LaunchAgent restarts the server only after a failure (`KeepAlive`, `SuccessfulExit` false), so a clean end stays ended. The same code serves `.deb`, `.rpm` and AppImage. Windows has its uninstaller.
+
 ### What happens to the rest
 
 | Part | Change |
@@ -601,7 +603,7 @@ Each line is one pull request, unless it says otherwise. "Checked" names the rel
 | C9 | Settings and connectors (two pull requests) |
 | C10 | Search, Operator, Quick Capture, dictation |
 | C11 | Tray, notices, start at login, one window, links into the app |
-| C12 | Keyboard, focus and screen readers over the whole app |
+| C12 | Keyboard and focus over the whole app, and a name for every button and field |
 | C13 | Installers, updates, taking over from the Tauri app, on three systems |
 
 Each: Kotlin tests for the desktop layout, pictures in both looks, and a use against a real server with the stand-in agent. C13 also: install, update and remove on fresh runners, with the data folder compared before and after.
@@ -612,7 +614,7 @@ Each: Kotlin tests for the desktop layout, pictures in both looks, and a use aga
 |---|---|---|
 | D1 | The lasting hold, `server_id` and `epoch`, the export | Export while the stand-in agent works. A cut-off write leaves no file that looks finished |
 | D2 | Set up from a saved file, checklist, start here | Linux file on Windows and Mac runners. A wrong password, a damaged and a newer file. Two servers with one `server_id`: only one runs |
-| D3 | Save in Settings, Remove zerohead, the Windows uninstaller | Remove on three systems. A silent uninstall keeps the data |
+| D3 | Save in Settings, Remove zerohead, the Windows uninstaller, and the service that removes itself on Mac and Linux when its app is gone | Remove on three systems. A silent uninstall keeps the data. The app moved, updated or put back within 10 minutes removes nothing |
 | D4 | Commands that read: `agents`, `tasks`, `task`, `inbox`, `replies`, `running`, `devices` | `cargo test -p zerohead` with a test server |
 | D5 | Commands that act: `ask`, `reply`, `approve`, `stop`, `export`, `restore`, `trust-new-list` (the button of §4 for a computer without a screen), and script agents. No command approves a device. The chat bridge's `zerohead chat` becomes `zerohead bridge` | The same. `approve` shows every word first |
 
@@ -647,11 +649,12 @@ Before it, a command goes over the repository for each name that is gone. After 
 | A mistake in the trust rules | One small crate, vectors in three languages, a written threat table with a test for each row, an outside reader |
 | Email does not arrive, so nobody can sign up | Checked before A1 is merged. Google works without it. Sending again, and a hint about spam |
 | The desktop feels worse than the web page | Measured in stage B, before most of the work is done |
-| Accessibility gets worse, against `PRODUCT.md`'s own rule | Part of the trial. Linux is stated as a limit. If Windows fails, that alone is a reason to stop |
-| iPhone users lose access | Said on the website. Question 2 |
+| Blind people can use less than in the web app | Accepted for now (§8). Names and keyboard are there, so better support can follow when Compose has it |
+| No way in from an iPhone | Accepted: nobody uses one. Said on the website until stage H |
 | Work is done twice after a restore | Hold, epoch, question. The one case left open is named in §11 |
 | A forgotten export password | Said when it is chosen, and typed twice |
 | A desktop trusted by a computer where agents run commands | Phones are the better approver. Not trusted by default. Later Windows Hello and Touch ID |
+| The service removes itself although the app is still there, for example on a disk that is not connected | Only when the app's own folder is there and the app is not in it, or it is in the Bin. The place is written down at each start of the app, and an update sets a mark first. The data is never touched |
 | Two sets of screens during the work | Web app frozen except for fixes |
 | Installed Tauri apps or phones left behind | One user today. The last releases carry him over, and are tested from the versions he has |
 
