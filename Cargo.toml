@@ -66,6 +66,11 @@ uuid = { version = "1", features = ["v7"] }
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+# Without this a development build of the approval password (crates/presence) takes a minute for
+# what takes a second in a release.
+[profile.dev.package.argon2]
+opt-level = 3
+
 [profile.release]
 # After a change here, raise the number in the shared-keys of .github/workflows/release-build.yml.
 # zerohead is an I/O-bound control plane (HTTP/WS, SQLite, spawning agent CLIs).
