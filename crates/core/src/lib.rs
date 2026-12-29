@@ -2,7 +2,7 @@
 //! the run event stream. No IO.
 //!
 //! TypeScript types for the web app are generated from this crate by `cargo test -p
-//! zerohead-core` into `web/src/api/generated/`.
+//! zerohead-core` into `contract/generated/`.
 
 pub mod app_sign_in;
 pub mod assistants;

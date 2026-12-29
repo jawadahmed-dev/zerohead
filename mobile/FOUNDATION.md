@@ -71,7 +71,7 @@ State that has to come back after the screen was left goes into `rememberSaveabl
 - **Methods** are only in `data/`: `read("runs.get")` for what changes nothing, `change("runs.cancel")` for the rest. The test compares both with `methodKinds.ts`.
 - **Events:** each `data/` file ends with an object such as `TaskChanges`. Take the rules from `web/src/api/events.ts`.
 - **Models** hold only the fields used. What can be missing has a default. A kind or a status is a `String`, and one that is unknown is shown and never breaks.
-- **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `web/src/api/serverInfo.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
+- **Levels:** the app needs level 78. For more, add a question to `Levels` with the constant's name from `contract/apiLevels.ts`. A setting that the computer keeps to itself (`!here.levels.hasRemoteSettings`) can be read, and says `ON_THE_COMPUTER`.
 
 ## Components
 

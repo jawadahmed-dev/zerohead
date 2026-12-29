@@ -35,6 +35,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSNumber
 import platform.Foundation.NSUserDefaults
 import platform.Foundation.create
+import platform.LocalAuthentication.LAContext
 import platform.Security.SecAccessControlCreateWithFlags
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
@@ -69,6 +70,7 @@ import platform.Security.kSecKeyAlgorithmECDHKeyExchangeStandard
 import platform.Security.kSecPrivateKeyAttrs
 import platform.Security.kSecReturnData
 import platform.Security.kSecReturnRef
+import platform.Security.kSecUseAuthenticationContext
 import platform.Security.kSecValueData
 import platform.UIKit.UIDevice
 import platform.posix.memcpy
@@ -81,7 +83,11 @@ class IosPlatform : Platform {
 
     // Since iOS 16 this is the model, such as "iPhone", and not the name the owner gave it.
     override val deviceName = UIDevice.currentDevice.name.take(100)
-    override val deviceKeys: DeviceKeyStore = IosDeviceKeys()
+    override val system = "ios"
+    override val deviceKeys: DeviceKeyStore = IosDeviceKeys("app.zerohead.device")
+    override val accountKeys: DeviceKeyStore = IosDeviceKeys("app.zerohead.account.agree")
+    override val signingKeys: SigningKeyStore = IosSigningKeys()
+    override val browser: BrowserSignIn = IosBrowserSignIn()
     override val secrets: SecretStore = IosSecrets()
     override val settings: SettingsStore = IosSettings()
 
@@ -92,7 +98,7 @@ class IosPlatform : Platform {
  * A dictionary for the Keychain, made in Core Foundation itself. A Kotlin map handed over instead
  * turns `kCFBooleanTrue` into a number on the way. Whoever calls this releases it.
  */
-private fun dictionary(vararg entries: Pair<CFTypeRef?, Any?>): CFDictionaryRef {
+internal fun dictionary(vararg entries: Pair<CFTypeRef?, Any?>): CFDictionaryRef {
     val made = CFDictionaryCreateMutable(null, 0, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
     for ((key, value) in entries) {
         if (value is CPointer<*>) {
@@ -106,7 +112,7 @@ private fun dictionary(vararg entries: Pair<CFTypeRef?, Any?>): CFDictionaryRef 
     return checkNotNull(made)
 }
 
-private inline fun <T> query(vararg entries: Pair<CFTypeRef?, Any?>, use: (CFDictionaryRef) -> T): T {
+internal inline fun <T> query(vararg entries: Pair<CFTypeRef?, Any?>, use: (CFDictionaryRef) -> T): T {
     val made = dictionary(*entries)
     try {
         return use(made)
@@ -115,23 +121,44 @@ private inline fun <T> query(vararg entries: Pair<CFTypeRef?, Any?>, use: (CFDic
     }
 }
 
-private fun ByteArray.toData(): NSData =
+internal fun ByteArray.toData(): NSData =
     if (isEmpty()) NSData() else usePinned { NSData.create(bytes = it.addressOf(0), length = size.toULong()) }
 
-private fun NSData.toBytes(): ByteArray {
+internal fun NSData.toBytes(): ByteArray {
     val out = ByteArray(length.toInt())
     if (out.isNotEmpty()) out.usePinned { memcpy(it.addressOf(0), bytes, length) }
     return out
 }
 
+/** The private key with this name, or null when there is none. [allowed] is where the person said yes. */
+internal fun findKey(tag: NSData, allowed: LAContext? = null): SecKeyRef? = memScoped {
+    val found = alloc<CFTypeRefVar>()
+    val asked = arrayOf<Pair<CFTypeRef?, Any?>>(
+        kSecClass to kSecClassKey,
+        kSecAttrApplicationTag to tag,
+        kSecAttrKeyType to kSecAttrKeyTypeECSECPrimeRandom,
+        kSecReturnRef to kCFBooleanTrue,
+    )
+    val status = query(*(if (allowed == null) asked else asked + (kSecUseAuthenticationContext to allowed))) { SecItemCopyMatching(it, found.ptr) }
+    when (status) {
+        errSecSuccess -> {
+            @Suppress("UNCHECKED_CAST")
+            found.value as SecKeyRef?
+        }
+        errSecItemNotFound -> null
+        // A locked phone, for example. Making another key here would make this another device.
+        else -> error("The Keychain answered $status.")
+    }
+}
+
 /** The device key, made in the Secure Enclave. Only a simulator without one keeps it in the Keychain. */
-private class IosDeviceKeys : DeviceKeyStore {
+private class IosDeviceKeys(name: String) : DeviceKeyStore {
     private val lock = Mutex()
-    private val tag = "app.zerohead.device".encodeToByteArray().toData()
+    private val tag = name.encodeToByteArray().toData()
     private var loaded: AgreementKey? = null
 
     override suspend fun loadOrCreate(): AgreementKey = lock.withLock {
-        loaded ?: IosKey(find() ?: create(enclave = true) ?: create(enclave = false) ?: error("The device key could not be made."))
+        loaded ?: IosKey(findKey(tag) ?: create(enclave = true) ?: create(enclave = false) ?: error("The device key could not be made."))
             .also { loaded = it }
     }
 
@@ -139,25 +166,6 @@ private class IosDeviceKeys : DeviceKeyStore {
         loaded = null
         query(kSecClass to kSecClassKey, kSecAttrApplicationTag to tag) { SecItemDelete(it) }
         Unit
-    }
-
-    private fun find(): SecKeyRef? = memScoped {
-        val found = alloc<CFTypeRefVar>()
-        val status = query(
-            kSecClass to kSecClassKey,
-            kSecAttrApplicationTag to tag,
-            kSecAttrKeyType to kSecAttrKeyTypeECSECPrimeRandom,
-            kSecReturnRef to kCFBooleanTrue,
-        ) { SecItemCopyMatching(it, found.ptr) }
-        when (status) {
-            errSecSuccess -> {
-                @Suppress("UNCHECKED_CAST")
-                found.value as SecKeyRef?
-            }
-            errSecItemNotFound -> null
-            // A locked phone, for example. Making another key here would make this another device.
-            else -> error("The Keychain answered $status.")
-        }
     }
 
     private fun create(enclave: Boolean): SecKeyRef? = memScoped {
@@ -187,13 +195,15 @@ private class IosDeviceKeys : DeviceKeyStore {
     }
 }
 
+internal fun publicHalf(private: SecKeyRef): ByteArray {
+    val public = checkNotNull(SecKeyCopyPublicKey(private))
+    val data = CFBridgingRelease(SecKeyCopyExternalRepresentation(public, null)) as NSData
+    CFRelease(public)
+    return data.toBytes().also(::requirePoint)
+}
+
 private class IosKey(private val private: SecKeyRef) : AgreementKey {
-    override val publicKey: ByteArray = run {
-        val public = checkNotNull(SecKeyCopyPublicKey(private))
-        val data = CFBridgingRelease(SecKeyCopyExternalRepresentation(public, null)) as NSData
-        CFRelease(public)
-        data.toBytes().also(::requirePoint)
-    }
+    override val publicKey: ByteArray = publicHalf(private)
 
     override suspend fun agree(peer: ByteArray): ByteArray {
         requirePoint(peer)

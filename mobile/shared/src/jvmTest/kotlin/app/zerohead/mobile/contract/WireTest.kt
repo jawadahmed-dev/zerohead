@@ -25,7 +25,7 @@ class WireTest {
     @Test
     fun everyMethodExistsAndIsOfItsKind() {
         val methods = wireType("Methods")
-        val mutating = repo.resolve("web/src/api/methodKinds.ts").readText().substringAfter("MUTATING_METHODS").substringBefore("]);")
+        val mutating = repo.resolve("contract/methodKinds.ts").readText().substringAfter("MUTATING_METHODS").substringBefore("]);")
         val all = texts("data").values.joinToString("\n")
         val reads = all.names("\\bread\\(\"([a-z_]+\\.[a-z_]+)\"")
         val changes = all.names("\\bchange\\(\"([a-z_]+\\.[a-z_]+)\"")
@@ -50,7 +50,7 @@ class WireTest {
 
     @Test
     fun theLevelsAreTheWebs() {
-        val web = Regex("export const (\\w+_API_LEVEL) = (\\d+)").findAll(repo.resolve("web/src/api/serverInfo.ts").readText()).associate { it.groupValues[1] to it.groupValues[2].toInt() }
+        val web = Regex("export const (\\w+_API_LEVEL) = (\\d+)").findAll(repo.resolve("contract/apiLevels.ts").readText()).associate { it.groupValues[1] to it.groupValues[2].toInt() }
         val here = Regex("const val (\\w+_API_LEVEL) = (\\d+)").findAll(sources.resolve("data/Levels.kt").readText()).associate { it.groupValues[1] to it.groupValues[2].toInt() }
         assertTrue(here.size >= 2, "found only $here")
         for ((name, level) in here) assertEquals(web[name], level, name)

@@ -33,12 +33,29 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // A turned phone or a return from Recents is no press.
-        if (savedInstanceState == null) (application as ZeroheadApplication).notifications?.opened(intent)
-        setContent { ZeroheadApp((application as ZeroheadApplication).platform) }
+        if (savedInstanceState == null) opened(intent)
+        setContent { ZeroheadApp(app.platform) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        (application as ZeroheadApplication).notifications?.opened(intent)
+        opened(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.platform.browser.resumed(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        app.platform.browser.paused()
+    }
+
+    private val app get() = application as ZeroheadApplication
+
+    private fun opened(intent: Intent) {
+        app.notifications?.opened(intent)
+        app.platform.browser.opened(intent)
     }
 }

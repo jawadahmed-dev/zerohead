@@ -505,7 +505,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const me = await api(origin, "GET", "/v1/me", { token });
     assert(me.status === 200, `/v1/me answered ${me.status}`);
     assert(
-      JSON.stringify(me.body["plan"]) === JSON.stringify({ id: "free", max_computers: 1, max_devices: 1 }),
+      JSON.stringify(me.body["plan"]) === JSON.stringify({ id: "free", max_computers: 1, max_devices: 3, max_trusted: 3 }),
       `unexpected plan ${JSON.stringify(me.body["plan"])}`,
     );
   });
@@ -1036,7 +1036,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
   });
 
   // --- The free plan -----------------------------------------------------------
-  await check("the free plan refuses a second computer and a second device", async () => {
+  await check("the free plan refuses a second computer and a fourth device", async () => {
     const direct = await api(origin, "POST", "/v1/computers", {
       token,
       body: { name: "second", public_key: await throwawayPublicKey() },
@@ -1055,6 +1055,12 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const failed = await second.next("link_failed");
     assert(failed["error"] === "computer limit reached", `the client reported: ${String(failed["error"])}`);
 
+    const extras: string[] = [];
+    for (const name of ["Extra phone", "Extra tablet"]) {
+      const result = await api(origin, "POST", "/v1/devices", { token, body: { name, public_key: await throwawayPublicKey() } });
+      assert(result.status === 201, "could not register extra device");
+      extras.push(String((result.body["device"] as Json)["id"]));
+    }
     const secondDevice = new DeviceClient({
       baseUrl: origin,
       keyStore: new MemoryKeyStore(),
@@ -1064,10 +1070,11 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
     const error = await secondDevice.register("second phone").catch((err: unknown) => err);
     assert(
       error instanceof DeviceRequestError && error.status === 403 && error.code === "plan_limit_exceeded",
-      `a second device was not refused as documented: ${String(error)}`,
+      `a fourth device was not refused as documented: ${String(error)}`,
     );
+    for (const id of extras) await api(origin, "DELETE", `/v1/devices/${id}`, { token });
     const usage = (await api(origin, "GET", "/v1/me", { token })).body["usage"];
-    assert(JSON.stringify(usage) === JSON.stringify({ computers: 1, devices: 1 }), "usage changed");
+    assert(JSON.stringify(usage) === JSON.stringify({ computers: 1, devices: 1, trusted: 0 }), "usage changed");
   });
 
   // --- Expiry -------------------------------------------------------------------
@@ -1175,7 +1182,7 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>): Prom
       `a pass was issued for an unlinked computer: ${String(pass)}`,
     );
     const usage = (await api(origin, "GET", "/v1/me", { token })).body["usage"];
-    assert(JSON.stringify(usage) === JSON.stringify({ computers: 0, devices: 1 }), "the plan slot was not freed");
+    assert(JSON.stringify(usage) === JSON.stringify({ computers: 0, devices: 1, trusted: 0 }), "the plan slot was not freed");
   });
 
   // --- The real zerohead server, linked to this service --------------------------------

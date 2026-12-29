@@ -10,8 +10,10 @@ import app.zerohead.mobile.crypto.xorSequence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** The largest relay frame, and so the largest encrypted one (PROTOCOL.md §6.5). */
 internal const val MAX_FRAME_BYTES = 1_048_576
@@ -24,6 +26,18 @@ internal const val MAX_PLAINTEXT_BYTES = MAX_FRAME_BYTES - SEQUENCE_BYTES - TAG_
 private const val VERSION: Byte = 0x01
 private const val DEVICE_TO_COMPUTER: Byte = 0x00
 private const val COMPUTER_TO_DEVICE: Byte = 0x01
+
+/**
+ * What the first message says: the pass, and for an account with a trust list the newest entry this
+ * device has. [entries] is the whole list, for a computer that is behind (PROTOCOL.md §17.6).
+ */
+class Hello(val pass: String, val head: String? = null, val entries: List<String>? = null) {
+    internal fun encode(): ByteArray = buildJsonObject {
+        put("access_pass", pass)
+        head?.let { put("trust_head", it) }
+        entries?.let { all -> putJsonArray("trust_entries") { all.forEach { add(it) } } }
+    }.toString().encodeToByteArray()
+}
 
 private fun messageAad(direction: Byte, sequence: Long) = concat(byteArrayOf(VERSION, direction), u64be(sequence))
 
@@ -103,7 +117,7 @@ internal class Session private constructor(
             device: AgreementKey,
             computerKey: ByteArray,
             computerId: String,
-            accessPass: String,
+            hello: Hello,
             ephemeral: AgreementKey? = null,
         ): Started {
             val sender = HpkeSender.setup(
@@ -113,8 +127,7 @@ internal class Session private constructor(
                 ephemeral = ephemeral,
             )
             val header = concat(byteArrayOf(VERSION), sender.enc, device.publicKey)
-            val pass = buildJsonObject { put("access_pass", accessPass) }.toString().encodeToByteArray()
-            val handshake = concat(header, sender.seal(header, pass))
+            val handshake = concat(header, sender.seal(header, hello.encode()))
             return Started(
                 handshake = handshake,
                 session = Session(

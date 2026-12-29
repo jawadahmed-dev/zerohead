@@ -5,7 +5,6 @@ pub mod activity;
 pub mod agent_runs;
 pub mod assistants;
 pub mod attachments;
-pub mod auth;
 pub mod browse;
 pub mod chats;
 pub mod client;
@@ -54,6 +53,10 @@ pub mod updates;
 pub mod what_happened;
 pub mod worktrees;
 
+// Signing in and the socket are `zerohead-client`'s: the command line uses them too.
+pub use zerohead_client::ClientError as TuiError;
+pub use zerohead_client::auth;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -62,46 +65,17 @@ use std::time::Duration;
 
 use crossterm::event::{Event as CrosstermEvent, EventStream, KeyEventKind};
 use futures_util::StreamExt;
-use thiserror::Error;
 use tokio::sync::mpsc;
 use zerohead_core::harness::HarnessInfo;
-use zerohead_core::{Event, RemoteId, RpcError, RunId, RunLogEntry, now_ms};
+use zerohead_core::{Event, RemoteId, RunId, RunLogEntry, now_ms};
 
-use crate::client::{RpcClient, ServerMessage, SocketFlags};
+use crate::client::{RpcClient, ServerMessage, SocketFlags, TuiCalls};
 use crate::session::Session;
 use crate::state::{
     ActionPostEffect, ActionResult, AppState, CompanyData, ConnectionStatus, EventSideEffect,
     KeyAction, RefreshIntent, refresh_intent,
 };
 use crate::theme::ColorMode;
-
-#[derive(Debug, Error)]
-pub enum TuiError {
-    #[error(
-        "cannot reach the zerohead server at http://{addr}. Make sure `zerohead serve` is running."
-    )]
-    ServerUnreachable { addr: SocketAddr },
-    #[error(
-        "no zerohead data found in {path}. Start `zerohead serve` with this data directory first."
-    )]
-    NoDataDirectory { path: PathBuf },
-    #[error("could not pair this terminal with http://{addr}: {message}")]
-    PairingFailed { addr: SocketAddr, message: String },
-    #[error("RPC error ({method}): {error}")]
-    Rpc { method: String, error: RpcError },
-    #[error("connection closed")]
-    ConnectionClosed,
-    /// The server closed the socket with this code and reason (a remembered computer that could
-    /// not be reached, `plan/08` §4.3).
-    #[error("connection closed ({code} {reason})")]
-    Closed { code: u16, reason: String },
-    #[error("protocol error: {0}")]
-    Protocol(String),
-    #[error("store error: {0}")]
-    Store(#[from] zerohead_store::StoreError),
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-}
 
 /// Target server for the terminal UI. Room is left here for remote computers later.
 #[derive(Debug, Clone)]

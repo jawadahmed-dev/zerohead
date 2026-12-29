@@ -5,28 +5,12 @@ import app.zerohead.mobile.crypto.PUBLIC_KEY_BYTES
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.platform.Platform
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocketSession
-import io.ktor.client.request.header
-import io.ktor.client.request.request
-import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
-import io.ktor.http.contentType
-import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
-import io.ktor.http.isSuccess
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -75,15 +59,8 @@ private data class AccessPass(
  * The Connect service, as a client that is not a browser: it sends its token as a bearer and no
  * `Origin`, so the service gives it the token to keep (PROTOCOL.md §3.1 and §10.2).
  */
-class ConnectService(private val platform: Platform) {
-    private val base = platform.serviceUrl.trimEnd('/')
-    private val json = Json { ignoreUnknownKeys = true }
-    private val http = platform.httpClient {
-        followRedirects = false
-        expectSuccess = false
-        install(HttpTimeout) { connectTimeoutMillis = 15_000 }
-        install(WebSockets)
-    }
+class ConnectService(private val platform: Platform, private val http: ConnectHttp = ConnectHttp(platform)) {
+    private val json = ConnectJson
 
     suspend fun signIn(email: String, password: String): SignIn {
         val response = send(HttpMethod.Post, "/api/auth/sign-in/email", null, buildJsonObject {
@@ -195,60 +172,14 @@ class ConnectService(private val platform: Platform) {
             throw ChannelClosed(ChannelClosed.DECRYPTION_FAILED, "computer_key_mismatch")
         }
 
-        val started = try {
-            Session.start(key, computerKey, computerId, pass.token)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            throw ChannelClosed(ChannelClosed.DECRYPTION_FAILED, "invalid_computer_key")
-        }
-        try {
-            val socket = http.webSocketSession(
-                "${base.replaceFirst("http", "ws")}/v1/relay/device/${computerId.encodeURLPathPart()}" +
-                    "?device_id=${device.id.encodeURLParameter()}",
-            ) {
-                header(HttpHeaders.Authorization, "Bearer ${signIn.token}")
-            }
-            val channel = RelayChannel(socket, started.session)
-            channel.sendHandshake(started.handshake)
-            if (pin == null) platform.secrets.set(pinName, presented)
-            return channel
-        } catch (error: Throwable) {
-            started.session.wipe()
-            throw error
-        }
+        val channel = http.relay(signIn.token, device.id, computerId, key, computerKey, Hello(pass.token))
+        if (pin == null) platform.secrets.set(pinName, presented)
+        return channel
     }
 
-    private suspend fun send(method: HttpMethod, path: String, token: String?, body: JsonElement? = null): HttpResponse =
-        http.request("$base$path") {
-            this.method = method
-            timeout { requestTimeoutMillis = 30_000 }
-            if (token != null) header(HttpHeaders.Authorization, "Bearer $token")
-            if (body != null) {
-                contentType(ContentType.Application.Json)
-                setBody(body.toString())
-            }
-        }
+    private suspend fun send(method: HttpMethod, path: String, token: String?, body: JsonElement? = null) = http.send(method, path, token, body)
 
-    /** The service's own routes answer `{error: {code, message}}`, the account ones `{code, message}`. */
-    private suspend fun parse(response: HttpResponse): JsonElement {
-        val body = runCatching { json.parseToJsonElement(response.bodyAsText()) }.getOrDefault(JsonNull)
-        if (response.status.isSuccess()) return body
-        val fields = (body as? JsonObject)?.let { it["error"] as? JsonObject ?: it }
-        throw ServiceError(
-            status = response.status.value,
-            code = (fields?.get("code") as? JsonPrimitive)?.contentOrNull ?: "request_failed",
-            message = (fields?.get("message") as? JsonPrimitive)?.contentOrNull ?: "The service answered ${response.status.value}.",
-        )
-    }
-
-    private fun closeOf(error: ServiceError) = when {
-        error.status == 401 -> ChannelClosed(ChannelClosed.SIGNED_OUT, error.code)
-        error.code == "device_not_found" || error.code == "device_not_registered" ->
-            ChannelClosed(ChannelClosed.DEVICE_NOT_FOUND, error.code)
-        error.code == "computer_not_found" -> ChannelClosed(ChannelClosed.COMPUTER_NOT_FOUND, error.code)
-        else -> ChannelClosed(ChannelClosed.SERVICE_ERROR, error.code)
-    }
+    private suspend fun parse(response: HttpResponse): JsonElement = http.parse(response)
 
     companion object {
         /** The computer's key, remembered from the first connection. */

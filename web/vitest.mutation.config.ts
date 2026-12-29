@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
-// Stryker copies web/ into a sandbox, where "../connect" is somewhere else. The linked design package
+// Stryker copies web/ into a sandbox, where "../connect" and "../contract" are somewhere else. The linked design package
 // still leads to the repository.
 const repository = `${realpathSync(here("node_modules/@zerohead/design"))}/..`;
 
@@ -17,6 +17,7 @@ export default defineConfig({
     alias: [
       { find: "@hpke/core", replacement: here("node_modules/@hpke/core") },
       { find: /^(?:\.\.\/)+connect\//, replacement: `${repository}/connect/` },
+      { find: /^(?:\.\.\/)+contract\//, replacement: `${repository}/contract/` },
     ],
   },
   test: {

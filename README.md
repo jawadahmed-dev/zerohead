@@ -73,6 +73,7 @@ Every run spends your subscription or your API budget, so these rules hold every
 |---|---|
 | `crates/` | The Rust server: the API, the scheduler, the agent adapters, company memory, connectors, the Connect client, and the `zerohead` command |
 | `web/` | The web app (React) |
+| `contract/` | What the server and the apps agree on: the generated TypeScript types, API levels, method kinds and shared words |
 | `design/` | The design tokens and fonts the web app and the website share |
 | `site/` | The website and its docs (Next.js static export and the Worker that serves downloads), at https://zerohead.app. See [`site/README.md`](site/README.md) |
 | `connect/` | The hosted Connect service (TypeScript, for Cloudflare Workers) and the library a browser uses to reach a computer |

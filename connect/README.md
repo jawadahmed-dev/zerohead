@@ -97,6 +97,12 @@ An account can ask for news about zerohead by email, and nobody else is ever ema
 6. **Try it with your own account:** tick the box in Settings, press the link in the email, and see the contact in the segment. Then untick it and see the contact go.
 7. **Every broadcast** is sent to that segment and carries Resend's unsubscribe link, so an unsubscribe comes back through the webhook and unticks the box.
 
+## Trust lists
+
+Apply `migrations/0009_trust.sql` before running the Worker. Accounts with a list use the signed entries and two-device approval in `PROTOCOL.md` §§17–18. Keep `BETTER_AUTH_URL` stable: a list is signed for that exact address, without the trailing slash. The free plan allows three installations. Accounts without a list still have a separate one-computer limit and can pair by code.
+
+The account emails use the same `RESEND_API_KEY` and `RESEND_FROM` as §15. A self-hosted service without mail can set `ALLOW_UNCONFIRMED_EMAIL=1` for first trust. This does not enable email recovery, or work on `zerohead.app` or its subdomains. Keep the five-minute Cron Trigger enabled: it applies pending restarts and deletions, retries disconnects and expires reservations, requests, codes and old credential hashes. Tests: `pnpm --dir connect exec vitest run test/trust.test.ts test/trust-account.test.ts`.
+
 ## Pairing by code
 
 A linked computer shows a short code (Settings → Pair a device in the app it serves). A person types it at this service on another device and that device becomes a device of that computer, with no account and no sign-in (PROTOCOL.md §10, revision 2). The pieces here:
@@ -203,7 +209,7 @@ Both clients reach the service through a recording proxy (`scripts/interop-proxy
 | A pass the computer will not take | The access-pass answer of the open connection is played back for the next attempt (the computer has used that pass, so it closes with `4401 unauthorized`, not `device_refused`): the app asks for a fresh pass and gets in, with exactly two attempts and no problem screen. No check of the service, the computer or the library is weakened. |
 | Remote access | Linked, online, with this device listed and marked. |
 | Notifications | Turned on (the service's key, the endpoint at the service, the keys at the computer); a test arrives at the stand-in push service through the service, is decrypted with the subscription's keys, and is shown by the app's service worker. A tap's message opens the right screen, and so does a cold start at that path. Turned off removes both. Headless Chromium cannot subscribe (that needs Google's push service), so the page gets a `PushManager` that hands out a subscription whose endpoint is the stand-in on loopback; everything after that is the real code. |
-| States | The computer stopped: the app says it is offline and retries slowly (at most 4 attempts in 12 s) and comes back by itself. The device refused on the computer: the app says so, makes at most one more attempt in 10 s, and returns once allowed and the owner presses Try again. A second device on the free plan: the limit is explained; removing the other device shows "removed from your account" on the first browser and lets it register again. |
+| States | The computer stopped: the app says it is offline and retries slowly (at most 4 attempts in 12 s) and comes back by itself. The device refused on the computer: the app says so, makes at most one more attempt in 10 s, and returns once allowed and the owner presses Try again. A fourth device on the free plan: the limit is explained; removing the other device shows "removed from your account" on the first browser and lets it register again. |
 | Sign out | The account session ends at the service; the device and its key stay. |
 | Menus and dialogs | A company is created through the app's menu and dialog (the part of the app that adds a `<style>` element, which the policy allows only with the page's nonce). Every other screen is visited too (a rendered Markdown memory page, the sheets for a new agent and a new project, runs, activity, spending), with the policy still unviolated. |
 | Revoking itself | Revoking this device from its own Settings ends the session with the refused screen (never the pairing page); the computer's `connect allow` and Try again bring it back. |
@@ -263,7 +269,7 @@ else. `wrangler.jsonc` holds the production address, the database id and the cus
 and the tests override the address (`.dev.vars`, the test bindings). Sign-up is open to anyone.
 
 **Later deploys are automatic:** `.github/workflows/deploy-connect.yml` runs on every push to `main` that changes
-`connect/`, `web/` or `design/` (and by its button). It applies new migrations, then deploys. The repository's
+`connect/`, `web/`, `contract/` or `design/` (and by its button). It applies new migrations, then deploys. The repository's
 `CLOUDFLARE_API_TOKEN` needs the permission **Account, D1, Edit** besides the template "Edit Cloudflare
 Workers" (Cloudflare dashboard, My Profile, API Tokens, edit the token, add the permission).
 

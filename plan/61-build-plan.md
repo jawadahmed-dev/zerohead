@@ -7,6 +7,7 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 - **Nothing is released until everything is built** (the owner, 2026-12-29). All of it goes to the branch `feature/three-apps`, never to `main`, because a merge to `main` deploys Connect and the website. No version is changed.
 - Stay inside the files of your package. When you need something of another one, use the contract, and say in your report what is missing.
 - Write the whole package first, then compile, then fix. Every heavy build goes through one lock, because the machine has 17 GB: `flock /tmp/opencode/build.lock <command>`. Run only the tests that belong to the change, once, and again only what failed.
+- The shared Cargo folder can call a check fresh that did not see your newest code, because all checkouts write to it. Inside the same lock and before cargo: `find crates -name '*.rs' -exec touch {} +`.
 - Compile only for this computer. No emulator, no real agent, no call to Connect, Google or Resend, and never the owner's own service, port 4747 or `~/.local/share/zerohead`.
 - New screens and features go to `mobile/shared`. `web/` and `desktop/` get nothing new.
 - Commit on your branch in signed commits with plain messages. Do not push, open a pull request or edit `AGENTS.md`: put the lines it needs in your report.
@@ -21,7 +22,7 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 
 The token is new at each start and is only in memory otherwise. `auth.login { "token": "zha_…" }` makes a **local** session with every right that `zerohead tui` has now. `zerohead access --json` prints the file's content for the app on Windows, which runs it with `wsl.exe` in the distribution where zerohead is.
 
-**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `web/src/api/generated` until they move to `contract/`.
+**New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `contract/generated`.
 
 | Method | Does |
 |---|---|

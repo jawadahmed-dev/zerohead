@@ -130,12 +130,14 @@ export default defineConfig(({ mode }) => {
   ],
   server: {
     port: 5173,
-    // The design package is linked from ../design (fonts and CSS). Naming any folder replaces
-    // Vite's default, so the app's own root is listed too.
+    // The design package is linked from ../design (fonts and CSS), and what the app agrees on with
+    // the server is in ../contract. Naming any folder replaces Vite's default, so the app's own
+    // root is listed too.
     fs: {
       allow: [
         searchForWorkspaceRoot(fileURLToPath(new URL(".", import.meta.url))),
         fileURLToPath(new URL("../design", import.meta.url)),
+        fileURLToPath(new URL("../contract", import.meta.url)),
       ],
     },
     proxy: {

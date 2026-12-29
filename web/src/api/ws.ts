@@ -1,5 +1,5 @@
 import { ApiError } from "./types";
-import { isMutatingMethod } from "./methodKinds";
+import { isMutatingMethod } from "../../../contract/methodKinds";
 import { classifyClose, problemOf } from "./problems";
 import { readServerInfo, versionProblem } from "./serverInfo";
 import type { ServerInfo } from "./serverInfo";

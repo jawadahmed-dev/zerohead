@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import app.zerohead.mobile.account.ACCOUNT_PATH
+import app.zerohead.mobile.account.accountNotice
 import app.zerohead.mobile.data.Notifications
 import app.zerohead.mobile.lib.PushNotice
 import app.zerohead.mobile.lib.unreadableNotice
@@ -21,10 +23,12 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -44,6 +48,7 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
 
     override val key = AndroidKeys("zerohead.notifications")
     override val pressed = MutableStateFlow<Pressed?>(null)
+    override val accountNews = MutableStateFlow(0)
     override val allowed: Boolean get() = manager.areNotificationsEnabled()
 
     init {
@@ -88,7 +93,7 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
         if (notice.close) return manager.cancel(notice.tag, REPLACED)
         if (!allowed) return
         val live = notice.tag != null
-        val tag = notice.tag ?: "unreadable".takeIf { notice === unreadableNotice }
+        val tag = notice.tag ?: "unreadable".takeIf { notice === unreadableNotice } ?: "account".takeIf { notice.path == ACCOUNT_PATH }
         val id = if (tag == null) next.getAndIncrement() else REPLACED
         val open = Intent(context, MainActivity::class.java).putExtra(PATH, notice.path).putExtra(COMPANY, notice.company)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -98,7 +103,7 @@ class AndroidNotifications(private val context: Context) : PhoneNotifications {
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(!live)
-            .setOnlyAlertOnce(tag != null)
+            .setOnlyAlertOnce(tag != null && notice.path != ACCOUNT_PATH)
         // What a locked phone shows is the owner's choice in Android. Without it only that there is something.
         manager.notify(
             tag, id,
@@ -126,12 +131,20 @@ class ZeroheadMessages : FirebaseMessagingService() {
     private val app get() = application as ZeroheadApplication
 
     override fun onMessageReceived(message: RemoteMessage) {
+        // From the service itself, which only says that something about the account changed.
+        if (message.data["account"] != null) return account()
         show(message.data["m"])
     }
 
     /** Too many waited while the phone was away, and Google dropped them. */
     override fun onDeletedMessages() {
         show(null)
+    }
+
+    private fun account() {
+        app.notifications?.accountNews?.update { it + 1 }
+        val notice = runCatching { runBlocking { withTimeoutOrNull(8_000) { accountNotice(app.platform) } } }.getOrNull()
+        if (notice != null) app.notifications?.show(notice)
     }
 
     private fun show(message: String?) {
