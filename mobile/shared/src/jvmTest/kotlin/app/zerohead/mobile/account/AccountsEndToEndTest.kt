@@ -4,11 +4,11 @@ import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.connect.ConnectService
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
+import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
-import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.rpc.ApiError
@@ -48,7 +48,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -1718,24 +1717,68 @@ class AccountsEndToEndTest {
         works(company, company.give("Ada", "Lock the drawer"))
     }
 
-    /** A phone from before has nothing but the session it signed in with (PROTOCOL.md §18.1). */
+    /**
+     * A phone from before has nothing but the session it signed in with, and Connect does not know which one is
+     * its own. So removing another device signs it out (PROTOCOL.md §18.1). A browser that was paired with a
+     * code has a credential of its own and stays.
+     */
     @Test
-    fun step15cRemovingAnotherDeviceLeavesTheOldPhone() = world("15c. A phone from before goes on when another device is removed") {
+    fun step15cRemovingAnotherDeviceSignsOutTheOldPhone() = world("15c. A phone from before signs in again after another device was removed") {
         val pc = linkedBefore("Studio Mac")
         pc.company("Acme")
-        val phone = signedInBefore(MemoryPlatform(service, deviceName = "Old phone"), pc)
+        val browser = paired("Old browser", pc)
+        assertIs<ConnectionState.Connected>(opens(browser))
+        val phone = phoneFromBefore("Old phone", pc)
+        assertIs<ConnectionState.Connected>(phone.account.settled())
         beginsTheList(pc)
         val tablet = device("Tablet")
         approveCommand(pc) { signIn(tablet) }
         eventually("the tablet to be in") { tablet.account.member != null && tablet.account.stage !is Stage.Entering }
         val laptop = device("Laptop", "windows")
         approve(tablet, laptop)
+        agree(tablet, pc)
         pc.online()
-        assertIs<ConnectionState.Connected>(opens(phone), "before anything was removed")
+        suspend fun fromBefore() = atConnect().all("devices").filter { it.number("from_before") == 1L }.map { it.text("name").orEmpty() }.toSet()
+        assertEquals(setOf("Old browser", "Old phone"), fromBefore())
+        phone.restart()
+        assertIs<ConnectionState.Connected>(phone.account.settled(), "before anything was removed")
+        val kept = phone.platform.run { listOf(secrets.get(Account.SIGN_IN), secrets.get(ConnectService.PIN_PREFIX + pc.computerId()), deviceKeys.loadOrCreate().publicKey.toBase64Url()) }
+        assertFalse(null in kept)
+        suspend fun hasEverything() = assertEquals(kept, phone.platform.run { listOf(secrets.get(Account.SIGN_IN), secrets.get(ConnectService.PIN_PREFIX + pc.computerId()), deviceKeys.loadOrCreate().publicKey.toBase64Url()) })
+
         tablet.member.remove(setOf(laptop.id))
         agree(tablet, pc)
-        assertEquals(listOf<String?>("Old phone"), pc.account().all("devices_from_before").map { it.text("name") })
-        assertIs<ConnectionState.Connected>(opens(phone), "after the laptop was removed")
+        // What is open stays open, and the next time the phone says what to do.
+        assertEquals(listOf("Acme"), assertIs<Stage.Open>(phone.account.stage).api.companies().map { it.name })
+        for (time in 1..2) {
+            phone.restart()
+            assertEquals(Problem.SIGNED_OUT, assertIs<ConnectionState.Blocked>(phone.account.settled(), "time $time").problem)
+            hasEverything()
+        }
+        assertIs<ConnectionState.Connected>(opens(browser), "the browser has a credential of its own")
+        assertEquals(setOf("Old browser", "Old phone"), fromBefore())
+        assertEquals(setOf<String?>("Old browser", "Old phone"), pc.account().all("devices_from_before").map { it.text("name") }.toSet())
+
+        // Signing in again forgets nothing. Without an approval the phone goes back to what it had, and that works.
+        phone.account.signInAgain()
+        assertEquals(Stage.SignedOut, phone.account.stage)
+        hasEverything()
+        signIn(phone)
+        phone.account.stopEntering()
+        assertIs<ConnectionState.Connected>(phone.account.settled(), "signed in again")
+
+        // With one it is in the list, and nothing is left from before.
+        phone.account.joinTheList()
+        val joiner = phone.joiner()
+        joiner.until(JoinStep.WAITING)
+        open(tablet, joiner)
+        match(tablet, joiner)
+        eventually("the phone to be in") { phone.account.member != null && phone.account.stage is Stage.Open }
+        assertIs<ConnectionState.Connected>(phone.account.settled())
+        agree(tablet, phone, pc)
+        assertNull(phone.platform.secrets.get(Account.SIGN_IN))
+        assertEquals(setOf("Old browser"), fromBefore())
+        assertIs<ConnectionState.Connected>(opens(browser), "after the phone is in the list")
     }
 
     private companion object {
