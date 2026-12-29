@@ -134,6 +134,25 @@ impl TrustList {
         Ok(self.hashes.len() - before)
     }
 
+    /// The other branch, after [`Refusal::Branch`]: `held` is the whole chain that is here, `given`
+    /// what someone sent. A computer that gets one lets in only devices that both lists have
+    /// ([`TrustList::has_same`]) until a person there chooses (`PROTOCOL.md` §17.3).
+    pub fn branch(held: &[Vec<u8>], given: &[Vec<u8>]) -> Result<Self, Refusal> {
+        let first = Entry::parse(given.first().ok_or(Refusal::NotAStart)?)?;
+        let common = held
+            .get(..first.entry.number as usize)
+            .ok_or(Refusal::NotNext)?;
+        Self::verify(common.iter().chain(given).map(Vec::as_slice))
+    }
+
+    /// Whether the device is here too, with the same two keys.
+    pub fn has_same(&self, device: &Device) -> bool {
+        self.devices.iter().any(|known| {
+            known.record.sign_key == device.record.sign_key
+                && known.record.agree_key == device.record.agree_key
+        })
+    }
+
     /// The hash of the first entry. It names the list.
     pub fn id(&self) -> Hash {
         self.hashes[0]

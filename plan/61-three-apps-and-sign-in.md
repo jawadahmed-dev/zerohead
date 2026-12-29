@@ -365,7 +365,7 @@ An append-only chain. Each entry is a byte string with a fixed encoding, the has
 
 `PROTOCOL.md` §7.3 step 4 is replaced. After the pass has been verified (§5.2 unchanged), the host requires that `pkS` belongs to an app that is in **its own copy** of the list and not removed. Otherwise it closes with `4401 device_not_approved`. The pass alone never opens a session.
 
-- The app sends the hash of its newest entry inside the encrypted channel. If the host is behind, it takes the missing entries from the app. So Connect cannot hide a removal from a host for longer than until one honest device connects.
+- The app sends the hash of its newest entry inside the encrypted channel. If the host is behind, it takes the missing entries from the app. So Connect cannot hide a removal from a host for longer than until one honest device connects. If two entries claim the same place, the host accepts from afar only devices that both versions have, until someone at the computer chooses.
 - A removal also goes directly to every host the remover can reach.
 - An app takes the host's key from the list, not from the pass's answer (§9.2). Trust on first use is gone for hosts.
 - Entries need no expiry date. A host that was off for a year verifies the chain from where it was.
@@ -416,7 +416,7 @@ The app on the same computer reads an access file that the server writes for the
 | It can | It cannot |
 |---|---|
 | Refuse service, or delete accounts and its copy of the list | Add a device, or make one trusted |
-| Delay a new entry, also a removal, until an honest device connects | Hide it for good, or go back |
+| Delay a new entry, also a removal, until an honest device connects | Hide it for good once an honest device has reached the computer, or make a computer go back |
 | See names of devices, when they connect and how much they send | Read what they send |
 | Say wrongly who is signed in | Open a computer with that |
 | Receive the outside events of `PROTOCOL.md` §12 before it seals them | Read what is sealed |
@@ -425,8 +425,8 @@ Installers and updates come from another place and carry their own signatures. W
 
 ### What this does not protect against
 
-- **An agent that can run commands** can read the desktop's keys, because it is the same user. On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Approving on a phone is therefore the safer place, a second desktop is not trusted by default, and Windows Hello and Touch ID come later. No tool of an agent can approve or sign anything.
-- **A stolen, unlocked trusted phone** can approve and remove. The fingerprint slows that down. The removal page lists the devices it approved, so they go in the same step. If it was the only trusted device, its thief can also stop **Start again**. Only the recovery code beats that, or else a new account and **Trust the new list** at each computer. This is the strongest reason to save the code or to trust a second device, and the app says so while there is only one.
+- **An agent that can run commands** can read the desktop's keys, because it is the same user. So whoever has *any* approved device, also one that may not approve others, could make an agent on a trusted desktop hand over its key. Removing that device is then not enough, and the page for removing says so: "If someone else may have used it, also renew the trusted computers it could reach." On a trusted desktop it could approve a device for all your computers. Today it can reach its own computer and the ones remembered there. Approving on a phone is therefore the safer place, a second desktop is not trusted by default, and Windows Hello and Touch ID come later. No tool of an agent can approve or sign anything.
+- **A stolen, unlocked trusted phone** can approve and remove. The fingerprint slows that down. The removal page lists the devices it approved, so they go in the same step. If it was the only trusted device, its thief can also stop **Start again**. The recovery code beats that only if the thief has not made a new one first, which on a phone needs your fingerprint or screen lock. Otherwise it takes a new account and **Trust the new list** at each computer. This is the strongest reason to save the code or to trust a second device, and the app says so while there is only one.
 - **Someone at the computer**, signed in as you, has everything.
 - **The recovery code and the sign-in together** open everything. That is their purpose.
 - Everything in `PROTOCOL.md` §7.7 about a stolen host key stays true. **The design has not been reviewed by a security expert**, like the encryption below it.

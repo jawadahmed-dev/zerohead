@@ -1299,20 +1299,36 @@ A list begins with a `start` whose `number` is 0, whose `previous` is zeros, and
 
 Nothing follows a `close`. A verifier keeps the ID and the newest entry it has seen and only moves forward. An entry in a place where it knows another one is a **branch**: it is refused, and the person is told.
 
+**A branch at a computer.** Two entries for one place mean that a signature was held back, or that a device signed after it was removed. The computer cannot know which branch is true. When the other branch verifies from the same `start`, the computer keeps both and, until a person **at the computer** chooses one, accepts from afar only devices that are in **both**, with the same two keys. Nothing else it holds or runs changes.
+
+**Signing.** `at` protects nothing, so an entry that was signed and never published stays valid at its place. Therefore a signer
+
+- adds the entry to its own list first, which refuses what no one would take, has the service check it without a signature (§18.4), and sends only what passed both;
+- saves the signed entry before it sends it, and sends the same bytes again while it does not know the outcome;
+- signs nothing else for the same `previous` until it knows the outcome.
+
 ### 17.4 The recovery key
 
-The code is 30 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, from 150 random bits, shown in groups of five. When it is typed, case, spaces and dashes do not matter, `O` is `0`, and `I` and `L` are `1`. The private key is the first valid P-256 scalar of `HKDF-SHA256(salt = "zerohead-recovery-v1", ikm = the 30 characters, info = account_id || 0x00 || n)` for `n = 0, 1, …`. The code and the private key never leave the device.
+The code is 30 characters of `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, from 150 random bits, shown in groups of five. When it is typed, case, white space and dashes of any kind do not matter, `O` is `0`, and `I` and `L` are `1`. The private key is the first valid P-256 scalar of `HKDF-SHA256(salt = "zerohead-recovery-v1", ikm = the 30 characters, info = account_id || 0x00 || n)` for `n = 0, 1, …`. The code and the private key never leave the device.
 
 ### 17.5 The number
 
-What asks to be let in (N) makes an **offer**: `1 (u8) | flag, device | flag, host`, with at least one of the two. A desktop that also runs a zerohead offers both, a computer without a screen only the host. An app that is in the list already offers itself again with the host it adds.
+What asks to be let in (N) makes an **offer**: `1 (u8) | flag, device | flag, host`, with at least one of the two, and at most 2048 bytes. A desktop that also runs a zerohead offers both, a computer without a screen only the host. An app that is in the list already offers itself again with the host it adds.
 
 1. N sends `commitment = SHA-256("zerohead-approve-v1-commit" || 0x00 || random_N (32) || offer)`.
 2. The approving device (T) sends `random_T (32)`, the list's ID, its newest hash and its key ID.
-3. N sends the offer and `random_N`. T MUST check the commitment.
+3. N reads the chain (§18.2), checks that it verifies and that the ID and the hash of step 2 are in it, and shows since when the list exists and which device approves. Then it sends the offer and `random_N`. T MUST check the commitment.
 4. Both show `SHA-256("zerohead-approve-v1-number" || 0x00 || random_N || random_T || list_id || head || key ID of T || offer)`: its first 8 bytes as a number, modulo 1,000,000, with six digits.
 5. Both people press **They match**. Only after N's press does T sign: `device` when the offer has one that is not in the list yet, then `host` when it has one. T signs the host with the epoch its list asks for when the list knows the `server_id`, and with the offered one otherwise.
-6. N gets the whole chain and MUST check that it verifies, that its ID is the one from step 2, that it has been at the head from step 2, that T's key ID may approve in it, and that N's own keys are in it. Only then does N keep the list.
+6. N gets the whole chain and MUST check that it verifies, that its `account_id` and `service` are the ones N signed in to, that its ID is the one from step 2, that it has been at the head from step 2, that N's own keys are in it, and that T's key ID signed the entry that added them. Only then does N keep the list.
+
+**Which copy counts.** The service carries all of this and may change its answers. The number protects only when each side uses the values it saw first:
+
+- T MUST keep the commitment before it sends `random_T`, send one `random_T` for a request, and compute the number from its own random, list ID, head and key ID, never from an answer of the service.
+- N MUST keep the first answer with `random_T`, list ID, head and approver before it reveals, and compute from that one.
+- When an answer later differs, or the app was closed in between, that side refuses the request and a new one begins. Different numbers are an alarm ("Someone may be between your devices"), not something to try again.
+
+**What T checks and shows.** The name and platform from the offer, never from the request, without control and formatting characters (Unicode Cc and Cf). A host's `app` MUST be empty or the offered device. When the list knows the `server_id`, T says which computer the new one takes the place of.
 
 ### 17.6 What a computer checks
 
@@ -1320,7 +1336,10 @@ Once a computer has a list, step 4 of §7.3 is replaced, and the computer never 
 
 - `pkS` MUST be the agreement key of a device in **its own copy** of the list. A valid pass alone opens nothing.
 - Message 0 may carry more than the pass: `"trust_head"` (the hex hash of the newest entry the app has) and `"trust_entries"` (a list of entries, base64url, from the start).
-- If the computer does not know `trust_head` or the key, it follows `trust_entries` when they are there, and otherwise asks the service (§18.2) once, for at most 3 seconds. If the key is still unknown it closes with `4401` `trust_behind` when no entries came, and `4401` `device_not_approved` when they did. After `trust_behind` an app connects once more, with its entries. The service can therefore not hide an entry from a computer that an honest device reaches.
+- If the computer does not know `trust_head` or the key, it follows `trust_entries` when they are there, and otherwise asks the service (§18.2) once, for at most 3 seconds. If it then still does not know the **head**, or the key, it closes with `4401` `trust_behind` when no entries came, also when it knows the key. With entries, a key that is still unknown is closed with `4401` `device_not_approved`. After `trust_behind` an app connects once more, with its entries. The service can therefore not hide an entry from a computer that an honest device reaches.
+- An app gives every computer it can reach each new entry over the open channel (`trust.follow`), at once when it signed a removal.
+- After each new entry the computer ends the open sessions of every device that is no longer in the list, before it does anything else.
+- **From before.** When a computer takes its first list, it notes the devices it knew then, by their ID and agreement key as it had pinned them. Exactly those keep working. They are removed at the computer or by a device in the list, and the note only gets shorter. The service cannot add to it.
 - An app takes the host key from the list, never from the answer of §4.5, and refuses a computer that is not in its list. A computer that is ahead gives the app its entries over the open channel (`trust.entries`).
 
 ---

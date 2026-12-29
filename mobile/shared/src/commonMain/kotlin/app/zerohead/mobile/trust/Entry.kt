@@ -77,12 +77,14 @@ data class Entry(
 /** An entry that can be read. Whether it is true is for the list to say. */
 internal class ReadEntry(val entry: Entry, val hash: Hex, private val message: ByteArray, private val signature: ByteArray) {
     suspend fun check(signKey: Hex) {
-        val good = try {
+        // Said here and not left to each platform's library: both numbers are from 1 to n - 1.
+        val possible = P256.isPrivateKey(signature.copyOf(32)) && P256.isPrivateKey(signature.copyOfRange(32, 64))
+        val good = possible && try {
             Crypto.verifyEs256(signKey.fromHex(), message, signature)
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (_: Exception) {
-            // Some libraries throw for numbers that can be no signature, such as zero.
+            // Some libraries throw where others say no.
             false
         }
         if (!good) refuse(Refusal.BadSignature)
@@ -159,6 +161,7 @@ private fun payload(entry: Entry): ByteArray = Writer().apply {
         is Body.Recovery -> hex(body.recoveryKey)
         is Body.Recover -> {
             device(body.device)
+            require(body.removes.size <= 255)
             byte(body.removes.size)
             body.removes.forEach(::hex)
             hex(body.recoveryKey)
@@ -209,7 +212,10 @@ internal class Writer {
     fun result(): ByteArray = concat(*parts.toTypedArray())
     fun bytes(value: ByteArray) { parts += value }
     fun byte(value: Int) = bytes(byteArrayOf(value.toByte()))
-    fun u32(value: Long) = bytes(u64be(value).copyOfRange(4, 8))
+    fun u32(value: Long) {
+        require(value in 0..0xffff_ffffL)
+        bytes(u64be(value).copyOfRange(4, 8))
+    }
     fun hex(value: Hex) = bytes(value.fromHex())
     fun flag(value: Boolean) = byte(if (value) 1 else 0)
 
@@ -220,6 +226,7 @@ internal class Writer {
 
     fun text(value: String) {
         val text = value.encodeToByteArray()
+        require(text.size in 1..MAX_TEXT) { "a text has 1 to $MAX_TEXT bytes" }
         byte(text.size shr 8)
         byte(text.size)
         bytes(text)
