@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
@@ -152,7 +153,7 @@ internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: D
         val _ = runCatching { field.requestFocus() }
     }
     Back { desk.finding = false }
-    Row(
+    Column(
         Modifier.fillMaxWidth().background(Zh.colors.hover).padding(start = sides, end = sides, top = 6.dp, bottom = 6.dp)
             .onPreviewKeyEvent {
                 when {
@@ -161,21 +162,26 @@ internal fun FindBar(here: Here, chat: BotConversation, desk: DeskChat, sides: D
                     else -> false
                 }
             },
-        Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f)) { Input(query, { query = it }, "Find in this chat", Modifier.focusRequester(field), placeholder = "Find in this chat") }
-        Note(
-            when {
-                search.isEmpty() -> ""
-                found.isNotEmpty() -> "${at + 1} of ${found.size}"
-                hits.settled -> hits.error ?: "Nothing found"
-                else -> "Looking…"
-            },
-            Modifier.padding(horizontal = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        IconButton(Lucide.ArrowUp, "The one before", enabled = found.size > 1, key = Shortcut.FIND_NEXT) { go(at + 1) }
-        IconButton(Lucide.ArrowDown, "The one after", enabled = found.size > 1, key = Shortcut.FIND_BACK) { go(at - 1) }
-        IconButton(Lucide.X, "Close") { desk.finding = false }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Input(query, { query = it }, "Find in this chat", Modifier.focusRequester(field), placeholder = "Find in this chat") }
+            // As wide with any words, so that the field stays as it is while somebody types.
+            Note(
+                when {
+                    search.isEmpty() -> ""
+                    found.isNotEmpty() -> "${at + 1} of ${found.size}"
+                    hits.settled -> if (hits.error == null) "Nothing found" else ""
+                    else -> "Looking…"
+                },
+                Modifier.width(116.dp).padding(horizontal = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, align = TextAlign.End,
+            )
+            IconButton(Lucide.ArrowUp, "The one before", enabled = found.size > 1, key = Shortcut.FIND_NEXT) { go(at + 1) }
+            IconButton(Lucide.ArrowDown, "The one after", enabled = found.size > 1, key = Shortcut.FIND_BACK) { go(at - 1) }
+            IconButton(Lucide.X, "Close") { desk.finding = false }
+        }
+        hits.error?.takeIf { search.isNotEmpty() && found.isEmpty() && hits.settled }?.let {
+            Note(it, Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        }
     }
 }
 

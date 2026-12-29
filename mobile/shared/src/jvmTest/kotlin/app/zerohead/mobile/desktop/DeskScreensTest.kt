@@ -107,8 +107,10 @@ class DeskScreensTest {
             println("typing in a chat of 2,000 messages: ${typed.inWholeMilliseconds / words.length} ms a letter, with the test around it")
             key(at, Key.F, control = true)
             see("Find in this chat")
+            val wide = findField()
             type("Find in this chat", "Answer")
             see("1 of 2")
+            assertEquals(wide, findField(), "the field keeps its width while somebody types")
             see("Answer 1500")
             picture("desk-find")
             key(at, Key.Enter)
@@ -119,6 +121,17 @@ class DeskScreensTest {
             press("Back to latest")
             see("Answer 2000")
         }
+    }
+
+    @Test
+    fun nothingFoundKeepsTheFieldAsWide() = openDesk(ANSWERS + ("bot_chats.search" to """{"hits":[]}""")) { at ->
+        openAda()
+        key(at, Key.F, control = true)
+        see("Find in this chat")
+        val wide = findField()
+        type("Find in this chat", "zebra")
+        see("Nothing found")
+        assertEquals(wide, findField())
     }
 
     @Test
@@ -143,6 +156,10 @@ class DeskScreensTest {
     }
 
     private fun TestPhone.focused(): String? = ui.onAllNodes(isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrNull(SemanticsProperties.EditableText)?.text
+
+    private fun TestPhone.findField() =
+        ui.onAllNodes(hasContentDescription("Find in this chat") and androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)).onFirst()
+            .fetchSemanticsNode().boundsInRoot
 
     private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).fetchSemanticsNodes().last().boundsInRoot.center
 
