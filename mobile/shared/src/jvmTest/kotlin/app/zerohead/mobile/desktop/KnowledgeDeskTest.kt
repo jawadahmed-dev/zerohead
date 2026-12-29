@@ -5,13 +5,9 @@ package app.zerohead.mobile.desktop
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.hasScrollToNodeAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollToNode
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.screens.word
@@ -218,20 +214,5 @@ class KnowledgeDeskTest {
         everyWindow("library-pages", KNOWLEDGE) { place("Library"); press("Pages"); see("Five pages in memory.") }
         everyWindow("library-files", KNOWLEDGE) { place("Library"); press("All files"); see("5 items") }
         everyWindow("library-skills", KNOWLEDGE) { place("Library"); press("Skills"); see("Weekly letter"); press("New skill"); see("Create skill") }
-    }
-
-    /** The page beside the list is the last thing that scrolls. */
-    private fun TestPhone.scrollLast(text: String) = waitFor("“$text” in the page") {
-        val lists = ui.onAllNodes(hasScrollToNodeAction())
-        try {
-            lists[lists.fetchSemanticsNodes().lastIndex].performScroll(text)
-            has(text)
-        } catch (_: AssertionError) {
-            false
-        }
-    }
-
-    private fun SemanticsNodeInteraction.performScroll(text: String) {
-        val _ = performScrollToNode(hasText(text, substring = true))
     }
 }

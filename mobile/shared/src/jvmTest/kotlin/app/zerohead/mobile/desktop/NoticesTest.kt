@@ -74,7 +74,7 @@ class NoticesTest {
             see("need you")
             press("Settings")
             press("Notifications")
-            scrollTo("Show notifications")
+            see("Show notifications")
             press("Show notifications")
             assertEquals("false", sent("notices.update").word("alerts"))
             see("the zerohead icon is marked")

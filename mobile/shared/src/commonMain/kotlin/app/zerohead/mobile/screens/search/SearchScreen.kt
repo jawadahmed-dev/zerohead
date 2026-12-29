@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
 import app.zerohead.mobile.desktop.arrowsThrough
@@ -161,11 +159,8 @@ internal fun SearchScreen(here: Here) {
         out = { PlainButton("Close", onClick = here::back) },
         main = {},
     ) {
-        // Who opens it in a window types at once. On a phone the keyboard would cover what is here.
-        val field = remember { FocusRequester() }
-        if (desk) LaunchedEffect(Unit) { val _ = runCatching { field.requestFocus() } }
         Column(Modifier.arrowsThrough()) {
-        Input(input, { input = it; commandStatus = null }, "Search workspace", Modifier.focusRequester(field), placeholder = "Search workspace", onGo = ::enter)
+        Input(input, { input = it; commandStatus = null }, "Search workspace", placeholder = "Search workspace", onGo = ::enter)
         OutlineButton("Ask / Plan") { here.go(OperatorRoute(words, submit = configured && online && words.isNotBlank())) }
         commandStatus?.let { Note(it) }
         Trouble(commandWork.error)

@@ -1,5 +1,9 @@
 package app.zerohead.mobile.desktop
 
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 
@@ -14,4 +18,19 @@ internal fun everyWindow(name: String, answers: Map<String, String>, open: TestP
     for (look in TestLook.entries) for (printed in listOf(false, true)) one(1280, 800, look, printed)
     one(1000, 700, TestLook.LIGHT, false)
     one(1920, 1080, TestLook.DARK, true)
+}
+
+/** What stands beside a list, or beside the sections, is the last thing that scrolls. */
+internal fun TestPhone.scrollLast(text: String) = waitFor("“$text” in the page") {
+    val lists = ui.onAllNodes(hasScrollToNodeAction())
+    try {
+        lists[lists.fetchSemanticsNodes().lastIndex].performScroll(text)
+        has(text)
+    } catch (_: AssertionError) {
+        false
+    }
+}
+
+private fun SemanticsNodeInteraction.performScroll(text: String) {
+    val _ = performScrollToNode(hasText(text, substring = true))
 }

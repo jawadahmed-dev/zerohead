@@ -121,8 +121,8 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     }
 
     /** Something that happens on the computer by itself. */
-    fun event(name: String, data: String = "{}", company: String = "c1") = (others + out).forEach {
-        val _ = it.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+    fun event(name: String, data: String = "{}", company: String = "c1") {
+        for (to in others + out) to.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
     }
 
     /** What was sent with every call of a method, in order. */
@@ -146,16 +146,13 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     /** Scrolls the list on the screen to [text], which may not be there before. */
     fun scrollTo(text: String) {
-        // A window can have several beside each other.
-        val lists = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        val list = all(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).onFirst()
         ui.waitUntil("“$text” in the list", 10_000) {
-            lists.fetchSemanticsNodes().indices.any { at ->
-                try {
-                    lists[at].performScrollToNode(hasText(text, substring = true))
-                    true
-                } catch (_: AssertionError) {
-                    false
-                }
+            try {
+                list.performScrollToNode(hasText(text, substring = true))
+                true
+            } catch (_: AssertionError) {
+                false
             }
         }
     }

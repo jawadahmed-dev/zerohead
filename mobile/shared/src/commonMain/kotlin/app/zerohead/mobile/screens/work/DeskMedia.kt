@@ -200,7 +200,7 @@ internal fun FileFacts(here: Here, item: MediaItem) {
     val source = item.source(here)
     val go = source.go
     if (go != null) TextLink(source.words, onClick = go) else Note(source.words)
-    Note(listOfNotNull(item.uploader(), agoWords(file.createdAt, here.all.now), file.bytes?.let(::attachmentBytes)).joinToString(" · "))
+    Note(listOfNotNull(item.uploader(), agoWords(file.createdAt, here.all.now), file.bytes?.takeIf { it > 0 }?.let(::attachmentBytes)).joinToString(" · "))
 }
 
 /**

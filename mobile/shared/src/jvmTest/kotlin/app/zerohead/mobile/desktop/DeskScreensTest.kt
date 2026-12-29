@@ -10,9 +10,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performMouseInput
 import app.zerohead.mobile.lib.PhoneFile
 import app.zerohead.mobile.screens.ANSWERS
@@ -119,7 +119,7 @@ class DeskScreensTest {
         see("In review")
         picture("desk-board")
         check("the board")
-        val card = ui.onAllNodes(hasText("Compare the prices of three suppliers")).onLast().fetchSemanticsNode().boundsInRoot.center
+        val card = place("Compare the prices of three suppliers")
         val column = place("In review")
         ui.onAllNodes(isRoot()).onFirst().performMouseInput {
             moveTo(card); press(); moveTo(card + Offset(20f, 8f)); moveTo(Offset(column.x, card.y + 30f)); moveTo(Offset(column.x + 4f, card.y + 34f))
@@ -132,7 +132,9 @@ class DeskScreensTest {
         assertEquals("in_review", asked.word("status"))
     }
 
-    private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).onFirst().fetchSemanticsNode().boundsInRoot.center
+    private fun TestPhone.focused(): String? = ui.onAllNodes(isFocused()).fetchSemanticsNodes().lastOrNull()?.config?.getOrNull(SemanticsProperties.EditableText)?.text
+
+    private fun TestPhone.place(text: String): Offset = ui.onAllNodes(hasText(text)).fetchSemanticsNodes().last().boundsInRoot.center
 
     @Test
     fun searchTakesTheFirstWithEnter() = openDesk { at ->
@@ -141,6 +143,7 @@ class DeskScreensTest {
         see("Type to find a screen")
         type("Search workspace", "Order the")
         see("#1 Order the parts")
+        assertEquals("Order the", focused(), "the box has the keys")
         key(at, Key.Enter)
         waitFor("the task to be asked for") { computer.params("tasks.get").isNotEmpty() }
         gone("Ask / Plan")

@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
@@ -194,7 +195,8 @@ private fun PlainPanel(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!onboarding) Text(title, Modifier.weight(1f).semantics { heading() }, Zh.type.field.copy(fontWeight = FontWeight(650)))
             else Box(Modifier.weight(1f))
-            IconButton(Lucide.X, if (onboarding || desk) "Close" else "Close model picker", enabled = !busy, onClick = close)
+            // The keyboard starts on what is asked for and not here. It has Esc, and the button below.
+            IconButton(Lucide.X, if (onboarding || desk) "Close" else "Close model picker", Modifier.focusProperties { canFocus = !desk }, enabled = !busy, onClick = close)
         }
         Hairline()
         Column(Modifier.weight(1f, fill = onboarding).verticalScroll(rememberScrollState())

@@ -47,6 +47,7 @@ import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.Failed
 import app.zerohead.mobile.parts.Loading
 import app.zerohead.mobile.parts.Screen
+import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.browser.BrowserRoute
 import app.zerohead.mobile.screens.settings.AgentToolsRoute
@@ -79,7 +80,7 @@ fun Shell(phone: Phone) {
     if (connection is ConnectionState.Blocked || (all == null && connection !is ConnectionState.Connected)) return ReachScreen(phone, connection)
     val notifications = phone.account.notifications
     val desk = LocalDesk.current
-    val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow<app.zerohead.mobile.platform.Pressed?>(null) }
+    val asked = remember(notifications, desk) { desk?.pressed ?: notifications?.phone?.pressed ?: MutableStateFlow<Pressed?>(null) }
     val pressed by asked.collectAsStateWithLifecycle()
     LaunchedEffect(pressed, all != null, connection is ConnectionState.Connected) {
         val to = pressed ?: return@LaunchedEffect

@@ -38,7 +38,7 @@ class SettingsDeskTest {
     @Test
     fun theSectionsStandBesideWhatIsInThem() {
         for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Phone and other devices" to "Remote access")) {
-            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollTo(words) }
+            everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollLast(words) }
         }
         openDesk(answers) {
             settings()
@@ -79,7 +79,7 @@ class SettingsDeskTest {
     fun aCompanyIsWrittenToAFileAndReadFromOne() = openDesk(answers) { at ->
         at.files.path = "/home/jo/acme.zerohead.tar.gz"
         settings("Your team’s rules")
-        scrollTo("Export company…")
+        scrollLast("Export company…")
         press("Export company…")
         press("Save the file…")
         waitFor("the export") { computer.params("companies.export").any { it.word("dry_run") == "false" } }
