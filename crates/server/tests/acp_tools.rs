@@ -203,6 +203,44 @@ async fn a_program_nobody_knows_is_connected_by_its_path_and_goes_by_its_own_nam
     }
 }
 
+/// The names come from the server itself, so a run that asks is not asked about zerohead's own tools.
+#[tokio::test]
+async fn an_agent_that_asks_uses_the_tools_it_was_given_without_a_question() {
+    let server = TestServer::start_unconnected().await;
+    let mut client = server.client().await;
+    client
+        .ok(
+            "harness.connect",
+            json!({"harness": "acp_qwen", "path": fake()}),
+        )
+        .await;
+    let config = json!({"permission": "ask", "env": {"ZEROHEAD_FAKE_SCENARIO": "ask_ours"}});
+    let (company, agent) = agent(&mut client, "acp_qwen", config).await;
+    client
+        .ok(
+            "agents.run_now",
+            json!({"company_id": company["id"], "agent_id": agent["id"]}),
+        )
+        .await;
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    let run = loop {
+        let runs = client
+            .ok("runs.list", json!({"company_id": company["id"]}))
+            .await;
+        let run = runs["runs"][0].clone();
+        if !run["finished_at"].is_null() {
+            break run;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{runs}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(run["result_text"], "The answer was once.", "{run}");
+    let asked = client
+        .ok("approvals.list", json!({"company_id": company["id"]}))
+        .await;
+    assert_eq!(asked["approvals"], json!([]));
+}
+
 #[tokio::test]
 async fn the_owner_reads_every_word_and_no_agent_may_change_that_it_asks() {
     let server = TestServer::start_unconnected().await;

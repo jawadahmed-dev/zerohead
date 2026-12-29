@@ -26,10 +26,27 @@ pub struct Tool {
     pub title_is_name: bool,
     /// It leaves words out of a longer request, and marks that.
     pub cuts_at: Option<usize>,
+    /// What a question says that comes without the input.
+    pub without_input: WithoutInput,
     /// It opens no session before it is signed in, so an open one says that it is.
     pub needs_sign_in: bool,
     /// What the owner is told before he chooses it.
     pub notes: &'static [&'static str],
+}
+
+/// How much the owner can read of a question that does not hold what the tool is told. Many tools cut
+/// their titles. Those that send the input beside it lose nothing by that.
+#[derive(Debug, Clone, Copy)]
+pub enum WithoutInput {
+    /// Nothing is known about it, or it sends the input each time.
+    Unknown,
+    /// Gemini CLI: only the title says it. A command of its shell, a change of a file and a tool
+    /// from outside are whole. Of its other tools only those whose title is: the kind and how the
+    /// title begins, which no other tool of that kind can write.
+    Titles(&'static [(&'static str, &'static str)]),
+    /// Kimi Code, when a helper of it asks: a command, a change and the values stand as a text
+    /// beside the title. When there is none, its title and its sentence are only a preview.
+    Texts,
 }
 
 pub const fn tool(tool: AcpTool) -> Tool {
@@ -42,6 +59,12 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: true,
             title_is_name: false,
             cuts_at: Some(500),
+            without_input: WithoutInput::Titles(&[
+                ("fetch", "Fetching content from: "),
+                ("fetch", "Processing URLs and instructions from prompt: \""),
+                ("search", "Searching the web for: \""),
+                ("read", "Allow access to absolute path: "),
+            ]),
             needs_sign_in: true,
             notes: &[
                 "Google ended the free use of Gemini CLI, and the use with Google AI Pro and \
@@ -59,6 +82,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: true,
             notes: &[
                 "Grok Build may not tell zerohead what a run costs. zerohead then counts an \
@@ -74,6 +98,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: false,
             notes: &[
                 "Needs a GitHub account with Copilot.",
@@ -90,6 +115,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: false,
             notes: &[
                 "goose has no AI of its own. You choose who provides it, and sign in there, when \
@@ -104,6 +130,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: true,
             notes: &[
                 "You sign in when you open Qwen Code in a terminal for the first time.",
@@ -119,6 +146,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: true,
             cuts_at: None,
+            without_input: WithoutInput::Texts,
             needs_sign_in: false,
             notes: &[
                 "Kimi Code does not tell zerohead what a run costs. zerohead then counts an \
@@ -133,6 +161,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: false,
             notes: &["Needs a Mistral account."],
         },
@@ -144,6 +173,7 @@ pub const fn tool(tool: AcpTool) -> Tool {
             command_is_title: false,
             title_is_name: false,
             cuts_at: None,
+            without_input: WithoutInput::Unknown,
             needs_sign_in: false,
             notes: &[
                 "zerohead does not know this program. It cannot say who made it, what it costs \

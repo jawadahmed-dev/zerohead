@@ -14,10 +14,10 @@ import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.*
 import app.zerohead.mobile.parts.*
 import app.zerohead.mobile.shell.Here
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.put
 import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.put
 
 private val voiceModes = mapOf("off" to "Off", "local" to "Local (whisper-cli)", "api" to "API (OpenAI-compatible HTTPS)")
 

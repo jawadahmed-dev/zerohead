@@ -315,7 +315,10 @@ class Account(
 
     private suspend fun entered(entered: Entered) {
         forgetOld()
-        notice = if (entered.left) "Not everything that you ticked as lost could be taken out of your account. Open Account and devices and remove it there." else null
+        notice = listOfNotNull(
+            entered.met.takeIf { it.isNotEmpty() }?.let { "While you were getting back in, a device that you lost let in ${it.joinToString(" and ")}." + if (entered.left) "" else " That was taken out of your account again." },
+            "Not everything that you ticked as lost could be taken out of your account. Open Account and devices and remove it there.".takeIf { entered.left },
+        ).joinToString(" ").ifEmpty { null }
         newCode = entered.code
         join(entered.member)
         goHome(null)
@@ -344,6 +347,7 @@ class Account(
 
     /** The zerohead beside this app hears that it is in the account, now or the next time it answers. */
     private suspend fun attachBeside(member: Member) = try {
+        member.dropUnsigned()
         platform.beside?.let { member.attach(it) }
     } catch (error: CancellationException) {
         throw error
@@ -416,7 +420,7 @@ class Account(
             return null
         }
         val record = checkNotNull(member.state.value.self).record
-        return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, now, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
+        return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, now, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }, accepted) { joined ->
             member.take(joined.entries)
             check(member.state.value.list.knows(joined.list.head))
             joined.computer?.let { member.attachLater(it.copy(accepted = accepted)) }

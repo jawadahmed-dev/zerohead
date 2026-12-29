@@ -3,6 +3,7 @@
 //! tools is data (`tools`). What a tool can do is asked of the tool (`probe`), never guessed.
 
 mod ask;
+mod given;
 mod probe;
 mod session;
 mod stream;
@@ -20,12 +21,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use zerohead_core::{AcpTool, EffortLevel};
 
 pub use ask::{DeskAnswer, Missing, OwnerDesk, ToolAsk};
 pub use probe::{Found, SignInWay, probe, sign_in, sign_in_way};
 use session::{Answers, Session, Trouble};
-pub use tools::{Tool, tool};
+pub use tools::{Tool, WithoutInput, tool};
 use wire::Link;
 
 use crate::agent_session::{BIN_VAR, SESSION_VAR};
@@ -220,6 +222,12 @@ struct Work {
 }
 
 async fn drive(session: &mut Session, work: &Work) -> Result<session::Ended, Trouble> {
+    let asks = matches!(work.answers, Answers::Ask(_));
+    // While the tool starts. It ends with the run.
+    let mut given = JoinSet::new();
+    if asks && let Some(mcp) = work.spec.mcp.clone() {
+        given.spawn(given::tools(mcp));
+    }
     session.hello().await?;
     let is_set = |name: &str| {
         work.config.env.contains_key(name)
@@ -245,7 +253,22 @@ async fn drive(session: &mut Session, work: &Work) -> Result<session::Ended, Tro
     session
         .choose(work.config.model.as_deref(), work.effort)
         .await?;
-    if matches!(work.answers, Answers::Ask(_)) {
+    if let Some(found) = given.join_next().await {
+        match found
+            .map_err(|error| error.to_string())
+            .and_then(|found| found)
+        {
+            Ok(tools) => session.is_given(&tools),
+            Err(why) => {
+                let line = format!(
+                    "zerohead could not list its own tools ({why}), so you are asked about each \
+                     of them."
+                );
+                session.tell(vec![RunEvent::Stderr { line }]).await;
+            }
+        }
+    }
+    if asks {
         session.ask_first().await?;
     }
     let prompt = if instructions.is_some() {

@@ -187,9 +187,12 @@ private val PARTS = mapOf(
         listOf("general", "company").map { Opening(Section.SETTINGS, SettingsRoute(it)) },
     ),
     "tools" to Part(
-        listOf("BrowserCard", "ComposioCard", "OpenRouterCard", "TrackerPolicyEditor").map { "screens/settings/$it.kt" },
+        listOf("BrowserCard", "TrackerPolicyEditor").map { "screens/settings/$it.kt" },
+        listOf(Opening(Section.SETTINGS, SettingsRoute("tools"))),
+    ),
+    "keys" to Part(
+        listOf("ComposioCard", "OpenRouterCard").map { "screens/settings/$it.kt" },
         listOf(
-            Opening(Section.SETTINGS, SettingsRoute("tools")),
             Opening(Section.SETTINGS, SettingsRoute("tools"), mapOf(
                 "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
                 "composio.cli_status" to """{"offered":true,"phase":"missing","install":{"command":"curl -fsSL https://composio.dev/install | bash","output":[]}}""",
@@ -302,6 +305,7 @@ class KeyboardTest {
     @Test fun connectors() = part("connectors")
     @Test fun settings() = part("settings")
     @Test fun tools() = part("tools")
+    @Test fun keys() = part("keys")
     @Test fun devices() = part("devices")
 
     @Test

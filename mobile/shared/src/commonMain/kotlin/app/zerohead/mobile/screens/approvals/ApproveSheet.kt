@@ -11,11 +11,10 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.approvals
 import app.zerohead.mobile.data.words
 import app.zerohead.mobile.lib.TOOL_ACTION
-import app.zerohead.mobile.lib.decidedWords
 import app.zerohead.mobile.lib.approvalActor
+import app.zerohead.mobile.lib.decidedWords
 import app.zerohead.mobile.lib.trackerProvider
 import app.zerohead.mobile.lib.trackerWrite
-import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.model.Approval
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
@@ -28,6 +27,7 @@ import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.TicketText
 import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.rpc.ApiError
+import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shell.Here
 
 private const val MAX_REASON = 2000

@@ -11,18 +11,22 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.zerohead.mobile.MemoryPlatform
 import app.zerohead.mobile.account.Computers
 import app.zerohead.mobile.account.Decision
+import app.zerohead.mobile.account.MEMBERSHIP
 import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
 import app.zerohead.mobile.account.of
 import app.zerohead.mobile.account.request
+import app.zerohead.mobile.connect.ChannelClosed
 import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.SigningRefused
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.screens.TableComputer
+import app.zerohead.mobile.screens.TestLook
 import app.zerohead.mobile.screens.TestPhone
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.HostRecord
@@ -67,7 +71,12 @@ class SignedInTest {
         }
     }
 
-    private class World {
+    /** How the window looks: light or dark, the look, and its size. */
+    private class Drawn(val look: TestLook = TestLook.DARK, val design: String = "ashfall", val width: Int = 1100, val height: Int = 800) {
+        override fun toString() = "-$design-${look.file}-$width"
+    }
+
+    private class World(val drawn: Drawn) {
         val scope = CoroutineScope(Dispatchers.Swing + Job())
         val service = StandInConnect()
         val computers = Computers(service)
@@ -96,7 +105,7 @@ class SignedInTest {
         /** Another computer of the account, which is on. */
         fun office(by: Account) = does { val _ = computers.add(by.member!!, "Office PC", ANSWERS + ("connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"))) }
 
-        fun desktop(settings: Map<String, String> = emptyMap()) = MemoryPlatform(SERVICE, settings + ("zerohead.theme" to "dark"), service = service.engine, deviceName = "Laptop", system = "windows").also { it.signingKeys.with = Confirmation.WINDOWS_HELLO }
+        fun desktop(settings: Map<String, String> = emptyMap()) = MemoryPlatform(SERVICE, settings + mapOf("zerohead.theme" to drawn.look.file, "zerohead.design" to drawn.design), service = service.engine, deviceName = "Laptop", system = "windows").also { it.signingKeys.with = Confirmation.WINDOWS_HELLO }
 
         /** Presses **They match** on the phone, for whoever asks. */
         fun yes(on: Account, decision: Decision = Decision()) = does {
@@ -120,15 +129,14 @@ class SignedInTest {
         setUp: ServerSetUp? = null,
         tray: DeskSystem = DeskSystem.None,
         table: TableComputer = TableComputer(emptyMap()),
-        width: Int = 1100,
         onSetUp: () -> Unit = {},
         test: TestPhone.(Window) -> Unit,
     ) {
         val desk = Desk(Keys(mac = false), GivenFiles(), platform.settings, system = tray)
         val state = DesktopState(found, platform.settings)
         val gate = SignedIn(platform, state, setUp, onSetUp, patience = 10.seconds, make = { with, _ -> account(with, opens = false) })
-        runDesktopComposeUiTest(width, 800) {
-            val window = TestPhone(this, table, 1f, width, finger = 28)
+        runDesktopComposeUiTest(drawn.width, drawn.height) {
+            val window = TestPhone(this, table, 1f, drawn.width, finger = 28).also { it.look = drawn.toString() }
             setContent {
                 window.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                 DesktopBackground(desk, state, gate)
@@ -157,7 +165,17 @@ class SignedInTest {
         press("I will do this later")
     }
 
-    private fun world(test: World.() -> Unit) = World().let { world ->
+    /** Both looks in light and dark, and the smallest window there can be. */
+    private fun everyLook(test: World.() -> Unit) {
+        val all = listOf("ashfall", "photocopy").flatMap { design -> TestLook.entries.map { Drawn(it, design) } } + Drawn(width = 640, height = 480)
+        for (drawn in all) try {
+            world(drawn, test)
+        } catch (error: Throwable) {
+            throw AssertionError("drawn as $drawn: ${error.message}", error)
+        }
+    }
+
+    private fun world(drawn: Drawn = Drawn(), test: World.() -> Unit) = World(drawn).let { world ->
         try {
             world.test()
         } finally {
@@ -173,7 +191,7 @@ class SignedInTest {
     }
 
     @Test
-    fun theFirstComputer() = world {
+    fun theFirstComputer() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         val platform = desktop()
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) { window ->
@@ -194,6 +212,8 @@ class SignedInTest {
             stops("protect", window.desk)
             press("Go on")
             see("Save your recovery code")
+            picture("desk-code")
+            check("code")
             press("I will do this later")
             see("Add this computer to your account?")
             see("Next you confirm it with Windows Hello.")
@@ -284,7 +304,7 @@ class SignedInTest {
         gone = true
         opens(platform, found, setUp, table = pc.table) {
             see("Set up zerohead on this computer")
-            see("Do you have a saved file?")
+            see("Open a saved file")
             // The account still has this computer, and it is no other one.
             assertFalse(has("Use Laptop"))
             assertFalse(has("Start zerohead"))
@@ -296,7 +316,7 @@ class SignedInTest {
     }
 
     @Test
-    fun aSecondComputerUsesTheFirst() = world {
+    fun aSecondComputerUsesTheFirst() = everyLook {
         val phone = phone()
         office(phone)
         val platform = desktop()
@@ -330,7 +350,7 @@ class SignedInTest {
     }
 
     @Test
-    fun zeroheadIsSetUpHereWithGit() = world {
+    fun zeroheadIsSetUpHereWithGit() = everyLook {
         val phone = phone()
         office(phone)
         val pc = LocalZerohead(service, "server-b", "Laptop")
@@ -362,6 +382,7 @@ class SignedInTest {
             press("Set up zerohead here")
             see("Your agents also need Git")
             check("git")
+            picture("desk-git")
             press("Install Git")
             see("Apple’s installer is open.")
             press("Go on without it")
@@ -376,11 +397,282 @@ class SignedInTest {
             waitFor("it to be in") { pc.state == "attached" }
             press("Switch computer, now This computer")
             see("Office PC")
+            picture("desk-switch")
         }
         assertEquals(2, service.list!!.hosts.size)
         assertEquals(2, installed)
         // Only the one that worked.
         assertEquals(1, noted)
+    }
+
+    /** One press sets zerohead up and then asks for the file. */
+    @Test
+    fun aSavedFileIsOpenedOnANewComputer() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        pc.table.answers["companies.list"] = """{"companies":[]}"""
+        pc.table.answers["backup.status"] = """{"id":"","kind":"none","phase":"idle","bytes":0,"total_bytes":0,"message":""}"""
+        val found = Found()
+        val setUp = Old(null, onInstall = { found.places += Place("here", "This computer") { pc.open() } })
+        opens(desktop(), found, setUp, table = pc.table) {
+            signUp()
+            see("Set up zerohead here")
+            picture("desk-new-computer")
+            check("new computer")
+            press("Open a saved file")
+            see("your agents wait until you start them")
+            see("Choose the file…")
+            press("Cancel")
+            // Only this once.
+            see("Welcome to zerohead")
+            assertFalse(has("Choose the file…"))
+        }
+        assertEquals(1, setUp.installed)
+        assertEquals("attached", pc.state)
+    }
+
+    /** What a zerohead that this app cannot open does when it is asked. */
+    private class Old(var there: Already?, private val onUpdate: suspend ((UpdateStep) -> Unit) -> Unit = {}, private val onInstall: () -> Unit = {}) : ServerSetUp {
+        var installed = 0
+        val browsed = mutableListOf<String>()
+        override suspend fun install(): SetUp {
+            installed++
+            onInstall()
+            return SetUp(hasGit = true)
+        }
+        override val installGit: (suspend () -> String?)? = null
+        override val gitWords = ""
+        override suspend fun hasGit() = true
+        override suspend fun look() = there
+        override suspend fun update(older: Already.Older, said: (UpdateStep) -> Unit) = onUpdate(said)
+        override fun browse(address: String) {
+            browsed += address
+        }
+    }
+
+    private val older = Already.Older("0.41.0", "/home/jo/.local/bin/zerohead", "/home/jo/.local/share/zerohead", "http://localhost:4747")
+
+    /** It waits for the agents, a failure can be tried again, and then the usual question comes. */
+    @Test
+    fun anOlderZeroheadIsUpdatedFirst() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val found = Found()
+        val quiet = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var tries = 0
+        lateinit var old: Old
+        old = Old(older, onUpdate = { said ->
+            if (++tries == 1) throw SetUpFailed("It could not get the new version. Check your internet connection, then try again.")
+            said(UpdateStep.WAITING)
+            quiet.await()
+            said(UpdateStep.STARTING)
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        var noted = 0
+        opens(desktop(), found, old, table = pc.table, onSetUp = { noted++ }) {
+            signUp()
+            see("zerohead 0.41.0 on this computer has to be updated first")
+            assertFalse(has("Set up zerohead here"))
+            assertFalse(has("saved file"))
+            picture("desk-old")
+            check("old")
+            press("Update")
+            see("Check your internet connection, then try again.")
+            press("Account and devices")
+            see("It is version 0.41.0, and this app needs a newer one.")
+            check("old in the account")
+            press("Back")
+            press("Update")
+            see("It waits until your agents have finished their work")
+            picture("desk-old-waits")
+            check("waits")
+            quiet.complete(Unit).let { assertTrue(it) }
+            // It was here before, so it is not added without a word.
+            see("Add this computer to your account?")
+        }
+        assertEquals(2, tries)
+        assertEquals(0, old.installed)
+        assertEquals(0, noted)
+        assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    /** An account from before there were lists waits for the computer that the person sits at. */
+    @Test
+    fun anOlderZeroheadIsUpdatedWhileSigningIn() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        service.email = EMAIL
+        service.password = PASSWORD
+        val computer = service.register("Laptop", pc.key.toBase64Url())
+        pc.linked = computer.id to computer.credential
+        val found = Found()
+        lateinit var old: Old
+        old = Old(older, onUpdate = {
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            see("zerohead 0.41.0 on this computer has to be updated first")
+            assertFalse(has("Start on your computer"))
+            check("old")
+            press("Go on without it")
+            see("Start on your computer")
+            press("Check again")
+            see("Start on your computer")
+        }
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Update")
+            type("The 6 digits", "123456")
+            press("Go on")
+            see("Do you know these computers?")
+        }
+        // It was updated in the browser, and nobody presses anything here.
+        found.places.clear()
+        old.there = older
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Go on without it")
+            see("Start on your computer")
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+            see("Do you know these computers?")
+        }
+        assertEquals(0, old.installed)
+    }
+
+    @Test
+    fun aStoppedZeroheadIsStarted() = everyLook {
+        val phone = phone()
+        office(phone)
+        val pc = LocalZerohead(service, "server-b", "Laptop")
+        val found = Found()
+        lateinit var old: Old
+        old = Old(Already.Stopped(older = true), onInstall = {
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("zerohead does not run at the moment")
+            see("It is also brought up to date when it starts.")
+            see("Use Office PC")
+            assertFalse(has("Set up zerohead here"))
+            picture("desk-stopped")
+            check("stopped")
+            press("Start it")
+            see("Add this computer to your account?")
+        }
+        assertEquals(1, old.installed)
+    }
+
+    @Test
+    fun whatThisAppCannotUpdateSaysWhatToDo() = everyLook {
+        val old = Old(Already.InLinux("Ubuntu", "0.41.0", older = true, "http://localhost:4747"))
+        opens(desktop(), Found(), old) {
+            signUp()
+            see("zerohead 0.41.0 in Ubuntu has to be updated first")
+            picture("desk-old-linux")
+            check("in Linux")
+            press("Open it in my browser")
+            waitFor("the browser") { old.browsed == listOf("http://localhost:4747") }
+            for ((there, words) in listOf(
+                Already.InLinux("Ubuntu", "0.41.0", older = true, null) to "zerohead does not run in there at the moment",
+                Already.InLinux("Ubuntu", "0.42.0", older = false, null) to "zerohead in Ubuntu does not run at the moment",
+                Already.ByHand("0.41.0") to "Close it where it was started",
+            )) {
+                old.there = there
+                see(words)
+                check(words)
+                assertFalse(has("Set up zerohead here"))
+            }
+            // Closed by hand, so it is as on any computer.
+            old.there = null
+            see("Set up zerohead here")
+        }
+        assertEquals(0, old.installed)
+    }
+
+    /** Each computer keeps what is open and half written, and the choice outlives the app. */
+    @Test
+    fun switchingBetweenComputers() = world {
+        val phone = phone()
+        office(phone)
+        val pc = LocalZerohead(service, "server-b", "Laptop")
+        val platform = desktop()
+        val here = Found(Place("here", "This computer") { pc.open() })
+        opens(platform, here, table = pc.table) { window ->
+            waitFor("the zerohead to answer") { pc.table.params("connect.status").isNotEmpty() }
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("Order the parts")
+            press("Tasks")
+            press("Switch computer, now This computer")
+            press("Office PC")
+            see("Order the parts")
+            assertEquals("Office PC", window.state.now(window.state.local + window.gate.others)?.name)
+            // Only for the one that is here: another computer cannot be set up from this one.
+            assertNull(window.gate.repair(window.gate.others.single()))
+            press("Switch computer, now Office PC")
+            press("Account and devices")
+            see("Devices, 3 of 3")
+            press("Back")
+            press("Switch computer, now Office PC")
+            press("This computer")
+            see("Compare the prices of three suppliers")
+            press("Switch computer, now This computer")
+            press("Office PC")
+        }
+        opens(platform, here, table = pc.table) {
+            see("Order the parts")
+            assertTrue(presses("Switch computer, now Office PC"))
+        }
+    }
+
+    /** It does not run, and the app sets it up again. */
+    @Test
+    fun zeroheadIsRepaired() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val first = account(platform, opens = false)
+        does {
+            first.signUp(EMAIL, PASSWORD)
+            first.entering().confirmEmail("123456")
+            first.entering().protect()
+        }
+        var runs = false
+        var tries = 0
+        var noted = 0
+        val setUp = object : ServerSetUp {
+            override suspend fun install(): SetUp {
+                if (++tries == 1) throw SetUpFailed("zerohead could not be set up. Restart this computer and try again.")
+                runs = true
+                return SetUp(hasGit = true)
+            }
+            override val installGit: (suspend () -> String?)? = null
+            override val gitWords = ""
+            override suspend fun hasGit() = true
+        }
+        val place = Place("here", "This computer") { if (runs) pc.open() else throw ChannelClosed(ChannelClosed.NOT_RUNNING) }
+        opens(platform, Found(place), setUp, table = pc.table, onSetUp = { noted++ }) {
+            see("zerohead is not running")
+            picture("desk-repair")
+            check("not running")
+            press("Repair zerohead")
+            see("Restart this computer and try again.")
+            assertEquals(0, noted)
+            press("Repair zerohead")
+            see("Add this computer to your account?")
+            assertEquals(1, noted)
+        }
     }
 
     /** The zerohead that is here comes along with the app, with one number. */
@@ -406,7 +698,7 @@ class SignedInTest {
     }
 
     @Test
-    fun whatWasUsedWithAnotherAccountNeedsAYesHere() = world {
+    fun whatWasUsedWithAnotherAccountNeedsAYesHere() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop").apply {
             belongs = "somebody-else" to "ab".repeat(32)
             email = "old@acme.example"
@@ -524,7 +816,7 @@ class SignedInTest {
 
     /** What the computer itself says about who can open it. */
     @Test
-    fun whoStillOpensThisComputer() = world {
+    fun whoStillOpensThisComputer() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
             signUp()
@@ -545,7 +837,7 @@ class SignedInTest {
     }
 
     @Test
-    fun twoListsAtTheComputer() = world {
+    fun twoListsAtTheComputer() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         val platform = desktop()
         opens(platform, Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
@@ -612,7 +904,7 @@ class SignedInTest {
     }
 
     @Test
-    fun theApprovalPasswordIsChanged() = world {
+    fun theApprovalPasswordIsChanged() = everyLook {
         val pc = LocalZerohead(service, "server-a", "Laptop")
         val platform = desktop()
         platform.signingKeys.with = Confirmation.PASSWORD
@@ -643,6 +935,77 @@ class SignedInTest {
             press("Change it")
             see("It is changed")
             assertEquals("the first one" to "the second one", platform.signingKeys.changed)
+        }
+    }
+
+    // The fourth review
+
+    /** The app was closed while Windows asked. Nothing was signed, so this computer is in no list. */
+    @Test
+    fun addingThisComputerBeginsAgainAfterTheAppWasClosedInBetween() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val platform = desktop()
+        val found = Found(Place("here", "This computer") { pc.open() })
+        var then: String? = null
+        opens(platform, found, table = pc.table) {
+            signUp()
+            see("Add this computer to your account?")
+            // What is kept at the moment of the question.
+            service.lie = { path, answer -> answer.also { if (path == "POST /v1/trust/check") then = runBlocking { platform.secrets.get(MEMBERSHIP) } } }
+            platform.signingKeys.refuse = SigningRefused.saidNo()
+            press("Add this computer")
+            waitFor("the question") { platform.signingKeys.asked.contains("Add this computer") }
+        }
+        service.lie = null
+        platform.signingKeys.refuse = null
+        assertNotNull(then)
+        assertTrue(service.list!!.hosts.isEmpty())
+        does { platform.secrets.set(MEMBERSHIP, then) }
+        opens(platform, found, table = pc.table) {
+            waitFor("a page") { has("Tasks") || has("Add this computer to your account?") }
+            assertTrue(has("Add this computer to your account?"))
+            // Its place from before was given back, and it gets another one.
+            waitFor("the place to be free") { service.computers.isEmpty() }
+            press("Add this computer")
+            see("Order the parts")
+            waitFor("it to be in") { pc.state == "attached" }
+            assertEquals(1, service.list!!.hosts.size)
+        }
+    }
+
+    /** Whoever used this computer before did not sign it out. It is in their account, and the person here says yes to this one. */
+    @Test
+    fun aComputerThatIsStillInAnotherAccountCanBeAddedAfterAYes() = world {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val before = World(drawn).also { it.service.accountId = "somebody-else" }
+        try {
+            val owner = before.phone()
+            before.does {
+                val key = pc.key
+                val made = before.service.register("Laptop", key.toBase64Url(), "server-a")
+                owner.member!!.change("Add") { list -> if (list.host(made.id) == null) listOf(Body.Host(HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "windows", null))) else emptyList() }
+                pc.computerId = made.id
+            }
+            pc.list = before.service.list
+        } finally {
+            before.scope.cancel()
+        }
+        pc.state = "attached"
+        pc.email = "old@acme.example"
+        pc.belongs = "somebody-else" to pc.list!!.id
+        opens(desktop(), Found(Place("here", "This computer") { pc.open() }), table = pc.table) {
+            signUp()
+            see("May this account use what is on this computer?")
+            see("It leaves old@acme.example. Devices of that account can no longer open it.")
+            picture("desk-still-in-another-account")
+            see("Until then it stays in the other account")
+            check("in another account")
+            press("Yes, add this computer")
+            waitFor("it to be in") { pc.list?.id == service.list!!.id }
+            see("Order the parts")
+            assertEquals(listOf("account.trust_new_list", "account.attach"), pc.changes)
+            assertEquals(0, pc.early)
+            assertEquals(1, service.list!!.hosts.size)
         }
     }
 }

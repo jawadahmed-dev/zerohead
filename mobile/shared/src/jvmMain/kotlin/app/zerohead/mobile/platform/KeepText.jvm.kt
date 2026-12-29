@@ -1,12 +1,17 @@
 package app.zerohead.mobile.platform
 
 import androidx.compose.runtime.Composable
+import app.zerohead.mobile.desktop.Os
 import java.awt.FileDialog
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.SystemFlavorMap
+import java.awt.datatransfer.Transferable
+import java.awt.datatransfer.UnsupportedFlavorException
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
@@ -16,7 +21,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,29 +43,69 @@ internal fun writePrivate(file: Path, text: String) {
 /** What a test gives in place of the system's own dialog. */
 internal var keepTextForTest: KeepText? = null
 
-/** Goes on when the page is closed. A code that is still there when the app is quit within that time stays. */
+/** Goes on when the page is closed. */
 private val clearing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-/** Puts [text] on [clipboard], and takes it off [after] that unless something else is on it by then. */
-internal fun CoroutineScope.copyFor(after: Duration, clipboard: Clipboard, text: String): Job {
-    clipboard.setContents(StringSelection(text), null)
-    return launch {
-        delay(after)
-        // Another program can hold it for a moment.
+@Volatile private var copied: Copied? = null
+
+/** Takes a code that was copied off the clipboard, if it is still there. For when the app is quit before it goes by itself. */
+fun clearCopied() {
+    copied?.clear()
+    copied = null
+}
+
+/** Something secret on [clipboard]. */
+internal class Copied(private val clipboard: Clipboard, private val text: String) {
+    fun put() = clipboard.setContents(SecretText(text), null)
+
+    /** False when another program holds the clipboard at the moment. What is on it by now that is not ours stays. */
+    fun clear(): Boolean = runCatching {
+        val now = clipboard.getContents(null)?.takeIf { it.isDataFlavorSupported(DataFlavor.stringFlavor) }?.getTransferData(DataFlavor.stringFlavor)
+        if (now == text) clipboard.setContents(StringSelection(""), null)
+    }.isSuccess
+
+    suspend fun clearAfter(time: Duration) {
+        delay(time)
         repeat(20) {
-            val done = runCatching {
-                val now = clipboard.getContents(null)?.takeIf { it.isDataFlavorSupported(DataFlavor.stringFlavor) }?.getTransferData(DataFlavor.stringFlavor)
-                if (now == text) clipboard.setContents(StringSelection(""), null)
-            }.isSuccess
-            if (done) return@launch
+            if (clear()) return
             delay(500.milliseconds)
+        }
+    }
+}
+
+/**
+ * Text that Windows keeps out of the history of its clipboard and out of the clipboard of the person's other
+ * devices. It asks for that with formats of these names beside the text, which other systems do not know.
+ */
+internal class SecretText(private val text: String) : Transferable {
+    override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.stringFlavor) + MARKS
+    override fun isDataFlavorSupported(flavor: DataFlavor) = flavor in transferDataFlavors
+    override fun getTransferData(flavor: DataFlavor): Any = when (flavor) {
+        DataFlavor.stringFlavor -> text
+        // A number of four bytes, and 0 is no.
+        in MARKS -> ByteArrayInputStream(ByteArray(4))
+        else -> throw UnsupportedFlavorException(flavor)
+    }
+
+    internal companion object {
+        val NAMES = listOf("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard")
+        val MARKS: List<DataFlavor> = NAMES.map { name ->
+            DataFlavor("application/x-zerohead-${name.lowercase()};class=java.io.InputStream").also { flavor ->
+                (SystemFlavorMap.getDefaultFlavorMap() as? SystemFlavorMap)?.addUnencodedNativeForFlavor(flavor, name)
+            }
         }
     }
 }
 
 @Composable
 actual fun rememberKeepText(): KeepText = keepTextForTest ?: KeepText(
-    copy = { text -> val _ = clearing.copyFor(COPIED_FOR, Toolkit.getDefaultToolkit().systemClipboard, text) },
+    copy = { text ->
+        val one = Copied(Toolkit.getDefaultToolkit().systemClipboard, text)
+        one.put()
+        copied = one
+        clearing.launch { one.clearAfter(COPIED_FOR) }
+    },
+    copyIsKept = Os.now != Os.WINDOWS,
     save = { name, text ->
         withContext(Dispatchers.IO) {
             val dialog = FileDialog(null as Frame?, "Save the recovery code", FileDialog.SAVE).apply {

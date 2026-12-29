@@ -180,7 +180,7 @@ fn status_of_a_new_computer_makes_nothing() {
     for no in ["running", "ours"] {
         assert_eq!(answer[no], false, "{no}");
     }
-    for null in ["answers", "program"] {
+    for null in ["answers", "program", "runs"] {
         assert_eq!(answer[null], Value::Null, "{null}");
     }
     assert_eq!(answer["reason"].is_null(), expected == "not_installed");
@@ -274,6 +274,7 @@ fn the_app_installs_repairs_and_removes_the_service() {
     let program = place.installed().display().to_string();
     assert_eq!(first["program"]["path"], program.as_str());
     assert_eq!(first["program"]["version"], VERSION);
+    assert_eq!(first["runs"], first["program"]);
     assert!(place.data().join("instance.sqlite").is_file());
     let unit = std::fs::read_to_string(unit_file(&place)).unwrap();
     assert!(unit.contains(&program) && !unit.contains(REAL), "{unit}");
@@ -290,7 +291,7 @@ fn the_app_installs_repairs_and_removes_the_service() {
 
     // An older one that runs is the updater's.
     stand_in(&place.installed(), "0.1.0");
-    assert_eq!(install()["program"]["version"], "0.1.0");
+    assert_eq!(install()["runs"]["version"], "0.1.0");
     assert_eq!(pid(), server);
 
     // One that is stopped is replaced and started.

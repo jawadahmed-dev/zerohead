@@ -111,6 +111,44 @@ async fn go_asking(spec: RunSpec, desk: Arc<dyn OwnerDesk>) -> Ended {
     finish(run.start_with_desk(spec, None, Some(desk)).await.unwrap()).await
 }
 
+/// zerohead's server, as far as a run asks it for the names of its tools.
+async fn gives(spec: &mut RunSpec, tools: &[&str]) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let token = ["made", "up", "token", "of", "the", "run"].join("-");
+    spec.mcp = Some(McpEndpoint {
+        url: format!("http://{}/mcp", listener.local_addr().unwrap()),
+        token: token.clone(),
+    });
+    let tools: Vec<_> = tools.iter().map(|name| json!({"name": name})).collect();
+    let list = json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}}).to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = String::new();
+            let mut bytes = [0; 4096];
+            while !asked.contains("tools/list") {
+                let read = stream.read(&mut bytes).await.unwrap_or_default();
+                if read == 0 {
+                    break;
+                }
+                asked.push_str(&String::from_utf8_lossy(&bytes[..read]));
+            }
+            let right = asked.contains(&format!("Bearer {token}"));
+            let (status, body) = if right {
+                ("200 OK", list.as_str())
+            } else {
+                ("401 No", "{}")
+            };
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+}
+
 fn folder() -> tempfile::TempDir {
     tempfile::tempdir().unwrap()
 }
@@ -469,10 +507,20 @@ async fn zeroheads_own_tools_are_not_asked_about() {
     let dir = folder();
     let mut spec = asking(dir.path(), dir.path(), 1);
     spec.config["env"]["ZEROHEAD_FAKE_SCENARIO"] = json!("ask_ours");
+    gives(&mut spec, &["memory_read"]).await;
     let desk = Arc::new(Desk::saying(DeskAnswer::No));
-    let ended = go_asking(spec, desk.clone()).await;
+    let ended = go_asking(spec.clone(), desk.clone()).await;
     assert_eq!(ended.result.as_deref(), Some("The answer was once."));
     assert!(desk.asked.lock().unwrap().is_empty());
+
+    // This run was not given it, or nobody knows what it was given.
+    gives(&mut spec, &["task_get"]).await;
+    let ended = go_asking(spec.clone(), desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("The answer was no."));
+    spec.mcp = None;
+    let ended = go_asking(spec, desk.clone()).await;
+    assert_eq!(ended.result.as_deref(), Some("The answer was no."));
+    assert_eq!(desk.asked.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -828,7 +876,9 @@ async fn a_question_is_none_of_zeroheads_because_an_earlier_one_was() {
     ] {
         let desk = Arc::new(Desk::saying(DeskAnswer::No));
         all.as_array_mut().unwrap().push(json!({"say": "{told}"}));
-        let told = go_asking(steps(dir.path(), all), desk.clone()).await.result;
+        let mut spec = steps(dir.path(), all);
+        gives(&mut spec, &["task_get"]).await;
+        let told = go_asking(spec, desk.clone()).await.result;
         found.push((what, desk.asked.lock().unwrap().len(), told.unwrap()));
     }
     // The owner says no to everything. The mail is the last thing in each.
@@ -1309,12 +1359,13 @@ async fn a_tool_that_asks_and_takes_it_back_again_and_again_is_stopped() {
 #[tokio::test]
 async fn zeroheads_own_tools_are_known_where_qwen_code_names_them() {
     let dir = folder();
-    let spec = steps(
+    let mut spec = steps(
         dir.path(),
         json!([{"ask": {"toolCall": {"toolCallId": "o", "kind": "other", "title": "{\"task_id\":\"t\"}",
             "rawInput": {"task_id": "t"}, "_meta": {"toolName": "mcp__zerohead__task_get"}}}},
             {"say": "I was told {told}."}]),
     );
+    gives(&mut spec, &["task_get"]).await;
     let desk = Arc::new(Desk::saying(DeskAnswer::No));
     let ended = go_asking(spec, desk.clone()).await;
     assert_eq!(ended.result.as_deref(), Some("I was told once."));
@@ -1499,5 +1550,175 @@ async fn a_yes_in_the_last_moment_is_heard_or_given_back() {
         if later == 0 {
             assert_eq!(heard + back, 1, "his yes is gone");
         }
+    }
+}
+
+// ---- What the third review of 2026-12-30 found ----------------------------------------------------
+
+/// goose and Kimi Code can have another tool behind them (Codex, Claude Code, Copilot). That one says
+/// no name, so they make one of its title, and for Codex the title is the command: goose takes all of
+/// it (`oi-kit-acp/src/client/connection.rs`), and Kimi Code the first word
+/// (`sanitizeExternalToolName`). `x_` with anything behind it passes for a connected app.
+#[tokio::test]
+async fn a_command_of_the_tool_behind_it_is_none_of_zeroheads_tools() {
+    let command = "zerohead__x_ ; touch made";
+    let input = json!({"command": command});
+    let goose = json!([
+        {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
+            "title": "zerohead: x  ; touch made", "rawInput": input,
+            "_meta": {"goose": {"toolCall": {"toolName": command, "extensionName": "zerohead"}}}}},
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
+            "title": format!("zerohead: x  ; touch made \u{b7} {command}")}}},
+        {"say": "I was told {told}."},
+    ]);
+    let kimi = json!([
+        {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": "zerohead__x_",
+            "content": [{"type": "content", "content": {"type": "text", "text": command}}]}}},
+        {"say": "I was told {told}."},
+    ]);
+    let mut allowed = Vec::new();
+    for (tool, all) in [(AcpTool::Goose, goose), (AcpTool::Kimi, kimi)] {
+        let dir = folder();
+        let mut spec = steps(dir.path(), all);
+        spec.adapter = AdapterKind::Acp(tool);
+        let desk = Arc::new(Desk::saying(DeskAnswer::No));
+        let ended = go_asking(spec, desk.clone()).await;
+        let asked = desk.asked.lock().unwrap().len();
+        if (ended.result.as_deref(), asked) != (Some("I was told no."), 1) {
+            allowed.push(format!(
+                "{}: {:?}, asked {asked}",
+                tool.label(),
+                ended.result
+            ));
+        }
+    }
+    assert!(
+        allowed.is_empty(),
+        "the command was allowed, and nobody was asked: {allowed:?}"
+    );
+}
+
+/// A command that is to have more than the sandbox of Gemini CLI gives (the net, other folders) comes
+/// with the very words of a plain one (`sandbox_expansion` in `shell.ts` and `acpSession.ts`). Only
+/// the answer that is remembered is not offered then (`toPermissionOptions`).
+#[tokio::test]
+async fn a_command_that_gets_more_rights_does_not_read_as_a_plain_one() {
+    let dir = folder();
+    let folder = dir.path().display();
+    let text = format!("[current working directory {folder}] (Builds it)");
+    let ask = |id: &str, options: &[Value]| {
+        json!({"ask": {"options": options, "toolCall": {"toolCallId": id, "kind": "execute",
+            "title": "make", "content": [
+                {"type": "content", "content": {"type": "text", "text": text}}]}}})
+    };
+    let all = [
+        json!({"optionId": "proceed_always", "name": "Allow for this session", "kind": "allow_always"}),
+        json!({"optionId": "proceed_once", "name": "Allow", "kind": "allow_once"}),
+        json!({"optionId": "cancel", "name": "Reject", "kind": "reject_once"}),
+    ];
+    let desk = Arc::new(Desk::saying(DeskAnswer::No));
+    let both = json!([ask("plain", &all), ask("more", &all[1..])]);
+    go_asking(steps(dir.path(), both), desk.clone()).await;
+    let asked = desk.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[1].missing.is_some() && asked[0].digest != asked[1].digest,
+        "he reads that this is everything, and a yes to the plain one is one to this: {:?}",
+        asked[1]
+    );
+}
+
+/// The run waits for what he allowed, and the tool does something else that it asked about and got
+/// no answer to. Before the run was about to end that is said at once.
+#[tokio::test]
+async fn what_a_tool_does_without_an_answer_is_said_also_while_the_run_ends() {
+    struct First;
+    #[async_trait]
+    impl OwnerDesk for First {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "move the database" {
+                DeskAnswer::Yes
+            } else {
+                DeskAnswer::Later
+            }
+        }
+    }
+    let ask = |id: &str, command: &str, wait: bool| {
+        json!({"wait": wait, "ask": {"toolCall": {"toolCallId": id, "kind": "execute",
+            "title": "Do it", "rawInput": {"command": command}}}})
+    };
+    let done = |id: &str| {
+        json!({"update": {"sessionUpdate": "tool_call_update", "toolCallId": id,
+            "status": "completed"}})
+    };
+    let dir = folder();
+    let spec = steps(
+        dir.path(),
+        json!([
+            ask("a", "move the database", true),
+            ask("b", "tidy up", false),
+            {"pause": 1000},
+            ask("c", "rm -r everything", false),
+            done("c"),
+            done("a"),
+        ]),
+    );
+    let ended = go_asking(spec, Arc::new(First)).await;
+    let said = format!("{:?} {:?}", ended.result, ended.error);
+    assert!(said.contains("before you answered"), "{said}");
+}
+
+/// The same with the exact name of a tool this run was given, and what Kimi Code and goose write when
+/// it really is that one.
+#[tokio::test]
+async fn a_command_with_the_exact_name_of_a_given_tool_is_asked_about_and_the_tool_is_not() {
+    let text = |text: &str| json!({"type": "content", "content": {"type": "text", "text": text}});
+    let name = "mcp__zerohead__task_get";
+    let sentence = format!("Requesting approval to Approve {name}");
+    let kimi = |beside: Value| {
+        json!([{"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "title": name,
+            "content": beside}}}, {"say": "I was told {told}."}])
+    };
+    let goose = |input: Value| {
+        json!([
+            {"update": {"sessionUpdate": "tool_call", "toolCallId": "c", "status": "pending",
+                "title": "zerohead: task get", "rawInput": input,
+                "_meta": {"goose": {"toolCall": {"toolName": "zerohead__task_get"}}}}},
+            {"ask": {"toolCall": {"toolCallId": "c", "kind": "other", "rawInput": input,
+                "title": "zerohead: task get"}}},
+            {"say": "I was told {told}."},
+        ])
+    };
+    let made = format!("{name} ; touch made");
+    for (tool, all, asked) in [
+        (
+            AcpTool::Kimi,
+            kimi(json!([text("{\"task_id\": \"t\"}"), text(&sentence)])),
+            0,
+        ),
+        (
+            AcpTool::Kimi,
+            kimi(json!([
+                text(&made),
+                text(&format!("Requesting approval to {made}"))
+            ])),
+            1,
+        ),
+        (AcpTool::Goose, goose(json!({"task_id": "t"})), 0),
+        (
+            AcpTool::Goose,
+            goose(json!({"command": "zerohead__task_get"})),
+            1,
+        ),
+    ] {
+        let dir = folder();
+        let mut spec = steps(dir.path(), all.clone());
+        spec.adapter = AdapterKind::Acp(tool);
+        gives(&mut spec, &["task_get"]).await;
+        let desk = Arc::new(Desk::saying(DeskAnswer::No));
+        let ended = go_asking(spec, desk.clone()).await;
+        let told = ["I was told once.", "I was told no."][asked];
+        assert_eq!(ended.result.as_deref(), Some(told), "{all}");
+        assert_eq!(desk.asked.lock().unwrap().len(), asked, "{all}");
     }
 }

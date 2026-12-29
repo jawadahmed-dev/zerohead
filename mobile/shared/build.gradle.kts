@@ -103,8 +103,8 @@ tasks.withType<Test>().configureEach {
     // One that goes through a whole screen with the keyboard needs more than the usual minute. With the
     // real programs a window is open for as long as a person needs it.
     systemProperty("kotlinx.coroutines.test.default_timeout", if (providers.environmentVariable("ZEROHEAD_LIVE_STAGE").isPresent) "10m" else "6m")
-    // On GitHub a line for each test: a run in which none ends any more is stopped (branch-tests.yml).
-    if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped") }
+    // On GitHub a line for each test, and what a long one says of itself: a run that says nothing any more is stopped (branch-tests.yml).
+    if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped", "standard_out") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(repo.resolve("contract")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(repo.resolve("design/tokens.css")).withPathSensitivity(PathSensitivity.RELATIVE)
