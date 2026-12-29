@@ -11,6 +11,7 @@ import {
   rpc,
   saveScreenshot,
   setAppearance,
+  settle,
   shareServer,
   watchPage,
 } from "./helpers";
@@ -136,3 +137,64 @@ for (const viewport of VIEWPORTS) {
     }
   });
 }
+
+/** The week with much in it, in windows of every width and with the sidebar as wide as it goes. */
+test("Every week fits its window at every width", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 }, reducedMotion: "reduce", timezoneId: "UTC" });
+  const page = await context.newPage();
+  // A Wednesday in about two months, so that what is due next is said with its month. The date alone stands still.
+  const wednesday = new Date(Date.now() + 60 * 86_400_000);
+  wednesday.setUTCDate(wednesday.getUTCDate() + ((3 - wednesday.getUTCDay() + 7) % 7));
+  wednesday.setUTCHours(8, 0, 0, 0);
+  await page.clock.setFixedTime(wednesday);
+  const main = page.getByRole("main");
+  try {
+    const company_id = await server.enter(page, "The Fieldnotes and Letterpress Printing Company of Northern Kuala Lumpur");
+    const agent_id = await createAgent(page, { name: "Alexandria", title: "Correspondence", command: FAKE_AGENT_BIN });
+    for (const [title, schedule] of [
+      ["Morning inbox check", { kind: "daily", at: "09:00" }],
+      ["Write the newsletter for the wholesale customers", { kind: "weekdays", days: ["wed", "sat"], at: "16:30" }],
+      ["Look at the queue", { kind: "every_hours", hours: 6 }],
+    ] as const) {
+      await rpc(page, "routines.create", { company_id, title, instructions: "Do it.", agent_id, schedule, time_zone: "America/Argentina/Buenos_Aires" });
+    }
+    await page.goto(`${server.baseUrl}/tasks?view=week`);
+    for (const sidebar of [null, 440]) {
+      await page.evaluate((width) => (width ? localStorage.setItem("zerohead.sidebar_width", String(width)) : localStorage.removeItem("zerohead.sidebar_width")), sidebar);
+      await page.reload();
+      await expect(main.getByRole("list", { name: "The next seven days" }).getByRole("link", { name: /Every 6 h/ })).toHaveCount(7);
+      for (const width of [360, 412, 600, 700, 820, 980, 1100, 1280, 1600]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settle(page);
+        const wrong = await main.evaluate((area) => {
+          const found: string[] = [];
+          const sides = area.getBoundingClientRect();
+          for (const box of [document.documentElement, area, ...area.querySelectorAll(".home-body, .week-view, .week, .week-day, .week-when, .week-next, .week-next > li")]) {
+            if (box.scrollWidth > box.clientWidth + 1) found.push(`${box.tagName}.${box.className} is ${box.scrollWidth} wide in ${box.clientWidth}`);
+          }
+          /** What stands in the head, and the first thing under it. None may lie on another. */
+          const parts = [
+            ...area.querySelectorAll(".tasks-top > .say, .tasks-top > .btn, .tasks-top .filter"),
+            area.querySelector(".week")!,
+          ].map((part) => ({ name: part.textContent!.slice(0, 24), at: part.getBoundingClientRect() }));
+          parts.forEach((a, i) => {
+            // The choices of a phone are one row that moves sideways by itself.
+            if (innerWidth >= 600 && a.at.right > sides.right + 1) found.push(`${a.name} ends at ${a.at.right} of ${sides.right}`);
+            for (const b of parts.slice(i + 1)) {
+              if (a.at.left < b.at.right - 1 && b.at.left < a.at.right - 1 && a.at.top < b.at.bottom - 1 && b.at.top < a.at.bottom - 1) found.push(`${a.name} lies on ${b.name}`);
+            }
+          });
+          // A title gets room for a word.
+          for (const title of area.querySelectorAll(".week-title, .week-next-text a")) {
+            if (title.getBoundingClientRect().width < 60) found.push(`${title.textContent} has ${title.getBoundingClientRect().width} px`);
+          }
+          return found;
+        });
+        expect(wrong, `${width} px, sidebar ${sidebar ?? "as it comes"}`).toEqual([]);
+        if (width === 980 || width === 700 || sidebar) await saveScreenshot(page, `week-${width}${sidebar ? "-wide-sidebar" : ""}.png`);
+      }
+    }
+  } finally {
+    await context.close();
+  }
+});

@@ -2392,9 +2392,13 @@ a.tracker-detail-key:hover {
 .tasks-top .say {
   font-size: 34px;
 }
+/* What does not fit beside the choices goes under them, before they break into two lines. */
 .tasks-top .filters {
-  flex: 1;
+  flex: 1 1 auto;
   margin: 0;
+}
+.tasks-top > .btn {
+  gap: 7px;
 }
 .tasks-top .filter {
   height: 40px;
@@ -2501,5 +2505,9 @@ a.tracker-detail-key:hover {
   .tasks-top .say {
     flex: 1 0 45%;
     font-size: 28px;
+  }
+  .tasks-top > .btn {
+    order: 2;
+    margin-top: 4px;
   }
 }
