@@ -77,7 +77,7 @@ class SettingsTest {
     @Test
     fun cardsFollowTheWebOrder() = openApp(SETTINGS_ANSWERS) {
         openSettings()
-        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Update now")) scrollTo(label)
+        for (label in listOf("Old chats", "Runs at once", "Runs per agent per hour", "Updates")) scrollTo(label)
         scrollTo("Runs per agent per hour")
         press("Change Runs per agent per hour")
         scrollTo("Ada")
