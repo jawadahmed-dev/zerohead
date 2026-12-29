@@ -1,6 +1,15 @@
+# What travels with a saved company
+
+`crates/backup/tests/inventory.rs` compares this list with **every** table and column in both databases. Update the decisions and list together. Every unqualified column below travels as stored: company data, identifiers, history, owner choices and limits, not permission to resume a process. The following exceptions take precedence.
+
+- **Keep from this computer only:** all columns of `account`, `account_last`, `trust_entries`, `trust_branch`, `trust_rejected`, `devices`, `connect_devices`, `push_subscriptions`, `pairing_codes`, `harness_connections`, `harness_paths`, `harness_details` (including `args` and `abilities`), `harness_commands`, `model_catalogs` and `browser_config`. The source harness names inform the checklist, not connections. `had_list` stays set if either side had a list; the destination wins when both did. Link, access, command-device and host keys never travel. `server_identity` travels; the epoch advances only on confirmation or verified account attachment. `agent_holds` keeps destination account holds and adds `restored` plus the external mark. `settings` keeps destination `connect_*` and `vapid_*`, resets the telemetry install ID and last send, discards restore bookkeeping and makes a new checklist. `update_state` keeps just `mode`.
+- **Voice and chat:** `voice_config.whisper_path` and `whisper_model_path`, `chat_bridges.config_json.whisper_path` come from here only. API addresses are listed, API keys stay sealed. Bridge credentials travel except WhatsApp, which needs setup again. Pairing IDs, labels, times, codes, hook URLs, callbacks, deliveries, inbound deduplication and rate limits do not travel. `standalone_chats.harness_session_id` is cleared. Both attachment tables accept flat legacy leaves or a validated kind folder and leaf; rename references with their files.
+- **Work:** reset `projects.path`, remove host mounts and SSH identity paths from `environment_config`, list SSH destinations and external folders. Replace `task_worktrees` with separate patches and bundles. Clear `runs.pid`, `process_started_at` and `runtime_handle`; session, lane and folder metadata are history. Remove `personal_skill_sources` and `skill_sources` after listing their paths. `agents.adapter_config` loses AI tool command overrides; keep process commands and HTTP destinations, and list these, check-ins, enabled routines and environment names. Keep environment and header values private. Never start work on the strength of a pending approval, automation claim or saved session.
+- **Connections:** `connector.key` travels for sealed keys in `openrouter_config`, `composio_config`, `connectors`, `connector_sign_ins`, `tracker_integrations`, chat and voice. List custom connector addresses. Clear Composio hook settings and local CLI identity, pause `triggers`, disable tracker webhooks, and require a new direct sign-in (`needs_sign_in=1`, `renewing=0`). Historical links, invocation arguments, tool calls and event payloads remain data, not automatic requests.
+
 ```text
 instance.account: one state service account_id email computer_id list_id other_list created_at updated_at
-instance.account_last: one account_id list_id head accepted_account accepted_list
+instance.account_last: one head chosen_head accepted_account accepted_list
 instance.adapter_cooldowns: adapter model_key reason detail until_at created_at
 instance.agent_holds: reason since detail
 instance.browser_config: id binary_path max_concurrent_pages idle_shutdown_secs updated_at
@@ -13,6 +22,7 @@ instance.companies: id name created_at updated_at
 instance.composio_config: id api_key_sealed key_verified_at key_error updated_at triggers_on triggers_since webhook_subscription_id webhook_secret_sealed calls_via cli_email
 instance.connect_devices: connect_device_id name public_key refused_at first_seen_at last_seen_at updated_at computer_id listed_key before_key
 instance.devices: id name token_hash last_seen_at created_at updated_at connect_device_id
+instance.had_list: one account_id list_id
 instance.harness_commands: harness cli_version commands_json discovered_at
 instance.harness_connections: harness path version connected_at settings_file
 instance.harness_details: harness args name abilities

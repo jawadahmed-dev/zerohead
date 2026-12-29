@@ -169,7 +169,7 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
             if backup::pending(state.store.root()) {
                 return Err(failure(Error::Pending));
             }
-            if restoring && !state.store.list_companies()?.is_empty() {
+            if restoring && !state.store.can_restore()? {
                 return Err(failure(Error::Companies));
             }
             if !restoring && state.store.list_companies()?.is_empty() {

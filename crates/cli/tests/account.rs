@@ -122,6 +122,65 @@ fn spaced(number: &str) -> String {
     format!("{} {}", &number[..3], &number[3..])
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_work_can_be_started_with_commands_alone() {
+    let service = FakeService::start().await;
+    let cfg = ConnectConfig::new(service.url.clone()).unwrap();
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let mut server = TestServer::start_unconnected().await;
+    let address = service.service();
+    for restored in [false, true] {
+        let mut talk = Talk::start(&server, &["sign-in", "--url", &address]);
+        let person = async {
+            talk.hear("Do they match?").await;
+            talk.say("y").await;
+            talk.end().await
+        };
+        let (_, (ok, said)) = tokio::join!(answer_approval(&cfg, &service, &phone), person);
+        assert!(ok, "{said}");
+        if !restored {
+            let source = std::sync::Arc::new(
+                zerohead_store::Store::open(server.dir.path().join("source")).unwrap(),
+            );
+            source.create_company("Example").unwrap();
+            let file = server.dir.path().join("copy.age");
+            let password = zerohead_store::new_token();
+            let progress = zerohead_backup::Progress {
+                cancelled: &std::sync::atomic::AtomicBool::new(false),
+                report: &|_| {},
+            };
+            zerohead_backup::export(
+                &zerohead_backup::ExportHold::take(source).unwrap(),
+                &file,
+                &password.clone().into(),
+                &progress,
+            )
+            .unwrap();
+            let TestServer { server: old, dir } = server;
+            old.shutdown().await;
+            let data = dir.path().join("data");
+            zerohead_backup::prepare_replacing(
+                &zerohead_store::Store::open(&data).unwrap(),
+                &file,
+                &password.into(),
+                &progress,
+                true,
+            )
+            .unwrap();
+            server = TestServer::start_unconnected_with(|c| c.home = data).await;
+            server.dir = dir;
+        }
+        let mut talk = Talk::start(&server, &["restore", "--start-here"]);
+        talk.say("yes").await;
+        talk.say("yes").await;
+        let (ok, said) = talk.end().await;
+        assert_eq!(ok, restored, "{said}");
+    }
+    assert!(!server.server.engine().agents_held());
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn a_phone_lets_this_computer_in_and_it_signs_out_again() {
     let service = FakeService::start().await;

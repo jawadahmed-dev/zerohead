@@ -26,9 +26,7 @@ fn every_database_column_has_a_restore_rule() {
     }
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contract/backup-columns.md");
-    if std::env::var_os("ZEROHEAD_UPDATE_FIXTURES").is_some() {
-        std::fs::write(path, format!("```text\n{actual}```\n")).unwrap();
-    } else {
+    {
         let rules = std::fs::read_to_string(path).unwrap();
         let listed = rules
             .lines()

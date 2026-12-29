@@ -21,8 +21,8 @@ pub use age::secrecy::{ExposeSecret, SecretString};
 pub use archive::{check, export};
 pub use catalog::plan;
 pub use restore::{
-    apply_pending, checklist, completed_start, failed_start, installed, next_epoch, pending,
-    prepare, prepare_replacing, preview, start_here, sweep,
+    accept_start, apply_pending, checklist, completed_start, failed_start, installed, next_epoch,
+    pending, prepare, prepare_replacing, preview, start_here, sweep,
 };
 use zerohead_core::{BackupPhase, BackupStatus};
 use zerohead_store::Store;

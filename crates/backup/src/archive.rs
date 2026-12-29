@@ -100,7 +100,9 @@ pub fn export(
         }
         let source = if file.copied { &job.copies } else { &job.home };
         let mut input = if catalog::optional(&file.name) {
-            match stable_agent_file(source, &file, job.temp.path(), progress) {
+            match stable_agent_file(source, &file, job.temp.path(), progress, |dir| {
+                fs2::available_space(dir)
+            }) {
                 Ok(input) => input,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e @ (Error::Space(_) | Error::Source(_))) => return Err(e),
@@ -187,6 +189,7 @@ fn stable_agent_file(
     file: &catalog::File,
     temp: &Path,
     progress: &Progress<'_>,
+    available: impl FnOnce(&Path) -> io::Result<u64>,
 ) -> Result<Box<dyn Read>> {
     let input = root.open(&file.path)?.into_std();
     let before = input.metadata()?;
@@ -204,7 +207,7 @@ fn stable_agent_file(
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::Space(disk()),
             _ => Error::Source(format!("{} in {}", file.name, disk())),
         };
-        if fs2::available_space(temp).map_err(writing)? < file.bytes {
+        if available(temp).map_err(writing)? < file.bytes {
             return Err(Error::Space(disk()));
         }
         let mut tmp = tempfile::tempfile_in(temp).map_err(writing)?;
@@ -517,6 +520,30 @@ fn padding(input: &mut impl Read, size: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_staging_disk_is_not_a_missing_movie() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("film.mp4"), vec![0; CHUNK + 1]).unwrap();
+        let root =
+            cap_std::fs::Dir::open_ambient_dir(temp.path(), cap_std::ambient_authority()).unwrap();
+        let file = catalog::File {
+            name: "companies/one/agents/ada/film.mp4".into(),
+            path: "film.mp4".into(),
+            bytes: (CHUNK + 1) as u64,
+            copied: false,
+            directory: false,
+            executable: false,
+        };
+        let progress = Progress {
+            cancelled: &AtomicBool::new(false),
+            report: &|_| {},
+        };
+        assert!(matches!(
+            stable_agent_file(&root, &file, temp.path(), &progress, |_| Ok(0)),
+            Err(Error::Space(_))
+        ));
+    }
     use std::sync::atomic::AtomicBool;
 
     #[test]
