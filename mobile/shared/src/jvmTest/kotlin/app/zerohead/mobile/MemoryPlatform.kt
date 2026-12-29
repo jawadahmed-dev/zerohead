@@ -96,6 +96,12 @@ class MemorySigningKeys : SigningKeyStore {
         }
     }
 
+    var changed: Pair<String, String>? = null
+
+    override suspend fun changePassword(now: String, new: String) {
+        changed = now to new
+    }
+
     override suspend fun delete() {
         key = null
     }

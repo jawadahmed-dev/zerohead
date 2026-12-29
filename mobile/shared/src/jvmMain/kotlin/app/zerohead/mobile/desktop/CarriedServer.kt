@@ -1,5 +1,6 @@
 package app.zerohead.mobile.desktop
 
+import app.zerohead.mobile.account.AccountProblem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -122,6 +123,6 @@ internal fun openInBrowser(address: String) {
     val opened = runCatching { Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) && Desktop.getDesktop().browse(URI(address)).let { true } }.getOrDefault(false)
     // Java knows only some of the desktops of Linux.
     if (!opened && (Os.now != Os.LINUX || runCatching { ProcessBuilder("xdg-open", address).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }.isFailure)) {
-        throw SetUpFailed("This computer opened no browser.")
+        throw AccountProblem("This computer opened no browser.")
     }
 }
