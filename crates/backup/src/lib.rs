@@ -28,6 +28,14 @@ use zerohead_store::Store;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{0} does not have a zerohead database layout. Choose another copy.")]
+    Schema(String),
+    #[error("Could not save {0}. Check that it is readable and try again.")]
+    Source(String),
+    #[error("This computer already has data. Review what will be replaced and confirm first.")]
+    Replace,
+    #[error("There are no companies to save. Check which data folder you chose.")]
+    Empty,
     #[error("That password did not open this file. Check it and try again.")]
     Password,
     #[error("This file is damaged or incomplete. Choose another copy.")]

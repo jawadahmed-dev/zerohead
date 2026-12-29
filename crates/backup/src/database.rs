@@ -22,10 +22,13 @@ const PRIVATE: &str = "
     DELETE FROM trust_entries;
     DELETE FROM agent_holds;
     DELETE FROM settings WHERE key LIKE 'connect_%' OR key LIKE 'vapid_%' OR key='restore_checklist';
-    DELETE FROM update_state;
+    INSERT OR REPLACE INTO update_state(id,mode) SELECT id,mode FROM update_state;
+    UPDATE settings SET value=json_remove(value,'$.install_id','$.sent_at') WHERE key='telemetry' AND json_valid(value);
     UPDATE standalone_chats SET harness_session_id=NULL;
     DELETE FROM chat_callbacks;
-    UPDATE chat_bridges SET pair_code_hash=NULL, pair_code_expires_at=NULL, hook_url=NULL;
+    DELETE FROM chat_deliveries; DELETE FROM chat_inbound_seen; DELETE FROM chat_rate_limits;
+    UPDATE chat_bridges SET paired_chat_id=NULL,paired_user_id=NULL,paired_label=NULL,paired_at=NULL,
+        pair_code_hash=NULL, pair_code_expires_at=NULL, hook_url=NULL;
     UPDATE composio_config SET triggers_on=0,triggers_since=NULL,webhook_subscription_id=NULL,webhook_secret_sealed=NULL;
 ";
 
@@ -168,6 +171,16 @@ fn attachments(db: &Connection, info: &RestoreCheck, company: Option<&str>) -> R
 /// its ID: IDs read from SQLite are strings, not necessarily well-formed UUIDs.
 pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>) -> Result<()> {
     let instance = root.join("instance.sqlite");
+    zerohead_store::check_backup_schema(&instance,false).map_err(|_| Error::Schema("instance.sqlite".into()))?;
+    let db = Connection::open_with_flags(&instance,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let ids = strings(&db,"SELECT id FROM companies")?;
+    if ids.is_empty() {return Err(Error::Empty);}
+    for id in &ids {
+        if !safe(id) {return Err(Error::Unsafe);}
+        let name = format!("companies/{id}/company.sqlite");
+        zerohead_store::check_backup_schema(&root.join(&name),true).map_err(|_|Error::Schema(name))?;
+    }
+    drop(db);
     drop(verified(&instance)?);
     let store = Store::open(root)?;
     let identity = store.server_identity()?;
@@ -247,12 +260,14 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
                 WHERE adapter NOT IN ('http','process') AND json_valid(adapter_config);
             UPDATE projects SET path=''; UPDATE connector_sign_ins SET needs_sign_in=1,renewing=0;
             UPDATE triggers SET paused=1; UPDATE tracker_integrations SET webhook_enabled=0;
-            UPDATE runs SET runtime_handle=NULL;",
+            UPDATE runs SET runtime_handle=NULL,pid=NULL,process_started_at=NULL;",
         )?;
     }
     list.ai_tools.sort();
     list.ai_tools.dedup();
     store.hold_agents(HoldReason::Restored, None)?;
+    if !store.agent_holds()?.iter().any(|h|h.reason==HoldReason::Restored) { return Err(Error::Damaged); }
+    fs::File::create_new(root.join(Store::RESTORE_HOLD))?.sync_all()?;
     store.set_setting(
         "restore_checklist",
         &serde_json::to_string(&list).map_err(|_| Error::Damaged)?,

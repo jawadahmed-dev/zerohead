@@ -14,6 +14,7 @@ impl Engine {
     /// Whether something keeps every agent from starting. When that cannot be read, nothing
     /// starts either.
     pub fn agents_held(&self) -> bool {
+        if self.inner.store.restore_marked() { return true; }
         match self.inner.store.agent_holds() {
             Ok(holds) => !holds.is_empty(),
             Err(error) => {

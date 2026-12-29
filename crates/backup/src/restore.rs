@@ -13,6 +13,7 @@ use crate::{Error, Progress, Result, SecretString, archive, database, private_di
 const READY: &str = ".restore-ready";
 const INSTALLED: &str = ".restore-installed";
 const ITEMS: &[&str] = &[
+    Store::RESTORE_HOLD,
     "companies",
     "chats",
     "skills",
@@ -198,7 +199,7 @@ pub fn checklist(store: &Store) -> Result<RestoreChecklist> {
         Some(json) => serde_json::from_str(&json).map_err(|_| Error::Damaged)?,
         None => RestoreChecklist::default(),
     };
-    list.held = store
+    list.held = store.restore_marked() || store
         .agent_holds()?
         .iter()
         .any(|h| h.reason == HoldReason::Restored);
@@ -230,6 +231,7 @@ pub fn start_here(store: &Store, confirmed: bool) -> Result<RestoreChecklist> {
     if checklist(store)?.held && !store.start_restored(next_epoch(store)?)? {
         return Err(Error::Account);
     }
+    if store.restore_marked() { fs::remove_file(store.root().join(Store::RESTORE_HOLD))?; }
     checklist(store)
 }
 

@@ -897,6 +897,10 @@ fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
     }
     println!("Data directory: {}", home.display());
     // Looking must not create anything.
+    if zerohead_backup::pending(home) {
+        println!("Restart zerohead to finish restoring your data.");
+        return Ok(());
+    }
     if !home.join("instance.sqlite").is_file() {
         println!("No data yet: the server has never run with this data directory.");
         println!("{}", update_line(None)?);
