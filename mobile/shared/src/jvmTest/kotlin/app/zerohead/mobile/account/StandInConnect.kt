@@ -272,6 +272,9 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                             request.state = "cancelled"
                             throw Refused(400, "commitment_mismatch")
                         }
+                        val offered = Offer.parse(body.word("offer").fromBase64Url())
+                        val named = if (request.kind == "device") offered.device?.let { it.name to it.platform } else offered.host?.let { it.name to it.platform }
+                        if (named != (request.name to request.platform)) throw Refused(400, "entry_refused", of("reason" to "offer_mismatch"))
                         request.offer = body.word("offer")
                         request.theirs = body.word("random")
                         request.hash = (body["credential_hash"] as? JsonPrimitive)?.content

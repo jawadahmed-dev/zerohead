@@ -298,7 +298,9 @@ class Joiner internal constructor(
         val offer = Offer(device, host).encode()
         val random = freshRandom()
         val asked = try {
-            service.askApproval(token, commitment(offer, random), if (isNew) "device" else "host", device.name, device.platform)
+            if (isNew || host == null) service.askApproval(token, commitment(offer, random), if (isNew) "device" else "host", device.name, device.platform)
+            // The service holds this against the computer in the offer, and that can have another name than the app.
+            else service.askApproval(token, commitment(offer, random), "host", host.name, host.platform)
         } catch (error: ServiceError) {
             drop(computer)
             throw error
