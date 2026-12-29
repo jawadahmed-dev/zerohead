@@ -1229,12 +1229,13 @@ class AccountTest {
         assertEquals(Standing.IN, phone.member!!.state.value.standing)
         assertEquals(service.list, phone.member!!.state.value.list)
 
-        // Said to be removed, there is nothing to come back to.
+        // Said to be removed, and no device of the account ordered it: that is only the service's word too.
         service.devices.single().gone = true
         assertFailsWith<Exception> { phone.look(phone.member!!) }
         assertTrue(phone.member!!.state.value.saidRemoved)
         phone.signInAgain()
-        assertNull(platform.secrets.get(MEMBERSHIP))
+        assertEquals(saved, platform.secrets.get(MEMBERSHIP))
+        assertContentEquals(key, checkNotNull(platform.signingKeys.load("test")).publicKey)
     }
 
     @Test
@@ -1584,18 +1585,40 @@ class AccountTest {
     fun anAccountFromBeforeWorksAsBefore() = world {
         service.email = EMAIL
         service.password = PASSWORD
-        service.register("Studio Mac", "key")
-        service.register("Attic", "key")
+        val studio = service.register("Studio Mac", "key")
+        val attic = service.register("Attic", "key")
         val (platform, phone) = device("Pixel 9")
-        phone.signIn(EMAIL, PASSWORD)
-        assertEquals(EMAIL, assertIs<Stage.Computers>(phone.stage).signIn.email)
-        assertNull(phone.member)
-        assertNull(platform.secrets.get(ENTERING))
-        assertEquals(2, phone.computers((phone.stage as Stage.Computers).signIn).size)
+        val session = service.session()
+        val mine = ConnectComputer(studio.id, "Studio Mac")
+        platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(SignIn(session, EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), mine)))
+        platform.secrets.set("pin:${studio.id}", "key")
+        phone.start()
+        assertEquals(studio.id, assertIs<Stage.Open>(phone.stage).computer.id)
         // It asks to be let in, and there is no list yet.
         phone.joinTheList()
-        eventually("the way back") { phone.stage is Stage.Computers }
+        eventually("the way back") { phone.stage is Stage.Open }
         assertNotNull(phone.notice)
+        assertTrue(session in service.sessions)
+        assertNull(platform.secrets.get(ENTERING))
+
+        // One that it never opened is only a name from the service.
+        phone.leaveComputer()
+        phone.open(assertIs<Stage.Computers>(phone.stage).signIn, ConnectComputer(attic.id, "Attic"))
+        assertEquals(EnterStep.NeedsComputer, phone.entering().step.value)
+        phone.stopEntering()
+        assertIs<Stage.Computers>(phone.stage)
+    }
+
+    @Test
+    fun aPhoneThatIsNewToAnOlderAccountOpensNothing() = world {
+        service.email = EMAIL
+        service.password = PASSWORD
+        service.register("Studio Mac", "key")
+        val (platform, phone) = device("Pixel 9")
+        phone.signIn(EMAIL, PASSWORD)
+        assertEquals(EnterStep.NeedsComputer, phone.entering().step.value)
+        assertNull(platform.secrets.get(Account.SIGN_IN))
+        assertTrue(service.asked.none { "access-pass" in it })
     }
 
     @Test

@@ -188,6 +188,13 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
         ui.waitForIdle()
     }
 
+    /** The first one of several with this name, such as the one of the first row that has it. */
+    fun pressFirst(name: String) {
+        button(name)
+        all(named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+    }
+
     /** Where the phone's swipe back arrives. */
     var backs: NavigationEventDispatcher? = null
 

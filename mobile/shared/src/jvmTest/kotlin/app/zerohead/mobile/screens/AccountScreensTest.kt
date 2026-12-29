@@ -11,6 +11,7 @@ import app.zerohead.mobile.account.RequestStep
 import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.entering
+import app.zerohead.mobile.account.eventually
 import app.zerohead.mobile.account.request
 import app.zerohead.mobile.account.until
 import app.zerohead.mobile.crypto.Crypto
@@ -18,12 +19,19 @@ import app.zerohead.mobile.crypto.toBase64Url
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.platform.ApprovalPassword
 import app.zerohead.mobile.platform.Confirmation
+import app.zerohead.mobile.platform.KeepText
 import app.zerohead.mobile.platform.SigningRefused
+import app.zerohead.mobile.platform.keepTextForTest
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.DeviceRecord
 import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,11 +39,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.swing.Swing
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.time.Duration.Companion.milliseconds
 
 private const val EMAIL = "jo@acme.example"
 private const val PASSWORD = "correct horse"
@@ -100,6 +103,8 @@ class AccountScreensTest {
     @Test
     fun theFirstDevice() = world { width, scale ->
         val platform = device("Pixel 9")
+        val shared = mutableListOf<String>()
+        keepTextForTest = KeepText(save = { _, _ -> true }, share = { shared += it; true })
         shows("account-first", width, account(platform), platform, scale) {
             see("Create your account")
             check("welcome")
@@ -114,6 +119,15 @@ class AccountScreensTest {
             press("Go on")
             see("Save your recovery code")
             check("code")
+            press("Save as a file")
+            see("The file is saved.")
+            press("Share")
+            see("The app you choose can read the code")
+            check("share")
+            assertEquals(emptyList(), shared)
+            press("Choose where")
+            see("Check that it arrived")
+            assertEquals(1, shared.size)
             picture("account-code-$width-x$scale")
             press("I will do this later")
             see("Install zerohead on a computer next")
@@ -127,6 +141,7 @@ class AccountScreensTest {
             see("nobody can take it out of the list")
             check("sign out")
         }
+        keepTextForTest = null
     }
 
     @Test
@@ -167,6 +182,47 @@ class AccountScreensTest {
         assertEquals(1, service.list?.devices?.size)
     }
 
+    /** A stolen device let another one in, and that one a third. All of them stand on the page. */
+    @Test
+    fun removingADeviceShowsWhatItLetInFurtherDown() = world { width, scale ->
+        val platform = device("Pixel 9")
+        val phone = first(account(platform))
+        val (laptop, one) = asks(phone, "Laptop")
+        fun yes(on: Account, joiner: Joiner, name: String, other: Account) = does {
+            on.openRequest()
+            joiner.until(JoinStep.COMPARE)
+            on.request(RequestStep.COMPARE)
+            on.approver!!.theyMatch(Decision(mayApprove = true))
+            joiner.theyMatch()
+            on.request(RequestStep.DONE)
+            on.approver!!.close()
+            eventually("$name to be in") { other.member != null }
+        }
+        yes(phone, one, "Laptop", laptop)
+        val (tablet, two) = asks(laptop, "Tablet")
+        yes(laptop, two, "Tablet", tablet)
+        val (attic, three) = asks(tablet, "Attic")
+        does {
+            tablet.openRequest()
+            three.until(JoinStep.COMPARE)
+            tablet.request(RequestStep.COMPARE)
+            service.maxDevices = 4
+            tablet.approver!!.theyMatch(Decision())
+            three.theyMatch()
+            eventually("Attic to be in") { attic.member != null }
+            phone.member!!.refresh()
+        }
+        shows("account-remove-further", width, phone, platform, scale) {
+            press("Account and devices")
+            see("Devices, 4 of 4")
+            pressFirst("Remove")
+            see("Laptop let these in, or one of them did.")
+            see("Tablet")
+            see("Attic")
+            check("remove")
+        }
+    }
+
     @Test
     fun differentNumbersAreAnAlarm() = world { width, scale ->
         val platform = device("Laptop", "windows")
@@ -185,7 +241,7 @@ class AccountScreensTest {
                 phone.openRequest()
             }
             see("Does Pixel 9 show the same number?")
-            see("Pixel 9 approves this one. Your list of devices exists since")
+            see("If the numbers match, Pixel 9 approves this one, and your list of devices exists since")
             check("compare")
             press("They are different")
             see("Someone may be between your devices")

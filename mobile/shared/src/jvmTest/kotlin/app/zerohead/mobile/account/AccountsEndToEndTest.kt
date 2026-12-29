@@ -8,6 +8,7 @@ import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.CompanyApi
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.model.Task
 import app.zerohead.mobile.rpc.ApiError
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -519,10 +521,13 @@ class AccountsEndToEndTest {
         assertIs<ConnectionState.Connected>(opens(browser))
         val before = pc.account()
 
-        // A phone with only the password goes on as before, and begins no list.
+        // A phone that an older app signed in goes on as before, and begins no list.
         val phone = device("Pixel 9")
+        val older = ConnectService(phone.platform)
+        val signedIn = older.signIn(email, password).let { it.copy(device = older.registerDevice(it.token), computer = older.computers(it.token).single()) }
+        older.openChannel(signedIn, checkNotNull(signedIn.computer).id).close()
+        phone.platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(signedIn))
         phone.account.start()
-        phone.account.signIn(email, password)
         assertIs<ConnectionState.Connected>(phone.account.settled())
         assertNull(phone.account.member)
         assertNull(atConnect()["head"] as? JsonObject)
