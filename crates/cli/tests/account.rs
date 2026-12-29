@@ -36,6 +36,12 @@ struct Talk {
 
 impl Talk {
     fn start(server: &TestServer, args: &[&str]) -> Self {
+        // Without an address and a link it would go to the real service.
+        if args[0] == "sign-in" && !args.contains(&"--url") {
+            let link = connect_link::path(&home(server));
+            let link = std::fs::read_to_string(link).unwrap_or_default();
+            assert!(link.contains("http://127.0.0.1:"), "give it a --url");
+        }
         let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerohead"))
             .arg("--home")
             .arg(home(server))
@@ -809,7 +815,8 @@ async fn signed_out_the_commands_keep_their_keys_and_approve_nobody() {
     let (ok, said) = Talk::start(&server, approve).end().await;
     assert!(!ok && said.contains("`zerohead sign-in` first"), "{said}");
     // They are what lets it in again.
-    let said = ran(&server, &["sign-in"]).await;
+    let address = service.service();
+    let said = ran(&server, &["sign-in", "--url", &address]).await;
     assert!(!said.contains("match"), "{said}");
     assert_eq!(status(&server).await["state"], "attached");
     server.stop().await;
