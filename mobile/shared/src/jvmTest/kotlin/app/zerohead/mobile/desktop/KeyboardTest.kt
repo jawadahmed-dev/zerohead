@@ -57,8 +57,8 @@ private val EVERYTHING = ANSWERS + SETTINGS_DESK.own() + KNOWLEDGE.own() + CHAT.
     "standalone_chat.get" to """{"chat":{"id":"old","title":"Launch notes","last_message_at":$NOW,"company_id":"c1"},"messages":[{"id":"msg","role":"user","content":"Which paper?","status":"complete","created_at":$NOW}],"has_more":false}""",
     "standalone_chat.attachments" to """{"attachments":[]}""",
     "standalone_chat.ui_blocks" to "[]",
-    "personal_skills.get" to """{"skill":{"summary":{"path":"skills/brief.md","slug":"brief","scope":"personal","name":"Short briefs"},"frontmatter":{"name":"Short briefs"},"body":"Say it in one page.","raw":"Say it in one page.","revision":"s2","changes":[],"uses":[],"feedback":[]}}""",
-    "skills.get" to """{"skill":{"summary":{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter"},"frontmatter":{"name":"Weekly letter"},"body":"Look at what was done.","raw":"Look at what was done.","revision":"s1","changes":[{"id":"ch9","message":"Shorter","author":"agent:a1","author_name":"Ada","changed_at":$NOW,"paths":[]}],"uses":[{"id":"u1","run_id":"r4","agent_id":"a1","created_at":$NOW}],"feedback":[]}}""",
+    "personal_skills.get" to """{"skill":{"summary":{"path":"skills/brief.md","slug":"brief","scope":"personal","name":"Short briefs"},"frontmatter":{"name":"Short briefs"},"body":"Say it in one page.","raw":"Say it in one page.","revision":"s2"}}""",
+    "skills.get" to """{"skill":{"summary":{"path":"skills/weekly.md","slug":"weekly","scope":"company","name":"Weekly letter"},"frontmatter":{"name":"Weekly letter"},"body":"Look at what was done.","raw":"Look at what was done.","revision":"s1","recent_changes":[{"id":"ch9","message":"Shorter","author":"agent:a1","author_name":"Ada","changed_at":$NOW,"paths":[]}],"recent_uses":[{"id":"u1","run_id":"r4","agent_id":"a1","created_at":$NOW}]}}""",
     "personal_skills.sources.list" to """{"sources":[{"id":"so1","name":"Studio skills","path":"/home/jo/skills","skill_count":2}]}""",
 )
 
@@ -95,15 +95,15 @@ private val PARTS = mapOf(
     "chats" to Part(
         listOf("screens/chats"),
         listOf(
-            Opening(Section.TEAM), Opening(Section.TEAM, ChatRoute("ch1", "Ada")), Opening(Section.TEAM, ChatRoute("th2", "Ada")),
+            Opening(Section.TEAM, ChatRoute("ch1", "Ada")), Opening(Section.TEAM, ChatRoute("th2", "Ada")),
             Opening(Section.TEAM, ChatRoute("th6", "Ada"), mapOf(WORK)),
             Opening(Section.TEAM, ChatRoute("th7", "Ada"), mapOf(chat("th7", ""","asks":[],"archived_at":$NOW"""))),
             Opening(Section.TEAM, ChatRoute("th8", "Ada"), mapOf(chat("th8", ""","asks":[],"start":{"source":"summary","text":"The paper is matt.","source_task_id":"ch1"}"""))),
         ),
     ),
     "panel" to Part(
-        listOf("screens/chats/BotPanel.kt", "screens/chats/OldChatsScreen.kt"),
-        listOf(Opening(Section.TEAM, BotPanelRoute("a1", "Ada")), Opening(Section.TEAM, BotPanelRoute("a6", "Sol")), Opening(Section.TEAM, OldChatsRoute), Opening(Section.TEAM, OldChatRoute("old"))),
+        listOf("screens/chats/BotPanel.kt", "screens/chats/BotCharacter.kt", "screens/chats/OldChatsScreen.kt"),
+        listOf(Opening(Section.TEAM), Opening(Section.TEAM, BotPanelRoute("a1", "Ada")), Opening(Section.TEAM, BotPanelRoute("a6", "Sol")), Opening(Section.TEAM, OldChatsRoute), Opening(Section.TEAM, OldChatRoute("old"))),
     ),
     "team" to Part(
         listOf("screens/team"),
@@ -184,7 +184,12 @@ private val PARTS = mapOf(
     ),
     "settings" to Part(
         listOf("screens/settings"),
-        listOf("general", "company", "tools").map { Opening(Section.SETTINGS, SettingsRoute(it)) } + listOf(
+        listOf("general", "company").map { Opening(Section.SETTINGS, SettingsRoute(it)) },
+    ),
+    "tools" to Part(
+        listOf("BrowserCard", "ComposioCard", "OpenRouterCard", "TrackerPolicyEditor").map { "screens/settings/$it.kt" },
+        listOf(
+            Opening(Section.SETTINGS, SettingsRoute("tools")),
             Opening(Section.SETTINGS, SettingsRoute("tools"), mapOf(
                 "composio.status" to """{"key":{"set":true},"triggers":{"on":true,"linked":true}}""",
                 "composio.cli_status" to """{"offered":true,"phase":"missing","install":{"command":"curl -fsSL https://composio.dev/install | bash","output":[]}}""",
@@ -296,6 +301,7 @@ class KeyboardTest {
     @Test fun money() = part("money")
     @Test fun connectors() = part("connectors")
     @Test fun settings() = part("settings")
+    @Test fun tools() = part("tools")
     @Test fun devices() = part("devices")
 
     @Test

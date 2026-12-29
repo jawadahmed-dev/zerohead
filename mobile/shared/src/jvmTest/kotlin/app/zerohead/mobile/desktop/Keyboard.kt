@@ -118,17 +118,22 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
     private var mine: (SemanticsNode) -> Boolean = { true }
     private fun inside(node: SemanticsNode) = layers().size > 1 || mine(node)
 
-    /** Tab through all of the top layer, once around. Gives the names of all that is in it. */
-    fun around(where: String): Set<String> {
-        ui.waitForIdle()
+    /** The names of all that is on top, also further down. It is at its start afterwards. */
+    private fun everything(): Set<String> {
         val all = linkedSetOf<String>()
         val _ = rolled<Unit> {
             layers().last().there().filter(::inside).mapTo(all, ::name)
             null
         }
-        // Back to the start.
         for (list in layers().last().all().filter { SemanticsActions.ScrollToIndex in it.config && inside(it) }.toList()) phone.main { val _ = runCatching { list.config[SemanticsActions.ScrollToIndex].action?.invoke(0) } }
         ui.waitForIdle()
+        return all
+    }
+
+    /** Tab through all of the top layer, once around. Gives the names of all that is in it. */
+    fun around(where: String): Set<String> {
+        ui.waitForIdle()
+        val all = everything()
         val used = layers().last().used().filter(::inside)
         for (node in used) if (name(node).isEmpty()) wrong += "$where: something to press at ${node.boundsInWindow} has no name"
         val seen = linkedMapOf<Int, String>()
@@ -159,7 +164,8 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             }
             seen[node.id] = name(node)
             if (inside(node)) mineSeen += node.id
-            if (name(node).isEmpty()) wrong += "$where: Tab stops at something without a name, ${node.boundsInWindow}"
+            // A frame keeps it while nothing inside can be used yet.
+            if (name(node).isEmpty() && used.isNotEmpty()) wrong += "$where: Tab stops at something without a name, ${node.boundsInWindow}"
             if (known.focus.add("${name(node)} ${node.boundsInWindow.size}")) last = node to pixels(node.boundsInWindow)
         }
         if (steps >= 400) wrong += "$where: Tab does not come around"
@@ -228,7 +234,6 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
 
     /** What was pressed last, for who looks for the reason. */
     private val trail = ArrayDeque<String>()
-    private var lost: String? = null
 
     private fun esc() {
         phone.escape()
@@ -259,12 +264,11 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             }
             val stood = place()
             val before = title(layers().last())
+            val there = layers().last().used().map(::name)
             trail += name
             if (trail.size > 8) trail.removeFirst()
-            val held = focused(layers().first())?.let(::name)
             send(Key.Enter)
             val now = layers()
-            if (deep > 0 && held != null && focused(now.first()) == null) lost = "$where > $name"
             // A menu goes away for the dialog it opens.
             val instead = deep > 0 && now.size == floor && title(now.last()) != before
             if (now.size > floor || instead) {
@@ -275,12 +279,17 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 // A menu with the same name may offer something else.
                 val new = known.dialogs.add(title + layers().last().used().map(::name))
                 val within = if (new) around(inner) else emptySet()
+                var byItself = false
                 // Dialogs behind a menu, and what a dialog opens itself.
                 if (new && deep < 2) {
                     val again = {
                         if (instead || place() != stood) back() else while (layers().size > floor) esc()
-                        val opener = reach(name)
-                        if (opener != null && take(opener)) send(Key.Enter)
+                        // A dialog that was left for another screen is there again with that screen, and nothing was pressed for it.
+                        byItself = layers().size > floor && title(layers().last()) == title
+                        if (!byItself) {
+                            val opener = reach(name)
+                            if (opener != null && take(opener)) send(Key.Enter)
+                        }
                     }
                     press(inner, within, deep + 1, direct, again)
                     if (layers().size <= under || title(layers().last()) != title) again()
@@ -288,7 +297,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                 while (layers().size > under + 1) esc()
                 if (layers().size == under + 1) {
                     val over = place()
+                    val inIt = layers().last().used().map(::name)
                     esc()
+                    // Something that was folded out in it goes first.
+                    if (layers().size == under + 1 && title(layers().last()) == title && layers().last().used().map(::name) != inIt) esc()
                     // It stood in the place of another one, which is there again.
                     if (instead && layers().size == under + 1 && title(layers().last()) == before) esc()
                     if (layers().size != under) wrong += "$inner: Esc closes ${if (layers().size > under) "nothing" else "more than the top"}"
@@ -297,11 +309,11 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
                     if (instead) {
                         // Nothing was pressed to open what the walk opened itself.
                         if (holds == null && !(direct && deep == 1)) wrong += "$inner: after Esc nothing has the focus"
-                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”. Pressed last: $trail, lost at $lost"
+                    } else if (!byItself && find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”. Pressed last: $trail"
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
-            else for (more in now.last().used().filter(::inside).map(::name)) if (met.add(more)) {
+            else if (now.last().used().map(::name) != there) for (more in everything()) if (met.add(more)) {
                 todo.addFirst(more to 0)
                 val _ = known.behind.getOrPut("$where $more") { name }
             }
