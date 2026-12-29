@@ -34,18 +34,21 @@ CREATE TABLE password_attempts (
   network TEXT,
   address TEXT NOT NULL,
   unknown_network INTEGER NOT NULL,
+  pending INTEGER NOT NULL DEFAULT 0,
   at INTEGER NOT NULL
 );
 CREATE INDEX password_attempt_network ON password_attempts(network, at);
 CREATE INDEX password_attempt_pair ON password_attempts(address, network, at);
 CREATE INDEX password_attempt_unknown ON password_attempts(address, unknown_network, at);
 CREATE INDEX password_attempt_expiry ON password_attempts(at);
+CREATE INDEX password_pending_expiry ON password_attempts(at) WHERE pending = 1;
 
 CREATE TABLE password_requests (
   request_hash TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
   code_hash TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0,
+  known INTEGER NOT NULL DEFAULT 0,
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX password_request_user ON password_requests(user_id, expires_at);

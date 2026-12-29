@@ -168,6 +168,7 @@ export async function prepareResetCode(
   email: string,
   network: string,
   now = Date.now(),
+  signedIn?: () => Promise<string | null>,
 ): Promise<{ request: string; send: () => Promise<void> }> {
   const settings = mailSettings(env);
   if (!settings) throw new ConnectError(503, "email_unavailable", "This service cannot send email");
@@ -183,15 +184,21 @@ export async function prepareResetCode(
     const user = await db.prepare(`SELECT id, password_version FROM user WHERE email = ?`).bind(email)
       .first<{ id: string; password_version: number }>();
     if (!user) return;
-    const known = await knownNetwork(db, user.id, await networkOf(env, network), now);
+    const authenticated = signedIn && await signedIn() === user.id;
+    const known = authenticated || !!await knownNetwork(db, user.id, await networkOf(env, network), now);
+    const group = authenticated ? "account" : known ? "known" : "new";
     const who = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `account-email:${email}`);
-    const allowance = await allowSend(db, [[`account:reset:${known ? "known" : "new"}:${who}`, 4 * 3_600_000, 4]], now);
+    const source = await addressKey(env, "reset-email", network);
+    const allowance = await allowSend(db, [
+      [`account:reset:${group}:${who}`, 4 * 3_600_000, 4],
+      [`account:reset:network:${source}`, DAY_MS, known ? 60 : 20],
+    ], now);
     if (!allowance.allowed) return;
     const hash = await sha256Hex(request), code = randomDigits(8);
-    const saved = await db.prepare(`INSERT INTO password_requests (request_hash, user_id, code_hash, expires_at)
-      SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM user WHERE id = ?2 AND password_version = ?5)
-      AND (SELECT count(*) FROM password_requests WHERE user_id = ?2 AND expires_at > ?6 AND tries < ?7) < 3`)
-      .bind(hash, user.id, await resetHash(env, hash, code), now + TEN_MINUTES, user.password_version, now, CODE_TRIES).run();
+    const saved = await db.prepare(`INSERT INTO password_requests (request_hash, user_id, code_hash, expires_at, known)
+      SELECT ?1, ?2, ?3, ?4, ?8 WHERE EXISTS (SELECT 1 FROM user WHERE id = ?2 AND password_version = ?5)
+      AND (SELECT count(*) FROM password_requests WHERE user_id = ?2 AND expires_at > ?6 AND tries < ?7 AND known = ?8) < 3`)
+      .bind(hash, user.id, await resetHash(env, hash, code), now + TEN_MINUTES, user.password_version, now, CODE_TRIES, Number(known)).run();
     if (!saved.meta.changes) return allowance.giveBack();
     const status = await callResend(settings, fetcher, "POST", "/emails", {
       from: settings.from, to: email, ...letter({ type: "forget-password", code }),
@@ -234,22 +241,19 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
   if (password.length > 128) throw new ConnectError(400, "password_too_long", "The password is too long");
   const db = env.DB, hash = await sha256Hex(request), address = email.trim().toLowerCase();
   const given = await resetHash(env, hash, digits(code, 8));
-  const row = await db.prepare(`SELECT r.user_id, r.code_hash FROM password_requests r JOIN user u ON u.id = r.user_id
-    WHERE r.request_hash = ? AND u.email = ? AND r.tries < ? AND r.expires_at > ?`)
+  // Only the first five claims see the stored hash, even with concurrent submissions.
+  const row = await db.prepare(`UPDATE password_requests SET tries = tries + 1 WHERE request_hash = ?
+    AND user_id = (SELECT id FROM user WHERE email = ?) AND tries < ? AND expires_at > ? RETURNING user_id, code_hash`)
     .bind(hash, address, CODE_TRIES, Date.now()).first<{ user_id: string; code_hash: string }>();
-  if (!row) throw invalid;
-  if (!equal(given, row.code_hash)) {
-    await db.prepare(`UPDATE password_requests SET tries = tries + 1 WHERE request_hash = ? AND tries < ?`)
-      .bind(hash, CODE_TRIES).run();
-    throw invalid;
-  }
+  if (!row || !equal(given, row.code_hash)) throw invalid;
+  await db.prepare(`UPDATE password_requests SET tries = tries - 1 WHERE request_hash = ? AND tries > 0`).bind(hash).run();
   const passwordHash = await (await createAuth(env).$context).password.hash(password);
   const user = row.user_id;
   for (let attempt = 0; attempt < 3; attempt++) {
     const change = new Change(db, user);
     change.require(`EXISTS (SELECT 1 FROM password_requests r JOIN user u ON u.id = r.user_id
-      WHERE r.request_hash = ? AND r.user_id = ? AND u.email = ? AND r.tries < ? AND r.expires_at > ?)`,
-      hash, user, address, CODE_TRIES, Date.now());
+      WHERE r.request_hash = ? AND r.user_id = ? AND u.email = ? AND r.expires_at > ?)`,
+      hash, user, address, Date.now());
     const provisional = `user_id = ?1 AND NOT EXISTS (SELECT 1 FROM trust_before WHERE user_id = ?1)
       AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?1)
       AND EXISTS (SELECT 1 FROM user WHERE id = ?1 AND emailVerified = 0)`;
@@ -258,9 +262,10 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
     change.write(`SELECT count(*) AS n FROM devices WHERE ${provisional}`, user);
     change.write(`INSERT INTO trust_disconnects (mutation, computer_id, kind)
       SELECT ?2, id, 'unlink' FROM computers WHERE ${provisional}`, user, change.id);
-    for (const table of ["devices", "computers", "trust_legacy_accounts", "sign_in_networks"]) {
+    for (const table of ["devices", "computers", "trust_legacy_accounts"]) {
       change.write(`DELETE FROM ${table} WHERE ${provisional}`, user);
     }
+    change.write(`DELETE FROM sign_in_networks WHERE user_id = ?`, user);
     const now = new Date().toISOString();
     change.write(`UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'`, passwordHash, now, user);
     change.write(`INSERT INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt)
@@ -275,6 +280,8 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
     } catch {
       continue;
     }
+    // A previous commit may have succeeded even though D1 lost its answer.
+    if (!results && attempt > 0) break;
     if (!results) throw invalid;
     const count = (index: number) => (results[index]!.results[0] as { n: number }).n;
     await disconnect(env, change.id).catch(() => undefined); // Durable queue; cron retries it.
@@ -287,6 +294,7 @@ export async function resetPassword(env: Env, input: Record<string, unknown>) {
 export async function dropOldCodes(db: D1Database, now = Date.now()): Promise<void> {
   await db.batch([
     db.prepare(`DELETE FROM password_requests WHERE expires_at <= ?`).bind(now),
+    db.prepare(`DELETE FROM password_attempts WHERE pending = 1 AND at <= ?`).bind(now - 60_000),
     db.prepare(`DELETE FROM password_attempts WHERE at <= ?`).bind(now - DAY_MS),
     db.prepare(`DELETE FROM sign_in_networks WHERE seen_at <= ?`).bind(now - LOGIN_NETWORK_LIFE),
     db.prepare(`DELETE FROM verification WHERE expiresAt < ?`).bind(new Date(now).toISOString()),

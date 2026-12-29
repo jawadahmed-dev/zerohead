@@ -60,17 +60,24 @@ export async function trustLimit(c: Ctx) {
     const hash = await sha256Hex(token);
     const now = Date.now();
     const valid = token.startsWith("zhr_")
-      ? await c.env.DB.prepare(`SELECT 1 FROM trust_approvals WHERE ticket_hash = ? AND (expires_at > ? OR state = 'approved')`)
-        .bind(hash, now).first()
-      : await c.env.DB.prepare(`SELECT 1 FROM devices WHERE credential_hash = ?1
-        UNION ALL SELECT 1 FROM computers WHERE credential_hash = ?1 AND (state != 'waiting' OR created_at > ?2)
-        UNION ALL SELECT 1 FROM trust_revoked WHERE credential_hash = ?1 AND expires_at > ?3
+      ? await c.env.DB.prepare(`SELECT user_id FROM trust_approvals WHERE ticket_hash = ? AND (expires_at > ? OR state = 'approved')`)
+        .bind(hash, now).first<{ user_id: string }>()
+      : await c.env.DB.prepare(`SELECT user_id FROM devices WHERE credential_hash = ?1
+        UNION ALL SELECT user_id FROM computers WHERE credential_hash = ?1 AND (state != 'waiting' OR created_at > ?2)
+        UNION ALL SELECT NULL FROM trust_revoked WHERE credential_hash = ?1 AND expires_at > ?3
           AND (through_number IS NOT NULL OR closure IS NOT NULL)`)
-        .bind(hash, now - DAY, now).first();
-    if (valid) return limit(c.env.DB, `credential:${await sha256Hex(`quota:${hash}`)}`, 240, 60_000);
+        .bind(hash, now - DAY, now).first<{ user_id: string | null }>();
+    if (valid) {
+      await limit(c.env.DB, `credential:${await sha256Hex(`quota:${hash}`)}`, 240, 60_000);
+      if (valid.user_id) await limit(c.env.DB, `user:${await sha256Hex(valid.user_id)}`, 600, 60_000);
+      return;
+    }
   } else if (token || c.req.header("cookie")) {
     const auth = await session(c).catch(() => null);
-    if (auth) return limit(c.env.DB, auth.requester, 240, 60_000);
+    if (auth) {
+      await limit(c.env.DB, auth.requester, 240, 60_000);
+      return limit(c.env.DB, `user:${await sha256Hex(auth.user.id)}`, 600, 60_000);
+    }
   }
   const address = await addressKey(c.env, "trust", c.req.header("cf-connecting-ip") ?? "unknown");
   await limit(c.env.DB, `network:${address}`, 240, 60_000);
