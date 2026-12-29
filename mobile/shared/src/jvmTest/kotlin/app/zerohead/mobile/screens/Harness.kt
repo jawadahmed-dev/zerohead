@@ -84,7 +84,9 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     /** What a real computer would have refused. A screen may not show it, so [openApp] looks here. */
     val refused = CopyOnWriteArrayList<String>()
 
-    override suspend fun send(text: String) {
+    override suspend fun send(text: String) = answer(text, out)
+
+    private suspend fun answer(text: String, out: Channel<String>) {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
@@ -105,8 +107,21 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 
     override suspend fun close() = Unit
 
+    private val others = CopyOnWriteArrayList<Channel<String>>()
+
+    /** One more connection to the same computer, as the desktop app has for its notices. */
+    fun again(): MessageChannel = object : MessageChannel {
+        private val mine = Channel<String>(Channel.UNLIMITED).also(others::add)
+        override suspend fun send(text: String) = answer(text, mine)
+        override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
+            for (text in mine) onMessage(text)
+            awaitCancellation()
+        }
+        override suspend fun close() = Unit
+    }
+
     /** Something that happens on the computer by itself. */
-    fun event(name: String, data: String = "{}", company: String = "c1") = out.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+    fun event(name: String, data: String = "{}", company: String = "c1") = for (to in others + out) to.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
 
     /** What was sent with every call of a method, in order. */
     fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }
@@ -165,10 +180,16 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     fun main(does: () -> Unit) = ui.runOnUiThread(does)
 
-    /** How many things have exactly this name, and where the first one starts, in dp. */
+    /** How many things have exactly this name, and where the first one starts from the left, in dp. */
     fun count(name: String): Int = all(named(name)).fetchSemanticsNodes().size
 
     fun left(name: String): Float = all(named(name)).onFirst().fetchSemanticsNode().positionInRoot.x / density
+
+    /** Where the first thing with exactly this name starts from the top, in dp. */
+    fun top(name: String): Float = all(named(name)).onFirst().fetchSemanticsNode().positionInRoot.y / density
+
+    /** Whether there is something to press with this name, a line of a list too. */
+    fun presses(name: String): Boolean = all(named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().isNotEmpty()
 
     fun type(field: String, text: String) {
         val node = all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).onFirst()

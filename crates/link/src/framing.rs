@@ -11,6 +11,8 @@ pub enum FrameType {
     Hook = 4,
     /// Computer → relay: the delivery `conn_id` was dealt with.
     HookAck = 5,
+    /// Relay → computer: something about the account changed (PROTOCOL.md §18.8).
+    Account = 6,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
@@ -48,6 +50,7 @@ impl Frame {
             3 => FrameType::Close,
             4 => FrameType::Hook,
             5 => FrameType::HookAck,
+            6 => FrameType::Account,
             _ => return Err(LinkError::Protocol),
         };
         let conn_id = u32::from_be_bytes(b[1..5].try_into().map_err(|_| LinkError::Protocol)?);
@@ -118,7 +121,7 @@ mod tests {
 
     #[test]
     fn codec_handles_unknown_types_high_conn_id_and_payload_cap() {
-        for bad_type in [0u8, 6u8, 0xffu8] {
+        for bad_type in [0u8, 7u8, 0xffu8] {
             assert!(Frame::decode(&[bad_type, 0, 0, 0, 1]).is_err());
         }
 

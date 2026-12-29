@@ -748,6 +748,14 @@ async fn deliver_reply(
 /// Slack Socket Mode + periodic pruning).
 pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        // The old machine may still be listening. Do not consume a single update until
+        // the owner confirmed the move, including after another restart.
+        while state.engine.agents_held() {
+            tokio::select! {
+                () = state.shutdown.cancelled() => return,
+                () = tokio::time::sleep(Duration::from_secs(1)) => (),
+            }
+        }
         let mirror = tokio::spawn(run_event_mirror(state.clone()));
         let tg = tokio::spawn(run_telegram_poller(state.clone()));
         let slack = tokio::spawn(run_slack_socket(state.clone()));

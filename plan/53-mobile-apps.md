@@ -40,7 +40,7 @@
 | 2. Notifications on the iPhone | The same as Android has, through Apple (APNs), with a notification service extension that opens them. | An Apple Developer account with a push key |
 | 3. Stores | Store pages, signing, the answers about encryption and privacy, `site/content/privacy.md`, a release workflow | A Google Play account, the Apple account, the upload key |
 
-**Not in the phone apps yet:** nothing that is known.
+**Not in the phone apps yet:** dragging an agent to another place or onto another team. The arrows under **Rearrange** (Team tab, and Teams and settings) move it inside its team, and its own page changes the team.
 
 A pull request that changes the web app and leaves something out here says so in this place.
 

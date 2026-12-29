@@ -26,9 +26,6 @@ class Levels(val level: Int) {
     val hasReactions: Boolean get() = level >= REACTIONS_API_LEVEL
     val hasDocumentAttachments: Boolean get() = level >= DOCUMENT_ATTACHMENTS_API_LEVEL
 
-    /** The desktop app's alerts on or off, and a test of them. */
-    val hasNoticeControls: Boolean get() = level >= NOTICE_CONTROLS_API_LEVEL
-
     /** The owner's own order of the agents. */
     val hasAgentOrder: Boolean get() = level >= AGENT_ORDER_API_LEVEL
 
@@ -37,6 +34,9 @@ class Levels(val level: Int) {
 
     /** Steps that follow each other, on routines and triggers. */
     val hasSteps: Boolean get() = level >= STEPS_API_LEVEL
+
+    /** An app on the computer itself can turn its alerts on and off and ask for a test. */
+    val hasNoticeControls: Boolean get() = level >= NOTICE_CONTROLS_API_LEVEL
 
     companion object {
         const val BOT_CHARACTER_API_LEVEL = 79
@@ -50,6 +50,9 @@ class Levels(val level: Int) {
         const val STEPS_API_LEVEL = 89
     }
 }
+
+/** From here on an app on the computer itself is told what Web Push sends (`notices.listen`). */
+internal const val NOTICES_API_LEVEL = 84
 
 /** The level of the connected computer. It stays while the connection is gone for a moment. */
 @Composable

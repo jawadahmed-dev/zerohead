@@ -561,6 +561,31 @@ async fn during_an_update_a_due_routine_makes_nothing_and_run_now_is_refused() {
 }
 
 #[tokio::test]
+async fn while_the_agents_are_on_hold_a_due_routine_makes_nothing_and_says_so() {
+    let rig = rig();
+    let routine = rig.routine(daily("09:00"), "UTC", at("2026-12-09T08:00:00Z"));
+    let reason = zerohead_core::HoldReason::SignedOut;
+    rig.engine.hold_agents(reason, None, false).await.unwrap();
+    rig.pass(at("2026-12-09T09:00:00Z")).await;
+    let after = rig.get(&routine);
+    assert_eq!(
+        after.last_note.as_deref(),
+        Some("Skipped: your agents were on hold.")
+    );
+    let press = |now| {
+        rig.engine
+            .run_routine_now(&rig.company.id, &routine.id, at(now))
+    };
+    assert!(matches!(
+        press("2026-12-09T09:01:00Z"),
+        Err(EngineError::Conflict(_))
+    ));
+    rig.engine.release_hold(reason).unwrap();
+    rig.pass(at("2026-12-09T09:02:00Z")).await;
+    assert!(rig.all_tasks().is_empty(), "it is not made up for");
+}
+
+#[tokio::test]
 async fn run_now_makes_one_task_at_once_under_the_same_rules() {
     let rig = rig();
     let routine = rig.routine(daily("09:00"), "UTC", at("2026-12-09T08:00:00Z"));

@@ -5,6 +5,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import app.zerohead.mobile.desktop.DesktopApp
+import app.zerohead.mobile.desktop.DesktopBackground
 import app.zerohead.mobile.desktop.DesktopPlatform
 import app.zerohead.mobile.desktop.DesktopState
 import app.zerohead.mobile.desktop.DesktopWindow
@@ -43,9 +44,12 @@ internal fun check(folder: Path): Int = try {
     AudioSystem.getMixerInfo()
     var handle = 0L
     var frames = 0
+    val desk = desktopDesk(platform.settings)
+    val state = DesktopState(LocalFinder(), platform.settings)
     application(exitProcessOnExit = false) {
+        DesktopBackground(desk, state)
         Window(::exitApplication, title = "zerohead") {
-            DesktopApp(platform, desktopDesk(platform.settings), DesktopState(LocalFinder(), platform.settings))
+            DesktopApp(platform, desk, state)
             LaunchedEffect(Unit) {
                 DesktopWindow.show(window) { window.windowHandle }
                 repeat(60) { withFrameNanos { frames++ } }

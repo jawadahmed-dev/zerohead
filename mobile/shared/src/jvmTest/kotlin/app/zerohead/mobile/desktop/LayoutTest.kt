@@ -118,7 +118,7 @@ class LayoutTest {
         // Under a dialog no other key of the app does anything.
         key(at, Key.N, control = true)
         assertFalse(has("Give it to"))
-        key(at, Key.Escape)
+        escape()
         gone("Type to find a screen")
         assertTrue(has("Order the parts"))
         key(at, Key.Slash, control = true)
@@ -140,7 +140,7 @@ class LayoutTest {
     @Test
     fun anotherComputerIsOnePressAway() {
         val other = TableComputer(app.zerohead.mobile.screens.ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Night shift"}]}"""))
-        openDesk(more = listOf(Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { other })) { at ->
+        openDesk(more = listOf(Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { other.again() })) { at ->
             see("Which one do you want to open?")
             picture("desk-which")
             press("This computer")

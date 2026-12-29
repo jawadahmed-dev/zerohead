@@ -518,6 +518,30 @@ function isIndentedCode(line: string): boolean {
   return /^(?: {4}|\t)\S/.test(line);
 }
 
+/**
+ * A Markdown text as one plain line, for a list: its words without the marks, as `plain_line` in
+ * `crates/core/src/inbox.rs` makes it. Lines that only draw something (a fence, a rule, the line
+ * under a table's head) are left out, and what stands in a code block stays as it was written.
+ */
+export function plainLine(markdown: string): string {
+  const fence: { current: FenceState | null } = { current: null };
+  const words: string[] = [];
+  for (const line of markdown.split("\n")) {
+    const wasInFence = fence.current !== null;
+    if (stepFence(line, fence).inFence) {
+      if (wasInFence && fence.current !== null) words.push(line);
+    } else if (isHorizontalRule(line) || isTableDivider(line)) {
+      continue;
+    } else if (isTableRow(line)) {
+      const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|");
+      words.push(cells.map((cell) => stripInlineMarkdown(cell.trim())).filter(Boolean).join(", "));
+    } else {
+      words.push(stripInlineMarkdown(line.trim()));
+    }
+  }
+  return words.join(" ").replace(/\s+/g, " ").trim();
+}
+
 function clipWords(text: string, maxChars: number): string {
   const chars = Array.from(text);
   if (chars.length <= maxChars) return text;

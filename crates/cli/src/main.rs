@@ -1,8 +1,10 @@
 //! The `zerohead` binary: `serve`, `pair`, `tui`, `status`, `update`, `service`, `harness`, `connect`,
 //! `disconnect`, and `agent` inside an agent's run.
 
+mod account;
 mod agent;
 mod app;
+mod backup;
 mod browser;
 mod company;
 mod connect;
@@ -58,6 +60,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Save everything to a password-protected file.
+    Export {
+        file: PathBuf,
+        /// Stop running work instead of waiting for it to finish.
+        #[arg(long)]
+        stop_runs: bool,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
+    /// Set up from a saved file on a computer without companies. Agents stay on hold.
+    Restore {
+        file: PathBuf,
+        #[arg(long)]
+        password_file: Option<PathBuf>,
+    },
     /// Run the server until it is stopped with Ctrl-C.
     Serve {
         /// How often the scheduler looks for work, in milliseconds.
@@ -132,6 +149,32 @@ enum Command {
     },
     /// Unlink this computer from Connect, whether or not the service can be reached.
     Disconnect,
+    /// Sign this computer in to your zerohead account, and let another device approve it.
+    SignIn {
+        /// The Connect service of the account. Left out: the one this computer used last.
+        #[arg(long, env = "ZEROHEAD_CONNECT_URL")]
+        url: Option<String>,
+    },
+    /// Sign this computer out of its account. Its data stays here.
+    SignOut {
+        /// The agents here stop, and wait until you sign in or start them again.
+        #[arg(long, conflicts_with = "let_them_work")]
+        stop_agents: bool,
+        /// The agents here go on working.
+        #[arg(long)]
+        let_them_work: bool,
+    },
+    /// Show the devices and computers of the account.
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesAction>,
+    },
+    /// Print how a program of yours on this computer reaches the running zerohead.
+    #[command(hide = true)]
+    Access {
+        #[arg(long, required = true)]
+        json: bool,
+    },
     /// Inside an agent's run: zerohead's tools from the command line, as that agent, with the
     /// same powers as its tools and nothing more. Works only while the run lasts.
     Agent {
@@ -246,6 +289,18 @@ enum Command {
         runtime: bool,
         #[command(subcommand)]
         action: ServiceAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevicesAction {
+    /// Choose which of two versions of the list of your devices is right.
+    Choose,
+    /// Let a device in, from the computer that the account began on. Your phone does it from then on.
+    Approve {
+        /// The new device may approve others too.
+        #[arg(long)]
+        may_approve: bool,
     },
 }
 
@@ -425,6 +480,15 @@ fn run() -> Result<()> {
         .join("zerohead"),
     };
     match cli.command {
+        Command::Export {
+            file,
+            stop_runs,
+            password_file,
+        } => backup::run(&home, file, Some(stop_runs), password_file),
+        Command::Restore {
+            file,
+            password_file,
+        } => backup::run(&home, file, None, password_file),
         Command::Serve {
             tick_ms,
             max_runs,
@@ -517,6 +581,22 @@ fn run() -> Result<()> {
             }
         },
         Command::Disconnect => connect::disconnect(&home),
+        Command::SignIn { url } => account::sign_in(&home, url.as_deref()),
+        Command::SignOut {
+            stop_agents,
+            let_them_work,
+        } => {
+            let stop = (stop_agents || let_them_work).then_some(stop_agents);
+            account::sign_out(&home, stop)
+        }
+        Command::Devices { action: None } => account::devices(&home),
+        Command::Devices {
+            action: Some(DevicesAction::Choose),
+        } => account::choose(&home),
+        Command::Devices {
+            action: Some(DevicesAction::Approve { may_approve }),
+        } => account::approve(&home, may_approve),
+        Command::Access { json: _ } => account::access(&home),
         Command::Agent { .. } => unreachable!("handled before the data directory"),
         Command::Harness { action } => match action {
             HarnessAction::Status { name } => harness::status(&home, name),

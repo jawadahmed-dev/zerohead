@@ -482,6 +482,10 @@ describe("the live step", () => {
     );
     expect(latestStep(log([call("Edit", "a.rs"), result("Edit")]))).toBe("Changed a.rs.");
     expect(latestStep(log([text("Looking at the redirect now")]))).toBe("Looking at the redirect now");
+    // Without its Markdown marks, which a file's name keeps.
+    expect(latestStep(log([text("**Two** things:\n\n- the `cookie`\n- the redirect")]))).toBe("Two things: the cookie the redirect");
+    expect(latestStep(log([text("**Two** things")]))).toBe("Two things");
+    expect(latestStep(log([call("Edit", "__init__.py"), result("Edit")]))).toBe("Changed __init__.py.");
     expect(latestStep(log([call("TodoWrite", "{}")]))).toBe("Working");
     expect(latestStep(undefined)).toBe("Working");
   });

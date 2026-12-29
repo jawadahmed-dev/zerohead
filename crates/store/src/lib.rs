@@ -3,6 +3,7 @@
 //!
 //! Every call is synchronous. Async callers run them on blocking threads.
 
+mod account;
 mod attachments;
 mod browser;
 mod chat;
@@ -26,6 +27,9 @@ mod update;
 mod usage;
 mod voice;
 
+pub use account::{
+    AccountLast, AccountRow, AccountRowState, HoldChange, NewAccount, ServerIdentity, TrustStep,
+};
 pub use attachments::{
     MediaLibraryQuery, NewStandaloneChatAttachment, StandaloneLibraryAttachment,
 };

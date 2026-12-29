@@ -26,4 +26,21 @@ class WordsTest {
         assertEquals("", errorFirst(null))
         assertEquals("Ada, Bo and Cy", nameList(listOf("Ada", "Bo", "Cy")))
     }
+
+    /** As `plainLine` of the web, with its cases. */
+    @Test
+    fun markdownAsOnePlainLine() {
+        assertEquals("Nordic Parts is cheapest, at 12.40 each. See the list.", plainLine("**Nordic Parts** is _cheapest_, at `12.40` each. See [the list](https://acme.example/a_(b))."))
+        assertEquals("Done Prices compared Letter sent Next: wait order", plainLine("## Done\r\n\n- **Prices** compared\n- [x] Letter sent\n\n---\n1. Next: ~~wait~~ order"))
+        assertEquals("Who, Price Nordic, 12.40", plainLine("| Who | Price |\n|---|---|\n| **Nordic** | 12.40 |"))
+        assertEquals("Changed __init__.py and snake_case_name, 2 * 3 * 4.", plainLine("Changed `__init__.py` and snake_case_name, 2 * 3 * 4."))
+        assertEquals("Run this: ls **/*.ts Then stop.", plainLine("Run this:\n```sh\nls **/*.ts\n```\nThen **stop**."))
+        assertEquals("", plainLine(""))
+    }
+
+    @Test
+    fun anInboxPreviewHasNoMarks() {
+        assertEquals("Blue is two weeks faster, and cheaper.", inboxPreview("# Colour\n\n- Blue is **two weeks** faster,\n- and *cheaper*.\n\nMore below.", "Colour", false).text)
+        assertEquals("Code snippet", inboxPreview("```\nls\n```", "Look", false).text)
+    }
 }

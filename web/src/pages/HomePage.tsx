@@ -76,7 +76,7 @@ import { errorWords, latestStep } from "../lib/whatHappened";
 import { formatMoneyE7, sumE7 } from "../lib/money";
 import { teamPeople } from "../lib/teams";
 import { chatPath } from "../lib/botChats/address";
-import { partitionInbox } from "../lib/inbox";
+import { partitionInbox, plainLine } from "../lib/inbox";
 import { canChat, useChatPaths } from "../lib/botChats/links";
 import { useSignInAgain } from "../components/connectors/signIn/SignInAgain";
 import { useAgentLines } from "../lib/useAgentRows";
@@ -860,8 +860,8 @@ function FinishedRow({
         : null;
   const at = clockTime(run.finished_at ?? run.updated_at, now);
   const failed = run.status === "failed" || (run.status === "timed_out" && !run.continues);
-  // Under the title: the agent's answer, or the first line of why it failed.
-  const under = failed ? errorWords(run.error).first : ended ? "" : (run.result_text?.trim() ?? "");
+  // Under the title: the agent's answer in plain words, or the first line of why it failed.
+  const under = failed ? errorWords(run.error).first : ended ? "" : plainLine(run.result_text ?? "");
   return (
     <li>
       <Link to={rowHref(run, task, chatHref)} className="run-row run-link">

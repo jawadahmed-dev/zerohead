@@ -1,11 +1,12 @@
 import { getDeviceForUser } from "../db/repository.js";
+import { hexDecode, sha256Hex } from "../crypto/encoding.js";
 import type { Env } from "../env.js";
 import { bytes, DAY, digest, invalid, limit, type AccountDevice } from "./access.js";
 import { ConnectError } from "../errors.js";
 import { approvedOffer, wrongState, type Approval } from "./approvals.js";
 import { parseEntry, TrustError, type DeviceRecord, type HostRecord } from "./entry.js";
 import { disconnect } from "./notify.js";
-import { ACTIVE, Change, checkLimit, current, display, installations, join, moved, notHere, refused, summary, verified } from "./store.js";
+import { ACTIVE, Change, checkLimit, checkNext, current, display, installations, MAX_ENTRIES, moved, notHere, refused, summary, updateHost, verified } from "./store.js";
 
 type Source =
   | { kind: "entries"; device: AccountDevice }
@@ -26,6 +27,8 @@ export async function append(env: Env, user: string, entries: unknown, source: S
   if (!Array.isArray(entries) || !entries.length || entries.length > 8) invalid();
   const approval = source.kind === "approve" ? source.approval : null;
   const offer = source.kind === "approve" ? await approvedOffer(source.approval, source.device) : null;
+  const rawEntries = entries.map(encoded => bytes(encoded));
+  await checkNext(db, user, rawEntries[0]!, check, source.kind === "recover" ? null : source.device.key_id);
   const servers = new Set<string>();
   const list = await verified(env, user, servers);
   const before = summary(list), count = installations(list);
@@ -35,12 +38,24 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     user, before.id, before.head, before.count);
   if (source.kind === "recover") {
     change.require(`EXISTS (SELECT 1 FROM session WHERE id = ? AND userId = ?)`, source.sessionId, user);
+    change.write(`UPDATE devices SET joined_session = NULL WHERE user_id = ? AND joined_session = ?`, user, source.sessionId);
+    change.write(`DELETE FROM session WHERE userId = ? AND id != ?`, user, source.sessionId);
+    change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
   } else change.deviceCaller(source.device.id, !!approval);
+  let removeOther = false;
+  const joining = new Map<string, string | null>();
   let deviceId: string | null = null, computerId: string | null = null, recoveredKey: string | null = null;
   const adding = approval?.kind === "device";
   if (offer && approval) {
     if (approval.list_id !== list.id) moved(before);
-    if (entries.length !== Number(adding) + Number(!!offer.host)) notHere();
+    if (entries.length < Number(adding) + Number(!!offer.host)) notHere();
+    // A replacement can remove the device whose session reserved this very host.
+    // Claim the reservation before cascading any removed device's session, in this
+    // same guarded batch. All predicates are evaluated before any writes.
+    if (offer.host && approval.asking_session) {
+      change.write(`UPDATE computers SET reserved_session = NULL WHERE user_id = ? AND id = ?
+        AND state = 'waiting' AND reserved_session = ?`, user, offer.host.computerId, approval.asking_session);
+    }
     if (!adding && offer.device) {
       const known = list.device(offer.device.id);
       if (!known || !sameDevice(known, offer.device)) refused("offer_mismatch");
@@ -48,20 +63,31 @@ export async function append(env: Env, user: string, entries: unknown, source: S
       change.deviceCaller(deviceId);
     }
   }
-  const rawEntries = entries.map(encoded => bytes(encoded));
   const preview = check ? await list.checkUnsigned(rawEntries).catch(error => {
     if (error instanceof TrustError && error.refusal === "not_next") moved(before);
     throw error;
   }) : null;
   const hosts = new Map(list.hosts.map(host => [host.serverId, host.computerId]));
+  const apps = new Map(list.hosts.map(host => [host.computerId, host.app]));
+  let replaces: string | null = null;
+  const removing: string[] = [];
+  let approvedApp = false, approvedHost = false;
   for (const [index, raw] of rawEntries.entries()) {
     const { body, signer, number, previous } = preview?.entries[index] ?? await parseEntry(raw);
+    if (number >= MAX_ENTRIES && !["recover", "remove_device", "remove_host"].includes(body.kind)) refused("list_full");
     if (source.kind === "entries") {
       if (!["host", "right", "remove_device", "remove_host", "recovery"].includes(body.kind)) notHere();
     } else if (source.kind === "recover") {
       if (index === 0 ? body.kind !== "recover" : !["host", "remove_device", "remove_host"].includes(body.kind)) notHere();
       if (index && signer !== recoveredKey) refused("unknown_signer");
-    } else if (body.kind !== (adding && index === 0 ? "device" : "host")) notHere();
+    } else if (body.kind === "remove_host" && adding) {
+      removing.push(body.computerId);
+    } else if (body.kind === "device" && adding && !approvedApp) {
+      approvedApp = true;
+      replaces = body.replaces;
+    } else if (body.kind === "host" && offer?.host && !approvedHost && (!adding || approvedApp)) {
+      approvedHost = true;
+    } else notHere();
     if (!preview && (number !== list.length || previous !== list.head)) moved(before);
     if (source.kind !== "recover" && signer !== source.device.key_id) refused("unknown_signer");
     if (!preview) {
@@ -71,7 +97,10 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     switch (body.kind) {
       case "device": {
         if (!offer?.device || !sameDevice(body.device, offer.device)) refused("offer_mismatch");
-        if (body.replaces) change.removeDevice(body.replaces);
+        if (body.replaces) {
+          change.removeDevice(body.replaces);
+          removeOther = body.replaces !== signer;
+        }
         deviceId = await change.addDevice({ ...body.device, mayApprove: body.mayApprove }, digest(approval?.credential_hash), now,
           approval!.asking_session);
         break;
@@ -95,12 +124,19 @@ export async function append(env: Env, user: string, entries: unknown, source: S
         if (source.kind === "recover" && (host.app !== recoveredKey || signer !== recoveredKey)) refused("not_allowed");
         const replaced = hosts.get(host.serverId);
         if (replaced === host.computerId) {
+          const agree = host.app !== null && apps.get(host.computerId) !== host.app;
+          if (agree) {
+            if (joining.has(host.computerId)) refused("computer_did_not_agree");
+            joining.set(host.computerId, host.app);
+          }
           computerId = host.computerId;
-          join(change, host, now);
+          updateHost(change, host, now, agree);
+          apps.set(host.computerId, host.app);
           break;
         }
         if (replaced) change.removeHost(replaced, number);
         hosts.set(host.serverId, host.computerId);
+        apps.set(host.computerId, host.app);
         computerId = host.computerId;
         const requester = source.kind === "recover" ? source.requester : approval?.requester ?? `device:${source.device.id}`;
         change.attach(host, requester, source.kind === "entries", now);
@@ -111,6 +147,7 @@ export async function append(env: Env, user: string, entries: unknown, source: S
         break;
       case "remove_device":
         if (body.device === recoveredKey) refused("not_allowed");
+        if (body.device !== signer) removeOther = true;
         change.removeDevice(body.device);
         break;
       case "remove_host":
@@ -121,6 +158,8 @@ export async function append(env: Env, user: string, entries: unknown, source: S
       default: notHere();
     }
   }
+  if (approval && (approvedApp !== adding || approvedHost !== !!offer?.host ||
+      removing.some(id => !replaces || apps.get(id) !== replaces))) notHere();
   if (source.kind === "recover") {
     const bucket = `recover:${source.requester}`;
     if (!check) await limit(db, bucket, 10);
@@ -131,8 +170,7 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     }
   }
   const after = installations(preview ?? list);
-  // Removing an app can leave several hosts on their own. A pure removal is always legal.
-  const grows = after > count && (!!deviceId || !!computerId);
+  const grows = after > count;
   if (grows) {
     await checkLimit(db, user, count, after);
     change.require(`EXISTS (SELECT 1 FROM plans WHERE id = COALESCE(
@@ -148,12 +186,26 @@ export async function append(env: Env, user: string, entries: unknown, source: S
     change.write(`UPDATE trust_approvals SET active = 0, state = 'approved', device_id = ?, computer_id = ?,
       result_head = ?, result_count = ?, credential_hash = NULL WHERE id = ?`, deviceId, computerId, list.head, list.length, approval.id);
   }
-  change.write(`UPDATE trust_heads SET head = ?, count = ?, installations = ?, trusted = ? WHERE user_id = ?`,
-    list.head, list.length, after, list.trusted, user);
+  if (removeOther && source.kind !== "recover") {
+    change.write(`DELETE FROM session WHERE userId = ? AND NOT EXISTS (SELECT 1 FROM devices
+      WHERE user_id = ? AND joined_session = session.id AND credential_hash IS NOT NULL)`, user, user);
+    change.write(`DELETE FROM deviceCode WHERE userId = ?`, user);
+    change.write(`DELETE FROM computers WHERE user_id = ? AND state = 'waiting' AND reserved_session IS NOT NULL`, user);
+  }
+  change.write(`UPDATE trust_heads SET head = ?, count = ?, installations = ?, trusted = ?, recovery_id = ? WHERE user_id = ?`,
+    list.head, list.length, after, list.trusted, await sha256Hex(hexDecode(list.recoveryKey)), user);
   if (!(check ? await change.possible() : await change.commit())) {
     const latest = await current(db, user);
     if (latest?.head !== before.head) moved(latest);
     if (grows) await checkLimit(db, user, count, after);
+    const hash = source.kind === "recover" ? source.hash : approval?.credential_hash;
+    if (hash && await db.prepare(`SELECT 1 FROM computers WHERE credential_hash = ?1
+      UNION ALL SELECT 1 FROM devices WHERE credential_hash = ?1
+      UNION ALL SELECT 1 FROM trust_revoked WHERE credential_hash = ?1`).bind(hash).first()) refused("used_before");
+    for (const [id, app] of joining) {
+      if (!await db.prepare(`SELECT 1 FROM computers WHERE user_id = ? AND id = ? AND local_app = ? AND local_app_until > ?`)
+        .bind(user, id, app, Date.now()).first()) refused("computer_did_not_agree");
+    }
     if (approval && !await db.prepare(`SELECT 1 FROM trust_approvals WHERE id = ? AND ${ACTIVE}`).bind(approval.id, Date.now()).first()) wrongState();
     refused("unknown_target");
   }

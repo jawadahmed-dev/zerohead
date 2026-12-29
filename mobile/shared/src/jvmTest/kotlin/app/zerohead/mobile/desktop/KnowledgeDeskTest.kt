@@ -116,7 +116,7 @@ class KnowledgeDeskTest {
         key(at, Key.DirectionLeft)
         key(at, Key.DirectionLeft)
         see("4 of 4")
-        key(at, Key.Escape)
+        escape()
         gone("4 of 4")
         assertEquals(0, at.desk.keys.dialogs)
     }

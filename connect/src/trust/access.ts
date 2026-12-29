@@ -52,7 +52,33 @@ export async function limit(db: D1Database, bucket: string, most: number, window
   });
 }
 
-export async function networkLimit(c: Ctx) {
+/** Do not let one caller spend the quota of every signed-in device on its network.
+ * A made-up bearer must not buy a fresh bucket. No credential is stored here. */
+export async function trustLimit(c: Ctx) {
+  const token = bearer(c.req.raw);
+  if (token && /^zh[cdr]_[A-Za-z0-9_-]{43}$/.test(token)) {
+    const hash = await sha256Hex(token);
+    const now = Date.now();
+    const valid = token.startsWith("zhr_")
+      ? await c.env.DB.prepare(`SELECT user_id FROM trust_approvals WHERE ticket_hash = ? AND (expires_at > ? OR state = 'approved')`)
+        .bind(hash, now).first<{ user_id: string }>()
+      : await c.env.DB.prepare(`SELECT user_id FROM devices WHERE credential_hash = ?1
+        UNION ALL SELECT user_id FROM computers WHERE credential_hash = ?1 AND (state != 'waiting' OR created_at > ?2)
+        UNION ALL SELECT NULL FROM trust_revoked WHERE credential_hash = ?1 AND expires_at > ?3
+          AND (through_number IS NOT NULL OR closure IS NOT NULL)`)
+        .bind(hash, now - DAY, now).first<{ user_id: string | null }>();
+    if (valid) {
+      await limit(c.env.DB, `credential:${await sha256Hex(`quota:${hash}`)}`, 240, 60_000);
+      if (valid.user_id) await limit(c.env.DB, `user:${await sha256Hex(valid.user_id)}`, 600, 60_000);
+      return;
+    }
+  } else if (token || c.req.header("cookie")) {
+    const auth = await session(c).catch(() => null);
+    if (auth) {
+      await limit(c.env.DB, auth.requester, 240, 60_000);
+      return limit(c.env.DB, `user:${await sha256Hex(auth.user.id)}`, 600, 60_000);
+    }
+  }
   const address = await addressKey(c.env, "trust", c.req.header("cf-connecting-ip") ?? "unknown");
   await limit(c.env.DB, `network:${address}`, 240, 60_000);
 }
@@ -106,7 +132,7 @@ export async function account(c: Ctx) {
     .bind(device.user_id).first<{ id: string; email: string; name: string; emailVerified: number }>();
   if (!user) unauthenticated();
   return { user: { id: user.id, email: user.email, name: user.name, email_confirmed: !!user.emailVerified },
-    requester: `device:${device.id}` };
+    requester: `device:${device.id}`, sessionId: null };
 }
 
 export async function actor(c: Ctx, reading = false) {

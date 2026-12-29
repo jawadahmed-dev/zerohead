@@ -58,7 +58,3 @@ data class UpdateStatus(
     @SerialName("can_update") val canUpdate: Boolean = false,
     @SerialName("why_not") val whyNot: String? = null,
 )
-
-/** Whether the desktop app gets the alerts of the computer it runs on. */
-@Serializable
-data class NoticesStatus(val alerts: Boolean, val listening: Boolean = false)

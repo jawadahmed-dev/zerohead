@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.desktop.DeskNoticesCard
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
 import app.zerohead.mobile.data.SpendingChanges
@@ -156,8 +157,8 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("voice") { VoiceCard(here) },
             SettingsItem("operator") { Advanced(open = anchor == "operator") { OperatorCard(here) } },
         )
-        SettingsSection.NOTIFICATIONS -> listOfNotNull(
-            SettingsItem("notifications") { if (desk) ThisComputerNotices(here) else NotificationsCard(here) },
+        SettingsSection.NOTIFICATIONS -> listOf(
+            SettingsItem("notifications") { if (desk) DeskNoticesCard(here) else NotificationsCard(here) },
             SettingsItem("chat-bridge") { ChatBridgeCard(here) },
         )
         SettingsSection.DEVICES -> if (desk) listOf(

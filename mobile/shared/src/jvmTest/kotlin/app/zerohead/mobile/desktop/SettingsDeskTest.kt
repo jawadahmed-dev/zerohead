@@ -16,8 +16,7 @@ private val answers = SETTINGS_ANSWERS + mapOf(
     "update.check" to update(""""result":"Up to date.","phase":{"state":"idle"}"""),
     "update.set_mode" to """{"mode":"auto","running":"0.35.0","can_update":true,"runs_going":0,"phase":{"state":"idle"}}""",
     "notices.status" to """{"alerts":true,"listening":true}""",
-    "notices.update" to """{"alerts":false,"listening":true}""",
-    "notices.test" to "{}",
+    "notices.listen" to "{}",
     "templates.list" to """{"templates":[]}""",
     "connectors.list" to """{"connectors":[{"id":"k1","kind":"mcp","name":"Linear","enabled":true,"sign_in":{"app_id":"linear","account":"jo@acme.example","needs_sign_in":false}},{"id":"k2","kind":"mcp","name":"Notion","enabled":true,"sign_in":{"app_id":"notion","needs_sign_in":true}}]}""",
     "app_sign_in.apps" to """{"apps":[{"id":"linear","name":"Linear","summary":"Issues and projects.","can":["Read issues."]},{"id":"clickup","name":"ClickUp","summary":"Tasks and docs.","can":["Read tasks."]},{"id":"granola","name":"Granola","summary":"Notes of your meetings.","can":["Read notes."]}]}""",
@@ -74,16 +73,6 @@ class SettingsDeskTest {
         press("Put away the notice for 0.36.0")
         gone("zerohead 0.36.0 is available.")
         assertEquals("0.36.0", at.platform.settings.get("zerohead.update_notice_dismissed"))
-    }
-
-    @Test
-    fun theNoticesOfThisComputerAreASwitch() = openDesk(answers) {
-        settings("Notifications")
-        press("Send a test")
-        see("Test sent.")
-        press("Show notifications")
-        assertEquals("false", sent("notices.update").word("alerts"))
-        see("Off. What needs you is still in your Inbox")
     }
 
     @Test

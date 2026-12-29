@@ -9,7 +9,9 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.input.pointer.PointerIcon
 import app.zerohead.mobile.lib.PhoneFile
+import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.platform.SettingsStore
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * What the window of the desktop app gives the screens. It is null on a phone, so a shared screen
@@ -22,7 +24,20 @@ class Desk internal constructor(
     internal val settings: SettingsStore,
     /** The mouse over an edge that can be dragged. */
     internal val sideways: PointerIcon = PointerIcon.Hand,
+    internal val system: DeskSystem = DeskSystem.None,
 ) {
+    /** A place in the app somebody asked for from outside: a pressed notification, or a link. */
+    val pressed = MutableStateFlow<Pressed?>(null)
+
+    /** Where a press on the icon's first line leads. */
+    var leads: () -> Unit = {}
+        private set
+
+    internal fun say(board: BoardWords, go: (Pressed?) -> Unit) {
+        leads = { go(board.leads) }
+        system.say(board)
+    }
+
     internal val drafts = Drafts(settings)
 }
 
