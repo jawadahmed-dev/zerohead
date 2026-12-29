@@ -336,8 +336,9 @@ export async function deleteComputer(
   self = false,
 ): Promise<boolean> {
   const res = await db
-    .prepare(`DELETE FROM computers WHERE id = ? AND user_id = ? AND (server_id IS NULL OR state = 'waiting')
-      AND (? = 1 OR NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2))`)
+    .prepare(`DELETE FROM computers WHERE id = ?1 AND user_id = ?2
+      AND (server_id IS NULL OR state = 'waiting' OR (?3 = 1 AND state = 'rejoin'))
+      AND (?3 = 1 OR NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2))`)
     .bind(computerId, userId, Number(self))
     .run();
 

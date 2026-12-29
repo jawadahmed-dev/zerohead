@@ -20,7 +20,7 @@ pub use bot_files::{
     BotFileProblem, BotFileQuestionChange, BotFileReview, BotFileRow, BotReviewSource,
     BotReviewState, BotText,
 };
-pub use bot_views::{BotView, ChatView, EntryView};
+pub use bot_views::{BotView, ChatPageView, ChatView, EntryView};
 mod browser;
 mod budgets;
 mod chat_context;

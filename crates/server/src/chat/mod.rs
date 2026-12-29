@@ -42,11 +42,12 @@ use crate::chat::slack::{SlackClient, SlackSocketEvent, parse_socket_envelope};
 use crate::chat::telegram::{InlineButton, TelegramClient};
 use crate::chat::voice::{MAX_VOICE_BYTES, VoiceError, check_voice_bounds};
 use crate::chat::whatsapp::{
-    WhatsappClient, WhatsappInbound, is_whatsapp_webhook, parse_whatsapp_webhook,
-    verify_whatsapp_signature,
+    WhatsappClient, WhatsappInbound, parse_whatsapp_webhook, verify_whatsapp_signature,
 };
 use crate::composio::blocking;
 use crate::rpc::{self, Outcome};
+
+pub(crate) use whatsapp::is_whatsapp_webhook;
 
 #[derive(Default, Clone)]
 struct BaseUrls {
@@ -561,21 +562,30 @@ const MAX_WHATSAPP_HOOK_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// Maximum allowed clock skew in the future for `received_at_ms` (5 minutes).
 const MAX_WHATSAPP_HOOK_FUTURE_MS: i64 = 5 * 60 * 1000;
 
+/// What became of a webhook that may be WhatsApp's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhatsappHook {
+    /// For another consumer (e.g. Composio).
+    NotOurs,
+    /// Handled, or refused for good.
+    Done,
+    /// Something holds the agents. It has to be handed in again when that ends.
+    Held,
+}
+
 /// Entry point for Connect-relayed WhatsApp webhook payloads (`connect/PROTOCOL.md` §12.6).
-/// Returns `true` if the payload was a WhatsApp webhook (and handled/verified), `false` if it
-/// should be passed to another hook consumer (e.g. Composio).
 pub(crate) async fn maybe_handle_whatsapp_hook(
     state: &AppState,
     received_at_ms: i64,
     raw_body: &[u8],
     signature_header: Option<&str>,
-) -> bool {
+) -> WhatsappHook {
     if !is_whatsapp_webhook(raw_body) {
-        return false;
+        return WhatsappHook::NotOurs;
     }
     let _writing = state.backup.access.read().await;
     if state.engine.agents_held() {
-        return true;
+        return WhatsappHook::Held;
     }
     let now = now_ms();
     if now.saturating_sub(received_at_ms) > MAX_WHATSAPP_HOOK_AGE_MS
@@ -585,11 +595,11 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
             received_at_ms,
             "WhatsApp webhook rejected: stale or out-of-range received_at_ms"
         );
-        return true;
+        return WhatsappHook::Done;
     }
     let Some(sig) = signature_header else {
         tracing::warn!("WhatsApp webhook missing X-Hub-Signature-256 header");
-        return true;
+        return WhatsappHook::Done;
     };
     let Some(bridge) = state
         .store
@@ -597,23 +607,23 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
         .ok()
         .flatten()
     else {
-        return true;
+        return WhatsappHook::Done;
     };
     if !bridge.enabled || !bridge.config.enabled {
-        return true;
+        return WhatsappHook::Done;
     }
     let Some(sealed) = bridge.secrets_sealed.as_deref() else {
-        return true;
+        return WhatsappHook::Done;
     };
     let Ok(key) = state.connectors.key() else {
-        return true;
+        return WhatsappHook::Done;
     };
     let Ok(sec) = open_json::<WhatsappSecrets>(&key, ChatPlatform::Whatsapp, sealed) else {
-        return true;
+        return WhatsappHook::Done;
     };
     if !verify_whatsapp_signature(&sec.app_secret, raw_body, sig) {
         tracing::warn!("WhatsApp webhook rejected: invalid X-Hub-Signature-256");
-        return true;
+        return WhatsappHook::Done;
     }
 
     for inbound in parse_whatsapp_webhook(raw_body) {
@@ -683,7 +693,7 @@ pub(crate) async fn maybe_handle_whatsapp_hook(
             }
         }
     }
-    true
+    WhatsappHook::Done
 }
 
 async fn deliver_reply(
@@ -752,11 +762,6 @@ async fn deliver_reply(
 /// Slack Socket Mode + periodic pruning).
 pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        // The old machine may still be listening. Do not consume a single update until
-        // the owner confirmed the move, including after another restart.
-        if !wait_until_released(&state).await {
-            return;
-        }
         let mirror = tokio::spawn(run_event_mirror(state.clone()));
         let tg = tokio::spawn(run_telegram_poller(state.clone()));
         let slack = tokio::spawn(run_slack_socket(state.clone()));
@@ -768,6 +773,20 @@ pub(crate) fn spawn(state: AppState) -> tokio::task::JoinHandle<()> {
         slack.abort();
         prune.abort();
     })
+}
+
+/// Waits while something holds the agents. Another computer may read the same messages then (it
+/// has the data now, or had it before), so none is taken and nothing is sent: each loop asks this
+/// again before it takes the next one. What was not taken is still there afterwards. `false` when
+/// the server stops.
+async fn wait_until_released(state: &AppState) -> bool {
+    while state.engine.agents_held() {
+        tokio::select! {
+            () = state.shutdown.cancelled() => return false,
+            () = tokio::time::sleep(Duration::from_secs(1)) => (),
+        }
+    }
+    true
 }
 
 async fn run_pruner(state: AppState) {
@@ -791,10 +810,15 @@ async fn run_event_mirror(state: AppState) {
         let published = tokio::select! {
             () = state.shutdown.cancelled() => return,
             ev = events.recv() => match ev {
+                // The next event after a hold brings the Inbox up to date as a whole.
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_))
+                    if state.engine.agents_held() => continue,
                 Ok(p) => p,
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let _writing=state.backup.access.read().await;
-                    if state.engine.agents_held() {continue;}
+                    let _writing = state.backup.access.read().await;
+                    if state.engine.agents_held() {
+                        continue;
+                    }
                     if let Ok(companies) = state.store.list_companies() {
                         for company in companies {
                             sync_company_inbox(&state, &company.id).await;
@@ -1187,10 +1211,7 @@ async fn handle_ui_block_event(
 
 async fn run_telegram_poller(state: AppState) {
     loop {
-        if !wait_until_released(&state).await {
-            return;
-        }
-        if state.shutdown.is_cancelled() {
+        if !wait_until_released(&state).await || state.shutdown.is_cancelled() {
             return;
         }
         let bridge = state
@@ -1244,6 +1265,7 @@ async fn run_telegram_poller(state: AppState) {
                 );
                 for upd in updates {
                     let _writing = state.backup.access.read().await;
+                    // The cursor stays, so Telegram gives them out again.
                     if state.engine.agents_held() {
                         break;
                     }
@@ -1538,22 +1560,9 @@ async fn handle_telegram_voice(
     }
 }
 
-async fn wait_until_released(state: &AppState) -> bool {
-    while state.engine.agents_held() {
-        tokio::select! {
-            () = state.shutdown.cancelled() => return false,
-            () = tokio::time::sleep(Duration::from_secs(1)) => (),
-        }
-    }
-    true
-}
-
 async fn run_slack_socket(state: AppState) {
     loop {
-        if !wait_until_released(&state).await {
-            return;
-        }
-        if state.shutdown.is_cancelled() {
+        if !wait_until_released(&state).await || state.shutdown.is_cancelled() {
             return;
         }
         let bridge = state
@@ -1617,7 +1626,13 @@ async fn run_slack_socket(state: AppState) {
             let next = tokio::select! {
                 () = state.shutdown.cancelled() => return,
                 () = state.chat.wake.notified() => break,
-                () = tokio::time::sleep(Duration::from_secs(1)) => {if state.engine.agents_held(){break;} continue;},
+                () = tokio::time::sleep(Duration::from_secs(1)) => {
+                    // Slack sends to one open socket of the app, and that may be another computer's.
+                    if state.engine.agents_held() {
+                        break;
+                    }
+                    continue;
+                }
                 msg = ws.next() => msg,
             };
             let text = match next {
@@ -1635,6 +1650,7 @@ async fn run_slack_socket(state: AppState) {
                 continue;
             };
             let _writing = state.backup.access.read().await;
+            // Not acknowledged, so Slack sends it again.
             if state.engine.agents_held() {
                 break;
             }

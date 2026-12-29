@@ -5420,11 +5420,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.29.0",
- "tracing",
- "ureq",
  "zerohead-core",
  "zerohead-engine",
- "zerohead-runner",
  "zerohead-server",
  "zerohead-store",
 ]

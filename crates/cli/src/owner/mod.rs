@@ -149,7 +149,7 @@ pub(super) fn run(home: &Path, addr: SocketAddr, action: Action) -> Result<()> {
         .build()?;
     if let Err(error) = runtime.block_on(execute(home, addr, action)) {
         let code = match error.downcast_ref::<ClientError>() {
-            Some(ClientError::ServerUnreachable { .. } | ClientError::NoDataDirectory { .. }) => {
+            Some(ClientError::ServerUnreachable { .. } | ClientError::NotRunning) => {
                 eprintln!("No zerohead server is running here. Start `zerohead serve` first.");
                 std::process::exit(3);
             }
