@@ -790,11 +790,24 @@ impl Engine {
             {
                 continue;
             }
-            let cfg = if target.adapter == tools.bot.adapter && target.adapter != agent.adapter {
+            // An agent that asks before it does something never goes on with a tool that does not.
+            let asks = agent_config::asks_first(agent.adapter, &effective_config);
+            if asks && !matches!(target.adapter, AdapterKind::Acp(_)) {
+                reasons.push(format!(
+                    "{} cannot ask you first",
+                    adapter_display_name(target.adapter)
+                ));
+                continue;
+            }
+            let mut cfg = if target.adapter == tools.bot.adapter && target.adapter != agent.adapter
+            {
                 target_config_for_agent(tools.bot, target)
             } else {
                 target_config_for_agent_with_primary(agent, target, &effective_config)
             };
+            if asks && let Some(cfg) = cfg.as_object_mut() {
+                cfg.insert("permission".to_owned(), Value::from("ask"));
+            }
             // Skip inherited company default entry that matches this agent's primary.
             if target_identity(target.adapter, &cfg) == primary_id {
                 continue;

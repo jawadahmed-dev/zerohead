@@ -14,6 +14,12 @@ pub fn marker() -> Value {
     json!({"set": true})
 }
 
+/// Whether this agent's tool asks the owner before it does something (`plan/61` §16). Only the
+/// owner sets that, and nothing that picks another tool for the agent may lose it.
+pub(crate) fn asks_first(kind: AdapterKind, config: &Value) -> bool {
+    matches!(kind, AdapterKind::Acp(_)) && config["permission"] == "ask"
+}
+
 fn delegated_key(key: &str) -> bool {
     matches!(key, "model" | "effort" | "provider" | "thinking" | "agent")
 }

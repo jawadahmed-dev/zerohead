@@ -1385,7 +1385,7 @@ fn strip_adapter_config(
         recommended_model: str_opt("model"),
         effort: str_opt("effort"),
         thinking: str_opt("thinking"),
-        permission_mode: str_opt("permission_mode"),
+        permission_mode: str_opt("permission_mode").or_else(|| str_opt("permission")),
         sandbox: str_opt("sandbox"),
         bypass_approvals_and_sandbox: bool_opt("bypass_approvals_and_sandbox"),
         agent: str_opt("agent"),
@@ -2707,7 +2707,14 @@ fn build_compatible_adapter_config(
             );
             insert_opt_str(&mut map, "sandbox", runtime.sandbox.as_deref());
         }
-        AdapterKind::Acp(_) => insert_opt_str(&mut map, "effort", runtime.effort.as_deref()),
+        AdapterKind::Acp(_) => {
+            insert_opt_str(&mut map, "effort", runtime.effort.as_deref());
+            let asks = runtime
+                .permission_mode
+                .as_deref()
+                .filter(|mode| *mode == "ask");
+            insert_opt_str(&mut map, "permission", asks);
+        }
         AdapterKind::Http | AdapterKind::Process => {}
     }
 

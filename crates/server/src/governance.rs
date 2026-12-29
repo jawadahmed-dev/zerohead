@@ -154,6 +154,14 @@ pub(crate) fn approvals_payload(
         if call.connector_id == crate::mcp::THREAD_WORDS {
             // These words are the whole request.
             parts.push((None, call.arguments_summary));
+        } else if call.connector_id == zerohead_store::TOOL_ACTION {
+            // In the order they are read (`engine/src/tool_desk.rs`).
+            for part in call.arguments.as_array().into_iter().flatten() {
+                parts.push((
+                    part["label"].as_str().map(str::to_owned),
+                    part["text"].as_str().unwrap_or_default().to_owned(),
+                ));
+            }
         } else {
             if call.connector_id == crate::browser::BROWSER_APPROVAL_CONNECTOR_ID {
                 // Which element and page, which the arguments name only by a number.
