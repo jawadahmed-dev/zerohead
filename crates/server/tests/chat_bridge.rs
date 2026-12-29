@@ -64,13 +64,14 @@ impl TelegramStandin {
                         if method == "getUpdates" {
                             // What was given out before and is not confirmed comes again.
                             let next = body["offset"].as_i64().unwrap_or(i64::MIN);
-                            let mut g = st.lock().unwrap();
-                            for update in std::mem::take(&mut g.given).into_iter().rev() {
-                                if update["update_id"].as_i64().unwrap() >= next {
-                                    g.updates.push_front(update);
+                            {
+                                let mut g = st.lock().unwrap();
+                                for update in std::mem::take(&mut g.given).into_iter().rev() {
+                                    if update["update_id"].as_i64().unwrap() >= next {
+                                        g.updates.push_front(update);
+                                    }
                                 }
                             }
-                            drop(g);
                             // As Telegram does, it answers when there is news. An empty answer at
                             // once makes a loop that uses up every port Windows has.
                             for _ in 0..100 {

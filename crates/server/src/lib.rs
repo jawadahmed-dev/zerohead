@@ -659,8 +659,10 @@ impl Server {
             let state = state.clone();
             tokio::spawn(async move {
                 tokio::select! {
-                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
+                    // Nothing may start once the server stops.
+                    biased;
                     () = state.shutdown.cancelled() => {}
+                    () = state.account.first_look(account::FIRST_LOOK_LIMIT) => state.engine.start(),
                 }
             });
         } else {
