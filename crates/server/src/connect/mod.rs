@@ -799,30 +799,30 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     // Trigger events, one at a time in the order they came; each acknowledged only when it was
     // handled for good (`crate::triggers`).
     let hooks = tokio::spawn(async move {
-        // Messages for the chat bridge that came while something holds the agents. The service
-        // keeps them until they are acknowledged, so none is lost when this ends before, and it
-        // gives out no more than a few at a time.
-        let mut waiting = std::collections::VecDeque::new();
+        // Messages for the chat bridge that could not be kept yet, because a file with everything
+        // is being written. The service has them until they are acknowledged, so none is lost when
+        // this ends before. It gives out only a few at a time, so there should never be many.
+        let mut waiting = std::collections::VecDeque::<zerohead_link::HookDelivery>::new();
+        let mut again = tokio::time::interval(HOOK_AGAIN);
+        again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let held = hook_state.engine.agents_held();
             let delivery = tokio::select! {
-                biased;
-                () = std::future::ready(()), if !held && !waiting.is_empty() => {
-                    waiting.pop_front()
-                }
                 delivery = hooks.recv() => delivery,
-                () = tokio::time::sleep(HELD_EVERY), if !waiting.is_empty() => continue,
+                _ = again.tick(), if !waiting.is_empty() => {
+                    while let Some(first) = waiting.front() {
+                        if to_chat(&hook_state, first).await == crate::chat::WhatsappHook::Later {
+                            break;
+                        }
+                        if let Some(done) = waiting.pop_front() {
+                            done.ack();
+                        }
+                    }
+                    continue;
+                }
             };
             let Some(delivery) = delivery else {
                 break;
             };
-            if delivery.kind.is_none()
-                && crate::chat::is_whatsapp_webhook(&delivery.body)
-                && hook_state.engine.agents_held()
-            {
-                waiting.push_back(delivery);
-                continue;
-            }
             // What the service received itself, and no webhook could be taken for.
             if let Some(kind) = &delivery.kind {
                 if kind == zerohead_link::APP_SIGN_IN_KIND {
@@ -836,20 +836,18 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
                 delivery.ack();
                 continue;
             }
-            let answer = crate::chat::maybe_handle_whatsapp_hook(
-                &hook_state,
-                delivery.received_at_ms,
-                &delivery.body,
-                delivery.webhook_signature.as_deref(),
-            );
-            match answer.await {
+            // In the order they came.
+            if !waiting.is_empty() && crate::chat::is_whatsapp_webhook(&delivery.body) {
+                waiting.push_back(delivery);
+                continue;
+            }
+            match to_chat(&hook_state, &delivery).await {
                 crate::chat::WhatsappHook::NotOurs => {}
                 crate::chat::WhatsappHook::Done => {
                     delivery.ack();
                     continue;
                 }
-                // The hold began meanwhile.
-                crate::chat::WhatsappHook::Held => {
+                crate::chat::WhatsappHook::Later => {
                     waiting.push_back(delivery);
                     continue;
                 }
@@ -882,8 +880,22 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     })
 }
 
-/// How often a message that waits for the end of a hold is looked at.
-const HELD_EVERY: Duration = Duration::from_secs(1);
+/// Gives a hook to the chat bridge, if it is one of WhatsApp.
+async fn to_chat(
+    state: &AppState,
+    delivery: &zerohead_link::HookDelivery,
+) -> crate::chat::WhatsappHook {
+    crate::chat::maybe_handle_whatsapp_hook(
+        state,
+        delivery.received_at_ms,
+        &delivery.body,
+        delivery.webhook_signature.as_deref(),
+    )
+    .await
+}
+
+/// How often a message that could not be kept is handed in again.
+const HOOK_AGAIN: Duration = Duration::from_secs(1);
 
 /// One verified session, from the link to the end.
 async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {

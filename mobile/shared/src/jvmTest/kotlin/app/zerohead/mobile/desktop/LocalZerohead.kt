@@ -30,7 +30,13 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
             "trust.entries" to """{"entries":[],"more":false}""", "trust.follow" to """{"head":"00","count":1}""",
         ),
     )
-    val key = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> serverId.encodeToByteArray().copyInto(bytes, 1) })
+    var key = newKey(1)
+        private set
+
+    /** How often an offered key was taken back. */
+    var withdrawn = 0
+
+    private fun newKey(first: Int) = P256.publicKey(ByteArray(32) { 1 }.also { bytes -> serverId.encodeToByteArray().copyInto(bytes, 1) }.also { it[31] = first.toByte() })
     var state = "none"
     var list: TrustList? = null
     var computerId: String? = null
@@ -75,6 +81,12 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 state = "none"
                 list = null
                 computerId = null
+            }
+            "account.withdraw_offer" -> {
+                check(state == "none") { "It is in an account." }
+                key = newKey(++withdrawn + 1)
+                // Nothing about the account, as the real one answers.
+                return JsonObject(emptyMap())
             }
             "account.trust_new_list" -> accepted = word("account_id") to word("list_id")
             "account.choose_branch" -> {
