@@ -19,7 +19,7 @@ use zerohead_runner::platform::{program, search_path, user_path};
 use zerohead_store::Store;
 use zerohead_update::{DOWNLOAD_FILE, NEW_FILE, PREVIOUS_FILE, PROGRAM_FILE};
 
-use crate::service::{self, Wanted};
+use crate::service::{self, How, Wanted};
 
 /// How long a program may take to say its version. Windows and macOS check a new one first.
 const VERSION_LIMIT: Duration = Duration::from_secs(30);
@@ -143,6 +143,7 @@ pub fn status(service: &Service, wanted: &Wanted) -> Result<Value> {
         "reason": reason.as_deref().map(sentence),
         "running": running,
         "ours": running && service::ours(service, port)?,
+        "from_app": installed.as_ref().is_some_and(|installed| installed.from_app),
         "answers": answers,
         "address": format!("http://localhost:{port}"),
         "port": port,
@@ -258,7 +259,9 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     if !moved
         && running
         && service::ours(service, port)?
-        && installed.is_some_and(|installed| runs(&installed, &command))
+        && installed
+            .as_ref()
+            .is_some_and(|installed| runs(installed, &command))
     {
         writeln!(out, "zerohead {} runs already.", program.version)?;
         return Ok(());
@@ -266,7 +269,17 @@ pub fn install(service: &Service, wanted: &Wanted, out: &mut dyn Write) -> Resul
     if !service::ours(service, port)? && super::health(super::local_address(bind, port)).is_some() {
         bail!(taken(port));
     }
-    service::install_program(service, wanted, program.path, Some(paths.all), true, out)
+    // Only a service that the app sets up itself is the app's: one that a command made, or an
+    // older version of the app, stays as it is.
+    let from_app = !cfg!(windows)
+        && installed
+            .as_ref()
+            .is_none_or(|installed| installed.from_app);
+    let how = How {
+        from_app,
+        no_pairing_link: true,
+    };
+    service::install_program(service, wanted, program.path, Some(paths.all), how, out)
 }
 
 fn taken(port: u16) -> String {
@@ -575,6 +588,7 @@ mod tests {
                 .map(|arg| arg.to_str().unwrap().to_owned())
                 .collect(),
             path: one.path.clone(),
+            from_app: false,
         };
         assert!(runs(&installed, &one));
         assert!(!runs(&installed, &command(5001, "/usr/bin")));

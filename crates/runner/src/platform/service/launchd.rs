@@ -10,16 +10,16 @@
 use std::ffi::OsStr;
 use std::io;
 
-use super::{HelperCommand, Service, ServiceCommand};
+use super::{FROM_APP, HelperCommand, Job, Service, ServiceCommand};
 
 /// The LaunchAgent's label.
 pub(super) fn label(service: &Service) -> String {
     service.launchd_label()
 }
 
-/// The helper's one-off job.
-pub(super) fn helper_label(service: &Service) -> String {
-    format!("{}.update", label(service))
+/// A helper's one-off job.
+pub(super) fn helper_label(service: &Service, job: Job) -> String {
+    format!("{}.{}", label(service), job.suffix())
 }
 
 /// The plist of the service. `home` is the HOME a test service was installed under, written in
@@ -42,6 +42,9 @@ pub(super) fn plist_text(
             env.push(("HOME".into(), home.to_owned()));
         }
     }
+    if command.from_app {
+        env.push((FROM_APP.into(), "1".into()));
+    }
     let mut out = head(&label(service), command.program.as_os_str(), &command.args)?;
     environment(&mut out, &env)?;
     out.push_str("\t<key>RunAtLoad</key>\n\t<true/>\n");
@@ -58,11 +61,12 @@ pub(super) fn plist_text(
     Ok(out)
 }
 
-/// The plist of the update helper: run once when loaded, never kept alive (a job launchd starts
+/// The plist of a helper: run once when loaded, never kept alive (a job launchd starts
 /// again would run `--finish` again). A test service's helper also gets `home`, the HOME its
 /// plist lives under, as the service itself does.
 pub(super) fn helper_plist_text(
     service: &Service,
+    job: Job,
     command: &HelperCommand,
     home: Option<&str>,
 ) -> io::Result<String> {
@@ -77,7 +81,7 @@ pub(super) fn helper_plist_text(
         env.push(("HOME".into(), home.to_owned()));
     }
     let mut out = head(
-        &helper_label(service),
+        &helper_label(service, job),
         command.program.as_os_str(),
         &command.args,
     )?;
@@ -192,11 +196,11 @@ pub(super) fn plist_arguments(text: &str) -> io::Result<Vec<String>> {
     Ok(words)
 }
 
-/// The `PATH` a plist this code wrote gives the job.
-pub(super) fn plist_path_variable(text: &str) -> Option<String> {
+/// A variable that a plist this code wrote gives the job.
+pub(super) fn plist_variable(text: &str, name: &str) -> Option<String> {
     let variables = &text[text.find("<key>EnvironmentVariables</key>")?..];
     let variables = &variables[..variables.find("</dict>")?];
-    let after = &variables[variables.find("<key>PATH</key>")?..];
+    let after = &variables[variables.find(&format!("<key>{name}</key>"))?..];
     let start = after.find("<string>")? + "<string>".len();
     let end = after.find("</string>")?;
     Some(unescape(after.get(start..end)?))
@@ -234,11 +238,11 @@ mod system {
     use std::time::{Duration, Instant};
 
     use super::super::{
-        HelperCommand, Installed, InstalledCommand, Service, ServiceCommand, ServiceState,
+        HelperCommand, Installed, InstalledCommand, Job, Service, ServiceCommand, ServiceState,
     };
     use super::{
-        helper_label, helper_plist_text, label, parse_print, plist_arguments, plist_path_variable,
-        plist_text,
+        FROM_APP, helper_label, helper_plist_text, label, parse_print, plist_arguments,
+        plist_text, plist_variable,
     };
 
     /// `gui/<uid>`: the logged-in user's own domain.
@@ -366,7 +370,7 @@ mod system {
             // Stop it even when the file is gone already.
             bootout(&label(service))?;
             // The helper of an earlier update stays loaded once it has ended.
-            let _ = bootout(&helper_label(service));
+            let _ = bootout(&helper_label(service, Job::Update));
         }
         if !plist.exists() {
             return Ok(None);
@@ -415,7 +419,8 @@ mod system {
         Ok(Some(InstalledCommand {
             program,
             args: words,
-            path: plist_path_variable(&text).map(Into::into),
+            path: plist_variable(&text, "PATH").map(Into::into),
+            from_app: plist_variable(&text, FROM_APP).as_deref() == Some("1"),
         }))
     }
 
@@ -466,11 +471,12 @@ mod system {
 
     pub(in super::super) fn start_helper(
         service: &Service,
+        job: Job,
         command: &HelperCommand,
     ) -> io::Result<()> {
-        let label = helper_label(service);
+        let label = helper_label(service, job);
         let home = std::env::var("HOME").ok();
-        let text = helper_plist_text(service, command, home.as_deref())?;
+        let text = helper_plist_text(service, job, command, home.as_deref())?;
         if let Some(log) = &command.log
             && let Some(dir) = log.parent()
         {
@@ -487,8 +493,8 @@ mod system {
         loaded
     }
 
-    pub(in super::super) fn stop_helper(service: &Service) -> io::Result<()> {
-        bootout(&helper_label(service))
+    pub(in super::super) fn stop_helper(service: &Service, job: Job) -> io::Result<()> {
+        bootout(&helper_label(service, job))
     }
 
     pub(in super::super) fn lingers() -> Option<bool> {
@@ -511,6 +517,7 @@ mod tests {
             log: Some(PathBuf::from(
                 "/Users/a b/Library/Application Support/zerohead/logs/zerohead.log",
             )),
+            from_app: false,
         }
     }
 
@@ -526,7 +533,12 @@ mod tests {
             text.contains("<key>Label</key>\n\t<string>app.zerohead.zerohead</string>"),
             "{text}"
         );
-        assert_eq!(helper_label(&service), "app.zerohead.zerohead.update");
+        for (job, label) in [
+            (Job::Update, "app.zerohead.zerohead.update"),
+            (Job::Remove, "app.zerohead.zerohead.remove"),
+        ] {
+            assert_eq!(helper_label(&service, job), label);
+        }
         assert!(
             text.contains("<string>/Users/a b/.local/bin/zerohead</string>"),
             "{text}"
@@ -540,13 +552,21 @@ mod tests {
             "{text}"
         );
         assert_eq!(
-            plist_path_variable(&text).as_deref(),
+            plist_variable(&text, "PATH").as_deref(),
             Some("/Users/a b/.local/bin:/usr/bin")
         );
         assert_eq!(
-            plist_path_variable(&text.replace("<key>PATH</key>", "<key>NOPE</key>")),
+            plist_variable(&text.replace("<key>PATH</key>", "<key>NOPE</key>"), "PATH"),
             None
         );
+        // Only the app's own install says so.
+        assert_eq!(plist_variable(&text, FROM_APP), None);
+        let app = ServiceCommand {
+            from_app: true,
+            ..command(&["serve"])
+        };
+        let app = plist_text(&service, &app, None).unwrap();
+        assert_eq!(plist_variable(&app, FROM_APP).as_deref(), Some("1"));
         assert!(
             text.contains("<key>ZEROHEAD_SERVICE_NAME</key>\n\t\t<string>zerohead</string>"),
             "{text}"
@@ -623,6 +643,7 @@ mod tests {
     fn the_helper_runs_once_with_its_settings() {
         let text = helper_plist_text(
             &Service::new("zerohead", false).unwrap(),
+            Job::Update,
             &HelperCommand {
                 program: PathBuf::from("/Users/a/.local/bin/.zerohead.previous"),
                 args: vec![OsString::from("update"), OsString::from("--finish")],
@@ -663,7 +684,7 @@ mod tests {
             log: None,
         };
         let test = Service::new("zerohead-t_1", true).unwrap();
-        let text = helper_plist_text(&test, &helper, Some("/tmp/home")).unwrap();
+        let text = helper_plist_text(&test, Job::Update, &helper, Some("/tmp/home")).unwrap();
         assert!(
             text.contains("<string>app.zerohead.zerohead-t_1.update</string>"),
             "{text}"
@@ -674,7 +695,7 @@ mod tests {
         );
         assert!(text.contains("<key>PATH</key>"), "{text}");
         let real = Service::new("zerohead", false).unwrap();
-        let text = helper_plist_text(&real, &helper, Some("/Users/a")).unwrap();
+        let text = helper_plist_text(&real, Job::Update, &helper, Some("/Users/a")).unwrap();
         assert!(!text.contains("<key>HOME</key>"), "{text}");
     }
 
