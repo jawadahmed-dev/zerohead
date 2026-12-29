@@ -2,7 +2,6 @@
 
 package app.zerohead.mobile.account
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,7 +22,6 @@ import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.runs
 import app.zerohead.mobile.data.tasks
-import app.zerohead.mobile.desktop.AccountGate
 import app.zerohead.mobile.desktop.CarriedServer
 import app.zerohead.mobile.desktop.Commands
 import app.zerohead.mobile.desktop.Desk
@@ -35,21 +33,20 @@ import app.zerohead.mobile.desktop.GivenFiles
 import app.zerohead.mobile.desktop.Keys
 import app.zerohead.mobile.desktop.LocalFinder
 import app.zerohead.mobile.desktop.Os
-import app.zerohead.mobile.desktop.Place
 import app.zerohead.mobile.desktop.Programs
 import app.zerohead.mobile.desktop.SignedIn
 import app.zerohead.mobile.desktop.privateFolder
 import app.zerohead.mobile.desktop.scrollLast
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.removal.AppPlace
+import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
 import app.zerohead.mobile.removal.Runner
 import app.zerohead.mobile.removal.Said
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.screens.TableComputer
 import app.zerohead.mobile.screens.TestPhone
-import app.zerohead.mobile.screens.data.AccountData
 import app.zerohead.mobile.screens.data.ChosenFile
-import app.zerohead.mobile.screens.data.DataAccount
 import app.zerohead.mobile.screens.data.ThisComputer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -111,6 +108,9 @@ class JourneysEndToEndTest {
         val folder = privateFolder(user.resolve(".config/zerohead-trial"))
         val approval = "the one for $name"
 
+        /** The app's own file, for the service that looks whether the app is still there. */
+        val image: Path = Files.createFile(user.resolve("zerohead.AppImage"))
+
         /** As the app reaches it, for what a test looks up. Only once there is one. */
         val server by lazy { world.zeroheadAt(name, home, agent) }
     }
@@ -122,21 +122,6 @@ class JourneysEndToEndTest {
     private class Answers(private val real: DesktopComputer, private val file: Path?) : ThisComputer by real {
         override suspend fun target(place: String, name: String): ChosenFile? = file?.let { real.chosenFile(place, it) }
         override suspend fun source(place: String): ChosenFile? = file?.let { real.chosenFile(place, it) }
-    }
-
-    /** `SignedIn` has no `data` yet. With feature/shared-account it has this very one, and then this class goes. */
-    private class WithData(private val gate: SignedIn) : AccountGate {
-        override val others: List<Place> get() = gate.others
-        override val manage get() = gate.manage
-        override val owner get() = gate.owner
-        override val data: DataAccount? get() = gate.data ?: gate.owner?.let { AccountData(it.account, it.platform.beside) }
-        override fun repair(place: Place) = gate.repair(place)
-
-        @Composable
-        override fun Gate(here: Place?, app: @Composable () -> Unit) = gate.Gate(here, app)
-
-        @Composable
-        override fun Background(desk: Desk) = gate.Background(desk)
     }
 
     private class Window(val pc: Pc, val gate: SignedIn, val state: DesktopState) {
@@ -173,17 +158,17 @@ class JourneysEndToEndTest {
                 val desk = Desk(Keys(mac = false), GivenFiles(), platform.settings, computer = Answers(computer, file))
                 val state = DesktopState(LocalFinder(pc.home, Os.LINUX, Programs.Real), platform.settings)
                 val installs = Commands { command, _ -> said(command).let { Commands.Printed(checkNotNull(it.number("code")).toInt(), it.text("out").orEmpty()) } }
-                val gate = SignedIn(platform, state, CarriedServer(pc.packed.resolve("zerohead"), Os.LINUX, installs) { error("nobody opens $it") })
+                // `AppRecord.find` knows an app only where an installer put it. This one is a file that stays.
+                val gate = SignedIn(platform, state, CarriedServer(pc.packed.resolve("zerohead"), Os.LINUX, installs) { error("nobody opens $it") }, onSetUp = { AppRecord.write(pc.home, AppPlace(1, "appimage", pc.image.toString())) })
                 window = Window(pc, gate, state)
-                val shown = WithData(gate)
                 runDesktopComposeUiTest(1100, 800) {
                     val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 28)
                     setContent {
                         phone.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
                         val here = rememberCoroutineScope()
                         SideEffect { window.scope = here }
-                        DesktopBackground(desk, state, shown)
-                        CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, shown, Dispatchers.Unconfined) }
+                        DesktopBackground(desk, state, gate)
+                        CompositionLocalProvider(LocalDensity provides Density(1f)) { DesktopApp(platform, desk, state, gate, Dispatchers.Unconfined) }
                     }
                     try {
                         phone.test(window)
@@ -272,9 +257,6 @@ class JourneysEndToEndTest {
             confirms(at)
             comes("this computer to be set up", 2.minutes) { at.gate.step == null }
             assertNull(at.gate.trouble)
-            // Which one is asked only when the account has others.
-            comes("the computer", 60.seconds) { has("Start with one bot") || presses("This computer") }
-            if (presses("This computer") && !has("Start with one bot")) press("This computer")
         }
 
         /** The tool, the company and the bot, until it has said its first words. */
@@ -299,6 +281,12 @@ class JourneysEndToEndTest {
             type("Message Ada", words)
             soon("Send")
             meanwhile("an answer to “$words”") { later("an answer to “$words”", 60.seconds) { at.pc.server.answers() == before + 1 } }
+        }
+
+        /** The first one is in the sidebar. A chat has its own beside it. */
+        fun TestPhone.opensSettings() {
+            pressFirst("Settings")
+            shows("Theme, run limits")
         }
 
         fun TestPhone.opensAda() {
@@ -603,7 +591,7 @@ class JourneysEndToEndTest {
             setsUp(at)
             startsWithABot()
             letsIn(at, phone, mayApprove = true)
-            soon("Settings")
+            opensSettings()
             scrollLast("Save everything to a file…")
             soon("Save everything to a file…")
             soon("Choose a place…")
@@ -683,7 +671,7 @@ class JourneysEndToEndTest {
         val pc = pc("Office PC")
         val phone = does { device("Pixel 9") }
         fun TestPhone.asksToRemove() {
-            soon("Settings")
+            opensSettings()
             scrollLast("Remove zerohead from this computer…")
             soon("Remove zerohead from this computer…")
             shows("This computer is also taken off your account, ${world.email}.")

@@ -342,12 +342,12 @@ export class Homes {
         reject(error);
       };
       socket.on("error", fail);
-      socket.on("open", () => socket.send(JSON.stringify({ id: 1, method: "auth.login", params: { token } })));
+      socket.on("open", () => socket.send(JSON.stringify({ id: "login", method: "auth.login", params: { token } })));
       socket.on("message", (data) => {
-        const said = JSON.parse(data.toString()) as { id?: number; ok?: boolean; result?: unknown; error?: unknown };
+        const said = JSON.parse(data.toString()) as { id?: string; ok?: boolean; result?: unknown; error?: unknown };
         if (said.id === undefined) return;
-        if (!said.ok) return fail(new Error(`${said.id === 1 ? "auth.login" : method}: ${JSON.stringify(said.error)}`));
-        if (said.id === 1) return socket.send(JSON.stringify({ id: 2, method, params }));
+        if (!said.ok) return fail(new Error(`${said.id === "login" ? "auth.login" : method}: ${JSON.stringify(said.error)}`));
+        if (said.id === "login") return socket.send(JSON.stringify({ id: "call", method, params }));
         clearTimeout(over);
         socket.close();
         resolve(said.result);
