@@ -84,4 +84,14 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 
 A second model compared the three verifiers byte for byte and found that they agree, and that `P256.kt` is right for every key it can see. It named the forged number as well. From it come the check of `account_id` and `service` by N, explicit bounds for signatures and offers, and bounds where Kotlin writes an entry. It also noted that the waiting times and notices of **Start again** depend on an honest Connect. That is so, and it is why computers never take a new list by themselves.
 
-Not reviewed yet: the code of the routes and of the computer's side, key storage on each system, and the verifiers on a real iPhone and Android phone.
+**The code of Connect** was reviewed after that, and its fixes once more. No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
+
+- One account cannot hold up another one's waiting restart or deletion.
+- A new password ends every sign-in, request, reserved computer, waiting restart and waiting deletion of the account. Its code belongs to the request that asked for it, so nobody else can use it up.
+- Removing a device, recovery and Start again end the other sign-ins. Listed devices keep working with their own credential.
+- Sign-in, codes, requests and computers have limits that a stranger cannot use to lock the owner out.
+- An app joins a computer in the list only when that computer says that the app is on it.
+- Every computer in the list counts, plus every app without one. A list has at most 1,000 entries.
+- A plain `401` never makes a device, a computer or a command forget its keys.
+
+Not reviewed yet: the computer's side (being done), key storage on each system, and the verifiers on a real iPhone and Android phone.
