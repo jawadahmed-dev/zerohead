@@ -320,31 +320,31 @@ class KeyboardTest {
             "TeamScreen.kt: team?.name ?: \"New team\"" to "Design",
             "SecretListEditor.kt: spec.label" to "Environment",
             "ChatDialogs.kt: title" to "Rename thread",
-            "ChatEntries.kt: if (ask.kind == \"run_limit\") \"Continue?\" else \"Answer “$selected”?\"" to "Answer “Matt”\\?",
+            "ChatEntries.kt: if (ask.kind == \"run_limit\") \"Continue?\" else \"Answer “\$selected”?\"" to "Answer “Matt”\\?",
             "BotPanel.kt: file.path" to "memory\\.md",
-            "HomeSheets.kt: if (about.scope == \"company\") \"Raise the company budget\" else \"Raise ${about.name}'s budget\"" to "Raise the company budget",
+            "HomeSheets.kt: if (about.scope == \"company\") \"Raise the company budget\" else \"Raise \${about.name}'s budget\"" to "Raise the company budget",
             "SkillFolders.kt: when (mode) { \"import\" -> \"Import skills\"; \"link\" -> \"Link folder\"; else -> \"Skill sources\" }" to "Link folder",
             "RoutineScreens.kt: label" to "What to do",
-            "ProjectScreens.kt: editing?.let { \"Edit ${it.name}\" } ?: \"New project\"" to "New project",
-            "BudgetsScreen.kt: \"${if (budget == null) \"" to "Set budget: Kit",
+            "ProjectScreens.kt: editing?.let { \"Edit \${it.name}\" } ?: \"New project\"" to "New project",
+            "BudgetsScreen.kt: \"\${if (budget == null) \"" to "Set budget: Kit",
             "NewTaskScreen.kt: if (firstParent == null) \"New task\" else \"New subtask\"" to "New task",
             "ApproveSheet.kt: approval.title.trim().ifEmpty { \"Approve this request?\" }" to "Send the order to the supplier",
-            "ConnectorTriggers.kt: if (trigger == null) \"Add a trigger\" else \"Edit ${trigger.name}\"" to "Add a trigger",
-            "ConnectorsScreen.kt: if (connector == null) \"Sign in to ${app.name}\" else \"Sign in to ${app.name} again\"" to "Sign in to ClickUp",
+            "ConnectorTriggers.kt: if (trigger == null) \"Add a trigger\" else \"Edit \${trigger.name}\"" to "Add a trigger",
+            "ConnectorsScreen.kt: if (connector == null) \"Sign in to \${app.name}\" else \"Sign in to \${app.name} again\"" to "Sign in to ClickUp",
             "ConnectorsScreen.kt: if (connector == null) \"Any other MCP server\" else \"Edit connector\"" to "Edit connector",
         ).mapValues { Regex(it.value) }
 
         /** Dialogs the walk does not open, with why. */
         val NOT_WALKED = mapOf(
-            "NewAgentScreen.kt: \"Meet ${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
+            "NewAgentScreen.kt: \"Meet \${agent.name}\"" to "Only after an agent was made, which the walk does not do. `MobileTeamScreensTest` has it.",
             "FallbackLine.kt: \"Add paid fallback?\"" to "Only after a paid model was chosen and saved in Fallback models, which is walked.",
             "ChatDialogs.kt: \"Find in this chat\"" to "Only on a phone. A window has a bar over the messages.",
-            "ChatAsked.kt: \"What $bot asked $name\"" to "Only on a phone and in a narrow window. Else the work stands beside the chat, and the walk goes through that.",
+            "ChatAsked.kt: \"What \$bot asked \$name\"" to "Only on a phone and in a narrow window. Else the work stands beside the chat, and the walk goes through that.",
             "Frame.kt: if (paired) \"Forget this computer?\" else \"Sign out?\"" to "Only on a phone. The window's own is in `SignedInTest`.",
             "MemoryReviewScreen.kt: \"Change diff\"" to "Only on a phone. In a window it stands beside the list.",
             "MemoryReviewScreen.kt: \"Review change\"" to "Only on a phone and in a narrow window. Else it stands beside the list.",
             "GraphScreen.kt: \"Filters\"" to "Only on a phone. In a window they stand beside the map.",
-            "RemoteAccessCard.kt: \"Refuse ${device.name}?\"" to "Only for the device in use, which through the relay is a phone.",
+            "RemoteAccessCard.kt: \"Refuse \${device.name}?\"" to "Only for the device in use, which through the relay is a phone.",
         )
     }
 }
