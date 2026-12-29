@@ -191,6 +191,7 @@ private fun ProtectScreen(account: Account, platform: Platform, entering: Enteri
             Confirmation.SCREEN_LOCK -> Head("Confirm that it is you", "zerohead asks for your fingerprint, your face or your screen lock before it lets another device in.")
             else -> Head("Confirm with ${step.with.words}", "zerohead asks for ${step.with.words} before it lets another device in.")
         }
+        if (step.with == Confirmation.WINDOWS_HELLO) Note("Windows asks for your face, your finger or your PIN.")
         if (step.with != Confirmation.SCREEN_LOCK) Note("Say no whenever it asks and you did not just press something in zerohead.")
         if (step.with == Confirmation.PASSWORD) Note("If you forget it, this computer has to be removed and approved again by another trusted device, or with your recovery code.")
         step.words?.let { Alert(it) }
