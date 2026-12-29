@@ -803,7 +803,7 @@ mod tests {
     }
 
     /// Not another disk, and so the same number. Only root can make one, so this passes where the
-    /// person who runs the tests cannot become root without a password.
+    /// person who runs the tests cannot become root without a password, but never on GitHub.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_folder_that_is_mounted_inside_is_left_with_all_that_is_in_it() {
@@ -816,6 +816,8 @@ mod tests {
             "sudo",
             &[&mount[..], &[mine.as_ref(), at.as_ref()]].concat(),
         ) {
+            // GitHub's computers let everybody.
+            assert!(std::env::var_os("GITHUB_ACTIONS").is_none());
             return;
         }
         let left = delete(&place.data());
