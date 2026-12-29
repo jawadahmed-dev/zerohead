@@ -959,7 +959,7 @@ class SignedInTest {
     @Test
     fun aComputerThatIsStillInAnotherAccountCanBeAddedAfterAYes() = world {
         val pc = LocalZerohead(service, "server-a", "Laptop")
-        val before = World()
+        val before = World(drawn)
         try {
             val owner = before.phone()
             before.does {

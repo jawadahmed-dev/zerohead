@@ -68,7 +68,7 @@ class CarriedServerTest {
         val steps = mutableListOf<UpdateStep>()
         val out = "0.42.0 is available.\nAsked the zerohead service to update. It goes on if you stop waiting (Ctrl-C).\nChecking for a release.\nDownloading 0.42.0.\nWaiting for the runs going to end before updating to 0.42.0. New runs wait.\nRestarting zerohead to finish the update to 0.42.0.\nUpdated to 0.42.0.\n"
         server(Os.LINUX, Commands.Printed(0, out)).update(older) { steps += it }
-        assertEquals(UpdateStep.entries, steps)
+        assertEquals(UpdateStep.entries.toList(), steps.toList())
         assertEquals(listOf("/bin/zerohead", "--home", "/data", "update"), asked.single())
         for ((said, words) in listOf<Pair<Commands.Printed?, String>>(
             Commands.Printed(0, "Up to date.\n") to "It found no newer version for this computer yet.",
