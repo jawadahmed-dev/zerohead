@@ -86,7 +86,7 @@ fn homes() -> Result<Vec<PathBuf>> {
 /// zerohead's own database, of this version or another one: it has the tables of its first version.
 fn has_database(folder: &Path) -> bool {
     let file = folder.join(DATABASE);
-    let tables = || -> rusqlite::Result<usize> {
+    let tables = || -> rusqlite::Result<i64> {
         Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)?.query_row(
             "SELECT count(*) FROM sqlite_master WHERE type = 'table'
              AND name IN ('companies', 'devices', 'pairing_codes', 'settings')",
