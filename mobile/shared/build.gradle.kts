@@ -86,6 +86,8 @@ tasks.withType<Test>().configureEach {
     // The tests read what the app has to agree with: the vectors, contract/ and the tokens.
     val repo = rootDir.parentFile
     systemProperty("zerohead.repo", repo.path)
+    // With the real programs a window is open for as long as a person needs it, and not for the minute of a small test.
+    if (providers.environmentVariable("ZEROHEAD_LIVE_STAGE").isPresent) systemProperty("kotlinx.coroutines.test.default_timeout", "10m")
     // On GitHub a line for each test: a run in which none ends any more is stopped (branch-tests.yml).
     if (System.getenv("CI") != null) testLogging { events("passed", "failed", "skipped") }
     inputs.dir(repo.resolve("connect/protocol/vectors")).withPathSensitivity(PathSensitivity.RELATIVE)

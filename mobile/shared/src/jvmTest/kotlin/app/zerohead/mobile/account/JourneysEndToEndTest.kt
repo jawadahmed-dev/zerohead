@@ -161,8 +161,7 @@ class JourneysEndToEndTest {
                 // `AppRecord.find` knows an app only where an installer put it. This one is a file that stays.
                 val gate = SignedIn(platform, state, CarriedServer(pc.packed.resolve("zerohead"), Os.LINUX, installs) { error("nobody opens $it") }, onSetUp = { AppRecord.write(pc.home, AppPlace(1, "appimage", pc.image.toString())) })
                 window = Window(pc, gate, state)
-                // A window is open for as long as a person needs it, and not for the minute a small test gets.
-                runDesktopComposeUiTest(1100, 800, testTimeout = 10.minutes) {
+                runDesktopComposeUiTest(1100, 800) {
                     val phone = TestPhone(this, TableComputer(emptyMap()), 1f, 1100, finger = 28)
                     setContent {
                         phone.backs = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
