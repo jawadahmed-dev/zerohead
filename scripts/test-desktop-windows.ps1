@@ -89,6 +89,36 @@ if (Test-Path $app) { $problems += "The login repair brings back an app that was
 Remove-ItemProperty $once 'zerohead-repair' -ErrorAction SilentlyContinue
 Remove-Item $left,$app -Recurse -Force -ErrorAction SilentlyContinue
 
+# The person presses Uninstall in Windows Settings, and then "Keep it" (Esc) in the app's own question.
+Run-App $setup '/S'
+Add-Type -AssemblyName System.Windows.Forms
+$shell = New-Object -ComObject WScript.Shell
+$asked = $false
+Start-Process "$app\uninstall.exe"
+$answered = Until 180 {
+    $open = Get-Process zerohead-desktop -ErrorAction SilentlyContinue
+    $window = $open | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($window) {
+        $script:asked = $true
+        if ($shell.AppActivate($window.Id)) { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') }
+        Start-Sleep -Milliseconds 700
+    }
+    $asked -and !$open
+}
+Write-Host "The app asked: $asked. It was answered: $answered"
+if ($answered -and (Until 30 { !(Test-Path "$app\zerohead-desktop.exe") })) { $problems += 'The person said Keep it, and the app was taken away all the same' }
+Get-Process zerohead-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process | Where-Object { $_.Path -like "$env:TEMP\~nsu*" } | Stop-Process -Force
+
+# A browser that was opened from the app stands in the folder the app stands in, and keeps it from being moved.
+Run-App $setup '/S'
+$folder = $shell.CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\zerohead.lnk").WorkingDirectory
+Write-Host "The app starts in $folder"
+$browser = Start-Process ping.exe '-n 90 127.0.0.1' -WorkingDirectory $folder -PassThru -WindowStyle Hidden
+try { Rename-Item $app 'moved'; Rename-Item "$env:LOCALAPPDATA\Programs\moved" 'zerohead-desktop' }
+catch { $problems += 'No update can be put in place while a program is open that was started from the app' }
+$browser.Kill(); $browser.WaitForExit()
+
 # The app does not start any more. Windows Settings, Apps, Uninstall is what is left to the person.
 Run-App $setup '/S'
 Copy-Item "$env:SystemRoot\System32\where.exe" "$app\zerohead-desktop.exe" -Force
