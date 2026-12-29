@@ -21,6 +21,9 @@ interface ServerSetUp {
 
     /** Whether Git is there now. */
     suspend fun hasGit(): Boolean
+
+    /** Neither a service nor a program of zerohead is on this computer, so nobody can start it. False when that is not sure. */
+    suspend fun isGone(): Boolean = false
 }
 
 class SetUp(val hasGit: Boolean)

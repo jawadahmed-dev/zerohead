@@ -93,6 +93,9 @@ interface BrowserSignIn {
  */
 class HostOffer(val serverId: String, val hostKey: ByteArray, val epoch: Long, val name: String, val platform: String, val computerId: String? = null)
 
+/** Where a data folder stands in a list, and the server in it now. After a restore that is another server than the one in the list. */
+class OwnPlace(val computerId: String, val serverId: String)
+
 /** The zerohead on this computer, over the local connection (`plan/61-build-plan.md` §2). */
 interface ServerBeside {
     /**
@@ -112,6 +115,9 @@ interface ServerBeside {
      * proves that the first list of an older account is made by its owner (PROTOCOL.md §18.3).
      */
     suspend fun linkCredential(service: String): String? = null
+
+    /** `account.status`: the place that its data folder has in this list, or null when it goes by another one or by none. */
+    suspend fun ownPlace(accountId: String, listId: Hex): OwnPlace?
 
     /**
      * `account.trust_new_list`: the person at this computer lets this account and this list use what is here.

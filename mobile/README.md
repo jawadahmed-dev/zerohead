@@ -52,6 +52,7 @@ It is called "zerohead trial" while it stands beside today's app, with a folder 
 | Only the desktop app's | `./gradlew :shared:jvmTest --tests '*mobile.desktop.*'` |
 | The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root. For the managed browser stage first run `pnpm --dir site install --frozen-lockfile` and `pnpm --dir site exec playwright install chromium` |
 | Accounts from end to end: the apps' account code, `zerohead serve` with its commands, and the real service | `pnpm --dir connect interop:accounts`, or with the beginning of a step's name, such as `step07` |
+| The whole way of a person, with the desktop app's own screens, a real background service and the last releases (Linux with `systemd --user`) | `pnpm --dir connect interop:accounts journey`, or one of them, such as `journey3` |
 | A real service and computer to try an app on | `pnpm --dir connect interop:mobile --hold`, then build with `-Pzerohead.connectUrl=<the address it prints>` and run `adb reverse tcp:<port> tcp:<port>` |
 | Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosSimulatorArm64` |
 
