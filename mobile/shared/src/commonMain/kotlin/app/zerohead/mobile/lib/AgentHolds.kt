@@ -9,7 +9,7 @@ import app.zerohead.mobile.model.Task
 enum class HoldPlace { SPENDING, USAGE, RUNS, PROJECTS }
 
 /** [ends] is what ends it, and [place] where, with the [words] of the way there. One that ends by itself does not need the owner. */
-class HoldNote(val title: String, val ends: String, val place: HoldPlace, val words: String, val needsYou: Boolean = false)
+class HoldNote(val title: String, val ends: String, val place: HoldPlace, val words: String, val needsYou: Boolean = false, /** Spending says it too. */ val spending: Boolean = place == HoldPlace.SPENDING)
 
 private fun budgetName(scope: String?, monthly: String) = when (scope) {
     "company" -> "the company ${monthly}budget"
@@ -36,7 +36,7 @@ fun agentHolds(agent: Agent, now: Long): List<HoldNote> {
             "budget_reserved" -> HoldNote(
                 "Waiting for a running run to finish under ${budgetName(hold.scope, "")}.",
                 "No action needed. This agent starts once a run in progress records its cost or finishes, if the limit still allows it.",
-                HoldPlace.RUNS, "See running runs",
+                HoldPlace.RUNS, "See running runs", spending = true,
             )
             "usage_exhausted" -> hold.resetsAt?.takeIf { it > now }?.let {
                 HoldNote(
@@ -57,7 +57,7 @@ fun agentHolds(agent: Agent, now: Long): List<HoldNote> {
                 "Assign this agent's work to a project using Docker or SSH, or turn off the low-trust sandbox rule in Settings.",
                 HoldPlace.PROJECTS, "Open projects", needsYou = true,
             )
-            else -> HoldNote("Held: ${hold.type.replace('_', ' ')}.", "zerohead starts no run for this agent until that ends.", HoldPlace.RUNS, "See recent runs", needsYou = true)
+            else -> HoldNote("Held: ${hold.type.replace('_', ' ')}.", "zerohead starts no run for this agent until that ends.", HoldPlace.RUNS, "See recent runs", needsYou = true, spending = true)
         }
     }
     val usage = agent.usageLimitedUntil?.takeIf { it > now && typed.none { note -> note.place == HoldPlace.USAGE } }?.let {

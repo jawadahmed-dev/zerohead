@@ -232,4 +232,13 @@ class WorkScreensTest {
         enter()
         see("Edit Website")
     }
+
+    @Test
+    fun spendingSaysWhatHoldsAnAgent() {
+        val held = OFFICE.getValue("agents.list").replaceFirst("\"id\":\"a1\"", "\"id\":\"a1\",\"holds\":[{\"type\":\"budget_reached\",\"scope\":\"agent\"}]")
+        openDesk(OFFICE + ("agents.list" to held)) {
+            place("Spending")
+            see("Held by this agent's monthly budget. No new run starts for this agent. This ends when the month rolls over")
+        }
+    }
 }

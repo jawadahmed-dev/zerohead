@@ -112,7 +112,7 @@ fun BudgetsScreen(here: Here) {
                 val ofAgent: @Composable (Agent) -> Unit = { agent ->
                     BudgetCard(agent.name, current.budgets.find { it.agentId == agent.id }, all.filter { it.agentId == agent.id }, "priced",
                         "No budget of its own." + if (companyBudget != null) " The company budget still applies." else "",
-                        open = { here.go(AgentRoute(agent.id)) }, holds = agent.holds.map { it.type }) {
+                        open = { here.go(AgentRoute(agent.id)) }, holds = agent.holds.map { it.type }, notes = agentHolds(agent, here.all.now).filter { it.spending }) {
                         editing = BudgetSubject("agent", agent.id, agent.name, agent.name)
                     }
                 }
@@ -164,7 +164,7 @@ fun BudgetsScreen(here: Here) {
 private fun BudgetCard(
     title: String, budget: Budget?, rows: List<CostRow>, words: String, without: String,
     company: Boolean = false, team: Boolean = false, open: (() -> Unit)? = null,
-    holds: List<String> = emptyList(), edit: () -> Unit,
+    holds: List<String> = emptyList(), notes: List<HoldNote> = emptyList(), edit: () -> Unit,
 ) {
     val total = totalCosts(rows)
     val spent = "${if (total.countedE7 == 0L && total.hasUnpriced) "no priced usage" else money(total.countedE7)} $words"
@@ -188,7 +188,7 @@ private fun BudgetCard(
             else PlainButton(act, named, icon = if (budget == null) Lucide.Plus else Lucide.Pencil, onClick = edit)
         }
         if (budget == null) Note(without) else BudgetProgress(budget, total.countedE7)
-        HoldWords(holds)
+        for (hold in notes) Alert("${hold.title} ${hold.ends}", tone = AlertTone.WARNING)
     }
     Card(Modifier.padding(bottom = 10.dp)) {
         if (open == null) Text(title, style = Zh.type.body.copy(fontWeight = FontWeight(650))) else TextLink(title, onClick = open)
