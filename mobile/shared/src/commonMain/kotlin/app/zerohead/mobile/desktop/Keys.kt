@@ -68,6 +68,7 @@ enum class Shortcut(val part: String, val label: String, val everywhere: Boolean
     CARD_LEFT("The board", "Move the card one column to the left", false, Chord(Key.DirectionLeft, "←", alt = true)),
     CARD_RIGHT("The board", "Move the card one column to the right", false, Chord(Key.DirectionRight, "→", alt = true)),
 
+    MENU("Lists and edges", "What can be done with it", false, Chord(Key.F10, "F10", shift = true)),
     UP("Lists and edges", "The one above", false, Chord(Key.DirectionUp, "↑")),
     DOWN("Lists and edges", "The one below", false, Chord(Key.DirectionDown, "↓")),
     PICK("Lists and edges", "Choose it", false, Chord(Key.Enter, "Enter"), Chord(Key.NumPadEnter, "Enter"), Chord(Key.Tab, "Tab")),
