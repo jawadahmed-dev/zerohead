@@ -1,13 +1,16 @@
 //! Answers the app's requests one after the other.
 
 use std::io::{self, Read, Write};
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use p256::ecdsa::SigningKey;
 use zeroize::Zeroizing;
 
 use crate::file::{self, Bytes, Key, KeyFile, Protection, Tries};
 use crate::password::{self, Cost};
+use crate::sealed;
 use crate::protocol::{
     self, Answer, Detail, Extra, Failure, KeyStatus, Kind, Lines, MAX_LINE, Request, Signature, Way,
 };
@@ -29,7 +32,8 @@ pub(crate) trait SystemKeys {
     /// Whether the system still has its part of this key, as far as it says so without a prompt.
     fn check(&self, protection: &Protection) -> Result<(), Failure>;
 
-    fn create(&self, window: Option<u64>) -> Result<KeyFile, Failure>;
+    /// Gives the key itself too, unless the system keeps it.
+    fn create(&self, window: Option<u64>) -> Result<(KeyFile, Option<SigningKey>), Failure>;
 
     /// Asks the person once and signs all messages.
     fn sign(
@@ -48,6 +52,26 @@ pub(crate) struct Helper<'a> {
     system: Option<&'a dyn SystemKeys>,
     cost: Cost,
     now: fn() -> u64,
+    fresh: Fresh,
+    fresh_for: Duration,
+}
+
+/// The one exception to "every signature asks": a key that the person has just made may sign once
+/// more without a second question, because the first entry of a new list follows at once. It is in
+/// this process only, for the very next request, and wiped (as [`SigningKey`] does when it is
+/// dropped) by that request, whatever it is, or after [`FRESH_FOR`].
+type Fresh = Arc<Mutex<Option<FreshKey>>>;
+
+const FRESH_FOR: Duration = Duration::from_secs(120);
+
+struct FreshKey {
+    file: PathBuf,
+    key: SigningKey,
+    made: u64,
+}
+
+fn take(fresh: &Fresh) -> Option<FreshKey> {
+    fresh.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 /// Where a password comes from when one is needed.
@@ -63,6 +87,8 @@ impl<'a> Helper<'a> {
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |time| time.as_secs())
             },
+            fresh: Fresh::default(),
+            fresh_for: FRESH_FOR,
         }
     }
 
@@ -79,6 +105,7 @@ impl<'a> Helper<'a> {
                     return Err(error);
                 }
             };
+            let fresh = take(&self.fresh);
             let answer = match serde_json::from_slice::<Request>(&line) {
                 Ok(request) => {
                     let id = request.id();
@@ -91,7 +118,7 @@ impl<'a> Helper<'a> {
                             Err(_) => Err(Failure::Failed(Detail::BadPassword)),
                         }
                     };
-                    match self.answer(&request, &mut ask) {
+                    match self.answer(&request, fresh, &mut ask) {
                         Ok(result) => Answer::ok(id, result),
                         Err(failure) => Answer::failure(Some(id), &failure),
                     }
@@ -102,15 +129,32 @@ impl<'a> Helper<'a> {
         }
     }
 
-    fn answer(&self, request: &Request, ask: AskPassword<'_>) -> Result<Extra, Failure> {
+    fn answer(
+        &self,
+        request: &Request,
+        fresh: Option<FreshKey>,
+        ask: AskPassword<'_>,
+    ) -> Result<Extra, Failure> {
         if !request.valid() {
             return Err(Failure::Failed(Detail::BadRequest));
         }
         match request {
             Request::Status { file, .. } => Ok(self.status(file.as_deref())),
             Request::Create {
-                file, way, window, ..
-            } => self.create(file, *way, *window, ask),
+                file,
+                way,
+                window,
+                sign_once,
+                ..
+            } => {
+                let (created, key) = self.create(file, *way, *window, ask)?;
+                let key = key.filter(|_| *sign_once);
+                Ok(Extra::Created {
+                    public_key: created.public_key,
+                    way: created.way,
+                    sign_once: key.map(|key| self.keep(file, key)).is_some(),
+                })
+            }
             Request::Sign {
                 file,
                 public_key,
@@ -123,7 +167,10 @@ impl<'a> Helper<'a> {
                     reason,
                     window: *window,
                 };
-                let signatures = self.sign(file, public_key, messages, &system, ask)?;
+                let signatures = match self.sign_fresh(fresh, file, public_key, messages) {
+                    Some(signatures) => signatures,
+                    None => self.sign(file, public_key, messages, &system, ask)?,
+                };
                 let signatures = signatures.iter().map(|one| Bytes(one.to_vec())).collect();
                 Ok(Extra::Signed { signatures })
             }
@@ -180,7 +227,7 @@ impl<'a> Helper<'a> {
         kind: Kind,
         window: Option<u64>,
         ask: AskPassword<'_>,
-    ) -> Result<Extra, Failure> {
+    ) -> Result<(Created, Option<SigningKey>), Failure> {
         // Asked for before the file is locked, because a person can take as long as they like.
         let password = match kind {
             Kind::System => None,
@@ -195,8 +242,11 @@ impl<'a> Helper<'a> {
         };
         let _lock = file::lock(path)?;
         free(path)?;
-        let (file, way) = match password {
-            Some(password) => (password::create(&password, self.cost)?, Way::Password),
+        let ((file, key), way) = match password {
+            Some(password) => {
+                let (file, key) = password::create(&password, self.cost)?;
+                ((file, Some(key)), Way::Password)
+            }
             None => {
                 let system = self.system.ok_or(Failure::Unavailable)?;
                 let way = system.way().ok_or(Failure::Unavailable)?;
@@ -208,10 +258,41 @@ impl<'a> Helper<'a> {
                 system.forget(&file.protection);
             }
         })?;
-        Ok(Extra::Created {
-            public_key: file.public_key,
-            way,
-        })
+        let public_key = file.public_key;
+        Ok((Created { public_key, way }, key))
+    }
+
+    fn keep(&self, path: &Path, key: SigningKey) {
+        *self.fresh.lock().unwrap_or_else(PoisonError::into_inner) = Some(FreshKey {
+            file: path.to_owned(),
+            key,
+            made: (self.now)(),
+        });
+        let (fresh, time) = (Arc::clone(&self.fresh), self.fresh_for);
+        std::thread::spawn(move || {
+            std::thread::sleep(time);
+            // Another key can only be there when the app made two within the time. That one then
+            // asks a little early.
+            take(&fresh);
+        });
+    }
+
+    /// None when the person has to be asked.
+    fn sign_fresh(
+        &self,
+        fresh: Option<FreshKey>,
+        path: &Path,
+        expected: &Bytes,
+        messages: &[Bytes],
+    ) -> Option<Vec<Signature>> {
+        let fresh = fresh?;
+        // The clock on the wall too, because the timer stands still while a laptop sleeps.
+        let age = (self.now)().checked_sub(fresh.made)?;
+        let public_key = expected_key(&file::read(path).ok()?, expected).ok()?;
+        (fresh.file == path
+            && age < self.fresh_for.as_secs()
+            && sealed::public_key(&fresh.key) == public_key)
+            .then(|| sealed::sign(&fresh.key, messages))
     }
 
     fn sign(
@@ -283,6 +364,11 @@ impl<'a> Helper<'a> {
     }
 }
 
+struct Created {
+    public_key: Bytes,
+    way: Way,
+}
+
 /// A key is never written over: the trust list may still name it.
 fn free(path: &Path) -> Result<(), Failure> {
     match file::read(path) {
@@ -327,7 +413,6 @@ mod tests {
     use crate::enclave::{self, EnclaveKeys};
     use crate::hello::{self, HelloKeys};
     use crate::protocol::LABEL;
-    use crate::sealed;
 
     const CHEAP: Cost = Cost {
         memory_kib: 64,
@@ -655,6 +740,149 @@ mod tests {
         assert_eq!(desk.sign(Some(&keys), key, &[])["outcome"], "cancelled");
         // The same file on a computer with another system.
         assert_eq!(desk.sign(None, key, &[])["outcome"], "unavailable");
+    }
+
+    /// Runs a whole conversation in one process of the helper.
+    fn session(helper: &Helper<'_>, lines: &[String]) -> Vec<Value> {
+        let mut output = Vec::new();
+        helper
+            .serve((lines.join("\n") + "\n").as_bytes(), &mut output)
+            .unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Makes a key and gives the first answers of the requests that `then` makes for it.
+    fn after_making(
+        desk: &Desk,
+        helper: &Helper<'_>,
+        sign_once: bool,
+        then: impl Fn(&Value) -> Vec<Value>,
+    ) -> Vec<Value> {
+        let create = json!({
+            "id": 1, "command": "create", "file": desk.file(), "way": "password",
+            "sign_once": sign_once,
+        });
+        // The public key is not known before, so the lines after it are made while it reads.
+        struct Input<'a, F>(VecDeque<u8>, &'a RefCell<Vec<u8>>, Option<F>);
+        impl<F: FnOnce(&Value) -> Vec<Value>> Read for Input<'_, F> {
+            fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+                if self.0.is_empty()
+                    && let Some(then) = self.2.take()
+                {
+                    let said = self.1.borrow();
+                    let last = said.split(|&b| b == b'\n').rev().nth(1).unwrap();
+                    let made: Value = serde_json::from_slice(last).unwrap();
+                    for line in then(&made["public_key"]) {
+                        self.0.extend(line.to_string().bytes().chain([b'\n']));
+                    }
+                }
+                self.0.read(out)
+            }
+        }
+        struct Output<'a>(&'a RefCell<Vec<u8>>);
+        impl Write for Output<'_> {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.borrow_mut().write(bytes)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let said = RefCell::new(Vec::new());
+        let first = format!("{create}\n{RIGHT}\n");
+        helper
+            .serve(Input(first.bytes().collect(), &said, Some(then)), Output(&said))
+            .unwrap();
+        let said = said.into_inner();
+        let answers = said.split(|&b| b == b'\n').filter(|line| !line.is_empty());
+        answers
+            .skip(1)
+            .map(|line| serde_json::from_slice(line).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_new_key_signs_once_without_a_second_question() {
+        let helper = || {
+            let mut helper = Helper::new(None, CHEAP);
+            helper.now = || NOW.get();
+            helper
+        };
+        let asks = |answer: &Value| answer["need"] == "password";
+
+        let desk = Desk::new();
+        let answers = after_making(&desk, &helper(), true, |key| {
+            vec![desk.sign_request(key), desk.sign_request(key)]
+        });
+        assert_eq!(answers[0]["sign_once"], true);
+        assert!(signed(&answers[1], &answers[0]["public_key"]));
+        assert!(asks(&answers[2]), "the second signature");
+        // Another start of the program for the same key.
+        let request = desk.sign_request(&answers[0]["public_key"]).to_string();
+        assert!(asks(&session(&helper(), &[request])[0]));
+
+        let desk = Desk::new();
+        let answers = after_making(&desk, &helper(), false, |key| vec![desk.sign_request(key)]);
+        assert_eq!(answers[0]["sign_once"], false);
+        assert!(asks(&answers[1]), "only when the app wants it");
+
+        // Any other request ends it.
+        let desk = Desk::new();
+        let answers = after_making(&desk, &helper(), true, |key| {
+            vec![json!({"id": 5, "command": "status"}), desk.sign_request(key)]
+        });
+        assert!(asks(&answers[2]));
+
+        // By the clock on the wall.
+        let desk = Desk::new();
+        let answers = after_making(&desk, &helper(), true, |key| {
+            NOW.set(NOW.get() + 120);
+            vec![desk.sign_request(key)]
+        });
+        assert!(asks(&answers[1]));
+        let desk = Desk::new();
+        let answers = after_making(&desk, &helper(), true, |key| {
+            NOW.set(NOW.get() - 1);
+            vec![desk.sign_request(key)]
+        });
+        assert!(asks(&answers[1]), "the clock was put back");
+    }
+
+    #[test]
+    fn a_new_key_is_wiped_when_its_time_is_over() {
+        let desk = Desk::new();
+        let mut helper = Helper::new(None, CHEAP);
+        helper.fresh_for = Duration::from_millis(20);
+        let there = |helper: &Helper<'_>| helper.fresh.lock().unwrap().is_some();
+        helper.keep(&desk.file(), sealed::new_key());
+        assert!(there(&helper));
+        while there(&helper) {
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn windows_hello_makes_and_signs_with_the_two_prompts_of_making() {
+        let desk = Desk::new();
+        let hello = hello::tests::StandIn::default();
+        let keys = HelloKeys::new(hello.clone());
+        let helper = Helper::new(Some(&keys), CHEAP);
+        let (_, key) = helper
+            .create(&desk.file(), Kind::System, None, &mut || unreachable!())
+            .unwrap();
+        assert!(key.is_some());
+        // The chip of a Mac keeps its key, so it asks as always.
+        let desk = Desk::new();
+        let keys = EnclaveKeys::new(enclave::tests::StandIn::default());
+        let helper = Helper::new(Some(&keys), CHEAP);
+        let (_, key) = helper
+            .create(&desk.file(), Kind::System, None, &mut || unreachable!())
+            .unwrap();
+        assert!(key.is_none());
     }
 
     #[test]

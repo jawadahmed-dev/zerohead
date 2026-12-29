@@ -27,6 +27,8 @@
 // Only tests use it on other systems.
 #![cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 
+use p256::ecdsa::SigningKey;
+
 use crate::file::{Bytes, Key, KeyFile, Protection};
 use crate::helper::{Ask, SystemKeys};
 use crate::protocol::{Detail, Failure, Signature, Way};
@@ -71,10 +73,10 @@ impl<E: Enclave> SystemKeys for EnclaveKeys<E> {
         }
     }
 
-    fn create(&self, _: Option<u64>) -> Result<KeyFile, Failure> {
+    fn create(&self, _: Option<u64>) -> Result<(KeyFile, Option<SigningKey>), Failure> {
         let (key, public_key) = self.chip.create()?;
         let protection = Protection::Enclave { key: Bytes(key) };
-        Ok(KeyFile::new(public_key, protection))
+        Ok((KeyFile::new(public_key, protection), None))
     }
 
     fn sign(
@@ -224,8 +226,6 @@ pub(crate) mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use p256::ecdsa::SigningKey;
-
     use super::*;
 
     /// A chip whose encrypted block is the key itself.
@@ -266,7 +266,7 @@ pub(crate) mod tests {
     fn a_block_from_another_file_does_not_sign_for_this_key() {
         let chip = StandIn::default();
         let keys = EnclaveKeys::new(chip.clone());
-        let (one, two) = (keys.create(None).unwrap(), keys.create(None).unwrap());
+        let (one, two) = (keys.create(None).unwrap().0, keys.create(None).unwrap().0);
         let ask = Ask {
             reason: "approve Laptop",
             window: None,

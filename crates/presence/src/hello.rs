@@ -36,6 +36,7 @@
 #![cfg_attr(not(any(windows, test)), allow(dead_code))]
 
 use hkdf::Hkdf;
+use p256::ecdsa::SigningKey;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
@@ -80,7 +81,11 @@ impl<H: Hello> HelloKeys<H> {
         Self { hello }
     }
 
-    fn make(&self, name: &str, window: Option<u64>) -> Result<KeyFile, Failure> {
+    fn make(
+        &self,
+        name: &str,
+        window: Option<u64>,
+    ) -> Result<(KeyFile, Option<SigningKey>), Failure> {
         let credential = self.hello.create(name, window)?;
         let challenge = sealed::random::<32>();
         let data = signed_data(&challenge);
@@ -102,7 +107,7 @@ impl<H: Hello> HelloKeys<H> {
             let with = sealing_key(&signature, &public_key);
             (*nonce, *sealed) = sealed::seal(&with, &key, &bound);
         }
-        Ok(KeyFile::new(public_key, protection))
+        Ok((KeyFile::new(public_key, protection), Some(key)))
     }
 }
 
@@ -145,7 +150,7 @@ impl<H: Hello> SystemKeys for HelloKeys<H> {
         }
     }
 
-    fn create(&self, window: Option<u64>) -> Result<KeyFile, Failure> {
+    fn create(&self, window: Option<u64>) -> Result<(KeyFile, Option<SigningKey>), Failure> {
         let number = u64::from_be_bytes(sealed::random());
         let name = format!("app.zerohead.approval.{number:016x}");
         self.make(&name, window)
@@ -283,7 +288,7 @@ pub(crate) mod tests {
     fn the_same_credential_and_challenge_open_the_key() {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
-        let file = keys.create(Some(7)).unwrap();
+        let (file, _) = keys.create(Some(7)).unwrap();
         assert_eq!(hello.prompts.get(), 2, "one to make it and one to try it");
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
@@ -300,7 +305,7 @@ pub(crate) mod tests {
         let hello = StandIn::default();
         hello.random_padding.set(true);
         let made = HelloKeys::new(hello.clone()).create(None);
-        assert_eq!(made, Err(Failure::Unavailable));
+        assert_eq!(made.err(), Some(Failure::Unavailable));
         assert!(hello.credentials.borrow().is_empty(), "nothing is left");
     }
 
@@ -308,7 +313,7 @@ pub(crate) mod tests {
     fn after_a_reset_the_key_is_gone_and_nobody_is_asked() {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
-        let file = keys.create(None).unwrap();
+        let (file, _) = keys.create(None).unwrap();
         let key = file.key().unwrap();
         let prompts = hello.prompts.get();
         let gone = Failure::Failed(Detail::Gone);
@@ -335,9 +340,9 @@ pub(crate) mod tests {
     fn a_no_makes_nothing_and_signs_nothing() {
         let hello = StandIn::default();
         let keys = HelloKeys::new(hello.clone());
-        let file = keys.create(None).unwrap();
+        let (file, _) = keys.create(None).unwrap();
         *hello.says.borrow_mut() = Some(Failure::Cancelled);
-        assert_eq!(keys.create(None), Err(Failure::Cancelled));
+        assert_eq!(keys.create(None).err(), Some(Failure::Cancelled));
         assert_eq!(hello.credentials.borrow().len(), 1);
         let message = [Bytes(b"one".to_vec())];
         let signed = keys.sign(&file.protection, &file.key().unwrap(), &message, &ASK);

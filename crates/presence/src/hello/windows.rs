@@ -265,7 +265,7 @@ mod tests {
             reason: "try the approval key",
             window: None,
         };
-        let file = keys.create(None).unwrap();
+        let (file, _) = keys.create(None).unwrap();
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
         let signed = keys.sign(&file.protection, &key, &messages, &ask).unwrap();

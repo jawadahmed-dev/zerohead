@@ -1,6 +1,7 @@
 //! The approval password, for a computer that has neither Windows Hello nor Touch ID.
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
+use p256::ecdsa::SigningKey;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::file::{Bytes, Key, KeyFile, Protection, Tries};
@@ -40,7 +41,7 @@ pub(crate) fn acceptable(password: &[u8]) -> bool {
     })
 }
 
-pub(crate) fn create(password: &[u8], cost: Cost) -> Result<KeyFile, Failure> {
+pub(crate) fn create(password: &[u8], cost: Cost) -> Result<(KeyFile, SigningKey), Failure> {
     let key = sealed::new_key();
     let public_key = sealed::public_key(&key);
     let salt = sealed::random::<16>();
@@ -57,7 +58,7 @@ pub(crate) fn create(password: &[u8], cost: Cost) -> Result<KeyFile, Failure> {
     if let Protection::Password { nonce, sealed, .. } = &mut protection {
         (*nonce, *sealed) = sealed::seal(&with, &key, &bound);
     }
-    Ok(KeyFile::new(public_key, protection))
+    Ok((KeyFile::new(public_key, protection), key))
 }
 
 /// The signatures, or None when the password is wrong (or the file was changed with care).
@@ -103,7 +104,7 @@ fn derive(password: &[u8], salt: &[u8], cost: Cost) -> Result<SealingKey, Failur
     let mut key = Zeroizing::new([0; 32]);
     let done = Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into_with_memory(password, salt, key.as_mut_slice(), &mut memory);
-    memory.as_mut_slice().zeroize();
+    memory.iter_mut().for_each(Block::zeroize);
     done.map_err(|_| damaged())?;
     Ok(key)
 }
@@ -213,7 +214,7 @@ mod tests {
 
     #[test]
     fn the_right_password_signs_and_a_wrong_one_does_not() {
-        let file = create(b"right password", CHEAP).unwrap();
+        let (file, _) = create(b"right password", CHEAP).unwrap();
         let key = file.key().unwrap();
         let messages = [Bytes(b"one".to_vec()), Bytes(b"two".to_vec())];
         let signed = sign(&file.protection, &key, b"right password", &messages).unwrap();
@@ -221,7 +222,7 @@ mod tests {
         let wrong = sign(&file.protection, &key, b"wrong password", &messages).unwrap();
         assert!(wrong.is_none());
         // A sealed key from another file, with that file's public key left as it is.
-        let other = create(b"right password", CHEAP).unwrap();
+        let (other, _) = create(b"right password", CHEAP).unwrap();
         let swapped = sign(&other.protection, &key, b"right password", &messages).unwrap();
         assert!(swapped.is_none());
     }

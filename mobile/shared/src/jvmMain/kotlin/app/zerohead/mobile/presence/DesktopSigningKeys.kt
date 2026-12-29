@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.lang.ref.Cleaner
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.encoding.Base64
@@ -28,8 +29,8 @@ private const val MAX_REASON = 200
  * The approval key of a desktop. AI agents run as the same user on this computer, so the key is never
  * just a file: it is behind Touch ID, Windows Hello or an approval password, and only [helper] uses it.
  *
- * Making a key may ask the person: for a new approval password, or Windows Hello, which asks twice.
- * Loading one never does.
+ * Making a key asks for a new approval password, or with Windows Hello, which asks twice. The new key then
+ * signs once without another question (`Fresh`), so that the first entry of a list does not ask again.
  */
 class DesktopSigningKeys(
     /** Where the key is kept. Other programs of this user can read it, and it is of no use to them. */
@@ -79,36 +80,54 @@ class DesktopSigningKeys(
 
     private suspend fun create(why: String, ways: List<String>): SigningKey {
         if (ways.firstOrNull() != "password") {
-            val made = helper.use {
-                request("create", asksPerson = true, "file" to path, "way" to JsonPrimitive("system"), "window" to window()?.let(::JsonPrimitive))
-            }
             // The system can turn out not to be able after all, and then the password is what is left.
-            if (made.outcome != "unavailable") return made.madeKey(why)
+            make(why, "system", null)?.let { return it }
         }
         var trouble: String? = null
         while (true) {
             val chosen = password.ask(why, new = true, trouble)
             trouble = problemOf(chosen)
-            if (trouble != null) continue
-            return helper.use {
-                val answer = request("create", asksPerson = false, "file" to path, "way" to JsonPrimitive("password"))
-                (if (answer.need == "password") password(chosen.encodeToByteArray()) else answer).madeKey(why)
-            }
+            if (trouble == null) return make(why, "password", chosen) ?: throw PresenceHelper.broken()
         }
     }
 
-    private fun Answer.madeKey(why: String): SigningKey {
-        if (outcome != "ok") throw refused(null)
-        return AskedKey(why, publicKey.point(), confirmation(way))
+    /** Null when the system cannot ask in this [way]. */
+    private suspend fun make(why: String, way: String, chosen: String?): SigningKey? {
+        val talk = helper.start()
+        var kept = false
+        try {
+            var answer = talk.request(
+                "create", asksPerson = chosen == null,
+                "file" to path, "way" to JsonPrimitive(way), "window" to window()?.let(::JsonPrimitive), "sign_once" to JsonPrimitive(true),
+            )
+            if (chosen != null && answer.need == "password") answer = talk.password(chosen.encodeToByteArray())
+            if (answer.outcome == "unavailable") return null
+            if (answer.outcome != "ok") throw answer.refused(null)
+            val key = AskedKey(why, answer.publicKey.point(), confirmation(answer.way), if (answer.signOnce) helper.Fresh(talk) else null)
+            kept = answer.signOnce
+            return key
+        } finally {
+            if (!kept) talk.close()
+        }
     }
 
-    private inner class AskedKey(private val why: String, override val publicKey: ByteArray, private val asks: Confirmation) : SigningKey {
+    private inner class AskedKey(
+        private val why: String,
+        override val publicKey: ByteArray,
+        private val asks: Confirmation,
+        private val fresh: PresenceHelper.Fresh? = null,
+    ) : SigningKey {
+        init {
+            if (fresh != null) cleaner.register(this, fresh)
+        }
+
         override suspend fun sign(message: ByteArray): ByteArray = signAll(listOf(message)).single()
 
         override suspend fun signAll(messages: List<ByteArray>): List<ByteArray> {
             if (messages.isEmpty()) return emptyList()
             require(messages.size <= MAX_MESSAGES) { "at most $MAX_MESSAGES messages with one question" }
-            val answer = helper.use { answer(messages) }
+            // A new key signs once with the yes that made it. After that, and in every other object, it asks.
+            val answer = (fresh?.take() ?: helper.start()).use { it.answer(messages) }
             val signatures = answer.signatures.map { it.bytes() }
             val right = signatures.size == messages.size && signatures.zip(messages).all { (signature, message) -> signature.size == 64 && Crypto.verifyEs256(publicKey, message, signature) }
             if (!right) throw PresenceHelper.broken()
@@ -168,20 +187,17 @@ class DesktopSigningKeys(
         )
         "locked" -> SigningRefused.failed("There were too many wrong tries, so ${(asks ?: Confirmation.WINDOWS_HELLO).words} is locked. Lock this computer, unlock it with your PIN or password, and try again.")
         "failed" -> when (detail) {
-            "gone", "damaged", "missing", "other_key" -> gone()
+            "gone", "damaged", "missing", "other_key" -> SigningRefused.gone()
             "file" -> cannotKeep()
             else -> PresenceHelper.broken()
         }
         else -> PresenceHelper.broken()
     }
 
-    private fun gone() = SigningRefused(
-        SigningRefused.Reason.GONE,
-        "The key with which this computer approves devices can no longer be used, for example because Windows Hello was set up again. Sign out here and sign in again. Another device that may approve lets this one in, or your recovery code does.",
-    )
-
     private fun cannotKeep() = SigningRefused.failed("zerohead cannot use the file with the key of this computer: $file")
 }
+
+private val cleaner = Cleaner.create()
 
 /** A Mac without Touch ID asks for its own password in the same dialog, so it counts as the same way. */
 private fun confirmation(way: String?): Confirmation = when (way) {

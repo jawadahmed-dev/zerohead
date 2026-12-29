@@ -30,6 +30,9 @@ pub(crate) enum Request {
         file: PathBuf,
         way: Kind,
         window: Option<u64>,
+        /// Whether the `sign` that comes next may use the new key without asking again.
+        #[serde(default)]
+        sign_once: bool,
     },
     Sign {
         id: u64,
@@ -182,7 +185,12 @@ pub(crate) enum Extra {
         ways: Vec<Way>,
         key: Option<KeyStatus>,
     },
-    Created { public_key: Bytes, way: Way },
+    Created {
+        public_key: Bytes,
+        way: Way,
+        /// The next request, when it is `sign` for this key and comes in time, asks nobody.
+        sign_once: bool,
+    },
     Signed { signatures: Vec<Bytes> },
 }
 

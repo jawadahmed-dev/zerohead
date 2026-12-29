@@ -8,7 +8,6 @@ import app.zerohead.mobile.platform.SigningRefused.Reason
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -36,6 +35,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -58,10 +58,10 @@ class DesktopSigningKeysTest {
 
     private fun heard(): List<String> = folder.resolve("heard").let { if (it.exists()) it.readLines() else emptyList() }
 
-    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, window: Long? = null): DesktopSigningKeys {
+    private fun store(quick: Duration = 1.minutes, person: Duration = 1.minutes, fresh: Duration = 1.minutes, window: Long? = null): DesktopSigningKeys {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val command = listOf(java, "-XX:TieredStopAtLevel=1", "-cp", System.getProperty("java.class.path"), "app.zerohead.mobile.presence.StandInHelperKt", folder.toString())
-        return DesktopSigningKeys(keyFile, PresenceHelper(command, quick = quick, checking = quick, person = person), window = { window })
+        return DesktopSigningKeys(keyFile, PresenceHelper(command, quick = quick, checking = quick, person = person, fresh = fresh), window = { window })
     }
 
     private suspend fun public() = base64.encode(Crypto.signingKey(secret).publicKey)
@@ -80,7 +80,7 @@ class DesktopSigningKeysTest {
         val person = launch {
             store.password.question.filterNotNull().collect {
                 troubles += it.trouble
-                store.password.answer(left.removeFirst())
+                it.answer(left.removeFirst())
             }
         }
         try {
@@ -140,8 +140,7 @@ class DesktopSigningKeysTest {
         val store = store()
         script("""{"id":1,"outcome":"ok","ways":["password"],"key":null}""", """{"id":1,"need":"password"}""", """{"id":1,"outcome":"ok","public_key":"${public()}","way":"password"}""")
         val (key, troubles) = typing(store, "short", "two lines\nof words", GOOD) {
-            val waiting = async { store.password.question.filterNotNull().collect { assertTrue(it.new) } }
-            store.loadOrCreate("Make this computer your first device").also { waiting.cancelAndJoin() }
+            store.loadOrCreate("Make this computer your first device")
         }
         assertEquals(65, key.publicKey.size)
         assertEquals(listOf(null, "Use at least 10 characters.", "Use only characters that you can type in one line."), troubles)
@@ -217,6 +216,67 @@ class DesktopSigningKeysTest {
         assertEquals(Reason.GONE, refusal { val _ = store.loadOrCreate("why") })
     }
 
+    private suspend fun CoroutineScope.made(store: DesktopSigningKeys, signOnce: Boolean = true): SigningKey {
+        script(
+            """{"id":1,"outcome":"ok","ways":["password"],"key":null}""", """{"id":1,"need":"password"}""",
+            """{"id":1,"outcome":"ok","public_key":"${public()}","way":"password","sign_once":$signOnce}""",
+        )
+        return typing(store, GOOD) { store.loadOrCreate("why") }.first
+    }
+
+    private fun helpers() = ProcessHandle.current().children().filter { it.isAlive }.count()
+
+    @Test
+    fun aNewKeySignsOnceInTheSameProgram() = runBlocking {
+        val store = store()
+        val before = helpers()
+        val key = made(store)
+        assertEquals(before + 1, helpers())
+        script(signed(one, id = 2))
+        val _ = key.sign(one)
+        assertEquals(before, helpers())
+        // The second signature starts the program again, and it asks.
+        script("""{"id":1,"need":"password"}""", signed(one))
+        assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
+        // So does another object of the same key.
+        val again = made(store).let { loaded(store, "password", """{"id":1,"need":"password"}""", signed(one)) }
+        assertEquals(listOf(null), typing(store, GOOD) { again.sign(one) }.second)
+    }
+
+    @Test
+    fun aNewKeyAsksWhenItsTimeIsOver() = runBlocking {
+        val before = helpers()
+        val store = store(fresh = 300.milliseconds)
+        val key = made(store)
+        withTimeout(10.seconds) { while (helpers() > before) delay(20) }
+        script("""{"id":1,"need":"password"}""", signed(one))
+        assertEquals(listOf(null), typing(store, GOOD) { key.sign(one) }.second)
+        // The program did not keep the key, as on a Mac.
+        val _ = made(store(), signOnce = false)
+        assertEquals(before, helpers())
+    }
+
+    @Test
+    fun aKeyNobodyHoldsEndsTheProgram() = runBlocking {
+        val before = helpers()
+        made(store()).also { assertEquals(65, it.publicKey.size) }
+        withTimeout(20.seconds) {
+            while (helpers() > before) {
+                System.gc()
+                delay(50)
+            }
+        }
+    }
+
+    @Test
+    fun aForgottenPasswordIsAKeyThatIsGone() = runBlocking {
+        val store = store()
+        val key = loaded(store, "password", """{"id":1,"need":"password"}""")
+        val person = launch { store.password.question.filterNotNull().collect { it.forgotten() } }
+        assertEquals(Reason.GONE, refusal { val _ = key.sign(one) })
+        person.cancelAndJoin()
+    }
+
     @Test
     fun aHelperThatAnswersNonsense() = runBlocking {
         val store = store()
@@ -286,7 +346,8 @@ class DesktopSigningKeysTest {
         // Elsewhere it would put a question of the system on the screen.
         if (!System.getProperty("os.name").startsWith("Linux")) return@runBlocking println("Skipped: only on Linux.")
         assertEquals(Confirmation.PASSWORD, store.asks())
-        val (key, _) = typing(store, GOOD) { store.loadOrCreate("Try it") }
+        // Once for making it and signing the first time.
+        val (key, _) = typing(store, GOOD) { store.loadOrCreate("Try it").also { val _ = it.sign(one) } }
         assertFalse(keyFile.readText().contains(GOOD))
         val (signatures, troubles) = typing(store, "a wrong password", GOOD) { store.loadOrCreate("Try it").signAll(listOf(one, two)) }
         assertEquals(listOf(null, "That is not the approval password. Try again."), troubles)

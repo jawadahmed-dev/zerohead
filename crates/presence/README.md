@@ -17,14 +17,14 @@ AI agents run commands as the same user on the same computer. They can read ever
 **It stops**
 
 - Copying the key: what lies in the file is of no use without the chip, Windows Hello or the password.
-- Using the key silently, also for a program that has read this code and every file. Each use needs a new yes. One yes covers the messages of one request (at most eight), and nothing after it.
+- Using the key silently, also for a program that has read this code and every file. Each use needs a new yes. One yes covers the messages of one request (at most eight), and nothing after it. The one exception: making a key is a yes for its first signature too, within two minutes and in the same process.
 - Signing anything else with it through this program: a message that is not an entry of the trust list is refused before anyone is asked.
 
 **It does not stop**
 
 - A program that shows a question of its own. It can start this program, or ask Hello or the chip directly with what is in the file. The person sees a real prompt. On a Mac it names the program that asks and shows words of that program's choice. Windows Hello shows neither who asks nor why. **So: say no to a prompt that you did not cause.**
 - A program that changes the app, this program or what they show, or that reads the keyboard while an approval password is typed.
-- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment, and then wiped. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`). On a Mac the key is never in memory.
+- A program that reads this program's memory during an approval. With Hello and with a password the key is there for a moment (a new one for up to two minutes), and then wiped. On Linux other programs of the same user cannot read it (`PR_SET_DUMPABLE`). On a Mac the key is never in memory.
 - Guessing an approval password with a copy of the file. The growing wait is only in this program. Someone who guesses elsewhere is slowed down by Argon2id alone, about a second and 256 MiB for each try, so a weak password falls.
 - Destroying the key. A program of this user can delete the file or the Hello credential. Nothing is given away, and the computer has to be let in again.
 - Administrators, and whoever controls the system.
@@ -42,8 +42,8 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 {"id":1,"outcome":"ok","ways":["windows_hello","password"],
  "key":{"public_key":"…","way":"password","ready":true,"wait_seconds":0,"problem":null}}
 
-{"id":2,"command":"create","file":"…","way":"system","window":1234}
-{"id":2,"outcome":"ok","public_key":"…","way":"windows_hello"}
+{"id":2,"command":"create","file":"…","way":"system","window":1234,"sign_once":true}
+{"id":2,"outcome":"ok","public_key":"…","way":"windows_hello","sign_once":true}
 
 {"id":3,"command":"sign","file":"…","public_key":"…","reason":"approve Laptop","messages":["…"],"window":1234}
 {"id":3,"outcome":"ok","signatures":["…"]}
@@ -53,7 +53,7 @@ One JSON object on a line on stdin, one on stdout. Nothing is in arguments or th
 ```
 
 - `status` asks nobody. `ways` is what a new key can use, best first: `touch_id`, `mac_password`, `windows_hello`, `password`. `key` is null when there is none. Its `way` is how that key asks, `ready` whether the computer can ask so now, and `problem` why it never will again.
-- `create` takes `"way": "system"` or `"password"`. It never replaces a key. **Windows Hello asks twice**: once to make its credential, and once to try that it signs in the way that is needed.
+- `create` takes `"way": "system"` or `"password"`. It never replaces a key. With `"sign_once": true` the very next request may sign with the new key without a second question, for two minutes and only while this process runs. The answer says `sign_once` when that is so. The chip of a Mac always asks. **Windows Hello asks twice**: once to make its credential, and once to try that it signs in the way that is needed.
 - `sign` asks once for up to eight messages. Each is what `Entry::message` of `crates/trust` gives. `public_key` is the key the app expects. `reason` ends the sentence "zerohead is trying to …" on a Mac and is not shown on Windows. `window` is the handle of the app's window on Windows.
 - For a password the program answers `{"id":3,"need":"password"}`. The next line is the password itself and not JSON, at most 1024 bytes. An empty line is a no. A new one has at least 10 characters.
 
