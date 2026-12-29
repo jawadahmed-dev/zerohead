@@ -329,6 +329,160 @@ class SignedInTest {
         assertEquals(1, noted)
     }
 
+    /** What a zerohead that this app cannot open does when it is asked. */
+    private class Old(var there: Already?, private val onUpdate: suspend ((UpdateStep) -> Unit) -> Unit = {}, private val onInstall: () -> Unit = {}) : ServerSetUp {
+        var installed = 0
+        val browsed = mutableListOf<String>()
+        override suspend fun install(): SetUp {
+            installed++
+            onInstall()
+            return SetUp(hasGit = true)
+        }
+        override val installGit: (suspend () -> String?)? = null
+        override val gitWords = ""
+        override suspend fun hasGit() = true
+        override suspend fun look() = there
+        override suspend fun update(older: Already.Older, said: (UpdateStep) -> Unit) = onUpdate(said)
+        override fun browse(address: String) {
+            browsed += address
+        }
+    }
+
+    private val older = Already.Older("0.41.0", "/home/jo/.local/bin/zerohead", "/home/jo/.local/share/zerohead", "http://localhost:4747")
+
+    /** It waits for the agents, a failure can be tried again, and then the usual question comes. */
+    @Test
+    fun anOlderZeroheadIsUpdatedFirst() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        val found = Found()
+        val quiet = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var tries = 0
+        lateinit var old: Old
+        old = Old(older, onUpdate = { said ->
+            if (++tries == 1) throw SetUpFailed("It could not get the new version. Check your internet connection, then try again.")
+            said(UpdateStep.WAITING)
+            quiet.await()
+            said(UpdateStep.STARTING)
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        var noted = 0
+        opens(desktop(), found, old, table = pc.table, onSetUp = { noted++ }) {
+            signUp()
+            see("zerohead 0.41.0 on this computer has to be updated first")
+            assertFalse(has("Set up zerohead here"))
+            assertFalse(has("saved file"))
+            picture("desk-old")
+            check("old")
+            press("Update")
+            see("Check your internet connection, then try again.")
+            press("Account and devices")
+            see("It is version 0.41.0, and this app needs a newer one.")
+            check("old in the account")
+            press("Back")
+            press("Update")
+            see("It waits until your agents have finished their work")
+            picture("desk-old-waits")
+            check("waits")
+            quiet.complete(Unit).let { assertTrue(it) }
+            // It was here before, so it is not added without a word.
+            see("Add this computer to your account?")
+        }
+        assertEquals(2, tries)
+        assertEquals(0, old.installed)
+        assertEquals(0, noted)
+        assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    /** An account from before there were lists waits for the computer that the person sits at. */
+    @Test
+    fun anOlderZeroheadIsUpdatedWhileSigningIn() = everyLook {
+        val pc = LocalZerohead(service, "server-a", "Laptop")
+        service.email = EMAIL
+        service.password = PASSWORD
+        val computer = service.register("Laptop", pc.key.toBase64Url())
+        pc.linked = computer.id to computer.credential
+        val found = Found()
+        lateinit var old: Old
+        old = Old(older, onUpdate = {
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            see("zerohead 0.41.0 on this computer has to be updated first")
+            assertFalse(has("Start on your computer"))
+            check("old")
+            press("Go on without it")
+            see("Start on your computer")
+            press("Check again")
+            see("Start on your computer")
+        }
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Update")
+            see("Do you know these computers?")
+        }
+        assertEquals(0, old.installed)
+    }
+
+    @Test
+    fun aStoppedZeroheadIsStarted() = everyLook {
+        val phone = phone()
+        office(phone)
+        val pc = LocalZerohead(service, "server-b", "Laptop")
+        val found = Found()
+        lateinit var old: Old
+        old = Old(Already.Stopped(older = true), onInstall = {
+            old.there = null
+            found.places += Place("here", "This computer") { pc.open() }
+        })
+        opens(desktop(), found, old, table = pc.table) {
+            signIn()
+            press("Go on")
+            see("Approve this computer on Pixel 9")
+            looks(phone)
+            press("They match")
+            yes(phone)
+            see("zerohead does not run at the moment")
+            see("It is also brought up to date when it starts.")
+            see("Use Office PC")
+            assertFalse(has("Set up zerohead here"))
+            picture("desk-stopped")
+            check("stopped")
+            press("Start it")
+            see("Add this computer to your account?")
+        }
+        assertEquals(1, old.installed)
+    }
+
+    @Test
+    fun whatThisAppCannotUpdateSaysWhatToDo() = everyLook {
+        val old = Old(Already.InLinux("Ubuntu", "0.41.0", older = true, "http://localhost:4747"))
+        opens(desktop(), Found(), old) {
+            signUp()
+            see("zerohead 0.41.0 in Ubuntu has to be updated first")
+            picture("desk-old-linux")
+            check("in Linux")
+            press("Open it in my browser")
+            waitFor("the browser") { old.browsed == listOf("http://localhost:4747") }
+            for ((there, words) in listOf(
+                Already.InLinux("Ubuntu", "0.41.0", older = true, null) to "zerohead does not run in there at the moment",
+                Already.InLinux("Ubuntu", "0.42.0", older = false, null) to "zerohead in Ubuntu does not run at the moment",
+                Already.ByHand("0.41.0") to "Close it where it was started",
+            )) {
+                old.there = there
+                see(words)
+                check(words)
+                assertFalse(has("Set up zerohead here"))
+            }
+            // Closed by hand, so it is as on any computer.
+            old.there = null
+            see("Set up zerohead here")
+        }
+        assertEquals(0, old.installed)
+    }
+
     /** Each computer keeps what is open and half written, and the choice outlives the app. */
     @Test
     fun switchingBetweenComputers() = world {

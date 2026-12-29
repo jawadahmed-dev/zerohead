@@ -56,10 +56,7 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
     Frame("zerohead", if (others.isEmpty()) "One more step" else "Your agents", now.saved.email) {
         if (others.isNotEmpty()) {
             Head("Where are your agents?")
-            for (place in others) Card(pad = 20.dp) {
-                Head("On ${place.name}", "Your agents keep working there, and you see and steer them from here. ${place.name} has to be on.")
-                Button("Use ${place.name}", Modifier.fillMaxWidth(), ButtonKind.PRIMARY) { gate.useOther(place) }
-            }
+            for (place in others) OtherCard(gate, place, ButtonKind.PRIMARY)
         }
         Card(pad = 20.dp) {
             if (others.isEmpty()) Head("Set up zerohead on this computer", "Your agents run here, in the background, also while this window is closed. What they make stays on this computer.")
@@ -74,10 +71,60 @@ internal fun WhereScreen(gate: SignedIn, account: Account, now: MemberState, oth
     }
 
 @Composable
+private fun OtherCard(gate: SignedIn, place: Place, kind: ButtonKind) = Card(pad = 20.dp) {
+    Head("On ${place.name}", "Your agents keep working there, and you see and steer them from here. ${place.name} has to be on.")
+    Button("Use ${place.name}", Modifier.fillMaxWidth(), kind) { gate.useOther(place) }
+}
+
+/**
+ * zerohead is on this computer, and this app cannot open it as it is. So nothing here offers to set one up
+ * or to take a file: the companies are there.
+ */
+@Composable
+internal fun AlreadyScreen(gate: SignedIn, there: Already, email: String, others: List<Place> = emptyList(), last: @Composable () -> Unit) = Frame("zerohead", "This computer", email) {
+    val kept = "Your companies and everything your agents made stay as they are."
+    Card(pad = 20.dp) {
+        when (there) {
+            is Already.Older -> {
+                Head("zerohead ${there.version} on this computer has to be updated first", "This app needs a newer one. $kept")
+                Note("If agents are at work, the update waits until they have finished.")
+                gate.trouble?.let { Alert(it) }
+                Button("Update", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, onClick = { gate.setUpHere() })
+            }
+            is Already.ByHand -> {
+                Head("zerohead ${there.version} on this computer has to be updated first", "Somebody started it by hand, so this app cannot do it while it runs. Close it where it was started, for example the window it runs in. $kept")
+                Note("This page goes on by itself as soon as it is closed.")
+            }
+            is Already.Stopped -> {
+                Head("zerohead does not run at the moment", "It is set up on this computer, and your companies are there." + if (there.older) " It is also brought up to date when it starts." else "")
+                gate.trouble?.let { Alert(it) }
+                Button("Start it", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, onClick = { gate.setUpHere() })
+            }
+            is Already.InLinux -> {
+                val address = there.address
+                when {
+                    !there.older -> Head("zerohead in ${there.name} does not run at the moment", "${there.name} is a Linux on this computer, and this app cannot start zerohead in there. Open ${there.name} from the Start menu. If zerohead does not start with it, start it there the way you did before.")
+                    address != null -> Head("zerohead ${there.version} in ${there.name} has to be updated first", "${there.name} is a Linux on this computer, and this app cannot update zerohead in there. Open its page in your browser, go to Settings, then Updates, and press Update now. $kept")
+                    else -> Head("zerohead ${there.version} in ${there.name} has to be updated first", "${there.name} is a Linux on this computer, and zerohead does not run in there at the moment. Open ${there.name} from the Start menu and start zerohead the way you did before. This page then says how to update it. $kept")
+                }
+                gate.trouble?.let { Alert(it) }
+                if (there.older && address != null) Button("Open it in my browser", Modifier.fillMaxWidth(), ButtonKind.PRIMARY) { gate.openInBrowser(address) }
+                Note("This page goes on by itself.")
+            }
+        }
+    }
+    for (place in others) OtherCard(gate, place, ButtonKind.SECONDARY)
+    last()
+}
+
+@Composable
 internal fun SettingUpScreen(gate: SignedIn, step: SetUpStep) = Frame("zerohead", "Setting up") {
     Card(pad = 20.dp) {
         when (step) {
-            is SetUpStep.Working -> Loading(step.words)
+            is SetUpStep.Working -> {
+                Loading(step.words)
+                step.note?.let { Note(it) }
+            }
             is SetUpStep.NeedsGit -> {
                 Head("Your agents also need Git", "Git keeps every version of the files they work on. It is free, and most programs for code use it.")
                 step.words?.let { Alert(it, tone = AlertTone.WARNING) } ?: if (!gate.canGetGit) Note(gate.gitWords) else Unit
@@ -199,11 +246,19 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
     val said = server?.account?.collectAsState()?.value
     val old = server?.old?.collectAsState()?.value == true
     val busy = gate.step != null || gate.adding != null
+    val there = gate.already.takeIf { server == null }
+    if (server == null && gate.canSetUp) LaunchedEffect(Unit) { gate.lookHere() }
     when {
         old -> SettingRow("zerohead on this computer", "It is too old for your account. Update it first.") {
             if (gate.canSetUp) Button("Update it", enabled = !busy, onClick = gate::setUpHere)
         }
         said == null && server != null -> SettingRow("zerohead on this computer", "It does not answer at the moment.")
+        there is Already.Older -> SettingRow("zerohead on this computer", "It is version ${there.version}, and this app needs a newer one. If agents are at work, the update waits for them.") {
+            Button("Update it", enabled = !busy) { gate.setUpHere() }
+        }
+        there is Already.Stopped -> SettingRow("zerohead on this computer", "It does not run at the moment.") { Button("Start it", enabled = !busy) { gate.setUpHere() } }
+        // What to do is on the page about it.
+        there != null -> SettingRow("zerohead on this computer", "This app cannot open it as it is.")
         said == null -> SettingRow("No agents run here", "You can also run zerohead on this computer. It then gets its own agents and companies.") {
             if (gate.canSetUp) Button("Set up zerohead here", enabled = !busy, onClick = gate::setUpHere)
         }

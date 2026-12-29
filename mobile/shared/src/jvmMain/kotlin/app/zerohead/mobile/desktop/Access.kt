@@ -1,13 +1,5 @@
 package app.zerohead.mobile.desktop
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,6 +8,14 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /** How to reach the zerohead that runs for this user (`<data dir>/access.json`, `plan/61-build-plan.md` §2). */
 @Serializable
@@ -134,6 +134,12 @@ internal class WslAccess(private val distribution: String, private val programs:
 
         // No quotes and no dollar sign: both are read once more on the way through wsl.exe.
         private const val ASK = "zerohead access --json 2>/dev/null || ~/.local/bin/zerohead access --json 2>/dev/null"
+
+        private const val VERSION = "zerohead --version 2>/dev/null || ~/.local/bin/zerohead --version 2>/dev/null"
+
+        /** Which zerohead is in there. One from before accounts has no way to ask for the token. */
+        suspend fun version(distribution: String, programs: Programs): String? =
+            programs.run(listOf("wsl.exe", "-d", distribution, "-e", "sh", "-lc", VERSION))?.decodeToString()?.lines()?.map(String::trim)?.lastOrNull { it.startsWith("zerohead ") }?.substringAfter(' ')
 
         /** The names of the distributions, from `wsl.exe -l -q`, which writes UTF-16 unless it is told otherwise. */
         fun names(output: ByteArray): List<String> {

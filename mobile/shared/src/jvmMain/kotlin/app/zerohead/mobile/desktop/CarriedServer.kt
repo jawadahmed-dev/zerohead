@@ -1,20 +1,23 @@
 package app.zerohead.mobile.desktop
 
 import app.zerohead.mobile.account.AccountProblem
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import java.awt.Desktop
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /**
  * Runs a program and gives what it printed with its exit code. Null when it could not be started or took
@@ -23,21 +26,45 @@ import kotlin.time.Duration.Companion.seconds
 internal fun interface Commands {
     suspend fun run(command: List<String>, limit: Duration): Printed?
 
-    class Printed(val code: Int, val out: String)
+    /** Tells [line] each line as it comes, for as long as the program runs. The answer has what it said as its errors. */
+    suspend fun follow(command: List<String>, line: (String) -> Unit): Printed? = run(command, Duration.INFINITE)?.also { it.out.lines().forEach(line) }
+
+    class Printed(val code: Int, val out: String, val errors: String = "")
 
     object Real : Commands {
         /** An AppImage's launcher sets these for the app alone. A program that starts others may not have them. */
         private val ours = listOf("LD_LIBRARY_PATH", "ARGV0", "OWD")
 
-        override suspend fun run(command: List<String>, limit: Duration): Printed? = withContext(Dispatchers.IO) {
-            val builder = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD)
+        private fun start(command: List<String>, errors: ProcessBuilder.Redirect): Process? {
+            val builder = ProcessBuilder(command).redirectError(errors)
             for (name in ours) builder.environment().remove(name)
-            val process = try {
-                builder.start()
+            return try {
+                builder.start().also { process -> val _ = runCatching { process.outputStream.close() } }
             } catch (_: IOException) {
-                return@withContext null
+                null
             }
-            val _ = runCatching { process.outputStream.close() }
+        }
+
+        override suspend fun follow(command: List<String>, line: (String) -> Unit): Printed? {
+            val process = withContext(Dispatchers.IO) { start(command, ProcessBuilder.Redirect.PIPE) } ?: return null
+            val lines = Channel<String>(Channel.UNLIMITED)
+            // It can take hours, so neither holds a thread that others need.
+            val _ = thread(isDaemon = true) {
+                val _ = runCatching { process.inputStream.bufferedReader().forEachLine { val _ = lines.trySend(it) } }
+                val _ = lines.close()
+            }
+            val errors = CompletableFuture<String>()
+            val _ = thread(isDaemon = true) { val _ = errors.complete(runCatching { process.errorStream.bufferedReader().readText() }.getOrDefault("")) }
+            try {
+                for (one in lines) line(one)
+                return Printed(process.onExit().await().exitValue(), "", errors.await())
+            } finally {
+                process.destroy()
+            }
+        }
+
+        override suspend fun run(command: List<String>, limit: Duration): Printed? = withContext(Dispatchers.IO) {
+            val process = start(command, ProcessBuilder.Redirect.DISCARD) ?: return@withContext null
             val said = CompletableFuture.supplyAsync { process.inputStream.readNBytes(256 * 1024).decodeToString() }
             // An installation that takes too long is not cut short. Only its answer is not waited for.
             if (!runInterruptible { process.waitFor(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS) }) return@withContext null
@@ -56,7 +83,24 @@ internal class ServiceStatus(
     /** Why there is no manager. */
     val reason: String? = null,
     val git: Git? = null,
+    /** Of the program that was asked. */
+    val version: String? = null,
+    /** Whether the service runs. */
+    val running: Boolean = false,
+    /** What answers is this service's own process. */
+    val ours: Boolean = false,
+    /** The version that answers. */
+    val answers: String? = null,
+    val address: String? = null,
+    val home: String? = null,
+    /** In the usual folder. */
+    val program: Program? = null,
+    /** What the service runs. */
+    val runs: Program? = null,
 ) {
+    @Serializable
+    class Program(val path: String, val version: String)
+
     @Serializable
     class Git(val found: Boolean = false)
 
@@ -73,8 +117,72 @@ class CarriedServer internal constructor(
     private val program: Path,
     private val os: Os,
     private val commands: Commands,
+    private val programs: Programs = Programs.Real,
     private val browse: (String) -> Unit,
 ) : ServerSetUp {
+    private suspend fun status() = commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)
+
+    override suspend fun look(): Already? {
+        val said = status()?.takeIf { it.ok } ?: return null
+        val mine = said.version ?: return null
+        val old = said.answers?.takeIf { isOlder(it, mine) }
+        // One that runs and does not answer yet can be the old one too.
+        val runs = (said.runs ?: said.program).takeIf { said.service == "installed" }
+        if (runs != null && said.running && (said.ours || said.answers == null)) {
+            val version = old ?: runs.version.takeIf { isOlder(it, mine) } ?: return null
+            return Already.Older(version, runs.path, said.home.orEmpty(), said.address.orEmpty())
+        }
+        // Windows reaches what runs in there at the same address.
+        if (os == Os.WINDOWS) inLinux(mine, said)?.let { return it }
+        return when {
+            old != null -> Already.ByHand(old)
+            said.answers == null && said.service == "installed" && !said.running -> Already.Stopped(older = runs?.let { isOlder(it.version, mine) } == true)
+            else -> null
+        }
+    }
+
+    private suspend fun inLinux(mine: String, said: ServiceStatus): Already.InLinux? {
+        for (name in WslAccess.all(programs)) {
+            val version = WslAccess.version(name, programs) ?: continue
+            return Already.InLinux(name, version, isOlder(version, mine), said.address.takeIf { said.answers == version })
+        }
+        return null
+    }
+
+    /**
+     * Its own program asks its own server, as every release since 0.2.0 does: it gets the signed release,
+     * waits for the runs that are going, keeps a copy of the databases and goes back when the new one does not start.
+     * A mode of "off" is about what it does by itself, and not about this.
+     */
+    override suspend fun update(older: Already.Older, said: (UpdateStep) -> Unit) {
+        said(UpdateStep.ASKING)
+        var none = false
+        val done = commands.follow(listOf(older.program) + (if (older.home.isEmpty()) emptyList() else listOf("--home", older.home)) + "update") { line ->
+            when {
+                line.startsWith("Downloading ") -> said(UpdateStep.GETTING)
+                line.startsWith("Waiting for the runs") -> said(UpdateStep.WAITING)
+                line.startsWith("Restarting zerohead") -> said(UpdateStep.STARTING)
+                line.startsWith("Up to date") -> none = true
+            }
+        }
+        val kept = "zerohead ${older.version} runs on as before, and nothing of yours was changed."
+        val page = "you can also update it in your browser: open ${older.address}, then Settings, then Updates."
+        if (none) throw SetUpFailed("$kept It found no newer version for this computer yet. Try again in an hour.")
+        if (done?.code == 0) return
+        val why = done?.errors.orEmpty().substringAfter("Error: ").lineSequence().first().trim()
+        throw SetUpFailed(
+            when {
+                why.startsWith("Could not reach") -> "$kept It could not get the new version. Check your internet connection, then try again."
+                "did not answer as" in why -> "The new zerohead was put in place and does not answer yet. This goes on by itself as soon as it does. If nothing happens within a few minutes, restart this computer."
+                // Commands are for whoever types them.
+                why.isEmpty() || why.any { it == '`' || it == '(' } -> "It could not be updated. $kept Try again. If that does not help, $page"
+                else -> "It could not be updated: $why Try again. If that does not help, $page"
+            },
+        )
+    }
+
+    override fun browse(address: String) = browse.invoke(address)
+
     override suspend fun install(): SetUp {
         val printed = commands.run(listOf(program.toString(), "service", "install", "--from-app", "--json"), 3.minutes)
             ?: throw SetUpFailed("zerohead did not say whether it was set up. Try again.")
@@ -84,7 +192,7 @@ class CarriedServer internal constructor(
         return SetUp(said.git?.found ?: true)
     }
 
-    override suspend fun hasGit(): Boolean = commands.run(listOf(program.toString(), "service", "status", "--json"), 30.seconds)?.let(ServiceStatus::of)?.git?.found == true
+    override suspend fun hasGit(): Boolean = status()?.git?.found == true
 
     override val gitWords = "Install the package named “git” with your software app."
 
@@ -114,8 +222,20 @@ class CarriedServer internal constructor(
 
     companion object {
         /** Null in a run from source, where nothing is packed. */
-        fun find(): CarriedServer? = DesktopHelpers.find("zerohead")?.let { CarriedServer(it, Os.now, Commands.Real, ::openInBrowser) }
+        fun find(): CarriedServer? = DesktopHelpers.find("zerohead")?.let { CarriedServer(it, Os.now, Commands.Real, browse = ::openInBrowser) }
     }
+}
+
+/** By its numbers. What is no version is not older than anything. */
+internal fun isOlder(version: String, than: String): Boolean {
+    fun numbers(text: String) = text.substringBefore('+').substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
+    val one = numbers(version) ?: return false
+    val other = numbers(than) ?: return false
+    for (at in 0..<maxOf(one.size, other.size)) {
+        val step = one.getOrElse(at) { 0 }.compareTo(other.getOrElse(at) { 0 })
+        if (step != 0) return step < 0
+    }
+    return false
 }
 
 /** Opens [address] in the person's own browser. Fails in words when there is none. */

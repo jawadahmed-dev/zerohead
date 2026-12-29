@@ -1,5 +1,6 @@
 package app.zerohead.mobile.desktop
 
+import app.zerohead.mobile.account.SERVICE
 import app.zerohead.mobile.account.StandInConnect
 import app.zerohead.mobile.account.of
 import app.zerohead.mobile.connect.MessageChannel
@@ -42,6 +43,9 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
     var computerId: String? = null
     var email: String? = null
 
+    /** What it is linked with since before there were lists: the ID and the credential. */
+    var linked: Pair<String, String>? = null
+
     /** The account and list the data was used with last. */
     var belongs: Pair<String, String?>? = null
     var accepted: Pair<String, String>? = null
@@ -58,8 +62,8 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
     var runsElsewhere = false
 
     fun status() = of(
-        "state" to state, "service" to service.list?.service, "account_id" to list?.accountId, "email" to email, "list_id" to list?.id, "head" to list?.head,
-        "computer_id" to computerId, "server_id" to serverId, "host_key" to key.toBase64Url(), "name" to name, "platform" to "windows", "epoch" to 1,
+        "state" to state, "service" to (service.list?.service ?: linked?.let { SERVICE }), "account_id" to list?.accountId, "email" to email, "list_id" to list?.id, "head" to list?.head,
+        "computer_id" to (computerId ?: linked?.first), "server_id" to serverId, "host_key" to key.toBase64Url(), "name" to name, "platform" to "windows", "epoch" to 1,
         "runs_elsewhere" to runsElsewhere, "agents_held" to false, "new_list_id" to null,
         "belongs_to" to belongs?.let { (account, list) -> of("account_id" to account, "list_id" to list, "head" to null) }, "branches" to branches,
         "devices_from_before" to fromBefore.map { (id, name) -> of("connect_device_id" to id, "name" to name) }, "commands_may_approve" to commandsMayApprove, "link_problem" to null,
@@ -67,7 +71,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
 
     private fun say(method: String, params: JsonObject): JsonObject {
         fun word(name: String) = params.getValue(name).jsonPrimitive.content
-        if (method !in setOf("account.status", "account.host_offer")) changes += method
+        if (method !in setOf("account.status", "account.host_offer", "account.link_credential")) changes += method
         when (method) {
             "connect.refuse" -> fromBefore = fromBefore.filter { it.first != word("connect_device_id") }
             "account.host_offer" -> {
@@ -109,6 +113,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                 state = "attached"
                 branches = emptyList()
             }
+            "account.link_credential" -> return of("credential" to linked?.second)
             "account.status" -> Unit
             else -> error("no answer for $method")
         }
@@ -131,7 +136,7 @@ internal class LocalZerohead(private val service: StandInConnect, val serverId: 
                     """"ok":false,"error":{"code":"conflict","message":${JsonPrimitive(error.message)}}"""
                 }
                 mine.send("""{"id":${request["id"]},$answer}""")
-                if (method != "account.status" && method != "account.host_offer") table.event("account.changed")
+                if (method !in setOf("account.status", "account.host_offer", "account.link_credential")) table.event("account.changed")
             }
 
             override suspend fun receive(onMessage: suspend (String) -> Unit) = coroutineScope {
