@@ -45,6 +45,8 @@ class Desk internal constructor(
     }
 
     internal val drafts = Drafts(settings)
+    internal val holds = androidx.compose.runtime.mutableStateListOf<() -> Boolean>()
+    internal val canRestart: Boolean get() = keys.dialogs == 0 && !data.busy && holds.none { it() }
 }
 
 val LocalDesk = staticCompositionLocalOf<Desk?> { null }

@@ -447,7 +447,18 @@ enum ConnectAction {
     Allow { connect_device_id: String },
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match on_a_stack() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // An error can quote a service, a tool or a file that somebody else wrote.
+        Err(error) => {
+            eprintln!("Error: {}", owner::safe_lines(&format!("{error:?}")));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn on_a_stack() -> Result<()> {
     // Windows gives the first thread 1 MiB, and the commands' definitions alone filled that in an
     // unoptimised build. Linux and macOS give it 8 MiB, so Windows gets the same.
     #[cfg(windows)]
@@ -939,7 +950,7 @@ fn health(address: SocketAddr) -> Option<String> {
 fn status(home: &std::path::Path, address: SocketAddr) -> Result<()> {
     let url = format!("http://{address}");
     match health(address) {
-        Some(body) => println!("Server: running at {url} ({})", body.trim()),
+        Some(body) => println!("Server: running at {url} ({})", owner::safe(body.trim())),
         None => println!("Server: not running at {url}"),
     }
     println!("Data directory: {}", home.display());

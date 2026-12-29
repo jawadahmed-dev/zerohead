@@ -675,28 +675,30 @@ pub(crate) async fn supervise(state: AppState) {
         let store = connect.store.clone();
         let refusals = if running.is_some() {
             connect.refusal_reads.fetch_add(1, Ordering::Relaxed);
-            tokio::task::spawn_blocking(move || store.connect_refused())
-                .await
-                .ok()
+            let read = move || {
+                Ok::<_, zerohead_store::StoreError>((
+                    store.connect_refused()?,
+                    store.devices_from_before()?,
+                ))
+            };
+            tokio::task::spawn_blocking(read).await.ok()
         } else {
             None
         };
-        if let Some(Ok(refused)) = refusals.map(|read| read.map(Refused)) {
-            let added: Vec<String> = {
+        if let Some(Ok((refused, before))) = refusals {
+            let refused = Refused(refused);
+            {
                 let mut current = connect.refused();
-                let new = refused.0.keys().filter(|id| !current.0.contains_key(*id));
-                let added = new.cloned().collect();
                 if *current != refused {
                     *current = refused;
                     changed = true;
                 }
-                added
-            };
-            // Refused from the CLI: close what is open now.
-            for device in added {
-                state.account.forget_before(&device);
             }
+            // Refused from the CLI: close what is open now. A device from before may have been
+            // refused and allowed again since the last look, and then it has no place any more.
+            state.account.keep_before(&before);
             connect.close_refused();
+            connect.close_unless(|id, key| state.account.takes(id, key));
         }
 
         if changed {
@@ -912,14 +914,24 @@ async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
     let id = connect_device_id.clone();
     let computer_id = active.computer.computer_id.clone();
     let key = public_key.clone();
+    let had_list = state.account.had_list();
     let opened = tokio::task::spawn_blocking(move || match listed {
         Some(name) => store.listed_session_opened(&id, &computer_id, &name, &key),
+        // The database decides: another program may have turned it away a moment ago.
+        None if had_list => store.old_session_opened(&id, &computer_id, &key),
         None => store.connect_session_opened(&id, &computer_id),
     });
     let device = match opened.await {
         Ok(Ok(Some(device))) => device,
         Ok(Ok(None)) => {
-            closer.close(4401, zerohead_link::DEVICE_REFUSED);
+            // One that left the list meanwhile was not refused here.
+            let refused = state.account.takes(&connect_device_id, &public_key);
+            let why = if refused {
+                zerohead_link::DEVICE_REFUSED
+            } else {
+                DEVICE_NOT_APPROVED
+            };
+            closer.close(4401, why);
             return;
         }
         Ok(Err(error)) => {

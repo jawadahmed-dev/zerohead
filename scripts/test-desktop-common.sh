@@ -21,6 +21,6 @@ window() {
   check_data
 }
 updates() {
-  TEST_DESKTOP_APP=$1 TEST_DESKTOP_UPDATE=$2 cargo test --locked -p zerohead-update --test desktop -- --ignored --nocapture installed_app
+  TEST_DESKTOP_APP=$1 TEST_DESKTOP_UPDATE=$2 cargo test --locked -p zerohead-update --test desktop -- --include-ignored --nocapture
   check_data
 }

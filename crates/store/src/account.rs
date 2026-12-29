@@ -67,6 +67,9 @@ pub struct NewAccount<'a> {
     /// The agreement keys of the devices in the list now, and of all that were ever in it.
     pub listed: &'a HashSet<Vec<u8>>,
     pub ever: &'a HashSet<Vec<u8>>,
+    /// The version of this same list that a person chose before is in it: that choice, and what it
+    /// turned down, still hold.
+    pub keeps_choice: bool,
 }
 
 pub enum HoldChange {
@@ -230,13 +233,18 @@ impl Store {
             ],
         )?;
         insert_entries(&tx, "trust_entries", 0, new.entries, now)?;
+        if !new.keeps_choice {
+            tx.execute("DELETE FROM trust_rejected", [])?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO had_list (one, account_id, list_id) VALUES (1, ?1, ?2)",
             params![new.account_id, new.list_id],
         )?;
         tx.execute(
-            "INSERT OR REPLACE INTO account_last (one, head) VALUES (1, ?1)",
-            [new.head],
+            "INSERT INTO account_last (one, head) VALUES (1, ?1)
+             ON CONFLICT (one) DO UPDATE SET head = ?1, accepted_account = NULL,
+                 accepted_list = NULL, chosen_head = CASE WHEN ?2 THEN chosen_head END",
+            params![new.head, new.keeps_choice],
         )?;
         set_epoch(&tx, new.epoch)?;
         for reason in [
@@ -382,7 +390,9 @@ impl Store {
 
     /// Records a session of a device that is in the list, and returns its entry in the device
     /// list. `None` when the owner refused it here. Its key is kept as one of the list, so it can
-    /// never pass for a device from before.
+    /// never pass for a device from before. The service gives out the IDs. When it hands this device
+    /// over under the one of a device from before, that one keeps its name, because a person goes by
+    /// it to turn that one away.
     pub fn listed_session_opened(
         &self,
         connect_device_id: &str,
@@ -392,20 +402,23 @@ impl Store {
     ) -> Result<Option<zerohead_core::Device>> {
         let name: String = name.chars().take(100).collect();
         let now = now_ms();
-        {
-            let conn = self.conn();
-            // What was refused keeps the key it was refused with, whatever comes under its ID.
-            conn.execute(
+        // What was refused keeps the key it was refused with, whatever comes under its ID.
+        let own_id: Option<bool> = self
+            .conn()
+            .query_row(
                 "INSERT INTO connect_devices (connect_device_id, name, first_seen_at, last_seen_at,
                                               updated_at, computer_id, listed_key)
                  VALUES (?1, ?2, ?3, ?3, ?3, ?4, ?5)
-                 ON CONFLICT (connect_device_id) DO UPDATE SET name = ?2, listed_key = ?5
-                 WHERE refused_at IS NULL",
+                 ON CONFLICT (connect_device_id) DO UPDATE SET listed_key = ?5,
+                     name = CASE WHEN before_key IS NULL THEN ?2 ELSE name END
+                 WHERE refused_at IS NULL
+                 RETURNING before_key IS NULL",
                 params![connect_device_id, name, now, computer_id, agree_key],
-            )?;
-        }
-        let device = self.connect_session_opened(connect_device_id, computer_id)?;
-        if device.is_some() {
+                |row| row.get(0),
+            )
+            .optional()?;
+        let device = self.session_opened(connect_device_id, computer_id, Some(agree_key), false)?;
+        if device.is_some() && own_id == Some(true) {
             self.name_connect_devices(&[(connect_device_id.to_owned(), name)])?;
         }
         Ok(device)
@@ -485,10 +498,10 @@ fn release(conn: &Connection, reason: HoldReason) -> Result<bool> {
     )? > 0)
 }
 
+/// What was turned down stays: this computer may come into the same list again.
 fn drop_list(conn: &Connection) -> Result<()> {
     Ok(conn.execute_batch(
-        "DELETE FROM account; DELETE FROM trust_entries;
-         DELETE FROM trust_branch; DELETE FROM trust_rejected;",
+        "DELETE FROM account; DELETE FROM trust_entries; DELETE FROM trust_branch;",
     )?)
 }
 
@@ -583,6 +596,7 @@ mod tests {
                 head: "bb",
                 epoch: 3,
                 linked_as: Some("c"),
+                keeps_choice: false,
                 entries,
                 listed: &keys(listed),
                 ever: &keys(ever),
@@ -736,6 +750,7 @@ mod tests {
         assert!(!store.device_exists(&phone.id).unwrap());
         assert_eq!(store.account_last().unwrap().head.as_deref(), Some("dd"));
     }
+
     /// An installation of the version before lists: its link goes on as it was, and its devices are
     /// those from before once it takes a list.
     #[test]
@@ -781,5 +796,81 @@ mod tests {
         attach(&store, &[vec![1]], &[], &[]);
         assert!(store.names_from_before().unwrap().is_empty());
         assert!(store.devices_from_before().unwrap().is_empty());
+    }
+    /// The service hands the phone over under the ID that a laptop from before has.
+    #[test]
+    fn a_device_from_before_shares_neither_name_nor_refusal_with_another_one() {
+        for phone_goes in [false, true] {
+            let (_dir, store) = store();
+            store.connect_session_opened("laptop", "c").unwrap();
+            store.pin_connect_device("laptop", &[4, 1]).unwrap();
+            let name = |name: &str| {
+                let names = [("laptop".to_owned(), name.to_owned())];
+                store.name_connect_devices(&names).unwrap()
+            };
+            assert!(name("Old laptop"));
+            attach(&store, &[vec![1]], &[&[4, 2]], &[&[4, 2]]);
+            let phone = |id: &str| {
+                let opened = store.listed_session_opened(id, "c", "Phone", &[4, 2]);
+                opened.unwrap().is_some()
+            };
+            let laptop = || {
+                let opened = store.old_session_opened("laptop", "c", &[4, 1]);
+                opened.unwrap().is_some()
+            };
+            assert!(phone("laptop") && phone("phone") && laptop());
+            assert!(!name("Phone"), "nobody signed that");
+            assert_eq!(store.names_from_before().unwrap()[0].1, "Old laptop");
+            let gone = if phone_goes { "phone" } else { "laptop" };
+            store.refuse_connect_device(gone).unwrap();
+            assert_eq!((phone("phone"), laptop()), (!phone_goes, phone_goes));
+            let key = store.connect_refused().unwrap()[gone].clone();
+            assert_eq!(key, Some(vec![4, if phone_goes { 2 } else { 1 }]));
+            // Allowed again it is no device from before any more.
+            store.allow_connect_device(gone).unwrap();
+            assert_eq!((phone("phone"), laptop()), (true, phone_goes));
+        }
+    }
+
+    #[test]
+    fn a_choice_is_kept_only_for_a_list_that_has_it() {
+        for keeps_choice in [true, false] {
+            let (_dir, store) = store();
+            attach(&store, &[vec![1], vec![2]], &[], &[]);
+            let none = HashSet::new();
+            store
+                .advance_account(&TrustStep {
+                    first: 1,
+                    entries: &[vec![3]],
+                    rejects: Some("ff"),
+                    head: "dd",
+                    state: AccountRowState::Attached,
+                    holds: &[],
+                    listed: &none,
+                    ever: &none,
+                })
+                .unwrap();
+            store.detach_account(false).unwrap();
+            store
+                .attach_account(&NewAccount {
+                    service: "https://connect.example",
+                    account_id: "u",
+                    email: "a@example.test",
+                    computer_id: "c",
+                    list_id: "aa",
+                    head: "ee",
+                    epoch: 4,
+                    linked_as: None,
+                    keeps_choice,
+                    entries: &[vec![1], vec![3]],
+                    listed: &none,
+                    ever: &none,
+                })
+                .unwrap();
+            let last = store.account_last().unwrap();
+            assert_eq!(last.head.as_deref(), Some("ee"));
+            assert_eq!(last.chosen_head.is_some(), keeps_choice);
+            assert_eq!(!store.trust_rejected().unwrap().is_empty(), keeps_choice);
+        }
     }
 }

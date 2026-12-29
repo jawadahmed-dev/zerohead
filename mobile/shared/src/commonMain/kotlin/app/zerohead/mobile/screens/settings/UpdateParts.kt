@@ -28,6 +28,7 @@ import app.zerohead.mobile.data.Live
 import app.zerohead.mobile.data.install
 import app.zerohead.mobile.data.rememberLive
 import app.zerohead.mobile.desktop.LocalDesk
+import app.zerohead.mobile.desktop.AppUpdate
 import app.zerohead.mobile.desktop.LocalPlaces
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.canApply
@@ -95,23 +96,50 @@ private fun UpdateSheet(computer: Computer, live: Live<UpdateStatus>, status: Up
 
 private const val PUT_AWAY = "zerohead.update_notice_dismissed"
 
+@Composable
+internal fun AppUpdateRow(settings: Boolean) {
+    val desk = LocalDesk.current ?: return
+    val update = desk.system.appUpdate ?: return
+    if (update is AppUpdate.Service) return
+    val row = if (settings) Modifier else Modifier.background(Zh.colors.hover).padding(horizontal = 16.dp, vertical = 5.dp)
+    Row(row.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        when (update) {
+            is AppUpdate.Package -> {
+                Text("zerohead ${update.version} is ready to install.", Modifier.weight(1f), Zh.type.small)
+                PlainButton("Not now", onClick = update.later)
+                QuietButton("Download", onClick = update.download)
+            }
+            is AppUpdate.Ready -> {
+                Text("The app is updated when you quit it.", Modifier.weight(1f), Zh.type.small)
+                QuietButton("Restart now", enabled = desk.canRestart) { if (desk.canRestart) update.restart() }
+            }
+            is AppUpdate.Service -> Unit
+        }
+    }
+}
+
 /** One calm line at the top for a version that waits, until it is put away. Only in the mode that tells and does not act. */
 @Composable
 internal fun UpdateLine(computer: Computer, levels: Levels) {
-    val store = LocalDesk.current?.settings ?: return
+    val desk = LocalDesk.current ?: return
+    val store = desk.settings
+    AppUpdateRow(settings = false)
     val live = rememberLive(computer, "update-status", InstallChanges::updates) { computer.install.updates() }
     var gone by remember(store) { mutableStateOf(store.get(PUT_AWAY)) }
     var open by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf(false) }
     val work = rememberWork()
     val status = live.value ?: return
-    val version = status.available ?: return
-    if (status.mode != "notify" || !status.canApply() || gone == version) return
+    val behind = (desk.system.appUpdate as? AppUpdate.Service)?.takeIf { LocalPlaces.current?.now?.here == true && status.mode != "auto" }
+    val version = status.available ?: behind?.version ?: return
+    if ((status.mode != "notify" && behind == null) || status.inProgress() || !status.canUpdate || gone == version) return
     Column(Modifier.background(Zh.colors.hover).semantics { liveRegion = LiveRegionMode.Polite }) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(work.error ?: "zerohead $version is available.", Modifier.weight(1f), Zh.type.small)
             if (status.availableNotes.isNotEmpty()) PlainButton("What’s new", icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
-            if (mayUpdate(levels)) QuietButton("Update", enabled = !work.busy) { asking = true }
+            if (mayUpdate(levels)) QuietButton(if (status.available == null) "Check now" else "Update", enabled = !work.busy) {
+                if (status.available == null) work.run { live.value = computer.install.checkForUpdate() } else asking = true
+            }
             IconButton(Lucide.X, "Put away the notice for $version") {
                 store.set(PUT_AWAY, version)
                 gone = version
