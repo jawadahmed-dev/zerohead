@@ -23,7 +23,7 @@ type Purpose = AccountCode["type"];
 
 type AccountAction = "restart" | "delete";
 const WORDS: Record<Purpose | AccountAction, { subject: string; why: string }> = {
-  restart: { subject: "is your code to start again", why: "Type this code in zerohead to start a new list of devices. If a device on your list was seen in the last 30 days, the change takes seven days." },
+  restart: { subject: "is your code to start again", why: "Type this code in zerohead to start a new list of devices. If a device on your list was seen in the last 30 days, the change takes seven days. To cancel a pending request, use a trusted device or reset your password by email." },
   delete: { subject: "is your code to delete your zerohead account", why: "Type this code in zerohead to ask to delete your account." },
   "email-verification": {
     subject: "is your zerohead code",

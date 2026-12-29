@@ -106,7 +106,7 @@ export async function account(c: Ctx) {
     .bind(device.user_id).first<{ id: string; email: string; name: string; emailVerified: number }>();
   if (!user) unauthenticated();
   return { user: { id: user.id, email: user.email, name: user.name, email_confirmed: !!user.emailVerified },
-    requester: `device:${device.id}` };
+    requester: `device:${device.id}`, sessionId: null };
 }
 
 export async function actor(c: Ctx, reading = false) {

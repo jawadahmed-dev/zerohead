@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { expect } from "vitest";
 import { createApp } from "../src/app.js";
 import { base64UrlDecode, base64UrlEncode as encode, generateRandomToken, hexDecode, sha256Hex, toArrayBuffer, utf8Encode } from "../src/crypto/encoding.js";
@@ -65,11 +66,13 @@ export async function fixture(confirmed = true) {
     return Response.json({});
   }, pushFetch: async () => { throw new Error("No phone in this fixture"); } });
   async function call(token: string, path: string, data?: unknown, status = 200, method = data === undefined ? "GET" : "POST") {
+    const ctx = createExecutionContext();
     const response = await app.fetch(new Request(`${BASE_URL}/v1/${path}`, { method,
       headers: { Authorization: `Bearer ${token}`, "content-type": "application/json", "cf-connecting-ip": user },
       body: JSON.stringify(data),
-    }), { ...env, RESEND_API_KEY: crypto.randomUUID(), RESEND_FROM: "test@example.com" });
-    const answer = await response.json() as Answer;
+    }), { ...env, RESEND_API_KEY: crypto.randomUUID(), RESEND_FROM: "test@example.com" }, ctx);
+    await waitOnExecutionContext(ctx);
+    const answer = (response.status === 204 ? {} : await response.json()) as Answer;
     expect(response.status, `${method} ${path}: ${answer.error?.code}`).toBe(status);
     return answer;
   }
@@ -77,10 +80,10 @@ export async function fixture(confirmed = true) {
     await call(session, "me/code", { purpose });
     return mail.at(-1)!.subject.slice(0, 9);
   }
-  async function login() {
+  async function login(password = "Password1234!") {
     const response = await app.fetch(new Request(`${BASE_URL}/api/auth/sign-in/email`, {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: owner.user.email, password: "Password1234!" }),
+      method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": user },
+      body: JSON.stringify({ email: owner.user.email, password }),
     }), env);
     expect(response.status).toBe(200);
     return (await response.json() as { token: string }).token;
@@ -122,5 +125,12 @@ export async function fixture(confirmed = true) {
     else await call(req.ticket, "approvals/mine", undefined, 200, "DELETE");
     return answer;
   }
-  return { user, session, mail, first, recovery, input, list, begin, call, host, request, add, code, login };
+  async function reset() {
+    const email = owner.user.email;
+    await call(session, "password/code", { email });
+    const password = `new-${crypto.randomUUID()}`;
+    await call(session, "password/reset", { email, code: mail.at(-1)!.subject.slice(0, 9), password });
+    return login(password);
+  }
+  return { user, session, mail, first, recovery, input, list, begin, call, host, request, add, code, login, reset };
 }

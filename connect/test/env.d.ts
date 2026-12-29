@@ -6,6 +6,7 @@ declare global {
   namespace Cloudflare {
     interface Env extends ConnectEnv {
       TEST_MIGRATIONS: D1Migration[];
+      TEST_UPGRADE: D1Database;
     }
     interface GlobalProps {
       mainModule: typeof import("../src/index.js");
