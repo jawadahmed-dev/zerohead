@@ -38,6 +38,10 @@ on:
         description: 'Playwright spec files (example: chats-page.spec.ts)'
         type: string
         default: ""
+      gradle:
+        description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64)'
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -217,5 +221,57 @@ jobs:
           path: |
             ${{ runner.temp }}/pictures
             web/test-results
+          retention-days: 3
+          if-no-files-found: ignore
+
+  gradle:
+    name: Phone and desktop apps
+    if: inputs.gradle != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: actions/cache@v4
+        if: contains(inputs.gradle, 'Ios')
+        with:
+          path: ~/.konan
+          key: konan-linux-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
+
+      # As for Rust: the words are split at spaces and never read as a command or a file name.
+      - name: Test
+        working-directory: mobile
+        env:
+          LISTS: ${{ inputs.gradle }}
+          ZEROHEAD_SCREENSHOTS: ${{ runner.temp }}/pictures
+          ZEROHEAD_LOOKS: all
+        run: |
+          mkdir -p "$ZEROHEAD_SCREENSHOTS"
+          failed=0
+          while IFS= read -r list; do
+            read -ra words <<<"$list"
+            [ "${#words[@]}" -gt 0 ] || continue
+            echo "== gradlew ${words[*]}"
+            ./gradlew --continue --console=plain "${words[@]}" || failed=1
+          done < <(tr ';' '\n' <<<"$LISTS")
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: apps
+          path: |
+            ${{ runner.temp }}/pictures
+            mobile/shared/build/reports/tests
+            mobile/shared/build/test-results
           retention-days: 3
           if-no-files-found: ignore
