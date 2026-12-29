@@ -4,7 +4,7 @@ import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
 import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
-import { finishLogin, networkOf, rememberNetwork, reserveChange, reserveLogin, settleAttempt } from "./account/attempts.js";
+import { finishLogin, limitSignUps, networkOf, rememberNetwork, reserveChange, reserveLogin, settleAttempt } from "./account/attempts.js";
 import { Change } from "./trust/store.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
@@ -92,7 +92,7 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
   // Better Auth checks the password, then compares it after storing the session.
   let login: Awaited<ReturnType<typeof reserveLogin>> | undefined;
   let changing: string | undefined;
-  let deviceGrant: { id: string; version: number } | null = null;
+  let deviceGrant: { id: string; version: number; ended: number } | null = null;
   let owner: { id: string; version: number; session: string; revoke: boolean } | undefined;
   let wrong = false;
 
@@ -108,25 +108,37 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     hooks: {
       before: createAuthMiddleware(async ctx => {
         if (ctx.path === "/device/token") {
-          const grant = await env.DB.prepare(`SELECT u.id, u.password_version AS version, d.expiresAt, d.clientId, d.status
-            FROM deviceCode d LEFT JOIN user u ON u.id = d.userId WHERE d.deviceCode = ?`)
+          const grant = await env.DB.prepare(`SELECT u.id, u.password_version AS version, u.sessions_ended AS ended,
+            d.id AS code, d.expiresAt, d.clientId, d.status, d.pollingInterval FROM deviceCode d LEFT JOIN user u ON u.id = d.userId WHERE d.deviceCode = ?`)
             .bind(typeof ctx.body?.device_code === "string" ? ctx.body.device_code : "")
-            .first<{ id: string | null; version: number; expiresAt: string; clientId: string; status: string }>();
-          if (grant?.id) deviceGrant = { id: grant.id, version: grant.version };
+            .first<{ id: string | null; version: number; ended: number; code: string; expiresAt: string; clientId: string;
+              status: string; pollingInterval: number | null }>();
+          if (grant?.id) deviceGrant = { id: grant.id, version: grant.version, ended: grant.ended };
           else if (grant?.status === "pending" && grant.clientId === ctx.body?.client_id && Date.parse(grant.expiresAt) > Date.now()) {
-            // Do not let a poll consume a code that was unclaimed when the poll began.
+            // Do not let a poll consume a code that was unclaimed when the poll began. The answer
+            // comes from here then, and so does the one for a poll that comes too soon.
+            const now = Date.now();
+            const polled = await env.DB.prepare(`UPDATE deviceCode SET lastPolledAt = ? WHERE id = ?
+              AND (lastPolledAt IS NULL OR lastPolledAt <= ?)`)
+              .bind(new Date(now).toISOString(), grant.code, new Date(now - (grant.pollingInterval ?? 0)).toISOString()).run();
+            if (!polled.meta.changes) {
+              const soon = { error: "slow_down", error_description: "Polling too frequently", message: "Polling too frequently" };
+              throw new APIError("BAD_REQUEST", soon);
+            }
             const pending = { error: "authorization_pending", error_description: "Authorization pending", message: "Authorization pending" };
             throw new APIError("BAD_REQUEST", pending);
           }
         }
-        if (ctx.path !== "/sign-in/email" && ctx.path !== "/change-password") return;
+        if (!["/sign-in/email", "/sign-up/email", "/change-password"].includes(ctx.path ?? "")) return;
         const origin = ctx.headers?.get("origin");
         if ((origin != null && origin !== new URL(baseURL).origin) || ctx.headers?.get("sec-fetch-site") === "cross-site") {
           const navigation = ctx.headers?.get("sec-fetch-site") === "cross-site" && ctx.headers.get("sec-fetch-mode") === "navigate";
           throw new APIError("FORBIDDEN", { code: navigation ? "CROSS_SITE_NAVIGATION_LOGIN_BLOCKED" : "INVALID_ORIGIN",
             message: "Invalid origin" });
         }
-        if (ctx.path === "/sign-in/email") {
+        if (ctx.path === "/sign-up/email") {
+          await limitSignUps(env, ctx.headers?.get("cf-connecting-ip") ?? undefined);
+        } else if (ctx.path === "/sign-in/email") {
           login = await reserveLogin(env, ctx.headers?.get("cf-connecting-ip") ?? undefined, ctx.body?.email);
         } else if (ctx.path === "/change-password" && ctx.headers) {
           const active = await createAuth(env).api.getSession({ headers: ctx.headers });
@@ -182,13 +194,18 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
             if (!signup && !device && !changingPassword && !hooks.googleExchange) return;
             const expected = signup ? { id: session.userId, version: 1 }
               : device ? deviceGrant : changingPassword && owner ? { id: owner.id, version: owner.version + 1 } : hooks.googleExchange;
+            // Only a device code can outlive the session that approved it, so only there does it
+            // matter that a removal, a recovery or a restart came in between.
+            const ended = device ? deviceGrant?.ended ?? -1 : null;
             const [marked] = await env.DB.batch([
-              env.DB.prepare(`UPDATE session SET direct_sign_in = ? WHERE id = ? AND userId = ? AND EXISTS (
-                SELECT 1 FROM user WHERE id = session.userId AND password_version = ? AND (? = 0 OR last_reset = 0)) RETURNING id`)
-                .bind(Number(signup || !!hooks.googleExchange), session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup)),
-              env.DB.prepare(`DELETE FROM session WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user
-                WHERE id = session.userId AND id = ? AND password_version = ? AND (? = 0 OR last_reset = 0))`)
-                .bind(session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup)),
+              env.DB.prepare(`UPDATE session SET direct_sign_in = ?1 WHERE id = ?2 AND userId = ?3 AND EXISTS (
+                SELECT 1 FROM user WHERE id = session.userId AND password_version = ?4 AND (?5 = 0 OR last_reset = 0)
+                AND (?6 IS NULL OR sessions_ended = ?6)) RETURNING id`)
+                .bind(Number(signup || !!hooks.googleExchange), session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup), ended),
+              env.DB.prepare(`DELETE FROM session WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM user
+                WHERE id = session.userId AND id = ?2 AND password_version = ?3 AND (?4 = 0 OR last_reset = 0)
+                AND (?5 IS NULL OR sessions_ended = ?5))`)
+                .bind(session.id, expected?.id ?? null, expected?.version ?? -1, Number(signup), ended),
             ]);
             if (!marked!.results.length) {
               if (device) {

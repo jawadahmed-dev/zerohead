@@ -210,6 +210,16 @@ describe("signing in with Google", () => {
     expect(await unknown.text()).toContain("This sign-in is over");
   });
 
+  it("takes nothing from the start address but what an app may say", async () => {
+    asGoogle(person());
+    const app = newApp();
+    const { location } = await through(`${desktop(app)}&error=access_denied&reset_clock=999999`);
+    // The app's own `error` would have ended a sign-in that Google allowed.
+    expect(location!.searchParams.get("error")).toBeNull();
+    const res = await post("/v1/sign-in/exchange", { code: location!.searchParams.get("code"), verifier: app.verifier });
+    expect(res.status).toBe(200);
+  });
+
   it("tells the app when the person stopped", async () => {
     const app = newApp();
     const { location } = await through(desktop(app), { error: "access_denied" });

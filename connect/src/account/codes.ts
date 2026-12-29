@@ -5,7 +5,7 @@
  */
 import { CODE_DIGITS, CODE_TRIES, createAuth, randomDigits, type AccountCode } from "../auth.js";
 import { generateRandomToken, hmacSha256Hex, sha256Hex } from "../crypto/encoding.js";
-import { knownNetwork, LOGIN_NETWORK_LIFE, networkOf } from "./attempts.js";
+import { knownNetwork, LOGIN_NETWORK_LIFE, networkOf, signInAddress } from "./attempts.js";
 import { equal, limit, TEN_MINUTES } from "../trust/access.js";
 import { Change } from "../trust/store.js";
 import { disconnect } from "../trust/notify.js";
@@ -265,6 +265,7 @@ export async function resetPassword(env: Env, input: Record<string, unknown>, ip
   const passwordHash = await (await createAuth(env).$context).password.hash(password);
   const user = row.user_id;
   const network = await networkOf(env, ip);
+  const signIns = await signInAddress(env, address);
   for (let attempt = 0; attempt < 3; attempt++) {
     const change = new Change(db, user);
     change.require(`EXISTS (SELECT 1 FROM password_requests r JOIN user u ON u.id = r.user_id
@@ -282,6 +283,8 @@ export async function resetPassword(env: Env, input: Record<string, unknown>, ip
       change.write(`DELETE FROM ${table} WHERE ${provisional}`, user);
     }
     change.write(`DELETE FROM sign_in_networks WHERE user_id = ?`, user);
+    // Whoever forgot the password has often tried it too many times from here.
+    change.write(`DELETE FROM password_attempts WHERE network = ? AND address = ?`, network ?? "unknown", signIns);
     if (network) change.write(`INSERT INTO sign_in_networks (user_id, network, seen_at) SELECT ?, ?, ? WHERE 1`, user, network, Date.now());
     const now = new Date().toISOString();
     change.write(`UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'`, passwordHash, now, user);

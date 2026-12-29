@@ -28,6 +28,9 @@ type Where = { to: "desktop"; port: number } | { to: "android" } | { to: "iphone
 
 export type Problem = "cancelled" | "not_linked" | "failed";
 
+/** All that an app may say about a sign-in. Nothing else it sends comes back to us with Google's answer. */
+const FLOW_FIELDS = ["to", "port", "challenge", "state", "user_code"];
+
 /** Who asked for the sign-in, and where it goes back to. `null` for anything not understood. */
 function readFlow(query: URLSearchParams): { where: Where; challenge: string; state: string } | null {
   const to = query.get("to");
@@ -65,8 +68,12 @@ export async function startGoogle(env: Env, query: URLSearchParams): Promise<Res
   if (!googleClient(env) || !readFlow(query)) return null;
   const issuer = getIssuer(env);
   // We don't know the account yet. Carry the reset sequence in Better Auth's
-  // own stored callback URL, replacing any value a caller supplied.
-  const saved = new URLSearchParams(query);
+  // own stored callback URL, beside the fields we know and nothing else of the caller's.
+  const saved = new URLSearchParams();
+  for (const field of FLOW_FIELDS) {
+    const value = query.get(field);
+    if (value !== null) saved.set(field, value);
+  }
   const clock = await env.DB.prepare(`SELECT n FROM reset_clock WHERE id = 1`).first<number>("n");
   if (clock === null) throw new Error("Missing reset clock");
   saved.set("reset_clock", String(clock));

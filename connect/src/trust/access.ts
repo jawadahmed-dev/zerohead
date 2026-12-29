@@ -77,7 +77,7 @@ export async function trustLimit(c: Ctx) {
       // session quota needed for recovery or another device's removal quota.
       if (valid.via && /^(device|computer):/.test(valid.via)) {
         await limit(c.env.DB, `via:${await sha256Hex(valid.via)}`, 240, 60_000);
-      } else if (valid.via && valid.user_id) {
+      } else if (valid.via?.startsWith("session:") && valid.user_id) {
         await limit(c.env.DB, `user:${await sha256Hex(valid.user_id)}`, 600, 60_000);
       }
       return;

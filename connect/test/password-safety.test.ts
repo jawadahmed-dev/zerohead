@@ -553,3 +553,19 @@ it("allows a signed rename without spending a grant, then replaces an app and re
   await f.call(f.first.token, `${req.path}/approve`, { entries: [swap.entry, remove.entry] });
   expect((await f.call(replacement.token, "me")).usage.devices).toBe(3);
 });
+
+it("requests of sessions that a new password ended do not use up the owner's own reading and recovery", async () => {
+  const f = await fixture();
+  await f.begin();
+  const other = await f.login(), tickets: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    tickets.push((await f.call(other, "approvals", { kind: "device", name: "x", platform: "x", commitment: "0".repeat(64) }, 201)).ticket);
+  }
+  const fresh = await f.reset();
+  for (const ticket of tickets) {
+    for (let i = 0; i < 4; i++) {
+      await Promise.all(Array.from({ length: 50 }, () => apiFetch("/v1/approvals/mine", { headers: { Authorization: `Bearer ${ticket}` } })));
+    }
+  }
+  await f.call(fresh, "trust");
+}, 60_000);
