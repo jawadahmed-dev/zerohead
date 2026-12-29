@@ -76,6 +76,23 @@ class AccountDataTest {
         assertEquals(host.computerId, beside.computerId)
     }
 
+    /** The zerohead that was here first has its place in the account, and the data from the file takes it. */
+    @Test
+    fun aComputerFromAFileGivesUpThePlaceItHad() = signedIn { service, beside, account, data ->
+        data.letIn(computer)
+        val before = assertNotNull(beside.computerId)
+        account.member!!.runsOn(before)
+        service.maxDevices = 1
+        beside.server = "server-from-file"
+        beside.epoch = 2
+        beside.computerId = null
+        data.letIn(computer)
+        val list = assertNotNull(service.list)
+        assertEquals("server-from-file", list.hosts.single().record.serverId)
+        assertEquals(mapOf(before to false), list.removedHosts)
+        assertEquals(list.hosts.single().record.computerId, beside.computerId)
+    }
+
     @Test
     fun leavingTakesTheComputerOff() = signedIn { service, beside, account, data ->
         data.letIn(computer)

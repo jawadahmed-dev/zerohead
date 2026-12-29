@@ -279,7 +279,13 @@ class Member internal constructor(
         // Kept first, because the service says a computer's credential once.
         lock.withLock { keep { it.copy(attach = computer.copy(accepted = accepted)) } }
         try {
-            change("Add this computer") { list -> if (list.host(computer.computerId) == null) listOf(hostEntry(list, record)) else emptyList() }
+            change("Add this computer") { list ->
+                // What was here before the data came from a file is gone, and its place goes with it: both in one
+                // step, or a full account has no room.
+                val gone = state.value.here?.let(list::host)?.record?.takeIf { it.serverId != offer.serverId }
+                if (list.host(computer.computerId) != null) emptyList()
+                else listOfNotNull(gone?.let { Body.RemoveHost(it.computerId, stopAgents = false) }, hostEntry(list, record))
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
