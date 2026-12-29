@@ -42,6 +42,14 @@ on:
         description: 'Arguments of gradlew in mobile/, several lists apart with ";" (example: :shared:jvmTest --tests *AccountTest; :shared:compileKotlinIosArm64)'
         type: string
         default: ""
+      connect:
+        description: 'The Connect service: arguments of vitest, or "all" (its types are checked too)'
+        type: string
+        default: ""
+      interop:
+        description: The real Connect service, computer and browser together (pnpm --dir connect interop)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -247,6 +255,18 @@ jobs:
           path: ~/.konan
           key: konan-linux-${{ hashFiles('mobile/gradle/libs.versions.toml') }}
 
+      # The approval key's own program, which its tests start.
+      - uses: dtolnay/rust-toolchain@master
+        if: contains(inputs.gradle, 'presence')
+        with:
+          toolchain: 1.98.1
+
+      - name: The approval key's program
+        if: contains(inputs.gradle, 'presence')
+        run: |
+          cargo build -p zerohead-presence
+          echo "ZEROHEAD_PRESENCE=$PWD/target/debug/zerohead-presence" >> "$GITHUB_ENV"
+
       # As for Rust: the words are split at spaces and never read as a command or a file name.
       - name: Test
         working-directory: mobile
@@ -273,5 +293,87 @@ jobs:
             ${{ runner.temp }}/pictures
             mobile/shared/build/reports/tests
             mobile/shared/build/test-results
+          retention-days: 3
+          if-no-files-found: ignore
+
+  connect:
+    name: Connect service
+    if: inputs.connect != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: connect/pnpm-lock.yaml
+
+      - name: Types
+        run: |
+          pnpm --dir connect install --frozen-lockfile
+          pnpm --dir connect typecheck
+
+      - name: Test
+        if: "!cancelled()"
+        env:
+          FILES: ${{ inputs.connect }}
+        run: |
+          [ "$FILES" != all ] || FILES=""
+          read -ra words <<<"$FILES"
+          pnpm --dir connect exec vitest run "${words[@]}"
+
+  # Everything stays on the runner: the service runs in the local Workers runtime.
+  interop:
+    name: Connect end to end
+    if: inputs.interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: branch-interop
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install
+        run: |
+          pnpm --dir connect install --frozen-lockfile
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web exec playwright install --with-deps chromium
+
+      - name: Test
+        env:
+          ZEROHEAD_E2E_SCREENSHOT_COPY_DIR: ${{ runner.temp }}/pictures
+        run: pnpm --dir connect interop
+
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: interop
+          path: |
+            ${{ runner.temp }}/pictures
+            connect/interop-screenshots
           retention-days: 3
           if-no-files-found: ignore
