@@ -88,8 +88,12 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
-        val answer = answers[method]
-        val wrong = refusal(method, request["params"] as? JsonObject ?: JsonObject(emptyMap()))
+        val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
+        // "agents.list archived=true" is only for a request with that.
+        val answer = answers.entries.firstOrNull { (key, _) ->
+            key.startsWith("$method ") && key.substringAfter(' ').split('=').let { (name, value) -> (params[name] as? JsonPrimitive)?.content == value }
+        }?.value ?: answers[method]
+        val wrong = refusal(method, params)
         if (wrong != null) refused += wrong
         out.send(
             if (wrong != null) """{"id":${request["id"]},"ok":false,"error":{"code":"invalid","message":${JsonPrimitive("bad params: $wrong")}}}"""
