@@ -81,7 +81,7 @@ internal fun hiddenThreads(hidden: List<BotThread>): String {
 
 internal fun threadWord(thread: BotThread) = if (thread.state == "done" && thread.unread > 0) "Done, new" else threadState(thread.state)
 
-internal fun botLine(bot: BotRow): String {
+internal fun botLine(bot: BotRow, now: Long): String {
     val preview = bot.preview?.let {
         when {
             it.text.isBlank() -> when (it.kind) {
@@ -113,7 +113,7 @@ internal fun botLine(bot: BotRow): String {
                 else -> bot.doing.task?.title?.trim()?.ifBlank { null } ?: "Checking in"
             }
             "ask" -> bot.doing.title?.trim()?.takeIf { it.isNotEmpty() }?.let { "Waiting on you: $it" } ?: "Waiting on you"
-            "waits" -> bot.doing.wait?.let { waitWords(it.why, bot.name, it.project) } ?: botState(state).orEmpty()
+            "waits" -> bot.doing.wait?.let { waitLine(it, now) } ?: botState(state).orEmpty()
             else -> botState(state).orEmpty()
         }
         else -> listOfNotNull(botState(state) ?: if (bot.closed != null) "Read only" else null, preview)

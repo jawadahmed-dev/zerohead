@@ -73,7 +73,20 @@ data class BotRow(
 data class BotList(val ready: Boolean, val bots: List<BotRow>)
 
 @Serializable
-data class BotWait(val why: String, val project: String? = null)
+data class BotWait(
+    val why: String,
+    val project: String? = null,
+    /** The start whose runs are used up. */
+    val root: WaitRoot? = null,
+    @SerialName("per_hour") val perHour: Int? = null,
+    val until: Long? = null,
+    @SerialName("budget_id") val budgetId: String? = null,
+    val scope: String? = null,
+    val adapter: String? = null,
+)
+
+@Serializable
+data class WaitRoot(val id: String, val revision: Long = 0, val used: Int = 0)
 
 @Serializable
 data class BotRun(
@@ -113,6 +126,8 @@ data class BotConversation(
     @SerialName("archived_at") val archivedAt: Long? = null,
     @SerialName("adapter_override") val adapterOverride: String? = null,
     @SerialName("answer_only") val answerOnly: Boolean = false,
+    /** The final answer of this thread goes to the main chat without a press. */
+    @SerialName("returns_by_itself") val returnsByItself: Boolean = false,
     val model: BotChatModel = BotChatModel(),
     val start: BotStart? = null,
     val work: BotWork? = null,
@@ -230,7 +245,34 @@ data class BotAsk(
     val state: String,
     val task: BotTask? = null,
     @SerialName("approval_id") val approvalId: String? = null,
+    @SerialName("asked_by") val askedBy: String = "",
+    /** What comes back: `result`, `advice` or `none`. */
+    val reply: String = "result",
+    val wait: BotWait? = null,
+    val needs: AskNeed? = null,
+    @SerialName("result_held") val resultHeld: Boolean = false,
+    val step: String? = null,
+    @SerialName("sent_at") val sentAt: Long = 0,
+    @SerialName("ended_at") val endedAt: Long? = null,
+    val failed: BotRun? = null,
+    @SerialName("cost_e7") val cost: Long = 0,
+    val unpriced: Boolean = false,
+    val estimated: Boolean = false,
+    @SerialName("stopped_by") val stoppedBy: String? = null,
+    val late: Boolean = false,
+    val reopened: Boolean = false,
 )
+
+/** What the owner is asked in the work of a bot that was asked. */
+@Serializable
+data class AskNeed(val kind: String, @SerialName("item_id") val itemId: String, val title: String = "", @SerialName("approval_id") val approvalId: String? = null)
+
+/** One step on the way to a request. */
+@Serializable
+data class AskAbove(val by: AskFrom, val bot: String, val task: BotTask? = null, @SerialName("handoff_id") val handoffId: String? = null)
+
+@Serializable
+data class AskFrom(@SerialName("is") val kind: String, @SerialName("agent_id") val agentId: String? = null, val title: String? = null)
 
 @Serializable
 data class BotSearchHit(
@@ -251,6 +293,8 @@ data class BotResultItem(
     val at: Long,
     val title: String,
     @SerialName("task_id") val taskId: String,
+    /** The name of the thread. Null for the main chat. */
+    val thread: String? = null,
     val seq: Long? = null,
     val attachment: Attachment? = null,
     val task: BotTask? = null,
@@ -311,6 +355,7 @@ data class HandoffView(
     val result: String? = null,
     val runs: List<BotRun> = emptyList(),
     val asked: List<BotAsk> = emptyList(),
+    val above: List<AskAbove> = emptyList(),
 )
 
 @Serializable

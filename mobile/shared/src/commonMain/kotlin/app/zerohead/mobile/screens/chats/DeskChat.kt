@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -78,6 +80,9 @@ internal class DeskChat(private val desk: Desk) {
         desk.settings.set(PANEL, if (wanted) null else "closed")
     }
 
+    /** Work one bot asked another for, in the place of the panel. */
+    var work by mutableStateOf<String?>(null)
+
     var finding by mutableStateOf(false)
 
     /** Goes up when Find is pressed while it is open already. */
@@ -92,6 +97,9 @@ internal class DeskChat(private val desk: Desk) {
         const val PANEL = "zerohead.bot_panel"
     }
 }
+
+/** The window of the chat a card is in. Null on a phone. */
+internal val LocalDeskChat = compositionLocalOf<DeskChat?> { null }
 
 @Composable
 internal fun rememberDeskChat(): DeskChat? {
@@ -111,13 +119,16 @@ internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String
         val width = rememberWidth(CHAT_PANEL)
         val fits = room >= CHAT_PANEL.least + CHAT_PANEL.rest
         LaunchedEffect(fits) { desk.fits = fits }
-        val beside = agent != null && fits && desk.panel
+        val work = desk.work?.takeIf { fits }
+        val beside = agent != null && fits && (desk.panel || work != null)
         val left = if (beside) room - width.now(room) else room
         Row(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxHeight()) { chat(maxOf(if (left < 520.dp) Sides else 28.dp, (left - COLUMN) / 2)) }
+            Box(Modifier.weight(1f).fillMaxHeight()) { CompositionLocalProvider(LocalDeskChat provides desk) { chat(maxOf(if (left < 520.dp) Sides else 28.dp, (left - COLUMN) / 2)) } }
             if (beside) {
                 Edge(CHAT_PANEL, width, room, wider = -1, line = true)
-                Box(Modifier.width(width.now(room)).fillMaxHeight()) { BotPanel(here, agent, name, desk::turnPanel) }
+                Box(Modifier.width(width.now(room)).fillMaxHeight()) {
+                    if (work != null) AskedPane(here, work) { desk.work = null } else BotPanel(here, agent, name, { desk.turnPanel() })
+                }
             }
         }
     }

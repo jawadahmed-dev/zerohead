@@ -67,12 +67,14 @@ internal fun openDesk(
     gate: AccountGate = NoAccountYet,
     system: DeskSystem = DeskSystem.None,
     local: ThisComputer = ThisComputer.None,
+    /** The files of messages that were not sent. They stay with the app's folder when it ends. */
+    waiting: WaitingFiles = InMemory(),
     test: TestPhone.(TestDesk) -> Unit,
 ) {
     val computer = TableComputer(answers)
     val platform = MemoryPlatform(chosen = chosen + mapOf("zerohead.theme" to look.file))
     val files = GivenFiles()
-    val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local)
+    val desk = Desk(Keys(mac = false), files, platform.settings, system = system, computer = local, waiting = waiting)
     val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
         val window = TestPhone(this, computer, 1f, width, finger = 28)

@@ -41,16 +41,5 @@ private val askedOver = setOf("done", "failed", "stopped", "refused", "archived"
 
 val BotAsk.over: Boolean get() = state in askedOver
 
-fun askedWords(ask: BotAsk, name: String): String = when (ask.state) {
-    "asking" -> "Waiting for your yes"
-    "waiting" -> "Waiting for its turn. It starts by itself."
-    "needs" -> "Waiting on you"
-    "review" -> "In review, waiting on you"
-    "done" -> "Finished"
-    "stopped" -> "You stopped this"
-    "refused" -> "You said no, so $name was not asked"
-    else -> capitalize(ask.state.replace('_', ' '))
-}
-
 /** The bots that are at work on what was asked of them, each once. */
 fun stillAtWork(entries: List<BotEntry>): List<String> = entries.mapNotNull { it.handoff }.distinctBy { askOf(it.id) }.filter { it.state == "working" }.map { it.bot }.distinct()

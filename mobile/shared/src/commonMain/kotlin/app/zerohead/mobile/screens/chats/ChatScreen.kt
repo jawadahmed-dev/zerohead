@@ -49,11 +49,11 @@ import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.botLine
 import app.zerohead.mobile.lib.chatDay
 import app.zerohead.mobile.lib.drawnEntries
+import app.zerohead.mobile.lib.holdOf
 import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.stillAtWork
 import app.zerohead.mobile.lib.threadState
-import app.zerohead.mobile.lib.waitWords
 import app.zerohead.mobile.model.BotConversation
 import app.zerohead.mobile.model.BotEntry
 import app.zerohead.mobile.model.BotPage
@@ -342,7 +342,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                         Text(if (chat?.isMain == false) chat.title else name, style = Zh.type.strong, maxLines = 2)
                         if (chat?.isMain == true && !row?.title.isNullOrBlank()) RoleTag(row.title)
                     }
-                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let(::botLine)
+                    val state = if (chat?.isMain == false) threadState(chat.state) else row?.let { botLine(it, here.all.now) }
                     val details = listOfNotNull("Answer only".takeIf { chat?.answerOnly == true },
                         "With $name".takeIf { chat?.isMain == false }, state).joinToString(" · ")
                     if (details.isNotEmpty()) Text(details, style = Zh.type.small, maxLines = 2, color = Zh.colors.textMuted)
@@ -442,9 +442,10 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                     when {
                         chat.reply != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Dot(Tone.ALIVE)
-                            Note("$name is working on an answer.")
+                            Note("$name is working on an answer.", Modifier.weight(1f, fill = false))
+                            if (desk != null) PlainButton("Stop") { dialog = "stop" }
                         }
-                        chat.wait != null -> Note(waitWords(chat.wait.why, name, chat.wait.project))
+                        chat.wait != null -> HoldLine(here, holdOf(chat.wait, name, here.all.now), chat.agentId, chat.wait.root) { refresh() }
                         row?.state != "paused" -> stillAtWork(entries).takeIf { it.isNotEmpty() }?.let { StillWorking(here, it) { dialog = "stop" } }
                     }
                     val requests = entries.mapNotNull { it.approvalId }.toSet()
@@ -546,7 +547,11 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
             val label = if (chat?.isMain == false) "Write in this thread" else "Message $name"
             if (chat?.isMain == false && writable && entries.any { it.kind == "reply" }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = sides), verticalAlignment = Alignment.CenterVertically) {
-                    Note("This stays in the thread.", Modifier.weight(1f))
+                    // One that failed or is too long waits for him all the same.
+                    if (chat.returnsByItself && chat.work?.held != true) {
+                        Note("The final answer goes to the main chat by itself.", Modifier.weight(1f))
+                        PlainButton("Turn off", enabled = !work.busy) { work.run { api.settings(chat.agentId) { put("threads_return", "ask") }; refresh() } }
+                    } else Note("This stays in the thread.", Modifier.weight(1f))
                     PlainButton("Bring over", enabled = !work.busy) { bring(task, result = chat.work?.id?.takeIf { chat.work.held }) }
                 }
             }

@@ -64,7 +64,8 @@ class TeamDragTest {
     @Test
     fun anotherTeamIsAskedAbout() = openDesk(team) {
         see("Lea,")
-        carry(row("Lea"), row("Ada") + Offset(0f, 12f))
+        // Her threads belong to her, so "after Ada" is under them.
+        carry(row("Lea"), row("Supplier prices"))
         see("Move Lea to Design?")
         see("Lea will report to Kit.")
         assertTrue(computer.params("agents.update").isEmpty())

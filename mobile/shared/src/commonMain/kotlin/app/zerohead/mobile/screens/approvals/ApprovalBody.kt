@@ -182,8 +182,8 @@ private fun Ask(ask: AskRequest, bot: String) {
     val reason = when (ask.because) {
         "other_team" -> "${ask.botName} is not in the team of $bot, so you are asked."
         "on_its_own" -> "One of these bots works on its own, so you are asked."
-        "program" -> "${ask.botName} runs a program or web service, so you are asked."
-        "low_trust" -> "$bot has low trust, so you are asked every time."
+        "program" -> "${ask.botName} is your own script or web service. zerohead does not see what it does with this, so you are asked every time."
+        "low_trust" -> "$bot has low trust, so you are asked every time. Read what it wants to send."
         else -> ask.because
     }
     if (reason.isNotBlank()) Small(reason)

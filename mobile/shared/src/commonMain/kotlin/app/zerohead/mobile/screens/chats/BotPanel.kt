@@ -12,26 +12,33 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.ProjectChanges
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.LocalDesk
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.clockTime
 import app.zerohead.mobile.lib.chatModelForPicker
 import app.zerohead.mobile.lib.chatModelFromPicker
+import app.zerohead.mobile.lib.isListed
 import app.zerohead.mobile.lib.money
 import app.zerohead.mobile.lib.orderedThreads
 import app.zerohead.mobile.lib.threadWord
 import app.zerohead.mobile.model.BotRow
+import app.zerohead.mobile.model.BotThread
 import app.zerohead.mobile.model.ChatBotFile
 import app.zerohead.mobile.model.ChatFilesView
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Exact
 import app.zerohead.mobile.parts.Dot
 import app.zerohead.mobile.parts.Tone
@@ -86,6 +93,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
         .sortedByDescending { it.updatedAt }
     val done = tasks.filterNot { it.open }
     val work = rememberWork()
+    val drafts = LocalDesk.current?.drafts
     val config = member?.adapterConfig as? JsonObject
     val model = (config?.get("model") as? JsonPrimitive)?.contentOrNull
     val effort = (config?.get("effort") as? JsonPrimitive)?.contentOrNull
@@ -126,7 +134,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
                     }
                 }
             }
-            val threads = orderedThreads(bot?.threads.orEmpty().filter { it.state != "not_sent" || it.titleSource == "owner" })
+            val threads = orderedThreads(bot?.threads.orEmpty().filter { isListed(it, drafts?.holds(here.key("chat/${it.taskId}")) == true, null) })
             if (threads.isEmpty()) item { Note("No threads yet.") }
             items(threads, { "thread/${it.taskId}" }) { thread ->
                 PanelLine(thread.title, threadWord(thread), threadTone(thread.state)) { here.go(ChatRoute(thread.taskId, name)) }
@@ -232,7 +240,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             refresh()
         }
         "access" -> files.value?.let { view ->
-            app.zerohead.mobile.parts.ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
+            ConfirmSheet("Company memory", if (view.companyRead) "Remove this bot’s access to company memory while it works on its own?"
                 else "Allow this bot to read company memory while it works on its own?", if (view.companyRead) "Remove access" else "Allow access", shut) {
                 api.fileAccess(agent, view.revision, !view.companyRead)
                 files.refresh()
@@ -276,10 +284,33 @@ private fun SettingToggle(title: String, note: String, on: Boolean, enabled: Boo
 @Composable
 private fun ArchivedThreadsSheet(here: Here, agent: String, name: String, close: () -> Unit) {
     val threads = rememberLive(here.computer, here.key("bot/$agent/archived"), BotChatChanges::list) { here.api.chats.archived(agent) }
-    Sheet("Archived threads", close, out = { PlainButton("Close", onClick = close) }) {
+    val closed = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }?.closed != null
+    val work = rememberWork()
+    var deleting by remember { mutableStateOf<BotThread?>(null) }
+    Sheet("Archived threads of $name", close, busy = work.busy, error = work.error, out = { PlainButton("Close", onClick = close) }) {
         Loaded(threads, "Loading archived threads…") { rows ->
-            if (rows.isEmpty()) Note("No archived threads.")
-            for (thread in rows) ListRow(thread.title, threadWord(thread), { close(); here.go(ChatRoute(thread.taskId, name)) }, line = false)
+            if (rows.isEmpty()) Note("None. A thread is archived in its own menu.")
+            for (thread in rows) ListRow(thread.title, clockTime(thread.lastAt, here.all.now), { close(); here.go(ChatRoute(thread.taskId, name)) }, line = false, trailing = {
+                Row {
+                    if (!closed) PlainButton("Restore", Modifier.semantics { contentDescription = "Restore ${thread.title}" }, enabled = !work.busy) {
+                        work.run {
+                            here.api.chats.restore(thread.taskId)
+                            here.all.bots.refresh()
+                            close()
+                            here.go(ChatRoute(thread.taskId, name))
+                        }
+                    }
+                    PlainButton("Delete", Modifier.semantics { contentDescription = "Delete ${thread.title}" }, enabled = !work.busy) { deleting = thread }
+                }
+            })
+        }
+    }
+    deleting?.let { thread ->
+        ConfirmSheet("Delete “${thread.title}”?", "What was said in it and its notes are gone for good. Tasks, files and what it cost stay.", "Delete thread", { deleting = null }, calm = true) {
+            here.api.chats.delete(thread.taskId)
+            threads.refresh()
+            here.all.bots.refresh()
+            deleting = null
         }
     }
 }

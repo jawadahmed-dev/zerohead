@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.data.BotChatChanges
 import app.zerohead.mobile.data.OldChatChanges
@@ -28,6 +31,7 @@ import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Input
+import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.ListRow
 import app.zerohead.mobile.parts.Loaded
 import app.zerohead.mobile.parts.MainButton
@@ -373,8 +377,12 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
     Sheet("Results of $name", close, out = { PlainButton("Close", onClick = close) }) {
         Loaded(results, "Loading results…") { page ->
             val rows = (page.items + more).distinct()
-            if (rows.isEmpty()) Note("No results yet.")
-            for (entry in rows) ChatResult(here, entry, name, close)
+            if (rows.isEmpty()) Note("Nothing yet. Files, finished work and the messages you star are listed here.")
+            for ((kind, title) in listOf("file" to "Files", "work" to "Finished work", "star" to "Starred messages")) {
+                val own = rows.filter { it.kind == kind }
+                if (own.isNotEmpty()) Label(title, top = 14.dp)
+                for (entry in own) ChatResult(here, entry, name, close)
+            }
             val next = if (paged) cursor else page.next
             if (next != null) OutlineButton("Show more", enabled = !work.busy) {
                 work.run {
@@ -391,11 +399,20 @@ internal fun ResultsSheet(here: Here, agent: String, name: String, close: () -> 
 
 @Composable
 internal fun ChatResult(here: Here, item: BotResultItem, name: String, close: () -> Unit = {}) {
-    if (item.attachment != null) Gallery(here, listOf(item.attachment))
-    else ListRow(item.title, clockTime(item.at, here.all.now), {
+    val task = item.task?.takeIf { it.kind != "chat" }
+    fun inChat() {
         close()
-        val task = item.task
-        if (task != null && task.kind != "chat") here.go(TaskRoute(task.id))
-        else here.go(ChatRoute(item.taskId, name, item.seq))
+        here.go(ChatRoute(item.taskId, name, item.seq))
+    }
+    if (item.attachment != null) Gallery(here, listOf(item.attachment))
+    else ListRow(item.title, listOfNotNull(item.thread?.let { "In the thread $it" }, clockTime(item.at, here.all.now)).joinToString(" · "), {
+        if (task != null) {
+            close()
+            here.go(TaskRoute(task.id))
+        } else inChat()
     }, line = false)
+    // The file or the work is one place, and where it was said another.
+    if ((item.attachment != null || task != null) && item.seq != null) {
+        PlainButton("Show in the chat", Modifier.semantics { contentDescription = "Show ${item.title} in the chat" }) { inChat() }
+    }
 }

@@ -25,9 +25,15 @@ import kotlinx.coroutines.delay
 fun FolderSheet(here: Here, title: String, start: String?, onClose: () -> Unit, onPick: (String) -> Unit) {
     val system = LocalDesk.current?.files?.takeIf { it.asks && here.onThisDisk }
     if (system != null) {
-        LaunchedEffect(system) {
+        // The system's dialog cannot be told what is likely, so the folders of projects are offered before it.
+        val recent = here.all.projects.value.orEmpty().sortedByDescending { it.updatedAt }.filter { looksAbsoluteFolder(it.path) && it.path != start?.trim() }.distinctBy { it.path }.take(4)
+        var asking by remember { mutableStateOf(recent.isEmpty()) }
+        if (asking) LaunchedEffect(system) {
             system.folder(title, start)?.let(onPick)
             onClose()
+        } else Sheet(title, onClose, lead = "The folder of a project you have, or another one.", out = { PlainButton("Cancel", onClick = onClose) },
+            main = { MainButton("Choose another folder") { asking = true } }) {
+            for (project in recent) ListRow(project.name, project.path, { onPick(project.path); onClose() }, leading = { Icon(Lucide.Folder) })
         }
         return
     }
