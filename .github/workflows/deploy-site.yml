@@ -21,6 +21,10 @@
 #
 # The source's address: set the repository variable SITE_REPO_URL once the repository is public.
 # Empty, the site says the source is not public yet (site/README.md).
+#
+# Google Analytics: the repository variable GA_MEASUREMENT_ID holds the property's ID (G-…, not a
+# secret). Empty, the site has no analytics, no cookies and asks nothing. After changing it, run
+# this workflow by hand.
 name: Deploy website
 
 on:
@@ -99,11 +103,13 @@ jobs:
       - name: Generate, with the Content-Security-Policy
         env:
           NUXT_PUBLIC_REPO_URL: ${{ vars.SITE_REPO_URL }}
+          GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
         run: pnpm generate
 
       - name: Verify links and Content-Security-Policy
         env:
           NUXT_PUBLIC_REPO_URL: ${{ vars.SITE_REPO_URL }}
+          GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
         run: |
           pnpm links out
           node scripts/csp.mjs --verify out

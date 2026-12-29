@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { siteRoot } from '../lib/build-config.ts'
 import { conciseFeed, fullFeed, robots, sitemap } from '../lib/content/feeds.ts'
-import { expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage, selectDesktop } from '../lib/content/load.ts'
+import { expandClone, installerSelection, loadManifest, numericOrder, readMarkdown, registerPage, selectParts } from '../lib/content/load.ts'
 import { compileMarkdown, formatFeedMarkdown, textOf } from '../lib/content/markdown.ts'
 import { searchIndex } from '../lib/content/search.ts'
 
@@ -72,13 +72,13 @@ test('sorts numbered paths and rejects duplicate or reserved canonical routes', 
 
 test('keeps one side of a part that depends on the desktop switch', () => {
   const raw = 'Before\n::if-desktop\nOn\n::end-if\n::unless-desktop\nOff\n::end-if\nAfter'
-  assert.equal(selectDesktop(raw, 'test.md', true), 'Before\nOn\nAfter')
-  assert.equal(selectDesktop(raw, 'test.md', false), 'Before\nOff\nAfter')
+  assert.equal(selectParts(raw, 'test.md', { desktop: true, analytics: false }), 'Before\nOn\nAfter')
+  assert.equal(selectParts(raw, 'test.md', { desktop: false, analytics: true }), 'Before\nOff\nAfter')
   for (const [bad, message] of [
     ['::if-desktop\nOn', /test.md:1: Missing ::end-if/],
     ['On\n::end-if', /test.md:2: Unexpected ::end-if/],
     ['::if-desktop\n::unless-desktop\n::end-if', /test.md:2: Unexpected ::unless-desktop/],
-  ]) assert.throws(() => selectDesktop(bad, 'test.md', true), message)
+  ]) assert.throws(() => selectParts(bad, 'test.md', { desktop: true, analytics: false }), message)
 })
 
 test('rejects malformed MDC with the source and line', () => {
@@ -144,4 +144,15 @@ test('emits seven ordered sections and uses a custom canonical site in every fee
   assert.match(conciseFeed(manifest), /\(https:\/\/example\.test\/docs\//)
   assert.equal([...sitemap(manifest).matchAll(/<loc>https:\/\/example\.test/g)].length, 57)
   assert.match(robots(manifest), /Sitemap: https:\/\/example\.test\/sitemap\.xml/)
+})
+
+test('names Google Analytics on the privacy page only when the build has it', () => {
+  const privacy = env => loadManifest(undefined, env).pages.get('/privacy').body
+  const without = privacy({})
+  assert.match(without, /The site sets no cookies\./)
+  assert.doesNotMatch(without, /Google Analytics|^::/m)
+  const having = privacy({ GA_MEASUREMENT_ID: 'G-TEST000000' })
+  assert.doesNotMatch(having, /sets no cookies\.|^::/m)
+  assert.match(having, /Until you press \*\*Allow\*\*, nothing is loaded from Google/)
+  assert.throws(() => loadManifest(undefined, { GA_MEASUREMENT_ID: 'GTM-ABC123' }), /not a measurement ID/)
 })

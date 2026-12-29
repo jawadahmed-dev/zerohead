@@ -3,10 +3,18 @@ import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'parse5'
+import { buildConfig } from '../lib/build-config.ts'
 import { content } from '../lib/content/load.ts'
 
 // The trailing slash also permits the versioned beacon that Cloudflare injects.
 const BEACON = ['https://static.cloudflareinsights.com/beacon.min.js', 'https://static.cloudflareinsights.com/beacon.min.js/']
+// Google Analytics without its advertising parts, only in a build that has GA_MEASUREMENT_ID:
+// https://developers.google.com/tag-platform/security/guides/csp
+const ANALYTICS = {
+  script: ['https://www.googletagmanager.com/gtag/'],
+  image: ['https://www.googletagmanager.com', 'https://*.google-analytics.com'],
+  connect: ['https://www.googletagmanager.com', 'https://*.google-analytics.com', 'https://*.google.com'],
+}
 const STATIC = '_next/static'
 const FLIGHT = `/${STATIC}/flight/`
 const HTML = 'http://www.w3.org/1999/xhtml'
@@ -132,7 +140,7 @@ export async function externalizeFlight(dir, expected = exportedRoutes()) {
   for (const [file, html] of pages) await writeFile(join(dir, file), html)
 }
 
-async function headersFor(dir, expected) {
+async function headersFor(dir, expected, analytics) {
   const manifests = (await readdir(join(dir, STATIC), { recursive: true }))
     .map(path => /^([\w-]+)\/_buildManifest\.js$/.exec(path)).filter(Boolean)
   if (manifests.length !== 1) throw new Error('Expected one exported Next.js build manifest')
@@ -163,9 +171,10 @@ async function headersFor(dir, expected) {
   const hashes = [FLIGHT_INIT, ...runtimes].map(body => `'sha256-${sha256(body, 'base64')}'`)
   const policy = [
     "default-src 'self'",
-    ["script-src 'self'", ...hashes, ...BEACON].join(' '),
+    ["script-src 'self'", ...hashes, ...BEACON, ...analytics ? ANALYTICS.script : []].join(' '),
     "style-src 'self'",
-    "connect-src 'self'",
+    ["connect-src 'self'", ...analytics ? ANALYTICS.connect : []].join(' '),
+    ...analytics ? [["img-src 'self'", ...ANALYTICS.image].join(' ')] : [],
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -177,8 +186,8 @@ async function headersFor(dir, expected) {
   return { contents: lines.join('\n') + '\n', policy, buildId, rules: 1, longest }
 }
 
-export async function run(dir, verify = false, expected = exportedRoutes()) {
-  const result = await headersFor(dir, expected)
+export async function run(dir, verify = false, expected = exportedRoutes(), analytics = Boolean(buildConfig().analyticsId)) {
+  const result = await headersFor(dir, expected, analytics)
   const file = join(dir, '_headers')
   if (verify) {
     if (await readFile(file, 'utf8') !== result.contents) throw new Error(`${file} differs from the HTML policy or build ID`)

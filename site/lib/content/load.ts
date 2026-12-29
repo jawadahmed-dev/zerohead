@@ -30,15 +30,17 @@ function parseYaml(raw: string, file: string): unknown {
   }
 }
 
-// The parts of a page that depend on the `desktop` switch stand between `::if-desktop` or
-// `::unless-desktop` and `::end-if`, each on a line of its own. The other part never reaches the build.
-export function selectDesktop(raw: string, file: string, desktop: boolean) {
+// The parts of a page that depend on a switch stand between `::if-desktop` or `::unless-desktop`
+// (content/installer.yml), or `::if-analytics` or `::unless-analytics` (GA_MEASUREMENT_ID), and
+// `::end-if`, each on a line of its own. The other part never reaches the build.
+export function selectParts(raw: string, file: string, on: { desktop: boolean; analytics: boolean }) {
   let open: { line: number; keep: boolean } | undefined
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').filter((line, index) => {
-    const marker = /^::(if-desktop|unless-desktop|end-if)$/.exec(line)?.[1]
+    const marker = /^::(?:(if|unless)-(desktop|analytics)|end-if)$/.exec(line)
     if (!marker) return open?.keep ?? true
-    if ((marker === 'end-if') !== Boolean(open)) throw new Error(`${file}:${index + 1}: Unexpected ::${marker}`)
-    open = marker === 'end-if' ? undefined : { line: index + 1, keep: (marker === 'if-desktop') === desktop }
+    const [text, when, name] = marker
+    if (!when !== Boolean(open)) throw new Error(`${file}:${index + 1}: Unexpected ${text}`)
+    open = when ? { line: index + 1, keep: (when === 'if') === on[name as keyof typeof on] } : undefined
     return false
   })
   if (open) throw new Error(`${file}:${open.line}: Missing ::end-if`)
@@ -103,7 +105,7 @@ export function loadManifest(contentDir = process.env.ZEROHEAD_CONTENT_DIR ?? jo
   const clone = expandClone(config.repoUrl, source.clone)
   const pages = new Map<string, Page>()
   const add = (file: string) => {
-    const page = readMarkdown(selectDesktop(read(file), file, installer.desktop), file, clone)
+    const page = readMarkdown(selectParts(read(file), file, { desktop: installer.desktop, analytics: Boolean(config.analyticsId) }), file, clone)
     registerPage(pages, page)
     return page
   }

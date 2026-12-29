@@ -1,9 +1,10 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
+import { CookieChoice } from './CookieChoice'
 import { SiteLink } from './SiteLink'
 
-export function SiteFooter({ repoUrl }: { repoUrl: string }) {
+export function SiteFooter({ repoUrl, analyticsId }: { repoUrl: string; analyticsId: string }) {
   const path = usePathname()
   return <footer className="foot">
     <div className="inner">
@@ -15,6 +16,7 @@ export function SiteFooter({ repoUrl }: { repoUrl: string }) {
       <SiteLink href="/changelog" aria-current={path === '/changelog' ? 'page' : undefined}>Changelog</SiteLink>
       {repoUrl && <a href={repoUrl}>GitHub</a>}
       <SiteLink href="/privacy" aria-current={path === '/privacy' ? 'page' : undefined}>Privacy</SiteLink>
+      {analyticsId && <CookieChoice id={analyticsId} />}
       <span>MIT license</span>
     </div>
   </footer>

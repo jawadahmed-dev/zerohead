@@ -507,6 +507,19 @@ svg.i {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.foot .cookie-open {
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.foot .cookie-open:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.foot .cookie-open:focus-visible,
 .foot a:focus-visible {
   outline-color: currentColor;
 }
@@ -1236,6 +1249,48 @@ svg.i {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
   }
+}
+
+/* ---------- The question about cookies ---------- */
+.cookies {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 18;
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--rounded-control);
+  background: var(--page);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.cookies h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.cookies h2:focus {
+  outline: none;
+}
+.cookies p {
+  margin: 0;
+}
+.foot .cookies a {
+  padding-block: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.foot .cookies a:focus-visible {
+  outline-color: var(--text);
+}
+.cookies .acts {
+  margin-top: 14px;
+  gap: 10px;
+}
+.cookies .btn {
+  flex: 1;
+  justify-content: center;
 }
 
 /* ---------- Search ---------- */

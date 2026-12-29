@@ -50,6 +50,21 @@ These variables are read at build time and retain their existing names.
 |---|---|---|
 | `NUXT_PUBLIC_SITE_URL` | `https://zerohead.app` | Sets the site's canonical address in metadata and feeds |
 | `NUXT_PUBLIC_REPO_URL` | empty | Loads the private source copy when empty. A public GitHub URL selects the public copy and enables GitHub links, **Edit this page** links and the clone command on Build from source |
+| `GA_MEASUREMENT_ID` | empty | The ID of the Google Analytics property (`G-…`). Turns on the question about cookies, the privacy page's part about them and Google's addresses in the policy. Empty, the site has none of these |
+
+## Analytics and cookies
+
+`components/CookieChoice.tsx` asks, and `lib/analytics.ts` loads Google's `gtag.js` only after **Allow**. The
+answer is kept in `localStorage` (`zerohead.analytics`), and **Cookie settings** in the footer changes it. A no
+deletes the cookies. A browser that sends Do Not Track or Global Privacy Control is not asked. The
+cookies are for `zerohead.app` alone, so Connect never receives them. `/stats` is left out.
+
+Google Analytics counts pages by itself, with Enhanced measurement on in the property. The site adds these events: `app_download` (with `file`: `windows`,
+`macos`, `linux-deb`, `linux-rpm`, `linux-appimage` or `android`), `copy_install_unix`, `copy_install_windows`,
+`get_started` and `github`. In the property, mark `app_download` and the two `copy_install_…` as key events, and
+add an event-scoped custom dimension for `file`. Use links with `?utm_source=…` when sharing the site.
+
+In a page, lines between `::if-analytics` or `::unless-analytics` and `::end-if` work like the ones for `desktop`.
 
 ## The installer switch
 

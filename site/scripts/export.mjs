@@ -30,7 +30,7 @@ async function verifyStage() {
 if (option === '--verify') {
   const selected = JSON.parse(await readFile(report, 'utf8'))
   await audit(out, selected)
-  const { buildId } = await run(out, true, exportedRoutes(selected.paths))
+  const { buildId } = await run(out, true, exportedRoutes(selected.paths), Boolean(selected.analyticsId))
   if (buildId !== selected.buildId) throw new Error('Exported build ID differs from the build report')
   await verifyStage()
   console.log(`Verified ${selected.paths.length} canonical pages, CSP and staged bytes.`)
@@ -98,6 +98,7 @@ async function build() {
     paths: manifest.paths,
     repoUrl: manifest.repoUrl,
     siteUrl: manifest.siteUrl,
+    analyticsId: manifest.analyticsId,
     installer: manifest.installer,
     buildId,
     csp: { rules, longest },

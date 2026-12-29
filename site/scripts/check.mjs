@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 const staged = process.env.ZEROHEAD_CHECK_DIR ? resolve(process.env.ZEROHEAD_CHECK_DIR) : join(root, '.output')
 const output = join(staged, 'public')
 const report = JSON.parse(await readFile(join(staged, 'build-report.json'), 'utf8'))
-const { installer: flags, repoUrl } = report
+const { installer: flags, repoUrl, analyticsId } = report
 const tokenNames = [...new Set([...(await readFile(join(root, 'node_modules/@zerohead/design/tokens.css'), 'utf8'))
   .matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]))]
 const shots = process.argv[2] && resolve(process.argv[2])
@@ -20,7 +20,7 @@ if (shots) await mkdir(shots, { recursive: true })
 
 const pagesOfBuild = report.paths
 assert.equal(pagesOfBuild.length, 57)
-const { policy, buildId, rules, longest } = await run(output, true, exportedRoutes(pagesOfBuild))
+const { policy, buildId, rules, longest } = await run(output, true, exportedRoutes(pagesOfBuild), Boolean(analyticsId))
 assert.equal(buildId, report.buildId)
 assert.equal(rules, report.csp.rules)
 assert.equal(longest, report.csp.longest)
@@ -45,6 +45,8 @@ const expectBeacon = { on: false }
 
 async function open(scheme, viewport = { width: 1440, height: 900 }, extra = {}) {
   const context = await browser.newContext({ colorScheme: scheme, viewport, ...extra })
+  // The question about cookies has a check of its own.
+  if (analyticsId) await context.addInitScript(() => { try { localStorage.setItem('zerohead.analytics', 'no') } catch {} })
   const page = await context.newPage()
   const label = `${scheme} ${viewport.width}`
   page.on('console', m => ['error', 'warning'].includes(m.type()) && !(m.text().includes('404') && new URL(page.url()).pathname === missing) && !expectViolation.on && fail(`[${label}] console error on ${page.url()}: ${m.text()}`))
@@ -486,6 +488,7 @@ await checkDemos()
 await checkInstallControls()
 await checkDownloads()
 await checkSearchStates()
+await checkAnalytics()
 await measureBundle()
 } catch (e) {
   fail(`stopped: ${e.message.split('\n')[0]} at ${e.stack.split('\n').find(l => l.includes('check.mjs'))?.trim()}`)
@@ -842,6 +845,83 @@ async function checkSearchStates() {
   } finally {
     await context.close()
   }
+}
+
+// Nothing reaches Google before Allow, and a no takes the cookies away. The script is a stand-in.
+async function checkAnalytics() {
+  if (!analyticsId) {
+    const { context, page } = await open('light')
+    await page.goto(url + '/', { waitUntil: 'networkidle' })
+    assert.equal(await page.locator('.cookies, .cookie-open').count(), 0)
+    await context.close()
+    return
+  }
+  const visit = async (extra = {}, viewport = { width: 1440, height: 900 }) => {
+    const context = await browser.newContext({ colorScheme: 'light', viewport, reducedMotion: 'reduce', ...extra })
+    const page = await context.newPage()
+    const google = []
+    const broken = []
+    await context.route(address => new URL(address).origin !== origin, route => {
+      google.push(route.request().url())
+      return route.fulfill({ contentType: 'text/javascript', body: `document.cookie = '_ga=GA1.1.1.1; Path=/; Secure'; document.cookie = '_ga_TEST=1; Path=/; Secure'` })
+    })
+    await context.exposeFunction('__broken', text => broken.push(text))
+    await context.addInitScript(() => document.addEventListener('securitypolicyviolation', event => window.__broken(event.blockedURI)))
+    return { context, page, google, broken, ask: page.locator('.cookies'),
+      names: async () => (await context.cookies()).map(cookie => cookie.name).sort(),
+      sent: () => page.evaluate(() => (window.dataLayer ?? []).map(entry => [...entry])) }
+  }
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 360, height: 780 }]) {
+    for (const colorScheme of ['light', 'dark']) {
+      const { context, page, google, broken, ask, names, sent } = await visit({ colorScheme }, viewport)
+      const label = `cookies ${viewport.width} ${colorScheme}`
+      await page.goto(url + '/', { waitUntil: 'networkidle' })
+      await ask.waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'the question took the focus')
+      await colours(page, label)
+      await noSideScroll(page, label)
+      if (shots) await page.screenshot({ path: join(shots, `cookies-${viewport.width}-${colorScheme}.png`) })
+      assert.deepEqual([google, await names(), await sent()], [[], [], []])
+      await ask.getByRole('button', { name: 'No thanks' }).click()
+      await page.reload({ waitUntil: 'networkidle' })
+      assert.equal(await ask.count(), 0)
+      assert.deepEqual([google, await names()], [[], []])
+
+      await page.getByRole('button', { name: 'Cookie settings' }).click()
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'cookies-title')
+      await ask.getByRole('button', { name: 'Allow' }).click()
+      await page.waitForFunction(() => document.cookie.includes('_ga_TEST'))
+      assert.deepEqual(google, [`https://www.googletagmanager.com/gtag/js?id=${analyticsId}`])
+      const config = (await sent()).find(([name]) => name === 'config')
+      assert.equal(config[1], analyticsId)
+      assert.equal(config[2].cookie_domain, 'none')
+      if (desktop) {
+        await page.evaluate(() => addEventListener('click', event => event.preventDefault()))
+        await page.locator('.closing a[href="/download/desktop/windows"]').first().evaluate(link => link.click())
+        assert.deepEqual((await sent()).at(-1), ['event', 'app_download', { file: 'windows' }])
+      }
+      await page.reload({ waitUntil: 'networkidle' })
+      assert.equal(await ask.count(), 0)
+      assert.equal(google.length, 2, 'a yes is remembered')
+      await page.getByRole('button', { name: 'Cookie settings' }).click()
+      await ask.getByRole('button', { name: 'No thanks' }).click()
+      assert.deepEqual(await names(), [])
+      await page.reload({ waitUntil: 'networkidle' })
+      assert.equal(google.length, 2, 'a no is remembered')
+      assert.deepEqual(broken, [])
+      await context.close()
+    }
+  }
+
+  const { context, page, google, ask } = await visit()
+  await context.addInitScript(() => Object.defineProperty(navigator, 'globalPrivacyControl', { value: true }))
+  await page.goto(url + '/', { waitUntil: 'networkidle' })
+  assert.equal(await ask.count(), 0)
+  await page.getByRole('button', { name: 'Cookie settings' }).click()
+  await ask.getByText('Your browser asks sites not to track you').waitFor()
+  assert.deepEqual(google, [])
+  await context.close()
 }
 
 async function measureBundle() {
