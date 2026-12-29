@@ -75,7 +75,7 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
                 item {
                     Label("What your bots may do")
                     Facts(whatBotsMay(connector, policy.value?.outsideCallsNeedApproval).map { (label, value) -> Fact(label, value) })
-                    if (account == null) Note(approvalRule(connector), Modifier.apart(8.dp))
+                    if (connector.approval.tools.isNotEmpty()) Note(approvalRule(connector), Modifier.apart(8.dp))
                     dailyCalls(connector)?.let { Note(it, Modifier.apart(8.dp)) }
                     if (toolkit == null && canChange) OutlineButton(if (work.busy) "Checking…" else "Test connection", Modifier.apart(10.dp), enabled = !work.busy) {
                         work.run { tested = api.test(id) }
