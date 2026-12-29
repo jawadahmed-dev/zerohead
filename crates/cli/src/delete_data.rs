@@ -9,7 +9,7 @@
 //! * Only names that zerohead gives are deleted ([`ours`]), which are those `crates/backup`'s
 //!   catalog has and what stands beside them for a moment. Everything else is left and named.
 //! * When something else is in the folder too, it is a folder of the person's, such as the one of a
-//!   project. Then what has a name that anybody could use ([`ordinary`]) may be the person's as
+//!   project. Then what has a name that anybody could use ([`common`]) may be the person's as
 //!   well, and is left and named.
 //! * No link is followed. Folders are opened one inside the other and never by their whole path,
 //!   so a link that takes the place of a folder in between leads nowhere either. A disk that is
@@ -25,7 +25,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
 use etcetera::base_strategy::{BaseStrategy as _, choose_native_strategy};
 use rusqlite::{Connection, OpenFlags};
-use zerohead_backup::names::{Kind, ours, ours_of_company};
+use zerohead_backup::names::{Kind, common, ours, ours_of_company};
 
 /// Only a folder that has it is a data folder, so it is the last thing to go.
 const DATABASE: &str = "instance.sqlite";
@@ -131,23 +131,6 @@ fn lock(folder: &Path, patience: Duration) -> Result<File> {
     }
 }
 
-/// Names in the data folder that are zerohead's, but that anybody could have given. What is inside
-/// the folder of a company is in a place that nobody else makes.
-fn ordinary(name: &str) -> bool {
-    matches!(
-        name,
-        "patches"
-            | "tmp"
-            | "logs"
-            | "updates"
-            | "skills"
-            | "voice"
-            | "browser"
-            | "chats"
-            | "app.json"
-    )
-}
-
 /// What a system puts into every folder that somebody opened, and says nothing about whose it is.
 fn harmless(name: &str) -> bool {
     matches!(
@@ -196,7 +179,7 @@ pub fn delete(folder: &Path) -> Result<Vec<String>> {
     };
     // Decided before anything goes.
     let shared = is_shared(&root)?;
-    let deletes = |name: &str, kind| ours(name) == Some(kind) && !(shared && ordinary(name));
+    let deletes = |name: &str, kind| ours(name) == Some(kind) && !(shared && common(name));
     for name in names(&root)? {
         match name.to_str() {
             // Last of all: it keeps a server away from what is half deleted.
@@ -676,10 +659,6 @@ mod tests {
         let left = delete(&place.data()).unwrap();
         assert_eq!(left, [".DS_Store", "companies/Thumbs.db"]);
         assert!(!place.data().join("logs").exists());
-        // Every such name is one that zerohead has.
-        for name in ["patches", "chats", "skills", "voice", "browser", "app.json"] {
-            assert!(ordinary(name) && ours(name).is_some(), "{name}");
-        }
     }
 
     #[test]
