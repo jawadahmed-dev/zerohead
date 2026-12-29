@@ -885,6 +885,120 @@ async fn another_account_never_gets_the_place_or_key_of_the_one_before() {
     a.server.stop().await;
 }
 
+/// A list that `desk` begins for another account of the same service.
+fn other_account(service: &FakeService, desk: &TestApp) -> Vec<Vec<u8>> {
+    vec![desk.start_entry("another", &service.service())]
+}
+
+/// `account.attach` to that account, with an entry for this server as it was offered.
+fn attach_other(service: &FakeService, desk: &TestApp, offer: &Value, id: &str) -> Value {
+    let entries = other_account(service, desk);
+    let entries = grown(&entries, desk, Body::Host(record(offer, id)));
+    let mut params = attach_params(service, id, "zhc_there");
+    params["account_id"] = json!("another");
+    params["entries"] = json!(texts(&entries));
+    params
+}
+
+/// The person at the computer says that another account may use what is here. Until that account
+/// has it nothing changes, wherever the person stops.
+#[tokio::test]
+async fn another_account_gets_an_offer_while_the_one_before_goes_on() {
+    let mut a = Account::new().await;
+    let before = host_offer(&a.service, &mut a.client).await;
+    let status_before = status(&mut a.client).await;
+    let mut phone = open(&a.service, &a.phone).await;
+    let anew = json!({ "service": a.service.service(), "anew": true });
+    let offer = a.client.ok("account.host_offer", anew.clone()).await;
+    assert_eq!(offer["computer_id"], Value::Null);
+    assert_ne!(offer["host_key"], before["host_key"]);
+    assert_eq!(offer["server_id"], before["server_id"]);
+    assert_eq!(offer["epoch"], status_before["epoch"]);
+    // The answer was lost, or the app was closed: the same offer, also after a restart.
+    let again = a.client.ok("account.host_offer", anew.clone()).await;
+    assert_eq!(again, offer);
+    let joins = json!({
+        "service": a.service.service(), "anew": true, "app": account::hex(&a.phone.id()),
+    });
+    let refused = a.client.call("account.host_offer", joins).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Invalid);
+
+    // The account before does not notice any of it.
+    assert_eq!(host_offer(&a.service, &mut a.client).await, before);
+    assert_eq!(status(&mut a.client).await, status_before);
+    phone.ok("companies.list", json!({})).await;
+    let (server, client) = restart(a.server).await;
+    (a.server, a.client) = (server, client);
+    until_online(&a.service, &mut a.client).await;
+    open(&a.service, &a.phone).await;
+    let again = a.client.ok("account.host_offer", anew.clone()).await;
+    assert_eq!(again, offer);
+    assert_eq!(host_offer(&a.service, &mut a.client).await, before);
+
+    // The numbers did not match. That key is over, whatever list has it, and only that one.
+    let service = json!({ "service": a.service.service() });
+    let refused = a.client.call("account.withdraw_offer", service).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
+    let taken_back = anew.clone();
+    a.client.ok("account.withdraw_offer", taken_back).await;
+    let desk = TestApp::new("Desk");
+    let wrong = attach_other(&a.service, &desk, &offer, "wrong");
+    let list_id = |desk: &TestApp, params: &Value| {
+        let entries = params["entries"].as_array().unwrap();
+        let start = from_base64url(entries[0].as_str().unwrap()).unwrap();
+        let list = TrustList::verify([start.as_slice()]).unwrap();
+        assert_eq!(list.devices()[0].record.id(), desk.id());
+        hex(&list.id())
+    };
+    let accept = |list_id: String| json!({ "account_id": "another", "list_id": list_id });
+    let trusts = accept(list_id(&desk, &wrong));
+    a.client.ok("account.trust_new_list", trusts).await;
+    let refused = a.client.call("account.attach", wrong).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::Conflict);
+    let now = status(&mut a.client).await;
+    assert_eq!(now["account_id"], status_before["account_id"]);
+    assert_eq!(now["host_key"], before["host_key"]);
+    open(&a.service, &a.phone).await;
+
+    // The next one matches. The disk is full the first time, and the same key still counts.
+    let offer = a.client.ok("account.host_offer", anew.clone()).await;
+    assert_ne!(offer["host_key"], again["host_key"]);
+    assert_ne!(offer["host_key"], before["host_key"]);
+    let right = attach_other(&a.service, &desk, &offer, "there");
+    let not_yet = a.client.call("account.attach", right.clone()).await;
+    assert_eq!(not_yet.unwrap_err().code, ErrorCode::Conflict);
+    let trusts = accept(list_id(&desk, &right));
+    a.client.ok("account.trust_new_list", trusts).await;
+    let conn = rusqlite::Connection::open(home(&a.server).join("instance.sqlite")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON trust_entries
+         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+    )
+    .unwrap();
+    let failed = a.client.call("account.attach", right.clone()).await;
+    assert_eq!(failed.unwrap_err().code, ErrorCode::Internal);
+    conn.execute_batch("DROP TRIGGER full;").unwrap();
+    let now = status(&mut a.client).await;
+    assert_eq!(now["account_id"], status_before["account_id"]);
+    until_online(&a.service, &mut a.client).await;
+    open(&a.service, &a.phone).await;
+    let again = a.client.ok("account.host_offer", anew.clone()).await;
+    assert_eq!(again, offer);
+
+    // The answer of the attachment may be lost too.
+    for _ in 0..2 {
+        let now = a.client.ok("account.attach", right.clone()).await;
+        assert_eq!(now["account_id"], "another");
+        assert_eq!(now["computer_id"], "there");
+        assert_eq!(now["host_key"], offer["host_key"]);
+        assert_eq!(now["epoch"], offer["epoch"]);
+    }
+    // What is in a list now is offered to nobody else.
+    let next = a.client.ok("account.host_offer", anew).await;
+    assert_ne!(next["host_key"], offer["host_key"]);
+    a.server.stop().await;
+}
+
 /// Its place and key in that list are over too, so the next account gets new ones.
 #[tokio::test]
 async fn a_computer_of_a_deleted_account_offers_itself_anew() {
@@ -1995,4 +2109,99 @@ async fn a_choice_outlives_signing_out_and_in() {
     let now = status(&mut a.client).await;
     a.server.stop().await;
     assert_eq!(now["state"], "attached", "the person has to choose again");
+}
+
+/// A database that got somebody else's list as a second version, before that was refused. The list
+/// of this computer is as true as it was.
+#[tokio::test]
+async fn another_list_in_an_older_database_is_dropped() {
+    let a = Account::new().await;
+    let stranger = TestApp::new("Stranger");
+    let start = stranger.start_entry(a.service.user_id(), &a.service.service());
+    let store = a.server.server.store().clone();
+    store.keep_branch(0, &[start]).unwrap();
+    drop(store);
+    let Account {
+        service,
+        server,
+        phone,
+        ..
+    } = a;
+    let (server, mut client) = restart(server).await;
+    until_online(&service, &mut client).await;
+    let now = status(&mut client).await;
+    let comes_in = answers(&service, &phone.device).await;
+    let stranger_in = answers(&service, &stranger.device).await;
+    server.stop().await;
+    assert!(comes_in && !stranger_in);
+    assert_eq!(now["state"], "attached");
+    assert_eq!(now["branches"], json!([]));
+}
+
+/// A version that is real is one also when it is long, comes in parts and begins far back.
+#[tokio::test]
+async fn a_long_version_that_comes_in_parts_is_still_one() {
+    let mut a = Account::new().await;
+    let tablet = TestApp::new("Tablet");
+    a.service.let_in(&a.phone, &tablet, false);
+    a.catches_up().await;
+    let common = a.service.trust_entries();
+    let longer = |mut entries: Vec<Vec<u8>>, first: bool, count: usize| {
+        let mut list = list_of(&entries);
+        let mut may = first;
+        for number in 0..count {
+            // The first one makes the difference, and the rest is only long.
+            let body = if number == 0 && !first {
+                device(&TestApp::new("Helper"), false)
+            } else {
+                Body::Right {
+                    device: tablet.id(),
+                    may_approve: may,
+                }
+            };
+            if number > 0 || first {
+                may = !may;
+            } else {
+                may = true;
+            }
+            let entry = a.phone.sign(&list, body);
+            list.add(&entry).unwrap();
+            entries.push(entry);
+        }
+        entries
+    };
+    let ours = longer(common.clone(), true, 60);
+    let theirs = longer(common.clone(), false, 260);
+    a.service.show_list(ours.clone());
+    a.service.tell_account();
+    a.is("head", head_of(&ours)).await;
+    a.service.show_list(theirs.clone());
+    a.service.tell_account();
+    a.is("state", "branch").await;
+    a.is("head", head_of(&ours)).await;
+    let count = |now: &Value| now["branches"][1]["count"].clone();
+    tokio::time::timeout(PATIENCE, async {
+        while count(&status(&mut a.client).await) != json!(theirs.len()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("only a part of it is here");
+    // Both have the phone, and that stays so when the server begins again.
+    assert!(answers(&a.service, &a.phone.device).await);
+    let (server, mut client) = restart(a.server).await;
+    until_online(&a.service, &mut client).await;
+    assert_eq!(status(&mut client).await["state"], "branch");
+    assert!(answers(&a.service, &a.phone.device).await);
+    let choice = json!({ "head": head_of(&theirs) });
+    let now = client.ok("account.choose_branch", choice).await;
+    assert_eq!(
+        (&now["state"], &now["head"]),
+        (&json!("attached"), &json!(head_of(&theirs)))
+    );
+    let (server, mut client) = restart(server).await;
+    until_online(&a.service, &mut client).await;
+    assert_eq!(status(&mut client).await["head"], head_of(&theirs));
+    assert!(answers(&a.service, &a.phone.device).await);
+    server.stop().await;
 }

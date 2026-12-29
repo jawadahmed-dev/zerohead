@@ -165,6 +165,23 @@ pub(crate) fn save_in_place_of(
     write(home, Some(link), &offers)
 }
 
+/// The link as it was before `tried`, whose list could not be stored. Its key is an offer again: it
+/// is in that list already, so trying once more needs the same one.
+pub(crate) fn put_back(
+    home: &Path,
+    link: Option<&StoredLink>,
+    tried: &StoredLink,
+) -> std::io::Result<()> {
+    let _one = change();
+    let mut offers = read(home).map(|(_, offers)| offers).unwrap_or_default();
+    offers.before = None;
+    if link.is_none_or(|link| link.keys.public_key != tried.keys.public_key) {
+        let service = tried.service_url.clone();
+        offers.host_keys.insert(service, tried.keys.clone());
+    }
+    write(home, link, &offers)
+}
+
 /// The computer ID from before lists, when this computer stopped while it took this list.
 pub(crate) fn in_place_of(home: &Path, list_id: &str) -> Result<Option<String>, String> {
     let (link, offers) = read(home)?;

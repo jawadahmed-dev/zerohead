@@ -230,8 +230,12 @@ fn copy(from: &Path, to: &Path, progress: &Progress<'_>) -> Result<Connection> {
     Ok(target)
 }
 
-pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Result<Vec<String>> {
-    let db = copy(
+pub(crate) fn snapshot(
+    root: &Path,
+    dest: &Path,
+    progress: &Progress<'_>,
+) -> Result<(zerohead_store::ServerIdentity, Vec<String>)> {
+    copy(
         &root.join("instance.sqlite"),
         &dest.join("instance.sqlite"),
         progress,
@@ -243,6 +247,38 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
             Error::Source("the installation settings and history".into())
         }
     })?;
+    // The service might never have started since an update. Check the original layout,
+    // then run the store's migrations only inside the private staging directory.
+    let instance = dest.join("instance.sqlite");
+    zerohead_store::check_backup_schema(&instance, false)
+        .map_err(|_| Error::Schema("The installation".into()))?;
+    let staged = Store::open(dest)?;
+    let identity = staged.server_identity()?;
+    let companies = staged.list_companies()?;
+    if companies.is_empty() {
+        return Err(Error::Empty);
+    }
+    for company in companies {
+        let id = company.id.as_str();
+        if !safe(id) {
+            return Err(Error::Unsafe);
+        }
+        let path = format!("companies/{id}/company.sqlite");
+        let to = dest.join(&path);
+        copy(&root.join(&path), &to, progress).map_err(|e| match e {
+            Error::Cancelled => e,
+            _ => Error::Company(company.name.clone()),
+        })?;
+        zerohead_store::check_backup_schema(&to, true)
+            .map_err(|_| Error::Schema(company.name.clone()))?;
+        staged
+            .company(&company.id)
+            .map_err(|_| Error::Company(company.name))?;
+    }
+    // Close every WAL before measuring or reading any single-file snapshot.
+    drop(staged);
+    let db = Connection::open(&instance)?;
+    db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;")?;
     clear_local_data(&db)?;
     // ANALYZE rows can hold samples of the data we just removed. They are optional,
     // and SQLite will rebuild them locally when needed.
@@ -258,25 +294,7 @@ pub(crate) fn snapshot(root: &Path, dest: &Path, progress: &Progress<'_>) -> Res
     }
     db.execute_batch("VACUUM")?;
     let ids = strings(&db, "SELECT id FROM companies ORDER BY id")?;
-    if ids.is_empty() {
-        return Err(Error::Empty);
-    }
-    for id in &ids {
-        if !safe(id) {
-            return Err(Error::Unsafe);
-        }
-        let path = format!("companies/{id}/company.sqlite");
-        let company: String =
-            db.query_row("SELECT name FROM companies WHERE id=?1", [id], |r| r.get(0))?;
-        copy(&root.join(&path), &dest.join(&path), progress).map_err(|e| {
-            if matches!(e, Error::Cancelled) {
-                e
-            } else {
-                Error::Company(company)
-            }
-        })?;
-    }
-    Ok(ids)
+    Ok((identity, ids))
 }
 
 pub(crate) struct Changes {
@@ -542,6 +560,11 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
             "SELECT EXISTS(SELECT 1 FROM agents WHERE browser_enabled=1)",
             [],
             |r| r.get::<_, bool>(0),
+        )?;
+        // Time spent in a saved file does not use up the owner's thirty days.
+        db.execute(
+            "UPDATE agents SET archived_at=?1 WHERE archived_at IS NOT NULL AND deleted_at IS NULL",
+            [zerohead_core::now_ms()],
         )?;
         // A refresh may have been spent since the snapshot. Mark every direct sign-in stale
         // before the server can try even one renewal. Keep grants and sealed static keys.
