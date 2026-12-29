@@ -9,6 +9,8 @@ coroutines = "1.11.0"
 serialization = "1.13.0"
 datetime = "0.9.1"
 ktor = "3.6.3"
+# The one Ktor brings. Only the tests name it, for a server to talk to.
+okhttp = "5.5.1"
 cryptography = "0.6.0"
 markdown = "0.46.0"
 activity = "1.13.1"
@@ -43,6 +45,7 @@ ktor-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-websockets = { module = "io.ktor:ktor-client-websockets", version.ref = "ktor" }
 ktor-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+okhttp-server = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
 ktor-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 cryptography-core = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cryptography" }
 cryptography-jdk = { module = "dev.whyoleg.cryptography:cryptography-provider-jdk", version.ref = "cryptography" }

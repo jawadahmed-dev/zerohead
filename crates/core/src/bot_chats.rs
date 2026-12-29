@@ -204,6 +204,8 @@ pub enum BotWait {
     UnknownStart,
     /// zerohead is updating.
     Updating,
+    /// Every agent of this computer is on hold (`agents.hold_status`).
+    OnHold,
     Paused,
     /// This run is the one before it.
     LaneBusy {

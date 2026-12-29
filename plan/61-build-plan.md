@@ -22,25 +22,30 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 
 The token is new at each start and is only in memory otherwise. `auth.login { "token": "zha_…" }` makes a **local** session with every right that `zerohead tui` has now. `zerohead access --json` prints the file's content for the app on Windows, which runs it with `wsl.exe` in the distribution where zerohead is.
 
+The same token works together with `remote_id` in `auth.login`. A file left by a server that was killed names a server that is gone, so a refused token means: read the file again, or show that zerohead does not run. The token is this computer's own, so an export leaves out `access.json`, and also `cli-device.json`, the keys of the commands when they are a trusted device.
+
 **New methods** (API level 90, only from a local session unless it says otherwise). Generated types are in `contract/generated`.
 
 | Method | Does |
 |---|---|
-| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "branch" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held }` |
-| `account.host_offer { service, app? }` | The host record to offer or to sign, without a `computer_id`: `{ server_id, host_key, epoch, name, platform }`. Makes the key when there is none for this service. When this server is in the list already, the answer is its record there, with its `computer_id`, so that an app that comes later can join it (`PROTOCOL.md` §17.3, the exception in 5) and both count as one device. `app` is the key ID of the app that asks: the server then vouches for it at the service, which refuses the join otherwise. Only for a caller on this computer |
-| `account.attach { service, account_id, email, computer_id, credential, entries }` | Checks the whole chain, that the account and service are the ones named, and that it has a host entry with this `server_id`, key and `computer_id`. Then keeps it and connects |
+| `account.status` (also from afar) | `{ state: "none" \| "attached" \| "branch" \| "removed" \| "new_list" \| "closed", service, account_id, email, list_id, head, computer_id, server_id, host_key, name, platform, epoch, runs_elsewhere, agents_held, new_list_id, belongs_to, branches }`. `belongs_to` is the account and list the data was used with last: another one needs `account.trust_new_list` first. `branches` has both versions while `state` is `branch`, the one the server goes by first, each with `head`, `count`, `devices` and `computers` |
+| `account.host_offer { service, app? }` | The host record to offer or to sign, without a `computer_id`: `{ server_id, host_key, epoch, name, platform }`. Makes the key when there is none for this service. When this server is in the list already, the answer is its record there, with its `computer_id`, so that an app that comes later can join it (`PROTOCOL.md` §17.3, the exception in 5) and both count as one device (each further computer of the same app is one more). With `app`, the key ID of the app that asks, the server first tells Connect with its own credential that this app is on it (`POST /v1/computers/me/app`, good for 10 minutes). Without that Connect refuses the join with `computer_did_not_agree`, so ask with `app` right before the approval. When Connect cannot be reached this is a conflict in plain words. While the data comes from a saved file (`restored`), or when the list let go of the key, the answer has a new key, no `computer_id` and the next epoch |
+| `account.attach { service, account_id, email, computer_id, credential, entries }` | Checks the whole chain, that the account and service are the ones named, and that it has a host entry with this `server_id`, key and `computer_id`. Then keeps it and connects. Ends the holds `signed_out`, `removed`, `closed` and `elsewhere`, never `restored` or `export`. A conflict while there are two versions of the list |
 | `account.detach { stop_agents }` | Signs this server out: holds the agents or lets them work, drops the link and the list. Data stays |
 | `account.trust_new_list { account_id, list_id }` | The person at this computer accepts another account or list. The server then waits for `account.attach` |
 | `account.link_credential` | The `zhc_…` of a link from before, for the first list of an old account (`PROTOCOL.md` §18.3) |
-| `account.sync` (also from afar) | Reads the list from Connect now |
-| `trust.entries { after }` (also from afar) | The entries this server has, base64url |
-| `trust.follow { entries }` (also from afar) | Gives this server entries it may not have. Answers `{ head, count }`, or a conflict with `branch` |
+| `account.sync` (also from afar) | Reads the list from Connect now and answers as `account.status` |
+| `trust.entries { after }` (also from afar) | The entries this server has, base64url: `{ entries, more }`, at most 200 in one answer |
+| `trust.follow { entries }` (also from afar) | Gives this server entries it may not have. Answers `{ head, count }`, or a conflict whose message is `branch` |
 | `account.choose_branch { head }` | The person at this computer chooses one of two branches (`PROTOCOL.md` §17.3) |
+| `agents.hold_status` (also from afar), `agents.release_hold { reason }` | See "Agents on hold" |
 | `account.changed` (event, install-wide) | Something about the account, the list or a request changed. Nothing else in it |
 
 `state` is `new_list` when Connect has another list for the account, and `closed` or `removed` only after an entry that verifies says so. An outage changes nothing.
 
-**Agents on hold.** `instance.sqlite` keeps the reason (`signed_out`, `removed`, `closed`, `elsewhere`, `restored`, `export`). While there is one the scheduler starts nothing, also after a restart. `agents.hold_status` says it, `agents.release_hold` ends it where a person may.
+**Agents on hold.** `instance.sqlite` keeps the reason (`signed_out`, `removed`, `closed`, `elsewhere`, `restored`, `export`). While there is one the scheduler starts nothing, also after a restart. There can be several reasons, and agents start again when the last one ends. `agents.hold_status` (also from afar) answers `{ holds: [{ reason, since, detail }] }`. `agents.release_hold { reason }` answers the same and ends `signed_out`, `removed` and `closed`. The others have a way of their own: `restored` ends with **Start agents here**, `export` when the file is written, and `elsewhere` when this computer takes part again with a newer epoch.
+
+**A list for an old link.** A server that is linked the way it was before has `state: "none"` with the `service`, `account_id` and `computer_id` of the link. Once it has a list, `connect.account` and `connect.pair_start` are conflicts, because only a trusted device lets another one in.
 
 ## 3. Packages
 
@@ -79,4 +84,14 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 
 A second model compared the three verifiers byte for byte and found that they agree, and that `P256.kt` is right for every key it can see. It named the forged number as well. From it come the check of `account_id` and `service` by N, explicit bounds for signatures and offers, and bounds where Kotlin writes an entry. It also noted that the waiting times and notices of **Start again** depend on an honest Connect. That is so, and it is why computers never take a new list by themselves.
 
-Not reviewed yet: the code of the routes and of the computer's side, key storage on each system, and the verifiers on a real iPhone and Android phone.
+**The code of Connect** was reviewed after that, and its fixes once more. No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
+
+- One account cannot hold up another one's waiting restart or deletion.
+- A new password ends every sign-in, request, reserved computer, waiting restart and waiting deletion of the account. Its code belongs to the request that asked for it, so nobody else can use it up.
+- Removing a device, recovery and Start again end the other sign-ins. Listed devices keep working with their own credential.
+- Sign-in, codes, requests and computers have limits that a stranger cannot use to lock the owner out.
+- An app joins a computer in the list only when that computer says that the app is on it.
+- Every computer in the list counts, plus every app without one. A list has at most 1,000 entries.
+- A plain `401` never makes a device, a computer or a command forget its keys.
+
+Not reviewed yet: the computer's side (being done), key storage on each system, and the verifiers on a real iPhone and Android phone.

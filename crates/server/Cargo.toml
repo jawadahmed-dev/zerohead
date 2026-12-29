@@ -30,6 +30,7 @@ test-trackers = ["zerohead-engine/test-trackers"]
 test-clock = ["tokio/test-util"]
 
 [dependencies]
+zerohead-backup.workspace = true
 zerohead-trackers.workspace = true
 zerohead-browser.workspace = true
 zerohead-connectors.workspace = true
@@ -38,6 +39,7 @@ zerohead-engine.workspace = true
 zerohead-memory.workspace = true
 zerohead-runner.workspace = true
 zerohead-store.workspace = true
+zerohead-trust.workspace = true
 zerohead-update.workspace = true
 zerohead-link.workspace = true
 axum.workspace = true

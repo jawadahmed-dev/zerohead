@@ -239,6 +239,7 @@ mod tests {
         let (outgoing, out_rx) = tokio::sync::mpsc::channel(room);
         let transport = RemoteTransport::new(SessionParts {
             device_id: "phone".into(),
+            public_key: Vec::new(),
             incoming,
             outgoing,
         });

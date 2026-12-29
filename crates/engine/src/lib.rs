@@ -20,6 +20,7 @@ pub mod fallback;
 mod handoffs;
 mod harness;
 pub mod hiring;
+mod holds;
 pub mod managers;
 pub mod memory;
 pub mod openrouter;

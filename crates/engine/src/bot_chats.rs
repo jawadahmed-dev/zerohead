@@ -575,6 +575,7 @@ impl Engine {
             },
             RunWait::UnknownStart => BotWait::UnknownStart,
             RunWait::Updating => BotWait::Updating,
+            RunWait::OnHold => BotWait::OnHold,
             RunWait::Paused => BotWait::Paused,
             RunWait::LaneBusy { run } => BotWait::LaneBusy { run_id: run },
             RunWait::ThreadsBusy { threads } => BotWait::ThreadsBusy { threads },

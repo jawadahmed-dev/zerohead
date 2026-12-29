@@ -3,13 +3,14 @@ name = "zerohead-link"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Computer and code-paired device client for zerohead Connect"
+description = "Computer and device client for zerohead Connect"
 
 [features]
 # A stand-in Connect service and a test device, for the tests of crates that embed the link.
 test-support = ["dep:axum", "tokio/net"]
 
 [dependencies]
+zerohead-trust = { path = "../trust" }
 axum = { version = "0.8", features = ["ws"], optional = true }
 aes-gcm = "0.10"
 base64 = "0.22"

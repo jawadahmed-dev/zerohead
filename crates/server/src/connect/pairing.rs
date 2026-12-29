@@ -450,6 +450,9 @@ pub(crate) async fn dispatch(
     if remote && matches!(method, "connect.account" | "connect.pair_start") {
         return Err(RpcError::conflict("Do this on the computer itself.").into());
     }
+    if state.account.has_list() && matches!(method, "connect.account" | "connect.pair_start") {
+        return Err(RpcError::conflict(crate::account::APPROVE_INSTEAD).into());
+    }
     match method {
         "connect.account" => crate::rpc::result(account(state, raw).await?),
         "connect.pair_start" => crate::rpc::result(start(state).await?),

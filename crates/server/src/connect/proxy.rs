@@ -458,6 +458,9 @@ fn blocked_answer(text: &str) -> Option<String> {
 }
 
 fn blocked(method: &str) -> Option<(ErrorCode, &'static str)> {
+    if method.starts_with("backup.") || method.starts_with("restore.") {
+        return Some((ErrorCode::Conflict, "Do this on the computer itself."));
+    }
     match method {
         "auth.login" => Some((ErrorCode::Invalid, "already logged in")),
         "connect.account" | "connect.pair_start" => {

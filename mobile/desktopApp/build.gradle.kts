@@ -58,7 +58,9 @@ compose.desktop.application {
             bundleID = "app.zerohead.trial"
             // A Mac takes no version that starts with 0. The app itself shows the real one.
             packageVersion = zerohead.get().replaceFirst(Regex("^0\\."), "1.")
-            infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>zerohead listens while you dictate.</string>" }
+            infoPlist { extraKeysRawXml = "<key>NSMicrophoneUsageDescription</key><string>zerohead listens while you dictate.</string>" +
+                "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.zerohead.trial</string>" +
+                "<key>CFBundleURLSchemes</key><array><string>zerohead-trial</string></array></dict></array>" }
         }
         linux {
             iconFile = icons.file("icon.png")

@@ -31,6 +31,7 @@ export default defineConfig({
               configPath: "./wrangler.jsonc",
             },
             miniflare: {
+              d1Databases: { TEST_UPGRADE: "trust-upgrade" },
               // The tests serve a small fixture, not the real build, so they need no web build.
               assets: {
                 directory: "./test/app-fixture",

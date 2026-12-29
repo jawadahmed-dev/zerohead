@@ -68,6 +68,7 @@ import {
   startGoogle,
 } from "./account/google.js";
 import { mailSettings, type ResendFetch } from "./email/send.js";
+import { addressKey } from "./email/limits.js";
 import { confirmLink, getChoice, isLinkToken, optOut, tick, writeSignUpChoice } from "./marketing/record.js";
 import {
   applyWebhook,
@@ -84,8 +85,8 @@ import { allowPushLoopback } from "./push/endpoint.js";
 import { fcmAddress } from "./push/fcm.js";
 import { sendPushNotification } from "./push/relay.js";
 import type { PushFetch } from "./push/relay.js";
-import { account, accountDevice, bearer as extractBearerToken, credentialDevice, session, unauthenticated } from "./trust/access.js";
-import { trustRoutes, signOut } from "./trust/routes.js";
+import { account, accountDevice, bearer as extractBearerToken, credentialDevice, limit, trustLimit, session, unauthenticated } from "./trust/access.js";
+import { discardComputer, trustRoutes, signOut } from "./trust/routes.js";
 import { display } from "./trust/store.js";
 import { MAX_TRUSTED } from "./trust/list.js";
 
@@ -593,7 +594,7 @@ export function createApp(options: AppOptions = {}) {
 
   app.post("/v1/sign-in/exchange", async (c) => {
     const body = await parseJsonBody(c);
-    return c.json(await exchangeCode(c.env, body["code"], body["verifier"]), 200, { "Cache-Control": "no-store" });
+    return c.json(await exchangeCode(c.env, body["code"], body["verifier"], Date.now(), clientAddress(c)), 200, { "Cache-Control": "no-store" });
   });
 
   // Android opens this address in the app. A browser shows it only when it did not.
@@ -622,7 +623,10 @@ export function createApp(options: AppOptions = {}) {
           }
         : {},
     );
-    const answer = await auth.handler(taken.request);
+    const handling = auth.handler(taken.request);
+    // Finish settling a password attempt even when the caller disconnects.
+    later(c, handling);
+    const answer = await handling;
     // A ticked box is pending until the address confirms it: one email, sent after the answer.
     const pending = created as { id: string; email: string } | null;
     if (taken.ticked && pending && answer.ok) {
@@ -652,15 +656,19 @@ export function createApp(options: AppOptions = {}) {
   app.post("/v1/password/code", async (c) => {
     const email = (await parseJsonBody(c))["email"];
     if (typeof email !== "string") throw new ConnectError(400, "invalid_request", "email is required");
-    const { send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c));
+    const { request, send } = await prepareResetCode(c.env, resendFetch, email, clientAddress(c), Date.now(), async () => {
+      if (!c.req.header("authorization") && !c.req.header("cookie")) return null;
+      return account(c).then(auth => auth.user.id, () => null);
+    });
     later(c, send());
-    return c.json({ accepted: true }, 200, { "Cache-Control": "no-store" });
+    return c.json({ sent: true, request }, 200, { "Cache-Control": "no-store" });
   });
 
   app.post("/v1/password/reset", async (c) => {
+    await limit(c.env.DB, `reset:${await addressKey(c.env, "password-reset", clientAddress(c))}`, 4, 60_000);
     const body = await parseJsonBody(c);
-    await resetPassword(c.env, body["email"], body["code"], body["password"]);
-    return c.json({ reset: true }, 200, { "Cache-Control": "no-store" });
+    const cleared = await resetPassword(c.env, body);
+    return c.json({ reset: true, cleared }, 200, { "Cache-Control": "no-store" });
   });
 
   // --- Email about zerohead: the account's own choice (PROTOCOL.md §13) ---
@@ -764,13 +772,14 @@ export function createApp(options: AppOptions = {}) {
   // --- Computers (linking, listing, renaming, unlinking) ---
 
   app.post("/v1/computers", async (c) => {
-    const { user, requester } = await account(c);
+    await trustLimit(c);
+    const { user, requester, sessionId } = await account(c);
     const body = await parseJsonBody(c);
     const { computer, credential } = await registerComputer(c.env.DB, {
       userId: user.id,
       name: body["name"],
       publicKey: body["public_key"],
-      serverId: body["server_id"], requester,
+      serverId: body["server_id"], requester, sessionId,
     });
     return c.json({ computer, credential }, 201, { "Cache-Control": "no-store" });
   });
@@ -779,7 +788,7 @@ export function createApp(options: AppOptions = {}) {
     if (c.req.query("waiting") === "1") {
       const device = await accountDevice(c, true);
       const rows = await c.env.DB.prepare(`SELECT id, user_id, name, public_key, created_at, updated_at, last_seen_at,
-        state, server_id, attached_device_id FROM computers WHERE user_id = ? AND state = 'waiting' AND created_at > ?
+        state, server_id, attached_device_id FROM computers WHERE user_id = ? AND (state = 'rejoin' OR (state = 'waiting' AND created_at > ?))
         ORDER BY created_at`).bind(device.user_id, Date.now() - 86_400_000).all();
       return c.json({ computers: rows.results }, 200, { "Cache-Control": "no-store" });
     }
@@ -1009,10 +1018,7 @@ export function createApp(options: AppOptions = {}) {
     if (extractBearerToken(c.req.raw)?.startsWith(DEVICE_CREDENTIAL_PREFIX)) {
       const device = await accountDevice(c, true);
       const id = c.req.param("computerId");
-      const deleted = await c.env.DB.prepare(`DELETE FROM computers WHERE id = ? AND user_id = ? AND state = 'waiting'
-        AND EXISTS (SELECT 1 FROM devices WHERE id = ? AND may_approve = 1 AND credential_hash IS NOT NULL)`)
-        .bind(id, device.user_id, device.id).run();
-      if (!deleted.meta.changes) throw new ConnectError(404, "computer_not_found", "Waiting computer not found");
+      await discardComputer(c.env, device, id);
       return c.json({ unlinked: true, computer_id: id }, 200, { "Cache-Control": "no-store" });
     }
     const user = await requireUserSession(c);
@@ -1079,11 +1085,12 @@ export function createApp(options: AppOptions = {}) {
   // --- Devices ---
 
   app.post("/v1/devices", async (c) => {
-    const user = await requireUserSession(c);
+    const { user, sessionId } = await session(c);
     if (await hasList(c.env.DB, user.id)) throw approvalNeeded();
     const body = await parseJsonBody(c);
     const device = await registerDevice(c.env.DB, {
       userId: user.id,
+      sessionId,
       name: body["name"],
       publicKey: body["public_key"],
     });

@@ -25,7 +25,7 @@ export async function emailNotice(env: Env, email: string, kind: keyof typeof me
   if (!allowance.allowed) return;
   const subject = messages[kind];
   const delay = kind === "restart"
-    ? " If a device on your list was seen in the last 30 days, you have seven days to cancel on a trusted device."
+    ? " If the request is pending, you have seven days to cancel. Use a trusted device, or reset your password by email."
     : "";
   const status = await callResend(settings, send, "POST", "/emails", {
     from: settings.from, to: email, subject,

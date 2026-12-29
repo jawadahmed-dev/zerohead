@@ -8,6 +8,7 @@
  * someone else's browser therefore never brings that person's account to the one who sent a link.
  */
 import { createAuth, type AuthInstance } from "../auth.js";
+import { networkOf, rememberNetwork } from "./attempts.js";
 import { base64UrlEncode, generateRandomToken, sha256, sha256Hex, utf8Encode } from "../crypto/encoding.js";
 import type { Env } from "../env.js";
 import { getIssuer, googleClient } from "../env.js";
@@ -134,7 +135,7 @@ export async function finishGoogle(env: Env, request: Request): Promise<Response
 }
 
 /** The app's half: the code from the address and the secret it kept, for a session of its own. */
-export async function exchangeCode(env: Env, code: unknown, verifier: unknown, now = Date.now()) {
+export async function exchangeCode(env: Env, code: unknown, verifier: unknown, now = Date.now(), network?: string) {
   const refused = () => new ConnectError(400, "invalid_code", "This sign-in is over. Start it again.");
   if (typeof code !== "string" || typeof verifier !== "string" || !TOKEN.test(code) || !TOKEN.test(verifier)) {
     throw refused();
@@ -146,10 +147,11 @@ export async function exchangeCode(env: Env, code: unknown, verifier: unknown, n
   if (!row || Date.parse(row.expiresAt) <= now) throw refused();
   const { userId, challenge } = JSON.parse(row.value) as { userId: string; challenge: string };
   if (base64UrlEncode(await sha256(utf8Encode(verifier))) !== challenge) throw refused();
-  const { internalAdapter } = await createAuth(env).$context;
+  const { internalAdapter } = await createAuth(env, { googleExchange: true }).$context;
   const user = await internalAdapter.findUserById(userId);
   const session = user && (await internalAdapter.createSession(userId));
   if (!user || !session) throw refused();
+  await rememberNetwork(env.DB, userId, await networkOf(env, network));
   return {
     token: session.token,
     user: { id: user.id, email: user.email, name: user.name, email_confirmed: user.emailVerified },

@@ -1,12 +1,15 @@
-# zerohead for phones (`mobile/`)
+# zerohead for phones and computers (`mobile/`)
 
-The Android and iPhone apps. One Kotlin Multiplatform code base with one set of Compose screens. They reach the computer the way the hosted web app does: through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). Why it is built like this, and what is still to do: [`plan/53-mobile-apps.md`](../plan/53-mobile-apps.md).
+The Android and iPhone apps and the new desktop app. One Kotlin Multiplatform code base with one set of Compose screens. The phones reach the computer the way the hosted web app does: through zerohead Connect, end-to-end encrypted ([`connect/PROTOCOL.md`](../connect/PROTOCOL.md)). Why it is built like this, and what is still to do: [`plan/53-mobile-apps.md`](../plan/53-mobile-apps.md).
+
+The desktop app reaches the zerohead on the same computer without the internet, and is tried beside the one in `desktop/` ([`plan/61`](../plan/61-three-apps-and-sign-in.md)).
 
 | Folder | Contents |
 |---|---|
-| `shared/` | Everything the two apps share, which is nearly all of it |
+| `shared/` | Everything the apps share, which is nearly all of it |
 | `androidApp/` | The Android app: one activity, the manifest, the icon |
 | `iosApp/` | The Xcode project: one Swift file, the icon, the settings |
+| `desktopApp/` | The desktop app for Windows, macOS and Linux: `main`, its window, the tray, one app at a time, the installers. What it draws is in `shared/` |
 
 Inside `shared/src/commonMain`: `crypto/` and `connect/` (the encrypted channel and the service), `rpc/` (requests, events, reconnecting), and what the screens stand on. **Read [`FOUNDATION.md`](FOUNDATION.md) before you change or add a screen.** `androidMain` and `iosMain` hold only what each phone does in its own way: key and secret storage, settings, the bars.
 
@@ -30,11 +33,23 @@ You need a Mac with Xcode 16.2 or newer and Java 17 or newer.
 
 It needs iOS 17 or newer.
 
+## The desktop app
+
+It is called "zerohead trial" while it stands beside today's app, with a folder and settings of its own (`DesktopProduct` in `shared/`).
+
+- **Where it finds zerohead:** `<data folder>/access.json`, which a running server writes and removes (`plan/61-build-plan.md` §2). On Windows it also asks the zerohead inside each running WSL distribution with `zerohead access --json`. It never opens the database.
+- **Run it:** `ZEROHEAD_HOME=<folder> ZEROHEAD_APP_HOME=<folder> ./gradlew :desktopApp:run`. Set both to folders of a test server on a computer where you use zerohead: without them it opens your own.
+- **Pack it:** `./gradlew :desktopApp:createDistributable` makes the program, and `:desktopApp:packageDistributionForCurrentOS` the installer of this system (`.msi`, `.dmg` or `.deb`). Neither is signed.
+- **Is what was packed complete?** Start the packed program with `--check` and the two folders above. It uses a key, TLS and sound, draws its window and says "check passed". GitHub does this on all three systems.
+- **Programs beside the app** (such as one for Windows Hello) go into `desktopApp/helpers/` before packing (its README). `DesktopHelpers.find` gives the path and `DesktopWindow.handle()` the native window.
+- **Links:** `--open /tasks/<id>` opens a place in the app, also in one that runs already. On a Mac `zerohead-trial://tasks/<id>` does too.
+
 ## Checks
 
 | Do | Command |
 |---|---|
 | Tests: encryption vectors, requests, every screen | `./gradlew :shared:jvmTest` (pictures of the screens: set `ZEROHEAD_SCREENSHOTS=<folder>`) |
+| Only the desktop app's | `./gradlew :shared:jvmTest --tests '*mobile.desktop.*'` |
 | The same code against a real service and computer | `pnpm --dir connect interop:mobile`, from the repository's root |
 | A real service and computer to try an app on | `pnpm --dir connect interop:mobile --hold`, then build with `-Pzerohead.connectUrl=<the address it prints>` and run `adb reverse tcp:<port> tcp:<port>` |
 | Does the iPhone code compile (works on Linux) | `./gradlew :shared:compileKotlinIosSimulatorArm64` |
