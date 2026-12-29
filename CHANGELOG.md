@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Drag the right edge of the sidebar to make it wider. Double-click the edge to reset it.
+
+### Fixed
+
+- Roles beside names in the sidebar are no longer cut off. A role that does not fit is hidden until the sidebar is wide enough.
+
 ## [0.39.0] - 2026-12-29
 
 ### Added
