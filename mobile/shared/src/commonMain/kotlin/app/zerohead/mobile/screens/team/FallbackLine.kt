@@ -15,7 +15,7 @@ import kotlinx.serialization.json.*
 private fun paidFallback(target: AgentFallback): Boolean =
     target.provider == "openrouter" || target.model?.startsWith("openrouter/") == true && target.adapter in listOf("pi", "opencode")
 
-private fun fallbackLabel(target: AgentFallback): String {
+internal fun fallbackLabel(target: AgentFallback): String {
     val paid = paidFallback(target)
     val tool = if (paid) "OpenRouter" else adapterLabel(target.adapter)
     val details = listOfNotNull(target.model?.let { if (paid && target.provider == null) it.removePrefix("openrouter/") else it },

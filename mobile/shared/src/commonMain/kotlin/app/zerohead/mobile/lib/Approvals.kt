@@ -153,3 +153,14 @@ fun actorWords(actor: String?, nameOf: (String) -> String): String = when (actor
 fun approvalActor(approval: Approval, nameOf: (String) -> String): String =
     approval.agentId.takeIf(String::isNotBlank)?.let(nameOf)
         ?: trackerWrite(approval)?.let { actorWords(it.actor, nameOf) } ?: "You"
+
+/**
+ * The page of company memory in which a decision was written down, the newest when there are several
+ * (`findApprovalDecisionPath`). Null when there is none.
+ */
+fun decisionPage(approval: String, paths: List<String>): String? {
+    val page = "decisions/approval-$approval"
+    return paths.filter { it.startsWith("$page-") && it.endsWith(".md") }
+        .maxByOrNull { it.removePrefix("$page-").removeSuffix(".md").toIntOrNull() ?: -1 }?.takeIf { it.removePrefix("$page-").removeSuffix(".md").toIntOrNull() != null }
+        ?: "$page.md".takeIf { it in paths }
+}

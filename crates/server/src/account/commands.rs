@@ -9,9 +9,12 @@
 //! has these keys in it and was begun by somebody else.
 
 use std::fs::File;
+use std::future::Future;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, Serialize};
 use zerohead_core::now_ms;
 use zerohead_link::ConnectConfig;
@@ -19,9 +22,10 @@ use zerohead_link::account::{
     AccountError, AppKeys, CheckFor, add_trust_entries, approve, base64url, check_trust,
     from_base64url, hash_from_hex, hex, read_whole_trust,
 };
-use zerohead_trust::{Body, Entry, Refusal, Target, TrustList};
+use zerohead_store::AccountRowState;
+use zerohead_trust::{Body, Entry, Hash, Refusal, Target, TrustList};
 
-use super::{AppState, blocking};
+use super::{AppState, blocking, sync};
 use crate::connect::stored::{service_url, write_private};
 
 const FILE: &str = "cli-device.json";
@@ -68,6 +72,8 @@ pub enum CommandDeviceError {
     Unknown,
     #[error("the keys of this computer's commands cannot be used")]
     Keys,
+    #[error("zerohead here did not answer. Nothing changed")]
+    Here,
 }
 
 fn file_error(error: impl std::fmt::Display) -> CommandDeviceError {
@@ -126,7 +132,12 @@ pub struct CommandDevice {
     head: Option<String>,
     #[serde(default)]
     signed: Option<Signed>,
+    #[serde(skip)]
+    newest: Option<Newest>,
 }
+
+/// The list of the zerohead here and its newest entry, as they are when it is asked.
+type Newest = Arc<dyn Fn() -> BoxFuture<'static, Result<Option<(Hash, Hash)>>> + Send + Sync>;
 
 impl CommandDevice {
     pub fn new(service: String, account_id: String) -> Self {
@@ -137,6 +148,30 @@ impl CommandDevice {
             start: None,
             head: None,
             signed: None,
+            newest: None,
+        }
+    }
+
+    /// From now on nothing is signed for a list that does not have the newest entry of the
+    /// zerohead here. The service may hold back one that a device brought here itself, and the next
+    /// entry would take its place: a second version, and a true one.
+    pub fn go_by<F, A>(&mut self, newest: F)
+    where
+        F: Fn() -> A + Send + Sync + 'static,
+        A: Future<Output = Result<Option<(Hash, Hash)>>> + Send + 'static,
+    {
+        self.newest = Some(Arc::new(move || newest().boxed()));
+    }
+
+    async fn not_behind(&self, list: &TrustList) -> Result<()> {
+        let Some(newest) = self.newest.clone() else {
+            return Ok(());
+        };
+        match newest().await? {
+            Some((id, head)) if id == list.id() && !list.knows(&head) => {
+                Err(CommandDeviceError::Older)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -206,11 +241,18 @@ impl CommandDevice {
         let shown = read_list(cfg, self.keys.credential(), &self.account_id)
             .await?
             .ok_or(CommandDeviceError::NoList)?;
-        self.accept(home, &shown.0)?;
+        self.accept(home, &shown.0).await?;
         Ok(shown)
     }
 
-    fn accept(&mut self, home: &Path, list: &TrustList) -> Result<()> {
+    /// Whether entries that are true say that these keys are in the list no more. That the service
+    /// took such an entry is only its word.
+    pub async fn is_out(&mut self, home: &Path, cfg: &ConnectConfig) -> Result<bool> {
+        let (list, _) = self.list(home, cfg).await?;
+        Ok(self.right_in(&list).is_none())
+    }
+
+    async fn accept(&mut self, home: &Path, list: &TrustList) -> Result<()> {
         if !self.began(list) {
             return Err(CommandDeviceError::OtherList);
         }
@@ -218,6 +260,7 @@ impl CommandDevice {
         if known.is_some_and(|head| !list.knows(&head)) {
             return Err(CommandDeviceError::Older);
         }
+        self.not_behind(list).await?;
         let head = hex(&list.head());
         if self.head.as_ref() != Some(&head) {
             self.head = Some(head);
@@ -249,10 +292,24 @@ impl CommandDevice {
         // Theirs or another entry has the place, so nothing can come of it any more.
         if !list.knows(&first.hash) && list.len() <= first.entry.number as usize {
             // Refused or taken, either way it is known now.
-            let _ = send(cfg, self.keys.credential(), &what, &entries).await?;
+            if send(cfg, self.keys.credential(), &what, &entries)
+                .await?
+                .is_ok()
+            {
+                self.has_seen(&entries);
+            }
         }
         self.signed = None;
         self.save(home)
+    }
+
+    /// The service took them, so from now on it has to show them. Otherwise something else would be
+    /// signed for their place.
+    fn has_seen(&mut self, entries: &[Vec<u8>]) {
+        let last = entries.last().and_then(|entry| Entry::parse(entry).ok());
+        if let Some(last) = last {
+            self.head = Some(hex(&last.hash));
+        }
     }
 
     /// Whether signed entries may still be on their way.
@@ -275,6 +332,7 @@ impl CommandDevice {
             return Err(CommandDeviceError::OtherList);
         }
         let id = self.keys.id().ok_or(CommandDeviceError::Keys)?;
+        let shown = list;
         let mut list = list.clone();
         let mut entries = Vec::new();
         for body in bodies {
@@ -296,6 +354,8 @@ impl CommandDevice {
             Err(error) if error.code() == Some("list_moved") => return Ok(false),
             Err(error) => return Err(error.into()),
         }
+        // Something may have come here while the service took its time.
+        self.not_behind(shown).await?;
         self.signed = Some(Signed {
             what: what.clone(),
             entries: entries.iter().map(|entry| base64url(entry)).collect(),
@@ -303,6 +363,9 @@ impl CommandDevice {
         self.save(home)?;
         let published = send(cfg, self.keys.credential(), &what, &entries).await?;
         self.signed = None;
+        if published.is_ok() {
+            self.has_seen(&entries);
+        }
         self.save(home)?;
         match published {
             Ok(()) => Ok(true),
@@ -412,7 +475,11 @@ pub(super) async fn give_up(state: &AppState) -> bool {
 
 async fn try_give_up(state: &AppState) -> Result<bool> {
     let home = state.connect.home.clone();
-    let Some(list) = state.account.current().and_then(|current| current.list) else {
+    // While a person has to choose between two versions, nothing is added to either.
+    let Some(current) = (state.account.current()).filter(|current| current.other.is_none()) else {
+        return Ok(false);
+    };
+    let Some(list) = current.list else {
         return Ok(false);
     };
     // A command that uses them now is done soon.
@@ -458,10 +525,25 @@ async fn try_give_up(state: &AppState) -> Result<bool> {
         .ok()
         .and_then(|url| ConnectConfig::new(url).ok())
         .ok_or(CommandDeviceError::Keys)?;
-    if device.leave(home, &cfg, None).await? {
-        CommandDevice::forget(home)?;
-        tracing::info!("the commands on this computer are no trusted device any more");
-        state.account.look_at_service();
+    let account = state.account.clone();
+    device.go_by(move || std::future::ready(Ok(account.newest())));
+    if !device.leave(home, &cfg, None).await? {
+        return Ok(false);
     }
-    Ok(false)
+    tracing::info!("the commands on this computer gave up their place in the account");
+    // The keys go when that entry is here too, and not because the service said yes.
+    let gone = if current.row.state == AccountRowState::Attached {
+        if let Err(error) = sync::with_service(state, super::CALL_LIMIT).await {
+            tracing::info!(%error, "the entry about it is not here yet");
+        }
+        let list = state.account.current().and_then(|current| current.list);
+        list.is_some_and(|list| list.device(&own).is_none())
+    } else {
+        // The list here does not move any more.
+        device.is_out(home, &cfg).await?
+    };
+    if gone {
+        CommandDevice::forget(home)?;
+    }
+    Ok(!gone)
 }

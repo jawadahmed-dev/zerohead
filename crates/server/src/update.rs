@@ -28,9 +28,11 @@ use zerohead_core::{
     UpdateSetModeParams, UpdateStatus, now_ms,
 };
 use zerohead_engine::Engine;
+use zerohead_runner::platform::app_place::{self, Seen};
 use zerohead_store::{Store, StoreError, UpdateCheck};
 use zerohead_update::{Failure, Outcome, Release, Updater};
 
+pub use crate::app_gone::Timing as AppTiming;
 use crate::harness::Harnesses;
 use crate::rpc::{Failure as Refused, Outcome as Reply, params, result};
 
@@ -144,6 +146,41 @@ pub trait Unit: Send + Sync {
     /// Windows: its scheduled task `\zerohead\<name>-update`) and returns once it is down; `Ok`
     /// when it is not running. The server gives up on a helper only after this.
     fn stop_helper(&self) -> Result<(), String>;
+
+    /// Whether the desktop app made this service (`crate::app_gone`).
+    fn made_by_app(&self) -> bool {
+        false
+    }
+    /// One look for that app.
+    fn see_app(&self, home: &Path) -> Seen {
+        app_place::look(home)
+    }
+    /// Starts the helper that removes the service once its app is gone, outside the service.
+    fn start_remover(&self, _home: &Path) -> Result<(), String> {
+        Err("this service does not remove itself".into())
+    }
+    /// Stops it, and returns once it is down.
+    fn stop_remover(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// How long all of that takes.
+    fn app_timing(&self) -> AppTiming {
+        AppTiming::default()
+    }
+}
+
+/// The command line of the helper that removes the service: `service … app-gone`.
+pub fn remover_args(
+    service: &zerohead_runner::platform::service::Service,
+    home: &Path,
+) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec!["--home".into(), home.into()];
+    args.extend(["service", "--name", &service.name].map(Into::into));
+    if service.runtime {
+        args.push("--runtime".into());
+    }
+    args.push("app-gone".into());
+    args
 }
 
 /// The helper's command line after the program: `update --finish` for this service and version,
@@ -239,6 +276,31 @@ impl Unit for SystemUnit {
     fn stop_helper(&self) -> Result<(), String> {
         self.service
             .stop_helper()
+            .map_err(|error| error.to_string())
+    }
+
+    fn made_by_app(&self) -> bool {
+        use zerohead_runner::platform::service::FROM_APP;
+        !cfg!(windows) && std::env::var_os(FROM_APP).is_some_and(|value| value == "1")
+    }
+
+    fn start_remover(&self, home: &Path) -> Result<(), String> {
+        use zerohead_runner::platform::service::HelperCommand;
+        // `notify-send` is found on it.
+        let path = std::env::var_os("PATH").map(|path| ("PATH".to_owned(), path));
+        self.service
+            .start_remover(&HelperCommand {
+                program: std::env::current_exe().map_err(|error| error.to_string())?,
+                args: remover_args(&self.service, home),
+                env: path.into_iter().collect(),
+                log: Some(self.service.remover_log_file(home)),
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    fn stop_remover(&self) -> Result<(), String> {
+        self.service
+            .stop_remover()
             .map_err(|error| error.to_string())
     }
 }
@@ -412,6 +474,20 @@ fn unit_why_not(unit: Option<&Arc<dyn Unit>>) -> Option<String> {
 }
 
 impl Updates {
+    /// The service this server is the main process of, when the desktop app made it.
+    pub(crate) fn unit_of_app(&self) -> Option<Arc<dyn Unit>> {
+        let ours = self.unit_why_not.is_none();
+        self.options
+            .unit
+            .clone()
+            .filter(|unit| ours && unit.made_by_app())
+    }
+
+    /// Whether an update, its trial, or a copy of the data is going.
+    pub(crate) fn busy_itself(&self) -> bool {
+        self.engine.on_trial() || self.applying.load(Ordering::Acquire)
+    }
+
     pub(crate) fn reserve_copy(self: &Arc<Self>) -> Result<impl Send + use<>, RpcError> {
         if self.engine.on_trial() || self.applying.swap(true, Ordering::AcqRel) {
             return Err(RpcError::conflict("Wait for the update to finish."));

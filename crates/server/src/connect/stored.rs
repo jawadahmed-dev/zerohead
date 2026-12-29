@@ -19,6 +19,8 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -36,12 +38,25 @@ struct Offers {
     /// whatever list has it. Only the key of a link that goes on without the account is still in
     /// use beside this.
     withdrawn: Vec<String>,
+    /// The computer ID of the link from before lists, while the link with a list takes its place and
+    /// the database does not have that list yet. Without it the devices from before would lose
+    /// theirs when the computer stops right then.
+    before: Option<String>,
 }
 
 impl Offers {
     fn is_empty(&self) -> bool {
         self.host_keys.is_empty() && self.withdrawn.is_empty()
     }
+}
+
+/// One change of the file at a time: each reads it first and keeps what is not its own.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+fn change() -> MutexGuard<'static, ()> {
+    CHANGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Everything the server needs to run the link.
@@ -107,6 +122,9 @@ fn read(home: &Path) -> Result<(Option<StoredLink>, Offers), String> {
     if let Some(keys) = fields.remove("withdrawn") {
         offers.withdrawn = serde_json::from_value(keys).map_err(broken)?;
     }
+    if let Some(id) = fields.remove("before") {
+        offers.before = Some(serde_json::from_value(id).map_err(broken)?);
+    }
     if fields.is_empty() && !offers.is_empty() {
         return Ok((None, offers));
     }
@@ -130,14 +148,34 @@ fn read(home: &Path) -> Result<(Option<StoredLink>, Offers), String> {
 /// Writes the link, replacing any other one. A key that was offered to its service is not needed
 /// any more.
 pub fn save(home: &Path, link: &StoredLink) -> std::io::Result<()> {
+    save_in_place_of(home, link, None)
+}
+
+/// The same, while the database does not have the list of the link yet. `before` is the computer ID
+/// of the link from before lists, and [`save`] forgets it.
+pub(crate) fn save_in_place_of(
+    home: &Path,
+    link: &StoredLink,
+    before: Option<&str>,
+) -> std::io::Result<()> {
+    let _one = change();
     let mut offers = read(home).map(|(_, offers)| offers).unwrap_or_default();
     offers.host_keys.remove(&link.service_url);
+    offers.before = before.map(str::to_owned);
     write(home, Some(link), &offers)
+}
+
+/// The computer ID from before lists, when this computer stopped while it took this list.
+pub(crate) fn in_place_of(home: &Path, list_id: &str) -> Result<Option<String>, String> {
+    let (link, offers) = read(home)?;
+    let same = link.is_some_and(|link| link.list_id.as_deref() == Some(list_id));
+    Ok(offers.before.filter(|_| same))
 }
 
 /// The key this server offers to a service before it has a link with it. It stays the same until
 /// it is used or [`withdraw`] drops it, so that what was signed for it can still be taken.
 pub(crate) fn host_key(home: &Path, service: &str) -> Result<ComputerKeys, String> {
+    let _one = change();
     let (link, mut offers) = read(home)?;
     if let Some(keys) = offers.host_keys.get(service) {
         return Ok(keys.clone());
@@ -151,6 +189,7 @@ pub(crate) fn host_key(home: &Path, service: &str) -> Result<ComputerKeys, Strin
 
 /// The key is over as an offer, for good, and the next offer to this service has a new one.
 pub(crate) fn withdraw(home: &Path, service: &str, public_key: &[u8]) -> Result<(), String> {
+    let _one = change();
     let (link, mut offers) = read(home)?;
     if (offers.host_keys.get(service)).is_some_and(|keys| keys.public_key == public_key) {
         offers.host_keys.remove(service);
@@ -186,6 +225,9 @@ fn write(home: &Path, link: Option<&StoredLink>, offers: &Offers) -> std::io::Re
     if !offers.withdrawn.is_empty() {
         fields["withdrawn"] = offers.withdrawn.clone().into();
     }
+    if let (Some(_), Some(before)) = (link, &offers.before) {
+        fields["before"] = before.clone().into();
+    }
     write_private(home, FILE, &fields)
 }
 
@@ -193,19 +235,35 @@ fn write(home: &Path, link: Option<&StoredLink>, offers: &Offers) -> std::io::Re
 /// the moment it exists.
 pub fn write_private(home: &Path, name: &str, json: &serde_json::Value) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
-    let temporary = home.join(format!("{name}.tmp"));
+    // Of its own for each call: two at once must not write into one file.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let temporary = home.join(format!("{name}.{}-{count}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&temporary);
-    let mut file = zerohead_runner::platform::private::create_private(&temporary)?;
-    file.write_all(&serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&temporary, home.join(name))
+    let write = || {
+        let mut file = zerohead_runner::platform::private::create_private(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(json).map_err(std::io::Error::other)?)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, home.join(name))?;
+        // The new name is on the disk too, before anything that counts on it.
+        #[cfg(unix)]
+        std::fs::File::open(home)?.sync_all()?;
+        Ok(())
+    };
+    let written = write();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 /// Lets go of the link, also when the file cannot be read, and keeps which keys were withdrawn.
 pub(crate) fn clear(home: &Path) -> std::io::Result<()> {
+    let _one = change();
     let offers = Offers {
         host_keys: BTreeMap::new(),
+        before: None,
         ..read(home).map(|(_, offers)| offers).unwrap_or_default()
     };
     write(home, None, &offers)
@@ -278,6 +336,27 @@ mod tests {
         ] {
             assert!(service_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn whoever_asks_at_once_gets_the_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = "https://connect.example";
+        for _ in 0..20 {
+            let ask = || host_key(dir.path(), service).unwrap().public_key.clone();
+            let keys = std::thread::scope(|all| {
+                let asked: Vec<_> = (0..8).map(|_| all.spawn(ask)).collect();
+                asked
+                    .into_iter()
+                    .map(|one| one.join().unwrap())
+                    .collect::<Vec<_>>()
+            });
+            assert!(keys.iter().all(|key| *key == keys[0]));
+            withdraw(dir.path(), service, &keys[0]).unwrap();
+        }
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 1, "no temporary file stays");
+        assert_eq!(read(dir.path()).unwrap().1.withdrawn.len(), 20);
     }
 
     #[test]
