@@ -26,6 +26,8 @@ import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.Shortcut
 import app.zerohead.mobile.desktop.SignedIn
 import app.zerohead.mobile.desktop.desktopDesk
+import app.zerohead.mobile.desktop.finished
+import app.zerohead.mobile.desktop.quitOrAsk
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.removal.AppRecord
 import app.zerohead.mobile.removal.DesktopComputer
@@ -73,6 +75,11 @@ fun main(args: Array<String>) {
     AppRecord.atStart(platform.settings)
     var removed = false
     system.leads = { desk.leads() }
+    fun leave() {
+        // For the uninstaller there is only its own question, and leaving means "Keep it".
+        if (removes) over = true else desk.quitOrAsk({ shown = true; called++ }) { over = true }
+    }
+    system.leave = { leave() }
     // At login the window stays away, unless there is no icon to open it with.
     shown = "--hidden" !in args || !system.stays
     fun ask() = desk.askToRemove {
@@ -98,11 +105,20 @@ fun main(args: Array<String>) {
         LaunchedEffect(place) { snapshotFlow { shown && !place.isMinimized }.collect { desk.seen.set(it) } }
         LaunchedEffect(Unit) {
             only.listen(::open)
-            if (Os.now == Os.MAC) Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
+            if (Os.now == Os.MAC) {
+                Desktop.getDesktop().setOpenURIHandler { event -> open(linkOf(listOf(event.uri.toString()))) }
+                // Cmd+Q, and signing out of the Mac.
+                Desktop.getDesktop().setQuitHandler { _, answer ->
+                    if (desk.finished) answer.performQuit() else {
+                        answer.cancelQuit()
+                        leave()
+                    }
+                }
+            }
             DesktopWindow.askForStillness()
         }
         fun close() {
-            if (!system.stays) return exitApplication()
+            if (removes || !system.stays) return leave()
             shown = false
             if (platform.settings.get(TOLD) == null) {
                 platform.settings.set(TOLD, "yes")

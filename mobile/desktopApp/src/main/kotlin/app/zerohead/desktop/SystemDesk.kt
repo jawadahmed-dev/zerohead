@@ -41,6 +41,9 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
 
     /** What a press on the first line does, and on a notification of the tray's own. */
     var leads: () -> Unit = openWindow
+
+    /** What Quit does. It can ask first. */
+    var leave: () -> Unit = quit
     private var alertLeads: () -> Unit = openWindow
 
     /** The app can go on without its window. */
@@ -78,7 +81,7 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
             add(starts)
         }
         addSeparator()
-        add(MenuItem("Quit (your agents keep working)").apply { addActionListener { quit() } })
+        add(MenuItem("Quit (your agents keep working)").apply { addActionListener { leave() } })
     }
 
     override fun say(board: BoardWords) = EventQueue.invokeLater {

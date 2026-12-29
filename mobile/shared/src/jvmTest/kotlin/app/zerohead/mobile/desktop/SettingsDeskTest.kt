@@ -72,22 +72,29 @@ class SettingsDeskTest {
         }
     }
 
-    /** What is typed is kept over a restart, as in a chat, or the button waits. These two do neither. */
-    private fun restartWaits(field: String, words: String, open: TestPhone.() -> Unit) {
+    /** What is typed here is kept as in a chat, so an update may come at any time, and the words are there again. */
+    private fun keptOverTheUpdate(field: String, words: String, name: String, open: TestPhone.() -> Unit) {
         val system = object : DeskSystem by DeskSystem.None {
             override val appUpdate = AppUpdate.Ready { }
         }
-        openDesk(OFFICE, system = system) {
+        val key = "zerohead.draft.c1/$name"
+        openDesk(OFFICE, system = system) { at ->
             see("The app is updated when you quit it.")
-            assertTrue(enabled("Restart now"))
             open()
             type(field, words)
-            assertFalse(enabled("Restart now"), "“$words” is lost with a press on Restart now")
+            waitFor("the words to be kept") { at.platform.settings.get(key) == words }
+            assertTrue(enabled("Restart now"))
+        }
+        openDesk(OFFICE, chosen = mapOf(key to words)) { at ->
+            open()
+            waitFor("the words again") { written(field) == words }
+            type(field, "")
+            waitFor("nothing to be kept") { at.platform.settings.get(key) == null }
         }
     }
 
     @Test
-    fun theAppUpdateWaitsForAnAnswerThatIsNotSent() = restartWaits("Your answer", "Blue, but only for the first thirty") {
+    fun anAnswerThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("Your answer", "Blue, but only for the first thirty", "answer/i2") {
         see("Spent this month")
         press("More")
         press("Inbox")
@@ -95,7 +102,7 @@ class SettingsDeskTest {
     }
 
     @Test
-    fun theAppUpdateWaitsForATaskThatIsNotSent() = restartWaits("New task", "Ask the supplier for a second offer") { press("Tasks") }
+    fun aTaskThatIsNotSentIsThereAfterTheAppUpdate() = keptOverTheUpdate("New task", "Ask the supplier for a second offer", "new-task/") { press("Tasks") }
 
     @Test
     fun aPackageIsDownloadedOnlyOnAPress() {

@@ -168,6 +168,7 @@ fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: Accoun
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
                     DataLayer(desk, state, gate) { gate.Gate(state.here) { Opened(platform, appearance, state, gate) } }
+                    QuitQuestion(desk)
                 }
             }
         }

@@ -197,6 +197,7 @@ class SignedIn(
             server?.run()
         }
         val account = account ?: return
+        LaunchedEffect(account.stage) { if (account.stage == Stage.SignedOut) desk.settings.forgetUnsent() }
         val server by servers.collectAsState()
         val said = server?.account?.collectAsState()?.value
         // So that a place on this computer is not shown a second time for its entry in the list.

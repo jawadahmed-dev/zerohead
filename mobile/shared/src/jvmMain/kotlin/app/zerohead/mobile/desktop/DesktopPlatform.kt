@@ -151,6 +151,9 @@ private class KeptSettings(private val file: WordsFile) : SettingsStore, AutoClo
     }
 
     @Synchronized
+    override fun forget(prefix: String) = words.keys.filter { it.startsWith(prefix) }.forEach { set(it, null) }
+
+    @Synchronized
     private fun write() {
         waiting = null
         flush()

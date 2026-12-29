@@ -146,4 +146,7 @@ interface SettingsStore {
 
     /** `null` removes it. */
     fun set(name: String, value: String?)
+
+    /** Removes everything whose name begins with [prefix]. Only a window keeps such names (`desktop/Unsent.kt`). */
+    fun forget(prefix: String) = Unit
 }
