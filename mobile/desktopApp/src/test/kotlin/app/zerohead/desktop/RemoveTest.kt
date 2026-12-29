@@ -22,6 +22,7 @@ class RemoveTest {
             .apply { environment() += mapOf("ZEROHEAD_HOME" to "$folder/data", "ZEROHEAD_APP_HOME" to "$folder/app", "SKIKO_RENDER_API" to "SOFTWARE") }
             .inheritIO().start()
         assertTrue(process.waitFor(120, TimeUnit.SECONDS), "it still asks")
+        assertTrue(process.exitValue() in listOf(RemoveCall.REMOVED, RemoveCall.KEPT), "the app did not start")
         assertEquals(RemoveCall.KEPT, process.exitValue(), "0 means that zerohead was removed, and the app is deleted next")
     }
 }
