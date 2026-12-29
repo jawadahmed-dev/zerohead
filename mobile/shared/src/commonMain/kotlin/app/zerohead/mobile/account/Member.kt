@@ -272,6 +272,12 @@ class Member internal constructor(
         if (joined(state.value.list, offer) != null) {
             return change("Add this computer") { list -> listOfNotNull(joined(list, offer)?.copy(app = self)?.takeIf { it != list.host(it.computerId)?.record }?.let(Body::Host)) }
         }
+        // A try before this one may have arrived, and only its answer was lost. It is finished and not begun again:
+        // the list takes the computer's key once, and the service says its credential once.
+        state.value.saved.attach?.let { pending ->
+            sync()
+            if (state.value.list.host(pending.computerId)?.record?.serverId == offer.serverId) return attach(beside)
+        }
         val before = placeBefore(beside)?.computerId
         // From before there were lists it has its place at the service already.
         val linked = beside.linkCredential(service.address)?.let { SavedAttach(service.ownComputer(it).id, it) }?.takeIf { state.value.list.host(it.computerId) == null }
