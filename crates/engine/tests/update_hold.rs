@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore, mpsc};
 use zerohead_core::{
-    Actor, AdapterKind, Agent, AgentTrust, Company, Event, Run, RunEvent, RunOutcome, RunStatus,
+    Actor, AdapterKind, Agent, AgentTrust, Company, Event, HoldReason, Run, RunEvent, RunOutcome, RunStatus,
     TaskKind, TaskPriority, TaskStatus, WakeReason,
 };
 use zerohead_engine::{Engine, EngineConfig, EngineError};
@@ -437,4 +437,82 @@ async fn a_spend_fault_raised_before_the_hold_is_stored_while_held() {
         "a held pass still stores a pending fault"
     );
     drop(hold);
+}
+
+/// The hold of `plan/61`, which outlives a restart: every reason counts by itself.
+#[tokio::test]
+async fn agents_on_hold_start_nothing_until_the_last_reason_ends() {
+    let f = fixture(Duration::from_secs(30));
+    let agent = f.agent("Ada", "", Some(60));
+    let later = agent.created_at + 3 * 3_600_000;
+    f.task("Waits", &agent);
+    let hold = |reason| f.engine.hold_agents(reason, None, false);
+    hold(HoldReason::SignedOut).await.unwrap();
+    hold(HoldReason::Restored).await.unwrap();
+    // Another engine on the same data, as after a restart.
+    let after = Engine::new(f.store.clone(), EngineConfig::default());
+    assert!(after.agents_held());
+
+    f.engine.tick_at(later).await.unwrap();
+    assert!(f.runs().is_empty());
+    assert_eq!(f.pending(), 1, "it is kept, and no heartbeat was added");
+    let refused = f.engine.run_now(&f.company.id, &agent.id, None);
+    assert!(matches!(refused, Err(EngineError::Conflict(_))));
+    assert_eq!(f.pending(), 1);
+
+    assert!(f.engine.release_hold(HoldReason::SignedOut).unwrap());
+    assert!(!f.engine.release_hold(HoldReason::SignedOut).unwrap());
+    f.engine.tick().await.unwrap();
+    assert!(f.runs().is_empty(), "the other reason still holds");
+
+    assert!(f.engine.release_hold(HoldReason::Restored).unwrap());
+    f.engine.tick().await.unwrap();
+    f.settle().await;
+    f.engine.tick().await.unwrap();
+    f.settle().await;
+    assert_eq!(f.runs().len(), 1, "it runs once");
+}
+
+#[tokio::test]
+async fn a_hold_ends_the_runs_going_only_when_asked_to() {
+    let f = fixture(Duration::from_secs(60));
+    let agent = f.agent("Ada", "hang", None);
+    f.task("Never ends", &agent);
+    f.engine.tick().await.unwrap();
+    assert_eq!(f.engine.runs_going(), 1);
+
+    let hold = |stop| f.engine.hold_agents(HoldReason::Elsewhere, Some("PC"), stop);
+    hold(false).await.unwrap();
+    assert_eq!(f.runs()[0].status, RunStatus::Running);
+    hold(true).await.unwrap();
+    f.settle().await;
+    assert_eq!(f.runs()[0].status, RunStatus::Cancelled);
+    assert_eq!(f.store.agent_holds().unwrap().len(), 1);
+}
+
+/// A pass that read the holds just before one was stored has claimed a run: it is ended too.
+#[tokio::test]
+async fn a_run_claimed_while_the_hold_was_stored_is_ended() {
+    let parked = Parked::new(false);
+    let f = fixture_with(Duration::from_secs(30), parked.factory());
+    let agent = f.agent("Ada", "", None);
+    f.task("Claimed by a pass", &agent);
+    let engine = f.engine.clone();
+    let pass = tokio::spawn(async move { engine.tick().await });
+    parked.entered.notified().await;
+
+    let run = f.runs().remove(0);
+    let token = f.engine.run_cancel_token(&run.id).unwrap();
+    let (held, passed) = tokio::join!(
+        f.engine.hold_agents(HoldReason::Removed, None, true),
+        async {
+            parked.gate.add_permits(1);
+            pass.await.unwrap()
+        }
+    );
+    held.unwrap();
+    passed.unwrap();
+    assert!(token.is_cancelled(), "the claimed run goes on");
+    parked.finish_all();
+    f.settle().await;
 }

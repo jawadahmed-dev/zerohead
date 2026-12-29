@@ -10,7 +10,6 @@
 //! desktop app has taken that place. No agent may use any of this.
 
 use std::io::{BufRead, Write};
-use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -830,7 +829,7 @@ fn day(entries: &[Vec<u8>]) -> String {
         .and_then(|start| Entry::parse(start).ok())
         .and_then(|read| jiff::Timestamp::from_millisecond(read.entry.at as i64).ok())
         .map(|at| {
-            let here = at.to_zoned(jiff::tz::TimeZone::system());
+            let here = at.to_zoned_datetime(jiff::tz::TimeZone::system());
             here.strftime("%-d %B %Y").to_string()
         })
         .unwrap_or_else(|| "a day that cannot be read".to_owned())

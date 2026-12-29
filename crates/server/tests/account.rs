@@ -544,7 +544,7 @@ async fn two_versions_of_the_list_let_in_only_devices_of_both() {
     let ours = grown(&ours, &phone, device(&tablet, false));
     let mut session = Remote::new(service.connect_app(&phone, None, &ours));
     session.ok("companies.list", json!({})).await;
-    let mut ahead = service.connect_app(&phone, Some(list_of(&ours).head()), &ours);
+    let ahead = service.connect_app(&phone, Some(list_of(&ours).head()), &ours);
     ahead.close();
     let now = status(&mut client).await;
     assert_eq!(now["state"], "branch");

@@ -669,8 +669,6 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
         }
 
         let identity = state.store.server_identity()?;
-        // While the data comes from a saved file, only the epoch it was offered with counts. That it
-        // attaches does not start the agents.
         let own = link
             .as_ref()
             .filter(|link| {
@@ -696,6 +694,11 @@ async fn attach(state: &AppState, p: AccountAttachParams) -> Outcome<AccountStat
             }
             return Err(refuse("The list does not have this computer.").into());
         };
+
+        // An older record of this data must not take back the number a newer one gave it.
+        if host.epoch < identity.epoch {
+            return Err(refuse("The list has an older record of this computer. Try again.").into());
+        }
 
         let linked_as = link
             .as_ref()
