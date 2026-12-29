@@ -2,10 +2,12 @@ package app.zerohead.mobile.account
 
 import app.zerohead.mobile.MemoryNotifications
 import app.zerohead.mobile.MemoryPlatform
+import app.zerohead.mobile.connect.AccountService
 import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.AskedApproval
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.ConnectHttp
 import app.zerohead.mobile.connect.RegisteredComputer
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.crypto.Crypto
@@ -31,6 +33,7 @@ import app.zerohead.mobile.trust.Hex
 import app.zerohead.mobile.trust.HostRecord
 import app.zerohead.mobile.trust.Offer
 import app.zerohead.mobile.trust.TrustList
+import app.zerohead.mobile.trust.commitment
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
@@ -960,6 +963,34 @@ class AccountTest {
         desktop.signOut(stopAgents = true)
         assertEquals(true, beside.detached)
         assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    /** A zerohead that was in the list before starts to count at one again, and the list knows better (PROTOCOL.md §17.5). */
+    @Test
+    fun aComputerThatComesBackIsApprovedOnce() = world {
+        val (_, phone) = first()
+        repeat(2) { round ->
+            // The computer signs in without an app, as `zerohead sign-in` does it.
+            val asks = AccountService(ConnectHttp(MemoryPlatform(SERVICE, service = service.engine)))
+            val token = service.session()
+            val key = Crypto.ephemeralKey().publicKey
+            val made = asks.registerComputer(token, "server-a", key, "Laptop")
+            val offer = Offer(null, HostRecord("server-a", key.toHex(), made.id, 1, "Laptop", "linux", null)).encode()
+            val random = freshRandom()
+            val asked = asks.askApproval(token, commitment(offer, random), "host", "Laptop", "linux")
+            phone.look(phone.member!!)
+            phone.openRequest()
+            asks.reveal(asked.ticket, offer, random, null)
+            phone.request(RequestStep.COMPARE)
+            asks.confirm(asked.ticket)
+            phone.approver!!.theyMatch(Decision())
+            eventually("the end") { phone.approver!!.state.value!!.step.let { it == RequestStep.DONE || it == RequestStep.OVER } }
+            assertEquals(RequestStep.DONE, phone.approver!!.state.value?.step, phone.approver!!.state.value?.words)
+            assertEquals(round + 1L, service.list!!.hosts.single().record.epoch)
+            assertEquals(2 + 2 * round, service.list!!.size)
+            phone.approver!!.close()
+            if (round == 0) phone.member!!.remove(emptySet(), setOf(made.id))
+        }
     }
 
     /** PC A and PC B, each with its app and its agents, and one phone are three. */

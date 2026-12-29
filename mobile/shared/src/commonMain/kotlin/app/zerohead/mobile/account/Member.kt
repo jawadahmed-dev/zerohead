@@ -454,8 +454,10 @@ class Member internal constructor(
 }
 
 /** The epoch is the list's to say when it knows the server, and the server's otherwise (§17.5). */
-internal fun hostEntry(list: TrustList, record: HostRecord) =
-    Body.Host(if (list.host(record.computerId)?.record?.hostKey == record.hostKey) record else record.copy(epoch = list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
+internal fun hostEntry(list: TrustList, record: HostRecord): Body.Host {
+    val there = list.host(record.computerId)?.record?.takeIf { it.hostKey == record.hostKey }
+    return Body.Host(record.copy(epoch = there?.epoch ?: list.nextEpoch(record.serverId).takeIf { it > 1 } ?: record.epoch))
+}
 
 /** The record of a zerohead that is in the list already, by all that names it. An app beside it joins it. */
 internal fun joined(list: TrustList, offer: HostOffer): HostRecord? =
