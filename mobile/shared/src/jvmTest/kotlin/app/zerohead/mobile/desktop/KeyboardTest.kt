@@ -102,21 +102,26 @@ private val PARTS = mapOf(
         ),
     ),
     "panel" to Part(
-        emptyList(),
+        listOf("screens/chats/BotPanel.kt", "screens/chats/BotCharacter.kt", "screens/chats/OldChatsScreen.kt"),
         listOf(Opening(Section.TEAM, BotPanelRoute("a1", "Ada")), Opening(Section.TEAM, BotPanelRoute("a6", "Sol")), Opening(Section.TEAM, OldChatsRoute), Opening(Section.TEAM, OldChatRoute("old"))),
     ),
     "team" to Part(
         listOf("screens/team"),
         listOf(
             Opening(Section.TEAM, TeamRoute), Opening(Section.TEAM, NewAgentRoute),
-            Opening(Section.TEAM, AgentRoute("a7"), mapOf("agents.get agent_id=a7" to """{"agent":${agentJson("a7", "Uma", "Answered the phone", ""","archived_at":$NOW""")}}""")),
-            Opening(Section.TEAM, AgentRoute("a2"), mapOf("agents.get agent_id=a2" to """{"agent":$PI}""", "bot_files.get" to CHANGED_FILE)),
         ),
         listOf(
             Shown(Opening(Section.TEAM, NewAgentRoute)) { type("Name", "Jo"); escape() },
         ),
     ),
-    "agent" to Part(emptyList(), listOf(Opening(Section.TEAM, AgentRoute("a1")))),
+    "agent" to Part(
+        listOf("AgentScreen", "AgentLines", "FallbackLine", "SecretListEditor", "BotFiles").map { "screens/team/$it.kt" },
+        listOf(
+            Opening(Section.TEAM, AgentRoute("a1")),
+            Opening(Section.TEAM, AgentRoute("a7"), mapOf("agents.get agent_id=a7" to """{"agent":${agentJson("a7", "Uma", "Answered the phone", ""","archived_at":$NOW""")}}""")),
+            Opening(Section.TEAM, AgentRoute("a2"), mapOf("agents.get agent_id=a2" to """{"agent":$PI}""", "bot_files.get" to CHANGED_FILE)),
+        ),
+    ),
     "tasks" to Part(
         listOf("screens/tasks"),
         listOf(
@@ -133,17 +138,24 @@ private val PARTS = mapOf(
         listOf(
             Opening(Section.LIBRARY), Opening(Section.LIBRARY, MemoryRoute()), Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md")), Opening(Section.LIBRARY, NewMemoryPageRoute()),
             Opening(Section.LIBRARY, MemorySearchRoute()), Opening(Section.LIBRARY, MemoryChangesRoute()), Opening(Section.LIBRARY, MemoryProposalsRoute()),
-            Opening(Section.LIBRARY, SkillRoute("skills/brief.md")), Opening(Section.LIBRARY, CompanySkillRoute("skills/release.md")),
         ),
         listOf(
             Shown(Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md"))) { press("Edit"); type("Markdown content", "Another price"); press("Cancel") },
             Shown(Opening(Section.LIBRARY, MemoryPageRoute("decisions/prices.md"), mapOf("memory.write" to "!This page was changed."))) {
                 press("Edit"); type("Markdown content", "Another price"); press("Save page"); press("Load the new version")
             },
+        ),
+    ),
+    "skills" to Part(
+        listOf("screens/memory/SkillFolders.kt", "screens/memory/SkillDetailScreen.kt"),
+        listOf(
+            Opening(Section.LIBRARY, SkillsRoute), Opening(Section.LIBRARY, NewSkillRoute(true)), Opening(Section.LIBRARY, CompanySkillsRoute()),
+            Opening(Section.LIBRARY, SkillRoute("skills/brief.md")), Opening(Section.LIBRARY, CompanySkillRoute("skills/release.md")),
+        ),
+        listOf(
             Shown(Opening(Section.LIBRARY, SkillsRoute)) { press("Skill sources"); press("Remove Studio skills") },
         ),
     ),
-    "skills" to Part(emptyList(), listOf(Opening(Section.LIBRARY, SkillsRoute), Opening(Section.LIBRARY, NewSkillRoute(true)), Opening(Section.LIBRARY, CompanySkillsRoute()))),
     "work" to Part(
         listOf("screens/work"),
         listOf(
@@ -180,7 +192,7 @@ private val PARTS = mapOf(
         ),
     ),
     "devices" to Part(
-        emptyList(),
+        listOf("screens/settings/AgentToolsScreen.kt", "screens/settings/ChatBridgeCard.kt"),
         listOf("notifications", "devices").map { Opening(Section.SETTINGS, SettingsRoute(it)) } +
             listOf(Opening(Section.SETTINGS, AgentToolsRoute), Opening(Section.SETTINGS, SaveRoute), Opening(Section.SETTINGS, ChecklistRoute)),
     ),
@@ -224,9 +236,10 @@ class KeyboardTest {
         val part = PARTS.getValue(name)
         val wrong = linkedSetOf<String>()
         val opened = linkedSetOf<String>()
+        val known = Keyboard.Known()
         fun window(at: Opening, test: TestPhone.(Keyboard) -> Unit) = openDesk(EVERYTHING + at.with, height = 900, chosen = quiet) { desk ->
             waitFor("the company") { desk.desk.here != null && has("Today") }
-            val keyboard = Keyboard(this, desk.desk)
+            val keyboard = Keyboard(this, desk.desk, known)
             test(keyboard)
             wrong += keyboard.wrong
             opened += keyboard.opened
@@ -256,7 +269,9 @@ class KeyboardTest {
         } catch (error: AssertionError) {
             wrong += "${one.at.route ?: one.at.section}: ${error.message}"
         }
-        for (dialog in part.folders.flatMap(::written)) {
+        // A file may belong to another part than its folder.
+        val others = PARTS.values.filter { it !== part }.flatMap { it.folders }.filter { it.endsWith(".kt") }.map { it.substringAfterLast('/') }
+        for (dialog in part.folders.flatMap(::written).filter { it.key.substringBefore(':') !in others }) {
             val came = dialog.title?.let { title -> opened.any(title::matches) } ?: TITLES[dialog.key]?.let { title -> opened.any(title::matches) } ?: false
             val known = NOT_WALKED[dialog.key]
             if (!came && known == null) wrong += "The dialog ${dialog.key} never came up. Open it here, or say in NOT_WALKED why not."
@@ -329,6 +344,7 @@ class KeyboardTest {
             "BudgetsScreen.kt: \"\${if (budget == null) \"" to "Set budget: Kit",
             "NewTaskScreen.kt: if (firstParent == null) \"New task\" else \"New subtask\"" to "New task",
             "ApproveSheet.kt: approval.title.trim().ifEmpty { \"Approve this request?\" }" to "Send the order to the supplier",
+            "ConnectorDetailScreen.kt: call.exposedName" to "x_gmail_.*",
             "ConnectorTriggers.kt: if (trigger == null) \"Add a trigger\" else \"Edit \${trigger.name}\"" to "Add a trigger",
             "ConnectorsScreen.kt: if (connector == null) \"Sign in to \${app.name}\" else \"Sign in to \${app.name} again\"" to "Sign in to ClickUp",
             "ConnectorsScreen.kt: if (connector == null) \"Any other MCP server\" else \"Edit connector\"" to "Edit connector",

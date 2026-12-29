@@ -124,7 +124,8 @@ class DataScreensTest {
                     val words = "$name-$width-$design-${look.file}"
                     picture(words)
                     check(words)
-                    if (width == 1280 && look == TestLook.DARK && design == "ashfall") stops(words, at.desk)
+                    // The checklist is long, and what is pressed next would be scrolled away. `KeyboardTest` has it.
+                    if (name != "checklist" && width == 1280 && look == TestLook.DARK && design == "ashfall") stops(words, at.desk)
                 }
             }
         }

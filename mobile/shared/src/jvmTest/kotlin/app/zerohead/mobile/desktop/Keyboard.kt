@@ -43,7 +43,13 @@ internal fun TestPhone.stops(where: String, desk: Desk) {
  * with Enter, and does the same in each dialog and menu that comes up. What is wrong is collected, so
  * that one run says all of it.
  */
-internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
+internal class Keyboard(private val phone: TestPhone, private val desk: Desk, private val known: Known = Known()) {
+    /** What was gone through already, also in another window. It is not done again wherever it comes up. */
+    class Known {
+        val dialogs = mutableSetOf<String>()
+        val focus = mutableSetOf<String>()
+    }
+
     val wrong = linkedSetOf<String>()
 
     /** The names of the dialogs and menus that came up. */
@@ -135,7 +141,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
             seen[node.id] = name(node)
             if (inside(node)) mineSeen += node.id
             if (name(node).isEmpty()) wrong += "$where: Tab stops at something without a name, ${node.boundsInWindow}"
-            last = node to pixels(node.boundsInWindow)
+            if (known.focus.add("${name(node)} ${node.boundsInWindow.size}")) last = node to pixels(node.boundsInWindow)
         }
         if (steps >= 400) wrong += "$where: Tab does not come around"
         val names = seen.values.toSet()
@@ -162,18 +168,22 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
         ui.waitForIdle()
     }
 
-    private fun find(name: String): SemanticsNode? = layers().last().used().firstOrNull { name(it) == name && inside(it) }
+    private fun find(name: String, nth: Int = 0): SemanticsNode? = layers().last().used().filter { name(it) == name && inside(it) }.getOrNull(nth)
 
     /** The same also further down: in a list only what is near is there at all. */
     private fun reach(name: String): SemanticsNode? {
         find(name)?.let { return it }
         layers().last().all().firstOrNull { SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config && !it.isLink() && name(it) == name && inside(it) }?.let { return it }
-        val seen = mutableSetOf<Int>()
-        repeat(300) {
-            send(Key.Tab)
-            val node = focused() ?: return@repeat
-            if (name(node) == name && inside(node)) return node
-            if (!seen.add(node.id)) return null
+        // From the end of a list Tab goes on behind it, and what is above is reached the other way round.
+        for (up in listOf(false, true)) {
+            val seen = mutableSetOf<Int>()
+            var steps = 0
+            while (steps++ < 300) {
+                send(Key.Tab, shift = up)
+                val node = focused() ?: continue
+                if (name(node) == name && inside(node)) return node
+                if (!seen.add(node.id)) break
+            }
         }
         return null
     }
@@ -193,18 +203,20 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
     /** Presses each of [names] with Enter. [back] makes the screen what it was. */
     private fun press(where: String, names: Iterable<String>, deep: Int = 0, direct: Boolean = false, back: () -> Unit) {
         val floor = layers().size
-        val todo = ArrayDeque(names.toList())
-        val known = names.toMutableSet()
+        val todo = ArrayDeque(names.map { it to 0 })
+        val met = names.toMutableSet()
         while (todo.isNotEmpty()) {
-            val name = todo.removeFirst()
+            val (name, nth) = todo.removeFirst()
             if (name.isEmpty() || SYSTEMS_OWN.any { name.startsWith(it) }) continue
             if (deep > 0 && name in WAYS_OUT) continue
             if (layers().size != floor) back()
-            val node = reach(name) ?: run { back(); reach(name) }
+            val node = if (nth > 0) find(name, nth) else reach(name) ?: run { back(); reach(name) }
             if (node == null) {
-                if (deep == 0) missed += name
+                if (deep == 0 && nth == 0) missed += name
                 continue
             }
+            // Two cards may have a button that says the same.
+            if (deep == 0 && nth < 2 && find(name, nth + 1) != null) todo.addFirst(name to nth + 1)
             if (SemanticsActions.OnClick !in node.config || SemanticsActions.SetText in node.config) continue
             if (!take(node)) {
                 wrong += "$where: “$name” does not take the focus"
@@ -221,9 +233,10 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
                 val title = title(now.last())
                 opened += title
                 val inner = "$where > $title"
-                val within = around(inner)
+                val new = known.dialogs.add(title)
+                val within = if (new) around(inner) else emptySet()
                 // Dialogs behind a menu, and what a dialog opens itself.
-                if (deep < 2) {
+                if (new && deep < 2) {
                     val again = {
                         if (instead || place() != stood) back() else while (layers().size > floor) esc()
                         val opener = reach(name)
@@ -244,11 +257,11 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk) {
                     if (instead) {
                         // Nothing was pressed to open what the walk opened itself.
                         if (holds == null && !(direct && deep == 1)) wrong += "$inner: after Esc nothing has the focus"
-                    } else if (find(name) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
+                    } else if (find(name, nth) != null && holds != name) wrong += "$inner: after Esc the focus is on ${holds?.let { "“$it”" } ?: "nothing"} and not on “$name”"
                 }
             } else if (place() != stood || now.size < floor) back()
             // Something was folded out.
-            else for (more in now.last().used().filter(::inside).map(::name)) if (known.add(more)) todo.addFirst(more)
+            else for (more in now.last().used().filter(::inside).map(::name)) if (met.add(more)) todo.addFirst(more to 0)
         }
     }
 
