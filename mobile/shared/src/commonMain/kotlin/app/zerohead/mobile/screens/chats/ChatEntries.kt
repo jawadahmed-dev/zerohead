@@ -39,6 +39,8 @@ import app.zerohead.mobile.data.inbox
 import app.zerohead.mobile.data.newKey
 import app.zerohead.mobile.data.rememberLevels
 import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.desktop.Near
+import app.zerohead.mobile.desktop.shyly
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.adapterLabel
@@ -122,7 +124,7 @@ internal fun ChatEntry(
     here: Here, chat: BotConversation, entry: BotEntry, group: List<BotEntry>, bot: String, writable: Boolean, work: Work,
     refresh: () -> Unit, onJump: (Long) -> Unit, onReply: () -> Unit, onThread: () -> Unit,
     onBring: () -> Unit, onTakeBack: () -> Unit, onTask: () -> Unit, bringWork: (String, Long?, String?) -> Unit,
-) = Column(Modifier.fillMaxWidth()) {
+) = Near {
     val api = here.api.chats
     val clipboard = LocalClipboardManager.current
     var whole by remember(entry.seq, entry.text) { mutableStateOf<String?>(null) }
@@ -142,7 +144,7 @@ internal fun ChatEntry(
         if (ended == null || !text.isNullOrBlank() || entry.attachments.isNotEmpty()) Row(
             Modifier.fillMaxWidth(), if (owner) Arrangement.End else Arrangement.Start, Alignment.CenterVertically,
         ) {
-            if (owner) Box {
+            if (owner) Box(Modifier.shyly(open)) {
                 IconButton(Lucide.Ellipsis, "More for your message") { open = true }
             }
             ChatBubble(owner, Modifier.weight(1f, fill = false).then(if (owner) Modifier else Modifier.fillMaxWidth(0.88f))) {

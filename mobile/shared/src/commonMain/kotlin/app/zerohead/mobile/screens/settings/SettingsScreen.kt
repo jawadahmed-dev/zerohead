@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.desktop.DeskNoticesCard
 import app.zerohead.mobile.data.CompanySettingsChanges
 import app.zerohead.mobile.data.SettingsChanges
 import app.zerohead.mobile.data.rememberLive
@@ -90,6 +91,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val usage = rememberLive(here.computer, "usage/windows", SpendingChanges::windows) { here.computer.usage.windows() }
     val left = windowsLeft(usage.value.orEmpty(), here.all.now)
     var search by rememberSaveable { mutableStateOf("") }
+    val desk = Zh.desk
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
             add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
@@ -127,12 +129,12 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
             SettingsItem("operator") { Advanced(open = anchor == "operator") { OperatorCard(here) } },
         )
         SettingsSection.NOTIFICATIONS -> listOf(
-            SettingsItem("notifications") { NotificationsCard(here) },
+            SettingsItem("notifications") { if (desk) DeskNoticesCard(here) else NotificationsCard(here) },
             SettingsItem("chat-bridge") { ChatBridgeCard(here) },
         )
-        SettingsSection.DEVICES -> listOf(
+        SettingsSection.DEVICES -> listOfNotNull(
             SettingsItem("connection") { ConnectionCard(here) },
-            SettingsItem("this-device") { ThisPhoneCard(here) },
+            SettingsItem("this-device") { ThisPhoneCard(here) }.takeIf { !desk },
             SettingsItem("pair-device") { PairDeviceCard() },
             SettingsItem("remote-access") { RemoteAccessCard(here) },
             SettingsItem("other-computers") { OtherComputersCard() },
@@ -143,6 +145,7 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     val found = if (search.isBlank()) null else findSettings(search, visible.associate { it.id to it.label }, buildSet {
         if (!here.levels.hasTelemetry) add("usage-statistics")
         if (left.isEmpty()) add("subscriptions")
+        if (desk) add("this-device")
     })
     val anchoredIndex = if (found != null) -1 else cards.indexOfFirst { it.id == anchor || anchor in it.also }
     var cardHeight by remember(anchor) { mutableIntStateOf(0) }
