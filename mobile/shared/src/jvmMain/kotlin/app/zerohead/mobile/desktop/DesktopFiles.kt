@@ -110,6 +110,8 @@ private object ClipboardAndDrops : DeskFiles {
         Given(SystemViewer.write(file), file.mime in listOf("image/png", "image/jpeg", "image/gif"))
     }
 
+    override fun copiedText(): String? = runCatching { content()?.takeIf { it.has(DataFlavor.stringFlavor) }?.getTransferData(DataFlavor.stringFlavor) as? String }.getOrNull()
+
     override fun copy(file: Kept) = clipboard.setContents(file as Given, null)
 
     override fun drag(file: Kept) = DragAndDropTransferData(DragAndDropTransferable(file as Given), listOf(DragAndDropTransferAction.Copy))

@@ -48,6 +48,9 @@ internal interface DeskFiles {
 
     fun copy(file: Kept) = Unit
 
+    /** The words on the clipboard. */
+    fun copiedText(): String? = null
+
     /** What is dragged out of the window. */
     fun drag(file: Kept): DragAndDropTransferData? = null
 

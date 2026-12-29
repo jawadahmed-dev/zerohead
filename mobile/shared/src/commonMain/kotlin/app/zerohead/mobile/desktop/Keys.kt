@@ -92,10 +92,13 @@ class Keys(val mac: Boolean) {
     /** Whether [event] is this key going down. */
     fun pressed(shortcut: Shortcut, event: KeyEvent): Boolean = event.type == KeyEventType.KeyDown && shortcut.chords.any { it.matches(event, mac) }
 
+    /** Something has the whole keyboard, such as a page in the bots' browser. Only Esc is left to the app. */
+    internal var lent = false
+
     internal fun isPaste(event: KeyEvent) = pressed(Shortcut.PASTE, event)
 
     /** Before what has the focus sees it. */
-    internal fun before(event: KeyEvent): Boolean = take(event, everywhere = true)
+    internal fun before(event: KeyEvent): Boolean = !lent && take(event, everywhere = true)
 
     /** What nobody under the focus wanted. */
     fun after(event: KeyEvent): Boolean = take(event, everywhere = true) || take(event, everywhere = false)
