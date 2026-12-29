@@ -11,11 +11,6 @@ val updateModes = mapOf(
     "auto" to ("Automatic" to "Checks every day and updates by itself, between runs."),
 )
 
-fun UpdateStatus.inProgress(): Boolean =
-    phase.state in setOf("checking", "downloading", "waiting", "ready", "restarting", "trial")
-
-fun UpdateStatus.canApply(): Boolean = available != null && canUpdate && !inProgress()
-
 fun UpdateStatus.line(now: Long): String {
     val target = phase.version ?: available ?: running
     when (phase.state) {
