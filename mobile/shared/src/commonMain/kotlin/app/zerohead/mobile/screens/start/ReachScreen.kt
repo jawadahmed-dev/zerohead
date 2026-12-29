@@ -102,7 +102,7 @@ fun ReachScreen(phone: Phone, connection: ConnectionState) {
                 }
                 if (phone.account.member != null) Button("Account and devices", kind = ButtonKind.GHOST) { phone.account.showing = true }
                 else if (paired) Button("Forget this computer", kind = ButtonKind.GHOST) { leaving = true }
-                else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY) { leaving = true }
+                else if (problem == Problem.SIGNED_OUT) Button("Sign in again", kind = ButtonKind.PRIMARY, enabled = !work.busy) { work.run { phone.account.signInAgain() } }
             }
         }
         if (desk) OtherPlaces()
