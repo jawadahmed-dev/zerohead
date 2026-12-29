@@ -1448,3 +1448,56 @@ async fn a_tool_that_takes_too_many_questions_back_is_told_in_words() {
         );
     }
 }
+
+/// His yes to one question comes in the moment in which another one lets go. Whichever is looked at
+/// first, the tool hears it or it is given back, and never neither or both.
+#[tokio::test]
+async fn a_yes_in_the_last_moment_is_heard_or_given_back() {
+    struct AtOnce {
+        now: tokio::sync::Notify,
+        later: usize,
+        back: AtomicUsize,
+    }
+    #[async_trait]
+    impl OwnerDesk for AtOnce {
+        async fn ask(&self, ask: ToolAsk) -> DeskAnswer {
+            if ask.parts[0].1 == "first" {
+                self.now.notified().await;
+                return DeskAnswer::Later;
+            }
+            self.now.notify_one();
+            for _ in 0..self.later {
+                tokio::task::yield_now().await;
+            }
+            DeskAnswer::Yes
+        }
+
+        async fn give_back(&self, ask: &ToolAsk) {
+            assert_eq!(ask.parts[0].1, "second");
+            self.back.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let ask = |id: &str| {
+        json!({"ask": {"toolCall": {"toolCallId": id, "kind": "execute", "title": "Do it",
+            "rawInput": {"command": id}}}, "wait": false})
+    };
+    let dir = folder();
+    for later in 0..5 {
+        let desk = Arc::new(AtOnce {
+            now: tokio::sync::Notify::new(),
+            later,
+            back: AtomicUsize::new(0),
+        });
+        let all =
+            json!([ask("first"), ask("second"), {"hear": true}, {"say": "I was told {told}."}]);
+        let ended = go_asking(steps(dir.path(), all), desk.clone()).await;
+        assert_eq!(ended.outcome, RunOutcome::Succeeded, "{:?}", ended.error);
+        let heard = usize::from(ended.text().contains("I was told once."));
+        let back = desk.back.load(Ordering::SeqCst);
+        // Taken back before he had answered, it is still his to answer.
+        assert!(heard + back <= 1, "{later}: heard {heard}, back {back}");
+        if later == 0 {
+            assert_eq!(heard + back, 1, "his yes is gone");
+        }
+    }
+}
