@@ -74,4 +74,5 @@ These need a person, and have not been run yet:
 
 - **Windows with Hello:** `cargo test -p zerohead-presence -- --ignored --nocapture windows_hello_asks`. Say yes three times and close the fourth. It fails at `create` with `Unavailable` if Hello does not sign with PKCS1-v1_5.
 - **A Mac with a Secure Enclave**, in Terminal and not over SSH: `cargo test -p zerohead-presence -- --ignored --nocapture this_mac_asks`. Say yes once, then cancel once. If it asks twice for the first two messages, one yes is not enough for several entries.
-- **How long a password takes:** `cargo test --release -p zerohead-presence -- --ignored --nocapture strong`.
+
+How long a password takes here (about a second on a PC of 2026): `cargo test --release -p zerohead-presence -- --ignored --nocapture strong`.
