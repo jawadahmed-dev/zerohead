@@ -5,237 +5,50 @@
 //! The running server keeps the list and decides. These commands talk to it with the access file,
 //! as an app beside it does, and to Connect for what the person signs in to.
 //!
-//! In the one case where the account has no trusted device yet, the command line is one itself: it
-//! keeps keys of its own in `cli-device.json`, apart from the computer's, and gives them up when a
-//! desktop app has taken that place. No agent may use any of this.
+//! In the one case where the account has no trusted device yet, the commands are one themselves,
+//! with keys of their own (`zerohead_server::command_device`). The server takes them out of the
+//! list when another device may approve. No agent may use any of this.
+//!
+//! Nothing that Connect answers takes the place of a number that two people compared. Without one
+//! this computer joins only a list whose first entry these commands signed themselves.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use zerohead_client::{ClientError, RpcClient, auth};
+use zerohead_client::{ClientError, RpcClient};
 use zerohead_core::rpc::Empty;
 use zerohead_core::{
     AccountAttachParams, AccountBranch, AccountChooseBranchParams, AccountDetachParams,
-    AccountHostOffer, AccountHostOfferParams, AccountLinkCredential, AccountState, AccountStatus,
-    AccountTrustNewListParams, TrustEntriesParams, TrustEntriesResult, now_ms,
+    AccountHostOffer, AccountHostOfferParams, AccountLinkCredential, AccountLinkProblem,
+    AccountState, AccountStatus, AccountTrustNewListParams, AccountWithdrawOfferParams, AgentsHold,
+    AgentsHoldStatus, HoldReason, TrustEntriesParams, TrustEntriesResult, now_ms,
 };
 use zerohead_link::account::{
-    self as service, AccountError, AppKeys, ApprovalKind, ApprovalState, CheckFor, base64url,
-    from_base64url, hex,
+    self as service, AccountError, ApprovalKind, ApprovalState, base64url, from_base64url, hex,
 };
 use zerohead_link::{AccountSession, ConnectConfig};
-use zerohead_server::connect_link::{service_url, write_private};
+use zerohead_server::command_device::{
+    Change, CommandDevice, CommandDeviceError, ShownList, read_list,
+};
+use zerohead_server::connect_link::service_url;
 use zerohead_trust::{
-    Approval, Body, Entry, HostRecord, Offer, RecoveryKey, Target, TrustList, approval_number,
+    Approval, Body, Entry, HostRecord, KeyId, Offer, RecoveryKey, TrustList, approval_number,
     commitment, new_recovery_code,
 };
 
 use crate::connect::{runtime, sign_in_elsewhere};
 
-const DEVICE_FILE: &str = "cli-device.json";
 /// Both sides of an approval ask the service this often (PROTOCOL.md §18.5).
 const ASK_EVERY: Duration = Duration::from_secs(2);
 /// A request lives ten minutes.
 const APPROVAL_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// At the end of an entry (PROTOCOL.md §17.2).
-const SIGNATURE_BYTES: usize = 64;
-const MOVES: &str = "the list of your devices changes all the time. Run the command again";
+/// How long a command waits for the server here to take the commands' keys out of the list.
+const GIVE_UP_LIMIT: Duration = Duration::from_secs(15);
 const ALARM: &str = "Do not try again right away. Different numbers can mean that someone is between your devices. Nothing changed";
-
-/// Entries that were signed, until it is known what became of them. One that was signed can still
-/// be published by whoever saw it, so the same bytes are sent again and nothing else is signed for
-/// their place (PROTOCOL.md §17.3).
-#[derive(Serialize, Deserialize)]
-struct Signed {
-    what: Change,
-    /// base64url.
-    entries: Vec<String>,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Change {
-    Entries,
-    /// The answer to this request.
-    Approve(String),
-}
-
-/// The command line as a device of the account.
-#[derive(Serialize, Deserialize)]
-struct CommandDevice {
-    service: String,
-    account_id: String,
-    keys: AppKeys,
-    /// The first entry of the list, once it is signed.
-    #[serde(default)]
-    start: Option<String>,
-    #[serde(default)]
-    signed: Option<Signed>,
-}
-
-impl CommandDevice {
-    fn load(home: &Path) -> Result<Option<Self>> {
-        let path = home.join(DEVICE_FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error).context(format!("could not read {DEVICE_FILE}")),
-        };
-        // Others must not have been able to read it, or somebody else may be this device too.
-        zerohead_runner::platform::private::make_private(&path)
-            .context(format!("could not make {DEVICE_FILE} private"))?;
-        // Not the error of the reader, which could quote a key.
-        let Ok(device) = serde_json::from_slice(&bytes) else {
-            bail!("{DEVICE_FILE} cannot be read");
-        };
-        Ok(Some(device))
-    }
-
-    fn save(&self, home: &Path) -> Result<()> {
-        write_private(home, DEVICE_FILE, &serde_json::to_value(self)?)
-            .context(format!("could not write {DEVICE_FILE}"))
-    }
-
-    fn forget(home: &Path) -> Result<()> {
-        match std::fs::remove_file(home.join(DEVICE_FILE)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                Err(error).context(format!("could not remove {DEVICE_FILE}"))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Whether it may approve others in this list. `None` when it is not in it.
-    fn right_in(&self, list: &TrustList) -> Option<bool> {
-        Some(list.device(&self.keys.id()?)?.may_approve)
-    }
-
-    /// The account's list as the service has it now, verified.
-    async fn list(&self, cfg: &ConnectConfig) -> Result<(TrustList, Vec<Vec<u8>>)> {
-        whole_list(cfg, self.keys.credential(), &self.account_id)
-            .await?
-            .context("the account has no list")
-    }
-
-    /// Lets go of these keys when the list says that they were taken out of the account. This
-    /// device began the list, so it was in it. What the service alone says is not enough.
-    fn forget_if_removed(&self, home: &Path, list: &TrustList) -> Result<bool> {
-        let start = self.start.as_deref().and_then(from_base64url);
-        let began = start.and_then(|start| Some(Entry::parse(&start).ok()?.hash));
-        let removed = began == Some(list.id()) && self.right_in(list).is_none();
-        if removed {
-            Self::forget(home)?;
-        }
-        Ok(removed)
-    }
-
-    /// Finds out what became of entries that were sent without an answer. `false` when the service
-    /// says that this device is not in the account any more, which such an entry may have done.
-    async fn settle(&mut self, home: &Path, cfg: &ConnectConfig) -> Result<bool> {
-        let Some(signed) = &self.signed else {
-            return Ok(true);
-        };
-        let entries: Vec<Vec<u8>> = signed
-            .entries
-            .iter()
-            .map(|entry| from_base64url(entry))
-            .collect::<Option<_>>()
-            .context("the saved entries cannot be read")?;
-        let first = Entry::parse(entries.first().context("the saved entries are gone")?)?;
-        let whole = match service::read_whole_trust(cfg, self.keys.credential()).await {
-            Ok(whole) => whole,
-            Err(AccountError::DeviceRemoved) => return Ok(false),
-            Err(error) => return Err(refused(error)),
-        };
-        let (_, list) = whole.context("the account has no list")?;
-        let list = TrustList::verify(list.iter().map(Vec::as_slice))
-            .context("the service showed a list that is not true")?;
-        // Theirs or another entry has the place, so nothing can come of it any more.
-        if !list.knows(&first.hash) && list.len() <= first.entry.number as usize {
-            // Refused or taken, either way it is known now.
-            let _ = send(cfg, self.keys.credential(), &signed.what, &entries).await?;
-        }
-        self.signed = None;
-        self.save(home)?;
-        Ok(true)
-    }
-
-    /// Signs what comes next in `list` and publishes it: first it goes into a copy of the list,
-    /// then the service is asked about it without the signatures, and only then it is saved and
-    /// sent. `false` when the list moved meanwhile, and nothing came of it.
-    async fn publish(
-        &mut self,
-        home: &Path,
-        cfg: &ConnectConfig,
-        what: Change,
-        list: &TrustList,
-        bodies: Vec<Body>,
-    ) -> Result<bool> {
-        let id = self.keys.id().context("the keys cannot be used")?;
-        let mut list = list.clone();
-        let mut entries = Vec::new();
-        for body in bodies {
-            let entry = list.next(id, now_ms() as u64, body);
-            let entry = self.keys.sign(&entry).context("the keys cannot be used")?;
-            list.add(&entry)?;
-            entries.push(entry);
-        }
-        let payloads: Vec<Vec<u8>> = entries
-            .iter()
-            .map(|entry| entry[..entry.len() - SIGNATURE_BYTES].to_vec())
-            .collect();
-        let check = match &what {
-            Change::Entries => CheckFor::Entries,
-            Change::Approve(id) => CheckFor::Approve(id),
-        };
-        match service::check_trust(cfg, self.keys.credential(), check, &payloads).await {
-            Ok(()) => {}
-            Err(error) if error.code() == Some("list_moved") => return Ok(false),
-            Err(error) => return Err(refused(error)),
-        }
-        self.signed = Some(Signed {
-            what: what.clone(),
-            entries: entries.iter().map(|entry| base64url(entry)).collect(),
-        });
-        self.save(home)?;
-        let published = send(cfg, self.keys.credential(), &what, &entries).await?;
-        self.signed = None;
-        self.save(home)?;
-        match published {
-            Ok(()) => Ok(true),
-            Err(error) if error.code() == Some("list_moved") => Ok(false),
-            Err(error) => Err(refused(error)),
-        }
-    }
-}
-
-/// Sends signed entries until the service says what became of them. An error outside means that
-/// nobody knows, so they have to be sent again.
-async fn send(
-    cfg: &ConnectConfig,
-    credential: &str,
-    what: &Change,
-    entries: &[Vec<u8>],
-) -> Result<std::result::Result<(), AccountError>> {
-    for _ in 0..3 {
-        let sent = match what {
-            Change::Entries => service::add_trust_entries(cfg, credential, entries).await,
-            Change::Approve(id) => service::approve(cfg, credential, id, entries).await,
-        };
-        match sent {
-            Ok(_) => return Ok(Ok(())),
-            Err(AccountError::Unreachable | AccountError::InvalidAnswer) => {
-                tokio::time::sleep(ASK_EVERY).await;
-            }
-            Err(error) => return Ok(Err(error)),
-        }
-    }
-    bail!("Connect did not answer, so it is not known whether this happened. Run the command again")
-}
 
 /// The running zerohead here, signed in to as an app of this computer.
 struct Local(RpcClient);
@@ -243,11 +56,12 @@ struct Local(RpcClient);
 impl Local {
     async fn connect(home: &Path) -> Result<Self> {
         const NOT_RUNNING: &str = "zerohead does not run here. Start it first (`zerohead service install`, or `zerohead serve`).";
-        let access = auth::load_access(home).context(NOT_RUNNING)?;
-        let address = access.address().context(NOT_RUNNING)?;
-        match RpcClient::connect_with_token(address, &access.token).await {
+        match RpcClient::connect_here(home).await {
             Ok((client, ..)) => Ok(Self(client)),
-            Err(error) => Err(anyhow::anyhow!("{NOT_RUNNING} ({error})")),
+            Err(ClientError::NotRunning | ClientError::ServerUnreachable { .. }) => {
+                bail!("{NOT_RUNNING}")
+            }
+            Err(error) => Err(error.into()),
         }
     }
 
@@ -263,6 +77,11 @@ impl Local {
 
     async fn status(&self) -> Result<AccountStatus> {
         self.call("account.status", &Empty {}).await
+    }
+
+    async fn holds(&self) -> Result<Vec<AgentsHold>> {
+        let held: AgentsHoldStatus = self.call("agents.hold_status", &Empty {}).await?;
+        Ok(held.holds)
     }
 
     /// The list that the server here keeps, checked again.
@@ -351,33 +170,16 @@ fn refused(error: AccountError) -> anyhow::Error {
     anyhow::anyhow!("{words}")
 }
 
+fn told(error: CommandDeviceError) -> anyhow::Error {
+    match error {
+        CommandDeviceError::Service(error) => refused(error),
+        other => other.into(),
+    }
+}
+
 fn config(service: &str) -> Result<ConnectConfig> {
     let url = service_url(service).map_err(anyhow::Error::msg)?;
     ConnectConfig::new(url).context("the service address is not usable")
-}
-
-/// The whole list as the service has it now, verified, with its entries.
-async fn whole_list(
-    cfg: &ConnectConfig,
-    bearer: &str,
-    account_id: &str,
-) -> Result<Option<(TrustList, Vec<Vec<u8>>)>> {
-    let Some((_, entries)) = service::read_whole_trust(cfg, bearer)
-        .await
-        .map_err(refused)?
-    else {
-        return Ok(None);
-    };
-    let list = TrustList::verify(entries.iter().map(Vec::as_slice))
-        .context("the service showed a list that is not true")?;
-    let address = cfg.base_url.as_str().trim_end_matches('/');
-    if list.account_id() != account_id || list.service() != address {
-        bail!("the service showed the list of another account");
-    }
-    if list.closed().is_some() {
-        bail!("this account was deleted");
-    }
-    Ok(Some((list, entries)))
 }
 
 // `zerohead access`
@@ -397,109 +199,110 @@ pub fn sign_in(home: &Path, url: Option<&str>) -> Result<()> {
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
-        if status.state == AccountState::Attached {
+        let here = status.state == AccountState::Attached
+            && !status.runs_elsewhere
+            && status.link_problem.is_none();
+        if here {
             println!(
                 "This computer is signed in to {}.",
-                status.email.as_deref().unwrap_or("an account")
+                plain_email(status.email.as_deref())
             );
             return Ok(());
         }
         if status.state == AccountState::Branch {
             bail!("there are two versions of the list of your devices. Run `zerohead devices choose` first");
         }
+        let holds = local.holds().await?;
+        if !holds.is_empty() && holds.iter().all(|hold| ends_with_sign_in(hold.reason)) {
+            println!("The agents here are on hold. They start again when this computer is signed in.");
+        }
         let address = url
             .or(status.service.as_deref())
             .unwrap_or(zerohead_server::DEFAULT_CONNECT_URL);
         let cfg = config(address)?;
         let session = sign_in_elsewhere(&cfg, "To sign in this computer").await?;
-        let done = signed_in(home, &local, &status, &cfg, &session).await;
+        let done = signed_in(home, &local, &status, &holds, &cfg, &session).await;
         // The session was only for this. What stays is the computer's own credential.
         crate::connect::sign_out(&cfg, &session).await;
         done
     })
 }
 
+/// What holds the agents because of the account. The rest does not end when somebody signs in.
+fn ends_with_sign_in(reason: HoldReason) -> bool {
+    match reason {
+        HoldReason::SignedOut
+        | HoldReason::Removed
+        | HoldReason::Closed
+        | HoldReason::Elsewhere => true,
+        HoldReason::Restored | HoldReason::Export => false,
+    }
+}
+
 async fn signed_in(
     home: &Path,
     local: &Local,
     status: &AccountStatus,
+    holds: &[AgentsHold],
     cfg: &ConnectConfig,
     session: &AccountSession,
 ) -> Result<()> {
     let me = service::me(cfg, &session.token).await.map_err(refused)?;
     let address = cfg.base_url.as_str().trim_end_matches('/').to_owned();
+    let _lock = CommandDevice::lock(home)?;
     let mut device = CommandDevice::load(home)?
         .filter(|device| device.service == address && device.account_id == me.id);
-    if let Some(known) = &mut device {
-        // What it can do is up to the list below, and its keys stay either way.
-        known.settle(home, cfg).await?;
-    }
-    let (list, mut device) = match whole_list(cfg, &session.token, &me.id).await? {
-        Some((list, _)) => (list, device),
+    let shown = read_list(cfg, &session.token, &me.id).await.map_err(told)?;
+    let (list, entries) = match shown {
         None => {
+            // Only the link itself, from before lists, shows that the account is that old.
             let linked = status.state == AccountState::None
                 && status.service.as_deref() == Some(&address)
                 && status.account_id.as_deref() == Some(&me.id);
             if !linked {
                 bail!(
                     "{} has no trusted device yet. Sign in to the zerohead app on your phone or your computer first. Then run this again.",
-                    me.email
+                    plain_email(Some(&me.email))
                 );
             }
-            let device = first_trust(home, local, cfg, session, &me, device).await?;
-            let (list, _) = whole_list(cfg, device.keys.credential(), &me.id)
-                .await?
-                .context("the service does not show the new list")?;
-            (list, Some(device))
+            let mut first = first_trust(home, local, cfg, session, &me, device).await?;
+            let shown = first.list(home, cfg).await.map_err(told)?;
+            device = Some(first);
+            shown
         }
+        Some(shown) => match own_list(home, cfg, &mut device, &shown.0).await? {
+            Some(own) => own,
+            None => shown,
+        },
     };
-    accept(local, status, &me.id, &list).await?;
+    let accepts = compare(status, &me.id, &list)?;
+    ask_to_move(status, holds, &list)?;
 
+    let mut trusted = device.filter(|device| device.right_in(&list) == Some(true));
     let mut offer = host_offer(local, &address).await?;
-    let in_list = |offer: &AccountHostOffer| {
-        let key = from_base64url(&offer.host_key);
-        let mut hosts = list.hosts().iter();
-        hosts
-            .find(|host| key.as_deref() == Some(&host.record.host_key[..]))
-            .map(|host| host.record.computer_id.clone())
+    let key = |offer: &AccountHostOffer| {
+        from_base64url(&offer.host_key).context("the offer cannot be read")
     };
-    let let_in = in_list(&offer);
-    if let_in.is_some() && let_in == status.computer_id {
-        // It was approved, and only the last step did not happen.
-        let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
-        let (_, entries) = whole_list(cfg, &link.credential, &me.id)
-            .await?
-            .context("the account has no list")?;
-        let link = (link.computer_id.clone(), link.credential.clone());
-        return attach(local, address, &me, link, &entries).await;
-    }
-    if let_in.is_some() {
-        // Approved as a computer whose sign-in is lost. The server lets go of that key when it is
-        // asked to take part without it.
-        let _ = attach(
-            local,
-            address.clone(),
-            &me,
-            ("lost".into(), "lost".into()),
-            &whole_list(cfg, &session.token, &me.id)
-                .await?
-                .context("the account has no list")?
-                .1,
-        )
-        .await;
+    if let Some(known) = with_key(&list, &key(&offer)?) {
+        // The list has the key of this computer already. Unless these commands put it there,
+        // nobody here said that a number matched, and it does not matter who shows this list.
+        let own = trusted.as_ref().and_then(|device| device.keys.id());
+        let ours = own.is_some() && added_by(&entries, known) == own;
+        if ours && status.computer_id.as_ref() == Some(&known.computer_id) {
+            // Only the last step did not happen.
+            let link = link_credential(local).await?;
+            return attach(local, address, &me, link, &entries, accepts, holds).await;
+        }
+        withdraw(local, &address).await?;
         offer = host_offer(local, &address).await?;
     }
     // A computer that the service knows with this key goes on as the same one.
     let known = status.service.as_deref() == Some(&address)
         && status.account_id.as_deref() == Some(&me.id)
         && status.host_key.as_ref() == Some(&offer.host_key);
-    let host_key = from_base64url(&offer.host_key).context("the offer cannot be read")?;
-    let mut trusted = device
-        .as_mut()
-        .filter(|device| device.right_in(&list) == Some(true));
-    let (computer_id, credential, reserved) = if known {
-        let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
-        (link.computer_id.clone(), link.credential.clone(), false)
+    let host_key = key(&offer)?;
+    let (computer_id, credential) = if known {
+        link_credential(local).await?
     } else {
         // Only the device that made the reservation may sign for it.
         let bearer = trusted
@@ -509,11 +312,7 @@ async fn signed_in(
             service::reserve_computer(cfg, bearer, &offer.name, &host_key, &offer.server_id)
                 .await
                 .map_err(refused)?;
-        (
-            computer.computer_id.clone(),
-            computer.credential.clone(),
-            true,
-        )
+        (computer.computer_id.clone(), computer.credential.clone())
     };
     let host = HostRecord {
         server_id: offer.server_id,
@@ -526,24 +325,123 @@ async fn signed_in(
         platform: offer.platform,
         app: None,
     };
+    let mut shown = false;
     let joined = match &mut trusted {
         Some(device) => add_own_computer(home, cfg, device, host).await,
-        None => be_approved(cfg, &credential, &me.id, host).await,
+        None => be_approved(cfg, &credential, &me.id, host, &mut shown).await,
     };
     let entries = match joined {
         Ok(entries) => entries,
         Err(error) => {
-            if reserved {
+            // The service has seen what it could put into a list. No list may have it from now on.
+            if shown && let Err(error) = withdraw(local, &address).await {
+                println!("zerohead here could not take back what it offered: {error}.");
+            }
+            if !known {
                 let _ = service::discard_computer(cfg, &credential).await;
             }
             return Err(error);
         }
     };
-    let approves = trusted.is_some();
-    attach(local, address, &me, (computer_id, credential), &entries).await?;
-    if approves {
-        println!("Now sign in on your phone. When it asks to be approved, run here:");
+    let link = (computer_id, credential);
+    attach(local, address, &me, link, &entries, accepts, holds).await?;
+    if trusted.is_some() {
+        println!();
+        println!(
+            "Until another device of yours may approve new ones, the commands on this computer do it."
+        );
+        println!("Every program you run here could do it too, also an agent, so do this next:");
+        println!("sign in on your phone, and when it asks to be approved, run here:");
         println!("  zerohead devices approve --may-approve");
+    }
+    Ok(())
+}
+
+/// The list as these commands may use it, when they began it. When they did not, or are not in it
+/// any more, `device` is gone and somebody else has to approve this computer.
+async fn own_list(
+    home: &Path,
+    cfg: &ConnectConfig,
+    device: &mut Option<CommandDevice>,
+    shown: &TrustList,
+) -> Result<Option<ShownList>> {
+    let Some(own) = device else {
+        return Ok(None);
+    };
+    if !own.began(shown) {
+        if own.start().is_some() {
+            println!(
+                "The list of this account's devices was begun by another device, not by this computer."
+            );
+        }
+        *device = None;
+        return Ok(None);
+    }
+    let settled = own.settle(home, cfg).await;
+    let list = match settled {
+        Ok(()) => own.list(home, cfg).await,
+        Err(error) => Err(error),
+    };
+    match list {
+        Ok(list) => Ok(Some(list)),
+        Err(
+            CommandDeviceError::Removed | CommandDeviceError::Service(AccountError::DeviceRemoved),
+        ) => {
+            *device = None;
+            Ok(None)
+        }
+        Err(error) => Err(told(error)),
+    }
+}
+
+fn with_key<'a>(list: &'a TrustList, key: &[u8]) -> Option<&'a HostRecord> {
+    let mut hosts = list.hosts().iter().map(|host| &host.record);
+    hosts.find(|host| host.host_key[..] == *key)
+}
+
+/// Who signed the first entry with this computer and this key.
+fn added_by(entries: &[Vec<u8>], wanted: &HostRecord) -> Option<KeyId> {
+    entries.iter().find_map(|entry| {
+        let entry = Entry::parse(entry).ok()?.entry;
+        matches!(&entry.body, Body::Host(host)
+            if host.computer_id == wanted.computer_id && host.host_key == wanted.host_key)
+        .then_some(entry.signer)
+    })
+}
+
+/// The ID and the credential of this computer.
+async fn link_credential(local: &Local) -> Result<(String, String)> {
+    let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
+    Ok((link.computer_id.clone(), link.credential.clone()))
+}
+
+async fn withdraw(local: &Local, service: &str) -> Result<()> {
+    let over = AccountWithdrawOfferParams {
+        service: service.to_owned(),
+    };
+    let Empty {} = local.call("account.withdraw_offer", &over).await?;
+    Ok(())
+}
+
+/// Agents run in one place. When another computer has this data and runs them, they stop there.
+fn ask_to_move(status: &AccountStatus, holds: &[AgentsHold], list: &TrustList) -> Result<()> {
+    let restored = holds.iter().any(|hold| hold.reason == HoldReason::Restored);
+    let other = list
+        .host_of_server(&status.server_id)
+        .map(|host| &host.record)
+        .filter(|host| Some(&host.computer_id) != status.computer_id.as_ref())
+        // With the number this data has itself it is this computer, from before it signed out.
+        .filter(|host| restored || host.epoch > status.epoch);
+    let Some(other) = other else {
+        return Ok(());
+    };
+    println!(
+        "{} is in your account with the same companies and agents as this computer.",
+        plain(&other.name)
+    );
+    println!("They can work in one place only. When this computer is let in, they stop there.");
+    if !yes("Move them to this computer?")? {
+        bail!("nothing changed");
     }
     Ok(())
 }
@@ -557,14 +455,20 @@ async fn host_offer(local: &Local, service: &str) -> Result<AccountHostOffer> {
     local.call("account.host_offer", &ask).await
 }
 
-/// `computer` is the ID and the credential.
+/// `computer` is the ID and the credential, and `accepts` what the person at this computer agreed
+/// to, which is told only now, when the number has matched too.
 async fn attach(
     local: &Local,
     service: String,
     me: &service::Me,
     computer: (String, String),
     entries: &[Vec<u8>],
+    accepts: Option<AccountTrustNewListParams>,
+    held: &[AgentsHold],
 ) -> Result<()> {
+    if let Some(accepts) = accepts {
+        let _: AccountStatus = local.call("account.trust_new_list", &accepts).await?;
+    }
     let params = AccountAttachParams {
         service,
         account_id: me.id.clone(),
@@ -573,21 +477,57 @@ async fn attach(
         credential: computer.1,
         entries: entries.iter().map(|entry| base64url(entry)).collect(),
     };
-    let _: AccountStatus = local.call("account.attach", &params).await?;
-    println!("This computer is signed in to {}.", me.email);
+    let now: AccountStatus = local.call("account.attach", &params).await?;
+    println!(
+        "This computer is signed in to {}.",
+        plain_email(Some(&me.email))
+    );
+    if !held.is_empty() {
+        println!("{}", agents_now(&local.holds().await?));
+    }
+    print_old_devices(&now);
     Ok(())
 }
 
-/// A computer that was used with another account or list asks before it changes sides.
-async fn accept(
-    local: &Local,
+fn agents_now(holds: &[AgentsHold]) -> String {
+    let because = |hold: &AgentsHold| match hold.reason {
+        HoldReason::SignedOut => "this computer is signed out",
+        HoldReason::Removed => "this computer was removed from the account",
+        HoldReason::Closed => "the account was deleted",
+        HoldReason::Elsewhere => "another computer runs them now",
+        HoldReason::Restored => "this data came from a saved file",
+        HoldReason::Export => "a file with everything is being saved",
+    };
+    match holds.first() {
+        None => "Its agents work.".to_owned(),
+        Some(first) => format!("Its agents are on hold, because {}.", because(first)),
+    }
+}
+
+fn print_old_devices(status: &AccountStatus) {
+    if status.devices_from_before.is_empty() {
+        return;
+    }
+    println!("These devices from before can still use this computer, with every right:");
+    for device in &status.devices_from_before {
+        println!("  {}", plain(&device.name));
+        println!(
+            "    to turn it away: zerohead connect refuse {}",
+            device.connect_device_id
+        );
+    }
+}
+
+/// A computer that was used with another account or list asks before it changes sides. What the
+/// person accepts, if there is something to accept.
+fn compare(
     status: &AccountStatus,
     account_id: &str,
     list: &TrustList,
-) -> Result<()> {
+) -> Result<Option<AccountTrustNewListParams>> {
     let list_id = hex(&list.id());
     let Some(before) = &status.belongs_to else {
-        return Ok(());
+        return Ok(None);
     };
     let same = before.account_id == account_id
         && before
@@ -597,7 +537,7 @@ async fn accept(
     let newest = before.head.as_deref().and_then(service::hash_from_hex);
     let goes_on = newest.is_none_or(|head| list.knows(&head));
     if same && goes_on {
-        return Ok(());
+        return Ok(None);
     }
     println!(
         "{}",
@@ -614,12 +554,10 @@ async fn accept(
     if !yes("Trust this list?")? {
         bail!("nothing changed");
     }
-    let accepted = AccountTrustNewListParams {
+    Ok(Some(AccountTrustNewListParams {
         account_id: account_id.to_owned(),
         list_id,
-    };
-    let _: AccountStatus = local.call("account.trust_new_list", &accepted).await?;
-    Ok(())
+    }))
 }
 
 /// The first entry of the list of an account from before: with the link this computer has, the
@@ -634,29 +572,28 @@ async fn first_trust(
 ) -> Result<CommandDevice> {
     println!(
         "{} has no trusted device yet. This computer becomes the first one.",
-        me.email
+        plain_email(Some(&me.email))
     );
     if !me.email_confirmed
         && service::send_email_code(cfg, &session.token)
             .await
             .map_err(refused)?
     {
-        println!("We sent six digits to {}.", me.email);
+        println!("We sent six digits to {}.", plain_email(Some(&me.email)));
         let code = ask("The digits:")?;
         service::confirm_email(cfg, &session.token, &code)
             .await
             .map_err(refused)?;
     }
     let link: AccountLinkCredential = local.call("account.link_credential", &Empty {}).await?;
-    let device = match device {
-        Some(device) if device.start.is_some() => device,
-        device => sign_start(home, cfg, me, device)?,
+    let mut device = match device {
+        Some(device) if device.start().is_some() => device,
+        device => {
+            ask_about_computers(cfg, session).await?;
+            sign_start(home, cfg, me, device)?
+        }
     };
-    let start = device
-        .start
-        .as_deref()
-        .and_then(from_base64url)
-        .context("the saved entry cannot be read")?;
+    let start = device.start().context("the saved entry cannot be read")?;
     match service::start_trust(
         cfg,
         &session.token,
@@ -671,15 +608,30 @@ async fn first_trust(
             // This entry begins no list, so the next one is signed anew. The keys stay: nobody
             // signed that it was refused. After any other answer the same entry is sent again.
             if error.code() == Some("entry_refused") {
-                let device = CommandDevice {
-                    start: None,
-                    ..device
-                };
+                device.set_start(None);
                 device.save(home)?;
             }
             Err(refused(error))
         }
     }
+}
+
+/// Whoever knew the password could link a computer, and all of them stay (PROTOCOL.md §18.3).
+async fn ask_about_computers(cfg: &ConnectConfig, session: &AccountSession) -> Result<()> {
+    let names = service::computer_names(cfg, &session.token)
+        .await
+        .map_err(refused)?;
+    println!("These computers are linked to your account now:");
+    for name in &names {
+        println!("  {}", plain(name));
+    }
+    if !yes("Are they all yours?")? {
+        bail!(
+            "nothing changed. Unlink the one that is not yours at {}, and change your password there. Then run this again",
+            cfg.base_url.as_str().trim_end_matches('/')
+        );
+    }
+    Ok(())
 }
 
 /// Shows the recovery code and signs the first entry, which is kept from then on.
@@ -704,12 +656,9 @@ fn sign_start(
     }
     let recovery = RecoveryKey::from_code(&code, &me.id).context("the code cannot be used")?;
 
-    let mut device = device.unwrap_or_else(|| CommandDevice {
-        service: cfg.base_url.as_str().trim_end_matches('/').to_owned(),
-        account_id: me.id.clone(),
-        keys: AppKeys::generate(),
-        start: None,
-        signed: None,
+    let mut device = device.unwrap_or_else(|| {
+        let address = cfg.base_url.as_str().trim_end_matches('/');
+        CommandDevice::new(address.to_owned(), me.id.clone())
     });
     let mut name = service::plain_name(&zerohead_runner::platform::computer_name());
     while name.len() > 100 {
@@ -737,7 +686,7 @@ fn sign_start(
         .context("the keys cannot be used")?;
     TrustList::start(&start)?;
     // Before the service has it: a list whose only keys are lost helps nobody.
-    device.start = Some(base64url(&start));
+    device.set_start(Some(&start));
     device.save(home)?;
     Ok(device)
 }
@@ -750,7 +699,7 @@ async fn add_own_computer(
     host: HostRecord,
 ) -> Result<Vec<Vec<u8>>> {
     for _ in 0..3 {
-        let (list, _) = device.list(cfg).await?;
+        let (list, _) = device.list(home, cfg).await.map_err(told)?;
         let host = HostRecord {
             epoch: epoch_for(&list, &host)?,
             ..host.clone()
@@ -758,12 +707,13 @@ async fn add_own_computer(
         let bodies = vec![Body::Host(host)];
         if device
             .publish(home, cfg, Change::Entries, &list, bodies)
-            .await?
+            .await
+            .map_err(told)?
         {
-            return Ok(device.list(cfg).await?.1);
+            return Ok(device.list(home, cfg).await.map_err(told)?.1);
         }
     }
-    bail!("{MOVES}")
+    Err(CommandDeviceError::Moves.into())
 }
 
 /// The epoch of the entry for this computer: its own when it is only named again, for an app that
@@ -784,18 +734,18 @@ fn epoch_for(list: &TrustList, host: &HostRecord) -> Result<u32> {
     Ok(if next == 1 { host.epoch } else { next })
 }
 
-/// Asks a trusted device to let this computer in (PROTOCOL.md §17.5, as N).
+/// Asks a trusted device to let this computer in (PROTOCOL.md §17.5, as N). `shown` says
+/// afterwards whether the service has seen the offer.
 async fn be_approved(
     cfg: &ConnectConfig,
     credential: &str,
     account_id: &str,
     host: HostRecord,
+    shown: &mut bool,
 ) -> Result<Vec<Vec<u8>>> {
-    let (computer_id, host_key) = (host.computer_id.clone(), host.host_key);
-    let (name, platform) = (host.name.clone(), host.platform.clone());
     let offer = Offer {
         device: None,
-        host: Some(host),
+        host: Some(host.clone()),
     }
     .encode();
     let mut random = [0u8; 32];
@@ -805,8 +755,8 @@ async fn be_approved(
         credential,
         &commitment(&offer, &random),
         ApprovalKind::Host,
-        &name,
-        &platform,
+        &host.name,
+        &host.platform,
     )
     .await
     .map_err(refused)?;
@@ -815,9 +765,7 @@ async fn be_approved(
     let approved = async {
         // What came first counts. The number is made from it and from nothing that comes later.
         let approval = wait_for(cfg, ticket, None, |mine| mine.approval).await?;
-        let (list, entries) = whole_list(cfg, credential, account_id)
-            .await?
-            .context("the account has no list")?;
+        let (list, entries) = shown_list(cfg, credential, account_id).await?;
         let approver = list
             .device(&approval.approver)
             .filter(|device| device.may_approve);
@@ -834,6 +782,7 @@ async fn be_approved(
             "{} approves this computer. It shows a number.",
             plain(&approver.record.name)
         );
+        *shown = true;
         service::reveal_approval(cfg, ticket, &offer, &random, None)
             .await
             .map_err(refused)?;
@@ -849,10 +798,8 @@ async fn be_approved(
             (mine.state == ApprovalState::Approved).then_some(())
         })
         .await?;
-        let (list, entries) = whole_list(cfg, credential, account_id)
-            .await?
-            .context("the account has no list")?;
-        check_approved(&list, &entries, &approval, &computer_id, &host_key)?;
+        let (list, entries) = shown_list(cfg, credential, account_id).await?;
+        check_approved(&list, &entries, &approval, &host)?;
         Ok(entries)
     }
     .await;
@@ -860,6 +807,20 @@ async fn be_approved(
         let _ = service::cancel_approval(cfg, ticket).await;
     }
     approved
+}
+
+/// The account's list. A short outage is waited for, because in the middle of an approval it would
+/// mean to begin again.
+async fn shown_list(cfg: &ConnectConfig, credential: &str, account_id: &str) -> Result<ShownList> {
+    let mut tries = 0;
+    loop {
+        match read_list(cfg, credential, account_id).await {
+            Ok(shown) => return shown.context("the account has no list"),
+            Err(CommandDeviceError::Service(AccountError::Unreachable)) if tries < 15 => tries += 1,
+            Err(error) => return Err(told(error)),
+        }
+        tokio::time::sleep(ASK_EVERY).await;
+    }
 }
 
 /// The day a list began, as the device that began it had it.
@@ -881,19 +842,12 @@ fn check_approved(
     list: &TrustList,
     entries: &[Vec<u8>],
     approval: &Approval,
-    computer_id: &str,
-    host_key: &[u8],
+    host: &HostRecord,
 ) -> Result<()> {
-    let added_by = entries.iter().find_map(|entry| {
-        let entry = Entry::parse(entry).ok()?.entry;
-        matches!(&entry.body, Body::Host(host)
-            if host.computer_id == computer_id && host.host_key[..] == *host_key)
-        .then_some(entry.signer)
-    });
     if list.id() != approval.list_id
         || !list.knows(&approval.head)
-        || list.host(computer_id).is_none()
-        || added_by != Some(approval.approver)
+        || list.host(&host.computer_id).is_none()
+        || added_by(entries, host) != Some(approval.approver)
     {
         bail!("the service showed another list than the device that approved. {ALARM}");
     }
@@ -944,7 +898,7 @@ pub fn devices(home: &Path) -> Result<()> {
             println!("This computer is not signed in to an account. `zerohead sign-in` does that.");
             return Ok(());
         };
-        println!("{}", status.email.as_deref().unwrap_or("Your account"));
+        println!("{}", plain_email(status.email.as_deref()));
         match status.state {
             AccountState::Removed => println!("This computer was removed from the account."),
             AccountState::Closed => println!("This account was deleted."),
@@ -956,13 +910,17 @@ pub fn devices(home: &Path) -> Result<()> {
             ),
             AccountState::Attached | AccountState::None => {}
         }
+        if status.runs_elsewhere {
+            println!("Another computer runs these agents now. `zerohead sign-in` moves them back here.");
+        }
+        if status.link_problem == Some(AccountLinkProblem::Missing) {
+            println!("The sign-in of this computer is gone, so nobody can use it from elsewhere. Run `zerohead sign-in`.");
+        }
         print_devices(&list, status.computer_id.as_deref());
-        if let Some(device) = CommandDevice::load(home)?
-            && !device.forget_if_removed(home, &list)?
-            && let Err(error) = make_way(home, device).await
-        {
-            // It is tried again the next time.
-            println!("Connect could not be asked about your devices: {error}.");
+        print_old_devices(&status);
+        if status.commands_may_approve {
+            println!("The commands on this computer may approve devices, and so could every program you run here, also an agent.");
+            println!("That ends by itself when another device of yours may approve. To add one: zerohead devices approve --may-approve");
         }
         Ok(())
     })
@@ -993,6 +951,7 @@ pub fn choose(home: &Path) -> Result<()> {
             .call("account.choose_branch", &AccountChooseBranchParams { head })
             .await?;
         println!("This computer goes by that version now.");
+        println!("{}", agents_now(&local.holds().await?));
         Ok(())
     })
 }
@@ -1017,6 +976,26 @@ fn print_version(one: &AccountBranch, other: &AccountBranch) {
     }
     for computer in &one.computers {
         println!("  {}, runs agents", plain(computer));
+    }
+    if one.account_closed {
+        println!("  In this version your account was deleted.");
+    } else if one.runs_elsewhere {
+        println!("  In this version another computer runs the agents of this one.");
+    } else if one.computer_removed {
+        println!("  In this version this computer was removed from the account.");
+    }
+    if one.stops_agents {
+        println!("  If you choose it, the agents here stop.");
+    }
+}
+
+/// An address that the service named.
+fn plain_email(email: Option<&str>) -> String {
+    let shown = service::plain_name(email.unwrap_or_default());
+    if shown.trim().is_empty() {
+        "your account".to_owned()
+    } else {
+        shown
     }
 }
 
@@ -1057,23 +1036,32 @@ fn print_devices(list: &TrustList, here: Option<&str>) {
     }
 }
 
-/// Lets a device in (PROTOCOL.md §17.5, as T), as long as the command line is a trusted device.
+/// Lets a device in (PROTOCOL.md §17.5, as T), as long as the commands are a trusted device.
 pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
     const ELSEWHERE: &str =
         "approve new devices on your phone, or in the zerohead app on your computer";
     no_agents()?;
     runtime()?.block_on(async {
+        let local = Local::connect(home).await?;
+        let lock = CommandDevice::lock(home)?;
         let Some(mut device) = CommandDevice::load(home)? else {
             bail!("{ELSEWHERE}");
         };
         let cfg = config(&device.service)?;
-        if !device.settle(home, &cfg).await? {
-            bail!("{ELSEWHERE}");
+        match device.settle(home, &cfg).await {
+            Err(CommandDeviceError::Removed) => bail!("{ELSEWHERE}"),
+            settled => settled.map_err(told)?,
         }
         let credential = device.keys.credential().to_owned();
-        let (list, _) = device.list(&cfg).await?;
+        let (list, _) = device.list(home, &cfg).await.map_err(told)?;
         if device.right_in(&list) != Some(true) {
             bail!("{ELSEWHERE}");
+        }
+        // The server here may know more of the list than these commands saw.
+        if let Some(ours) = local.list().await?
+            && (ours.id() != list.id() || !list.knows(&ours.head()))
+        {
+            bail!("Connect shows another list of devices than the one zerohead here has. Someone may be between your devices. Nothing changed");
         }
 
         println!("Waiting for a device that asks to be approved. Sign in on it now.");
@@ -1102,40 +1090,34 @@ pub fn approve(home: &Path, may_approve: bool) -> Result<()> {
         )
         .await;
         // Not while it is unknown whether the approval went through.
-        if let_in.is_err() && device.signed.is_none() {
+        if let_in.is_err() && device.is_settled() {
             let _ = service::refuse_approval(&cfg, &credential, &asked.id).await;
         }
-        let_in?;
-        make_way(home, device).await
+        let another = let_in?;
+        drop((device, lock));
+        if another {
+            wait_for_give_up(&local).await?;
+        }
+        Ok(())
     })
 }
 
-/// The command line holds the place of a trusted device only until a desktop app is there. Then it
-/// takes itself out of the list, as long as somebody else may approve.
-async fn make_way(home: &Path, mut device: CommandDevice) -> Result<()> {
-    let cfg = config(&device.service)?;
-    if !device.settle(home, &cfg).await? {
-        // The list of the zerohead here has to say so too (`forget_if_removed`).
-        return Ok(());
+/// Another device may approve now, so the server takes the commands' keys out of the list.
+async fn wait_for_give_up(local: &Local) -> Result<()> {
+    let _ = local.call::<AccountStatus>("account.sync", &Empty {}).await;
+    let deadline = tokio::time::Instant::now() + GIVE_UP_LIMIT;
+    while local.status().await?.commands_may_approve {
+        if tokio::time::Instant::now() >= deadline {
+            println!(
+                "The commands on this computer may still approve devices too. zerohead ends that as soon as it reaches Connect."
+            );
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let (list, _) = device.list(&cfg).await?;
-    let own = device.keys.id();
-    let mut others = list
-        .devices()
-        .iter()
-        .filter(|other| Some(other.record.id()) != own);
-    let desktop = others
-        .clone()
-        .any(|other| matches!(&*other.record.platform, "windows" | "macos" | "linux"));
-    if desktop
-        && others.any(|other| other.may_approve)
-        && leave(home, &cfg, &mut device, None).await?
-    {
-        CommandDevice::forget(home)?;
-        println!(
-            "The commands on this computer cannot approve devices any more. Your app does it now."
-        );
-    }
+    println!(
+        "The commands on this computer cannot approve devices any more. Your new device does it now."
+    );
     Ok(())
 }
 
@@ -1161,6 +1143,7 @@ async fn wait_for_request<T>(
     bail!("nothing happened for ten minutes. Run the command again")
 }
 
+/// Whether the new device may approve others now.
 async fn let_in(
     home: &Path,
     cfg: &ConnectConfig,
@@ -1169,7 +1152,7 @@ async fn let_in(
     id: &str,
     promised: &[u8; 32],
     may_approve: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let credential = device.keys.credential().to_owned();
     let mut random = [0u8; 32];
     getrandom::fill(&mut random)?;
@@ -1216,13 +1199,17 @@ async fn let_in(
     }
     if let Some(new) = &offer.device {
         println!("It is {} ({}).", plain(&new.name), plain(&new.platform));
+        if may_approve {
+            println!("It will be able to approve and remove devices, like this computer now.");
+        }
     }
     if let Some(host) = &offer.host {
         let known = list.host_of_server(&host.server_id);
-        if known.is_some_and(|known| known.record.computer_id == host.computer_id) {
+        if let Some(known) = known.filter(|known| known.record.computer_id == host.computer_id) {
+            // The name in the list, not the one in the request.
             println!(
                 "It is the app of {}, which is in your account already.",
-                plain(&host.name)
+                plain(&known.record.name)
             );
         } else {
             println!(
@@ -1251,7 +1238,7 @@ async fn let_in(
 
     // Once more when an entry came in between.
     for _ in 0..3 {
-        let (list, _) = device.list(cfg).await?;
+        let (list, _) = device.list(home, cfg).await.map_err(told)?;
         if list.id() != approval.list_id || !list.knows(&approval.head) {
             bail!("the account was started again meanwhile");
         }
@@ -1273,70 +1260,39 @@ async fn let_in(
             }));
         }
         let what = Change::Approve(id.to_owned());
-        if device.publish(home, cfg, what, &list, bodies).await? {
+        if device
+            .publish(home, cfg, what, &list, bodies)
+            .await
+            .map_err(told)?
+        {
             println!("It is in.");
-            return Ok(());
+            return Ok(may_approve && offer.device.is_some());
         }
     }
-    bail!("{MOVES}")
+    Err(CommandDeviceError::Moves.into())
 }
 
 // `zerohead sign-out`
-
-/// Takes the command line's own device out of the list and, before it, a computer. Tries again
-/// when an entry came in between.
-async fn leave(
-    home: &Path,
-    cfg: &ConnectConfig,
-    device: &mut CommandDevice,
-    computer: Option<(&str, bool)>,
-) -> Result<bool> {
-    let id = device.keys.id().context("the keys cannot be used")?;
-    if !device.settle(home, cfg).await? {
-        bail!("Connect says that the commands on this computer were removed from the account");
-    }
-    for _ in 0..3 {
-        let (list, _) = device.list(cfg).await?;
-        let mut bodies = Vec::new();
-        if let Some((computer_id, stop_agents)) = computer
-            && list.host(computer_id).is_some()
-        {
-            bodies.push(Body::Remove(Target::Host {
-                computer_id: computer_id.to_owned(),
-                stop_agents,
-            }));
-        }
-        // The last one that may approve has to stay in the list.
-        let last = list.trusted() == 1 && device.right_in(&list) == Some(true);
-        if !last {
-            bodies.push(Body::Remove(Target::Device(id)));
-        }
-        if bodies.is_empty()
-            || device
-                .publish(home, cfg, Change::Entries, &list, bodies)
-                .await?
-        {
-            return Ok(!last);
-        }
-    }
-    bail!("{MOVES}")
-}
 
 pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
     no_agents()?;
     runtime()?.block_on(async {
         let local = Local::connect(home).await?;
         let status = local.status().await?;
-        let Some(computer_id) = status.computer_id else {
+        let Some(computer_id) = &status.computer_id else {
+            if status.link_problem == Some(AccountLinkProblem::LeftOver) {
+                // Only the file is left. What holds the agents stays as it is.
+                let holds = local.holds().await?;
+                let stop_agents = holds.iter().any(|hold| hold.reason == HoldReason::SignedOut);
+                let now = detach(&local, stop_agents).await?;
+                print_left_over(home, &now);
+            }
             println!("This computer is not signed in to an account.");
             return Ok(());
         };
         let list = local.list().await?;
-        let device = CommandDevice::load(home)?;
-        if let (Some(list), Some(device)) = (&list, &device) {
-            device.forget_if_removed(home, list)?;
-        }
-        let mut device = device.filter(|device| {
+        let _lock = CommandDevice::lock(home)?;
+        let mut device = CommandDevice::load(home)?.filter(|device| {
             list.as_ref()
                 .is_some_and(|list| device.right_in(list).is_some())
         });
@@ -1357,7 +1313,11 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
         let removed = match &mut device {
             Some(device) => {
                 let cfg = config(&device.service)?;
-                match leave(home, &cfg, device, Some((&computer_id, stop_agents))).await {
+                match device
+                    .leave(home, &cfg, Some((computer_id, stop_agents)))
+                    .await
+                    .map_err(told)
+                {
                     Ok(gone) => {
                         if gone {
                             CommandDevice::forget(home)?;
@@ -1372,18 +1332,10 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
             }
             None => list.is_none(),
         };
-        let _: AccountStatus = local
-            .call("account.detach", &AccountDetachParams { stop_agents })
-            .await?;
+        let now = detach(&local, stop_agents).await?;
         println!("This computer is signed out. Its companies and files are still here.");
-        println!(
-            "{}",
-            if stop_agents {
-                "Its agents are on hold."
-            } else {
-                "Its agents go on working."
-            }
-        );
+        println!("{}", agents_now(&local.holds().await?));
+        print_left_over(home, &now);
         if !removed {
             println!(
                 "It is still in the list of your devices. Remove it on your phone, under Account and devices."
@@ -1391,6 +1343,21 @@ pub fn sign_out(home: &Path, stop_agents: Option<bool>) -> Result<()> {
         }
         Ok(())
     })
+}
+
+async fn detach(local: &Local, stop_agents: bool) -> Result<AccountStatus> {
+    local
+        .call("account.detach", &AccountDetachParams { stop_agents })
+        .await
+}
+
+fn print_left_over(home: &Path, status: &AccountStatus) {
+    if status.link_problem == Some(AccountLinkProblem::LeftOver) {
+        println!(
+            "The file with its old sign-in could not be deleted. It lets nobody in. Delete it yourself: {}",
+            zerohead_server::connect_link::path(home).display()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1402,30 +1369,5 @@ mod tests {
         assert_eq!(plain("\u{200b} "), "A device without a name");
         assert_eq!(plain("Zoë’s PC"), "Zoë’s PC");
         assert_eq!(spaced("012345"), "012 345");
-    }
-
-    #[test]
-    fn the_device_of_the_commands_is_kept_for_this_user_alone() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(CommandDevice::load(home.path()).unwrap().is_none());
-        let device = CommandDevice {
-            service: "https://connect.example".into(),
-            account_id: "u".into(),
-            keys: AppKeys::generate(),
-            start: None,
-            signed: None,
-        };
-        device.save(home.path()).unwrap();
-        let read = CommandDevice::load(home.path()).unwrap().unwrap();
-        assert_eq!(read.keys.id(), device.keys.id());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |file: &std::path::Path| file.metadata().unwrap().permissions().mode();
-            assert_eq!(mode(&home.path().join(DEVICE_FILE)) & 0o777, 0o600);
-        }
-        CommandDevice::forget(home.path()).unwrap();
-        CommandDevice::forget(home.path()).unwrap();
-        assert!(CommandDevice::load(home.path()).unwrap().is_none());
     }
 }

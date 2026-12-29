@@ -9,8 +9,8 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use serde_json::{Value, json};
+use anyhow::{Result, bail};
+use serde_json::json;
 use zerohead_backup::{self as backup, ExportHold, ExposeSecret, Progress, SecretString};
 use zerohead_client::RpcClient;
 use zerohead_core::{BackupPhase, BackupStatus, HoldReason};

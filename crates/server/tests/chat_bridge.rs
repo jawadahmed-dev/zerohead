@@ -1510,6 +1510,9 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     .unwrap();
     let pair_sig = hmac_sha256_hex(wa_secret, &pair_body);
     let post_url = wa_hook_url.clone();
+    wait_for(|| service.queued_hooks(&computer.computer_id) == 0).await;
+    let moved = zerohead_core::HoldReason::Elsewhere;
+    server.server.store().hold_agents(moved, None).unwrap();
     let post_status = tokio::task::spawn_blocking(move || {
         ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -1525,6 +1528,19 @@ async fn whatsapp_connect_hook_coexists_with_composio_verifies_challenge_and_rej
     .await
     .unwrap();
     assert_eq!(post_status, 200);
+
+    // While something holds the agents it stays in the queue of the service, and what comes for
+    // somebody else goes past it.
+    let waits = 1;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+    while tokio::time::Instant::now() < deadline {
+        assert!(service.queued_hooks(&computer.computer_id) >= waits);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    service.queue_raw_hook(&computer.computer_id, vec![1, 2, 3]);
+    wait_for(|| service.queued_hooks(&computer.computer_id) == waits).await;
+    server.server.store().release_hold(moved).unwrap();
+    wait_for(|| service.queued_hooks(&computer.computer_id) == 0).await;
 
     wait_for(|| {
         server
@@ -7291,5 +7307,47 @@ async fn telegram_pre_pairing_common_callbacks_and_voice_titles_only_redaction()
             .any(|c| c.body.contains("Fresh valid comment"))
     );
 
+    server.stop().await;
+}
+
+/// Another computer has the data now and reads the same messages. This one takes none of them from
+/// the moment it knows, and goes on where it was when the hold ends.
+#[tokio::test]
+async fn telegram_waits_while_something_holds_the_agents() {
+    let token = "bot-held";
+    let standin = TelegramStandin::start(token).await;
+    let server = TestServer::start().await;
+    server.server.point_telegram_at(&standin.url, 1);
+    let mut client = server.client().await;
+    client.ok("companies.create", json!({"name": "Acme"})).await;
+    let configure =
+        json!({"platform": "telegram", "bot_token": token, "config": {"enabled": true}});
+    client.ok("chat.configure", configure).await;
+    pair_telegram(&mut client, &standin, 1).await;
+    wait_for_telegram_cursor(&server, "2").await;
+
+    let moved = zerohead_core::HoldReason::Elsewhere;
+    let store = server.server.store();
+    store.hold_agents(moved, None).unwrap();
+    let sent = standin.sent().len();
+    standin.push_update(json!({
+        "update_id": 2,
+        "message": {
+            "message_id": 20,
+            "chat": { "id": 4242, "type": "private" },
+            "from": { "id": 777, "username": "alice" },
+            "text": "/status"
+        }
+    }));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(standin.sent().len(), sent);
+    let bridge = store
+        .get_chat_bridge(zerohead_core::ChatPlatform::Telegram)
+        .unwrap()
+        .unwrap();
+    assert_eq!(bridge.cursor.as_deref(), Some("2"));
+    store.release_hold(moved).unwrap();
+    wait_for_telegram_cursor(&server, "3").await;
+    assert!(standin.sent().len() > sent);
     server.stop().await;
 }

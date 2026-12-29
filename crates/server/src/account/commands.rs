@@ -390,6 +390,13 @@ pub(super) fn may_approve(home: &Path, list: &TrustList) -> bool {
         .is_some_and(|device| device.right_in(list) == Some(true))
 }
 
+/// Asks for a look at whether the keys may go, when there are any.
+pub(super) fn wake(state: &AppState) {
+    if state.connect.home.join(FILE).exists() {
+        state.account.look_at_service();
+    }
+}
+
 /// Takes the commands' keys out of the list as soon as another device may approve, and deletes
 /// them once the list of this server says that they are gone. `true` when there is something left
 /// to do later.

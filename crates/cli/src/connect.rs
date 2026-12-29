@@ -36,6 +36,11 @@ pub fn link(home: &Path, url: &str, relink: bool, name: Option<&str>) -> Result<
     if in_an_account(home)? {
         bail!("this computer is signed in to an account; `zerohead sign-out` signs it out first");
     }
+    if had_a_list(home) {
+        bail!(
+            "this computer was in an account with trusted devices, so one of them has to let it in again. Use `zerohead sign-in`"
+        );
+    }
     let existing = connect_link::load(home);
     if let Ok(Some(current)) = &existing
         && !relink
@@ -151,6 +156,15 @@ fn in_an_account(home: &Path) -> Result<bool> {
         Ok(store) => Ok(store.account()?.is_some()),
         Err(_) => Ok(false),
     }
+}
+
+/// Whether the link would be refused, because this computer was in a list of devices before
+/// (PROTOCOL.md §17.6).
+fn had_a_list(home: &Path) -> bool {
+    // As above. And the server decides in any case.
+    Store::open_read_only(home)
+        .and_then(|store| store.account_last())
+        .is_ok_and(|last| last.had.is_some())
 }
 
 fn register_error(error: &LinkError) -> String {

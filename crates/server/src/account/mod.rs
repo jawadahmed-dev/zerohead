@@ -513,6 +513,7 @@ pub(crate) async fn dispatch(
             sync::with_service(state, CALL_LIMIT)
                 .await
                 .map_err(|error| RpcError::conflict(error.to_string()))?;
+            commands::wake(state);
             rpc::result(blocking(state, status).await?)
         }
         "trust.entries" => {

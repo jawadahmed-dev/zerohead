@@ -503,7 +503,7 @@ impl FakeService {
             )
             .route("/v1/relay/device/{id}", get(device_relay))
             .route("/v1/me", get(me))
-            .route("/v1/computers", post(register))
+            .route("/v1/computers", post(register).get(computers))
             .route("/v1/computers/me", get(computer_me).delete(unlink_me))
             .route("/v1/computers/me/devices", get(account_devices))
             .route("/.well-known/jwks.json", get(jwks))
@@ -1287,6 +1287,18 @@ async fn me(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
         "usage": {"computers": current, "devices": 0},
     }))
     .into_response()
+}
+
+async fn computers(State(inner): State<Arc<Inner>>, headers: HeaderMap) -> Response {
+    if !session_ok(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "unauthenticated");
+    }
+    let computers = inner.computers.lock().unwrap();
+    let computers: Vec<Value> = computers
+        .values()
+        .map(|one| json!({ "id": one.id, "name": one.name }))
+        .collect();
+    Json(json!({ "computers": computers })).into_response()
 }
 
 async fn register(

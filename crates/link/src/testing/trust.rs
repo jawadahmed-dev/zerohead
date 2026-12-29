@@ -319,7 +319,9 @@ pub async fn answer_approval(
     .unwrap();
     let (offer, random) = loop {
         let asked = account::waiting_approval(cfg, credential).await.unwrap();
-        match asked.expect("the request").revealed() {
+        let asked = asked.expect("the request");
+        assert!(!asked.state.is_over(), "the request was taken back");
+        match asked.revealed() {
             Some(shown) => break shown,
             None => tokio::time::sleep(wait).await,
         }

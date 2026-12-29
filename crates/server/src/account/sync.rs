@@ -1,6 +1,7 @@
 //! Moving the list forward: with entries from the service or from a device that comes in, and
 //! what a new entry means for this computer.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -463,6 +464,13 @@ fn take(
     let mut entries = state.store.trust_entries()?;
     entries.truncate(first as usize);
     entries.extend_from_slice(new);
+    let ever = ever_keys(&entries);
+    // While there are two versions no device loses more than its connection.
+    let (listed, ever) = if current.other.is_some() {
+        (ever, HashSet::new())
+    } else {
+        (current.listed_keys(), ever)
+    };
     let gone = state.store.advance_account(&TrustStep {
         first,
         entries: new,
@@ -470,10 +478,11 @@ fn take(
         head: head.as_deref().unwrap_or_default(),
         state: current.row.state,
         holds: &holds,
-        listed: &current.listed_keys(),
-        ever: &ever_keys(&entries),
+        listed: &listed,
+        ever: &ever,
     })?;
     put(state, current)?;
+    commands::wake(state);
     drop_devices(state, gone);
     announce(state);
     Ok(!holds.is_empty())

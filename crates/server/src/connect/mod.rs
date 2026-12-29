@@ -799,7 +799,30 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
     // Trigger events, one at a time in the order they came; each acknowledged only when it was
     // handled for good (`crate::triggers`).
     let hooks = tokio::spawn(async move {
-        while let Some(delivery) = hooks.recv().await {
+        // Messages for the chat bridge that came while something holds the agents. The service
+        // keeps them until they are acknowledged, so none is lost when this ends before, and it
+        // gives out no more than a few at a time.
+        let mut waiting = std::collections::VecDeque::new();
+        loop {
+            let held = hook_state.engine.agents_held();
+            let delivery = tokio::select! {
+                biased;
+                () = std::future::ready(()), if !held && !waiting.is_empty() => {
+                    waiting.pop_front()
+                }
+                delivery = hooks.recv() => delivery,
+                () = tokio::time::sleep(HELD_EVERY), if !waiting.is_empty() => continue,
+            };
+            let Some(delivery) = delivery else {
+                break;
+            };
+            if delivery.kind.is_none()
+                && crate::chat::is_whatsapp_webhook(&delivery.body)
+                && hook_state.engine.agents_held()
+            {
+                waiting.push_back(delivery);
+                continue;
+            }
             // What the service received itself, and no webhook could be taken for.
             if let Some(kind) = &delivery.kind {
                 if kind == zerohead_link::APP_SIGN_IN_KIND {
@@ -851,6 +874,9 @@ async fn start(state: &AppState, link: stored::StoredLink) -> Result<Running, St
         hooks,
     })
 }
+
+/// How often a message that waits for the end of a hold is looked at.
+const HELD_EVERY: Duration = Duration::from_secs(1);
 
 /// One verified session, from the link to the end.
 async fn serve_session(state: AppState, active: Arc<Active>, session: Session) {
