@@ -1,6 +1,6 @@
 # Building a screen in `mobile/`
 
-What every screen stands on. The apps have the web app's one look, "Base camp" (`plan/56`), in light and dark. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
+What every screen stands on. The apps have the web app's two looks, Ashfall and Photocopy (`plan/60`), in light and dark. A corner is `corner(8.dp)` or one of the shapes in `parts/Press.kt`, never `RoundedCornerShape`, because Photocopy has none. The spec of a screen is the web app at phone width: `web/src` for its words and rules, `design/tokens.css` for its colours. Take the web's words unchanged.
 
 Paths are under `shared/src/commonMain/kotlin/app/zerohead/mobile/`.
 

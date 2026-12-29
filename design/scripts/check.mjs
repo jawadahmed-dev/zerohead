@@ -1,8 +1,8 @@
 // The design package's checks, run with `node --test` (`pnpm --dir design check`). No dependencies.
 //
 // 1. Every colour, corner and spacing value in DESIGN.md's frontmatter equals its token in
-//    tokens.css, and both copies of the light theme are the same.
-// 2. Contrast (WCAG 2.2 AA), in both themes and all four agents' states. See-through colours
+//    tokens.css, and both copies of each light theme are the same.
+// 2. Contrast (WCAG 2.2 AA), in both looks, light and dark. See-through colours
 //    are measured composited over the surface they sit on.
 
 import { test } from "node:test";
@@ -14,94 +14,18 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const DESIGN_MD = readFileSync(here("../../DESIGN.md"), "utf8");
 const TOKENS_CSS = readFileSync(here("../tokens.css"), "utf8");
 
-// --- Where each DESIGN.md colour lives in tokens.css: [theme, token]. ---------------------------
-// "dark" is the `:root` block; "light" is the `:root[data-theme="light"]` block (the media-query
-// copy is checked against it below).
-const COLOUR_TOKENS = {
-  "pine": ["dark", "--pine"],
-  "pine-text": ["dark", "--pine-text"],
-  "pine-muted": ["dark", "--pine-muted"],
-  "pine-current": ["dark", "--pine-current"],
-  "pine-water": ["dark", "--pine-water"],
-  "pine-light": ["dark", "--pine-light"],
-  "pine-done": ["dark", "--pine-done"],
-  "pine-sky": ["dark", "--pine-sky"],
-  "pine-sky-calm": ["dark", "--pine-sky-calm"],
-  "sun": ["dark", "--sun"],
-  "editorial": ["alpineDark", "--editorial"],
-  "light-editorial": ["alpineLight", "--editorial"],
-  "stone-page": ["dark", "--working-page"],
-  "stone-side": ["dark", "--working-side"],
-  "stone-raised": ["dark", "--working-raised"],
-  "stone-hover": ["dark", "--hover"],
-  "stone-current": ["dark", "--current"],
-  "stone-line": ["dark", "--line"],
-  "quiet-page": ["dark", "--quiet-page"],
-  "quiet-side": ["dark", "--quiet-side"],
-  "quiet-raised": ["dark", "--quiet-raised"],
-  "needs-page": ["dark", "--needs-page"],
-  "needs-side": ["dark", "--needs-side"],
-  "needs-raised": ["dark", "--needs-raised"],
-  "stopped-page": ["dark", "--stopped-page"],
-  "stopped-side": ["dark", "--stopped-side"],
-  "stopped-raised": ["dark", "--stopped-raised"],
-  text: ["dark", "--text"],
-  "text-secondary": ["dark", "--text-secondary"],
-  "text-muted": ["dark", "--text-muted"],
-  water: ["dark", "--water"],
-  light: ["dark", "--light"],
-  done: ["dark", "--done"],
-  action: ["dark", "--action"],
-  "action-text": ["dark", "--action-text"],
-  "action-hover": ["dark", "--action-hover"],
-  "field-line": ["dark", "--field-line"],
-  "light-working-page": ["light", "--working-page"],
-  "light-working-side": ["light", "--working-side"],
-  "light-working-raised": ["light", "--working-raised"],
-  "light-quiet-page": ["light", "--quiet-page"],
-  "light-quiet-side": ["light", "--quiet-side"],
-  "light-quiet-raised": ["light", "--quiet-raised"],
-  "light-needs-page": ["light", "--needs-page"],
-  "light-needs-side": ["light", "--needs-side"],
-  "light-needs-raised": ["light", "--needs-raised"],
-  "light-stopped-page": ["light", "--stopped-page"],
-  "light-stopped-side": ["light", "--stopped-side"],
-  "light-stopped-raised": ["light", "--stopped-raised"],
-  "light-hover": ["light", "--hover"],
-  "light-current": ["light", "--current"],
-  "light-line": ["light", "--line"],
-  "light-text": ["light", "--text"],
-  "light-text-secondary": ["light", "--text-secondary"],
-  "light-text-muted": ["light", "--text-muted"],
-  "light-water": ["light", "--water"],
-  "light-light": ["light", "--light"],
-  "light-done": ["light", "--done"],
-  "light-action": ["light", "--action"],
-  "light-action-text": ["light", "--action-text"],
-  "light-action-hover": ["light", "--action-hover"],
-  "light-field-line": ["light", "--field-line"],
-};
+const LOOKS = ["ashfall", "photocopy"];
+const MODES = ["dark", "light"];
+/** In tokens.css and not in DESIGN.md: the dimmed page behind a dialog, and what needs no table. */
+const NOT_LISTED = /^--(overlay|shade|shadow|font|rounded|radius|title|fur|sidebar|space|column|motion)/;
 
-// Both designs expose the same surface, text and control roles.
-for (const [key, [mode, token]] of Object.entries(COLOUR_TOKENS)) {
-  if (key.startsWith("pine") || key === "sun" || token === "--editorial") continue;
-  COLOUR_TOKENS["alpine-" + key] = [mode === "light" ? "alpineLight" : "alpineDark", token];
-  COLOUR_TOKENS["camp-" + key] = [mode === "light" ? "campLight" : "campDark", token];
-}
-// What only Base camp has.
-for (const token of ["sky", "scene-ground"]) {
-  COLOUR_TOKENS["camp-" + token] = ["campDark", "--" + token];
-  COLOUR_TOKENS["camp-light-" + token] = ["campLight", "--" + token];
-}
-COLOUR_TOKENS["camp-needs-disc"] = ["campDark", "--needs-disc"];
-COLOUR_TOKENS["camp-needs-disc-text"] = ["campDark", "--needs-disc-text"];
-
-// Corners, spacing and motion: DESIGN.md section and key -> token (both themes share them).
+// Corners, spacing and motion: DESIGN.md section and key -> token (Ashfall's, and what both looks share).
 const OTHER_TOKENS = {
   rounded: {
     control: "--rounded-control",
     card: "--rounded-card",
     input: "--rounded-input",
+    scene: "--rounded-scene",
     "site-shot": "--rounded-site-shot",
     agent: "--rounded-agent",
   },
@@ -119,8 +43,6 @@ const OTHER_TOKENS = {
     base: "--motion-base",
   },
 };
-
-const STATES = ["quiet", "working", "needs", "stopped"];
 
 // --- Parsing -------------------------------------------------------------------------------------
 
@@ -195,38 +117,32 @@ function contrast(a, b) {
 // --- The parsed files ----------------------------------------------------------------------------
 
 const blocks = cssBlocks(TOKENS_CSS);
-const SELECTORS = {
-  dark: ":root",
-  light: ':root[data-theme="light"]',
-  lightSystem: ':root:not([data-theme="dark"])',
-};
-const theme = {
-  dark: blocks[SELECTORS.dark],
-  light: blocks[SELECTORS.light],
-  alpineDark: blocks[':root[data-design="alpine"]'],
-  alpineLight: blocks[':root[data-design="alpine"][data-theme="light"]'],
-  campDark: blocks[':root[data-design="camp"]'],
-  campLight: blocks[':root[data-design="camp"][data-theme="light"]'],
-};
+const root = (look) => (look === "ashfall" ? ":root" : `:root[data-design="${look}"]`);
+/** Each look in each mode, as a browser puts it together: light changes only what it names. */
+const theme = Object.fromEntries(
+  LOOKS.flatMap((look) => {
+    const dark = { ...blocks[":root"], ...blocks[root(look)] };
+    return [[`${look}-dark`, dark], [`${look}-light`, { ...dark, ...blocks[`${root(look)}[data-theme="light"]`] }]];
+  }),
+);
 
 // --- 1. DESIGN.md and tokens.css agree -----------------------------------------------------------
 
-test("every colour of DESIGN.md has a token, with the same value", () => {
+test("DESIGN.md lists every colour of tokens.css, with the same value", () => {
   const colours = frontmatterSection(DESIGN_MD, "colors");
-  assert.ok(Object.keys(colours).length > 40, "DESIGN.md's colours were not found");
-  for (const [key, value] of Object.entries(colours)) {
-    const place = COLOUR_TOKENS[key];
-    assert.ok(place, `DESIGN.md colour "${key}" has no token: add it to tokens.css and COLOUR_TOKENS`);
-    const [which, token] = place;
-    const actual = theme[which]?.[token];
-    assert.ok(actual, `${token} is missing from the ${which} theme of tokens.css (DESIGN.md "${key}")`);
-    assert.ok(
-      sameColour(parseColour(actual), parseColour(value)),
-      `${token} (${which}) is ${actual}, but DESIGN.md "${key}" is ${value}`,
-    );
+  const wanted = {};
+  for (const look of LOOKS) {
+    for (const mode of MODES) {
+      const block = blocks[mode === "dark" ? root(look) : `${root(look)}[data-theme="light"]`];
+      for (const [name, value] of Object.entries(block)) {
+        if (!NOT_LISTED.test(name) && !value.startsWith("var(")) wanted[`${look}-${mode}-${name.slice(2)}`] = value;
+      }
+    }
   }
-  for (const key of Object.keys(COLOUR_TOKENS)) {
-    assert.ok(key in colours, `COLOUR_TOKENS names "${key}", which DESIGN.md no longer has`);
+  assert.ok(Object.keys(wanted).length > 80, "the colours of tokens.css were not found");
+  assert.deepEqual(Object.keys(colours).sort(), Object.keys(wanted).sort());
+  for (const [key, value] of Object.entries(wanted)) {
+    assert.ok(sameColour(parseColour(colours[key]), parseColour(value)), `${key}: tokens.css ${value}, DESIGN.md ${colours[key]}`);
   }
 });
 
@@ -237,7 +153,7 @@ test("every corner, spacing and motion value of DESIGN.md has a token, with the 
     for (const [key, value] of Object.entries(values)) {
       const token = tokens[key];
       assert.ok(token, `DESIGN.md ${section}.${key} has no token in OTHER_TOKENS`);
-      assert.equal(theme.dark[token], value, `${token} differs from DESIGN.md ${section}.${key}`);
+      assert.equal(theme["ashfall-dark"][token], value, `${token} differs from DESIGN.md ${section}.${key}`);
     }
     for (const key of Object.keys(tokens)) {
       assert.ok(key in values, `OTHER_TOKENS names ${section}.${key}, which DESIGN.md does not have`);
@@ -245,49 +161,19 @@ test("every corner, spacing and motion value of DESIGN.md has a token, with the 
   }
 });
 
-test("the light theme is the same whether the system or the owner picks it", () => {
-  assert.ok(blocks[SELECTORS.lightSystem], "the light block inside the media query is missing");
-  assert.match(
-    TOKENS_CSS,
-    /@media \(prefers-color-scheme: light\) \{\s*:root:not\(\[data-theme="dark"\]\)/,
-    "the system's light theme must sit inside @media (prefers-color-scheme: light)",
-  );
-  assert.deepEqual(blocks[SELECTORS.lightSystem], theme.light);
-  assert.deepEqual(blocks[':root[data-design="alpine"]:not([data-theme="dark"])'], theme.alpineLight);
-  assert.deepEqual(Object.keys(theme.alpineDark).sort(), Object.keys(theme.alpineLight).sort());
-  assert.deepEqual(blocks[':root[data-design="camp"]:not([data-theme="dark"])'], theme.campLight);
-});
-
-test("both themes set the same tokens", () => {
-  const colourNames = (block) =>
-    Object.keys(block).filter(
-      (name) => !name.startsWith("--font") && !/^--(rounded|space|sidebar|column|motion)/.test(name),
-    );
-  const dark = new Set(colourNames(theme.dark));
-  for (const name of colourNames(theme.light)) assert.ok(dark.has(name), `${name} is set in light only`);
-  for (const name of [
-    "--hover", "--current", "--line", "--text", "--text-secondary", "--text-muted", "--water",
-    "--light", "--done", "--action", "--action-text", "--action-hover", "--field-line", "--overlay",
-    ...STATES.flatMap((s) => [`--${s}-page`, `--${s}-side`, `--${s}-raised`]),
-  ]) {
-    assert.ok(theme.light[name], `${name} is missing from the light theme`);
+test("light is the same whether the system or the owner picks it, and sets what dark sets", () => {
+  for (const look of LOOKS) {
+    const light = blocks[`${root(look)}[data-theme="light"]`];
+    assert.deepEqual(blocks[`${root(look)}:not([data-theme="dark"])`], light);
+    assert.match(TOKENS_CSS.slice(0, TOKENS_CSS.indexOf(`${root(look)}:not(`)), /@media \(prefers-color-scheme: light\) \{\s*$/);
+    for (const other of LOOKS) assert.deepEqual(Object.keys(light), Object.keys(blocks[`${root(other)}[data-theme="light"]`]));
+    for (const name of Object.keys(light)) assert.ok(blocks[root(look)][name], `${look}: ${name} is set in light only`);
   }
 });
 
-test("each agents' state picks its own surfaces, and every name the app uses resolves", () => {
-  for (const state of STATES) {
-    const block = state === "working" ? theme.dark : blocks[`:root[data-agents-state="${state}"]`];
-    assert.ok(block, `no block for data-agents-state="${state}"`);
-    for (const surface of ["page", "side", "raised"]) {
-      assert.equal(block[`--${surface}`], `var(--${state}-${surface})`);
-    }
-  }
-  const defined = new Set(Object.values(blocks).flatMap((b) => Object.keys(b)));
-  for (const [name, value] of Object.entries(theme.dark)) {
-    for (const [, ref] of value.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
-      assert.ok(defined.has(ref), `${name} uses ${ref}, which tokens.css does not define`);
-    }
-  }
+test("every name a token uses is defined", () => {
+  const defined = new Set(Object.values(blocks).flatMap((block) => Object.keys(block)));
+  for (const [, ref] of TOKENS_CSS.matchAll(/var\((--[a-z0-9-]+)\)/g)) assert.ok(defined.has(ref), ref);
 });
 
 // What each name the app used before must point at (plan/07 §4). A change such as
@@ -315,66 +201,28 @@ const ALIASES = {
   "--success-soft": "var(--current)",
 };
 
-test("the app's old names point at the right tokens, in both themes", () => {
+test("the app's old names point at the right tokens, in both looks", () => {
   for (const [name, target] of Object.entries(ALIASES)) {
-    assert.equal(theme.dark[name], target, `${name} must be ${target}`);
-    for (const selector of [SELECTORS.light, SELECTORS.lightSystem]) {
-      assert.equal(blocks[selector][name], undefined, `${name} must not be redefined in ${selector}`);
-    }
-  }
-  for (const state of ["quiet", "needs", "stopped"]) {
-    const block = blocks[`:root[data-agents-state="${state}"]`];
-    for (const name of Object.keys(ALIASES)) {
-      assert.equal(block[name], undefined, `${name} must not be redefined for the ${state} state`);
+    assert.equal(blocks[":root"][name], target, `${name} must be ${target}`);
+    for (const [selector, block] of Object.entries(blocks)) {
+      if (selector !== ":root") assert.equal(block[name], undefined, `${name} must not be redefined in ${selector}`);
     }
   }
 });
 
 // --- 2. Contrast ---------------------------------------------------------------------------------
 
-test("contrast on the persistent navigation and platform band", () => {
-  const colour = (name) => parseColour(theme.dark[name]);
-  for (const surface of ["--pine", "--pine-current"]) {
-    for (const token of ["--pine-text", "--pine-muted", "--pine-light", "--pine-done", "--pine-water"]) {
-      const ratio = contrast(colour(token), colour(surface));
-      assert.ok(ratio >= (token === "--pine-water" ? 3 : 4.5), `${token} on ${surface}: ${ratio.toFixed(2)}`);
-    }
-  }
-});
-
-test("Base camp: the number on the sun, and the headline on the sky", () => {
-  const dark = (name) => parseColour(theme.campDark[name]);
-  assert.ok(contrast(dark("--needs-disc-text"), dark("--needs-disc")) >= 4.5, "the number on the sun");
-  for (const which of ["campDark", "campLight"]) {
-    const t = (name) => parseColour(theme[which][name]);
-    assert.ok(contrast(t("--text"), t("--sky")) >= 4.5, `${which}: --text on --sky`);
-    // The names under the characters, on the ground of the scene, in both themes.
-    for (const name of ["--pine-text", "--pine-muted"]) {
-      assert.ok(contrast(parseColour(theme.dark[name]), t("--scene-ground")) >= 4.5, `${which}: ${name} on the ground`);
-    }
-  }
-});
-
-test("a dialog's paper in Alpine: every role is a pine one and readable, in both themes", () => {
-  const paper = blocks[':root[data-design="alpine"] [data-paper="ticket"]'];
-  assert.ok(paper, "the pine paper is missing");
-  for (const [name, target] of Object.entries(ALIASES)) assert.equal(paper[name], target, name);
-  const colour = (name) => {
-    const pine = paper[name]?.match(/^var\((--pine[a-z-]*)\)$/)?.[1];
-    assert.ok(pine, `${name} must be a pine colour`);
-    return parseColour(theme.dark[pine]);
-  };
-  for (const surface of ["--page", "--side", "--raised", "--hover", "--current"]) {
-    for (const [token, min] of [
-      ["--text", 4.5], ["--text-secondary", 4.5], ["--text-muted", 4.5], ["--light", 4.5], ["--done", 4.5],
-      ["--water", 3], ["--field-line", 3],
+test("the number on the sun, the headline on the sky and the names on the ground", () => {
+  for (const [which, t] of Object.entries(theme)) {
+    for (const [fg, bg, min] of [
+      ["--needs-disc-text", "--needs-disc", 4.5],
+      ["--text", "--sky", 4.5],
+      ["--ground-text", "--scene-ground", 4.5],
+      ["--ground-muted", "--scene-ground", 4.5],
     ]) {
-      const ratio = contrast(colour(token), colour(surface));
-      assert.ok(ratio >= min, `${token} on ${surface}: ${ratio.toFixed(2)}`);
+      const ratio = contrast(parseColour(t[fg]), parseColour(t[bg]));
+      assert.ok(ratio >= min, `${which}: ${fg} on ${bg}: ${ratio.toFixed(2)}`);
     }
-  }
-  for (const fill of ["--action", "--action-hover"]) {
-    assert.ok(contrast(colour("--action-text"), colour(fill)) >= 4.5, `--action-text on ${fill}`);
   }
 });
 
@@ -386,47 +234,40 @@ const TEXT_TOKENS = ["--text", "--text-secondary", "--text-muted", "--light", "-
 const lowest = Object.fromEntries(Object.keys(theme).map((name) => [name, {}]));
 
 for (const which of Object.keys(theme)) {
-  for (const state of STATES) {
-    test(`contrast: ${which} theme, ${state}`, () => {
-      const t = theme[which];
-      const colour = (name) => parseColour(t[name]);
-      const surfaces = {
-        page: colour(`--${state}-page`),
-        sidebar: colour(`--${state}-side`),
-        raised: colour(`--${state}-raised`),
-      };
-      const failures = [];
-      const need = (label, fg, bg, min, record) => {
-        const ratio = contrast(fg, bg);
-        if (record) lowest[which][record] = Math.min(lowest[which][record] ?? Infinity, ratio);
-        if (ratio < min) failures.push(`${label}: ${ratio.toFixed(2)}:1 < ${min}:1`);
-      };
-      // Every surface of the state, plain and under the see-through current-item fill (the
-      // current nav item, labels, the "-soft" fills of the app).
-      for (const [surfaceName, surface] of Object.entries(surfaces)) {
-        for (const [under, bg] of [["", surface], ["current over ", over(colour("--current"), surface)]]) {
-          for (const name of TEXT_TOKENS) need(`${name} on ${under}${surfaceName}`, colour(name), bg, 4.5, name);
-          if (t["--editorial"]) need(`--editorial on ${under}${surfaceName}`, colour("--editorial"), bg, 4.5, "--editorial");
-          need(`--water on ${under}${surfaceName}`, colour("--water"), bg, 3, "--water");
-        }
-        // The edge of every field and outline button, wherever it sits.
-        need(`--field-line on ${surfaceName}`, colour("--field-line"), surface, 3, "--field-line");
+  test(`contrast: ${which}`, () => {
+    const t = theme[which];
+    const colour = (name) => parseColour(t[name]);
+    const surfaces = { page: colour("--page"), sidebar: colour("--side"), raised: colour("--raised") };
+    const failures = [];
+    const need = (label, fg, bg, min, record) => {
+      const ratio = contrast(fg, bg);
+      if (record) lowest[which][record] = Math.min(lowest[which][record] ?? Infinity, ratio);
+      if (ratio < min) failures.push(`${label}: ${ratio.toFixed(2)}:1 < ${min}:1`);
+    };
+    // Every surface, plain and under the see-through current-item fill (the
+    // current nav item, labels, the "-soft" fills of the app).
+    for (const [surfaceName, surface] of Object.entries(surfaces)) {
+      for (const [under, bg] of [["", surface], ["current over ", over(colour("--current"), surface)]]) {
+        for (const name of TEXT_TOKENS) need(`${name} on ${under}${surfaceName}`, colour(name), bg, 4.5, name);
+        need(`--water on ${under}${surfaceName}`, colour("--water"), bg, 3, "--water");
       }
-      need("--action-text on --action", colour("--action-text"), colour("--action"), 4.5, "--action-text");
-      need("--action-text on --action-hover", colour("--action-text"), colour("--action-hover"), 4.5, "--action-text");
+      // The edge of every field and outline button, wherever it sits.
+      need(`--field-line on ${surfaceName}`, colour("--field-line"), surface, 3, "--field-line");
+    }
+    need("--action-text on --action", colour("--action-text"), colour("--action"), 4.5, "--action-text");
+    need("--action-text on --action-hover", colour("--action-text"), colour("--action-hover"), 4.5, "--action-text");
 
-      // Bars (budget and usage): each fill against the empty track (the hover fill on a card),
-      // and the warning mark (a text-coloured core with a card-coloured edge) on every fill.
-      const track = over(colour("--hover"), surfaces.raised);
-      for (const fill of ["--text-muted", "--text", "--light", "--action"]) {
-        need(`bar fill ${fill} on the track`, colour(fill), track, 3);
-        need(`bar mark edge on ${fill}`, surfaces.raised, colour(fill), 3);
-      }
-      need("bar mark core on its edge", colour("--text"), surfaces.raised, 3);
+    // Bars (budget and usage): each fill against the empty track (the hover fill on a card),
+    // and the warning mark (a text-coloured core with a card-coloured edge) on every fill.
+    const track = over(colour("--hover"), surfaces.raised);
+    for (const fill of ["--text-muted", "--text", "--light", "--action"]) {
+      need(`bar fill ${fill} on the track`, colour(fill), track, 3);
+      need(`bar mark edge on ${fill}`, surfaces.raised, colour(fill), 3);
+    }
+    need("bar mark core on its edge", colour("--text"), surfaces.raised, 3);
 
-      assert.deepEqual(failures, [], `${which} theme, ${state}:\n  ${failures.join("\n  ")}`);
-    });
-  }
+    assert.deepEqual(failures, [], `${which}:\n  ${failures.join("\n  ")}`);
+  });
 }
 
 test("the lowest contrast measured (for DESIGN.md)", (t) => {

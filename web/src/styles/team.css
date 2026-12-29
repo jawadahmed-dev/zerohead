@@ -782,7 +782,7 @@ textarea.line-long {
   width: 16px;
   height: 16px;
   border: 1px solid var(--field-line);
-  border-radius: 4px;
+  border-radius: min(var(--rounded-control), 4px);
   color: var(--text);
 }
 .tick-item[data-state="checked"] .tick-box {
@@ -907,7 +907,7 @@ textarea.line-long {
   width: 34px;
   height: 20px;
   border: 1px solid var(--field-line);
-  border-radius: 10px;
+  border-radius: var(--rounded-input);
   transition:
     background-color var(--motion-fast),
     border-color var(--motion-fast);

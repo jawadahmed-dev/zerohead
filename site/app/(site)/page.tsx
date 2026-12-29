@@ -46,7 +46,7 @@ export default function Home() {
     <SocialMetadata path="/" title={home.title} description={source.description} />
     <JsonLd value={homeGraph()} />
     <main id="main">
-      <section className="hero">
+      <section className="hero land-sky">
         <Ridge sun />
         <div className="inner">
           <h1>{home.headline}</h1>
@@ -97,7 +97,7 @@ export default function Home() {
           </details>)}
         </div>
       </section>
-      <section className="closing">
+      <section className="closing land-sky">
         <Ridge />
         <div className="inner">
           <h2>{home.closing.headline}</h2>

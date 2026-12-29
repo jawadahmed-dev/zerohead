@@ -143,7 +143,8 @@ async function fonts(page, where) {
     await document.fonts.ready
     const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('"', ''))
     // The code font loads only on a page that shows code.
-    const used = ['Figtree', 'Gabarito', ...([...document.querySelectorAll('pre, code')].some(code => code.checkVisibility()) ? ['IBM Plex Mono'] : [])]
+    const title = document.documentElement.dataset.design === 'photocopy' ? 'Anton' : 'Bricolage Grotesque'
+    const used = ['Figtree', title, ...([...document.querySelectorAll('pre, code')].some(code => code.checkVisibility()) ? ['IBM Plex Mono'] : [])]
     return used.filter(f => !loaded.includes(f))
   })
   if (ok.length) fail(`${where}: fonts not loaded: ${ok.join(', ')}`)
@@ -218,11 +219,23 @@ async function switchTheme(page, where) {
   await toggle(opposite)
   await colours(page, `${where} switched to ${opposite}`)
   await page.reload({ waitUntil: 'networkidle' })
-  if (!await page.evaluate(mode => document.documentElement.dataset.design === 'camp' &&
+  if (!await page.evaluate(mode => !document.documentElement.dataset.design &&
     document.documentElement.dataset.theme === mode && getComputedStyle(document.documentElement).colorScheme === mode, opposite)) {
     fail(where + ': the choice of theme did not persist')
   }
   await toggle(initial)
+  // The other look: its colours, its fonts, and the words clear of its hills.
+  for (const [name, design] of [['Photocopy', 'photocopy'], ['Ashfall', undefined]]) {
+    await page.locator('header.bar').getByRole('button', { name: `Use the ${name} look` }).click({ timeout: 5000 })
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-appearance-reveal'))
+    if (await page.evaluate(() => document.documentElement.dataset.design) !== design) fail(`${where}: ${name} did not apply`)
+    if (design) {
+      await fonts(page, `${where} in ${name}`)
+      await colours(page, `${where} in ${name}`)
+      if (await page.locator('.hero').count()) await clearOfHills(page, `${where} in ${name}`)
+      if (shots) await page.screenshot({ path: `${shots}/${where.replace(/\W+/g, '-')}-photocopy-${initial}.png`, fullPage: true })
+    }
+  }
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
 }
 
@@ -603,10 +616,12 @@ async function checkFirstPaint() {
   for (const scheme of ['dark', 'light']) {
     const saved = scheme === 'dark' ? 'light' : 'dark'
     const { context, page } = await open(scheme, { width: 360, height: 780 }, { reducedMotion: 'reduce' })
-    await context.addInitScript(saved => {
-      localStorage.setItem('zerohead.design', 'alpine') // from before the site had one look
+    // One look that the site has, and one that is gone.
+    const design = scheme === 'dark' ? 'photocopy' : 'alpine'
+    await context.addInitScript(([saved, design]) => {
+      localStorage.setItem('zerohead.design', design)
       localStorage.setItem('zerohead.theme', saved)
-    }, saved)
+    }, [saved, design])
     let resume
     const bundles = new Promise(resolve => { resume = resolve })
     await page.route('**/_next/**/*.js', async route => {
@@ -617,9 +632,9 @@ async function checkFirstPaint() {
       for (const path of ['/', INSTALL, '/changelog', missing]) {
         await page.goto(url + path, { waitUntil: 'commit' })
         await page.getByRole('heading', { level: 1 }).waitFor()
-        await page.waitForFunction(saved => document.documentElement.dataset.design === 'camp' &&
+        await page.waitForFunction(([saved, design]) => (document.documentElement.dataset.design ?? 'alpine') === design &&
           getComputedStyle(document.documentElement).colorScheme === saved &&
-          performance.getEntriesByName('first-contentful-paint').length === 1, saved)
+          performance.getEntriesByName('first-contentful-paint').length === 1, [saved, design])
       }
     } finally {
       resume()
@@ -634,13 +649,14 @@ async function checkFirstPaint() {
   })
   await page.goto(url + '/', { waitUntil: 'networkidle' })
   const appearance = () => page.evaluate(() => [
-    document.documentElement.dataset.design, getComputedStyle(document.documentElement).colorScheme,
+    document.documentElement.dataset.design ?? 'ashfall', getComputedStyle(document.documentElement).colorScheme,
   ])
-  assert.deepEqual(await appearance(), ['camp', 'light'])
+  assert.deepEqual(await appearance(), ['ashfall', 'light'])
   await page.getByRole('button', { name: 'Use dark theme' }).click()
-  assert.deepEqual(await appearance(), ['camp', 'dark'])
+  await page.getByRole('button', { name: 'Use the Photocopy look' }).click()
+  assert.deepEqual(await appearance(), ['photocopy', 'dark'])
   await page.reload({ waitUntil: 'networkidle' })
-  assert.deepEqual(await appearance(), ['camp', 'light'])
+  assert.deepEqual(await appearance(), ['ashfall', 'light'])
   await context.close()
 }
 

@@ -18,8 +18,8 @@ test.afterAll(async () => {
 });
 
 for (const [stored, system, expected, barColour] of [
-  ["dark", "light", DARK_PAGE, "#0f211d"],
-  ["light", "dark", LIGHT_PAGE, "#f6f9f5"],
+  ["dark", "light", DARK_PAGE, "#151413"],
+  ["light", "dark", LIGHT_PAGE, "#f3f0ec"],
 ] as const) {
   test(`${stored} picked on a ${system} system is painted before the app's bundle runs`, async ({
     browser,

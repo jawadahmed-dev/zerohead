@@ -11,17 +11,17 @@ const design = fileURLToPath(new URL('../node_modules/@zerohead/design/', import
 const pub = fileURLToPath(new URL('../public/', import.meta.url))
 const css = await readFile(`${design}tokens.css`, 'utf8')
 
-// Base camp, the site's look.
+// The first look, Ashfall.
 const block = start => css.slice(css.indexOf(start), css.indexOf('}', css.indexOf(start)))
 const token = (text, name) => text.match(new RegExp(`--${name}:\\s*([^;]+);`))[1].trim()
-const dark = block(':root[data-design="camp"] {')
-const light = block(':root[data-design="camp"][data-theme="light"]')
+const dark = block(':root {')
+const light = block(':root[data-theme="light"]')
 
 // The favicon: the mark on a tile, light or dark with the visitor's system.
 const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
 <style>
-.tile{fill:${token(dark, 'working-page')}}.peaks{stroke:${token(dark, 'text')}}.dot{fill:${token(dark, 'water')}}
-@media (prefers-color-scheme: light){.tile{fill:${token(light, 'working-page')}}.peaks{stroke:${token(light, 'text')}}.dot{fill:${token(light, 'water')}}}
+.tile{fill:${token(dark, 'page')}}.peaks{stroke:${token(dark, 'text')}}.dot{fill:${token(dark, 'water')}}
+@media (prefers-color-scheme: light){.tile{fill:${token(light, 'page')}}.peaks{stroke:${token(light, 'text')}}.dot{fill:${token(light, 'water')}}}
 </style>
 <rect class="tile" width="24" height="24" rx="5"/>
 <g transform="translate(2.4 2.6) scale(.8)"><path class="peaks" d="M2 19 8.5 7.5l3.5 6 3.5-7.5L22 19" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><circle class="dot" cx="12" cy="7.2" r="2"/></g>
@@ -33,7 +33,7 @@ const site = await localSite(fileURLToPath(new URL('../.output/public', import.m
 const browser = await chromium.launch()
 try {
   const open = async options => {
-    const page = await browser.newPage({ colorScheme: 'light', reducedMotion: 'reduce', ...options })
+    const page = await browser.newPage({ colorScheme: 'dark', reducedMotion: 'reduce', ...options })
     await page.goto(site.url, { waitUntil: 'networkidle' })
     return page
   }

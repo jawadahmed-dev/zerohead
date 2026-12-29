@@ -2,408 +2,231 @@
  * zerohead's design tokens: the values of DESIGN.md's frontmatter as CSS custom properties.
  * `pnpm --dir design check` fails when a colour here differs from DESIGN.md.
  *
- * Dark is the default. Light applies when the system prefers it, unless the root element has
- * data-theme="dark", and always when it has data-theme="light". The agents' state picks the
- * page, sidebar and raised surfaces with data-agents-state on the root element (quiet,
- * working, needs, stopped); without it the working set applies.
- *
- * Each theme block holds every value of that theme; the state blocks below only choose among
- * them, so a state needs no block per theme.
+ * There are two looks. Ashfall is the one without an attribute. data-design="photocopy" on the root
+ * element is the other. Each is dark by default. Light applies when the system prefers it, unless the
+ * root element has data-theme="dark", and always when it has data-theme="light". A look is the same
+ * whatever the agents do: the sun says when the owner is needed.
  */
 
-/* Dark (default). */
+/* Ashfall: the mountains after the fire. Charcoal and ash, and an ember for a sun. */
 :root {
   color-scheme: dark;
 
-  --working-page: #191917;
-  --working-side: #141412;
-  --working-raised: #272623;
-  --quiet-page: #16171a;
-  --quiet-side: #111215;
-  --quiet-raised: #242529;
-  --needs-page: #1b1a17;
-  --needs-side: #151412;
-  --needs-raised: #292723;
-  --stopped-page: #111214;
-  --stopped-side: #0c0d0f;
-  --stopped-raised: #1f2023;
+  --page: #151413;
+  --side: #0e0d0d;
+  --raised: #22201e;
+  --hover: rgb(235 230 223 / 0.06);
+  --current: rgb(235 230 223 / 0.1);
+  --line: rgb(235 230 223 / 0.13);
+  --text: #ebe6df;
+  --text-secondary: #b0a99f;
+  --text-muted: #aaa39a;
+  --water: #8fb3b0;
+  --light: #ff8a55;
+  --done: #a3b86c;
+  --action: #ebe6df;
+  --action-text: #151413;
+  --action-hover: #fffaf2;
+  --field-line: #827b73;
+  --sky: #3a2e28;
+  --scene-ground: #0a0909;
+  --ground-text: #ebe6df;
+  --ground-muted: #b0a99f;
+  --overlay: rgb(5 4 4 / 0.74);
+  --shade: rgb(0 0 0 / 0.5);
 
-  --hover: rgb(236 231 220 / 0.06);
-  --current: rgb(236 231 220 / 0.09);
-  --line: rgb(236 231 220 / 0.12);
+  /* The sun: only for what needs the owner, always with a number or a word. */
+  --needs-disc: #ff6a2b;
+  --needs-disc-text: #150a05;
 
-  --text: #ece7dc;
-  --text-secondary: #c2bcaf;
-  --text-muted: #a8a295;
-  --water: #9fcdc4;
-  --light: #e9a43e;
-  --done: #8fce5c;
-  --action: #ece7dc;
-  --action-text: #191917;
-  --action-hover: #fbf7ee;
-  --field-line: #7a756c;
-
-  /* Not in DESIGN.md: the dimmed page behind a dialog. */
-  --overlay: rgb(8 8 7 / 0.7);
+  --font-title: "Bricolage Grotesque", "Figtree", system-ui, sans-serif;
+  --title-spacing: -0.012em;
+  --rounded-control: 8px;
+  --rounded-card: 12px;
+  --rounded-input: 10px;
+  --rounded-scene: 14px;
+  /* The coat of a character (design/character), and of one that needs the owner. */
+  --fur: saturate(0.74) brightness(0.95);
+  --fur-needs: var(--fur);
 }
 
-/* Light, when the system prefers it and the owner did not pick Dark. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
 
-    --working-page: #f3f1ec;
-    --working-side: #e9e6df;
-    --working-raised: #fcfbf8;
-    --quiet-page: #f1f2f3;
-    --quiet-side: #e7e8ea;
-    --quiet-raised: #fbfbfc;
-    --needs-page: #f4f1ea;
-    --needs-side: #eae6dd;
-    --needs-raised: #fdfbf7;
-    --stopped-page: #eceeef;
-    --stopped-side: #e2e4e6;
-    --stopped-raised: #f7f8f9;
-
-    --hover: rgb(29 28 25 / 0.05);
-    --current: rgb(29 28 25 / 0.08);
-    --line: rgb(29 28 25 / 0.12);
-
-    --text: #1d1c19;
-    --text-secondary: #4a463f;
-    --text-muted: #5f5a50;
-    --water: #3c7f74;
-    --light: #824d06;
-    --done: #2f6115;
-    --action: #1d1c19;
-    --action-text: #f3f1ec;
-    --action-hover: #33312c;
-    --field-line: #7f7a70;
-
-    --overlay: rgb(29 28 25 / 0.4);
+    --page: #f3f0ec;
+    --side: #e6e1db;
+    --raised: #fdfbf8;
+    --hover: rgb(33 29 26 / 0.05);
+    --current: rgb(33 29 26 / 0.1);
+    --line: rgb(33 29 26 / 0.14);
+    --text: #211d1a;
+    --text-secondary: #554d46;
+    --text-muted: #5a524b;
+    --water: #3a6b67;
+    --light: #9c3508;
+    --done: #435810;
+    --action: #211d1a;
+    --action-text: #fdfbf8;
+    --action-hover: #3d3630;
+    --field-line: #7d746b;
+    --sky: #d9cfc5;
+    --scene-ground: #211d1a;
+    --ground-text: #ebe6df;
+    --ground-muted: #b0a99f;
+    --overlay: rgb(33 29 26 / 0.44);
+    --shade: rgb(33 29 26 / 0.24);
   }
 }
 
-/* Light, picked by the owner. The same values as the block above (the check compares them). */
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --working-page: #f3f1ec;
-  --working-side: #e9e6df;
-  --working-raised: #fcfbf8;
-  --quiet-page: #f1f2f3;
-  --quiet-side: #e7e8ea;
-  --quiet-raised: #fbfbfc;
-  --needs-page: #f4f1ea;
-  --needs-side: #eae6dd;
-  --needs-raised: #fdfbf7;
-  --stopped-page: #eceeef;
-  --stopped-side: #e2e4e6;
-  --stopped-raised: #f7f8f9;
-
-  --hover: rgb(29 28 25 / 0.05);
-  --current: rgb(29 28 25 / 0.08);
-  --line: rgb(29 28 25 / 0.12);
-
-  --text: #1d1c19;
-  --text-secondary: #4a463f;
-  --text-muted: #5f5a50;
-  --water: #3c7f74;
-  --light: #824d06;
-  --done: #2f6115;
-  --action: #1d1c19;
-  --action-text: #f3f1ec;
-  --action-hover: #33312c;
-  --field-line: #7f7a70;
-
-  --overlay: rgb(29 28 25 / 0.4);
+  --page: #f3f0ec;
+  --side: #e6e1db;
+  --raised: #fdfbf8;
+  --hover: rgb(33 29 26 / 0.05);
+  --current: rgb(33 29 26 / 0.1);
+  --line: rgb(33 29 26 / 0.14);
+  --text: #211d1a;
+  --text-secondary: #554d46;
+  --text-muted: #5a524b;
+  --water: #3a6b67;
+  --light: #9c3508;
+  --done: #435810;
+  --action: #211d1a;
+  --action-text: #fdfbf8;
+  --action-hover: #3d3630;
+  --field-line: #7d746b;
+  --sky: #d9cfc5;
+  --scene-ground: #211d1a;
+  --ground-text: #ebe6df;
+  --ground-muted: #b0a99f;
+  --overlay: rgb(33 29 26 / 0.44);
+  --shade: rgb(33 29 26 / 0.24);
 }
 
-/* Alpine is opt-in. Colour mode and agent state are independent of the design. */
-:root[data-design="alpine"] {
+/* Photocopy: a flyer from a dying copier. Black, bone and one red, and no round corner. */
+:root[data-design="photocopy"] {
   color-scheme: dark;
 
-  --working-page: #152724;
-  --working-side: #10231f;
-  --working-raised: #1d3430;
-  --quiet-page: #132422;
-  --quiet-side: #10211f;
-  --quiet-raised: #1a302d;
-  --needs-page: #1d2b25;
-  --needs-side: #17231f;
-  --needs-raised: #25382f;
-  --stopped-page: #101f1e;
-  --stopped-side: #0d1a19;
-  --stopped-raised: #192d2b;
-
-  --hover: rgb(233 238 230 / 0.06);
-  --current: rgb(233 238 230 / 0.09);
-  --line: rgb(233 238 230 / 0.12);
-
-  --text: #e9eee6;
-  --editorial: #ffb294;
-  --text-secondary: #c6dad0;
-  --text-muted: #b7cabe;
-  --water: #8cd7be;
-  --light: #f4b869;
-  --done: #8fce5c;
-  --action: #b4e4c4;
-  --action-text: #102f2b;
-  --action-hover: #d7f4dc;
-  --field-line: #839b91;
-
-  /* Not in DESIGN.md: the dimmed page behind a dialog. */
-  --overlay: rgb(8 8 7 / 0.7);
-}
-
-/* Light, when the system prefers it and the owner did not pick Dark. */
-@media (prefers-color-scheme: light) {
-  :root[data-design="alpine"]:not([data-theme="dark"]) {
-    color-scheme: light;
-
-    --working-page: #faf9f3;
-    --working-side: #edf0e8;
-    --working-raised: #fffef9;
-    --quiet-page: #f6f8f3;
-    --quiet-side: #e8eee6;
-    --quiet-raised: #fefff9;
-    --needs-page: #faf7ee;
-    --needs-side: #efece1;
-    --needs-raised: #fffdf6;
-    --stopped-page: #f0f4ee;
-    --stopped-side: #e1e9e2;
-    --stopped-raised: #f9fcf7;
-
-    --hover: rgb(21 53 46 / 0.05);
-    --current: rgb(21 53 46 / 0.08);
-    --line: rgb(21 53 46 / 0.12);
-
-    --text: #15352e;
-    --editorial: #a13a1e;
-    --text-secondary: #38554c;
-    --text-muted: #475e54;
-    --water: #247465;
-    --light: #854317;
-    --done: #2f6115;
-    --action: #185344;
-    --action-text: #fffef9;
-    --action-hover: #10362f;
-    --field-line: #728179;
-
-    --overlay: rgb(21 53 46 / 0.4);
-  }
-}
-
-/* Light, picked by the owner. The same values as the block above (the check compares them). */
-:root[data-design="alpine"][data-theme="light"] {
-  color-scheme: light;
-
-  --working-page: #faf9f3;
-  --working-side: #edf0e8;
-  --working-raised: #fffef9;
-  --quiet-page: #f6f8f3;
-  --quiet-side: #e8eee6;
-  --quiet-raised: #fefff9;
-  --needs-page: #faf7ee;
-  --needs-side: #efece1;
-  --needs-raised: #fffdf6;
-  --stopped-page: #f0f4ee;
-  --stopped-side: #e1e9e2;
-  --stopped-raised: #f9fcf7;
-
-  --hover: rgb(21 53 46 / 0.05);
-  --current: rgb(21 53 46 / 0.08);
-  --line: rgb(21 53 46 / 0.12);
-
-  --text: #15352e;
-  --editorial: #a13a1e;
-  --text-secondary: #38554c;
-  --text-muted: #475e54;
-  --water: #247465;
-  --light: #854317;
-  --done: #2f6115;
-  --action: #185344;
-  --action-text: #fffef9;
-  --action-hover: #10362f;
-  --field-line: #728179;
-
-  --overlay: rgb(21 53 46 / 0.4);
-}
-
-/*
- * Base camp, the one look of the app and the website (plan/56). Nothing uses the two above any more.
- * Its surfaces are the same in every state of the agents: the sun says when the owner is needed.
- */
-:root[data-design="camp"] {
-  color-scheme: dark;
-
-  --working-page: #0f211d;
-  --working-side: #0b1a17;
-  --working-raised: #18302a;
-  --quiet-page: #0f211d;
-  --quiet-side: #0b1a17;
-  --quiet-raised: #18302a;
-  --needs-page: #0f211d;
-  --needs-side: #0b1a17;
-  --needs-raised: #18302a;
-  --stopped-page: #0f211d;
-  --stopped-side: #0b1a17;
-  --stopped-raised: #18302a;
-
-  --hover: rgb(234 242 236 / 0.06);
-  --current: rgb(234 242 236 / 0.1);
-  --line: rgb(234 242 236 / 0.13);
-  --text: #eaf2ec;
-  --text-secondary: #a9c2b7;
-  --text-muted: #a9c2b7;
-  --water: #7fcdb9;
-  --light: #ff9f7c;
-  --done: #8fce5c;
-  --action: #bfe6cd;
-  --action-text: #0f211d;
-  --action-hover: #d9f3e2;
-  --field-line: #7c968b;
-  --sky: #16343c;
-  --scene-ground: #0c2a23;
-  --overlay: rgb(4 12 10 / 0.7);
+  --page: #0d0d0d;
+  --side: #000000;
+  --raised: #1d1d1c;
+  --hover: rgb(242 239 230 / 0.07);
+  --current: rgb(242 239 230 / 0.12);
+  --line: rgb(242 239 230 / 0.2);
+  --text: #f2efe6;
+  --text-secondary: #b1aea5;
+  --text-muted: #a8a59c;
+  --water: #f2efe6;
+  --light: #ff7e74;
+  --done: #f2efe6;
+  --action: #f2efe6;
+  --action-text: #0d0d0d;
+  --action-hover: #ffffff;
+  --field-line: #85827a;
+  --sky: #141414;
+  --scene-ground: #000000;
+  --ground-text: #f2efe6;
+  --ground-muted: #b1aea5;
+  --overlay: rgb(0 0 0 / 0.78);
+  --shade: rgb(0 0 0 / 0);
 
   /* The sun: only for what needs the owner, always with a number or a word. */
-  --needs-disc: #f2683a;
-  --needs-disc-text: #0c211b;
+  --needs-disc: #ff3b2f;
+  --needs-disc-text: #0d0000;
 
-  --font-title: "Gabarito", "Figtree", system-ui, sans-serif;
-  --rounded-control: 10px;
-  --rounded-card: 16px;
-  --rounded-input: 14px;
-  --rounded-scene: 20px;
-  --sidebar-width: 256px;
+  --font-title: "Anton", "Figtree", system-ui, sans-serif;
+  --title-spacing: 0.005em;
+  --rounded-control: 0px;
+  --rounded-card: 0px;
+  --rounded-input: 0px;
+  --rounded-scene: 0px;
+  --rounded-site-shot: 0px;
+  /* Tailwind's own corners. */
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  /* Everybody is a copy. Only who needs the owner is printed in red. */
+  --fur: grayscale(1) contrast(1.35);
+  --fur-needs: grayscale(1) brightness(0.55) sepia(1) hue-rotate(-46deg) saturate(3.4) brightness(1.5);
 }
 
 @media (prefers-color-scheme: light) {
-  :root[data-design="camp"]:not([data-theme="dark"]) {
+  :root[data-design="photocopy"]:not([data-theme="dark"]) {
     color-scheme: light;
 
-    --working-page: #f6f9f5;
-    --working-side: #e6eee7;
-    --working-raised: #ffffff;
-    --quiet-page: #f6f9f5;
-    --quiet-side: #e6eee7;
-    --quiet-raised: #ffffff;
-    --needs-page: #f6f9f5;
-    --needs-side: #e6eee7;
-    --needs-raised: #ffffff;
-    --stopped-page: #f6f9f5;
-    --stopped-side: #e6eee7;
-    --stopped-raised: #ffffff;
-
-    --hover: rgb(20 50 42 / 0.05);
-    --current: rgb(20 50 42 / 0.1);
-    --line: rgb(20 50 42 / 0.13);
-    --text: #14322a;
-    --text-secondary: #456059;
-    --text-muted: #456059;
-    --water: #1c7365;
-    --light: #a33710;
-    --done: #2f6115;
-    --action: #14513f;
-    --action-text: #ffffff;
-    --action-hover: #0d3e30;
-    --field-line: #6b8278;
-    --sky: #cfe5e4;
-    --scene-ground: #10352e;
-    --overlay: rgb(20 50 42 / 0.42);
+    --page: #f4f2ec;
+    --side: #e6e3da;
+    --raised: #fffefa;
+    --hover: rgb(13 13 13 / 0.06);
+    --current: rgb(13 13 13 / 0.11);
+    --line: rgb(13 13 13 / 0.22);
+    --text: #0d0d0d;
+    --text-secondary: #45433e;
+    --text-muted: #4d4b45;
+    --water: #0d0d0d;
+    --light: #a1120a;
+    --done: #0d0d0d;
+    --action: #0d0d0d;
+    --action-text: #f4f2ec;
+    --action-hover: #33312d;
+    --field-line: #77746b;
+    --sky: #e9e6dc;
+    --scene-ground: #0d0d0d;
+    --ground-text: #f2efe6;
+    --ground-muted: #b1aea5;
+    --overlay: rgb(13 13 13 / 0.5);
+    --shade: rgb(0 0 0 / 0);
   }
 }
 
-:root[data-design="camp"][data-theme="light"] {
+:root[data-design="photocopy"][data-theme="light"] {
   color-scheme: light;
 
-  --working-page: #f6f9f5;
-  --working-side: #e6eee7;
-  --working-raised: #ffffff;
-  --quiet-page: #f6f9f5;
-  --quiet-side: #e6eee7;
-  --quiet-raised: #ffffff;
-  --needs-page: #f6f9f5;
-  --needs-side: #e6eee7;
-  --needs-raised: #ffffff;
-  --stopped-page: #f6f9f5;
-  --stopped-side: #e6eee7;
-  --stopped-raised: #ffffff;
-
-  --hover: rgb(20 50 42 / 0.05);
-  --current: rgb(20 50 42 / 0.1);
-  --line: rgb(20 50 42 / 0.13);
-  --text: #14322a;
-  --text-secondary: #456059;
-  --text-muted: #456059;
-  --water: #1c7365;
-  --light: #a33710;
-  --done: #2f6115;
-  --action: #14513f;
-  --action-text: #ffffff;
-  --action-hover: #0d3e30;
-  --field-line: #6b8278;
-  --sky: #cfe5e4;
-  --scene-ground: #10352e;
-  --overlay: rgb(20 50 42 / 0.42);
+  --page: #f4f2ec;
+  --side: #e6e3da;
+  --raised: #fffefa;
+  --hover: rgb(13 13 13 / 0.06);
+  --current: rgb(13 13 13 / 0.11);
+  --line: rgb(13 13 13 / 0.22);
+  --text: #0d0d0d;
+  --text-secondary: #45433e;
+  --text-muted: #4d4b45;
+  --water: #0d0d0d;
+  --light: #a1120a;
+  --done: #0d0d0d;
+  --action: #0d0d0d;
+  --action-text: #f4f2ec;
+  --action-hover: #33312d;
+  --field-line: #77746b;
+  --sky: #e9e6dc;
+  --scene-ground: #0d0d0d;
+  --ground-text: #f2efe6;
+  --ground-muted: #b1aea5;
+  --overlay: rgb(13 13 13 / 0.5);
+  --shade: rgb(0 0 0 / 0);
 }
 
-/* The agents' state: which surfaces of the theme apply. */
+/* Fonts, corners and spacing (the same in both looks). */
 :root {
-  --page: var(--working-page);
-  --side: var(--working-side);
-  --raised: var(--working-raised);
-}
-
-:root[data-agents-state="quiet"] {
-  --page: var(--quiet-page);
-  --side: var(--quiet-side);
-  --raised: var(--quiet-raised);
-}
-
-:root[data-agents-state="needs"] {
-  --page: var(--needs-page);
-  --side: var(--needs-side);
-  --raised: var(--needs-raised);
-}
-
-:root[data-agents-state="stopped"] {
-  --page: var(--stopped-page);
-  --side: var(--stopped-side);
-  --raised: var(--stopped-raised);
-}
-
-/* Fonts, corners and spacing (the same in both themes). */
-:root {
-  /* The navigation rail and platform band stay pine in both themes. */
-  --pine: #10362f;
-  --pine-text: #f4f7ef;
-  --pine-muted: #c2d9cd;
-  --pine-current: #29574c;
-  --pine-water: #8cd7be;
-  --pine-light: #ffce91;
-  --pine-done: #a9dd74;
-  /* The sky of a dialog's picture in Alpine, and the one behind what stops or goes. */
-  --pine-sky: #e9efe0;
-  --pine-sky-calm: #8fa79d;
-  --sun: #e85a30;
-  --font-title: "Newsreader", Georgia, serif;
   --font-body: "Figtree", system-ui, sans-serif;
   --font-code: "IBM Plex Mono", ui-monospace, monospace;
 
-  --rounded-control: 7px;
-  --rounded-card: 8px;
-  --rounded-input: 10px;
   --rounded-site-shot: 10px;
   --rounded-agent: 50%;
+  /* Only under what needs the owner, and today in the week. */
+  --shadow: 0 14px 34px -14px var(--shade);
 
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 16px;
   --space-lg: 24px;
   --space-xl: 44px;
-  --sidebar-width: 232px;
+  --sidebar-width: 256px;
   --column-width: 760px;
 
   --motion-fast: 150ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -413,7 +236,7 @@
 /*
  * The names the app used before this package (plan/07 §4), kept so existing uses keep working.
  * --accent* is the main button (the text colour, filled) and links (the text colour);
- * --warning* is the amber light, only for what needs the owner; --danger* and --success* are
+ * --warning* is the light, only for what needs the owner; --danger* and --success* are
  * plain text. Every "-soft" fill is the see-through current fill.
  */
 :root {
@@ -441,78 +264,18 @@
   --success-soft: var(--current);
 }
 
-/*
- * A dialog's paper (DESIGN.md, "Dialogs"). Classic uses the theme's own raised surface. Alpine uses
- * pine in both themes, so inside it every role is a pine one. The names above are said again,
- * because a name set on the root keeps the root's colour.
- */
+/* The sky in a dialog's picture (DESIGN.md, "Dialogs"), and behind what stops or goes. */
 [data-paper="ticket"] {
-  --ticket-sky: color-mix(in srgb, var(--text) 20%, var(--raised));
-  --ticket-sky-calm: var(--ticket-sky);
-}
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) [data-paper="ticket"] {
-    --ticket-sky: color-mix(in srgb, var(--text) 9%, var(--raised));
-  }
-}
-:root[data-theme="light"] [data-paper="ticket"] {
-  --ticket-sky: color-mix(in srgb, var(--text) 9%, var(--raised));
-}
-:root[data-design="alpine"] [data-paper="ticket"] {
-  color-scheme: dark;
-
-  --ticket-sky: var(--pine-sky);
-  --ticket-sky-calm: var(--pine-sky-calm);
-
-  --page: var(--pine);
-  --side: var(--pine);
-  --raised: var(--pine);
-  --hover: var(--pine-current);
-  --current: var(--pine-current);
-  --line: var(--pine-current);
-  --text: var(--pine-text);
-  --text-secondary: var(--pine-text);
-  --text-muted: var(--pine-muted);
-  --water: var(--pine-water);
-  --light: var(--pine-light);
-  --done: var(--pine-done);
-  --action: var(--pine-text);
-  --action-text: var(--pine);
-  --action-hover: var(--pine-muted);
-  --field-line: var(--pine-muted);
-
-  --bg: var(--page);
-  --surface: var(--raised);
-  --surface-sidebar: var(--side);
-  --surface-subtle: var(--hover);
-  --surface-hover: var(--hover);
-  --border: var(--line);
-  --border-strong: var(--field-line);
-
-  --accent: var(--text);
-  --accent-text: var(--text);
-  --accent-soft: var(--current);
-  --accent-solid: var(--action);
-  --accent-solid-hover: var(--action-hover);
-  --accent-solid-text: var(--action-text);
-  --accent-hover: var(--action-hover);
-
-  --warning: var(--light);
-  --warning-soft: var(--current);
-  --danger: var(--text);
-  --danger-soft: var(--current);
-  --success: var(--text-secondary);
-  --success-soft: var(--current);
-}
-
-:root[data-design="camp"] [data-paper="ticket"] {
   --ticket-sky: var(--sky);
   --ticket-sky-calm: color-mix(in srgb, var(--sky) 60%, var(--raised));
 }
 
-/* One locally served illustration, toned to match Classic stone or Alpine pine. */
-:root:not([data-design]) {
-  --ridge-filter: grayscale(85%) sepia(32%) contrast(1.08);
+/* A character's canvas, in the app and on the website. */
+.character {
+  filter: var(--fur);
+}
+.character[data-mood="needs"] {
+  filter: var(--fur-needs);
 }
 
 /* The new view masks the old one. Capture final colours immediately, including

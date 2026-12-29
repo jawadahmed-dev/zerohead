@@ -175,7 +175,7 @@ private fun PlainPanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Zh.colors
-    val shape = if (onboarding) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+    val shape = if (onboarding || Zh.look.printed) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)
     Column(modifier.fillMaxWidth().clip(shape)
         .background(if (onboarding) colors.page else colors.raised).pointerInput(Unit) { detectTapGestures {} }) {
         if (!onboarding) Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp)

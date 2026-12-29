@@ -32,11 +32,11 @@ export function Scene({
   const cast = onStage(rows);
   const more = cast.length - SHOWN;
   return (
-    <header className="scene" data-sun={sun || undefined}>
+    <header className="scene land-sky" data-sun={sun || undefined}>
       <div className="scene-ridge" aria-hidden="true">
-        <span className="scene-sun" />
-        <span className="scene-art" />
-        <span className="scene-art scene-art-left" />
+        <span className="scene-sun land-sun" />
+        <span className="scene-art land-art" />
+        <span className="scene-art scene-art-left land-art" />
       </div>
       <div className="scene-words">{children}</div>
       {cast.length > 0 ? (

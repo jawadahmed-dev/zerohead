@@ -42,6 +42,9 @@ class SettingsTest {
         press("Use light theme")
         see("Use dark theme")
         picture("settings-appearance-changed")
+        press("Photocopy")
+        picture("settings-photocopy")
+        check("Settings in Photocopy")
     }
 
     @Test

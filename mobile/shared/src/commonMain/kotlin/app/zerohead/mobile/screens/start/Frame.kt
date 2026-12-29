@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,6 +32,7 @@ import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.data.Account
 import app.zerohead.mobile.data.accountWords
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.Beside
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
@@ -60,7 +60,7 @@ internal fun Frame(
             Arrangement.spacedBy(16.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(colors.action, RoundedCornerShape(12.dp)), Alignment.Center) {
+                Box(Modifier.size(36.dp).background(colors.action, corner(12.dp)), Alignment.Center) {
                     Text("z", Modifier.semantics { hideFromAccessibility() }, Zh.type.field.copy(fontWeight = FontWeight(700)), colors.actionText)
                 }
                 Column(Modifier.weight(1f)) {

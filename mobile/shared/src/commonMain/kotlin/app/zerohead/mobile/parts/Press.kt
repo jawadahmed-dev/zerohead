@@ -11,33 +11,42 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.launch
 
-/** Controls: buttons, nav items, filters. */
-val ControlShape = RoundedCornerShape(10.dp)
-val CardShape = RoundedCornerShape(16.dp)
-val InputShape = RoundedCornerShape(14.dp)
+/** A corner of [radius]. Photocopy has none. */
+@Composable
+fun corner(radius: Dp): Shape = if (Zh.look.printed) RectangleShape else RoundedCornerShape(radius)
+
+/** Controls: buttons, nav items, filters (`--rounded-control`). */
+val ControlShape: Shape @Composable get() = corner(8.dp)
+val CardShape: Shape @Composable get() = corner(12.dp)
+val InputShape: Shape @Composable get() = corner(10.dp)
 
 /** The landscape and what stands under it (`--rounded-scene`). */
-val SceneShape = RoundedCornerShape(20.dp)
+val SceneShape: Shape @Composable get() = corner(14.dp)
 
 /** The smallest thing a finger is asked to hit. */
 val Finger = 44.dp
 
 /** Something that is pressed. Every one says what it is ([role]) and, without words of its own, its [label]. */
+@Composable
 fun Modifier.press(
     role: Role = Role.Button,
     enabled: Boolean = true,

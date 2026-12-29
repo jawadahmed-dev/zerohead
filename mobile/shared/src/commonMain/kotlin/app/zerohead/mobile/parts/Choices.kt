@@ -29,7 +29,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.onPlaced
@@ -165,7 +164,7 @@ fun Check(
             Arrangement.spacedBy(10.dp),
             Alignment.CenterVertically,
         ) {
-            val shape = RoundedCornerShape(5.dp)
+            val shape = corner(5.dp)
             Box(
                 Modifier.size(18.dp).background(if (checked) colors.text else Color.Transparent, shape)
                     .border(1.5.dp, if (checked) colors.text else colors.fieldLine, shape),

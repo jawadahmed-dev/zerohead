@@ -8,7 +8,8 @@
   "exports": {
     "./appearance": "./appearance.ts",
     "./character": "./character/index.ts",
-    "./*.webp": "./*.webp",
+    "./art/*": "./art/*",
+    "./landscape.css": "./landscape.css",
     "./tokens.css": "./tokens.css",
     "./fonts.css": "./fonts.css",
     "./tailwind.css": "./tailwind.css",

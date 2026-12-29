@@ -3,5 +3,5 @@
     <style name="Theme.Zerohead" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
     </style>
-    <color name="page">#191917</color>
+    <color name="page">#151413</color>
 </resources>

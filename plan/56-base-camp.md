@@ -2,6 +2,8 @@
 
 Status: approved by the owner and built in the web app and on the website on 2026-12-28, on `improvement/redesign-app-interface`: the direction (one app in place of Chats and Workspace, one look in place of Classic and Alpine) and everything in §2, with one request in full and the others as lines on Today. No migration and no API level. §4 says what is left.
 
+**The green look was replaced on 2026-12-29** by Ashfall and Photocopy ([plan 60](60-two-looks.md)). One app and everything else here stays.
+
 ## 1. The direction
 
 - Today, Tasks, Library, then the team. A teammate opens its chat. Settings is at the foot of the sidebar.
@@ -52,7 +54,7 @@ Suggested next: group chat. It is the most visible and needs the most care with 
 
 - **The phone apps** have the same shape and look (`mobile/`). Team is the list of chats there, and Teams and settings is in its menu.
 - **The website** has the same look since the same day, without the Classic and Alpine switch. Its home page shows a notebook shop as the sample company, in plain words, and leaves the technical details to the docs. The characters are drawn by `design/character/` in both.
-- **Classic and Alpine** are used by nothing any more. They are still in `design/tokens.css`, `DESIGN.md` and `design/scripts/check.mjs`, and can be removed.
+- **Classic and Alpine** were removed with the green look (`plan/60`).
 - **The live notification** (`crates/server/src/live.rs`) does not count questions from the Inbox in "N things need you". Today does, so the two numbers can differ.
 - **No box on Today.** The approved picture had a box for new work. The owner decided on 2026-12-28 that Today has none: new work starts in a chat or with **New task**.
 - **Approving** stays in its dialog, also from a line on Today, because the exact words must be seen first.

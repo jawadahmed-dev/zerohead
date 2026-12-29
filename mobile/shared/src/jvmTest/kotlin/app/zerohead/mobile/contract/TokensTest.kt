@@ -2,16 +2,17 @@ package app.zerohead.mobile.contract
 
 import androidx.compose.ui.graphics.Color
 import app.zerohead.mobile.repo
-import app.zerohead.mobile.theme.CampDark
-import app.zerohead.mobile.theme.CampLight
+import app.zerohead.mobile.theme.AshfallDark
+import app.zerohead.mobile.theme.AshfallLight
 import app.zerohead.mobile.theme.Colors
-import app.zerohead.mobile.theme.Pine
+import app.zerohead.mobile.theme.PhotocopyDark
+import app.zerohead.mobile.theme.PhotocopyLight
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** Every colour of both themes is the one of `design/tokens.css`. */
+/** Every colour of both looks is the one of `design/tokens.css`. */
 class TokensTest {
     private val css = repo.resolve("design/tokens.css").readText().replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
 
@@ -29,17 +30,14 @@ class TokensTest {
         assertTrue(far < 0.004f, "$name is $found and not $wanted")
     }
 
-    private val dark = block(":root[data-design=\"camp\"]")
-    private val light = dark + block(":root[data-design=\"camp\"][data-theme=\"light\"]")
-
-    private val states = listOf("working", "quiet", "needs", "stopped")
+    private fun look(root: String): List<Map<String, String>> = block(root).filterKeys { it != "shade" }.let { dark ->
+        listOf(dark, dark + block("$root[data-theme=\"light\"]").filterKeys { it != "shade" })
+    }
 
     private fun named(theme: Colors): Map<String, Color> = buildMap {
-        for (state in states) {
-            put("$state-page", theme.page)
-            put("$state-side", theme.side)
-            put("$state-raised", theme.raised)
-        }
+        put("page", theme.page)
+        put("side", theme.side)
+        put("raised", theme.raised)
         put("hover", theme.hover)
         put("current", theme.current)
         put("line", theme.line)
@@ -55,23 +53,19 @@ class TokensTest {
         put("field-line", theme.fieldLine)
         put("sky", theme.sky)
         put("scene-ground", theme.sceneGround)
+        put("ground-text", theme.groundText)
+        put("ground-muted", theme.groundMuted)
         put("overlay", theme.overlay)
         put("needs-disc", theme.needsDisc)
         put("needs-disc-text", theme.needsDiscText)
     }
 
     @Test
-    fun bothThemesHaveTheTokens() {
-        for ((name, theme, tokens) in listOf(Triple("dark", CampDark, dark), Triple("light", CampLight, light))) {
-            assertEquals(tokens.keys, named(theme).keys, name)
-            for ((token, colour) in named(theme)) same(color(tokens.getValue(token)), colour, "$name: $token")
+    fun bothLooksHaveTheTokens() {
+        val tokens = look(":root") + look(":root[data-design=\"photocopy\"]")
+        for ((at, theme) in listOf(AshfallDark, AshfallLight, PhotocopyDark, PhotocopyLight).withIndex()) {
+            assertEquals(tokens[at].keys, named(theme).keys, "$at")
+            for ((token, colour) in named(theme)) same(color(tokens[at].getValue(token)), colour, "$at: $token")
         }
-    }
-
-    @Test
-    fun theLandscapeHasThem() {
-        val all = block(":root").toMutableMap()
-        for (part in css.split("\n:root {").drop(1)) all += Regex("--([a-z-]+):\\s*(#[0-9a-fA-F]{6});").findAll(part.substringBefore("\n}")).associate { it.groupValues[1] to it.groupValues[2] }
-        for ((name, colour) in mapOf("pine-text" to Pine.pineText, "pine-muted" to Pine.pineMuted, "sun" to Pine.sun)) same(color(all.getValue(name)), colour, name)
     }
 }

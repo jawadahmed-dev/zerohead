@@ -5,7 +5,7 @@ data class SettingEntry(val section: String, val card: String, val label: String
 
 /** What the search in Settings knows (`SETTINGS_INDEX` in `web/src/lib/settings.ts`). A new setting goes in here too. */
 val settingsIndex = listOf(
-    SettingEntry("general", "appearance", "Appearance", "theme dark light colour color night"),
+    SettingEntry("general", "appearance", "Appearance", "theme look dark light colour color night ashfall photocopy"),
     SettingEntry("general", "concurrency", "Runs at once", "same time parallel limit speed faster"),
     SettingEntry("general", "runs-per-hour", "Runs per agent per hour", "limit hourly speed"),
     SettingEntry("general", "time-limit", "Time limit of one run", "minutes long timeout stop"),

@@ -241,9 +241,9 @@ for (const vp of VIEWPORTS) {
       expect(manifestCheck.ok).toBe(true);
       expect(manifestCheck.name).toBe("zerohead");
       expect(manifestCheck.display).toBe("standalone");
-      expect(manifestCheck.themeColor).toBe("#0f211d");
-      expect(manifestCheck.lightThemeMeta).toBe("#f6f9f5");
-      expect(manifestCheck.darkThemeMeta).toBe("#0f211d");
+      expect(manifestCheck.themeColor).toBe("#151413");
+      expect(manifestCheck.lightThemeMeta).toBe("#f3f0ec");
+      expect(manifestCheck.darkThemeMeta).toBe("#151413");
       expect(manifestCheck.iconStatuses?.length).toBeGreaterThanOrEqual(3);
       for (const icon of manifestCheck.iconStatuses ?? []) {
         expect(icon.status, `manifest icon ${icon.src}`).toBe(200);

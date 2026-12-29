@@ -2,22 +2,36 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeCard } from "./ThemeCard";
-import { THEME_KEY, setTheme } from "../lib/theme";
+import { LOOK_KEY, THEME_KEY, setTheme } from "../lib/theme";
 
 afterEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-design");
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
 
 describe("ThemeCard", () => {
-  it("starts by following the system, and offers no choice of design", () => {
+  it("starts by following the system, in Ashfall", () => {
     render(<ThemeCard />);
     expect(screen.getByLabelText("Theme")).toHaveTextContent("System");
     expect(screen.getByRole("checkbox", { name: "Follow system" })).toBeChecked();
-    expect(screen.queryByRole("button", { name: /Alpine|Classic/ })).toBeNull();
+    expect(screen.getByRole("radio", { name: /Ashfall/ })).toBeChecked();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+  });
+
+  it("changes the look and keeps the theme", async () => {
+    const user = userEvent.setup();
+    setTheme("light");
+    render(<ThemeCard />);
+    await user.click(screen.getByRole("radio", { name: /Photocopy/ }));
+    expect(screen.getByRole("radio", { name: /Photocopy/ })).toBeChecked();
+    expect(document.documentElement.dataset).toMatchObject({ design: "photocopy", theme: "light" });
+    expect(localStorage.getItem(LOOK_KEY)).toBe("photocopy");
+    await user.click(screen.getByRole("radio", { name: /Ashfall/ }));
+    expect(document.documentElement.dataset.design).toBeUndefined();
   });
 
   it("retains the active theme on return when storage is blocked", async () => {

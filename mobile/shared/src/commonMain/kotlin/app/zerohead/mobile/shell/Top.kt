@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -43,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.parts.corner
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.IconButton
@@ -129,7 +129,7 @@ fun CompanyButton(here: Here, modifier: Modifier = Modifier) {
             Arrangement.spacedBy(8.dp),
             Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(26.dp).background(colors.action, RoundedCornerShape(8.dp)), Alignment.Center) {
+            Box(Modifier.size(26.dp).background(colors.action, corner(8.dp)), Alignment.Center) {
                 Text(companyInitials(here.company.name), Modifier.semantics { hideFromAccessibility() }, Zh.type.small.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight(700)), colors.actionText)
             }
             Text(

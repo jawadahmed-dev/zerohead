@@ -8,9 +8,15 @@ import app.zerohead.mobile.platform.SettingsStore
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
+/** The two looks (`LOOKS` in `web/src/lib/theme.ts`). */
+enum class LookChoice(val label: String, val says: String) {
+    ASHFALL("Ashfall", "Charcoal, ash and an ember."),
+    PHOTOCOPY("Photocopy", "Black, bone and one red."),
+}
+
 /**
- * Light, dark or as the phone has it, kept on this phone under the name the web app keeps it in the
- * browser. It is read before the first frame.
+ * The look, and light, dark or as the phone has it, kept on this phone under the names the web app keeps
+ * them in the browser. They are read before the first frame.
  */
 @Stable
 class Appearance(private val store: SettingsStore) {
@@ -26,6 +32,14 @@ class Appearance(private val store: SettingsStore) {
     fun chooseTheme(choice: ThemeChoice) {
         theme = choice
         store.set(THEME, choice.name.lowercase().takeIf { choice != ThemeChoice.SYSTEM })
+    }
+
+    var look by mutableStateOf(if (store.get(LOOK) == "photocopy") LookChoice.PHOTOCOPY else LookChoice.ASHFALL)
+        private set
+
+    fun chooseLook(choice: LookChoice) {
+        look = choice
+        store.set(LOOK, choice.name.lowercase().takeIf { choice != LookChoice.ASHFALL })
     }
 
     /** How the list of tasks is grouped: "state", "agent" or "flat". */
@@ -45,6 +59,7 @@ class Appearance(private val store: SettingsStore) {
 
     private companion object {
         const val THEME = "zerohead.theme"
+        const val LOOK = "zerohead.design"
         const val GROUPING = "zerohead.tasks_grouping"
     }
 }

@@ -17,7 +17,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.zerohead.mobile.parts.fur
 import app.zerohead.mobile.theme.Zh
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -139,14 +142,17 @@ fun CharacterStage(paintOn: CoroutineDispatcher = Dispatchers.Default, content: 
 
 /**
  * A bot's character, as wide as it is given. What it does is always said in words beside it, so a
- * screen reader does not hear of it. [small] is for a list, where the face is drawn larger.
+ * screen reader does not hear of it. [small] is for a list, where the face is drawn larger. It has the
+ * coat of the look, or its own colours where they are chosen ([asItIs]).
  */
 @Composable
-fun Character(look: CharacterLook, modifier: Modifier = Modifier, mood: Mood = Mood.IDLE, small: Boolean = false) {
+fun Character(look: CharacterLook, modifier: Modifier = Modifier, mood: Mood = Mood.IDLE, small: Boolean = false, asItIs: Boolean = false) {
     val clock = LocalClock.current
     val density = LocalDensity.current.density
     val still = Zh.still
     val text = Zh.ink
+    val tone = if (asItIs) null else fur(Zh.look, needs = mood == Mood.NEEDS)
+    val paint = remember(tone) { Paint().apply { colorFilter = tone } }
     val actor = remember { Actor() }
     SideEffect {
         actor.mood = mood
@@ -183,7 +189,9 @@ fun Character(look: CharacterLook, modifier: Modifier = Modifier, mood: Mood = M
         )
         drawIntoCanvas { canvas ->
             pen.canvas = canvas
+            if (tone != null) canvas.saveLayer(Rect(Offset.Zero, size), paint)
             pen.character(scene, fur, size.width) { letter, x, y, high, color -> write(letters, letter, style, x, y, high, color) }
+            if (tone != null) canvas.restore()
         }
     }
 }

@@ -44,7 +44,7 @@ fun ZeroheadApp(platform: Platform, paintOn: CoroutineDispatcher = Dispatchers.D
     // Another computer is another one of these: nothing of the one before stays.
     val phone = remember((stage as? Stage.Open)?.api) { (stage as? Stage.Open)?.let { Phone(account, it, platform.appVersion, appearance) } }
     val dark = appearance.dark(isSystemInDarkTheme())
-    ZeroheadTheme(dark, rememberStill()) {
+    ZeroheadTheme(dark, appearance.look, rememberStill()) {
         SystemBars(topDark = dark, bottomDark = dark, page = Zh.colors.page)
         CharacterStage(paintOn) {
             Box(Modifier.fillMaxSize().background(Zh.colors.page)) {

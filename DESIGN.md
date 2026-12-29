@@ -1,192 +1,106 @@
 ---
 name: zerohead
-description: A control plane for a company of AI agents. Stone, water and light.
+description: A control plane for a company of AI agents. Two looks, Ashfall and Photocopy.
 colors:
-  pine: "#10362f"
-  pine-text: "#f4f7ef"
-  pine-muted: "#c2d9cd"
-  pine-current: "#29574c"
-  pine-water: "#8cd7be"
-  pine-light: "#ffce91"
-  pine-done: "#a9dd74"
-  pine-sky: "#e9efe0"
-  pine-sky-calm: "#8fa79d"
-  sun: "#e85a30"
-  editorial: "#ffb294"
-  light-editorial: "#a13a1e"
-  stone-page: "#191917"
-  stone-side: "#141412"
-  stone-raised: "#272623"
-  stone-hover: "rgb(236 231 220 / .06)"
-  stone-current: "rgb(236 231 220 / .09)"
-  stone-line: "rgb(236 231 220 / .12)"
-  quiet-page: "#16171a"
-  quiet-side: "#111215"
-  quiet-raised: "#242529"
-  needs-page: "#1b1a17"
-  needs-side: "#151412"
-  needs-raised: "#292723"
-  stopped-page: "#111214"
-  stopped-side: "#0c0d0f"
-  stopped-raised: "#1f2023"
-  text: "#ece7dc"
-  text-secondary: "#c2bcaf"
-  text-muted: "#a8a295"
-  water: "#9fcdc4"
-  light: "#e9a43e"
-  done: "#8fce5c"
-  action: "#ece7dc"
-  action-text: "#191917"
-  action-hover: "#fbf7ee"
-  field-line: "#7a756c"
-  # Light theme: the same roles, the same names with a light- prefix.
-  light-working-page: "#f3f1ec"
-  light-working-side: "#e9e6df"
-  light-working-raised: "#fcfbf8"
-  light-quiet-page: "#f1f2f3"
-  light-quiet-side: "#e7e8ea"
-  light-quiet-raised: "#fbfbfc"
-  light-needs-page: "#f4f1ea"
-  light-needs-side: "#eae6dd"
-  light-needs-raised: "#fdfbf7"
-  light-stopped-page: "#eceeef"
-  light-stopped-side: "#e2e4e6"
-  light-stopped-raised: "#f7f8f9"
-  light-hover: "rgb(29 28 25 / .05)"
-  light-current: "rgb(29 28 25 / .08)"
-  light-line: "rgb(29 28 25 / .12)"
-  light-text: "#1d1c19"
-  light-text-secondary: "#4a463f"
-  light-text-muted: "#5f5a50"
-  light-water: "#3c7f74"
-  light-light: "#824d06"
-  light-done: "#2f6115"
-  light-action: "#1d1c19"
-  light-action-text: "#f3f1ec"
-  light-action-hover: "#33312c"
-  light-field-line: "#7f7a70"
-  # Alpine
-  alpine-stone-page: "#152724"
-  alpine-stone-side: "#10231f"
-  alpine-stone-raised: "#1d3430"
-  alpine-stone-hover: "rgb(233 238 230 / .06)"
-  alpine-stone-current: "rgb(233 238 230 / .09)"
-  alpine-stone-line: "rgb(233 238 230 / .12)"
-  alpine-quiet-page: "#132422"
-  alpine-quiet-side: "#10211f"
-  alpine-quiet-raised: "#1a302d"
-  alpine-needs-page: "#1d2b25"
-  alpine-needs-side: "#17231f"
-  alpine-needs-raised: "#25382f"
-  alpine-stopped-page: "#101f1e"
-  alpine-stopped-side: "#0d1a19"
-  alpine-stopped-raised: "#192d2b"
-  alpine-text: "#e9eee6"
-  alpine-text-secondary: "#c6dad0"
-  alpine-text-muted: "#b7cabe"
-  alpine-water: "#8cd7be"
-  alpine-light: "#f4b869"
-  alpine-done: "#8fce5c"
-  alpine-action: "#b4e4c4"
-  alpine-action-text: "#102f2b"
-  alpine-action-hover: "#d7f4dc"
-  alpine-field-line: "#839b91"
-  # Light theme: the same roles, the same names with a light- prefix.
-  alpine-light-working-page: "#faf9f3"
-  alpine-light-working-side: "#edf0e8"
-  alpine-light-working-raised: "#fffef9"
-  alpine-light-quiet-page: "#f6f8f3"
-  alpine-light-quiet-side: "#e8eee6"
-  alpine-light-quiet-raised: "#fefff9"
-  alpine-light-needs-page: "#faf7ee"
-  alpine-light-needs-side: "#efece1"
-  alpine-light-needs-raised: "#fffdf6"
-  alpine-light-stopped-page: "#f0f4ee"
-  alpine-light-stopped-side: "#e1e9e2"
-  alpine-light-stopped-raised: "#f9fcf7"
-  alpine-light-hover: "rgb(21 53 46 / .05)"
-  alpine-light-current: "rgb(21 53 46 / .08)"
-  alpine-light-line: "rgb(21 53 46 / .12)"
-  alpine-light-text: "#15352e"
-  alpine-light-text-secondary: "#38554c"
-  alpine-light-text-muted: "#475e54"
-  alpine-light-water: "#247465"
-  alpine-light-light: "#854317"
-  alpine-light-done: "#2f6115"
-  alpine-light-action: "#185344"
-  alpine-light-action-text: "#fffef9"
-  alpine-light-action-hover: "#10362f"
-  alpine-light-field-line: "#728179"
-  # Base camp, the app
-  camp-stone-page: "#0f211d"
-  camp-stone-side: "#0b1a17"
-  camp-stone-raised: "#18302a"
-  camp-quiet-page: "#0f211d"
-  camp-quiet-side: "#0b1a17"
-  camp-quiet-raised: "#18302a"
-  camp-needs-page: "#0f211d"
-  camp-needs-side: "#0b1a17"
-  camp-needs-raised: "#18302a"
-  camp-stopped-page: "#0f211d"
-  camp-stopped-side: "#0b1a17"
-  camp-stopped-raised: "#18302a"
-  camp-stone-hover: "rgb(234 242 236 / 0.06)"
-  camp-stone-current: "rgb(234 242 236 / 0.1)"
-  camp-stone-line: "rgb(234 242 236 / 0.13)"
-  camp-text: "#eaf2ec"
-  camp-text-secondary: "#a9c2b7"
-  camp-text-muted: "#a9c2b7"
-  camp-water: "#7fcdb9"
-  camp-light: "#ff9f7c"
-  camp-done: "#8fce5c"
-  camp-action: "#bfe6cd"
-  camp-action-text: "#0f211d"
-  camp-action-hover: "#d9f3e2"
-  camp-field-line: "#7c968b"
-  camp-sky: "#16343c"
-  camp-scene-ground: "#0c2a23"
-  camp-needs-disc: "#f2683a"
-  camp-needs-disc-text: "#0c211b"
-  camp-light-working-page: "#f6f9f5"
-  camp-light-working-side: "#e6eee7"
-  camp-light-working-raised: "#ffffff"
-  camp-light-quiet-page: "#f6f9f5"
-  camp-light-quiet-side: "#e6eee7"
-  camp-light-quiet-raised: "#ffffff"
-  camp-light-needs-page: "#f6f9f5"
-  camp-light-needs-side: "#e6eee7"
-  camp-light-needs-raised: "#ffffff"
-  camp-light-stopped-page: "#f6f9f5"
-  camp-light-stopped-side: "#e6eee7"
-  camp-light-stopped-raised: "#ffffff"
-  camp-light-hover: "rgb(20 50 42 / 0.05)"
-  camp-light-current: "rgb(20 50 42 / 0.1)"
-  camp-light-line: "rgb(20 50 42 / 0.13)"
-  camp-light-text: "#14322a"
-  camp-light-text-secondary: "#456059"
-  camp-light-text-muted: "#456059"
-  camp-light-water: "#1c7365"
-  camp-light-light: "#a33710"
-  camp-light-done: "#2f6115"
-  camp-light-action: "#14513f"
-  camp-light-action-text: "#ffffff"
-  camp-light-action-hover: "#0d3e30"
-  camp-light-field-line: "#6b8278"
-  camp-light-sky: "#cfe5e4"
-  camp-light-scene-ground: "#10352e"
+  # Ashfall, the look without a choice
+  ashfall-dark-page: "#151413"
+  ashfall-dark-side: "#0e0d0d"
+  ashfall-dark-raised: "#22201e"
+  ashfall-dark-hover: "rgb(235 230 223 / 0.06)"
+  ashfall-dark-current: "rgb(235 230 223 / 0.1)"
+  ashfall-dark-line: "rgb(235 230 223 / 0.13)"
+  ashfall-dark-text: "#ebe6df"
+  ashfall-dark-text-secondary: "#b0a99f"
+  ashfall-dark-text-muted: "#aaa39a"
+  ashfall-dark-water: "#8fb3b0"
+  ashfall-dark-light: "#ff8a55"
+  ashfall-dark-done: "#a3b86c"
+  ashfall-dark-action: "#ebe6df"
+  ashfall-dark-action-text: "#151413"
+  ashfall-dark-action-hover: "#fffaf2"
+  ashfall-dark-field-line: "#827b73"
+  ashfall-dark-sky: "#3a2e28"
+  ashfall-dark-scene-ground: "#0a0909"
+  ashfall-dark-ground-text: "#ebe6df"
+  ashfall-dark-ground-muted: "#b0a99f"
+  ashfall-dark-needs-disc: "#ff6a2b"
+  ashfall-dark-needs-disc-text: "#150a05"
+  ashfall-light-page: "#f3f0ec"
+  ashfall-light-side: "#e6e1db"
+  ashfall-light-raised: "#fdfbf8"
+  ashfall-light-hover: "rgb(33 29 26 / 0.05)"
+  ashfall-light-current: "rgb(33 29 26 / 0.1)"
+  ashfall-light-line: "rgb(33 29 26 / 0.14)"
+  ashfall-light-text: "#211d1a"
+  ashfall-light-text-secondary: "#554d46"
+  ashfall-light-text-muted: "#5a524b"
+  ashfall-light-water: "#3a6b67"
+  ashfall-light-light: "#9c3508"
+  ashfall-light-done: "#435810"
+  ashfall-light-action: "#211d1a"
+  ashfall-light-action-text: "#fdfbf8"
+  ashfall-light-action-hover: "#3d3630"
+  ashfall-light-field-line: "#7d746b"
+  ashfall-light-sky: "#d9cfc5"
+  ashfall-light-scene-ground: "#211d1a"
+  ashfall-light-ground-text: "#ebe6df"
+  ashfall-light-ground-muted: "#b0a99f"
+  # Photocopy
+  photocopy-dark-page: "#0d0d0d"
+  photocopy-dark-side: "#000000"
+  photocopy-dark-raised: "#1d1d1c"
+  photocopy-dark-hover: "rgb(242 239 230 / 0.07)"
+  photocopy-dark-current: "rgb(242 239 230 / 0.12)"
+  photocopy-dark-line: "rgb(242 239 230 / 0.2)"
+  photocopy-dark-text: "#f2efe6"
+  photocopy-dark-text-secondary: "#b1aea5"
+  photocopy-dark-text-muted: "#a8a59c"
+  photocopy-dark-water: "#f2efe6"
+  photocopy-dark-light: "#ff7e74"
+  photocopy-dark-done: "#f2efe6"
+  photocopy-dark-action: "#f2efe6"
+  photocopy-dark-action-text: "#0d0d0d"
+  photocopy-dark-action-hover: "#ffffff"
+  photocopy-dark-field-line: "#85827a"
+  photocopy-dark-sky: "#141414"
+  photocopy-dark-scene-ground: "#000000"
+  photocopy-dark-ground-text: "#f2efe6"
+  photocopy-dark-ground-muted: "#b1aea5"
+  photocopy-dark-needs-disc: "#ff3b2f"
+  photocopy-dark-needs-disc-text: "#0d0000"
+  photocopy-light-page: "#f4f2ec"
+  photocopy-light-side: "#e6e3da"
+  photocopy-light-raised: "#fffefa"
+  photocopy-light-hover: "rgb(13 13 13 / 0.06)"
+  photocopy-light-current: "rgb(13 13 13 / 0.11)"
+  photocopy-light-line: "rgb(13 13 13 / 0.22)"
+  photocopy-light-text: "#0d0d0d"
+  photocopy-light-text-secondary: "#45433e"
+  photocopy-light-text-muted: "#4d4b45"
+  photocopy-light-water: "#0d0d0d"
+  photocopy-light-light: "#a1120a"
+  photocopy-light-done: "#0d0d0d"
+  photocopy-light-action: "#0d0d0d"
+  photocopy-light-action-text: "#f4f2ec"
+  photocopy-light-action-hover: "#33312d"
+  photocopy-light-field-line: "#77746b"
+  photocopy-light-sky: "#e9e6dc"
+  photocopy-light-scene-ground: "#0d0d0d"
+  photocopy-light-ground-text: "#f2efe6"
+  photocopy-light-ground-muted: "#b1aea5"
 typography:
   title:
-    fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(36px, 3.4vw, 48px)"
-    fontWeight: 500
-    lineHeight: 1.09
-    letterSpacing: "-0.04em"
-  site-display:
-    fontFamily: "Newsreader, Georgia, serif"
-    fontSize: "clamp(48px, 6.95vw, 102px)"
-    fontWeight: 500
-    lineHeight: 0.98
-    letterSpacing: "-0.045em"
+    fontFamily: "Bricolage Grotesque, Figtree, system-ui, sans-serif"
+    fontSize: "34px"
+    fontWeight: 600
+    lineHeight: 1.12
+    letterSpacing: "-0.012em"
+  title-photocopy:
+    fontFamily: "Anton, Figtree, system-ui, sans-serif"
+    fontSize: "34px"
+    fontWeight: 600
+    lineHeight: 1.12
+    letterSpacing: "0.005em"
   body:
     fontFamily: "Figtree, system-ui, sans-serif"
     fontSize: "15px"
@@ -207,10 +121,12 @@ typography:
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.5
+# Photocopy has no round corner but the agents' own.
 rounded:
-  control: "7px"
-  card: "8px"
+  control: "8px"
+  card: "12px"
   input: "10px"
+  scene: "14px"
   site-shot: "10px"
   agent: "50%"
 spacing:
@@ -219,49 +135,49 @@ spacing:
   md: "16px"
   lg: "24px"
   xl: "44px"
-  sidebar: "232px"
+  sidebar: "256px"
   column: "760px"
 motion:
   fast: "150ms cubic-bezier(0.16, 1, 0.3, 1)"
   base: "220ms cubic-bezier(0.16, 1, 0.3, 1)"
 components:
   button-main:
-    backgroundColor: "{colors.action}"
-    textColor: "{colors.action-text}"
+    backgroundColor: "{colors.ashfall-dark-action}"
+    textColor: "{colors.ashfall-dark-action-text}"
     rounded: "{rounded.control}"
     height: "34px"
     padding: "0 14px"
   button-main-hover:
-    backgroundColor: "{colors.action-hover}"
+    backgroundColor: "{colors.ashfall-dark-action-hover}"
   button-outline:
-    textColor: "{colors.text}"
+    textColor: "{colors.ashfall-dark-text}"
     rounded: "{rounded.control}"
     height: "34px"
     padding: "0 14px"
   button-plain:
-    textColor: "{colors.text-secondary}"
+    textColor: "{colors.ashfall-dark-text-secondary}"
     rounded: "{rounded.control}"
     height: "34px"
     padding: "0 9px"
   card:
-    backgroundColor: "{colors.stone-raised}"
+    backgroundColor: "{colors.ashfall-dark-raised}"
     rounded: "{rounded.card}"
     padding: "13px 14px 13px 16px"
   write-box:
-    backgroundColor: "{colors.stone-raised}"
-    textColor: "{colors.text}"
+    backgroundColor: "{colors.ashfall-dark-raised}"
+    textColor: "{colors.ashfall-dark-text}"
     rounded: "{rounded.input}"
     height: "48px"
   nav-item:
-    textColor: "{colors.pine-text}"
+    textColor: "{colors.ashfall-dark-text}"
     rounded: "{rounded.control}"
     height: "34px"
   nav-item-current:
-    backgroundColor: "{colors.pine-current}"
-    textColor: "{colors.pine-text}"
+    backgroundColor: "{colors.ashfall-dark-current}"
+    textColor: "{colors.ashfall-dark-text}"
   agent-face:
-    backgroundColor: "{colors.stone-raised}"
-    textColor: "{colors.text-secondary}"
+    backgroundColor: "{colors.ashfall-dark-raised}"
+    textColor: "{colors.ashfall-dark-text-secondary}"
     rounded: "{rounded.agent}"
     size: "26px"
 ---
@@ -270,9 +186,12 @@ components:
 
 ## Overview
 
-The app and the website have one look, **base camp** (`data-design="camp"`, plan 56): pale green or deep pine pages, white or pine cards with 14 to 20 px corners, Gabarito for titles, and the ridge as the place where the team stands. Light and dark are the same design. Settings → General → Appearance in the app and a button in the website's top bar choose between them, or they follow the system.
+The app, the website and the phone apps have two looks, each in light and dark:
 
-**Classic** and **Alpine**, the looks before it, are still in the frontmatter and the tokens, and nothing uses them any more. The component and type examples in the frontmatter describe Alpine. Each origin stores its own choice in the browser.
+- **Ashfall**, the first one, without an attribute: the mountains after the fire. Charcoal and warm ash, corners of 8 to 14 px, Bricolage Grotesque for titles, grain in the sky, and an ember behind smoke for a sun.
+- **Photocopy** (`data-design="photocopy"`): a flyer from a dying copier. Black, bone and one red, no round corner, Anton for titles, and mountains and a sun made of printed dots. The team is black and white, and only who needs the owner is printed in red.
+
+They have the same screens, words and layout, and differ only in tokens, `design/landscape.css` and `design/art/`. Settings → General → Appearance chooses in the app, and two buttons in the website's top bar. Each browser and each phone keeps its own choice. The terminal app and the desktop app's setup window have Ashfall. A look that is gone (`alpine`) counts as Ashfall.
 
 The app opens on **Today**: a sentence that says the state, the team in the landscape, then what needs the owner. The page has the same colour whatever the agents do. The sun says it.
 
@@ -283,17 +202,17 @@ When a choice changes, a circle of squares expands from the button across the vi
 - **The sun** (`needs-disc`, and the disc in the landscape) is the app's one signal: something needs the owner. It is never decoration, and a number or words always stand with it.
 - **Light** is the text colour for the same work that needs the owner, such as a pending approval, a hold or an unseen failure. State the need in words too.
 - **Water** marks running work through dots and the running line. Use a text token for its label.
-- **Done** is the green of a finished thread in Chats: its line, its dot and its word. Nothing else is green.
-- **Pine** is the ground under the team on Today, with `pine-text` and `pine-muted` on it. Names never lie on the hills, where their contrast is too low. The website uses the ground (`scene-ground`) under its first screen and for its footer.
+- **Done** is a finished thread in Chats: its line, its dot and its word. It is green in Ashfall, and nothing else is. In Photocopy it is the text colour, as water is.
+- **The ground** (`scene-ground`) is dark in light and dark, with `ground-text` and `ground-muted` on it. Names never lie on the hills, where their contrast is too low. The website uses the ground under its first screen and for its footer.
 - **On the website** the same rule holds: the sun is up in a landscape only while one of the sample team waits for an answer.
-- **Surfaces** use the state tokens above. Reserve the raised surface for grouped work and forms. Main actions use the action, action-text and action-hover tokens.
-- **Contrast** is checked by `pnpm --dir design check` for each theme, state and surface, including current rows. Text needs at least 4.5 to 1, field outlines and status marks at least 3 to 1.
+- **Surfaces** are `page`, `side` and `raised`, the same whatever the agents do. Reserve the raised surface for grouped work and forms. Main actions use the action, action-text and action-hover tokens.
+- **Contrast** is checked by `pnpm --dir design check` for each look, theme and surface, including current rows. Text needs at least 4.5 to 1, field outlines and status marks at least 3 to 1.
 
-Keep successes and read failures in plain text, with one exception: a finished thread is green. Use an icon and words to distinguish them. Destructive actions use an outline button and confirmation. Respect reduced motion and keep the state readable with all motion stopped.
+Keep successes and read failures in plain text, with one exception: a finished thread has the done colour. Use an icon and words to distinguish them. Destructive actions use an outline button and confirmation. Respect reduced motion and keep the state readable with all motion stopped.
 
 ## Typography
 
-Gabarito 600 sets titles: 34 to 38 px for a screen of the app (28 px on a phone), 16 to 21 px for groups and cards. On the website the headline is 38 to 76 px and section titles 34 to 48 px. Figtree 400 at 15 px carries body text, with 650 for row titles and 13 px for supporting details. Use tabular figures for times and costs. IBM Plex Mono sets code, commands, logs and short labels. The fonts are self-hosted WOFF2 files under the SIL Open Font License.
+Bricolage Grotesque sets the titles of Ashfall and Anton those of Photocopy, each cut to one weight so that no browser thickens it: 34 to 38 px for a screen of the app (28 px on a phone), 16 to 21 px for groups and cards. On the website the headline is 38 to 76 px and section titles 34 to 48 px. Figtree 400 at 15 px carries body text, with 650 for row titles and 13 px for supporting details. Use tabular figures for times and costs. IBM Plex Mono sets code, commands, logs and short labels. Letter spacing of a title is `--title-spacing`. The fonts are self-hosted WOFF2 files under the SIL Open Font License.
 
 ## Layout
 
@@ -307,11 +226,11 @@ Gabarito 600 sets titles: 34 to 38 px for a screen of the app (28 px on a phone)
 
 ## Elevation & Depth
 
-Keep controls and panels flat, one step of surface colour apart. Only what needs the owner, and today in the week, have a soft shadow. Confine landscape texture to the illustrations.
+Keep controls and panels flat, one step of surface colour apart. Only what needs the owner, and today in the week, have a soft shadow. Photocopy has no shadow at all. Confine grain and dots to the landscape.
 
 ## Shapes
 
-- The corners are the `camp` tokens: controls, fields, cards, and the largest for the landscape and the first need.
+- The corners are tokens: controls, fields, cards, and the largest for the landscape and the first need. Photocopy sets them all to 0, so never write a corner in pixels without `min(var(--rounded-control), …)`.
 - **Agents are the only soft things**: their characters have fur and no edge. Status dots are small circles.
 - The mark is two peaks holding a dot.
 
@@ -336,10 +255,10 @@ In a dialog and in the New agent steps a field has no box. Its text stands on a 
 
 ### Dialogs
 
-Every dialog is one ticket (`web/src/components/Sheet.tsx`, `ticket.tsx`, `web/src/styles/ticket.css`), 430 px wide, or 560 px for browsing. From the top: the ridge, a Newsreader title at 27 px, what it is about, a dotted tear line with a round notch at each edge, and the decision on the stub.
+Every dialog is one ticket (`web/src/components/Sheet.tsx`, `ticket.tsx`, `web/src/styles/ticket.css`), 430 px wide, or 560 px for browsing. From the top: the ridge, a title at 27 px, what it is about, a dotted tear line with a round notch at each edge, and the decision on the stub.
 
-- **Paper:** Classic uses the theme's own raised surface, with the ridge toned by `--ridge-filter`. Alpine uses pine in light and dark, with the ridge in colour under `pine-sky`.
-- **The picture follows the stakes:** tall for the first start, normal for most, lower and without the sun for stopping, deleting, removing, archiving, revoking or discarding (in Alpine also greyed, under `pine-sky-calm`). It shrinks on a short screen and goes when a keyboard is open.
+- **Paper:** the raised surface of the look, with its mountains under its sky.
+- **The picture follows the stakes:** tall for the first start, normal for most, lower and without the sun for stopping, deleting, removing, archiving, revoking or discarding, under a paler sky. It shrinks on a short screen and goes when a keyboard is open.
 - **An approval** has the agent's own words as its title, and under it, in the app's words, what kind of request it is.
 - **Facts** are lines: label, dotted leader, value. A sentence goes under its label.
 - **The stub** has the way out on the left, then other actions, then the main button on the right. There is no close button in a corner. A destructive action is an outline button. Why something failed is said above the buttons.
@@ -363,7 +282,7 @@ One setting is one line (`SettingLine`): its name, what it does in a sentence, a
 
 ### Agent faces (signature)
 
-Every agent is a small fuzzy character with a shape and a colour of its own (`web/src/components/character/`), drawn on a canvas and the same on every screen. It acts out what the agent does, with something in its paws where that helps: it reads a book, looks through a magnifying glass, writes, types, talks to another bot, waves with a question mark when it needs the owner, jumps when it is done, cries when it failed, pants beside an empty battery when its usage is used up, holds an empty purse when its budget is, and sleeps when it is paused. There are no rings. The words beside it always say the same, so the character is hidden from screen readers. Its fur colours belong to the characters and never mean a state.
+Every agent is a small fuzzy character with a shape and a colour of its own (`web/src/components/character/`), drawn on a canvas and the same on every screen. It acts out what the agent does, with something in its paws where that helps: it reads a book, looks through a magnifying glass, writes, types, talks to another bot, waves with a question mark when it needs the owner, jumps when it is done, cries when it failed, pants beside an empty battery when its usage is used up, holds an empty purse when its budget is, and sleeps when it is paused. There are no rings. The words beside it always say the same, so the character is hidden from screen readers. Its fur colours belong to the characters and never mean a state. A look puts its own coat over them (`--fur`): a little faded in Ashfall, black and white in Photocopy, and red there while it needs the owner. Where a colour is chosen it is shown as it is.
 
 A character stands in a place of 22 to 48 px, or larger on Today, and is drawn about half as large again, so ears and paws go over the edge. Calm ones move less often, none moves off screen or in a hidden tab, and with reduced motion each stands still in its pose. For a team, or somebody who is not known any more, there is a circle with an initial. Next to the face, in the sidebar, one line says what the agent is doing (the wording is listed in `plan/07` §3). It is cut to one line with an ellipsis; the full line is on the agent's page.
 
@@ -371,11 +290,11 @@ A team and everyone in it stand in one dotted outline (`.team-box`: 1.5 px, `fie
 
 ### Thread lines (signature)
 
-In Chats a bot's threads hang under it. One dotted main line runs from the face down to the last thread, and a short dotted branch goes off to each. The main line moves in water while any of the threads works, and is grey and still otherwise. A branch has its thread's colour: water, moving toward the thread, while it works; amber when it needs the owner or failed; green when it is done; grey when it was stopped, waits or was not sent. The word stands beside every thread, and with reduced motion the dots stand still. Rows are 22 px on a computer and 28 px on a phone (`PRODUCT.md`, "Accessibility & Inclusion").
+In Chats a bot's threads hang under it. One dotted main line runs from the face down to the last thread, and a short dotted branch goes off to each. The main line moves in water while any of the threads works, and is grey and still otherwise. A branch has its thread's colour: water, moving toward the thread, while it works; the light when it needs the owner or failed; the done colour when it is done; grey when it was stopped, waits or was not sent. The word stands beside every thread, and with reduced motion the dots stand still. Rows are 22 px on a computer and 28 px on a phone (`PRODUCT.md`, "Accessibility & Inclusion").
 
 ### What happened (signature)
 
-A task's history is told in passages with times: what was said (by the owner, by an agent), and under each thing an agent said, what it did until it spoke again, folded into one line ("Read 3 files and searched the code.") that opens in place. A step that failed is never folded: it is its own line with the warning icon. The one thing that matters now is not in the list: it is the lead, directly under the title and the line of facts. The lead is the live step with a water dot while a run goes, the request when one waits (amber), the agent's answer when it finished, and why with what to do next when it failed. One run's page tells the same passages for that run alone. "Show the raw log" is one link away: what the agent said and each call, one line each, a call and its result on the same line. The process, the session and the usage lines are not lines of the log; they are under Technical details and in the line of facts.
+A task's history is told in passages with times: what was said (by the owner, by an agent), and under each thing an agent said, what it did until it spoke again, folded into one line ("Read 3 files and searched the code.") that opens in place. A step that failed is never folded: it is its own line with the warning icon. The one thing that matters now is not in the list: it is the lead, directly under the title and the line of facts. The lead is the live step with a water dot while a run goes, the request when one waits (light), the agent's answer when it finished, and why with what to do next when it failed. One run's page tells the same passages for that run alone. "Show the raw log" is one link away: what the agent said and each call, one line each, a call and its result on the same line. The process, the session and the usage lines are not lines of the log; they are under Technical details and in the line of facts.
 
 ## Do's and Don'ts
 
@@ -383,15 +302,15 @@ A task's history is told in passages with times: what was said (by the owner, by
 
 - **Do** say every state in words as well as colour.
 - **Do** keep one main button per screen.
-- **Do** measure contrast against the surface text actually sits on, in every agents' state.
+- **Do** measure contrast against the surface text actually sits on, in both looks, light and dark.
 - **Do** ship fonts, icons and images as files from the same address (the hosted app's policy forbids anything else).
 - **Do** use Lucide icons at 17 px with a 1.75 stroke, installed with the code (never fetched from an icon service).
 
 ### Don't:
 
-- **Don't** use amber for anything that does not need the owner.
-- **Don't** use green for anything but a finished thread.
+- **Don't** use the light or the sun for anything that does not need the owner.
+- **Don't** use the done colour for anything but a finished thread.
 - **Don't** add glass, glow, shadows or textures to controls.
 - **Don't** build dashboards of many panels, or tables of raw data on a main screen.
 - **Don't** use a coloured stripe as the only signal on a card.
-- **Don't** make the state tints or the motion stronger.
+- **Don't** make the motion stronger.

@@ -1,0 +1,102 @@
+/*
+ * The landscape of each look: the sky, the mountains and the sun, for the app, the website and the
+ * desktop app's setup window. Where they stand and how large they are is for the page to say.
+ */
+
+/* ---------- The sky ---------- */
+/* Ashfall: smoke. */
+.land-sky {
+  background: linear-gradient(color-mix(in srgb, var(--page) 78%, var(--sky)), var(--sky));
+}
+/* Photocopy: the dots of the drum. */
+:root[data-design="photocopy"] .land-sky {
+  background: radial-gradient(circle, color-mix(in srgb, var(--text) 17%, var(--sky)) 0.7px, transparent 1.1px) 0 0 / 5px 5px var(--sky);
+}
+.land-sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("./art/grain.webp");
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ---------- The mountains ---------- */
+.land-art {
+  background-image: url("./art/ashfall-dark.webp");
+}
+:root[data-design="photocopy"] .land-art {
+  background-image: url("./art/photocopy-dark.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .land-art {
+    background-image: url("./art/ashfall-light.webp");
+  }
+  :root[data-design="photocopy"]:not([data-theme="dark"]) .land-art {
+    background-image: url("./art/photocopy-light.webp");
+  }
+}
+:root[data-theme="light"] .land-art {
+  background-image: url("./art/ashfall-light.webp");
+}
+:root[data-design="photocopy"][data-theme="light"] .land-art {
+  background-image: url("./art/photocopy-light.webp");
+}
+/* In a dialog's picture. */
+.land-small::before {
+  background-image: url("./art/ashfall-dark-small.webp");
+}
+:root[data-design="photocopy"] .land-small::before {
+  background-image: url("./art/photocopy-dark-small.webp");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .land-small::before {
+    background-image: url("./art/ashfall-light-small.webp");
+  }
+  :root[data-design="photocopy"]:not([data-theme="dark"]) .land-small::before {
+    background-image: url("./art/photocopy-light-small.webp");
+  }
+}
+:root[data-theme="light"] .land-small::before {
+  background-image: url("./art/ashfall-light-small.webp");
+}
+:root[data-design="photocopy"][data-theme="light"] .land-small::before {
+  background-image: url("./art/photocopy-light-small.webp");
+}
+
+/* ---------- The sun ---------- */
+/* An ember behind thin smoke. It glows only while it is up. */
+.land-sun {
+  border-radius: 50%;
+  background: var(--needs-disc);
+}
+.land-sun::after {
+  content: "";
+  position: absolute;
+  inset: 0 -60%;
+  background:
+    linear-gradient(var(--sky) 0 0) 18% 30% / 58% 2.5%,
+    linear-gradient(var(--sky) 0 0) 74% 47% / 66% 4%,
+    linear-gradient(var(--sky) 0 0) 30% 58% / 46% 2%,
+    linear-gradient(var(--sky) 0 0) 62% 71% / 74% 5%;
+  background-repeat: no-repeat;
+  rotate: -3deg;
+  opacity: 0.62;
+  mask: radial-gradient(closest-side, black 30%, transparent);
+}
+.land-sun:where([data-up], [data-sun] *) {
+  box-shadow: 0 0 130px 60px color-mix(in srgb, var(--needs-disc) 30%, transparent);
+}
+/* Printed: dots that touch, cut to a circle. */
+:root[data-design="photocopy"] .land-sun {
+  background: var(--needs-disc);
+  box-shadow: none;
+  mask:
+    radial-gradient(circle, black 56%, transparent 66%) 0 0 / 4px 4px,
+    radial-gradient(closest-side, black 97%, transparent);
+  mask-composite: intersect;
+}
+:root[data-design="photocopy"] .land-sun::after {
+  content: none;
+}

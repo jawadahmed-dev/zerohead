@@ -3002,7 +3002,7 @@ mod tests {
         let mut tc = Terminal::new(TestBackend::new(120, 40)).unwrap();
         tc.draw(|frame| render(frame, &app, 190_000, ColorMode::TrueColor))
             .unwrap();
-        let water = ratatui::style::Color::Rgb(0x9f, 0xcd, 0xc4);
+        let water = ratatui::style::Color::Rgb(0x8f, 0xb3, 0xb0);
         let buf = tc.backend().buffer();
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -3382,7 +3382,7 @@ mod tests {
         terminal
             .draw(|frame| render(frame, app, 190_000, ColorMode::TrueColor))
             .unwrap();
-        let water = ratatui::style::Color::Rgb(0x9f, 0xcd, 0xc4);
+        let water = ratatui::style::Color::Rgb(0x8f, 0xb3, 0xb0);
         let buf = terminal.backend().buffer();
         for y in 0..buf.area.height {
             for x in 0..buf.area.width {
@@ -6143,7 +6143,7 @@ mod tests {
             ],
             &["credential saved", "127.0.0.1:9"],
         );
-        let light = ratatui::style::Color::Rgb(0xe9, 0xa4, 0x3e);
+        let light = ratatui::style::Color::Rgb(0xff, 0x8a, 0x55);
         let expired = cells_of(&app, "Composio  ·", "Sign-in expired");
         assert!(expired.iter().all(|c| c.fg == light), "{expired:?}");
         let connected = cells_of(&app, "Composio  ·  Connected", "Connected");
@@ -6201,7 +6201,7 @@ mod tests {
             ComposioAccountStatus::Expired,
         )]);
         app.connectors.open = Some(ConnectorId::from("k1"));
-        let light = ratatui::style::Color::Rgb(0xe9, 0xa4, 0x3e);
+        let light = ratatui::style::Color::Rgb(0xff, 0x8a, 0x55);
         let banner = cells_of(&app, "Your sign-in for Gmail", "Your sign-in");
         assert!(banner.iter().all(|c| c.fg != light), "{banner:?}");
     }

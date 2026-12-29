@@ -167,7 +167,7 @@
 .chat-owner .attachment-gallery:first-child {
   margin-top: 0;
 }
-/* The Alpine owner bubble uses pine, but its media cards have the raised surface. */
+/* The owner's bubble has a colour of its own, but its media cards have the raised surface. */
 .chat-owner .attachment-gallery {
   color: var(--text);
   --text-muted: var(--text-secondary);

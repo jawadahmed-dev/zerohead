@@ -287,7 +287,7 @@
   font-weight: 400;
   font-size: clamp(30px, 4.5vw, 38px);
   line-height: 1.12;
-  letter-spacing: -0.02em;
+  letter-spacing: var(--title-spacing);
   color: var(--text);
   text-wrap: balance;
 }
@@ -1033,7 +1033,7 @@ of them the default. The tick box mirrors `.tick-box` of the agent's lines (`tea
   width: 34px;
   height: 20px;
   border: 1px solid var(--field-line);
-  border-radius: 10px;
+  border-radius: var(--rounded-input);
   transition:
     background-color var(--motion-fast),
     border-color var(--motion-fast);
