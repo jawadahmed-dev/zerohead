@@ -27,13 +27,14 @@ pub fn new_recovery_code() -> Zeroizing<String> {
     code
 }
 
-/// What was typed, as the code was written: any case, any spaces and dashes, and the letters that
+/// What was typed, as the code was written: any case, any white space and dashes, and the letters that
 /// people read for a digit.
 fn normal(typed: &str) -> Option<Zeroizing<String>> {
     let mut code = Zeroizing::new(String::with_capacity(LENGTH));
     for letter in typed.chars() {
         let letter = match letter.to_ascii_uppercase() {
-            ' ' | '-' => continue,
+            '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' => continue,
+            letter if letter.is_whitespace() => continue,
             'O' => '0',
             'I' | 'L' => '1',
             letter => letter,

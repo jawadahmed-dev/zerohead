@@ -7,6 +7,7 @@ use crate::Refusal;
 use crate::entry::{DeviceRecord, Hash, HostRecord, KeyId, Reader, Writer};
 use sha2::{Digest, Sha256};
 
+const MAX_OFFER: usize = 2048;
 const COMMIT: &[u8] = b"zerohead-approve-v1-commit\0";
 const NUMBER: &[u8] = b"zerohead-approve-v1-number\0";
 
@@ -34,6 +35,9 @@ impl Offer {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self, Refusal> {
+        if bytes.len() > MAX_OFFER {
+            return Err(Refusal::Malformed);
+        }
         let mut input = Reader(bytes);
         match input.byte()? {
             1 => {}

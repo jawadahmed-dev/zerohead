@@ -67,6 +67,8 @@ describe("the trust list says what crates/trust says", () => {
     const { device, host } = await parseOffer(offer);
     expect((device ?? host)!.platform).toMatch(/^(android|windows)$/);
     await expect(parseOffer(new Uint8Array([1, 0, 0]))).rejects.toThrow("malformed");
+    await expect(parseOffer(new Uint8Array(2049).fill(2))).rejects.toThrow("malformed");
+    await expect(commitment(offer, new Uint8Array(31))).rejects.toThrow("malformed");
     await expect(parseOffer(new Uint8Array([...offer, 0]))).rejects.toThrow("malformed");
     await expect(parseOffer(new Uint8Array([2, ...offer.slice(1)]))).rejects.toThrow("newer");
   });

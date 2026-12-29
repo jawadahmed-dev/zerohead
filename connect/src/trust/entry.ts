@@ -76,6 +76,7 @@ const VERSION = 1;
 const SIGNATURE = 64;
 const MAX_ENTRY = 8192;
 const MAX_TEXT = 128;
+const MAX_OFFER = 2048;
 
 export async function parseEntry(bytes: Uint8Array): Promise<Entry> {
   if (bytes.length > MAX_ENTRY || bytes.length <= SIGNATURE) throw new TrustError("malformed");
@@ -152,19 +153,24 @@ async function readBody(kind: number, input: Reader): Promise<Body> {
 
 export async function checkSignature(entry: Entry, signKey: Hex): Promise<void> {
   const raw = Uint8Array.from(signKey.match(/../g)!, (pair) => Number.parseInt(pair, 16));
-  const key = await crypto.subtle.importKey(
-    "raw",
-    raw,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["verify"],
-  );
-  const good = await crypto.subtle.verify(
-    { name: "ECDSA", hash: "SHA-256" },
-    key,
-    toArrayBuffer(entry.signature),
-    toArrayBuffer(entry.message),
-  );
+  let good = false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      raw,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    good = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      toArrayBuffer(entry.signature),
+      toArrayBuffer(entry.message),
+    );
+  } catch {
+    // A runtime may throw for numbers that can be no signature. That is a wrong one, too.
+  }
   if (!good) throw new TrustError("bad_signature");
 }
 
@@ -175,6 +181,7 @@ export interface Offer {
 }
 
 export async function parseOffer(bytes: Uint8Array): Promise<Offer> {
+  if (bytes.length > MAX_OFFER) throw new TrustError("malformed");
   const input = new Reader(bytes);
   const version = input.byte();
   if (version === 0) throw new TrustError("malformed");
@@ -188,6 +195,7 @@ export async function parseOffer(bytes: Uint8Array): Promise<Offer> {
 
 /** What a new device sends before anything else, so that it cannot choose its keys later. */
 export async function commitment(offer: Uint8Array, random: Uint8Array): Promise<Hex> {
+  if (random.length !== 32) throw new TrustError("malformed");
   const label = new TextEncoder().encode("zerohead-approve-v1-commit\0");
   const all = new Uint8Array(label.length + random.length + offer.length);
   all.set(label);
