@@ -10,13 +10,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import app.zerohead.mobile.data.SearchChanges
+import app.zerohead.mobile.data.rememberLive
+import app.zerohead.mobile.data.search
 import app.zerohead.mobile.data.uiBlocks
+import app.zerohead.mobile.lib.PLAN_CHANGED
+import app.zerohead.mobile.lib.ProposalNames
 import app.zerohead.mobile.lib.capitalize
+import app.zerohead.mobile.lib.describeStep
+import app.zerohead.mobile.lib.planDrift
+import app.zerohead.mobile.lib.planMessages
+import app.zerohead.mobile.lib.planResult
 import app.zerohead.mobile.lib.taskLabel
 import app.zerohead.mobile.lib.taskStatus
 import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.UiBlock
 import app.zerohead.mobile.parts.Actions
+import app.zerohead.mobile.parts.Alert
+import app.zerohead.mobile.parts.AlertTone
 import app.zerohead.mobile.parts.Check
 import app.zerohead.mobile.parts.Choice
 import app.zerohead.mobile.parts.Exact
@@ -30,6 +41,7 @@ import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
 import app.zerohead.mobile.parts.PlainButton
 import app.zerohead.mobile.parts.Raised
+import app.zerohead.mobile.parts.Text
 import app.zerohead.mobile.parts.TextLink
 import app.zerohead.mobile.parts.Trouble
 import app.zerohead.mobile.parts.rememberWork
@@ -37,6 +49,7 @@ import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.screens.team.AgentRoute
 import app.zerohead.mobile.screens.work.RoutineRoute
 import app.zerohead.mobile.shell.Here
+import app.zerohead.mobile.theme.Zh
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -56,8 +69,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
                         when (block.kind) {
                             "decision_card" -> DecisionBlock(here, block, old)
                             "action_proposal" -> ProposalBlock(here, block)
-                            "entity_snapshot" -> SnapshotBlock(here, block.payload)
-                            "metric_table" -> MetricBlock(block.payload)
+                            "entity_snapshot", "metric_table" -> ReadBlock(here, block.kind, block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
                             else -> Note("This app cannot show this card.")
                         }
@@ -68,14 +80,76 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
     }
 }
 
-private fun JsonObject.objects(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+internal fun JsonObject.objects(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 private fun JsonObject.array(key: String): List<JsonElement> = (this[key] as? JsonArray).orEmpty()
-private fun JsonElement.words(): String = when (this) {
+internal fun JsonElement.words(): String = when (this) {
     is JsonObject -> entries.joinToString("\n") { (label, value) -> "${capitalize(label.replace('_', ' '))}: ${value.words()}" }
     is JsonArray -> joinToString("\n") { it.words() }
     is JsonPrimitive -> contentOrNull ?: "—"
 }
 private fun UiBlock.canChange(here: Here) = status == "active" && companyId == here.company.id
+
+/** A card that is only read. False when this app does not know its kind. */
+@Composable
+internal fun ReadBlock(here: Here, kind: String, payload: JsonObject): Boolean {
+    when (kind) {
+        "entity_snapshot" -> SnapshotBlock(here, payload)
+        "metric_table" -> MetricBlock(payload)
+        else -> return false
+    }
+    return true
+}
+
+/** The names a plan's steps are said with. The routines are asked for only when a step is about one. */
+@Composable
+private fun rememberNames(here: Here, steps: List<JsonObject>): ProposalNames {
+    val all = here.all
+    val asks = steps.any { it.text("op") == "toggle_routine" }
+    val routines = rememberLive(here.computer, here.key("plan/routines"), SearchChanges::routines, ask = asks) { here.api.search.routines() }
+    return ProposalNames(
+        all.agentList.associate { it.id to it.name }, all.teams.value.orEmpty().associate { it.id to it.name },
+        all.tasks.value.orEmpty().associate { it.id to "#${it.number} ${it.title}" }, routines.value.orEmpty().associate { it.id to it.title },
+        all.connectors.value.orEmpty().associate { it.id to it.name }, all.projects.value.orEmpty().associate { it.id to it.name },
+    )
+}
+
+/**
+ * What a plan would do, step by step, with every word that would go into the company. [onCheck] is
+ * null when it is only read. A step this app does not know is shown as it came.
+ */
+@Composable
+internal fun PlanSteps(here: Here, steps: List<JsonObject>, checked: Set<Int>, enabled: Boolean, onCheck: ((Int, Boolean) -> Unit)?) {
+    val names = rememberNames(here, steps)
+    for ((at, step) in steps.withIndex()) {
+        val said = describeStep(step, names)
+        val label = said?.summary ?: capitalize(step.text("op").orEmpty().replace('_', ' ')).ifEmpty { "Step ${at + 1}" }
+        if (onCheck != null) Check(label, at in checked, { onCheck(at, it) }, hint = said?.detail, enabled = enabled)
+        else {
+            Text(label, style = Zh.type.strong)
+            said?.detail?.let { Note(it) }
+        }
+        if (said == null) Facts(step.filterKeys { it != "op" }.map { (name, value) -> Fact(capitalize(name.replace('_', ' ')), value.words(), long = true) })
+        for (text in said?.texts.orEmpty()) {
+            Note(text.label)
+            Exact(text.value.ifEmpty { if (text.clears) "(empty — clears existing)" else "(empty)" })
+        }
+    }
+}
+
+/** Why a plan was not carried out as it stands. */
+@Composable
+internal fun PlanChanged(drift: JsonElement?) {
+    Alert((listOf(PLAN_CHANGED) + planDrift(drift)).joinToString("\n"), tone = AlertTone.WARNING)
+}
+
+/** What became of a plan, and what a step said about it. */
+@Composable
+internal fun PlanResult(result: JsonObject?) {
+    Note(planResult(result))
+    planMessages(result).forEach { Note(it) }
+}
+
+internal fun applyWords(count: Int, anyway: Boolean = false) = "Apply $count ${if (count == 1) "change" else "changes"}${if (anyway) " anyway" else ""}"
 
 @Composable
 private fun CardTitle(payload: JsonObject, fallback: String) = Label(payload.text("title") ?: fallback)
@@ -214,20 +288,15 @@ private fun ProposalBlock(here: Here, block: UiBlock) {
     val active = block.canChange(here) && settled == null && !dismissed
     CardTitle(payload, "Proposed actions")
     payload.text("rationale")?.let { Note(it) }
-    for ((index, op) in operations.withIndex()) {
-        val label = capitalize(op.text("op").orEmpty().replace('_', ' '))
-        if (active) Check(label, index in checked, {
-            checked = if (it) checked + index else checked - index
-            drift = null
-        }, enabled = !work.busy) else Label(label)
-        Facts(op.filterKeys { it != "op" }.map { (name, value) -> Fact(capitalize(name.replace('_', ' ')), value.words(), long = true) })
-    }
+    PlanSteps(here, operations, checked, !work.busy, if (!active) null else ({ at, on ->
+        checked = if (on) checked + at else checked - at
+        drift = null
+    }))
     for (note in payload.array("impact_notes")) Note(note.words())
     if (!active) {
-        val resolution = settled?.get("block") as? JsonObject
-        val result = (resolution?.get("resolution") as? JsonObject)?.get("result") ?: block.resolution?.get("result")
-        Note(if (dismissed) "Dismissed" else resolution?.text("status")?.let(::capitalize) ?: capitalize(block.status))
-        result?.let { Exact(it.words()) }
+        val now = settled?.get("block") as? JsonObject
+        val result = ((now?.get("resolution") as? JsonObject) ?: block.resolution)?.get("result") as? JsonObject
+        if (dismissed) Note("Dismissed") else if (result != null) PlanResult(result) else Note(capitalize(now?.text("status") ?: block.status))
         return
     }
     fun apply(force: Boolean) = work.run {
@@ -240,12 +309,9 @@ private fun ProposalBlock(here: Here, block: UiBlock) {
             here.all.approvals.refresh()
         }
     }
-    drift?.let {
-        Note("Some of the proposed changes are out of date.")
-        Exact(it.words())
-    }
+    drift?.let { PlanChanged(it) }
     Actions {
-        MainButton(if (drift == null) "Apply selected changes" else "Apply anyway", enabled = !work.busy && checked.isNotEmpty()) {
+        MainButton(applyWords(checked.size, anyway = drift != null), enabled = !work.busy && checked.isNotEmpty()) {
             apply(drift != null)
         }
         PlainButton("Dismiss", enabled = !work.busy) {

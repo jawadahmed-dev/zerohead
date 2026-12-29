@@ -39,6 +39,9 @@ import java.util.concurrent.TimeUnit
 object DesktopProduct {
     const val NAME = "zerohead trial"
     const val ID = "app.zerohead.trial"
+
+    /** What a link into the app starts with. */
+    const val SCHEME = "zerohead-trial"
     internal const val FOLDER = "zerohead-trial"
 
     /** Where the app keeps its own choices. zerohead's data is somewhere else and is never opened. */

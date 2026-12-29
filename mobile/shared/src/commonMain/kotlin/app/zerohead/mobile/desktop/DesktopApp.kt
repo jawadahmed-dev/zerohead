@@ -21,7 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.zerohead.mobile.character.CharacterStage
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.parts.Actions
@@ -157,7 +159,8 @@ fun DesktopBackground(desk: Desk, state: DesktopState, gate: AccountGate = NoAcc
 fun DesktopApp(platform: Platform, desk: Desk, state: DesktopState, gate: AccountGate = NoAccountYet, paintOn: CoroutineDispatcher = Dispatchers.Default) {
     val appearance = remember(platform) { Appearance(platform.settings) }
     ZeroheadTheme(appearance.dark(isSystemInDarkTheme()), appearance.look, rememberStill(), desk = true) {
-        CompositionLocalProvider(LocalDesk provides desk) {
+        remember(desk) { desk.seen.also { it.begin() } }
+        CompositionLocalProvider(LocalDesk provides desk, LocalLifecycleOwner provides desk.seen) {
             CharacterStage(paintOn) {
                 Box(Modifier.fillMaxSize().background(Zh.colors.page).onPreviewKeyEvent(desk.keys::before).onKeyEvent(desk.keys::after)) {
                     DataLayer(desk, state, gate) { gate.Gate(state.here) { Opened(platform, appearance, state, gate) } }
@@ -178,6 +181,9 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
     key(now.id) {
         kept.SaveableStateProvider(now.id) {
             val phone = rememberLocalPhone(platform, now, appearance, gate.owner)
+            // The computer may have slept, and then the connection is dead without knowing it.
+            val typing = LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(phone, typing) { if (typing) phone.computer.rpc.checkAlive() }
             CompositionLocalProvider(LocalPlaces provides Places(all, now, gate.manage, gate.repair(now), state::show)) { Shell(phone) }
         }
     }

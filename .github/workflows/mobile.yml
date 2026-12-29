@@ -149,7 +149,7 @@ jobs:
           export ZEROHEAD_HOME="$home/zerohead" ZEROHEAD_APP_HOME="$home/app"
           app="desktopApp/build/compose/binaries/main/app"
           case "$RUNNER_OS" in
-            Linux) sudo apt-get install -y -q xvfb > /dev/null; start=(xvfb-run -a "$app/zerohead-trial/bin/zerohead-trial") ;;
+            Linux) sudo apt-get install -y -q xvfb > /dev/null; start=(xvfb-run -a "$app/zerohead trial/bin/zerohead trial") ;;
             macOS) start=("$app/zerohead trial.app/Contents/MacOS/zerohead trial") ;;
             # Its program has no console, so what it says goes through a file.
             Windows) start=("$app/zerohead trial/zerohead trial.exe") ;;
@@ -160,4 +160,4 @@ jobs:
 
       - name: Tests of the desktop app
         if: github.event_name == 'workflow_dispatch'
-        run: ./gradlew :shared:jvmTest --tests '*mobile.desktop.*'
+        run: ./gradlew :desktopApp:test :shared:jvmTest --tests '*mobile.desktop.*' --tests '*AroundTheWindowTest'

@@ -4,6 +4,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zerohead.mobile.data.*
+import app.zerohead.mobile.lib.ProposalNames
+import app.zerohead.mobile.lib.describeStep
+import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.model.OperatorBlock
 import app.zerohead.mobile.model.OperatorTurnId
 import app.zerohead.mobile.parts.*
@@ -11,6 +14,13 @@ import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.LostError
 import app.zerohead.mobile.rpc.ServerEvent
 import app.zerohead.mobile.screens.settings.SettingsRoute
+import app.zerohead.mobile.shared.PlanChanged
+import app.zerohead.mobile.shared.PlanResult
+import app.zerohead.mobile.shared.PlanSteps
+import app.zerohead.mobile.shared.ReadBlock
+import app.zerohead.mobile.shared.applyWords
+import app.zerohead.mobile.shared.objects
+import app.zerohead.mobile.shared.words
 import app.zerohead.mobile.shell.Here
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
@@ -197,24 +207,19 @@ internal fun OperatorScreen(here: Here, initial: String, submit: Boolean = false
     }
 }
 
-private val planOperations = mapOf(
-    "save_lens" to "Save view", "create_team" to "Create team", "create_agent" to "Create agent",
-    "update_agent" to "Update agent", "create_task" to "Create task", "update_task" to "Update task",
-    "create_routine" to "Create routine", "toggle_routine" to "Change routine",
-    "set_budget" to "Set budget", "toggle_connector_tool" to "Change connector tool", "update_company_policy" to "Update company policy",
-)
-
 @Composable
 private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
-    val title = (block.payload["title"] as? JsonPrimitive)?.contentOrNull
     if (block.kind != "action_proposal") {
-        title?.let { Label(it) }
-        Exact(block.payload.toString())
+        if (!ReadBlock(here, block.kind, block.payload)) {
+            block.payload.text("title")?.let { Label(it) }
+            Exact(block.payload.words())
+        }
         return
     }
-    val operations = (block.payload["operations"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    val operations = block.payload.objects("operations")
+    // Each step has to be readable, because it is approved here and nowhere else.
     val readable = operations.isNotEmpty() && operations.size == (block.payload["operations"] as? JsonArray)?.size &&
-        operations.all { (it["op"] as? JsonPrimitive)?.contentOrNull in planOperations }
+        operations.all { describeStep(it, ProposalNames()) != null }
     var selected by remember { mutableStateOf(operations.indices.toSet()) }
     var drift by remember { mutableStateOf<JsonObject?>(null) }
     var applied by remember { mutableStateOf<OperatorBlock?>(null) }
@@ -238,35 +243,23 @@ private fun OperatorCard(here: Here, block: OperatorBlock, valid: Boolean) {
             else throw lost
         }
     }
-    title?.let { Label(it) }
-    (block.payload["rationale"] as? JsonPrimitive)?.contentOrNull?.let { Text(it) }
-    (block.payload["impact_notes"] as? JsonArray).orEmpty().forEach { note ->
-        (note as? JsonPrimitive)?.contentOrNull?.let { Note(it) }
-    }
-    val pretty = remember { Json { prettyPrint = true } }
-    operations.forEachIndexed { index, operation ->
-        val kind = (operation["op"] as? JsonPrimitive)?.contentOrNull
-        Check(planOperations[kind] ?: "Step ${index + 1}", index in selected, {
-            selected = if (it) selected + index else selected - index
-        }, enabled = permitted && !work.busy && drift == null)
-        Exact(pretty.encodeToString(JsonObject.serializer(), JsonObject(operation - "op")))
-    }
-    if (!readable) Note("Review this plan in zerohead in the browser.")
-    drift?.let {
-        Alert("The company changed since this plan was written.")
-        Exact(pretty.encodeToString(JsonObject.serializer(), it))
-    }
-    applied?.let { result ->
-        Note("Plan reviewed and applied.")
-        result.resolution?.let { Exact(pretty.encodeToString(JsonObject.serializer(), it)) }
-    }
+    block.payload.text("title")?.let { Label(it) }
+    block.payload.text("rationale")?.let { Text(it) }
+    PlanSteps(here, operations, selected, permitted && !work.busy, if (applied != null || dismissed) null else ({ at, on ->
+        selected = if (on) selected + at else selected - at
+        drift = null
+    }))
+    (block.payload["impact_notes"] as? JsonArray).orEmpty().forEach { Note(it.words()) }
+    if (!readable) Note("This app does not know every part of this plan, so it cannot be applied here.")
+    drift?.let { PlanChanged(it) }
+    applied?.let { PlanResult((it.resolution?.get("result")) as? JsonObject) }
     if (!valid && applied == null && !dismissed) Note("This plan is unavailable.")
     if (dismissed) Note("Dismissed.")
     if (uncertain) Alert("The selected changes may have been saved. Check your company before applying another plan.")
     Trouble(work.error)
     if (permitted) Actions {
         PlainButton("Dismiss plan", enabled = !work.busy) { dismissed = true }
-        OutlineButton(if (drift == null) "Apply selected steps" else "Apply anyway", enabled = !work.busy && selected.isNotEmpty()) {
+        OutlineButton(applyWords(selected.size, anyway = drift != null), enabled = !work.busy && selected.isNotEmpty()) {
             if (drift == null) work.run { apply(false) } else confirm = true
         }
     }

@@ -18,6 +18,8 @@ import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.awt.image.BaseMultiResolutionImage
 import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.concurrent.thread
@@ -150,15 +152,22 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
 }
 
 /** The system's own entry that starts the app at login, without a window. */
-internal class LoginEntry private constructor(private val program: String) {
-    private val home = java.nio.file.Path.of(System.getProperty("user.home"))
-    private val file: java.nio.file.Path? = when (Os.now) {
+internal class LoginEntry(
+    private val program: String,
+    private val os: Os = Os.now,
+    home: Path = Path.of(System.getProperty("user.home")),
+    config: Path? = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let(Path::of),
+    /** Runs `reg` and gives how it ended. */
+    private val reg: (List<String>) -> Int = ::runReg,
+) {
+    /** Null on Windows, which keeps it in its registry. */
+    val file: Path? = when (os) {
         Os.MAC -> home.resolve("Library/LaunchAgents/${DesktopProduct.ID}.plist")
-        Os.LINUX -> (System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let(java.nio.file.Path::of) ?: home.resolve(".config")).resolve("autostart/${DesktopProduct.ID}.desktop")
+        Os.LINUX -> (config ?: home.resolve(".config")).resolve("autostart/${DesktopProduct.ID}.desktop")
         Os.WINDOWS -> null
     }
 
-    val on: Boolean get() = file?.let(java.nio.file.Files::exists) ?: (registry("query", "/v", DesktopProduct.ID) == 0)
+    val on: Boolean get() = file?.let { Files.exists(it) } ?: (registry("query", "/v", DesktopProduct.ID) == 0)
 
     fun set(wanted: Boolean) {
         val _ = runCatching {
@@ -166,22 +175,24 @@ internal class LoginEntry private constructor(private val program: String) {
                 if (wanted) registry("add", "/v", DesktopProduct.ID, "/t", "REG_SZ", "/d", "\\\"$program\\\" $HIDDEN", "/f")
                 else registry("delete", "/v", DesktopProduct.ID, "/f")
             } else if (wanted) {
-                java.nio.file.Files.createDirectories(file.parent)
-                java.nio.file.Files.writeString(file, if (Os.now == Os.MAC) plist(program) else entry(program))
-            } else java.nio.file.Files.deleteIfExists(file)
+                Files.createDirectories(file.parent)
+                Files.writeString(file, if (os == Os.MAC) plist(program) else entry(program))
+            } else Files.deleteIfExists(file)
         }
     }
 
-    private fun registry(what: String, vararg more: String): Int = runCatching {
-        ProcessBuilder(listOf("reg", what, """HKCU\Software\Microsoft\Windows\CurrentVersion\Run""") + more)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start().let { if (it.waitFor(5, TimeUnit.SECONDS)) it.exitValue() else -1 }
-    }.getOrDefault(-1)
+    private fun registry(what: String, vararg more: String): Int = reg(listOf(what, """HKCU\Software\Microsoft\Windows\CurrentVersion\Run""") + more)
 
     companion object {
         const val HIDDEN = "--hidden"
 
         /** Null in a run from source, which has no program that could be started. */
-        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let(::LoginEntry)
+        fun find(): LoginEntry? = System.getProperty("jpackage.app-path")?.let { LoginEntry(it) }
+
+        private fun runReg(said: List<String>): Int = runCatching {
+            ProcessBuilder(listOf("reg") + said).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                .let { if (it.waitFor(5, TimeUnit.SECONDS)) it.exitValue() else -1 }
+        }.getOrDefault(-1)
 
         internal fun plist(program: String) = """
             <?xml version="1.0" encoding="UTF-8"?>

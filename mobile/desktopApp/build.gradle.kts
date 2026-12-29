@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.coroutines.swing)
+    testImplementation(kotlin("test"))
 }
 
 // The app and zerohead itself are one version, which stands in Cargo.toml.
@@ -25,6 +26,8 @@ val zerohead = providers.fileContents(rootProject.layout.projectDirectory.file("
     .map { checkNotNull(Regex("""(?m)^version = "(\d+\.\d+\.\d+)"""").find(it)) { "no version in Cargo.toml" }.groupValues[1] }
 
 val icons = rootProject.layout.projectDirectory.dir("../desktop/icons")
+
+if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
 
 tasks.processResources { from(icons.file("icon.png")) }
 
