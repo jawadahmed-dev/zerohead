@@ -290,6 +290,20 @@ jobs:
           ZEROHEAD_LOOKS: all
         run: |
           mkdir -p "$ZEROHEAD_SCREENSHOTS"
+          # A test that never ends would use up the whole hour and say nothing. When no test has ended
+          # for four minutes, say where they stand and stop them.
+          (
+            while sleep 30; do
+              tests="$(pgrep -f 'Gradle Test Executor' | head -1)" || true
+              [ -n "$tests" ] || continue
+              [ "$(ps -o etimes= -p "$tests" | tr -d ' ')" -gt 240 ] || continue
+              [ -z "$(find shared/build/test-results/jvmTest -type f -mmin -4 -print -quit 2>/dev/null)" ] || continue
+              echo "== No test has ended for four minutes. This is where they stand:"
+              jstack "$tests" | grep -E -A 60 '^"(Test worker|AWT-EventQueue|main)' | grep -vE '^\s+(- |at (java|jdk|org\.gradle|org\.junit)\b)' | head -120
+              kill -9 "$tests"
+            done
+          ) &
+          watch=$!
           failed=0
           while IFS= read -r list; do
             read -ra words <<<"$list"
@@ -297,6 +311,7 @@ jobs:
             echo "== gradlew ${words[*]}"
             ./gradlew --continue --console=plain "${words[@]}" || failed=1
           done < <(tr ';' '\n' <<<"$LISTS")
+          kill "$watch" 2>/dev/null || true
           exit "$failed"
 
       - uses: actions/upload-artifact@v4

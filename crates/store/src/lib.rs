@@ -69,7 +69,7 @@ pub use company::{
     BotFileProblem, BotFileQuestionChange, BotFileReview, BotFileRow, BotReviewSource,
     BotReviewState, BotText,
 };
-pub use company::{BotView, ChatView, EntryView};
+pub use company::{BotView, ChatPageView, ChatView, EntryView};
 pub use company::{
     ChatForRun, ChatLine, ChatStart, ChatSummary, OpenWork, RunRefusal, START_MAX_CHARS,
     SUMMARY_MAX_CHARS, SummaryKind, SummaryProblem, SummaryState, SummaryWork, ThreadStatus,
