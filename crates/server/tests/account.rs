@@ -384,7 +384,6 @@ async fn a_server_takes_only_a_true_list_that_has_it() {
         ("no host entry", without),
         ("another account", wrong("account_id", json!("someone"))),
         ("another service", wrong("service", json!(elsewhere))),
-        ("another computer", wrong("computer_id", json!("c"))),
         ("a bad signature", wrong("entries", json!(texts(&broken)))),
         ("no entries", wrong("entries", json!([]))),
     ] {
@@ -394,7 +393,35 @@ async fn a_server_takes_only_a_true_list_that_has_it() {
         assert_eq!(now["state"], "none", "{what}");
         assert_eq!(now["list_id"], Value::Null, "{what}");
     }
+    let another = wrong("computer_id", json!("c"));
     client.ok("account.attach", good).await;
+    until_online(&service, &mut client).await;
+    assert!(client.call("account.attach", another).await.is_err());
+    assert_eq!(status(&mut client).await["computer_id"], *id);
+    server.stop().await;
+}
+
+/// It was let in, and then the credential of its place was lost before it could attach.
+#[tokio::test]
+async fn a_computer_whose_sign_in_was_lost_asks_again_with_a_new_key() {
+    let service = FakeService::start().await;
+    let phone = TestApp::new("Phone");
+    service.start_list(&phone);
+    let server = TestServer::start().await;
+    let mut client = local(&server).await;
+    let (first, _) = reserve(&service, &mut client).await;
+    service.sign(&phone, Body::Host(first.clone()));
+    let lost = attach_params(&service, "lost", "lost");
+    assert!(client.call("account.attach", lost).await.is_err());
+
+    let (host, credential) = reserve(&service, &mut client).await;
+    assert_ne!(host.host_key, first.host_key);
+    let id = host.computer_id.clone();
+    let epoch = service.trust_list().next_epoch(&host.server_id).unwrap();
+    service.sign(&phone, Body::Host(HostRecord { epoch, ..host }));
+    let params = attach_params(&service, &id, &credential);
+    let now = client.ok("account.attach", params).await;
+    assert_eq!(now["epoch"], epoch);
     until_online(&service, &mut client).await;
     server.stop().await;
 }
@@ -545,12 +572,12 @@ async fn two_versions_of_the_list_let_in_only_devices_of_both() {
     assert_eq!(refusal(&service, &old, &theirs).await, NOT_APPROVED);
     let tablet = TestApp::new("Tablet");
     let ours = grown(&ours, &phone, device(&tablet, false));
-    let mut session = Remote::new(service.connect_app(&phone, None, &ours));
+    let head = list_of(&ours).head();
+    let mut session = Remote::new(service.connect_app(&phone, Some(head), &ours));
     session.ok("companies.list", json!({})).await;
-    let ahead = service.connect_app(&phone, Some(list_of(&ours).head()), &ours);
-    ahead.close();
     let now = status(&mut client).await;
     assert_eq!(now["state"], "branch");
+    assert_eq!(now["branches"][1]["head"], head_of(&ours));
 
     let neither = json!({ "head": head_of(&common) });
     let refused = client.call("account.choose_branch", neither).await;

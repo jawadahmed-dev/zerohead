@@ -742,6 +742,12 @@ async fn link_loop(
     }
 }
 
+/// Connect's own answer, and not one of something between here and there.
+fn needs_approval(body: Option<&[u8]>) -> bool {
+    body.and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .is_some_and(|answer| answer["error"]["code"] == "approval_needed")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn connect_once(
     cfg: &ConnectConfig,
@@ -868,6 +874,12 @@ async fn connect_once(
         Ok(Ok(v)) => v,
         Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response)))
             if response.status() == 401 =>
+        {
+            return ConnectEnd::Unlinked;
+        }
+        // The account has a new list, and a device of it has to let this computer in again.
+        Ok(Err(tokio_tungstenite::tungstenite::Error::Http(response)))
+            if response.status() == 403 && needs_approval(response.body().as_deref()) =>
         {
             return ConnectEnd::Unlinked;
         }

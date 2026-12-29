@@ -4,11 +4,13 @@
 #[path = "../../server/tests/common/mod.rs"]
 mod common;
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
 use common::{PATIENCE, TestServer};
+use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zerohead_link::account::{self, ApprovalKind, ApprovalState};
@@ -179,11 +181,10 @@ async fn a_number_that_does_not_match_changes_nothing() {
         talk.say("n").await;
         talk.end().await
     };
-    let (ok, said) = tokio::select! {
-        _ = answer_approval(&cfg, &service, &phone) => panic!("it was let in"),
-        said = person => said,
-    };
-    assert!(!ok, "{said}");
+    // The phone's side fails, because the request was taken back.
+    let phones = AssertUnwindSafe(answer_approval(&cfg, &service, &phone)).catch_unwind();
+    let (let_in, (ok, said)) = tokio::join!(phones, person);
+    assert!(let_in.is_err() && !ok, "{said}");
     assert!(service.trust_list().hosts().is_empty());
     assert_eq!(service.computer_id(), None, "the place was given back");
     assert_eq!(status(&server).await["state"], "none");

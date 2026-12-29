@@ -121,6 +121,9 @@ pub(crate) fn forget_host_key(home: &Path, service: &str) -> Result<(), String> 
 }
 
 fn write(home: &Path, link: Option<&StoredLink>, host_keys: &HostKeys) -> std::io::Result<()> {
+    if link.is_none() && host_keys.is_empty() {
+        return remove(home).map(|_| ());
+    }
     let mut fields = match link {
         Some(link) => serde_json::to_value(link).map_err(std::io::Error::other)?,
         None => serde_json::json!({}),
@@ -253,6 +256,9 @@ mod tests {
         assert_eq!(offered.public_key, again.public_key);
         assert!(load(dir.path()).unwrap().is_some());
         remove(dir.path()).unwrap();
+        host_key(dir.path(), "https://connect.example").unwrap();
+        forget_host_key(dir.path(), "https://connect.example").unwrap();
+        assert!(load(dir.path()).unwrap().is_none());
         host_key(dir.path(), "https://connect.example").unwrap();
         assert!(load(dir.path()).unwrap().is_none());
         save(dir.path(), &link).unwrap();
