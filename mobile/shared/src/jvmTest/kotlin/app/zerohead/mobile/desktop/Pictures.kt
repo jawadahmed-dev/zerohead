@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalTestApi::class)
+
 package app.zerohead.mobile.desktop
 
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText

@@ -68,7 +68,7 @@ internal fun rememberHeld(here: Here, file: Attachment, shows: Boolean = file.ki
 internal fun Modifier.dragOut(held: HeldFile): Modifier {
     val files = LocalDesk.current?.files ?: return this
     val kept = held.kept ?: return this
-    return dragAndDropSource { files.drag(kept) }
+    return dragAndDropSource { _ -> files.drag(kept) } // With "_ ->", because Android has another one without.
 }
 
 /** Puts the file on the clipboard. */
