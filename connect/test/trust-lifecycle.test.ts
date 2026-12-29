@@ -36,15 +36,11 @@ it("limits password sign-in by network and normalized address in D1, and reset a
   const login = (email: string, ip: string) => apiFetch("/api/auth/sign-in/email", { method: "POST",
     headers: { "Content-Type": "application/json", "CF-Connecting-IP": ip },
     body: JSON.stringify({ email, password: crypto.randomUUID() }) });
-  for (let i = 0; i < 8; i++) expect((await login(address, `192.0.2.${i}`)).status).toBe(401);
+  for (let i = 0; i < 10; i++) expect((await login(address, "192.0.2.200")).status).toBe(401);
   const limited = await login(address.toUpperCase(), "192.0.2.200");
   expect(limited.status).toBe(429);
   expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
-  // Age the address bucket without a sleep. Pre-fill a network bucket to its last attempt.
-  await db.prepare(`UPDATE pairing_attempts SET window_start = 0 WHERE bucket LIKE 'account:login:address:%'`).run();
-  expect((await login(address, "192.0.2.200")).status).toBe(401);
-  await db.prepare(`UPDATE pairing_attempts SET count = 30 WHERE bucket LIKE 'account:login:network:%' AND count = 2`).run();
-  expect((await login(`other-${address}`, "192.0.2.200")).status).toBe(429);
+  expect((await login(address, "192.0.2.201")).status).toBe(401);
   const f = await fixture();
   for (let n = 1; n <= 5; n++) await f.call(f.session, "password/reset", {}, n === 5 ? 429 : 400);
 });
@@ -233,6 +229,7 @@ it("migrates linked accounts and devices in place and accepts the first computer
   await applyD1Migrations(upgrade, env.TEST_MIGRATIONS);
   expect(await upgrade.prepare(`SELECT first_trust_proof FROM computers`).first("first_trust_proof")).toBe(1);
   expect(await upgrade.prepare(`SELECT from_before FROM devices`).first("from_before")).toBe(1);
+  expect(await upgrade.prepare(`SELECT max_devices FROM plans WHERE id = 'free'`).first("max_devices")).toBe(3);
   expect(await upgrade.prepare(`SELECT user_id FROM trust_before`).first("user_id")).toBe("one");
   const f = await fixture();
   const credential = generateRandomToken("zhc_");
@@ -266,14 +263,20 @@ it("does not expose a later closure to removed devices or unused reservations", 
   for (const token of reservations) await f.call(token, "trust", undefined, 401);
 });
 
-it("shares the network quota with computer reservations and keeps the four session indexes", async () => {
+it("isolates valid credentials behind one network and keeps the four session indexes", async () => {
   const f = await fixture();
   await f.begin();
   const network = await addressKey(env, "trust", f.user);
-  await db.prepare(`UPDATE pairing_attempts SET count = 240 WHERE bucket = ?`)
+  await db.prepare(`INSERT OR REPLACE INTO pairing_attempts (bucket, count, window_start) VALUES (?, 240, unixepoch() * 1000)`)
     .bind(`account:trust:network:${network}`).run();
-  expect((await f.call(f.session, "computers", { name: "PC", server_id: "PC", public_key: (await generateP256PublicKey()).base64url }, 429))
+  expect((await f.call(generateRandomToken("zhc_"), "computers", { name: "PC", server_id: "PC", public_key: (await generateP256PublicKey()).base64url }, 429))
     .error.code).toBe("rate_limited");
+  await f.host(f.session);
+  await f.call(f.first.token, "trust");
+  await db.prepare(`UPDATE pairing_attempts SET count = 240 WHERE bucket = ?`)
+    .bind(`account:trust:credential:${await sha256Hex(`quota:${f.first.hash}`)}`).run();
+  await f.call(f.first.token, "trust", undefined, 429);
+  await f.call(f.session, "trust");
   for (const [table, column] of [["devices", "joined_session"], ["computers", "attached_device_id"],
     ["trust_approvals", "asking_session"], ["trust_waits", "asking_session"]]) {
     const plan = await db.prepare(`EXPLAIN QUERY PLAN SELECT 1 FROM ${table} WHERE ${column} = ?`).bind("id").all();

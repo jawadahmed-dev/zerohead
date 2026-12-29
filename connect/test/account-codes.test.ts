@@ -144,23 +144,24 @@ describe("a new password", () => {
   it("is set with eight digits, ends every session and confirms the address", async () => {
     const s = service();
     const who = await signUp(s);
-    expect(await (await s.call("/v1/password/code", { email: ` ${who.email.toUpperCase()} ` })).json()).toEqual({ accepted: true });
+    const { request } = await (await s.call("/v1/password/code", { email: ` ${who.email.toUpperCase()} ` })).json() as { request: string };
+    expect(request).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const code = codeFor(s.sent, who.email);
     expect(code).toMatch(/^\d{4} \d{4}$/);
 
-    const short = await s.call("/v1/password/reset", { email: who.email, code, password: "short" });
+    const short = await s.call("/v1/password/reset", { email: who.email, request, code, password: "short" });
     expect([short.status, await errorOf(short)]).toEqual([400, "password_too_short"]);
-    const bad = await s.call("/v1/password/reset", { email: who.email, code: wrong(code), password: "NewPassword1!" });
+    const bad = await s.call("/v1/password/reset", { email: who.email, request, code: wrong(code), password: "NewPassword1!" });
     expect([bad.status, await errorOf(bad)]).toEqual([400, "invalid_code"]);
     expect((await s.call("/v1/me", undefined, who.headers)).status).toBe(200);
 
-    const done = await s.call("/v1/password/reset", { email: who.email, code, password: "NewPassword1!" });
-    expect(await done.json()).toEqual({ reset: true });
+    const done = await s.call("/v1/password/reset", { email: who.email, request, code, password: "NewPassword1!" });
+    expect(await done.json()).toEqual({ reset: true, cleared: { computers: 0, devices: 0 } });
     expect((await s.call("/v1/me", undefined, who.headers)).status).toBe(401);
     expect((await signIn(s, who.email, PASSWORD)).status).toBe(401);
     const again = await signIn(s, who.email, "NewPassword1!");
     expect(await confirmed(s, { Cookie: extractSessionCookie(again.headers) })).toBe(true);
-    expect((await s.call("/v1/password/reset", { email: who.email, code, password: "Another1234!" })).status).toBe(400);
+    expect((await s.call("/v1/password/reset", { email: who.email, request, code, password: "Another1234!" })).status).toBe(400);
   });
 
   it("does not say whether an account has the address, and writes to nobody else", async () => {
@@ -168,11 +169,17 @@ describe("a new password", () => {
     const who = await signUp(s);
     const nobody = `nobody-${crypto.randomUUID()}@example.com`;
     const [known, unknown] = [await s.call("/v1/password/code", { email: who.email }), await s.call("/v1/password/code", { email: nobody })];
-    expect([unknown.status, await unknown.text()]).toEqual([known.status, await known.text()]);
+    const requests = await Promise.all([known, unknown].map(async response => {
+      expect(response.status).toBe(200);
+      const result = await response.json() as { request: string };
+      expect(result).toEqual({ sent: true, request: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+      return result.request;
+    }));
+    expect(requests[0]).not.toBe(requests[1]);
     expect(s.sent.map((mail) => mail.to)).toEqual([who.email]);
     const answers = await Promise.all(
-      [who.email, nobody].map(async (email) => {
-        const res = await s.call("/v1/password/reset", { email, code: "0000 0000", password: "NewPassword1!" });
+      [who.email, nobody].map(async (email, i) => {
+        const res = await s.call("/v1/password/reset", { email, request: requests[i], code: wrong(codeFor(s.sent, who.email)), password: "NewPassword1!" });
         return [res.status, await res.text()];
       }),
     );
@@ -180,7 +187,7 @@ describe("a new password", () => {
     // The limits are the same for both, too.
     for (const email of [who.email, nobody]) {
       expect((await s.call("/v1/password/code", { email })).status).toBe(200);
-      expect((await s.call("/v1/password/code", { email })).status).toBe(429);
+      expect((await s.call("/v1/password/code", { email })).status).toBe(200);
     }
   });
 
@@ -230,7 +237,8 @@ describe("the routes behind the codes", () => {
     const s = service();
     const who = await signUp(s);
     await s.call("/v1/password/code", { email: who.email });
-    const left = () => env.DB.prepare(`SELECT COUNT(*) AS n FROM verification WHERE instr(identifier, ?) > 0`).bind(who.email).first("n");
+    const left = () => env.DB.prepare(`SELECT COUNT(*) AS n FROM password_requests WHERE user_id = (SELECT id FROM user WHERE email = ?)`)
+      .bind(who.email).first("n");
     await dropOldCodes(env.DB);
     expect(await left()).toBe(1);
     await dropOldCodes(env.DB, Date.now() + 11 * 60 * 1000);

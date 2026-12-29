@@ -218,7 +218,7 @@ async function erase(env: Env, change: Change, now: number, close?: Uint8Array) 
     SELECT ?, ?, ?, (SELECT list_id FROM trust_heads WHERE user_id = ?), (SELECT count FROM trust_heads WHERE user_id = ?) WHERE 1`,
     change.id, close ? toArrayBuffer(close) : null, expires, close ? user : null, user);
   change.write(`INSERT INTO trust_disconnects (mutation, computer_id, kind)
-    SELECT ?, id, 'unlink' FROM computers WHERE user_id = ?`, change.id, user);
+    SELECT ?, id, 'unlink' FROM computers WHERE user_id = ? AND state != 'waiting'`, change.id, user);
   for (const kind of ["device", "computer"]) {
     change.write(`INSERT INTO trust_revoked (credential_hash, kind, closure, expires_at)
       SELECT credential_hash, ?, ?, ? FROM ${kind}s WHERE user_id = ? AND credential_hash IS NOT NULL

@@ -157,13 +157,15 @@ export async function registerComputer(
   const insertResult = await db
     .prepare(
       `INSERT INTO computers (id, user_id, name, public_key, credential_hash, created_at, updated_at,
-                              state, server_id, reserved_by)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9
+                              state, server_id, reserved_by, reserved_session)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9, CASE WHEN ?7 = 'waiting' THEN ?11 END
        WHERE (?7 = 'waiting') = EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?2)
          AND NOT EXISTS (SELECT 1 FROM devices WHERE credential_hash = ?5)
          AND NOT EXISTS (SELECT 1 FROM trust_revoked WHERE credential_hash = ?5)
          AND (SELECT count(*) FROM computers WHERE user_id = ?2 AND state = ?7
            AND (?7 != 'waiting' OR (reserved_by = ?9 AND created_at > ?6 - 86400000))) < ?10
+         AND (?7 != 'waiting' OR ?11 IS NULL OR (SELECT count(*) FROM computers WHERE user_id = ?2
+           AND state = 'waiting' AND reserved_session IS NOT NULL AND created_at > ?6 - 86400000) < 20)
          AND (EXISTS (SELECT 1 FROM session WHERE id = ?11 AND userId = ?2)
            OR EXISTS (SELECT 1 FROM devices WHERE user_id = ?2 AND 'device:' || id = ?9 AND credential_hash IS NOT NULL))`,
     )
@@ -187,7 +189,7 @@ export async function registerComputer(
       UNION ALL SELECT 1 FROM devices WHERE user_id = ? AND 'device:' || id = ? AND credential_hash IS NOT NULL`)
       .bind(input.sessionId, input.userId, input.userId, input.requester).first();
     if (!stillHere) throw new ConnectError(401, "unauthenticated", "Sign in again");
-    if (waiting) throw new ConnectError(409, "too_many_waiting_computers", "Five computers are waiting already");
+    if (waiting) throw new ConnectError(409, "too_many_waiting_computers", "Too many computers are waiting");
     if (await hasList(db, input.userId)) throw approvalNeeded();
     const usage = await getAccountUsage(db, input.userId);
     throw new ConnectError(

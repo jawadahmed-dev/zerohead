@@ -4,7 +4,7 @@ import type { AppOptions } from "../app.js";
 import { authenticateComputer, getDeviceForUser, validateDisplayName } from "../db/repository.js";
 import type { Env } from "../env.js";
 import { ConnectError } from "../errors.js";
-import { accountDevice, actor, bearer, bytes, digest, invalid, networkLimit, session, TEN_MINUTES, unauthenticated,
+import { accountDevice, actor, bearer, bytes, digest, invalid, trustLimit, session, TEN_MINUTES, unauthenticated,
   type AccountDevice, type Ctx } from "./access.js";
 import { readRevoked } from "./history.js";
 import { append } from "./append.js";
@@ -52,7 +52,7 @@ export function trustRoutes(options: AppOptions) {
   for (const path of ["/trust", "/trust/*", "/approvals", "/approvals/*", "/account/changes", "/me/code", "/me/deletion"]) {
     routes.use(path, async (c, next) => {
       c.header("Cache-Control", "no-store");
-      await networkLimit(c);
+      await trustLimit(c);
       await next();
     }, cap);
   }
@@ -70,7 +70,7 @@ export function trustRoutes(options: AppOptions) {
   });
   routes.get("/account/changes", async c => c.json(await changes(c.env.DB, (await accountDevice(c)).user_id)));
   routes.post("/computers/me/app", cap, async c => {
-    await networkLimit(c);
+    await trustLimit(c);
     const computer = await authenticateComputer(c.env.DB, bearer(c.req.raw) ?? "");
     if (!computer) unauthenticated();
     const app = digest((await body(c)).app);
@@ -182,7 +182,7 @@ export function trustRoutes(options: AppOptions) {
     });
   }
   routes.delete("/me", cap, async c => {
-    await networkLimit(c);
+    await trustLimit(c);
     await close(c, await body(c), send);
     return c.json({ deleted: true }, 200, { "Cache-Control": "no-store" });
   });

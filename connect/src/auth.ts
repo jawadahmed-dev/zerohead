@@ -1,12 +1,10 @@
 import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware, isAPIError } from "better-auth/api";
 import { bearer, deviceAuthorization, emailOTP } from "better-auth/plugins";
 import { hmacSha256Hex } from "./crypto/encoding.js";
 import type { Env } from "./env.js";
 import { getIssuer, googleClient } from "./env.js";
-import { addressKey } from "./email/limits.js";
-import { bump } from "./db/pairing.js";
-import { disconnect } from "./trust/notify.js";
+import { finishLogin, networkOf, rememberNetwork, reserveChange, reserveLogin } from "./account/attempts.js";
 
 export const ALLOWED_DEVICE_CLIENT_IDS = new Set([
   "zerohead-cli",
@@ -84,52 +82,15 @@ export interface AuthHooks {
   googleExchange?: boolean;
 }
 
-/** Enforce both windows in D1, regardless of Better Auth's environment-dependent local limiter.
- * Check the network first so requests already blocked there do not spend an address's quota. */
-async function signInLimit(env: Env, ip: string, email: unknown) {
-  const network = await addressKey(env, "password-sign-in", ip);
-  const address = typeof email === "string" ? email.trim().toLowerCase() : "";
-  const who = await hmacSha256Hex(env.BETTER_AUTH_SECRET, `password-sign-in:${address}`);
-  for (const [key, max] of [[`network:${network}`, 30], [`address:${who}`, 8]] as const) {
-    const result = await bump(env.DB, `account:login:${key}`, Date.now(), 60_000);
-    if (result.count > max) throw new APIError("TOO_MANY_REQUESTS", { message: "Try signing in again in a minute." },
-      { "Retry-After": String(Math.max(1, Math.ceil(result.retryAfterMs / 1000))) });
-  }
-}
-
-/** The OTP plugin calls this after writing the new password and before confirming the email.
- * This final sweep also catches sign-ins between the library's session purge and password write. */
-async function passwordReset(env: Env, user: { id: string; emailVerified: boolean }) {
-  const db = env.DB, id = user.id, mutation = crypto.randomUUID();
-  const jobs = [
-    db.prepare(`DELETE FROM session WHERE userId = ?`).bind(id),
-    db.prepare(`DELETE FROM deviceCode WHERE userId = ?`).bind(id),
-    db.prepare(`DELETE FROM trust_waits WHERE user_id = ? AND kind = 'restart'`).bind(id),
-    db.prepare(`DELETE FROM trust_codes WHERE user_id = ?`).bind(id),
-    db.prepare(`UPDATE trust_approvals SET active = 0, state = 'cancelled', credential_hash = NULL
-      WHERE user_id = ? AND active = 1`).bind(id),
-  ];
-  if (!user.emailVerified) {
-    // A self-hosted service may already have accepted a signed list without email.
-    // A reset must never remove a signed device or a computer named in a list.
-    const provisional = `NOT EXISTS (SELECT 1 FROM trust_before WHERE user_id = ?1)
-      AND NOT EXISTS (SELECT 1 FROM trust_heads WHERE user_id = ?1)
-      AND EXISTS (SELECT 1 FROM user WHERE id = ?1 AND emailVerified = 0)`;
-    jobs.push(db.prepare(`INSERT INTO trust_disconnects (mutation, computer_id, kind)
-      SELECT ?2, id, 'unlink' FROM computers WHERE user_id = ?1 AND ${provisional}`).bind(id, mutation));
-    for (const table of ["devices", "computers", "trust_legacy_accounts"]) {
-      jobs.push(db.prepare(`DELETE FROM ${table} WHERE user_id = ?1 AND ${provisional}`).bind(id));
-    }
-  }
-  await db.batch(jobs);
-  if (!user.emailVerified) await disconnect(env, mutation);
-}
-
 export function createAuth(env: Env, hooks: AuthHooks = {}) {
   const baseURL = getIssuer(env);
   const { onCode } = hooks;
   const google = hooks.google ? googleClient(env) : null;
   const pollInterval = parseTimeString(env.DEVICE_AUTH_POLL_INTERVAL, "5s");
+  // This instance is scoped to one request. The sign-in reads the version before
+  // Better Auth checks the password, then compares it after storing the session.
+  let login: Awaited<ReturnType<typeof reserveLogin>> | undefined;
+  let changing: string | undefined;
 
   return betterAuth({
     database: env.DB,
@@ -139,17 +100,27 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     emailAndPassword: {
       enabled: true,
       revokeSessionsOnPasswordReset: true,
-      onPasswordReset: ({ user }) => passwordReset(env, user),
     },
     hooks: {
       before: createAuthMiddleware(async ctx => {
         if (ctx.path === "/sign-in/email") {
-          await signInLimit(env, ctx.headers?.get("cf-connecting-ip") ?? "unknown", ctx.body?.email);
+          login = await reserveLogin(env, ctx.headers?.get("cf-connecting-ip") ?? undefined, ctx.body?.email);
+        } else if (ctx.path === "/change-password" && ctx.headers) {
+          const active = await createAuth(env).api.getSession({ headers: ctx.headers });
+          if (active) changing = await reserveChange(env, active.user.id);
+        }
+      }),
+      after: createAuthMiddleware(async ctx => {
+        if (changing && !isAPIError(ctx.context.returned)) {
+          await env.DB.prepare(`DELETE FROM password_attempts WHERE id = ?`).bind(changing).run();
         }
       }),
     },
-    // What calls these from inside has limits of its own, or needs none.
-    ...(onCode || google ? { rateLimit: { enabled: false } } : {}),
+    // Password attempts have their own persistent, failure-only limits. Don't also
+    // charge successful requests to Better Auth's per-isolate production limiter.
+    rateLimit: onCode || google ? { enabled: false } : {
+      customRules: { "/sign-in/email": false, "/change-password": false },
+    },
     ...(google
       ? {
           socialProviders: {
@@ -171,9 +142,14 @@ export function createAuth(env: Env, hooks: AuthHooks = {}) {
     databaseHooks: {
       session: {
         create: {
+          before: async session => ({ data: { ...session, ipAddress: null } }),
           after: async (session, ctx) => {
-            if (hooks.googleExchange || ctx?.path === "/sign-in/email" || ctx?.path === "/sign-up/email") {
+            if (ctx?.path === "/sign-in/email" && login) {
+              await finishLogin(env.DB, login, session);
+            } else if (hooks.googleExchange || ctx?.path === "/sign-up/email") {
               await env.DB.prepare(`UPDATE session SET direct_sign_in = 1 WHERE id = ?`).bind(session.id).run();
+              if (!hooks.googleExchange) await rememberNetwork(env.DB, session.userId,
+                await networkOf(env, ctx?.headers?.get("cf-connecting-ip") ?? undefined));
             }
           },
         },
