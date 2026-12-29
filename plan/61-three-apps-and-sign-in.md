@@ -718,6 +718,17 @@ The owner asked for this on 2026-12-29. The [Agent Client Protocol](https://agen
 
 A stand-in agent (`zerohead-fake-agent` speaking ACP) with each of these: streams, asks, resumes, reports a cost or none or credits, answers with another version, ignores a stop, dies in the middle, sends nonsense and very long lines. No test or CI job starts a real tool. The official Rust library (`agent-client-protocol`, 5.10 on 2026-12-29) is looked at first: licence, size, and whether its types alone can be used.
 
+### Built on 2026-12-29, and what turned out differently
+
+- **No library.** Its types turn on an option of `serde_json` for the whole program that changes how the digests of approvals come out. The adapter reads the few messages itself (`crates/runner/src/acp/`).
+- **All seven tools are on the list.** What is known about each, from where, and what is only guessed is in `crates/runner/ADAPTER-NOTES.md`.
+- **A sign-in without a terminal** for Gemini CLI, Grok Build, GitHub Copilot, Kimi Code and Mistral Vibe. Gemini's page opens in the browser of the computer itself, so a phone cannot finish it. goose and Qwen Code are set up in a terminal once, and that is said before they are chosen.
+- **"Ask me" depends on the tool.** Gemini CLI, Qwen Code, Kimi Code, goose and Mistral Vibe have a mode for it. If the tool does not offer it, the run does not start. Grok Build and GitHub Copilot decide themselves what they ask about, and that is said too.
+- **An agent that asks never falls back to a tool that cannot ask**, and an agent cannot change this setting, also not for the agents below it.
+- **A question is answered in zerohead**, not in Telegram, Slack or WhatsApp, because those cut long words.
+- **The old web app and the terminal app** only name these tools and show the questions. Their settings are in the phone and desktop apps.
+- **Usage statistics:** the website refuses a message with a tool it does not know, so it is deployed before the release.
+
 ### Decided by the owner on 2026-12-29
 
 - **The first list:** Gemini CLI, Grok Build, GitHub Copilot, goose, Qwen Code, Kimi Code and Mistral Vibe. He has accounts for Gemini and Grok only.

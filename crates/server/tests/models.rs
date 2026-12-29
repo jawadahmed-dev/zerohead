@@ -28,10 +28,12 @@ async fn harness_models_returns_curated_fallbacks_when_unconnected() {
 
     let res = client.ok("harness.models", json!({})).await;
     let catalogs = res["catalogs"].as_array().unwrap();
-    assert_eq!(catalogs.len(), 6);
+    assert_eq!(catalogs.len(), 14);
     for cat in catalogs {
         assert_eq!(cat["source"], "fallback");
-        assert!(!cat["models"].as_array().unwrap().is_empty());
+        // The tools of the ACP adapter name their models themselves, so nothing is guessed.
+        let says_itself = cat["harness"].as_str().unwrap().starts_with("acp_");
+        assert_eq!(cat["models"].as_array().unwrap().is_empty(), says_itself);
     }
 
     let claude = client
