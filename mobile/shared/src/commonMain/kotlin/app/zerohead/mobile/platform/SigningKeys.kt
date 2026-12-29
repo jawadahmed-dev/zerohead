@@ -13,12 +13,14 @@ import kotlinx.coroutines.sync.withLock
  * else, and only after the person at the device said yes in the way that [asks] names.
  */
 interface SigningKeyStore {
-    /** How the next signature asks. It can change, for example when Windows Hello is set up later. */
+    /** How the key that is here asks. Only when there is none: how a new one would. It asks nobody. */
     suspend fun asks(): Confirmation
 
     /**
-     * The key, made when there is none. This alone asks the person nothing. [why] is for the question that
-     * signing asks, such as "Approve Laptop".
+     * The key, made when there is none. **Making** one may ask the person, for the password that is to lock
+     * it or with Windows Hello, and throws [SigningRefused] and leaves no key when they say no. **Loading**
+     * one never asks, so its public half can be read at any time. [why] is for the question that is asked,
+     * here or by signing, such as "Approve Laptop".
      *
      * [SigningKey.sign] and [SigningKey.signAll] suspend for as long as the person takes, which can be
      * minutes, and [SigningKey.signAll] asks once for all of its messages. When nothing is signed they
@@ -61,40 +63,46 @@ class SigningRefused(val reason: Reason, message: String) : Exception(message) {
     companion object {
         fun saidNo() = SigningRefused(Reason.SAID_NO, "You did not confirm that it is you, so nothing was changed.")
         fun noLock() = SigningRefused(Reason.NOT_SET_UP, "Set a screen lock on this phone first, then try again. zerohead asks for it before it lets another device in.")
-        fun gone() = SigningRefused(Reason.GONE, "The key of this device can no longer be used, for example because its lock was taken away. Sign out here and sign in again.")
+        fun gone() = SigningRefused(Reason.GONE, "This device can no longer confirm that it is you, so it cannot approve or change anything. On another trusted device, remove this one and add it again. Without one, your recovery code does it.")
         fun failed(why: String) = SigningRefused(Reason.FAILED, why)
     }
 }
 
 /**
  * How a store of keys asks for the approval password. The store calls [ask], waits, and calls it again
- * with the trouble when the password was wrong. The screen shows [question] and gives the [answer].
- * The password is kept nowhere here.
+ * with the trouble when the password was wrong. The screen shows [question], and only that object takes the
+ * answer to it. The password is kept nowhere here.
  */
 class ApprovalPassword {
-    /** [new]: there is no password yet, so the person chooses one and types it twice. */
-    data class Question(val why: String, val new: Boolean, val trouble: String?)
+    /** One question. [new]: there is no password yet, so the person chooses one and types it twice. */
+    class Question internal constructor(val why: String, val new: Boolean, val trouble: String?) {
+        private val answered = CompletableDeferred<String?>()
 
-    private val one = Mutex()
-    private var waiting: CompletableDeferred<String?>? = null
-    private val _question = MutableStateFlow<Question?>(null)
-    val question: StateFlow<Question?> = _question.asStateFlow()
+        internal suspend fun wait(): String = answered.await() ?: throw SigningRefused.saidNo()
 
-    /** Throws [SigningRefused] with [SigningRefused.Reason.SAID_NO] when the person puts it away. */
-    suspend fun ask(why: String, new: Boolean = false, trouble: String? = null): String = one.withLock {
-        val answer = CompletableDeferred<String?>()
-        waiting = answer
-        _question.value = Question(why, new, trouble)
-        try {
-            answer.await() ?: throw SigningRefused.saidNo()
-        } finally {
-            waiting = null
-            _question.value = null
+        /** What was typed, or null for no. Only the first answer counts, and one that comes too late counts for nothing. */
+        fun answer(password: String?) {
+            val _ = answered.complete(password)
+        }
+
+        /** The person does not know it any more. It cannot be reset, so the key is worth nothing. */
+        fun forgotten() {
+            val _ = answered.completeExceptionally(SigningRefused.gone())
         }
     }
 
-    /** What was typed, or null for no. */
-    fun answer(password: String?) {
-        val _ = waiting?.complete(password)
+    private val one = Mutex()
+    private val _question = MutableStateFlow<Question?>(null)
+    val question: StateFlow<Question?> = _question.asStateFlow()
+
+    /** Throws [SigningRefused] when the person says no ([SigningRefused.Reason.SAID_NO]) or forgot it ([SigningRefused.Reason.GONE]). */
+    suspend fun ask(why: String, new: Boolean = false, trouble: String? = null): String = one.withLock {
+        val question = Question(why, new, trouble)
+        _question.value = question
+        try {
+            question.wait()
+        } finally {
+            _question.value = null
+        }
     }
 }

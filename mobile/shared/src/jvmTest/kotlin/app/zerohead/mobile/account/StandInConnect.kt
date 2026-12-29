@@ -232,7 +232,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                     val given = body.getValue("entries").jsonArray.map { it.jsonPrimitive.content }
                     val offer = Offer.parse(checkNotNull(request.offer).fromBase64Url())
                     add(given, { it is Body.Device && it.device == offer.device || it is Body.Host && it.host.copy(epoch = 0) == offer.host?.copy(epoch = 0) }, device.keyId)
-                    request.hash?.let { hash -> request.device = join(keyId(java.util.HexFormat.of().parseHex(offer.device!!.signKey)), offer.device!!.name, hash) }
+                    request.hash?.let { hash -> request.device = join(keyId(java.util.HexFormat.of().parseHex(offer.device!!.signKey)), offer.device.name, hash) }
                     request.computer = offer.host?.computerId
                     request.state = "approved"
                     return of("list" to head())
