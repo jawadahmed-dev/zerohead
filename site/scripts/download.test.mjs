@@ -224,7 +224,7 @@ test('counts installers, the updater and browsers, and nothing else', async () =
   await ask(ARCHIVE, { 'user-agent': 'zerohead-install' })
   await ask(ARCHIVE, { 'user-agent': 'zerohead' })
   await ask(ARCHIVE, { 'user-agent': 'zerohead/0.1.0' })
-  await ask('/download/releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip', { 'user-agent': firefox, range: 'bytes=0-1' })
+  await ask('/download/releases/0.1.0/zerohead-0.1.0-windows-x86_64.zip', { 'user-agent': firefox, range: 'bytes=0-1', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none' })
 
   for (const agent of ['', 'curl/8.18.0', 'python-requests/2.32.5', 'facebookexternalhit/1.1',
     'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot']) {
@@ -298,13 +298,18 @@ test('desktop: the files as what they are', async () => {
 test('desktop: downloads are counted as platforms of their own', async () => {
   const db = makeFakeDb()
   const pending = []
-  const ask = (path, agent) => worker.fetch(reqWithCf(path, { headers: { 'user-agent': agent }, redirect: 'manual' }, { country: 'MY' }),
+  const ask = (path, agent, from = 'cross-site') => worker.fetch(reqWithCf(path, { headers: { 'user-agent': agent, 'sec-fetch-mode': 'navigate', 'sec-fetch-site': from }, redirect: 'manual' }, { country: 'MY' }),
     { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
   const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0'
   const release = '/download/releases/0.1.0/zerohead-desktop-0.1.0-'
-  await ask('/download/desktop/linux-deb', firefox)
-  await ask(release + 'linux-x86_64.deb', firefox)
-  await ask(release + 'windows-x86_64-setup.exe', firefox)
+  // One press on the site, though the browser asks for the file twice.
+  await ask('/download/desktop/linux-deb', firefox, 'same-origin')
+  await ask(release + 'linux-x86_64.deb', firefox, 'same-origin')
+  await ask(release + 'linux-x86_64.deb', firefox, 'same-origin')
+  // Links from elsewhere, to the button's address and to the file.
+  await ask('/download/desktop/linux-rpm', firefox)
+  await ask(release + 'linux-x86_64.rpm', firefox)
+  await ask(release + 'windows-x86_64-setup.exe', firefox.replace('X11; Linux x86_64', 'Windows NT 10.0; Win64; x64'))
   await ask(release + 'linux-x86_64.AppImage', 'tauri-plugin-updater/2.9.0')
   await ask('/download/latest/desktop-windows-x86_64.json', 'tauri-plugin-updater/2.9.0')
   await ask(release + 'windows-x86_64-setup.exe.signed', firefox)
@@ -312,11 +317,32 @@ test('desktop: downloads are counted as platforms of their own', async () => {
   await ask(ARCHIVE, firefox)
   await Promise.all(pending)
   assert.deepEqual([...db.rows.values()].map(({ kind, version, platform, count }) => [kind, version, platform, count]), [
-    ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 1], ['direct', '0.1.0', 'desktop-windows-x86_64', 1],
+    ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 1], ['direct', '0.1.0', 'desktop-linux-x86_64-rpm', 1],
+    ['direct', '0.1.0', 'desktop-windows-x86_64', 1],
     ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 1], ['direct', '0.1.0', 'linux-x86_64', 1],
   ])
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.dmg'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.app.tar.gz'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
+})
+
+test('crawlers that call themselves browsers are not counted', async () => {
+  const db = makeFakeDb()
+  const pending = []
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1'
+  const browser = { 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'same-origin' }
+  for (const [path, headers] of [
+    ['desktop/windows', { 'user-agent': windows }],
+    ['desktop/linux-deb', { ...browser, 'user-agent': windows }],
+    ['desktop/windows', { ...browser, 'user-agent': iphone }],
+    ['android', { ...browser, 'user-agent': iphone }],
+    ['desktop/windows', { ...browser, 'user-agent': `${windows} (compatible; meta-externalagent/1.1)` }],
+    ['releases/0.1.0/zerohead-desktop-0.1.0-windows-x86_64-setup.exe', { 'user-agent': windows }]
+  ]) {
+    await worker.fetch(reqWithCf(`/download/${path}`, { headers, redirect: 'manual' }), { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
+  }
+  await Promise.all(pending)
+  assert.equal(db.rows.size, 0)
 })
 
 test('the installers say who they are', async () => {

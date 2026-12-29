@@ -58,10 +58,10 @@ export default {
     }
     if (!key || key.split('/').some(part => part === '' || part === '.' || part === '..')) return notFound()
 
-    if (key === 'android') return newest('zerohead-android', ANDROID, env)
+    if (key === 'android') return newest('zerohead-android', ANDROID, request, env, ctx)
     if (key.startsWith('desktop/')) {
       const name = key.slice('desktop/'.length)
-      return Object.hasOwn(DESKTOP, name) ? newest('zerohead-desktop', DESKTOP[name], env) : notFound()
+      return Object.hasOwn(DESKTOP, name) ? newest('zerohead-desktop', DESKTOP[name], request, env, ctx) : notFound()
     }
 
     const ranged = request.method === 'GET' && request.headers.has('range')
@@ -89,36 +89,21 @@ export default {
     let length = object.size
     // R2 answers a range it cannot use (two ranges, past the end, another unit) with the whole
     // file: that is a plain 200.
-    const [start, count] = ranged && object.range ? span(object.range, object.size) : [0, object.size]
-    if (start !== 0 || count !== object.size) {
+    const [start, bytes] = ranged && object.range ? span(object.range, object.size) : [0, object.size]
+    if (start !== 0 || bytes !== object.size) {
       status = 206
-      length = count
-      headers.set('content-range', `bytes ${start}-${start + count - 1}/${object.size}`)
+      length = bytes
+      headers.set('content-range', `bytes ${start}-${start + bytes - 1}/${object.size}`)
     }
     headers.set('content-length', String(length))
 
-    // Count full binary downloads (or a ranged request starting at byte 0), ignoring HEAD,
-    // checksums, signatures, update checks, mid-file resume chunks, and everything that is not
-    // an installer, zerohead's updater or a person's browser (classifyKind).
-    if (
-      env.STATS_DB &&
-      request.method === 'GET' &&
-      (status === 200 || (status === 206 && start === 0)) &&
-      !request.headers.has('x-zerohead-check')
-    ) {
+    // Count full downloads (or a ranged request starting at byte 0), ignoring checksums, signatures
+    // and mid-file resume chunks. A press on the site's own button was counted by newest().
+    if (status === 200 || (status === 206 && start === 0)) {
       const parsed = parseArchiveKey(key)
-      const kind = classifyKind(request.headers.get('user-agent'))
-      if (parsed && kind) {
-        const entry = {
-          day: new Date().toISOString().slice(0, 10),
-          kind,
-          version: parsed.version,
-          platform: parsed.platform,
-          country: normalizeCountry(request.cf?.country)
-        }
-        const write = recordDownload(env.STATS_DB, entry).catch(() => {})
-        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write)
-      }
+      const agent = classifyKind(request.headers.get('user-agent'))
+      const kind = agent ?? (parsed && !fromSite(request) && isPerson(request, parsed.platform) ? 'direct' : null)
+      if (parsed && kind) count(request, env, ctx, kind, parsed)
     }
 
     return new Response(request.method === 'HEAD' ? null : object.body, { status, headers })
@@ -137,7 +122,7 @@ export function parseArchiveKey(key) {
   return { version: d[1], platform: `desktop-${d[2]}${d[3] ? `-${d[3].toLowerCase()}` : ''}` }
 }
 
-async function newest(app, [latest, end], env) {
+async function newest(app, [latest, end], request, env, ctx) {
   let names
   try {
     const object = await env.DOWNLOADS.get(latest)
@@ -150,18 +135,46 @@ async function newest(app, [latest, end], env) {
   const file = [...names.matchAll(/^file=(.+)$/gm)].map(m => m[1])
     .find(file => file.startsWith(`${app}-${version}`) && file.endsWith(end))
   if (!version || !file) return text(502, 'The downloads cannot be read right now. Try again later.\n')
+  const parsed = parseArchiveKey(`releases/${version}/${file}`)
+  if (parsed && fromSite(request) && isPerson(request, parsed.platform)) count(request, env, ctx, 'direct', parsed)
   return text(302, '', { location: `/download/releases/${version}/${file}`, 'cache-control': SHORT })
 }
 
 // install.sh and install.ps1 send "zerohead-install", the updater "zerohead", and the desktop app's
-// updater the name of Tauri's plugin. A plain curl or
-// script is a release check or a crawler, so it counts as nothing.
+// updater the name of Tauri's plugin. A plain curl or script is a release check or a crawler, so it
+// counts as nothing.
 export function classifyKind(userAgent) {
   const agent = (userAgent || '').toLowerCase()
   if (agent.startsWith('zerohead-install')) return 'install'
   if (/^(?:zerohead|tauri-plugin-updater)(?:\/|$)/.test(agent)) return 'update'
-  if (agent.startsWith('mozilla/') && !/bot|crawl|spider|chatgpt|externalhit|preview|headless|powershell/.test(agent)) return 'direct'
   return null
+}
+
+// Whether a person's browser asks for this. Crawlers follow every download button and call
+// themselves browsers, so it must also say that it opens a page (Sec-Fetch-Mode, which browsers
+// send since 2023) and run on the system the file is for.
+export function isPerson(request, platform) {
+  const agent = (request.headers.get('user-agent') || '').toLowerCase()
+  if (!agent.startsWith('mozilla/') || request.headers.get('sec-fetch-mode') !== 'navigate') return false
+  if (/compatible|bot|crawl|spider|chatgpt|externalhit|preview|headless|powershell/.test(agent)) return false
+  if (platform === 'android') return agent.includes('android')
+  if (platform.includes('windows')) return agent.includes('windows nt')
+  if (platform.includes('macos')) return agent.includes('macintosh')
+  return agent.includes('linux') && !agent.includes('android')
+}
+
+// A browser may ask for one file twice, so a press on the site is counted at the button's address
+// and never again at the file. A link from elsewhere (GitHub's release page) is counted at the file.
+function fromSite(request) {
+  return request.headers.get('sec-fetch-site') === 'same-origin'
+}
+
+function count(request, env, ctx, kind, { version, platform }) {
+  if (!env.STATS_DB || request.method !== 'GET' || request.headers.has('x-zerohead-check')) return
+  const day = new Date().toISOString().slice(0, 10)
+  const country = normalizeCountry(request.cf?.country)
+  const write = recordDownload(env.STATS_DB, { day, kind, version, platform, country }).catch(() => {})
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(write)
 }
 
 function normalizeCountry(raw) {
