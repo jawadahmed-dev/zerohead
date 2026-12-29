@@ -34,6 +34,7 @@ class AccountDataTest {
             if (id != null && app != null) this.service.vouched[id] = app
             return HostOffer(server, P256.publicKey(ByteArray(32) { 1 }.also { bytes -> server.encodeToByteArray().copyInto(bytes, 1) }), epoch, "Office PC", "linux", id)
         }
+        override suspend fun withdraw(service: String): Unit = error("nothing here ends a request without an answer")
         override suspend fun attach(service: String, accountId: String, email: String, computerId: String, credential: String, entries: List<String>) {
             if (fails) throw app.zerohead.mobile.rpc.LostError("zerohead does not answer.", mayBeSaved = false)
             this.computerId = computerId
