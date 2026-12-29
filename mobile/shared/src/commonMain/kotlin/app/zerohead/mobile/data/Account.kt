@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Approver
 import app.zerohead.mobile.account.Channels
 import app.zerohead.mobile.account.ENTERING
@@ -19,7 +20,8 @@ import app.zerohead.mobile.account.SavedJoin
 import app.zerohead.mobile.account.SavedMembership
 import app.zerohead.mobile.account.Standing
 import app.zerohead.mobile.account.accountTrouble
-import app.zerohead.mobile.account.forgetKeys
+import app.zerohead.mobile.account.entering
+import app.zerohead.mobile.account.forgetEntering
 import app.zerohead.mobile.account.googleSignIn
 import app.zerohead.mobile.account.list
 import app.zerohead.mobile.account.noun
@@ -35,6 +37,7 @@ import app.zerohead.mobile.connect.Relay
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.rpc.ApiError
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.rpc.RpcClient
@@ -161,14 +164,19 @@ class Account(
             val saved = platform.saved<SignIn>(SIGN_IN)
             when {
                 // Signing in again, and the keys of the time before are still there.
-                membership != null && entering != null -> enter(entering)
+                membership != null && entering != null && entering.spare != membership.spare -> enter(entering)
                 membership != null -> {
+                    if (entering != null) {
+                        // It was let in, and the app was closed before it had tidied up.
+                        platform.save<SavedEntering>(ENTERING, null)
+                        platform.keys(!membership.spare).delete()
+                    }
                     join(Member(platform, connect, membership, membership.list(), now))
                     goHome(membership.computerId)
                 }
                 entering != null -> enter(entering)
                 saved == null -> stage = Stage.SignedOut
-                saved.computer != null && saved.device != null -> show(saved)
+                saved.computer != null && saved.device != null && (saved.paired || saved.isKnown()) -> show(saved)
                 else -> stage = Stage.Computers(saved)
             }
         } catch (error: CancellationException) {
@@ -180,14 +188,36 @@ class Account(
 
     // Signing in
 
-    suspend fun signUp(email: String, password: String) = stay { enter(SavedEntering(connect.signUp(email, password))) }
+    suspend fun signUp(email: String, password: String) = stay { signedIn(connect.signUp(email, password)) }
 
-    suspend fun signIn(email: String, password: String) = stay { enter(SavedEntering(connect.signIn(email, password))) }
+    suspend fun signIn(email: String, password: String) = stay { signedIn(connect.signIn(email, password)) }
 
     /** False when the person closed the page. */
     suspend fun signInWithGoogle(): Boolean = stay {
-        googleSignIn(connect, checkNotNull(platform.browser))?.let { enter(SavedEntering(it)) } != null
+        googleSignIn(connect, checkNotNull(platform.browser))?.let { signedIn(it) } != null
     }
+
+    /** Goes on with what was begun here before, when nobody knows yet what came of it. */
+    private suspend fun signedIn(session: AccountSession) {
+        val before = platform.saved<SavedEntering>(ENTERING)?.takeIf { it.unfinished } ?: return enter(platform.entering(session))
+        if (!before.session.email.equals(session.email, ignoreCase = true)) {
+            val _ = runCatching { connect.signOut(session) }
+            throw AccountProblem("Signing in as ${before.session.email} is not finished on this ${platform.noun}. Sign in with that account, or give it up first.")
+        }
+        enter(before.copy(session = session))
+    }
+
+    /** The email of a sign-in that was begun here and has no end yet. */
+    suspend fun unfinished(): String? = platform.saved<SavedEntering>(ENTERING)?.takeIf { it.unfinished }?.session?.email
+
+    /** The session ran out while something was on its way. It goes on when the same person signs in again. */
+    fun signInToGoOn() {
+        loop?.second?.cancel()
+        stage = Stage.SignedOut
+    }
+
+    /** The person gives it up, with the keys it had. */
+    suspend fun giveUpUnfinished() = stay { platform.forgetEntering() }
 
     /** Signs in once more, for a change of the account. Null when the person closed Google's page. */
     suspend fun confirmWithGoogle(): AccountSession? = googleSignIn(connect, checkNotNull(platform.browser))
@@ -199,7 +229,7 @@ class Account(
     suspend fun joinTheList() = stay {
         val old = platform.saved<SignIn>(SIGN_IN)
         close()
-        if (old?.email != null) enter(SavedEntering(AccountSession(old.token, old.email)))
+        if (old?.email != null) enter(platform.entering(AccountSession(old.token, old.email)))
         else stage = Stage.SignedOut
     }
 
@@ -207,11 +237,11 @@ class Account(
     suspend fun hasOld(): Boolean = member == null && (platform.saved<SignIn>(SIGN_IN) != null || platform.saved<SavedMembership>(MEMBERSHIP) != null)
 
     /**
-     * The service does not take this device any more and showed no order for it. The person signs in once
-     * more, and until this device gets new keys everything it had stays, so there is a way back.
+     * The service does not take this device any more. The person signs in once more, and until this device is
+     * in again everything it had stays, so there is a way back. Only a signed order ends that.
      */
     suspend fun signInAgain() = stay {
-        val gone = checkNotNull(member).state.value.run { standing == Standing.REMOVED || standing == Standing.CLOSED || saidRemoved }
+        val gone = checkNotNull(member).state.value.run { standing == Standing.REMOVED || standing == Standing.CLOSED }
         if (gone) return@stay forgetMember()
         close()
         forgetScreens()
@@ -220,13 +250,16 @@ class Account(
 
     /** Stops signing in. A phone with an older sign-in goes back to it. */
     suspend fun stopEntering() = stay {
-        loop?.second?.cancel()
         val entering = (stage as? Stage.Entering)?.entering
         val old = platform.saved<SignIn>(SIGN_IN)
         // The session of an older sign-in is still needed.
-        if (entering != null && old?.token == platform.saved<SavedEntering>(ENTERING)?.session?.token) {
-            entering.leave(keepSession = true)
-        } else entering?.leave()
+        val keep = old != null && old.token == platform.saved<SavedEntering>(ENTERING)?.session?.token
+        if (entering != null && !entering.leave(keep)) {
+            notice = "This ${platform.noun} was let in before that could be stopped. To take it out again, sign it out under Account and devices."
+            return@stay
+        }
+        // Only now, because what could not be stopped goes on.
+        loop?.second?.cancel()
         newCode = null
         start()
     }
@@ -241,31 +274,36 @@ class Account(
 
     /** Signed out before this device was let in, for example with **This was not me** on another one. */
     private suspend fun sessionOver() {
-        platform.save<SavedEntering>(ENTERING, null)
-        platform.forgetKeys()
+        platform.forgetEntering()
         notice = "You were signed out before this device was approved. If you did not do that, sign in and change your password."
         start()
     }
 
-    /** An account without a list and with computers: as it was before. */
-    private suspend fun old(session: AccountSession, computers: List<ConnectComputer>) {
-        platform.save<SavedEntering>(ENTERING, null)
-        val before = platform.saved<SignIn>(SIGN_IN)
-        if (before != null) {
-            if (before.token != session.token) {
-                val _ = runCatching { connect.signOut(session) }
-            }
-            notice = "Your account has no list of devices yet. Sign in with zerohead on your computer first. Until then everything here works as before."
-            return start()
+    /**
+     * An account without a list and with computers. The service could say that of any account and show any
+     * computer, so a phone goes back only to the one that it had open before there were lists, with the key it
+     * kept then. Nothing new is opened this way.
+     */
+    private suspend fun old(session: AccountSession): Boolean {
+        val before = platform.saved<SignIn>(SIGN_IN) ?: return false
+        if (!before.isKnown() || before.email?.equals(session.email, ignoreCase = true) == false) return false
+        platform.forgetEntering()
+        if (before.token != session.token) {
+            val _ = runCatching { connect.signOut(session) }
         }
-        val signIn = SignIn(session.token, session.email)
-        save(signIn)
-        stage = Stage.Computers(signIn)
-        if (computers.size == 1) open(signIn, computers.single())
+        notice = "Your account has no list of devices yet. Sign in with zerohead on your computer first. Until then everything here works as before."
+        start()
+        return true
     }
+
+    /** This phone had the computer open before, and has its key. */
+    private suspend fun SignIn.isKnown() = device != null && computer != null && knows(computer)
+
+    private suspend fun knows(computer: ConnectComputer) = platform.secrets.get(ConnectService.PIN_PREFIX + computer.id) != null
 
     private suspend fun entered(entered: Entered) {
         forgetOld()
+        notice = null
         newCode = entered.code
         join(entered.member)
         goHome(null)
@@ -287,7 +325,7 @@ class Account(
     private fun join(member: Member) {
         this.member = member
         channels = Channels(platform, member, relay)
-        approver = Approver(member, pace)
+        approver = Approver(member, pace, scope)
         member.onRemoval = ::tellComputers
         scope.launch { attachBeside(member) }
     }
@@ -363,7 +401,7 @@ class Account(
             return null
         }
         val record = checkNotNull(member.state.value.self).record
-        return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
+        return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, now, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
             member.take(joined.entries)
             check(member.state.value.list.knows(joined.list.head))
             joined.computer?.let { member.attachLater(it) }
@@ -415,8 +453,8 @@ class Account(
         loop?.second?.cancel()
         notifications?.forget()
         platform.secrets.clear()
-        platform.accountKeys.delete()
-        platform.signingKeys.delete()
+        platform.keys(spare = false).delete()
+        platform.keys(spare = true).delete()
         forgetScreens()
         stage = Stage.SignedOut
     }
@@ -506,12 +544,14 @@ class Account(
     suspend fun computers(signIn: SignIn): List<ConnectComputer> = service.computers(signIn.token)
 
     suspend fun open(signIn: SignIn, computer: ConnectComputer) {
+        // One that this phone never opened is only the service's word. It needs the list.
+        if (signIn.email != null && !knows(computer)) return enter(platform.entering(AccountSession(signIn.token, signIn.email)))
         val device = signIn.device ?: try {
             service.registerDevice(signIn.token)
         } catch (error: ServiceError) {
             // The account got its list since.
             if (error.code != "approval_needed" || signIn.email == null) throw error
-            return enter(SavedEntering(AccountSession(signIn.token, signIn.email)))
+            return enter(platform.entering(AccountSession(signIn.token, signIn.email)))
         }
         val ready = signIn.copy(device = device, computer = computer)
         save(ready)

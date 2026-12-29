@@ -43,6 +43,7 @@ import app.zerohead.mobile.parts.rememberWork
 import app.zerohead.mobile.platform.Confirmation
 import app.zerohead.mobile.platform.KeepScreenPrivate
 import app.zerohead.mobile.platform.Platform
+import app.zerohead.mobile.platform.keys
 import app.zerohead.mobile.screens.account.ApprovalSteps
 import app.zerohead.mobile.screens.account.Head
 import app.zerohead.mobile.screens.start.Frame
@@ -100,7 +101,7 @@ internal fun AddThisComputerScreen(gate: SignedIn, account: Account, platform: P
         val foreign = said.isForeign(now)
         val asks by produceState<Confirmation?>(null, platform) {
             value = try {
-                platform.signingKeys.asks()
+                platform.keys(now.saved.spare).sign.asks()
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -206,7 +207,7 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
     var asks by remember { mutableStateOf<Confirmation?>(null) }
     LaunchedEffect(platform) {
         asks = try {
-            platform.signingKeys.asks()
+            platform.keys(now.saved.spare).sign.asks()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -221,12 +222,12 @@ internal fun ThisComputerCard(gate: SignedIn, platform: Platform, now: MemberSta
             if (how == Confirmation.PASSWORD) Button("Change it") { changing = true }
         }
     }
-    if (changing) ApprovalPasswordChange(platform) { changing = false }
+    if (changing) ApprovalPasswordChange(platform, now.saved.spare) { changing = false }
 }
 
 /** Another approval password. Nobody can reset it, so the one of now is needed. */
 @Composable
-private fun ApprovalPasswordChange(platform: Platform, onClose: () -> Unit) {
+private fun ApprovalPasswordChange(platform: Platform, spare: Boolean, onClose: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val now = remember { TextFieldState() }
     val new = remember { TextFieldState() }
@@ -238,7 +239,7 @@ private fun ApprovalPasswordChange(platform: Platform, onClose: () -> Unit) {
             now.text.isEmpty() -> work.error = "Type the approval password of now."
             word != again.text.toString() -> work.error = "The two new ones are not the same."
             else -> work.run {
-                platform.signingKeys.changePassword(now.text.toString(), word)
+                platform.keys(spare).sign.changePassword(now.text.toString(), word)
                 done = true
             }
         }

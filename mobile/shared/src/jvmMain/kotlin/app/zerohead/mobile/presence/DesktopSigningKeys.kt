@@ -50,8 +50,9 @@ class DesktopSigningKeys(
     private val helper: PresenceHelper,
     /** `DesktopWindow::handle`: Windows Hello asks in front of this window. 0 while there is none. */
     private val window: () -> Long = { 0 },
+    /** The screens draw one, so two stores of an app share it. */
+    override val password: ApprovalPassword = ApprovalPassword(),
 ) : SigningKeyStore {
-    override val password = ApprovalPassword()
     private val file = file.toAbsolutePath()
     private val path = JsonPrimitive(this.file.toString())
     private val lock = Mutex()

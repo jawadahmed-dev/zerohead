@@ -6,6 +6,7 @@ import app.zerohead.mobile.crypto.agreementKey
 import app.zerohead.mobile.crypto.fromBase64Url
 import app.zerohead.mobile.crypto.newAgreementSecret
 import app.zerohead.mobile.crypto.toBase64Url
+import app.zerohead.mobile.platform.AccountKeys
 import app.zerohead.mobile.platform.BrowserSignIn
 import app.zerohead.mobile.platform.DeviceKeyStore
 import app.zerohead.mobile.platform.Platform
@@ -101,6 +102,10 @@ class DesktopPlatform(folder: Path, override val appVersion: String) : Platform,
 
     /** Asks with Windows Hello, Touch ID or an approval password before it signs. */
     override val signingKeys: SigningKeyStore = DesktopSigningKeys(folder.resolve("approval-key.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")), DesktopWindow::handle)
+    override val spareKeys = AccountKeys(
+        FileKeys(FileSecrets(WordsFile(folder.resolve("account-key-2.json")))),
+        DesktopSigningKeys(folder.resolve("approval-key-2.json"), PresenceHelper(DesktopHelpers.find("zerohead-presence")), DesktopWindow::handle, checkNotNull(signingKeys.password)),
+    )
     override val browser: BrowserSignIn = LoopbackSignIn()
 
     override val secrets: SecretStore = FileSecrets(WordsFile(folder.resolve("secrets.json")))

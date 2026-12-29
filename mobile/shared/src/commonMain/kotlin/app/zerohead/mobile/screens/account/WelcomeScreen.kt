@@ -25,6 +25,7 @@ import app.zerohead.mobile.parts.AlertTone
 import app.zerohead.mobile.parts.Button
 import app.zerohead.mobile.parts.ButtonKind
 import app.zerohead.mobile.parts.Card
+import app.zerohead.mobile.parts.ConfirmSheet
 import app.zerohead.mobile.parts.Field
 import app.zerohead.mobile.parts.Inset
 import app.zerohead.mobile.parts.Note
@@ -70,10 +71,13 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     val work = rememberWork { it.accountTrouble() }
     var options by remember { mutableStateOf(SignInOptions()) }
     var hasOld by remember { mutableStateOf(false) }
+    var unfinished by remember { mutableStateOf<String?>(null) }
+    var givingUp by remember { mutableStateOf(false) }
     // Not saved: a password is never written to the device's storage.
     val password = remember { TextFieldState() }
     LaunchedEffect(account) {
         hasOld = account.hasOld()
+        unfinished = account.unfinished()
         try {
             options = account.connect.options()
         } catch (error: CancellationException) {
@@ -94,6 +98,19 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         }
     }
     account.notice?.let { Alert(it, tone = AlertTone.WARNING) }
+    unfinished?.let {
+        Alert("Signing in as $it is not finished on this ${platform.noun}. Sign in with that account to go on.", tone = AlertTone.WARNING)
+        TextLink("Give it up") { givingUp = true }
+        if (givingUp) ConfirmSheet(
+            "Give up signing in as $it?",
+            "If your account already has this ${platform.noun} in its list of devices, this ${platform.noun} can no longer use that. Without another device you then need your recovery code.",
+            "Give it up", { givingUp = false }, calm = true,
+        ) {
+            account.giveUpUnfinished()
+            unfinished = null
+            givingUp = false
+        }
+    }
     Card(pad = 20.dp) {
         Head(
             if (new) "Create your account" else "Sign in",

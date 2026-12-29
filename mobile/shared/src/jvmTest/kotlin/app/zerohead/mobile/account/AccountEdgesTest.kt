@@ -96,6 +96,7 @@ class AccountEdgesTest {
             this.computerId = computerId
         }
         override suspend fun detach(stopAgents: Boolean) = Unit
+        override suspend fun withdraw(service: String) = Unit
     }
 
     private fun JsonObject.put(name: String, value: Any?): JsonObject = JsonObject(this + of(name to value))

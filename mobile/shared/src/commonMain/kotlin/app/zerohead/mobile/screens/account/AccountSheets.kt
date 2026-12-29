@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.account.AccountProblem
 import app.zerohead.mobile.account.Installation
 import app.zerohead.mobile.account.Member
+import app.zerohead.mobile.account.MemberState
 import app.zerohead.mobile.account.accountTrouble
 import app.zerohead.mobile.account.dayWords
 import app.zerohead.mobile.account.noun
@@ -127,13 +128,22 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
     TextLink("I do not know it") { byEmail = true }
 }
 
+/** Everything that [one] let in, and what those let in after it. Not this device. */
+private fun letInBy(state: MemberState, one: Installation): List<Installation> {
+    val by = mutableSetOf(one.device?.id ?: return emptyList())
+    do {
+        val more = state.list.devices.filter { it.addedBy in by }.map { it.id }
+    } while (by.addAll(more))
+    return state.installations.filter { it.device != null && it.device.id in by && it.device.id != state.saved.keyId && it.key != one.key }
+}
+
 @Composable
 private fun RemoveSheet(account: Account, member: Member, one: Installation, onClose: () -> Unit, onRemoved: () -> Unit) {
     val work = rememberWork { it.accountTrouble() }
     val name = shown(one.name)
     val state = member.state.value
     // For a stolen device: what it let in may be the thief's.
-    val approved = state.installations.filter { it.device != null && it.device.addedBy == one.device?.id && it.device.id != state.saved.keyId && it.key != one.key }
+    val approved = letInBy(state, one)
     var also by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
     // A zerohead that goes on without its app counts as a device of its own.
@@ -157,11 +167,15 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
             Check("That computer is gone as well", computers, { computers = it }, hint = "The zerohead on it leaves your account too. Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
         }
         if (removed.isNotEmpty()) {
+            Note("Out of your account: " + state.list.hosts.filter { it.record.computerId in removed }.joinToString(", ") { shown(it.record.name) } + ".")
             Check("If it comes online again, its agents should stop", stop, { stop = it }, hint = "This is right for a computer that is lost, stolen or sold. Its files stay on it: they cannot be deleted from here.", enabled = !work.busy)
         }
         if (approved.isNotEmpty()) {
-            TicketText("$name let these in. If it was stolen, tick the ones you do not know, and they go with it.")
-            for (other in approved) Check(shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy)
+            TicketText("$name let these in, or one of them did. If it was stolen, tick the ones you do not know, and they go with it.")
+            for (other in approved) Check(
+                shown(other.name), other.key in also, { also = if (it) also + other.key else also - other.key }, enabled = !work.busy,
+                hint = other.hosts.takeIf { it.isNotEmpty() }?.let { hosts -> "With ${hosts.joinToString(", ") { shown(it.record.name) }}" },
+            )
         }
         if (one.device != null && state.list.hosts.any { it.record.computerId !in removed }) {
             Alert("If someone else may have used it, also renew the trusted computers it could reach. To renew one, remove it here and sign in on it again.", tone = AlertTone.WARNING)

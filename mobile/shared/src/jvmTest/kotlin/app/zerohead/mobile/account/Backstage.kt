@@ -32,6 +32,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import kotlin.time.Duration.Companion.seconds
 
 internal fun JsonObject.text(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 internal fun JsonObject.number(name: String): Long? = (this[name] as? JsonPrimitive)?.longOrNull

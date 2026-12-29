@@ -70,6 +70,24 @@ fun dayWords(at: Long, time: Boolean = false, year: Boolean = false): String {
 /** Why the service did not take an entry (PROTOCOL.md §17.3 and §18.4). */
 private val ServiceError.refused: String? get() = (details?.get("reason") as? JsonPrimitive)?.contentOrNull
 
+/** A no with one of these names is about what was sent. */
+private val ANSWERS = setOf(
+    "approval_not_found", "approval_expired", "approval_needed", "plan_limit_exceeded", "not_allowed", "fresh_session_needed", "email_not_confirmed",
+    "computer_credential_needed", "device_not_registered",
+)
+
+/**
+ * The service looked at what was sent and said no to it. A plain "I do not know you" or "there is no such
+ * thing" says nothing about it, and neither does an outage: it may have been taken all the same (PROTOCOL.md
+ * §17.3), so nothing is given up for those.
+ */
+internal val ServiceError.definite: Boolean
+    get() = when (status) {
+        401, 403, 404 -> code in ANSWERS
+        408, 429 -> false
+        else -> status in 400..499
+    }
+
 /** What went wrong with an account, for people who are not developers. */
 fun Throwable.accountTrouble(): String = when (this) {
     is AccountProblem, is SigningRefused -> message.orEmpty()

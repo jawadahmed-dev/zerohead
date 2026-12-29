@@ -148,6 +148,27 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
             Button("Try again", enabled = !work.busy) { work.run { account.stay { member.sync() } } }
             Button("Sign in again", enabled = !work.busy) { work.run { account.signInAgain() } }
         }
+        account.notice != null -> Line(account.notice.orEmpty(), null) { Button("I have read it") { account.notice = null } }
+        state.saved.turnedUp.isNotEmpty() -> {
+            val turnedUp = state.saved.turnedUp.first()
+            val name by produceState<String?>(null, turnedUp) { value = turnedUp.device()?.let(::shown) }
+            when {
+                turnedUp.recovery != null -> Line("A new recovery code counts now, although making it had failed. Nobody saw that code, and the one you have stopped working.", work.error) {
+                    if (state.mayApprove) Button("Make one now", enabled = !work.busy) { work.run { account.newCode = account.stay { member.newRecoveryCode() } } }
+                    Button("I have read it", enabled = !work.busy) { work.run { member.putTurnedUpAway { it == turnedUp } } }
+                }
+                else -> Line(
+                    (name?.let { "$it is in your account now, although it was not let in here. If you do not know it, remove it." } ?: "A change to your devices was made after all, although it had failed. Look at the list of them."), work.error,
+                ) {
+                    Button("Look at my devices", enabled = !work.busy) {
+                        work.run {
+                            member.putTurnedUpAway { it == turnedUp }
+                            account.showing = true
+                        }
+                    }
+                }
+            }
+        }
         state.branch() -> Line(
             "zerohead Connect showed two different lists of your devices. This ${platform.noun} keeps the one it knows. Someone may be interfering, so approve nothing until you know why.", work.error,
         ) {

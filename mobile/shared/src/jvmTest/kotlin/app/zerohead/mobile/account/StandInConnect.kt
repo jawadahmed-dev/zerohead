@@ -197,7 +197,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     }
 
     /** A list that is begun says when, and that has to be about now (PROTOCOL.md §18.4). */
-    private fun aboutNow(entry: String) {
+    private suspend fun aboutNow(entry: String) {
         if (readEntry(entry.fromBase64Url()).entry.at !in now() - 7 * 86_400_000L..now() + 86_400_000L) throw Refused(400, "entry_refused", of("reason" to "clock"))
     }
 

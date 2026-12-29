@@ -13,6 +13,7 @@ import kotlin.coroutines.resume
 @Composable
 actual fun rememberKeepText(): KeepText = remember {
     KeepText(
+        shareWarns = "Save to Files and Print keep the code with you. Any other app you choose can read it and may keep it, so take only one that you trust with it, such as your password manager.",
         share = { text ->
             val window = UIApplication.sharedApplication.windows.filterIsInstance<UIWindow>().firstOrNull { it.isKeyWindow() }
             var parent = checkNotNull(window?.rootViewController) { "The share sheet could not be opened." }

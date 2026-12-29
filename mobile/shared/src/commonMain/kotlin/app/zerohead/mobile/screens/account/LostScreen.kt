@@ -87,7 +87,10 @@ private fun TypeCode(entering: Entering, typed: String, onTyped: (String) -> Uni
             options = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, ImeAction.Go), onGo = ::go,
         )
     }
-    work.error?.let { Alert(it) }
+    work.error?.let {
+        Alert(it)
+        Note("If you are sure that it is the right one, the list of devices that zerohead Connect shows may not be yours. Then do not start again before you know why.")
+    }
     Button("Go on", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && typed.isNotBlank(), busy = work.busy, onClick = ::go)
 }
 
