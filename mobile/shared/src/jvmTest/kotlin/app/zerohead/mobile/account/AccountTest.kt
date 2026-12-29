@@ -308,7 +308,7 @@ class AccountTest {
         assertEquals(JoinStep.OVER, joiner.state.value.step)
         assertTrue(joiner.state.value.alarm)
         phone.request(RequestStep.OVER)
-        assertEquals("It was stopped on the other device.", phone.approver!!.state.value?.words)
+        assertEquals("The request is over. If it was you, start it again there.", phone.approver!!.state.value?.words)
         assertEquals(1, service.list?.size)
         assertNull(laptop.member)
         assertNull(platform.saved<SavedEntering>(ENTERING)?.join)

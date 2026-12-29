@@ -130,10 +130,10 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
         Inset(listOf(Option(NEW, "New account"), Option(KNOWN, "I have one")), if (new) NEW else KNOWN, { work.error = null; go(it) }, raised = true)
         Field("Email") { EmailInput(email, onEmail, !work.busy) }
         Field("Password", hint = "At least 8 letters or digits.".takeIf { new }) {
-            PasswordInput(password, "Password", Modifier.semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password }, enabled = !work.busy, onGo = ::send)
+            PasswordInput(password, "Password", Modifier.semantics { contentType = if (new) ContentType.NewPassword else ContentType.Password }, enabled = !work.busy, onGo = { send() })
         }
         work.error?.let { Alert(it) }
-        Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, ::send)
+        Button(if (new) "Create account" else "Sign in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.LogIn, work.busy, { send() })
         if (!new && options.emailCodes) TextLink("I forgot my password") { go(FORGOT) }
     }
     Note("A password alone opens none of your computers. A new device also has to be approved on one you already have. What your devices say to each other is encrypted, and zerohead cannot read it.")
@@ -169,17 +169,17 @@ internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String)
     }
     if (!sent) {
         Head("Set a new password", "We email you 8 digits. They change only the password. Your devices stay as they are.")
-        if (onEmail != null) Field("Email") { EmailInput(email, onEmail, !work.busy, last = true, onGo = ::ask) } else Note("The digits go to $email.")
+        if (onEmail != null) Field("Email") { EmailInput(email, onEmail, !work.busy, last = true, onGo = { ask() }) } else Note("The digits go to $email.")
         work.error?.let { Alert(it) }
-        Button("Email me the digits", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Mail, work.busy, ::ask)
+        Button("Email me the digits", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Mail, work.busy, { ask() })
     } else {
         Head("Look at your email", "If there is an account for $email, 8 digits are on their way. They work for 10 minutes. Use the ones of the newest email, and look in the spam folder too.")
-        Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::change) }
+        Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, { change() }) }
         Field("New password", hint = "At least 8 letters or digits.") {
-            PasswordInput(password, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = ::change)
+            PasswordInput(password, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = { change() })
         }
         work.error?.let { Alert(it) }
-        Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = ::change)
-        PlainButton("Send the digits again", enabled = !work.busy, onClick = ::ask)
+        Button("Change the password", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, busy = work.busy, onClick = { change() })
+        PlainButton("Send the digits again", enabled = !work.busy, onClick = { ask() })
     }
 }

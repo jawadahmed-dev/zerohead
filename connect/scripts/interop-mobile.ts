@@ -8,7 +8,7 @@
  *                                              ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE=<service account
  *                                              .json> also sends real notifications through Google
  *
- * The bots' browser is part of it when Playwright's Chromium is installed.
+ * The bots' browser is part of it when the site's Playwright and Chromium are installed.
  *
  * Needs, for the first, what `mobile/README.md` lists. Local only, not part of CI.
  * Nothing is deployed, nothing outside this machine is contacted (without that file), and no real agent runs: every
@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
-import { assert, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until, webDir } from "./interop-support.js";
+import { assert, connectDir, exited, freePort, isolatedPath, repoRoot, run, sleep, startService, until } from "./interop-support.js";
 
 type Json = Record<string, unknown>;
 
@@ -71,7 +71,9 @@ class Local {
 
 /** Playwright's Chromium, or nothing when it is not installed. */
 function chromium(): string | undefined {
-  const { chromium } = createRequire(path.join(webDir, "package.json"))("@playwright/test") as { chromium: { executablePath(): string } };
+  const site = path.join(repoRoot, "site");
+  if (!fs.existsSync(path.join(site, "node_modules/playwright"))) return undefined;
+  const { chromium } = createRequire(path.join(site, "package.json"))("playwright") as { chromium: { executablePath(): string } };
   const file = chromium.executablePath();
   return fs.existsSync(file) ? file : undefined;
 }
@@ -100,7 +102,7 @@ async function signInPage(cleanups: Array<() => Promise<void>>): Promise<string>
 }
 
 async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold: boolean): Promise<void> {
-  console.log("building zerohead, the stand-in agent and the hosted app the service serves");
+  console.log("building zerohead and the stand-in agent");
   await run("cargo", ["build", "-p", "zerohead", "-p", "zerohead-fake-agent"], {
     cwd: repoRoot,
     env: { CARGO_BUILD_JOBS: "4", ...process.env },
@@ -108,14 +110,13 @@ async function scenario(tmp: string, cleanups: Array<() => Promise<void>>, hold:
   const target = process.env["CARGO_TARGET_DIR"] ?? path.join(repoRoot, "target");
   const zhBin = path.join(target, "debug", "zerohead");
   const fakeAgent = path.join(target, "debug", "zerohead-fake-agent");
-  await run("pnpm", ["--dir", webDir, "build:hosted"], { cwd: repoRoot });
 
   console.log("starting the service and the computer");
   // Real notifications in the Android app, when a file with the Firebase project's key is named.
   const firebase = process.env["ZEROHEAD_FCM_SERVICE_ACCOUNT_FILE"];
   const { origin } = await startService(tmp, cleanups, firebase
     ? [`FCM_SERVICE_ACCOUNT='${JSON.stringify(JSON.parse(fs.readFileSync(firebase, "utf8")))}'`]
-    : []);
+    : [], ["--assets", path.join(connectDir, "test", "app-fixture")]);
   const home = path.join(tmp, "zerohead-home");
   const userHome = path.join(tmp, "user-home");
   fs.mkdirSync(userHome, { recursive: true });

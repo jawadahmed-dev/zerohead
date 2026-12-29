@@ -41,9 +41,13 @@ import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.icons.Lucide
 import app.zerohead.mobile.theme.Zh
 
-/** Under what opened it, or above where there is no room, and never over the edge of the screen. */
-private class Beside(private val end: Boolean, private val gap: Int, private val edge: Int) : PopupPositionProvider {
+/** Under what opened it, or above where there is no room, and never over the edge of the screen. With [at] from that point in it. */
+private class Beside(private val end: Boolean, private val gap: Int, private val edge: Int, private val at: IntOffset?) : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        if (at != null) return IntOffset(
+            (anchorBounds.left + at.x).coerceIn(edge, maxOf(edge, windowSize.width - popupContentSize.width - edge)),
+            (anchorBounds.top + at.y).coerceIn(edge, maxOf(edge, windowSize.height - popupContentSize.height - edge)),
+        )
         val x = if (end) anchorBounds.right - popupContentSize.width else anchorBounds.left
         val below = anchorBounds.bottom + gap
         val above = anchorBounds.top - gap - popupContentSize.height
@@ -66,10 +70,12 @@ fun Menu(
     end: Boolean = true,
     minWidth: Dp = 200.dp,
     maxWidth: Dp = 340.dp,
+    /** Where the mouse opened it, in that box. */
+    at: IntOffset? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val place = with(density) { Beside(end, 8.dp.roundToPx(), 8.dp.roundToPx()) }
+    val place = with(density) { Beside(end, 8.dp.roundToPx(), 8.dp.roundToPx(), at) }
     Popup(place, onClose, PopupProperties(focusable = true)) {
         val colors = Zh.colors
         Column(

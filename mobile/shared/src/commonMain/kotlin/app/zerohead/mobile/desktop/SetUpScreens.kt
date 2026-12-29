@@ -248,13 +248,13 @@ private fun ApprovalPasswordChange(platform: Platform, spare: Boolean, onClose: 
     Sheet(
         "Change the approval password", onClose, busy = work.busy, error = work.error,
         out = { PlainButton("Go back", enabled = !work.busy, onClick = onClose) },
-        main = { OutlineButton("Change it", enabled = !work.busy, onClick = ::go) },
+        main = { OutlineButton("Change it", enabled = !work.busy, onClick = { go() }) },
     ) {
         KeepScreenPrivate()
         TicketText("It is only for this computer, and not the password of your account.")
         Field("Approval password now") { PasswordInput(now, "Approval password now", enabled = !work.busy, go = ImeAction.Next) {} }
         Field("New approval password", hint = "At least 10 characters.") { PasswordInput(new, "New approval password", enabled = !work.busy, go = ImeAction.Next) {} }
-        Field("Once more") { PasswordInput(again, "Once more", enabled = !work.busy, onGo = ::go) }
+        Field("Once more") { PasswordInput(again, "Once more", enabled = !work.busy, onGo = { go() }) }
         Note("If you forgot it, nobody can reset it. Remove this computer on another trusted device, or sign out here, and sign in again. It then gets a new one, and has to be approved again or let in with your recovery code.")
     }
 }

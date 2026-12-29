@@ -137,7 +137,7 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                     "alert" -> desk.system.alert(clip(notice.title, 200).ifEmpty { "zerohead" }, clip(notice.body, 600, lines = true)) { go(Pressed(safePath(notice.navigate))) }
                     "live" -> {
                         board.set(notice)
-                        desk.say(board.words(), ::go)
+                        desk.say(board.words(), { go(it) })
                     }
                 }
             }
@@ -147,17 +147,17 @@ internal fun ListenToNotices(place: Place, desk: Desk, show: (Place) -> Unit) = 
                 when (state) {
                     is ConnectionState.Connected -> {
                         board.clear()
-                        if (state.server.apiLevel < NOTICES_API_LEVEL) desk.say(BoardWords("zerohead is too old for notices", false, null), ::go)
+                        if (state.server.apiLevel < NOTICES_API_LEVEL) desk.say(BoardWords("zerohead is too old for notices", false, null), { go(it) })
                         else try {
                             Computer(rpc).change("notices.listen")
-                            desk.say(board.words(), ::go)
+                            desk.say(board.words(), { go(it) })
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {
                             // The next connection asks again.
                         }
                     }
-                    is ConnectionState.Waiting, is ConnectionState.Blocked -> desk.say(BoardWords("zerohead does not answer", false, null), ::go)
+                    is ConnectionState.Waiting, is ConnectionState.Blocked -> desk.say(BoardWords("zerohead does not answer", false, null), { go(it) })
                     ConnectionState.Connecting -> Unit
                 }
             }
