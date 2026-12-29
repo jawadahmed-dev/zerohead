@@ -51,7 +51,9 @@ fun dailyCalls(connector: Connector): String? {
     return "$made $name's free plan allows $free" + if (used >= free) ", so on that plan it may refuse more for a while." else "."
 }
 
-fun callStatus(call: ConnectorCall): String = when (call.status) {
+fun callStatus(call: ConnectorCall): String = callStatus(call.status, call.approved)
+
+fun callStatus(status: String, approved: Boolean): String = when (status) {
     "ok" -> "Done"
     "tool_error" -> "The tool reported an error"
     "denied" -> "Refused"
@@ -59,8 +61,8 @@ fun callStatus(call: ConnectorCall): String = when (call.status) {
     "failed" -> "Failed"
     "timed_out" -> "Timed out"
     "cancelled" -> "Cancelled"
-    else -> capitalize(call.status.replace('_', ' '))
-} + if (call.approved) ", ran on your approval" else ""
+    else -> capitalize(status.replace('_', ' '))
+} + if (approved) ", ran on your approval" else ""
 
 /** "240 ms", "1.2 s". */
 fun tookWords(ms: Long): String = if (ms < 1000) "$ms ms" else "${ms / 1000}.${ms % 1000 / 100} s"

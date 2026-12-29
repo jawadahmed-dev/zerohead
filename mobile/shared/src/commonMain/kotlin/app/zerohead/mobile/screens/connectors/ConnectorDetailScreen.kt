@@ -71,7 +71,7 @@ internal fun ConnectorDetailScreen(here: Here, id: String) {
                         it.id != id && (account != null && it.signIn?.appId == account.appId || toolkit != null && it.composio?.toolkit == toolkit.toolkit)
                     }.forEach { other -> TextLink(other.name) { here.go(ConnectorRoute(other.id)) } }
                 }
-                item { ConnectorAccess(here, connector, discovered?.tools.orEmpty()) }
+                item { ConnectorAccess(here, connector, discovered?.tools.orEmpty(), policy.value?.agentsUseAllConnectors == true) }
                 item {
                     Label("What your bots may do")
                     Facts(whatBotsMay(connector, policy.value?.outsideCallsNeedApproval).map { (label, value) -> Fact(label, value) })
@@ -205,7 +205,7 @@ private fun ConnectorTools(here: Here, connector: Connector, result: ConnectorTo
 }
 
 @Composable
-private fun ConnectorAccess(here: Here, connector: Connector, tools: List<ConnectorToolInfo>) {
+private fun ConnectorAccess(here: Here, connector: Connector, tools: List<ConnectorToolInfo>, everyone: Boolean) {
     val api = here.api.connectors
     val granular = rememberConnectorAccess(here)
     val grants = rememberLive(here.computer, here.key("connectors/grants/${connector.id}"), ConnectorChanges::grants,
@@ -220,10 +220,11 @@ private fun ConnectorAccess(here: Here, connector: Connector, tools: List<Connec
             if (here.all.agentList.isEmpty()) Note("No bots yet.")
             here.all.agentList.forEach { bot ->
                 val grant = list.firstOrNull { it.agentId == bot.id }
+                val all = bot.useAllConnectors ?: everyone
                 ListRow(bot.name, when (grant?.scope?.type) {
                     "connector" -> "All enabled tools"
                     "tools" -> "${grant.scope.tools.size} selected tools"
-                    else -> "No access"
+                    else -> if (!all) "No access" else "All enabled tools, because ${if (bot.useAllConnectors == null) "every bot" else "it"} may use every connector"
                 }, if (here.levels.hasRemoteSettings) ({ agent = bot }) else null)
             }
         }
@@ -241,11 +242,20 @@ private fun ConnectorAccess(here: Here, connector: Connector, tools: List<Connec
                 }
             },
         ) {
+            if (bot.useAllConnectors ?: everyone) Note("${bot.name} may use every connector. With selected tools it may use only those here. No access changes nothing until you turn off “Uses every connector” on its page.")
             Select("Access", listOf(Option("none", "No access"), Option("connector", "All enabled tools"), Option("tools", "Selected tools")), scope, { scope = it }, enabled = !work.busy)
             if (scope == "tools") {
                 val choices = (tools.map { it.name } + selected).distinct().filterNot { it in connector.disabledTools && it !in selected }
                 if (choices.isEmpty()) Note("Test the connection to see its tools.")
-                choices.forEach { tool ->
+                val reading = tools.filter { it.readOnly && it.name in choices }.map { it.name }.toSet()
+                if (choices.size > 1) Actions {
+                    PlainButton("Select all", enabled = !work.busy) { selected = choices.toSet() }
+                    if (reading.isNotEmpty()) PlainButton("Only those that read", enabled = !work.busy) { selected = reading }
+                    PlainButton("Select none", enabled = !work.busy) { selected = emptySet() }
+                }
+                var filter by remember(bot.id) { mutableStateOf("") }
+                if (choices.size > 12) Input(filter, { filter = it }, "Search tools", placeholder = "Search tools")
+                choices.filter { it.contains(filter.trim(), true) }.forEach { tool ->
                     Check(tool, tool in selected, { checked -> selected = if (checked) selected + tool else selected - tool }, enabled = !work.busy)
                 }
             }
