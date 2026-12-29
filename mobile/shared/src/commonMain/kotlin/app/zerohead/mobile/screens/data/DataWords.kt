@@ -3,10 +3,13 @@ package app.zerohead.mobile.screens.data
 import app.zerohead.mobile.lib.here
 import app.zerohead.mobile.lib.nameList
 import app.zerohead.mobile.model.AgentsHold
+import kotlinx.datetime.Month
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /* What is said about somebody's data (`plan/61` §5). */
@@ -35,18 +38,20 @@ internal fun sizeWords(bytes: Long): String {
 /** The same from what a file says about itself. */
 internal fun dateWords(iso: String, zone: TimeZone = here): String = runCatching { Instant.parse(iso) }.getOrNull()?.let { dateWords(it, zone) } ?: iso
 
+private fun monthWord(month: Month): String = month.name.lowercase().replaceFirstChar(Char::uppercase)
+
 /** "29 December 2026, 14:05". */
 internal fun dateWords(at: Instant, zone: TimeZone = here): String {
     val then = at.toLocalDateTime(zone)
-    val month = then.month.name.lowercase().replaceFirstChar(Char::uppercase)
-    return "${then.day} $month ${then.year}, ${then.hour.toString().padStart(2, '0')}:${then.minute.toString().padStart(2, '0')}"
+    return "${then.day} ${monthWord(then.month)} ${then.year}, ${then.hour.toString().padStart(2, '0')}:${then.minute.toString().padStart(2, '0')}"
 }
 
 /**
  * Whether a file from [savedAt] may still be called everything. That nothing was done since can be seen
  * only in part ([app.zerohead.mobile.data.YourDataApi.workSince]), so after an hour nobody relies on it.
+ * The clock of a zerohead in Linux on Windows can be a little ahead.
  */
-internal fun isStillEverything(savedAt: Instant, now: Instant): Boolean = now - savedAt in Duration.ZERO..1.hours
+internal fun isStillEverything(savedAt: Instant, now: Instant): Boolean = now - savedAt in (-5).minutes..1.hours
 
 /** The name a file gets unless somebody writes another one. */
 internal fun fileNameFor(now: Instant, zone: TimeZone = here): String = "zerohead ${now.toLocalDateTime(zone).date}.zerohead"
@@ -109,44 +114,56 @@ internal class LeftOut(
 )
 
 /** Files and folders of zerohead that belong to one computer (`plan/61` §11, "Out"). */
-private val OWN = setOf(
-    "access.json", "app.json", "browser", "cli-device.json", "composio", "connect-link.json", "connect-remotes.json", "logs", "sandbox-staging", "tmp",
-    "tui-device.json", "updates", "voice", "app-seen.json",
-)
-private val OF_A_COMPANY = setOf("browser", "worktrees", "tmp", "sandbox-staging")
+private fun localNames(scope: String) = DATA_NAMES.lines().map { it.split(' ') }
+    .filter { it.first() == scope && it[2] == "local" && it[1] != "prefix" }
+    .flatMap { it.drop(3) }.toSet()
+private val OWN = localNames("home")
+private val OF_A_COMPANY = localNames("company")
 private val MADE_AGAIN = setOf("node_modules", "target", ".venv")
 
 /** [names] are zerohead's own, such as `companies/<id>/browser`. [companies] are their names by ID. */
-internal fun leftOut(names: List<String>, companies: Map<String, String>): LeftOut {
+internal fun leftOut(names: List<String>, companies: Map<String, String>, now: Instant = Clock.System.now(), zone: TimeZone = here): LeftOut {
     var again = 0
     var own = false
     val unexpected = mutableListOf<String>()
     val all = names.map { name ->
         val parts = name.replace('\\', '/').split('/')
         val company = parts.getOrNull(1).takeIf { parts.first() == "companies" }
-        val before = BEFORE.find(name)?.takeIf { parts.size == 1 }
-        val said = when {
-            company != null && company in companies -> (listOf(companies.getValue(company)) + parts.drop(2)).joinToString("/")
-            before != null -> "What was here before you set up from a file (${listOfNotNull(before.value, SIZE.find(name)?.groupValues?.get(1)?.toLongOrNull()?.let(::sizeWords)).joinToString(", ")})"
-            // One this app does not know stands as the computer says it.
-            else -> name
-        }
+        // One this app does not know stands as the computer says it.
+        val said = if (company != null && company in companies) (listOf(companies.getValue(company)) + parts.drop(2)).joinToString("/") else name
         when {
             parts.last() in MADE_AGAIN -> again++
             parts.size == 1 && isOwn(parts.single()) || company != null && parts.size == 3 && isOwn(parts[2], OF_A_COMPANY) -> own = true
-            else -> unexpected += said
+            else -> unexpected += if (parts.size == 1) beforeWords(name, now, zone) ?: said else said
         }
         said
     }
     return LeftOut(unexpected, again, own, all)
 }
 
-private val BEFORE = Regex("""\bbefore-restore-[\w-]+""")
+/** The end of the name is when the folder was made, in UTC. */
+private val BEFORE = Regex("""\bbefore-restore-(?:(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2}))?""")
 private val SIZE = Regex("""\((\d+) bytes\)$""")
+
+/**
+ * "What was here before you opened a saved file on 12 December, 1.2 GB", for what the computer calls
+ * "Previous data: before-restore-2026-12-12-101500 (1200000000 bytes)". Null for anything else. It is not
+ * said to be companies: a file is only opened where there are none, or only those of another file.
+ */
+private fun beforeWords(name: String, now: Instant, zone: TimeZone): String? {
+    val (day, hour, minute, second) = BEFORE.find(name)?.destructured ?: return null
+    val at = runCatching { Instant.parse("${day}T$hour:$minute:${second}Z") }.getOrNull()?.toLocalDateTime(zone)
+    val what = when {
+        at != null -> "What was here before you opened a saved file on ${at.day} ${monthWord(at.month)}" + if (at.year == now.toLocalDateTime(zone).year) "" else " ${at.year}"
+        "before-restore-recovery-" in name -> "What came from a saved file that was not opened to its end"
+        else -> "What was here before you opened a saved file"
+    }
+    return listOfNotNull(what, SIZE.find(name)?.groupValues?.get(1)?.toLongOrNull()?.let(::sizeWords)).joinToString(", ")
+}
 
 /** By whole names: what only looks like one of zerohead's is a loss to somebody. */
 private fun isOwn(name: String, known: Set<String> = OWN): Boolean = name in known ||
-    listOf("instance.sqlite", "company.sqlite", "skills-index.", "memory-index.", "server.lock", "cli-device.lock", ".saving-", ".restore-").any(name::startsWith)
+    listOf("instance.sqlite", "company.sqlite", "skills-index.sqlite", "memory-index.sqlite", "cli-device.lock", ".saving-").any(name::startsWith)
 
 /** "Ada and Bo", and "Ada, Bo and 7 more" when there are many. */
 internal fun someOf(names: List<String>, most: Int = 6): String =

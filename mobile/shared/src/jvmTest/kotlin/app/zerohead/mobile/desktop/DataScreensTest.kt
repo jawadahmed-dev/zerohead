@@ -5,11 +5,13 @@ package app.zerohead.mobile.desktop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import app.zerohead.mobile.data.Computer
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.model.AgentsHold
@@ -762,6 +764,7 @@ class DataScreensTest {
             press("Save everything again…")
             see("3.5 GB")
             assertTrue(enabled("Choose a place…"), "it is a new file and not the old one again")
+            local.target = GivenComputer().target
             fill()
             computer.answers["backup.status"] = status("copying", 1_000_000_000, 3_500_000_000)
             press("Save")
@@ -822,14 +825,21 @@ class DataScreensTest {
                 }
                 waitFor("the first question to be ready") { presses("Remove") && enabled("Remove") }
                 press("Also delete my companies from this computer")
-                val first = button("Go on…").fetchSemanticsNode().boundsInRoot
-                pressReady("Go on…")
-                see("for good?")
-                // The second press comes at once, where the first one was.
-                for (place in listOf(first.center, Offset(first.center.x, first.top + 2), Offset(first.center.x, first.bottom - 2))) ui.onAllNodes(isRoot()).onLast().performMouseInput { click(place) }
-                ui.waitForIdle()
+                waitFor("“Go on…” to be ready") { enabled("Go on…") }
+                val go = button("Go on…")
+                val first = go.fetchSemanticsNode().boundsInRoot
+                // The second press comes at once, where the first one was. So the clock goes on by hand.
+                ui.mainClock.autoAdvance = false
+                go.performSemanticsAction(SemanticsActions.OnClick)
+                var frames = 0
+                while (!has("for good?") && frames++ < 20) ui.mainClock.advanceTimeByFrame()
+                for (place in listOf(first.center, Offset(first.center.x, first.top + 2), Offset(first.center.x, first.bottom - 2))) {
+                    ui.onAllNodes(isRoot()).onLast().performMouseInput { click(place) }
+                    ui.mainClock.advanceTimeBy(80)
+                }
                 if (local.removed.isNotEmpty()) wrong += "$at: it deleted the companies"
                 if (!has("for good?")) wrong += "$at: it went back"
+                ui.mainClock.autoAdvance = true
                 second()
                 if (button("Delete and remove").fetchSemanticsNode().boundsInRoot.overlaps(first)) wrong += "$at: one lies over the other"
                 // Nor when somebody waits for it, or holds the keys.
@@ -887,7 +897,7 @@ class DataScreensTest {
             press("Also delete my companies from this computer")
             pressReady("Go on…")
             second()
-            for (words in listOf("/media/usb/office.zerohead", "Acme Robotics/agents/a1/notes/locked.txt", "(before-restore-2026-12-01-101500, 12 MB)", ".env is ignored by Git")) see(words)
+            for (words in listOf("/media/usb/office.zerohead", "Acme Robotics/agents/a1/notes/locked.txt", "What was here before you opened a saved file on 1 December, 12 MB", ".env is ignored by Git")) see(words)
             show("remove-sure-old")
             press("Go back")
             // Another file, and nothing was done since.
@@ -975,14 +985,21 @@ class DataScreensTest {
         assertEquals(listOf("Less than a minute left", "About a minute left", "About 4 minutes left", "About 2 hours left"), listOf(20.seconds, 70.seconds, 4.minutes, 118.minutes).map(::leftWords))
         assertEquals("Your agents are on hold. Update this app to see why.", holdWords(AgentsHold("something_new", NOW)))
         val out = leftOut(
-            listOf("server.lock", "instance.sqlite-wal", "before-restore-2026-12-01", "mine.txt", "index of prices.sqlite", "companies/c1/memory-index.sqlite", "companies/c1/agents/a1/target", "companies/c1/agents/a1/x/locked"),
-            mapOf("c1" to "Acme"),
+            listOf("server.lock", "cli-device.lock", "app-seen.json", "instance.sqlite-wal", "Previous data: before-restore-2026-12-12-101500 (1200000000 bytes)", "mine.txt", "index of prices.sqlite", "companies/c1/memory-index.sqlite", "companies/c1/agents/a1/target", "companies/c1/agents/a1/x/locked"),
+            mapOf("c1" to "Acme"), Instant.parse("2026-12-29T12:00:00Z"), TimeZone.UTC,
         )
-        assertEquals(listOf("What was here before you set up from a file (before-restore-2026-12-01)", "mine.txt", "index of prices.sqlite", "Acme/agents/a1/x/locked"), out.unexpected)
+        assertEquals(listOf("What was here before you opened a saved file on 12 December, 1.2 GB", "mine.txt", "index of prices.sqlite", "Acme/agents/a1/x/locked"), out.unexpected)
         assertEquals(1, out.madeAgain)
         assertTrue(out.ofThisComputer)
-        assertEquals(8, out.all.size)
+        assertEquals(10, out.all.size)
+        assertTrue("Previous data: before-restore-2026-12-12-101500 (1200000000 bytes)" in out.all, "with it the folder can be found")
+        // The name is in UTC, and the person's day can be another one.
+        fun before(name: String, zone: String = "UTC", now: String = "2027-01-02T12:00:00Z") = leftOut(listOf(name), emptyMap(), Instant.parse(now), TimeZone.of(zone)).unexpected.single()
+        assertEquals("What was here before you opened a saved file on 13 December 2026", before("before-restore-2026-12-12-223000-1798538100000", "Asia/Tokyo"))
+        assertEquals("What came from a saved file that was not opened to its end, 2 kB", before("Previous data: before-restore-recovery-0197f0c2-3333-7abc-8def-001122334455 (2000 bytes)"))
+        assertEquals("What was here before you opened a saved file", before("Previous data: before-restore-2026-99-99-999999 (size unknown)"))
+        assertEquals("before my trip.txt", before("before my trip.txt"))
         val saved = Instant.parse("2026-12-29T13:05:00Z")
-        assertEquals(listOf(true, true, false, false), listOf(0.minutes, 60.minutes, 61.minutes, (-1).minutes).map { isStillEverything(saved, saved + it) })
+        assertEquals(listOf(true, true, true, false, false), listOf(0.minutes, 60.minutes, (-1).minutes, 61.minutes, (-6).minutes).map { isStillEverything(saved, saved + it) })
     }
 }

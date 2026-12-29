@@ -20,6 +20,7 @@ import app.zerohead.mobile.parts.Label
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shell.rememberNow
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -32,9 +33,11 @@ internal fun isWhole(computer: Computer?, saved: Saving?): Boolean {
     if (computer == null || saved == null) return false
     val at = saved.savedAt
     val state by computer.rpc.state.collectAsState()
-    val now by rememberNow()
+    val turn by rememberNow()
     val worked = rememberLive(computer, "your-data/since/$at", YourDataChanges::work, every = 30.seconds) { computer.yourData.workSince(at.toEpochMilliseconds()) }
-    return state is ConnectionState.Connected && worked.error == null && worked.value == false && isStillEverything(at, Instant.fromEpochMilliseconds(now))
+    return state is ConnectionState.Connected && worked.error == null && worked.value == false &&
+        // The turn draws this again, and can be from before a file that was finished meanwhile.
+        isStillEverything(at, maxOf(Instant.fromEpochMilliseconds(turn), Clock.System.now()))
 }
 
 /** The file of the last save, with when it was. [whole] is from [isWhole]. */
