@@ -140,7 +140,7 @@ class App:
 
 class Screen:
     def __init__(self):
-        self.mss = mss.mss()
+        self.mss = mss.MSS()
         self.all = self.mss.monitors[1]
 
     def grab(self):
