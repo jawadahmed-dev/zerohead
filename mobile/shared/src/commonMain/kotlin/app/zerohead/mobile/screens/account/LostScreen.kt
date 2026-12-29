@@ -94,6 +94,7 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     val work = rememberWork { it.accountTrouble() }
     var lost by remember { mutableStateOf(emptySet<String>()) }
     var stop by remember { mutableStateOf(true) }
+    var gone by remember { mutableStateOf(true) }
     val room = list.trusted < MAX_TRUSTED || list.devices.any { it.mayApprove && it.id in lost }
     Head("Which devices did you lose?", "This ${platform.noun} takes their place.")
     for (device in list.devices) {
@@ -105,13 +106,14 @@ private fun WhichLost(account: Account, platform: Platform, entering: Entering, 
     }
     Alert("What you do not tick stays in your account and can open your computers. Tick everything you do not know.", tone = AlertTone.WARNING)
     if (list.hosts.any { it.record.app in lost }) {
-        Check("If one comes online again, its agents should stop", stop, { stop = it }, hint = "Its files stay on it. They cannot be deleted from here.", enabled = !work.busy)
+        Check("Their computers are gone as well", gone, { gone = it }, hint = if (gone) "The zerohead on them leaves your account too." else "The zerohead on them stays in your account and counts as a device.", enabled = !work.busy)
+        if (gone) Check("If one comes online again, its agents should stop", stop, { stop = it }, hint = "Its files stay on it. They cannot be deleted from here.", enabled = !work.busy)
     }
     if (!room) Note("3 devices can approve others, the most there can be. Tick at least one of them.")
     work.error?.let { Alert(it) }
     Button("Get back in", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy && room, busy = work.busy) {
         work.run {
-            account.stay { entering.recover(typed, lost, stop) }
+            account.stay { entering.recover(typed, lost, stop, gone) }
         }
     }
     Note("The code you typed stops working, and you get a new one.")

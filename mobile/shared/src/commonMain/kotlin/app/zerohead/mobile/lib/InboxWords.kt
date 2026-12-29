@@ -35,6 +35,7 @@ fun waitWords(why: String, bot: String): String = when (why) {
     "run_limit" -> "$bot reached its limit of runs for this. Continue it from the Inbox."
     "unknown_start" -> "zerohead can’t tell what started this, so it does not begin. Write to $bot again."
     "updating" -> "zerohead is being updated. It starts by itself after that."
+    "on_hold" -> "All agents on this computer are on hold. It starts by itself once they may work again."
     "paused" -> "$bot is paused. It answers once you resume it."
     "lane_busy" -> "Waiting for what $bot does before it. It starts by itself."
     "threads_busy" -> "Three threads are working already. It starts by itself."

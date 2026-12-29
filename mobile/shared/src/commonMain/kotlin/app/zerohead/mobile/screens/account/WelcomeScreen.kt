@@ -53,8 +53,8 @@ fun WelcomeScreen(account: Account, platform: Platform) {
     when (place) {
         FORGOT -> Frame("zerohead", "A new password") {
             Card(pad = 20.dp) {
-                PasswordByEmail(account, email, { email = it }) {
-                    account.notice = "Your password is changed. Sign in with the new one."
+                PasswordByEmail(account, email, { email = it }) { cleared ->
+                    account.notice = "Your password is changed. Sign in with the new one." + if (cleared) " $CLEARED" else ""
                     place = KNOWN
                 }
             }
@@ -122,17 +122,21 @@ private fun SignInPage(account: Account, platform: Platform, email: String, onEm
     if (hasOld) PlainButton("Go back to what was here", icon = Lucide.ArrowLeft) { work.run { account.start() } }
 }
 
+/** What somebody else may have linked goes too, when an address is confirmed for the first time. */
+internal const val CLEARED = "The computers of this account have to be linked again."
+
 /** A new password with a code that is sent to the address, for who forgot it or never had one. */
 @Composable
-internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String) -> Unit)?, onDone: () -> Unit) {
+internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String) -> Unit)?, token: String? = null, onDone: (cleared: Boolean) -> Unit) {
     val work = rememberWork { it.accountTrouble() }
-    var sent by rememberSaveable { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
+    // Belongs to the newest digits, and is sent back with them.
+    var request by remember { mutableStateOf<String?>(null) }
+    val sent = request != null
     val password = remember { TextFieldState() }
     fun ask() {
         if ('@' !in email) work.error = "Enter your email." else work.run {
-            account.connect.sendPasswordCode(email)
-            sent = true
+            request = account.connect.sendPasswordCode(email, token)
         }
     }
     fun change() {
@@ -140,8 +144,7 @@ internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String)
             digits(code).length != 8 -> work.error = "Type the 8 digits from the email."
             password.text.length < 8 -> work.error = "The password needs at least 8 letters or digits."
             else -> work.run {
-                account.connect.resetPassword(email, digits(code), password.text.toString())
-                onDone()
+                onDone(account.connect.resetPassword(email, digits(code), password.text.toString(), checkNotNull(request)))
             }
         }
     }
@@ -151,7 +154,7 @@ internal fun PasswordByEmail(account: Account, email: String, onEmail: ((String)
         work.error?.let { Alert(it) }
         Button("Email me the digits", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !work.busy, Lucide.Mail, work.busy, ::ask)
     } else {
-        Head("Look at your email", "If there is an account for $email, 8 digits are on their way. They work for 10 minutes. Look in the spam folder too.")
+        Head("Look at your email", "If there is an account for $email, 8 digits are on their way. They work for 10 minutes. Use the ones of the newest email, and look in the spam folder too.")
         Field("The 8 digits") { DigitsInput(code, { code = it }, "The 8 digits", !work.busy, ::change) }
         Field("New password", hint = "At least 8 letters or digits.") {
             PasswordInput(password, "New password", Modifier.semantics { contentType = ContentType.NewPassword }, enabled = !work.busy, onGo = ::change)

@@ -220,10 +220,10 @@ class Entering internal constructor(
     }
 
     /**
-     * Lets this device in with the code, in place of [lost], and takes their computers with it. The code
-     * stops working and there is a new one.
+     * Lets this device in with the code, in place of [lost], and takes their computers with it unless they
+     * are still there. The code stops working and there is a new one.
      */
-    suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean) {
+    suspend fun recover(typed: String, lost: Set<Hex>, stopAgents: Boolean, withComputers: Boolean = true) {
         // One is on its way already, and another one for the same place is never signed.
         if (saved.begun != null) return begin()
         stopAsking()
@@ -245,7 +245,7 @@ class Entering internal constructor(
             // The zerohead beside this app may be one that a lost app had.
             val beside = runCatching { platform.beside?.offer(service.address, self) }.getOrNull()?.let { joined(list, it) }?.takeIf { it.app == null || planned.device(it.app) == null }
             if (beside != null) plan(self, Body.Host(beside.copy(app = self)))
-            val going = list.hosts.map { it.record }.filter { it.app in lost && it.computerId != beside?.computerId }.map { it.computerId }
+            val going = list.hosts.map { it.record }.filter { withComputers && it.app in lost && it.computerId != beside?.computerId }.map { it.computerId }
             val now = going.take(MOST - payloads.size)
             for (computer in now) plan(self, Body.RemoveHost(computer, stopAgents))
             val credential = newCredential()

@@ -19,6 +19,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -169,16 +170,19 @@ class AccountService(private val http: ConnectHttp) {
         post("/v1/me/email/confirm", session.token) { put("code", code) }
     }
 
-    suspend fun sendPasswordCode(email: String) {
-        post("/v1/password/code", null) { put("email", email.trim()) }
-    }
+    /** Gives what the reset has to say again. It is only for the screen that asked. [token] is this device's, when it is in the account. */
+    suspend fun sendPasswordCode(email: String, token: String? = null): String =
+        post("/v1/password/code", token) { put("email", email.trim()) }.jsonObject.getValue("request").read()
 
-    suspend fun resetPassword(email: String, code: String, password: String) {
-        post("/v1/password/reset", null) {
+    /** Whether computers were unlinked with it, which happens to an account whose address was never confirmed. */
+    suspend fun resetPassword(email: String, code: String, password: String, request: String): Boolean {
+        val cleared = post("/v1/password/reset", null) {
             put("email", email.trim())
             put("code", code)
             put("password", password)
-        }
+            put("request", request)
+        }.jsonObject["cleared"] as? JsonObject
+        return cleared != null && listOf("computers", "devices").any { ((cleared[it] as? JsonPrimitive)?.intOrNull ?: 0) > 0 }
     }
 
     /** Ends every other session of the account. Devices are not touched. */

@@ -1003,6 +1003,50 @@ class AccountTest {
     }
 
     @Test
+    fun aLostComputerIsReplacedInOneStep() = world {
+        val (platform, phone) = first()
+        val old = Beside("server-a", "Old PC", service)
+        val (_, desktop, joiner) = ask(phone, "Old PC", "windows", old)
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision(mayApprove = true))
+        eventually("the old PC to be in") { desktop.member != null }
+        phone.approver!!.close()
+        desktop.member!!.sync()
+        desktop.addThisComputer()
+        approve(phone, "Tablet", "android")
+        phone.member!!.sync()
+        val goes = desktop.member!!.state.value.saved.keyId
+        val (_, new, again) = ask(phone, "New PC")
+        val before = platform.signingKeys.asked.size
+        again.theyMatch()
+        // Its computer stays and counts, so there is no room.
+        phone.approver!!.theyMatch(Decision(replaces = goes, withComputers = false))
+        eventually("no room") { phone.approver!!.state.value?.words != null }
+        assertEquals(before, platform.signingKeys.asked.size)
+        phone.approver!!.theyMatch(Decision(replaces = goes))
+        eventually("the new PC to be in") { new.member != null }
+        assertEquals(before + 1, platform.signingKeys.asked.size)
+        assertEquals(listOf("Pixel 9", "Tablet", "New PC"), service.list!!.devices.map { it.record.name })
+        assertTrue(service.list!!.hosts.isEmpty())
+    }
+
+    @Test
+    fun aNewPasswordStopsWhatWaits() = world {
+        val (_, phone) = first()
+        val (_, laptop) = device("Laptop", "windows")
+        laptop.signIn(EMAIL, PASSWORD)
+        laptop.entering().restart("12345678")
+        phone.look(phone.member!!)
+        assertNotNull(phone.member!!.state.value.restart)
+        val request = phone.connect.sendPasswordCode(EMAIL, phone.member!!.state.value.saved.credential)
+        assertFailsWith<Exception> { phone.connect.resetPassword(EMAIL, "12345678", "another password", "none") }
+        assertFalse(phone.connect.resetPassword(EMAIL, "12345678", "another password", request))
+        phone.look(phone.member!!)
+        assertNull(phone.member!!.state.value.restart)
+        assertEquals(Standing.IN, phone.member!!.state.value.standing)
+    }
+
+    @Test
     fun anAppInThePlaceOfTheOneOnTheSameComputer() = world {
         val (_, phone) = first()
         val pc = Beside("server-b", "PC B", service)

@@ -90,12 +90,16 @@ internal fun ChangePassword(account: Account, member: Member, onDone: () -> Unit
     val saved = member.state.value.saved
     var byEmail by remember { mutableStateOf(saved.google) }
     var done by remember { mutableStateOf(false) }
+    var cleared by remember { mutableStateOf(false) }
     if (done) {
-        Alert("The password is changed. Your devices stay as they are.", tone = AlertTone.SUCCESS)
+        Alert("The password is changed. Your devices stay as they are." + if (cleared) " $CLEARED" else "", tone = AlertTone.SUCCESS)
         Button("Done", kind = ButtonKind.PRIMARY, onClick = onDone)
         return
     }
-    if (byEmail) return PasswordByEmail(account, saved.email, null) { done = true }
+    if (byEmail) return PasswordByEmail(account, saved.email, null, saved.credential) { gone ->
+        cleared = gone
+        done = true
+    }
     val work = rememberWork { it.accountTrouble() }
     val now = remember { TextFieldState() }
     val new = remember { TextFieldState() }
@@ -150,7 +154,7 @@ private fun RemoveSheet(account: Account, member: Member, one: Installation, onC
     ) {
         TicketText("It can no longer open your computers. To come back it has to sign in and be approved again.")
         if (one.device != null && going.any { it.runsAgents }) {
-            Check("Also take the zerohead on it out of your account", computers, { computers = it }, hint = "Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
+            Check("That computer is gone as well", computers, { computers = it }, hint = "The zerohead on it leaves your account too. Leave this on for a computer that is lost, stolen or sold.", enabled = !work.busy)
         }
         if (removed.isNotEmpty()) {
             Check("If it comes online again, its agents should stop", stop, { stop = it }, hint = "This is right for a computer that is lost, stolen or sold. Its files stay on it: they cannot be deleted from here.", enabled = !work.busy)

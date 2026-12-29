@@ -140,7 +140,7 @@ private fun AccountLine(account: Account, platform: Platform, member: Member): B
         ) {
             if (state.mayApprove) Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopRestart(member.credential); member.sync() } } }
         }
-        deletion != null -> Line("Your account is deleted on ${dayWords(deletion.at, time = true)}. If it was not you, stop it and change your password.", work.error) {
+        deletion != null -> Line("Your account is deleted on ${dayWords(deletion.at, time = true)}. If it was not you, stop it here or set a new password, which stops it too.", work.error) {
             Button("Stop it", enabled = !work.busy) { work.run { account.stay { account.connect.stopDeletion(member.credential); member.sync() } } }
         }
         state.remindOfRecovery(now) -> Line("You have not saved your recovery code. Without it you cannot get back in when your devices are lost.", work.error) {

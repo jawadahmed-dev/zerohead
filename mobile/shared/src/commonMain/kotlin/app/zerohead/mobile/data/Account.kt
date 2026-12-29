@@ -80,9 +80,6 @@ sealed interface Stage {
     data class Open(val signIn: SignIn, val computer: ConnectComputer, val api: Computer) : Stage
 }
 
-/** The first server that knows accounts (`plan/61-build-plan.md` §2). */
-private const val ACCOUNT_API_LEVEL = 90
-
 /** Who is signed in on this device and which computer is open. Runs on the main thread. */
 @Stable
 class Account(
@@ -448,7 +445,7 @@ class Account(
             } catch (_: Exception) {
                 // The next event, the next connection or the service says it again.
             }
-            val known = { (rpc.state.value as? ConnectionState.Connected)?.server?.let { it.apiLevel >= ACCOUNT_API_LEVEL } == true }
+            val known = { (rpc.state.value as? ConnectionState.Connected)?.server?.let { it.apiLevel >= Levels.ACCOUNT_API_LEVEL } == true }
             launch { rpc.state.collect { if (known()) quietly(::read) } }
             launch { rpc.events.collect { if (it.name == "account.changed" && known()) quietly { member.sync(); read() } } }
             launch {

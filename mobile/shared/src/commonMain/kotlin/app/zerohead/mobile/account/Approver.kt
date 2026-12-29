@@ -45,6 +45,8 @@ data class Decision(
     val mayApprove: Boolean = false,
     /** The [Installation.key] of the one that goes, on a full account. */
     val replaces: String? = null,
+    /** The zerohead on the one that goes leaves the account too. On a full account there is no room otherwise. */
+    val withComputers: Boolean = true,
     /** Whether the agents of the one that goes stop when it comes back. */
     val stopAgents: Boolean = true,
 )
@@ -274,24 +276,18 @@ class Approver internal constructor(private val member: Member, private val pace
             val goes = member.state.value.installations.firstOrNull { it.key == (instead ?: choice.replaces) && it.device?.id != self }
             // Only a device can be swapped in one entry. Anything else has to go first to make room.
             val swap = goes?.device?.id?.takeIf { isNew }
-            if (goes != null && swap == null) member.remove(setOfNotNull(goes.device?.id), goes.hosts.mapTo(mutableSetOf()) { it.record.computerId }, choice.stopAgents)
-            // Both entries with one question to the person.
+            // Its computers go in the same step, except the one that the new app takes over.
+            val computers = goes?.hosts.orEmpty().map { it.record.computerId }.filter { (choice.withComputers || goes?.device == null) && it != host?.computerId }
+            if (goes != null && swap == null) member.remove(setOfNotNull(goes.device?.id), computers.toSet(), choice.stopAgents)
+            // All entries with one question to the person.
             member.change("Approve ${_state.value?.name}", approvalId = mine.id) { now ->
                 buildList {
                     if (device != null && now.device(checkNotNull(id)) == null) add(Body.Device(device, choice.mayApprove, swap?.takeIf { now.device(it) != null }))
+                    if (swap != null) for (one in computers) if (now.host(one) != null) add(Body.RemoveHost(one, choice.stopAgents))
                     host?.let { hostEntry(now, it) }?.takeIf { it.host != now.host(it.host.computerId)?.record }?.let(::add)
                 }
             }
             done()
-            // What the new one did not take over goes with the old one.
-            val left = goes?.hosts.orEmpty().mapTo(mutableSetOf()) { it.record.computerId }.filterTo(mutableSetOf()) { swap != null && member.state.value.list.host(it)?.record?.app == swap }
-            if (left.isNotEmpty()) try {
-                member.remove(emptySet(), left, choice.stopAgents)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                _state.update { it?.copy(words = "${shown(checkNotNull(goes).name)} is out, but the zerohead on it is still in your list. Remove it there.") }
-            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {

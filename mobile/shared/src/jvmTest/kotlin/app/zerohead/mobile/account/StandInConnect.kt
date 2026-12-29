@@ -80,6 +80,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
     var approval: Approval? = null
     var restart: Triple<Long, String, String>? = null
     var deletion: Long? = null
+    private val resets = mutableListOf<String>()
     var deleted = false
     val asked = mutableListOf<String>()
 
@@ -152,7 +153,7 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
 
     private fun recovers(body: Body) = body is Body.Recover || body is Body.Host || body is Body.RemoveHost
 
-    private fun offered(offer: Offer, body: Body) = body is Body.Device && body.device == offer.device || body is Body.Host && body.host.copy(epoch = 0) == offer.host?.copy(epoch = 0)
+    private fun offered(offer: Offer, body: Body) = body is Body.Device && body.device == offer.device || body is Body.Host && body.host.copy(epoch = 0) == offer.host?.copy(epoch = 0) || body is Body.RemoveHost
 
     private fun head() = list?.let { of("id" to it.id, "head" to it.head, "count" to it.size) }
 
@@ -181,10 +182,11 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                 if (vouched[it.computerId] != it.app) throw Refused(400, "entry_refused", of("reason" to "computer_did_not_agree"))
                 if (signed) vouched -= it.computerId
             }
-            val grows = installations(after) > installations(held)
-            if (grows && installations(after) > maxDevices) throw Refused(403, "plan_limit_exceeded", of("resource" to "device", "limit" to maxDevices, "current" to installations(held)))
             held = after
         }
+        // Counted for all of them together, so one can go and another come in one step.
+        val before = installations(checkNotNull(list))
+        if (installations(held) > before && installations(held) > maxDevices) throw Refused(403, "plan_limit_exceeded", of("resource" to "device", "limit" to maxDevices, "current" to before))
         if (!signed) return held
         entries += given
         list = held
@@ -356,12 +358,18 @@ internal class StandInConnect(var now: () -> Long = { 1_800_000_000_000 }) {
                 confirmed = true
                 of("email_confirmed" to true)
             }
-            "POST /v1/password/code" -> of("accepted" to true)
+            "POST /v1/password/code" -> of("sent" to true, "request" to "request-${++next}".also { resets += it })
             "POST /v1/password/reset" -> {
                 if (body.word("code") != "12345678") throw Refused(400, "invalid_code")
+                if (body.word("request") !in resets) throw Refused(400, "invalid_code")
                 password = body.word("password")
                 sessions.clear()
-                of("reset" to true)
+                restart = null
+                deletion = null
+                val gone = computers.size.takeIf { !confirmed && list == null } ?: 0
+                if (gone > 0) computers.clear()
+                confirmed = true
+                of("reset" to true, "cleared" to of("computers" to gone, "devices" to 0))
             }
             "GET /v1/me" -> {
                 if (token !in sessions) member(token)

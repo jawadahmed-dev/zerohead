@@ -86,6 +86,7 @@ fun Throwable.accountTrouble(): String = when (this) {
         "CREDENTIAL_ACCOUNT_NOT_FOUND" -> "This account has no password yet. Use “Set a password by email”."
         "invalid_code" -> "That code is not right, or it ran out. Check it, or ask for a new one."
         "rate_limited" -> "Too many tries. Wait a while and try again."
+        "reset_incomplete" -> "Ask for new digits and set the password again."
         "email_unavailable" -> "This service sends no emails."
         "email_failed" -> "The email could not be sent. Try again."
         "email_not_confirmed" -> "Confirm your email address first."

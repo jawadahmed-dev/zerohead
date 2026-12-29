@@ -31,6 +31,7 @@ class WireTest {
         val changes = all.names("\\bchange\\(\"([a-z_]+\\.[a-z_]+)\"")
         assertTrue(reads.size > 20 && changes.size > 10, "found only $reads and $changes")
         for (method in reads + changes) assertTrue("\"$method\"" in methods, "$method is not a method")
+        for (method in all.names("\\bcall\\(\"([a-z_]+\\.[a-z_]+)\"")) assertTrue("\"$method\"" in methods, "$method is not a method")
         for (method in reads) assertTrue("\"$method\"" !in mutating, "$method changes something")
         for (method in changes) assertTrue("\"$method\"" in mutating, "$method only reads")
         // A method is named in `data/` only, so nothing is asked that is not checked here.

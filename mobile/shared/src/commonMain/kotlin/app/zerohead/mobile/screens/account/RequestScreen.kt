@@ -117,6 +117,7 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
     var mayApprove by remember(request.id) { mutableStateOf(false) }
     var goes by remember(request.id) { mutableStateOf<String?>(null) }
     var stop by remember(request.id) { mutableStateOf(true) }
+    var gone by remember(request.id) { mutableStateOf(true) }
     val open = step == RequestStep.COMPARE
     val asks by produceState<Confirmation?>(null, platform) { value = platform.signingKeys.asks() }
     // This one signs, so it cannot be the one that goes.
@@ -143,7 +144,13 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
             Column(Modifier.selectableGroup()) {
                 for (one in others) Choice(shown(one.name), listOfNotNull(systemName(one.system), "runs agents".takeIf { one.runsAgents }).joinToString(", "), goes == one.key) { goes = one.key }
             }
-            if (leaving?.runsAgents == true) Check("If ${shown(leaving.name)} comes online again, its agents should stop", stop, { stop = it })
+            if (leaving?.device != null && leaving.runsAgents) {
+                Check(
+                    "The computer ${shown(leaving.name)} is gone as well", gone, { gone = it },
+                    hint = if (gone) "Its zerohead leaves your account too." else "Its zerohead stays in your account and counts as a device, so there may be no room.",
+                )
+            }
+            if (leaving?.runsAgents == true && (gone || leaving.device == null)) Check("If ${shown(leaving.name)} comes online again, its agents should stop", stop, { stop = it })
         }
         if (request.newDevice && open) {
             val possible = trustedAfter < MAX_TRUSTED
@@ -154,7 +161,7 @@ private fun Compare(platform: Platform, member: Member, approver: Approver, name
         }
         when (step) {
             RequestStep.COMPARE -> Button("They match", Modifier.fillMaxWidth(), ButtonKind.PRIMARY, !busy && (!full || leaving != null), Lucide.Check) {
-                approver.theyMatch(Decision(mayApprove && trustedAfter < MAX_TRUSTED, goes.takeIf { full }, stop))
+                approver.theyMatch(Decision(mayApprove && trustedAfter < MAX_TRUSTED, goes.takeIf { full }, gone, stop))
             }
             RequestStep.MATCHED -> Waits("Waiting for ${request.name}")
             else -> Waits("Signing")
