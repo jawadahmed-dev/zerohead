@@ -462,7 +462,7 @@ class Entering internal constructor(
             val exists = begun.kind == Begun.Kind.START && error.code == "list_exists"
             // It can be this very one.
             if (!exists || service.list(session.token).list?.id != readEntry(entries.single()).hash) {
-                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER } ?: saved.refused, offered = false))
+                hold(saved.copy(begun = null, refused = begun.takeIf { it.kind == Begun.Kind.RECOVER } ?: saved.refused, offered = saved.offered && saved.refused?.keyId == begun.keyId))
                 if (exists) return next()
                 if (error.code != "computer_credential_needed") throw error
                 _step.value = EnterStep.NeedsComputer
