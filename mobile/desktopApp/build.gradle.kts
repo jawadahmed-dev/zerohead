@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.coroutines.swing)
+    testImplementation(kotlin("test"))
 }
 
 // The app and zerohead itself are one version, which stands in Cargo.toml.
