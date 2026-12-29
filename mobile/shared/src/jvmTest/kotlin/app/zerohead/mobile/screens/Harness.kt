@@ -84,7 +84,9 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
     /** What a real computer would have refused. A screen may not show it, so [openApp] looks here. */
     val refused = CopyOnWriteArrayList<String>()
 
-    override suspend fun send(text: String) {
+    override suspend fun send(text: String) = answer(text, out)
+
+    private suspend fun answer(text: String, out: Channel<String>) {
         val request = Json.parseToJsonElement(text).jsonObject
         asked += request
         val method = request.getValue("method").jsonPrimitive.content
@@ -105,8 +107,21 @@ class TableComputer(answers: Map<String, String>) : MessageChannel {
 
     override suspend fun close() = Unit
 
+    private val others = CopyOnWriteArrayList<Channel<String>>()
+
+    /** One more connection to the same computer, as the desktop app has for its notices. */
+    fun again(): MessageChannel = object : MessageChannel {
+        private val mine = Channel<String>(Channel.UNLIMITED).also(others::add)
+        override suspend fun send(text: String) = answer(text, mine)
+        override suspend fun receive(onMessage: suspend (String) -> Unit): ChannelClosed {
+            for (text in mine) onMessage(text)
+            awaitCancellation()
+        }
+        override suspend fun close() = Unit
+    }
+
     /** Something that happens on the computer by itself. */
-    fun event(name: String, data: String = "{}", company: String = "c1") = out.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
+    fun event(name: String, data: String = "{}", company: String = "c1") = for (to in others + out) to.trySend("""{"event":"$name","company_id":"$company","seq":1,"data":$data}""")
 
     /** What was sent with every call of a method, in order. */
     fun params(method: String): List<JsonObject> = asked.filter { it.getValue("method").jsonPrimitive.content == method }.map { it.getValue("params").jsonObject }

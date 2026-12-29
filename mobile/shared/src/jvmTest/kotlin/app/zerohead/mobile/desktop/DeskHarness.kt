@@ -56,7 +56,7 @@ internal fun openDesk(
     val platform = MemoryPlatform(chosen = chosen + mapOf("zerohead.theme" to look.file))
     val files = GivenFiles()
     val desk = Desk(Keys(mac = false), files, platform.settings, system = system)
-    val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer }, *more.toTypedArray()), platform.settings)
+    val state = DesktopState(GivenPlaces(Place("here", "This computer") { computer.again() }, *more.toTypedArray()), platform.settings)
     runDesktopComposeUiTest(width, height) {
         val window = TestPhone(this, computer, 1f, width, finger = 28)
         setContent {

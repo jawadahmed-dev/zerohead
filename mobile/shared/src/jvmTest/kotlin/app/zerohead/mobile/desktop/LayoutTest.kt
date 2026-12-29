@@ -140,7 +140,7 @@ class LayoutTest {
     @Test
     fun anotherComputerIsOnePressAway() {
         val other = TableComputer(app.zerohead.mobile.screens.ANSWERS + ("companies.list" to """{"companies":[{"id":"c1","name":"Night shift"}]}"""))
-        openDesk(more = listOf(Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { other })) { at ->
+        openDesk(more = listOf(Place("wsl/Ubuntu", "Ubuntu", "Linux on this computer") { other.again() })) { at ->
             see("Which one do you want to open?")
             picture("desk-which")
             press("This computer")

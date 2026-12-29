@@ -47,7 +47,7 @@ interface DeskSystem {
         override fun alert(title: String, body: String, onPress: () -> Unit) = Unit
         override var startsAtLogin: Boolean?
             get() = null
-            set(_) = Unit
+            set(value) = Unit
         override fun open() = Unit
         override val notificationSettings = "your system’s settings"
     }

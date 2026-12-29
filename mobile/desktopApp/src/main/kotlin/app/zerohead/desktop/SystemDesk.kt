@@ -13,6 +13,8 @@ import java.awt.PopupMenu
 import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.geom.Ellipse2D
 import java.awt.image.BaseMultiResolutionImage
 import java.awt.image.BufferedImage
@@ -39,8 +41,14 @@ internal class SystemDesk(private val openWindow: () -> Unit, private val quit: 
 
     private fun put(icon: TrayIcon) {
         icon.isImageAutoSize = true
-        // The first press. A notification's press comes the same way, so the newest one counts for a while.
+        // A press on a notification comes the same way as one on the icon, so the newest one counts for a while.
         icon.addActionListener { pressed() }
+        // Windows and Linux open programs with one press. On a Mac it opens the menu.
+        if (Os.now != Os.MAC) icon.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(event: MouseEvent) {
+                if (event.button == MouseEvent.BUTTON1) openWindow()
+            }
+        })
         SystemTray.getSystemTray().add(icon)
     }
 
