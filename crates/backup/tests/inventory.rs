@@ -16,7 +16,13 @@ fn every_database_column_has_a_restore_rule() {
         ),
     ] {
         let db = Connection::open(path).unwrap();
-        let mut stmt=db.prepare("SELECT t.name,group_concat(c.name,' ' ORDER BY c.cid) FROM sqlite_schema t JOIN pragma_table_xinfo(t.name) c WHERE t.type='table' AND t.name NOT LIKE 'sqlite_%' GROUP BY t.name ORDER BY t.name").unwrap();
+        let mut stmt = db
+            .prepare(
+                "SELECT t.name,group_concat(c.name,' ' ORDER BY c.cid) FROM sqlite_schema t
+             JOIN pragma_table_xinfo(t.name) c WHERE t.type='table' AND t.name NOT GLOB 'sqlite_*'
+             GROUP BY t.name ORDER BY t.name",
+            )
+            .unwrap();
         let mut rows = stmt.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
             let table: String = row.get(0).unwrap();

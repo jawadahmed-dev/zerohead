@@ -51,6 +51,7 @@ interface Answer {
   devices: { id: string; name: string; key_id: string; from_before: boolean }[];
   computer: { id: string; state: string };
   credential: string;
+  pairing: { code: string };
   ticket: string;
   approval: { id: string; state: string; device: { id: string }; random: string };
   restart: { at: number; asked_at: number };

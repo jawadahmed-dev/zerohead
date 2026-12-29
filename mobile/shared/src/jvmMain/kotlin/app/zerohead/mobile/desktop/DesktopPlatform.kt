@@ -37,9 +37,10 @@ import java.util.concurrent.TimeUnit
  * nothing of the two may be the same: not the name, not the ID and not the folder.
  */
 object DesktopProduct {
-    const val NAME = "zerohead trial"
-    const val ID = "app.zerohead.trial"
-    internal const val FOLDER = "zerohead-trial"
+    val shipping = java.lang.Boolean.getBoolean("zerohead.shipping")
+    val NAME = if (shipping) "zerohead" else "zerohead trial"
+    val ID = if (shipping) "app.zerohead.desktop" else "app.zerohead.trial"
+    internal val FOLDER = if (shipping) "zerohead-desktop" else "zerohead-trial"
 
     /** Where the app keeps its own choices. zerohead's data is somewhere else and is never opened. */
     fun folder(os: Os = Os.now, env: (String) -> String? = System::getenv): Path {

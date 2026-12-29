@@ -16,7 +16,9 @@ import app.zerohead.mobile.shell.Phone
 import app.zerohead.mobile.theme.Appearance
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /** What stands before an open computer. */
@@ -51,6 +53,23 @@ class StartTest {
     fun refused() = everyLook("blocked", { ReachScreen(phone(false), ConnectionState.Blocked(Problem.REFUSED)) }) {
         see("The computer refused this phone")
         see("Choose another computer")
+    }
+
+    /** Signing in again forgets nothing, so nobody is asked whether to sign out. */
+    @Test
+    fun signedOutFromBefore() {
+        val blocked = ConnectionState.Blocked(Problem.SIGNED_OUT)
+        everyLook("signed-out", { ReachScreen(phone(false), blocked) }) {
+            see("You are signed out")
+            see("Sign in again to reach your computer.")
+        }
+        runBlocking { platform.secrets.set(Account.SIGN_IN, "what it had") }
+        onPhone(content = { Themed(TestLook.DARK) { ReachScreen(phone(false), blocked) } }) {
+            press("Sign in again")
+            waitFor("the sign-in") { account.stage == Stage.SignedOut }
+            assertFalse(has("Sign out?"))
+            assertEquals("what it had", runBlocking { platform.secrets.get(Account.SIGN_IN) })
+        }
     }
 
     @Test

@@ -91,6 +91,8 @@ When the person says that the numbers do not match, when the approval fails afte
 
 `zerohead --remove` (the app's own argument) opens that screen. The Windows uninstaller starts it, unless it is silent: then nothing is asked and the data stays.
 
+**A service from before.** One that was set up by command or by an older desktop app has no `ZEROHEAD_SERVICE_FROM_APP`, and the new app does not add it, so it never removes itself. It goes with **Remove zerohead**, with the Windows uninstaller, or by command. The app takes over only what it set up itself, because it cannot know whether somebody counts on that service without the app.
+
 ## 3. Packages
 
 | | What | Owns | Needs |

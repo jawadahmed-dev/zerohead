@@ -199,12 +199,23 @@ class Account(
 
     /** Goes on with what was begun here before, when nobody knows yet what came of it. */
     private suspend fun signedIn(session: AccountSession) {
-        val before = platform.saved<SavedEntering>(ENTERING)?.takeIf { it.unfinished } ?: return enter(platform.entering(session))
-        if (!before.session.email.equals(session.email, ignoreCase = true)) {
+        val before = platform.saved<SavedEntering>(ENTERING)?.takeIf { it.unfinished }
+        if (before != null && !before.session.email.equals(session.email, ignoreCase = true)) {
             val _ = runCatching { connect.signOut(session) }
             throw AccountProblem("Signing in as ${before.session.email} is not finished on this ${platform.noun}. Sign in with that account, or give it up first.")
         }
-        enter(before.copy(session = session))
+        renewOld(session)
+        enter(before?.copy(session = session) ?: platform.entering(session))
+    }
+
+    /**
+     * What this phone had before there were lists goes on with the newest session of the same person, because
+     * the one it had may be over (PROTOCOL.md §18.1). It is still the same device there and at its computer.
+     */
+    private suspend fun renewOld(session: AccountSession) {
+        val old = platform.saved<SignIn>(SIGN_IN)?.takeIf { it.email.equals(session.email, ignoreCase = true) && it.token != session.token } ?: return
+        save(old.copy(token = session.token))
+        val _ = runCatching { service.signOut(old.token) }
     }
 
     /** The email of a sign-in that was begun here and has no end yet. */
@@ -237,11 +248,12 @@ class Account(
     suspend fun hasOld(): Boolean = member == null && (platform.saved<SignIn>(SIGN_IN) != null || platform.saved<SavedMembership>(MEMBERSHIP) != null)
 
     /**
-     * The service does not take this device any more. The person signs in once more, and until this device is
-     * in again everything it had stays, so there is a way back. Only a signed order ends that.
+     * The service does not take this device any more, or the session of one from before there were lists. The
+     * person signs in once more, and until this device is in again everything it had stays, so there is a way
+     * back. Only a signed order ends that.
      */
     suspend fun signInAgain() = stay {
-        val gone = checkNotNull(member).state.value.run { standing == Standing.REMOVED || standing == Standing.CLOSED }
+        val gone = member?.state?.value?.run { standing == Standing.REMOVED || standing == Standing.CLOSED } == true
         if (gone) return@stay forgetMember()
         close()
         forgetScreens()
