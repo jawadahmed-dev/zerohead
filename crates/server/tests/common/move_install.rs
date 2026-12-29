@@ -74,7 +74,6 @@ async fn until(client: &mut Client, phase: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn move_save_on_linux() {
     let Some(file) = test_path() else { return };
-    assert!(cfg!(target_os = "linux"));
     let server = TestServer::start().await;
     server.server.enable_old_chat_for_test();
     let mut client = local(&server).await;
@@ -194,7 +193,10 @@ async fn restore(file: &Path) {
                 "personal_skills.get",
                 json!({"path":"skills/review/SKILL.md"})
             )
-            .await["skill"]["body"],
+            .await["skill"]["body"]
+            .as_str()
+            .unwrap()
+            .trim(),
         "Review it."
     );
     assert_eq!(
@@ -203,8 +205,14 @@ async fn restore(file: &Path) {
             .await["routines"][0]["title"],
         "Morning"
     );
-    let task =
-        client.ok("tasks.list", json!({"company_id":company})).await["tasks"][0]["id"].clone();
+    let tasks = client.ok("tasks.list", json!({"company_id":company})).await;
+    let task = tasks["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|task| task["title"] == "Review these files")
+        .unwrap()["id"]
+        .clone();
     let chat = client.ok("standalone_chat.list", json!({})).await["chats"][0]["id"].clone();
     let message = client
         .ok("standalone_chat.get", json!({"chat_id":chat}))

@@ -17,6 +17,7 @@ instance.chat_bridges: platform enabled config_json secrets_sealed bot_label pai
 instance.chat_callbacks: token platform company_id action_kind target_id payload_json expires_at consumed_at created_at
 instance.chat_deliveries: id platform company_id inbox_item_id task_id approval_id kind external_chat_id external_message_id text_snapshot resolved_at created_at
 instance.chat_inbound_seen: platform external_event_id created_at
+instance.chat_kept_hooks: id body received_at
 instance.chat_rate_limits: id platform created_at
 instance.companies: id name created_at updated_at
 instance.composio_config: id api_key_sealed key_verified_at key_error updated_at triggers_on triggers_since webhook_subscription_id webhook_secret_sealed calls_via cli_email

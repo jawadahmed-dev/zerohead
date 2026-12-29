@@ -137,7 +137,7 @@ fn clear_local_data(db: &Connection) -> Result<()> {
     db.execute_batch(PRIVATE)?;
     // A disputed list and the rejected heads are device data too. Older snapshots
     // and the minimal account stand-in have neither table.
-    for table in ["trust_branch", "trust_rejected"] {
+    for table in ["trust_branch", "trust_rejected", "chat_kept_hooks"] {
         if db.table_exists(Some("main"), table)? {
             db.execute(&format!("DELETE FROM {table}"), [])?;
         }
@@ -540,12 +540,29 @@ fn alternate_device_lists_do_not_travel() {
         "CREATE TABLE IF NOT EXISTS trust_branch(number INTEGER PRIMARY KEY, entry BLOB, created_at INTEGER);
          CREATE TABLE IF NOT EXISTS trust_rejected(hash TEXT PRIMARY KEY);
          INSERT INTO trust_branch VALUES (1,x'00',1);
-         INSERT INTO trust_rejected VALUES ('head');",
+         INSERT INTO trust_rejected VALUES ('head');
+         INSERT INTO chat_kept_hooks(body,received_at) VALUES(x'01',1);",
     ).unwrap();
     clear_local_data(&db).unwrap();
-    for name in ["trust_branch", "trust_rejected"] {
+    for name in ["trust_branch", "trust_rejected", "chat_kept_hooks"] {
         let sql = format!("SELECT count(*) FROM {name}");
         let count: i64 = db.query_row(&sql, [], |r| r.get(0)).unwrap();
         assert_eq!(count, 0);
     }
+    db.execute_batch("DROP TABLE chat_kept_hooks; PRAGMA user_version=29;")
+        .unwrap();
+    clear_local_data(&db).unwrap();
+    drop(db);
+    zerohead_store::check_backup_schema(
+        &root.path().canonicalize().unwrap().join("instance.sqlite"),
+        false,
+    )
+    .unwrap();
+    drop(Store::open(root.path()).unwrap());
+    let migrated = Connection::open(root.path().join("instance.sqlite")).unwrap();
+    assert!(
+        migrated
+            .table_exists(Some("main"), "chat_kept_hooks")
+            .unwrap()
+    );
 }

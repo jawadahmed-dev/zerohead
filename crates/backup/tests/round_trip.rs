@@ -30,7 +30,8 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         .unwrap();
     source.add_device("Private phone name").unwrap();
     let db = Connection::open(source.root().join("instance.sqlite")).unwrap();
-    db.execute_batch("INSERT INTO standalone_chats(id,title,adapter,created_at,updated_at,last_message_at) VALUES ('chat','History','pi',1,1,1);
+    db.execute_batch("INSERT INTO chat_kept_hooks(body,received_at) VALUES(x'1234',1);
+        INSERT INTO standalone_chats(id,title,adapter,created_at,updated_at,last_message_at) VALUES ('chat','History','pi',1,1,1);
         INSERT INTO standalone_chat_messages(id,chat_id,role,content,status,created_at) VALUES ('msg','chat','user','Hello','complete',1);
         INSERT INTO harness_connections(harness,path,version,connected_at) VALUES ('pi','/old/pi','1',1);
         INSERT INTO voice_config(id,mode,whisper_path,updated_at) VALUES(1,'local','/old/whisper',1);") .unwrap();
@@ -186,6 +187,27 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
     let damaged = temp.path().join("damaged");
     let data = fs::read(&target).unwrap();
     assert!(data.starts_with(b"age-encryption.org/v1"));
+    let decrypted = age::Decryptor::new(data.as_slice())
+        .unwrap()
+        .decrypt(std::iter::once(
+            &age::scrypt::Identity::new(password.clone()) as &dyn age::Identity,
+        ))
+        .unwrap();
+    let raw = temp.path().join("saved.sqlite");
+    let mut tar = tar::Archive::new(decrypted);
+    let mut entry = tar.entries().unwrap().next().unwrap().unwrap();
+    assert_eq!(
+        entry.path().unwrap().as_ref(),
+        std::path::Path::new("instance.sqlite")
+    );
+    std::io::copy(&mut entry, &mut fs::File::create(&raw).unwrap()).unwrap();
+    let saved = Connection::open(raw).unwrap();
+    let count = "SELECT count(*) FROM chat_kept_hooks";
+    assert_eq!(
+        saved.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(),
+        0
+    );
+    assert_eq!(db.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     fs::write(&damaged, &data[..data.len() - 1]).unwrap();
     assert!(matches!(
         prepare_replacing(&empty, &damaged, &password, &progress, true),
@@ -275,6 +297,7 @@ fn a_copy_travels_and_stays_held_until_confirmed() {
         secret
     );
     let db = Connection::open(home.join("instance.sqlite")).unwrap();
+    assert_eq!(db.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     assert_eq!(
         db.query_row("SELECT content FROM standalone_chat_messages", [], |r| {
             r.get::<_, String>(0)
