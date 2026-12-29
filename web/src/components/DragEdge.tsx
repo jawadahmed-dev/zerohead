@@ -74,7 +74,6 @@ export function DragEdge({ part, width, onWidth }: { part: SizedPart; width: num
   function start(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
-    edge.current!.focus({ preventScroll: true });
     edge.current!.setPointerCapture(event.pointerId);
     drag.current = { from: event.clientX, was: now(), width: null };
   }

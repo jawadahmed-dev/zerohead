@@ -59,7 +59,7 @@ fun teamOutline(all: List<Agent>, allTeams: List<Team>): List<OutlineRow> {
     return rows
 }
 
-/** A row, and for a team everything under it, which its dotted outline holds. */
+/** A row, and for a team everything under it, which moves in with it. */
 class OutlineBox(val row: OutlineRow, val inside: List<OutlineBox>)
 
 fun teamBoxes(rows: List<OutlineRow>): List<OutlineBox> {

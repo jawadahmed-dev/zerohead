@@ -299,7 +299,6 @@
     gap: 8px;
     overflow-x: auto;
     padding: 24px 10px 8px;
-    scrollbar-width: none;
   }
   .scene-cast li {
     flex: 1 0 88px;

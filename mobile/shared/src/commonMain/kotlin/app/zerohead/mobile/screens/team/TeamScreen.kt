@@ -12,11 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.zerohead.mobile.character.AgentFace
@@ -78,7 +74,7 @@ fun TeamScreen(here: Here) {
                 TeamAgentRow(here, row.agent, listOfNotNull(reports, leads), inset, moves = moves(row.agent))
                 if (view == "flow") Handoffs(here, given.filter { it.task.assigneeAgentId == row.agent.id }, runningTasks, waitingTasks, inset)
             }
-            is OutlineRow.OfTeam -> Column(Modifier.padding(start = inset.dp, top = 8.dp, bottom = 8.dp).dottedOutline().padding(horizontal = 8.dp)) {
+            is OutlineRow.OfTeam -> Column(Modifier.padding(start = inset.dp, top = 8.dp, bottom = 8.dp)) {
                 ListRow(row.team.name, teamRowWords(row.members.size, row.underAgent, row.insideTeam),
                     { sheet = row.team.id }, noteLines = Int.MAX_VALUE,
                     leading = { Badge(row.team.name.take(1).uppercase()) })
@@ -176,19 +172,6 @@ private fun TeamAgentRow(here: Here, agent: Agent, reports: List<String>, inset:
 private val OutlineBox.key get() = when (val row = row) {
     is OutlineRow.OfAgent -> "agent/${row.agent.id}"
     is OutlineRow.OfTeam -> "team/${row.team.id}"
-}
-
-/** A team and everyone in it, as `.team-box` of the web app. */
-@Composable
-private fun Modifier.dottedOutline(): Modifier {
-    val line = Zh.colors.fieldLine
-    return drawBehind {
-        val wide = 1.5.dp.toPx()
-        drawRoundRect(
-            line, cornerRadius = CornerRadius(16.dp.toPx()),
-            style = Stroke(wide, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.1f, 2.4f * wide))),
-        )
-    }
 }
 
 @Composable

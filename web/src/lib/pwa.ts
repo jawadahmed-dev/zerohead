@@ -1,3 +1,5 @@
+import { desktopApp } from "./desktop";
+import { dropServiceWorker } from "./desktopUpdate";
 import { pageIsNewest, takeReload } from "./staleApp";
 
 export interface PwaUpdateState {
@@ -67,10 +69,15 @@ const TOUCHES = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
  * Registers the generated Workbox service worker in production. A plain reload keeps the old worker,
  * and with it the old app, so a new one is taken like this: at once when this page is already the
  * newest, by loading again when the page was just opened and not touched, and otherwise by asking.
+ * The desktop app has no worker (`desktopUpdate.ts`).
  */
 export function registerServiceWorker(
   options: RegisterServiceWorkerOptions = {},
 ): () => void {
+  if (desktopApp()) {
+    void dropServiceWorker();
+    return () => {};
+  }
   if (
     (!options.force && !import.meta.env.PROD) ||
     typeof window === "undefined" ||

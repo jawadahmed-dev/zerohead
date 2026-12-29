@@ -124,8 +124,6 @@
   padding: 0 8px 8px;
   /* A row the keyboard reaches keeps its ring in view. */
   scroll-padding-block: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 .bot-list > ul,
 .bot-threads ul {
@@ -401,8 +399,6 @@ li[data-threads]:not(:last-child) {
   border-left: 1px solid var(--line);
   background: var(--page);
   scroll-padding-block: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 .panel-top {
   display: flex;

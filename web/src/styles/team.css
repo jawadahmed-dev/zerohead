@@ -106,13 +106,12 @@ button.tree-row {
 .tree-row[data-depth="4"]::before {
   left: 106px;
 }
-/* A team and everyone in it, in one dotted outline: here and in the sidebar's Team. */
+/* A team and everyone in it. Its name is enough: a line shows only where a dragged row would land. */
 .team-box {
-  border: 1.5px dotted var(--field-line);
+  border: 1.5px solid transparent;
   border-radius: var(--rounded-card);
 }
 .team-box[data-drop] {
-  border-style: solid;
   border-color: var(--text);
 }
 .tree-box {

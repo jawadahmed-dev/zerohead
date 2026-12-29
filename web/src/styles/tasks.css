@@ -2485,7 +2485,6 @@ a.tracker-detail-key:hover {
     margin: 0 -16px;
     padding: 0 16px;
     overflow-x: auto;
-    scrollbar-width: none;
   }
   .tasks-top .filter {
     flex: none;

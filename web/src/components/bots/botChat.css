@@ -134,8 +134,6 @@
   overscroll-behavior: contain;
   /* `useKeptPlace` keeps the line being read, in every browser. */
   overflow-anchor: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--field-line) transparent;
 }
 .bot-transcript > .chat-transcript:focus-visible {
   outline-offset: -3px;
