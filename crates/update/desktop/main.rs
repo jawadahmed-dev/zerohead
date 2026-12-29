@@ -39,7 +39,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(path) = args.next() {
             let app = PathBuf::from(path);
             validate(&app)?;
-            desktop::clean(&app)?;
+            if args.next().is_some_and(|word| word == "all") {
+                desktop::discard(&app)?;
+            } else {
+                desktop::clean(&app)?;
+            }
         }
         for entry in std::fs::read_dir(&home)?.flatten() {
             let name = entry.file_name();
@@ -60,24 +64,49 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let ceiling = Version::parse(ceiling.to_str().ok_or("invalid version")?)?;
     let updater = Updater::new(env!("CARGO_PKG_VERSION"))?.desktop();
-    let Outcome::Available(release) = updater.check() else {
-        return Ok(());
+    // One line goes to the app, which knows these words (`AppUpdates.kt`). No line is a try that failed.
+    let release = match updater.check() {
+        Outcome::Available(release) if release.version() <= &ceiling => release,
+        _ => {
+            println!("nothing");
+            return Ok(());
+        }
     };
-    if release.version() > &ceiling {
-        return Ok(());
-    }
+    let version = release.version();
     let Some(path) = args.next() else {
-        println!("package {}", release.version());
+        println!("package {version}");
         return Ok(());
     };
     let app = PathBuf::from(path);
-    validate(&app)?;
-    let staged = updater.stage_app(&release, &app)?;
-    println!("ready {}", release.version());
+    if let Err(error) = validate(&app) {
+        println!("cannot {version} copy");
+        return Err(error);
+    }
+    if let Some(obstacle) = desktop::obstacle(&app) {
+        println!("cannot {version} {obstacle}");
+        return Ok(());
+    }
+    let staged = match updater.stage_app(&release, &app) {
+        Ok(staged) => staged,
+        Err(error) => {
+            // The app gives this version up after its last try, so nothing of it is needed any more.
+            if args.next().is_some_and(|word| word == "last") {
+                desktop::discard(&app)?;
+            }
+            println!("cannot {version} work");
+            return Err(error.into());
+        }
+    };
+    println!("ready {version}");
     io::stdout().flush()?;
     // EOF comes after all the JVM shutdown hooks, including the draft writer.
     let mut answer = String::new();
     io::stdin().take(16).read_to_string(&mut answer)?;
+    if answer == "remove\n" {
+        drop(staged);
+        desktop::discard(&app)?;
+        return Ok(());
+    }
     if answer != "quit\n" && answer != "restart\n" {
         return Ok(());
     }
@@ -104,7 +133,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if answer == "restart\n" {
         // On failure this starts the restored copy. Do not pass the helper's pipe on.
-        Command::new(desktop::launcher(&app))
+        let mut command = Command::new(desktop::launcher(&app));
+        // The app hands this folder on to what it opens, and it must not be one that is moved.
+        #[cfg(windows)]
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            command.current_dir(home);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

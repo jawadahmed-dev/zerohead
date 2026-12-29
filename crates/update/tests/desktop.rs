@@ -294,10 +294,95 @@ fn a_checked_download_is_not_fetched_again_after_the_computer_was_switched_off()
     std::mem::forget(updater.stage_app(&found, &app).unwrap());
     zerohead_update::desktop::clean(&app).unwrap();
     drop(updater.stage_app(&found, &app).unwrap());
-    let fetched = server
-        .requests()
-        .iter()
-        .filter(|path| file.ends_with(path))
-        .count();
-    assert_eq!(fetched, 1, "the same signed file was fetched again");
+    let fetched = || {
+        let all = server.requests();
+        all.iter().filter(|path| file.ends_with(path)).count()
+    };
+    assert_eq!(fetched(), 1, "the same signed file was fetched again");
+
+    // It is looked at again before it is used, and what is not what was signed is not.
+    let kept = || {
+        let beside = fs::read_dir(root.path()).unwrap();
+        let work = beside
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir());
+        work.map(|work| work.join(found.file())).collect::<Vec<_>>()
+    };
+    assert_eq!(kept().len(), 1);
+    fs::write(&kept()[0], marked(b"#!/bin/sh\nexit\n", "")).unwrap();
+    updater.stage_app(&found, &app).unwrap().replace().unwrap();
+    assert_eq!(fetched(), 2);
+    assert_eq!(fs::read(&app).unwrap(), marked(QUICK_APP, ""));
+    assert!(kept().is_empty(), "nothing is left beside the app");
+}
+
+/// One that does not open here is tried again without another download, and goes when it is given up. One
+/// for a version that this app has by now goes at the next start.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_stays_only_as_long_as_it_can_be_used() {
+    use zerohead_update::desktop::{clean, discard};
+    let bucket = Bucket::new();
+    let server = Server::start(bucket.dir.path());
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead.AppImage");
+    let old = marked(b"old", "");
+    fs::write(&app, &old).unwrap();
+    let beside = || fs::read_dir(root.path()).unwrap().count() - 1;
+    let publish = |version: &str, app: &[u8]| {
+        publish(&bucket, PLATFORM, version, &marked(app, ""));
+        let updater = server.updater("0.0.1", &[bucket.key.public]).desktop();
+        let Outcome::Available(found) = updater.check() else {
+            panic!()
+        };
+        (updater, found)
+    };
+
+    let (updater, broken) = publish("999.0.0", b"#!/bin/sh\nexit 1\n");
+    for _ in 0..2 {
+        assert!(updater.stage_app(&broken, &app).is_err());
+        clean(&app).unwrap();
+        assert_eq!(beside(), 1);
+    }
+    let all = server.requests();
+    let fetched = all.iter().filter(|path| path.ends_with(broken.file()));
+    assert_eq!(fetched.count(), 1);
+    discard(&app).unwrap();
+    assert_eq!(beside(), 0);
+
+    let (updater, past) = publish(
+        "0.0.2",
+        b"#!/bin/sh\nprintf 0.0.2 > \"$ZEROHEAD_APP_HOME/ready\"\nexit\n",
+    );
+    drop(updater.stage_app(&past, &app).unwrap());
+    assert_eq!(beside(), 1);
+    clean(&app).unwrap();
+    assert_eq!(beside(), 0);
+    assert_eq!(fs::read(&app).unwrap(), old);
+}
+
+/// Said before anything is fetched. An account without administrator rights on a Mac is the usual case.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_this_account_may_not_change_is_an_obstacle() {
+    use std::os::unix::fs::PermissionsExt;
+    use zerohead_update::desktop::{launcher, obstacle};
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("zerohead");
+    fs::create_dir_all(launcher(&app).parent().unwrap()).unwrap();
+    fs::write(launcher(&app), "").unwrap();
+    assert_eq!(obstacle(&app), None);
+    let may = |path: &std::path::Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(root.path(), 0o555);
+    assert_eq!(obstacle(&app), Some("folder"));
+    may(root.path(), 0o755);
+    if app.is_dir() {
+        // Somebody else installed it.
+        may(&app, 0o555);
+        assert_eq!(obstacle(&app), Some("folder"));
+        may(&app, 0o755);
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }

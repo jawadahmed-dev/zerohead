@@ -222,7 +222,7 @@ Section Uninstall
     ${EndIf}
     ; Downloads and what an update left beside the app. The helper only works from its own folder.
     SetOutPath "${HELPERS}"
-    nsExec::Exec '"$INSTDIR\app\resources\zerohead-app-update.exe" --clean "$INSTDIR"'
+    nsExec::Exec '"$INSTDIR\app\resources\zerohead-app-update.exe" --clean "$INSTDIR" all'
     Pop $1
     SetOutPath "$PROFILE"
     ; An app that answered the question itself is still closing for a moment.

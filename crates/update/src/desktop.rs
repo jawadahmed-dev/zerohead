@@ -1,6 +1,8 @@
 //! Desktop releases use the server's signed statements. Only the last file in each
 //! desktop index is for self-update. A system package may check but never replace itself.
 use super::{Latest, PLATFORM, Release, Updater, is_sha256, parse_strict_version};
+use semver::Version;
+use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -48,8 +50,9 @@ impl Updater {
         self
     }
 
-    /// Download into a fresh sibling, and see there that it opens. No installed file changes before
-    /// `replace`, so a computer that is switched off meanwhile still has the app it had.
+    /// Fetch and unpack beside the app, and see there that it opens. No installed file changes before
+    /// `replace`, so a computer that is switched off meanwhile still has the app it had, and what was
+    /// fetched is still there the next time.
     pub fn stage_app(&self, release: &Release, app: &Path) -> io::Result<Staged> {
         let suffix = suffixes(PLATFORM).and_then(|s| s.last());
         if self.platform != format!("desktop-{PLATFORM}")
@@ -61,15 +64,27 @@ impl Updater {
         {
             return Err(io::Error::other("wrong application"));
         }
-        let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
-        let work = tempfile::Builder::new()
-            .prefix(".zerohead-")
-            .tempdir_in(parent)?;
-        fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
-        let archive = work.path().join("setup.exe");
-        self.fetch_archive(release, &archive)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        let mut new = work.path().join("new");
+        let before = launcher(app).metadata()?.modified()?;
+        let work = self.fetched(release, app)?;
+        let archive = work.join(&release.file);
+        let unpacked = work.join("new");
+        // Of a try that was cut short.
+        if unpacked.try_exists()? {
+            fs::remove_dir_all(&unpacked)?;
+        }
+        let new = if cfg!(windows) {
+            unpacked
+        } else if cfg!(target_os = "macos") {
+            unpacked.join("zerohead.app")
+        } else {
+            archive.clone()
+        };
+        let staged = Staged {
+            work,
+            new,
+            app: app.to_owned(),
+            before,
+        };
         if cfg!(windows) {
             if !Command::new(archive)
                 .args(["/S", "/STAGE"])
@@ -80,25 +95,97 @@ impl Updater {
             }
         } else if cfg!(target_os = "macos") {
             let gzip = flate2::read::GzDecoder::new(fs::File::open(archive)?);
-            tar::Archive::new(gzip).unpack(work.path())?;
-            new = work.path().join("zerohead.app");
+            tar::Archive::new(gzip).unpack(staged.work.join("new"))?;
         } else {
-            fs::rename(archive, &new)?;
-            super::make_executable(&new)?;
+            super::make_executable(&staged.new)?;
         }
         // Without the mark it would be the last update this computer gets.
-        if !launcher(&new).is_file() || !is_ours(&new)? {
+        if !launcher(&staged.new).is_file() || !is_ours(&staged.new)? {
             return Err(io::Error::other("missing launcher"));
         }
-        let before = launcher(app).metadata()?.modified()?;
-        probe(&new, &release.version.to_string())?;
-        Ok(Staged {
-            work,
-            new,
-            app: app.to_owned(),
-            before,
-        })
+        probe(&staged.new, &release.version.to_string())?;
+        Ok(staged)
     }
+
+    /// The folder beside the app with the release's file in it. One from an earlier try is used again when
+    /// it still is what was signed, and any other goes.
+    fn fetched(&self, release: &Release, app: &Path) -> io::Result<PathBuf> {
+        let mut found = None;
+        for work in staging(app)? {
+            let file = work.join(&release.file);
+            if found.is_none() && checksum(&file).is_ok_and(|sum| sum == release.sha256) {
+                found = Some(work);
+            } else {
+                let _ = fs::remove_dir_all(work);
+            }
+        }
+        if let Some(work) = found {
+            return Ok(work);
+        }
+        let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
+        let work = tempfile::Builder::new().prefix(PREFIX).tempdir_in(parent)?;
+        fs::write(work.path().join(OWNER), app.as_os_str().as_encoded_bytes())?;
+        // It gets its name only when it is complete and checked.
+        let part = work.path().join("part");
+        self.fetch_archive(release, &part)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        fs::rename(part, work.path().join(&release.file))?;
+        Ok(work.keep())
+    }
+}
+
+fn checksum(file: &Path) -> io::Result<String> {
+    if file.is_symlink() {
+        return Err(io::Error::other("a link"));
+    }
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(file)?;
+    let mut chunk = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut chunk)? {
+            0 => return Ok(super::hex(&hash.finalize())),
+            n => hash.update(&chunk[..n]),
+        }
+    }
+}
+
+/// Why an app can never be replaced where it is, in a word that the app knows. Looked at before anything
+/// is fetched.
+pub fn obstacle(app: &Path) -> Option<&'static str> {
+    let folder = |error: &io::Error| {
+        use io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+        matches!(error.kind(), PermissionDenied | ReadOnlyFilesystem).then_some("folder")
+    };
+    let trial = match tempfile::Builder::new()
+        .prefix(PREFIX)
+        .tempdir_in(app.parent()?)
+    {
+        Ok(trial) => trial,
+        // A full disk, for one, can be another one tomorrow.
+        Err(error) => return folder(&error),
+    };
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with};
+        use rustix::io::Errno;
+        // An app that is a folder has to be ours to be moved into another folder.
+        if app.is_dir()
+            && let Err(error) = access(app, Access::WRITE_OK)
+        {
+            return folder(&error.into());
+        }
+        let (one, two) = (trial.path().join("one"), trial.path().join("two"));
+        for file in [&one, &two] {
+            fs::write(file, "").ok()?;
+        }
+        if let Err(error) = renameat_with(CWD, &one, CWD, &two, RenameFlags::EXCHANGE)
+            && [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&error)
+        {
+            return Some("disk");
+        }
+    }
+    drop(trial);
+    None
 }
 
 pub fn launcher(app: &Path) -> PathBuf {
@@ -133,38 +220,69 @@ pub fn is_ours(app: &Path) -> io::Result<bool> {
 }
 
 pub struct Staged {
-    work: tempfile::TempDir,
+    work: PathBuf,
     new: PathBuf,
     app: PathBuf,
     before: std::time::SystemTime,
 }
 
+/// What was fetched stays for the next time.
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(self.work.join("new"));
+    }
+}
+
 const OWNER: &str = "zerohead-staging-v1";
+const PREFIX: &str = ".zerohead-";
 
 fn belongs(dir: &Path, app: &Path) -> bool {
     dir.parent() == app.parent()
         && dir.file_name().is_some_and(|name| {
             name.to_str()
-                .is_some_and(|s| s.starts_with(".zerohead-") && s.len() == 16)
+                .is_some_and(|s| s.starts_with(PREFIX) && s.len() == 16)
         })
         && !dir.is_symlink()
         && !dir.join(OWNER).is_symlink()
         && fs::read(dir.join(OWNER)).is_ok_and(|bytes| bytes == app.as_os_str().as_encoded_bytes())
 }
 
-/// Only under the helper lock. A name alone never authorizes deletion.
-pub fn clean(app: &Path) -> io::Result<()> {
+/// The folders beside the app that an update made. Only under the helper lock. A name alone never
+/// authorizes deletion.
+fn staging(app: &Path) -> io::Result<Vec<PathBuf>> {
     if app.is_symlink() || !launcher(app).is_file() {
         return Err(io::Error::other("missing app"));
     }
     let parent = app.parent().ok_or_else(|| io::Error::other("no parent"))?;
-    for entry in fs::read_dir(parent)?.flatten() {
-        let path = entry.path();
-        if belongs(&path, app) {
-            let _ = fs::remove_dir_all(path);
-        }
+    let all = fs::read_dir(parent)?.flatten().map(|entry| entry.path());
+    Ok(all.filter(|path| belongs(path, app)).collect())
+}
+
+/// Takes away what an update left, but for a file that was fetched for a later version than this one.
+pub fn clean(app: &Path) -> io::Result<()> {
+    let running = parse_strict_version(env!("CARGO_PKG_VERSION"));
+    for work in staging(app)? {
+        let waits = fs::read_dir(&work)?
+            .flatten()
+            .any(|entry| entry.file_name().to_str().and_then(version_of) > running);
+        let _ = fs::remove_dir_all(if waits { work.join("new") } else { work });
     }
     Ok(())
+}
+
+/// Takes away all of it.
+pub fn discard(app: &Path) -> io::Result<()> {
+    staging(app)?.into_iter().try_for_each(fs::remove_dir_all)
+}
+
+fn version_of(file: &str) -> Option<Version> {
+    let suffix: &str = suffixes(PLATFORM)?.last()?;
+    parse_strict_version(
+        file.strip_prefix("zerohead-desktop-")?
+            .strip_suffix(suffix)?
+            .strip_suffix(PLATFORM)?
+            .strip_suffix('-')?,
+    )
 }
 
 /// Puts the app back that was moved away when the computer was switched off.
@@ -232,7 +350,7 @@ pub mod setup {
 impl Staged {
     #[cfg(windows)]
     pub fn directory(&self) -> &Path {
-        self.work.path()
+        &self.work
     }
 
     /// Called by the separate helper only after the app has closed its pipe.
@@ -247,12 +365,8 @@ impl Staged {
             renameat_with(CWD, &self.new, CWD, &self.app, RenameFlags::EXCHANGE)?;
         }
         #[cfg(windows)]
-        {
-            // Between the two moves there is no app, and `repair` needs this folder then.
-            let work = self.work.keep();
-            swap(&self.app, &self.new, &work.join("previous"))?;
-            let _ = fs::remove_dir_all(work);
-        }
+        swap(&self.app, &self.new, &self.work.join("previous"))?;
+        let _ = fs::remove_dir_all(&self.work);
         Ok(())
     }
 }
