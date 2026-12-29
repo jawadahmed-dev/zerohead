@@ -135,12 +135,12 @@ class WorkScreensTest {
         ui.onRoot().performMouseInput { moveTo(row); press(MouseButton.Secondary); release(MouseButton.Secondary) }
         see("Move to Design")
         picture("team-menu")
-        key(at, Key.Escape)
+        escape()
         gone("Move to Design")
         focus("Bo")
         key(at, Key.F10, shift = true)
         see("Move to Design")
-        key(at, Key.Escape)
+        escape()
         gone("Move to Design")
         assertTrue("Bo" in focused(), "the row has the focus again: ${focused()}")
     }
