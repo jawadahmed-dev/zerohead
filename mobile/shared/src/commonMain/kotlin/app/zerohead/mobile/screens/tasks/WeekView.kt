@@ -159,7 +159,8 @@ private fun DueCard(here: Here, item: WeekItem) {
     Column(
         Modifier.fillMaxWidth().press { here.go(RoutineRoute(routine.id)) }
             .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(who, time, routine.title, note).joinToString(", ") }.padding(6.dp),
-        Arrangement.spacedBy(3.dp),
+        // The face reaches a little over its own place.
+        Arrangement.spacedBy(6.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             AgentFace(routine.agentId, who, mood = dueMood(item), size = 30.dp)

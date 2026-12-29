@@ -34,7 +34,7 @@ class WorkScreensTest {
 
     private val screens: Map<String, TestPhone.(TestDesk) -> Unit> = mapOf(
         "inbox" to { place("Inbox"); see("Which colour should the housing be?") },
-        "inbox-item" to { place("Inbox"); scrollTo("The price comparison is ready"); press("The price comparison is ready"); see("Alpine") },
+        "inbox-item" to { place("Inbox"); if (!has("The price comparison is ready")) scrollTo("The price comparison is ready"); press("The price comparison is ready"); see("Alpine") },
         "approvals" to { place("Approvals"); see("Delete the old test data") },
         "approval" to { place("Approvals"); press("Send the order to the supplier"); see("Please send 30 housings to our workshop.") },
         "runs" to { place("Runs"); see("The first page has its text") },

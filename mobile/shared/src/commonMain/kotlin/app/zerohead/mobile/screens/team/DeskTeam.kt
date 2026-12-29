@@ -389,7 +389,7 @@ private fun AgentLine(here: Here, agent: Agent, about: List<String>, inset: Dp, 
                 here.all.agents.refresh()
             }
         })
-        if (moves.can) for (by in listOf(-1, 1)) add(Act(if (by < 0) "Move up" else "Move down", if (by < 0) Lucide.ArrowUp else Lucide.ArrowDown, enabled = moves.next(agent, by) != null) { moves.step(agent, by) })
+        for (by in listOf(-1, 1)) if (moves.next(agent, by) != null) add(Act(if (by < 0) "Move up" else "Move down", if (by < 0) Lucide.ArrowUp else Lucide.ArrowDown) { moves.step(agent, by) })
         val teams = here.all.teams.value.orEmpty()
         for (team in moves.places(agent)) add(Act(if (team == null) "Take out of the team" else "Move to ${teamPath(team, teams)}", if (team == null) Lucide.UserMinus else Lucide.Users) { moves.join(agent, team) })
     }
@@ -419,9 +419,9 @@ private fun AgentLine(here: Here, agent: Agent, about: List<String>, inset: Dp, 
                             moves.held = now
                         },
                         onDragEnd = moves::drop, onDragCancel = { moves.held = null },
-                    ) { change, by ->
+                    ) { change, _ ->
                         change.consume()
-                        moves.mouse += by
+                        moves.mouse = place.topLeft + change.position
                     }
                 } else Modifier),
         ) {
