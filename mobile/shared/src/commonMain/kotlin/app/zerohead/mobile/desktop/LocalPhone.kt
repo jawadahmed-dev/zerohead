@@ -25,7 +25,7 @@ internal fun rememberLocalPhone(platform: Platform, place: Place, appearance: Ap
     val scope = rememberCoroutineScope()
     val phone = remember(platform, place) {
         val computer = ConnectComputer(place.id, place.name)
-        Phone(Account(platform, scope), Stage.Open(SignIn(token = "", computer = computer), computer, Computer(RpcClient { place.open() })), platform.appVersion, appearance)
+        Phone(Account(platform, scope), Stage.Open(SignIn(token = "", computer = computer), computer, Computer(RpcClient { place.open() })), platform.appVersion, appearance, platform)
     }
     DisposableEffect(phone) {
         val connection = phone.computer.rpc.start(scope)
