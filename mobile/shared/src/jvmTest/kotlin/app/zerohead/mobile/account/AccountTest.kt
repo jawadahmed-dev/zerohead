@@ -1656,6 +1656,75 @@ class AccountTest {
         assertFalse(session in service.sessions)
     }
 
+    /** It has nothing but its session, and the service ends that when another device is removed (PROTOCOL.md §18.1). */
+    @Test
+    fun aPhoneFromBeforeThatWasSignedOutKeepsEverythingAndGetsIn() = world {
+        val (_, first) = first("Office PC")
+        val (platform, phone) = device("Pixel 9")
+        val session = service.session()
+        val old = SignIn(session, EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), ConnectComputer("computer-9", "Studio Mac"))
+        service.devices += StandInConnect.Device("old-1", "key", "Pixel 9", "none", before = true)
+        platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(old))
+        platform.secrets.set("pin:computer-9", "key")
+        val key = platform.deviceKeys.loadOrCreate().publicKey
+        phone.start()
+        assertIs<Stage.Open>(phone.stage)
+        val _ = approve(first, "Laptop")
+        first.member!!.remove(setOf(first.member!!.state.value.list.devices.last().id))
+        assertFalse(session in service.sessions)
+
+        phone.signInAgain()
+        assertEquals(Stage.SignedOut, phone.stage)
+        assertTrue(phone.hasOld())
+        assertEquals(WireJson.encodeToString(old), platform.secrets.get(Account.SIGN_IN))
+        assertEquals("key", platform.secrets.get("pin:computer-9"))
+        assertContentEquals(key, platform.deviceKeys.loadOrCreate().publicKey)
+
+        // Signed in and not approved: what it had works again, with the new session.
+        phone.signIn(EMAIL, PASSWORD)
+        phone.joiner().until(JoinStep.WAITING)
+        phone.stopEntering()
+        val back = assertIs<Stage.Open>(phone.stage).signIn
+        assertTrue(back.token in service.sessions)
+        assertEquals(old.copy(token = back.token), back)
+        assertContentEquals(key, platform.deviceKeys.loadOrCreate().publicKey)
+
+        // In the list, it is no device from before any more.
+        phone.signInAgain()
+        phone.signIn(EMAIL, PASSWORD)
+        val joiner = phone.joiner()
+        joiner.until(JoinStep.WAITING)
+        first.look(first.member!!)
+        first.openRequest()
+        joiner.until(JoinStep.COMPARE)
+        first.request(RequestStep.COMPARE)
+        joiner.theyMatch()
+        first.approver!!.theyMatch(Decision())
+        eventually("the phone to be in") { phone.member != null && phone.stage is Stage.Home }
+        assertNull(platform.secrets.get(Account.SIGN_IN))
+        assertNull(platform.secrets.get("pin:computer-9"))
+        assertTrue(service.devices.none { it.before })
+        assertEquals(emptySet(), service.sessions.toSet())
+    }
+
+    /** Its session can end without a list too, and then the way back is to sign in. */
+    @Test
+    fun aPhoneFromBeforeSignsInAgainWithoutAList() = world {
+        service.email = EMAIL
+        service.password = PASSWORD
+        val studio = service.register("Studio Mac", "key")
+        val (platform, phone) = device("Pixel 9")
+        val old = SignIn("over", EMAIL, ConnectDevice("old-1", "Pixel 9", "key"), ConnectComputer(studio.id, "Studio Mac"))
+        platform.secrets.set(Account.SIGN_IN, WireJson.encodeToString(old))
+        platform.secrets.set("pin:${studio.id}", "key")
+        phone.start()
+        phone.signInAgain()
+        phone.signIn(EMAIL, PASSWORD)
+        val back = assertIs<Stage.Open>(phone.stage).signIn
+        assertEquals(old.copy(token = back.token), back)
+        assertTrue(back.token in service.sessions)
+    }
+
     @Test
     fun googleComesBackWithWhatWasAsked() = world {
         service.email = EMAIL
