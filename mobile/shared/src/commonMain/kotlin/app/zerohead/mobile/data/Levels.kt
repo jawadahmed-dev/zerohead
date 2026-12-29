@@ -48,6 +48,7 @@ class Levels(val level: Int) {
         const val TIME_LIMIT_API_LEVEL = 87
         const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88
         const val STEPS_API_LEVEL = 89
+        const val ACCOUNT_API_LEVEL = 90
     }
 }
 

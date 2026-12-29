@@ -11,6 +11,7 @@ import kotlin.test.assertTrue
 private fun update(more: String) = """{"mode":"notify","running":"0.35.0","can_update":true,"runs_going":0,$more}"""
 
 private val answers = SETTINGS_ANSWERS + mapOf(
+    "connect.status" to SETTINGS_ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":85"),
     "update.status" to update(""""available":"0.36.0","available_notes":[{"version":"0.36.0","notes":"More room for notes."}],"phase":{"state":"idle"}"""),
     "update.apply" to update(""""available":"0.36.0","phase":{"state":"downloading","version":"0.36.0"}"""),
     "update.check" to update(""""result":"Up to date.","phase":{"state":"idle"}"""),
@@ -37,7 +38,7 @@ class SettingsDeskTest {
 
     @Test
     fun theSectionsStandBesideWhatIsInThem() {
-        for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Phone and other devices" to "Remote access")) {
+        for ((section, words) in listOf("General" to "Runs at once", "Your team’s rules" to "Export company…", "Apps and tools" to "OpenRouter", "Notifications" to "Show notifications", "Account and devices" to "Remote access")) {
             everyWindow("settings-${section.substringBefore(' ').lowercase()}", answers) { settings(section); scrollLast(words) }
         }
         openDesk(answers) {

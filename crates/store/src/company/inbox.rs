@@ -770,6 +770,7 @@ fn adapter_label(adapter: zerohead_core::AdapterKind) -> &'static str {
         zerohead_core::AdapterKind::Antigravity => "Antigravity",
         zerohead_core::AdapterKind::Http => "HTTP",
         zerohead_core::AdapterKind::Process => "Process",
+        zerohead_core::AdapterKind::Acp(tool) => tool.label(),
     }
 }
 

@@ -916,6 +916,89 @@ async fn an_app_joins_the_server_that_was_there_before_it() {
 }
 
 #[tokio::test]
+async fn restore_keeps_the_destination_sign_in_but_needs_a_host_for_the_restored_data() {
+    let mut a = Account::new().await;
+    let original = status(&mut a.client).await;
+    let src = tempfile::tempdir().unwrap();
+    let path = src.path().join("copy.age");
+    let source = std::sync::Arc::new(zerohead_store::Store::open(src.path().join("from")).unwrap());
+    source.create_company("Moved").unwrap();
+    let identity = source.server_identity().unwrap();
+    let password = zerohead_backup::suggest_password().unwrap();
+    let output = path.clone();
+    let secret = password.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = zerohead_backup::Progress {
+            cancelled: &std::sync::atomic::AtomicBool::new(false),
+            report: &|_| {},
+        };
+        zerohead_backup::export(
+            &zerohead_backup::ExportHold::take(source).unwrap(),
+            &output,
+            &secret.into(),
+            &p,
+        )
+        .unwrap();
+    })
+    .await
+    .unwrap();
+    let target = home(&a.server);
+    std::fs::create_dir_all(target.join("skills")).unwrap();
+    std::fs::write(target.join("skills/page.md"), "previous").unwrap();
+    let params = json!({"path":path,"password":password,"replace":true});
+    a.client.ok("restore.start", params).await;
+    let mut interval = tokio::time::interval(Duration::from_millis(100));
+    tokio::time::timeout(Duration::from_secs(180), async {
+        loop {
+            interval.tick().await;
+            let status = a.client.ok("backup.status", json!({})).await;
+            assert_ne!(status["phase"], "failed", "{status}");
+            if status["phase"] == "restart_needed" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    (a.server, a.client) = restart(a.server).await;
+    let now = status(&mut a.client).await;
+    for key in ["account_id", "list_id", "head", "computer_id", "email"] {
+        assert_eq!(now[key], original[key], "{key}");
+    }
+    assert_eq!(now["server_id"], identity.server_id);
+    assert!(
+        a.client
+            .call("restore.start_here", json!({"confirmed":true}))
+            .await
+            .is_err()
+    );
+    let list = a.client.ok("restore.checklist", json!({})).await;
+    assert_eq!(list["held"], true);
+    let old = target.join(list["previous"][0]["name"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(old.join("skills/page.md")).unwrap(),
+        "previous"
+    );
+    let (host, credential) = reserve(&a.service, &mut a.client).await;
+    assert_eq!(host.epoch, identity.epoch + 1);
+    let id = host.computer_id.clone();
+    a.service.sign(&a.phone, Body::Host(host));
+    a.client
+        .ok(
+            "account.attach",
+            attach_params(&a.service, &id, &credential),
+        )
+        .await;
+    let result = a
+        .client
+        .ok("restore.start_here", json!({"confirmed":true}))
+        .await;
+    assert_eq!(result["held"], false);
+    assert_eq!(result["epoch"], identity.epoch + 1);
+    a.server.stop().await;
+}
+
+#[tokio::test]
 async fn data_from_a_saved_file_comes_with_a_new_key_and_the_next_epoch() {
     let mut a = Account::new().await;
     let known = a.service.trust_list().hosts()[0].record.clone();

@@ -57,19 +57,29 @@ export async function limit(db: D1Database, bucket: string, most: number, window
 export async function trustLimit(c: Ctx) {
   const token = bearer(c.req.raw);
   if (token && /^zh[cdr]_[A-Za-z0-9_-]{43}$/.test(token)) {
+    type Origin = { user_id: string | null; via: string | null };
     const hash = await sha256Hex(token);
     const now = Date.now();
     const valid = token.startsWith("zhr_")
-      ? await c.env.DB.prepare(`SELECT user_id FROM trust_approvals WHERE ticket_hash = ? AND (expires_at > ? OR state = 'approved')`)
-        .bind(hash, now).first<{ user_id: string }>()
-      : await c.env.DB.prepare(`SELECT user_id FROM devices WHERE credential_hash = ?1
-        UNION ALL SELECT user_id FROM computers WHERE credential_hash = ?1 AND (state != 'waiting' OR created_at > ?2)
-        UNION ALL SELECT NULL FROM trust_revoked WHERE credential_hash = ?1 AND expires_at > ?3
+      ? await c.env.DB.prepare(`SELECT a.user_id, coalesce(c.reserved_by, a.requester) AS via FROM trust_approvals a
+        LEFT JOIN computers c ON c.id = substr(a.requester, 10) AND a.requester LIKE 'computer:%' AND c.state = 'waiting'
+        WHERE a.ticket_hash = ? AND (a.expires_at > ? OR a.state = 'approved')`)
+        .bind(hash, now).first<Origin>()
+      : await c.env.DB.prepare(`SELECT user_id, NULL AS via FROM devices WHERE credential_hash = ?1
+        UNION ALL SELECT user_id, CASE WHEN state = 'waiting' THEN reserved_by END FROM computers
+          WHERE credential_hash = ?1 AND (state != 'waiting' OR created_at > ?2)
+        UNION ALL SELECT NULL, NULL FROM trust_revoked WHERE credential_hash = ?1 AND expires_at > ?3
           AND (through_number IS NOT NULL OR closure IS NOT NULL)`)
-        .bind(hash, now - DAY, now).first<{ user_id: string | null }>();
+        .bind(hash, now - DAY, now).first<Origin>();
     if (valid) {
       await limit(c.env.DB, `credential:${await sha256Hex(`quota:${hash}`)}`, 240, 60_000);
-      if (valid.user_id) await limit(c.env.DB, `user:${await sha256Hex(valid.user_id)}`, 600, 60_000);
+      // Never let a listed device, even through a host it reserves, spend the
+      // session quota needed for recovery or another device's removal quota.
+      if (valid.via && /^(device|computer):/.test(valid.via)) {
+        await limit(c.env.DB, `via:${await sha256Hex(valid.via)}`, 240, 60_000);
+      } else if (valid.via?.startsWith("session:") && valid.user_id) {
+        await limit(c.env.DB, `user:${await sha256Hex(valid.user_id)}`, 600, 60_000);
+      }
       return;
     }
   } else if (token || c.req.header("cookie")) {

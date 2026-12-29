@@ -55,7 +55,7 @@ class FolderSettingsTest {
         val account = MemoryPlatform()
         val phone = Phone(
             Account(account, scope), Stage.Open(SignIn("fixture"), ConnectComputer("station", "Studio"), instance),
-            account.appVersion, Appearance(account.settings),
+            account.appVersion, Appearance(account.settings), account,
         )
         val company = Company("c1", "Acme Robotics")
         val companyApi = instance.company(company.id)

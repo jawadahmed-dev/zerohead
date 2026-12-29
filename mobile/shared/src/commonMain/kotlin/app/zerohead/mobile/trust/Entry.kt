@@ -95,10 +95,14 @@ internal class ReadEntry(val entry: Entry, val hash: Hex, private val message: B
 suspend fun keyId(signKey: ByteArray): Hex = Crypto.sha256(signKey).toHex()
 
 /** The entry as it is stored and sent: what was signed, then the signature. */
-suspend fun Entry.sign(key: SigningKey): ByteArray {
-    val payload = payload(this)
-    return concat(payload, key.sign(concat(LABEL, payload)))
-}
+suspend fun Entry.sign(key: SigningKey): ByteArray = key.signPayloads(listOf(payload())).single()
+
+/** An entry without its signature: what the service checks before anything is signed (PROTOCOL.md §18.4). */
+internal fun Entry.payload(): ByteArray = write(this)
+
+/** The entries of these payloads, with one question to the person. */
+internal suspend fun SigningKey.signPayloads(payloads: List<ByteArray>): List<ByteArray> =
+    payloads.zip(signAll(payloads.map { concat(LABEL, it) }), ::concat)
 
 @OptIn(ExperimentalStdlibApi::class)
 internal fun ByteArray.toHex(): Hex = toHexString()
@@ -108,12 +112,12 @@ internal fun Hex.fromHex(): ByteArray = hexToByteArray()
 
 private val LABEL = "zerohead-trust-v1\u0000".encodeToByteArray()
 private const val VERSION = 1
-private const val SIGNATURE = 64
+internal const val SIGNATURE = 64
 private const val MAX_ENTRY = 8192
 private const val MAX_TEXT = 128
 private const val MAX_NUMBER = 0x1f_ffff_ffff_ffffL
 
-private fun payload(entry: Entry): ByteArray = Writer().apply {
+private fun write(entry: Entry): ByteArray = Writer().apply {
     val body = entry.body
     byte(VERSION)
     byte(

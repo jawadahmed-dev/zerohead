@@ -11,7 +11,7 @@ zerohead is built for that workflow. One local Rust program runs on your compute
 
 ## Start from a template instead of a blank slate
 
-When you create a company in the web app, terminal UI (`zerohead tui`), or CLI (`zerohead company templates`), zerohead includes three built-in starter templates:
+When you create a company in the app or with a command (`zerohead company templates`), zerohead includes three built-in starter templates:
 
 - **Solo SaaS Founder (`solo-saas-founder`):** Three agents — Ada (Chief of Staff), Bo (Full-Stack Engineer), and Cy (Growth & Support) — preloaded with starter product and launch memory, routines, and skills.
 - **Software Engineering Team (`software-eng-team`):** An engineering lead with specialist builders, team memory, and monthly team budget structure.

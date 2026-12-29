@@ -55,6 +55,13 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
         "Restart zerohead on the computer and check that its clock is right. Then try again.",
         Retry.NEVER,
     ),
+    /** It does not know this device yet, and is told with the next connection (PROTOCOL.md §17.6). */
+    BEHIND("Connecting again", "The computer is reading the list of your devices.", Retry.NORMAL),
+    NOT_APPROVED(
+        "This device is not approved on that computer",
+        "It does not take the list of your devices. If you started the list again, somebody has to accept the new one on that computer.",
+        Retry.NEVER,
+    ),
     NOT_RUNNING("zerohead is not running", "Start zerohead on this computer. This connects by itself as soon as it runs.", Retry.HERE),
     NOT_LET_IN("zerohead did not let this app in", "Restart zerohead on this computer. This tries again by itself.", Retry.SLOW),
     RESTARTING("zerohead on the computer is restarting", "This tries again by itself.", Retry.SLOW),
@@ -76,7 +83,12 @@ enum class Problem(val title: String, val message: String, val retry: Retry) {
             4001, 4005 -> COMPUTER_REPLACED
             4008, 4009, 4010 -> LIMIT
             // Only this reason is about the phone. Any other is a pass the computer would not take.
-            4401 -> if (closed.reason == "device_refused") REFUSED else PASS_REJECTED
+            4401 -> when (closed.reason) {
+                "device_refused" -> REFUSED
+                "trust_behind" -> BEHIND
+                "device_not_approved" -> NOT_APPROVED
+                else -> PASS_REJECTED
+            }
             ChannelClosed.DECRYPTION_FAILED ->
                 if (closed.reason == "computer_key_mismatch" || closed.reason == "invalid_computer_key") KEY_CHANGED else PROTOCOL
             ChannelClosed.NORMAL -> if (closed.reason == "server_stopping") RESTARTING else NETWORK

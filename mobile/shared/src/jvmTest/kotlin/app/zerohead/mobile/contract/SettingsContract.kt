@@ -17,6 +17,7 @@ class SettingsContract : Contract(
     "Device" to PairedDevice.serializer(),
     "HarnessCheck" to HarnessCheck.serializer(),
     "HarnessSignIn" to HarnessSignIn.serializer(),
+    "ToolAbilities" to ToolAbilities.serializer(),
     "HarnessInstall" to HarnessInstall.serializer(),
     "HarnessInstallRun" to HarnessInstallRun.serializer(),
     "HarnessModels" to SettingsHarnessModels.serializer(),

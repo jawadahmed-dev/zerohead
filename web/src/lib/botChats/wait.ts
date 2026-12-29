@@ -30,6 +30,8 @@ export function waitHold(wait: BotWait, bot: string, now: number): Hold {
       return other("The agents of this computer are on hold.");
     case "paused":
       return { why: "paused" };
+    case "project_folder":
+      return other(`Choose the folder of ${wait.project} in Projects.`, { needs_you: true });
     case "lane_busy":
       return other(`Waiting for what ${bot} does before it. It starts by itself.`);
     case "threads_busy":
@@ -98,6 +100,8 @@ export function waitLine(wait: BotWait, now: number): string {
       return "On hold";
     case "paused":
       return "Paused";
+    case "project_folder":
+      return `Choose the folder of ${wait.project}`;
     case "lane_busy":
       return "Waits for its turn";
     case "threads_busy":
@@ -134,6 +138,7 @@ export function waitNeedsYou(wait: BotWait): boolean {
   switch (wait.why) {
     case "run_limit":
     case "unknown_start":
+    case "project_folder":
     case "spend_fault":
     case "sandbox_required":
     case "not_connected":

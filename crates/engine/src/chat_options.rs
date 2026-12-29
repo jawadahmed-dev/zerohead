@@ -8,8 +8,13 @@ use crate::{Engine, EngineError, Result};
 /// Never carry a command, environment or model from one adapter to another.
 fn select(agent: &mut Agent, adapter: AdapterKind) {
     if agent.adapter != adapter {
+        let asks = crate::agent_config::asks_first(agent.adapter, &agent.adapter_config);
         agent.adapter = adapter;
-        agent.adapter_config = serde_json::json!({});
+        agent.adapter_config = if asks && matches!(adapter, AdapterKind::Acp(_)) {
+            serde_json::json!({"permission": "ask"})
+        } else {
+            serde_json::json!({})
+        };
     }
 }
 

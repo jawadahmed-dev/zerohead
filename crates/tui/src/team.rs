@@ -92,6 +92,7 @@ pub fn adapter_label(kind: AdapterKind) -> &'static str {
         AdapterKind::Antigravity => "Antigravity",
         AdapterKind::Http => "HTTP",
         AdapterKind::Process => "Process",
+        AdapterKind::Acp(tool) => tool.label(),
     }
 }
 
@@ -517,6 +518,11 @@ pub fn spec_for(kind: AdapterKind) -> KindSpec {
         AdapterKind::Process => KindSpec {
             summary: "Runs any program or script once per run.",
             fields: PROCESS_FIELDS,
+            list: ENV_LIST,
+        },
+        AdapterKind::Acp(_) => KindSpec {
+            summary: "Changed in the zerohead app.",
+            fields: &[],
             list: ENV_LIST,
         },
     }
@@ -4208,6 +4214,8 @@ mod tests {
 
     fn make_harness(kind: AdapterKind, label: &str, state: HarnessState) -> HarnessInfo {
         HarnessInfo {
+            notes: Vec::new(),
+            abilities: None,
             harness: kind,
             label: label.into(),
             program: "tool".into(),

@@ -15,9 +15,9 @@ use zerohead_runner::platform::private;
 
 use crate::{Error, ExportHold, Progress, Result, SecretString, catalog};
 
-pub(crate) const MAX_FILES: usize = 250_000;
+pub(crate) const MAX_FILES: usize = 500_000;
 pub(crate) const MAX_BYTES: u64 = 1 << 40;
-const MANIFEST_LIMIT: u64 = 64 << 20;
+const MANIFEST_LIMIT: u64 = 192 << 20;
 const FORMAT: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 const CHUNK: usize = 64 * 1024;
@@ -42,10 +42,26 @@ pub fn export(
         return Err(Error::Target);
     }
     let identity = store.server_identity()?;
+    if age::secrecy::ExposeSecret::expose_secret(password)
+        .trim()
+        .chars()
+        .count()
+        < 12
+    {
+        return Err(Error::ShortPassword);
+    }
     let job = catalog::collect(store, progress)?;
+    let size = job.plan.bytes + job.files.len() as u64 * 1024 + job.plan.bytes / 4096;
+    preflight(&parent, size)?;
     let mut manifest = Manifest {
         format: FORMAT,
         info: RestoreCheck {
+            companies: job.plan.companies,
+            computer: zerohead_runner::platform::computer_name(),
+            date: jiff::Timestamp::now().to_string(),
+            folders_outside: job.plan.folders_outside,
+            linked_skills: job.plan.linked_skills,
+            replaces: vec![],
             server_id: identity.server_id,
             epoch: identity.epoch,
             version: version().into(),
@@ -63,11 +79,9 @@ pub fn export(
         .prefix(".zerohead-")
         .suffix(".partial")
         .tempfile_in(&parent)?;
-    if let Err(e) = private::make_private(part.path())
-        && !parent.starts_with("/mnt/c")
-    {
-        return Err(e.into());
-    }
+    // Removable media and Windows drives mounted in WSL can lack Unix permissions.
+    // Only this encrypted file gets this exception, never a plaintext staging directory.
+    let _ = private::make_private(part.path());
     progress.send(BackupPhase::Copying, 0, job.plan.bytes)?;
     let mut recipient = scrypt::Recipient::new(password.clone());
     recipient.set_work_factor(17);
@@ -77,11 +91,34 @@ pub fn export(
     let mut done = 0;
     for file in job.files {
         progress.poll()?;
-        let source = if file.copied { &job.copies } else { &job.home };
-        let mut input = source.open(&file.path)?.into_std();
-        if !input.metadata()?.is_file() || input.metadata()?.len() != file.bytes {
-            return Err(Error::Damaged);
+        if file.directory {
+            let mut h = header(0);
+            h.set_entry_type(tar::EntryType::Directory);
+            h.set_mode(0o700);
+            tar.append_data(&mut h, &file.name, io::empty())?;
+            continue;
         }
+        let source = if file.copied { &job.copies } else { &job.home };
+        let mut input = if catalog::ordinary(&file.name) {
+            match stable_agent_file(source, &file, job.temp.path(), progress) {
+                Ok(input) => input,
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(_) => {
+                    manifest.info.excluded.push(file.name);
+                    manifest.info.bytes -= file.bytes;
+                    continue;
+                }
+            }
+        } else {
+            let input = source
+                .open(&file.path)
+                .map_err(|_| Error::Source(file.name.clone()))?
+                .into_std();
+            if !input.metadata()?.is_file() || input.metadata()?.len() != file.bytes {
+                return Err(Error::Source(file.name));
+            }
+            Box::new(input) as Box<dyn Read>
+        };
         let mut reader = HashReader {
             reader: (&mut input).take(file.bytes),
             hash: Sha256::new(),
@@ -95,10 +132,14 @@ pub fn export(
         }
         if let Err(e) = tar.append_data(&mut header, &file.name, &mut reader) {
             progress.poll()?;
-            return Err(e.into());
+            return Err(if e.kind() == io::ErrorKind::StorageFull {
+                Error::Space(target.display().to_string())
+            } else {
+                Error::Source(file.name)
+            });
         }
         if reader.reader.limit() != 0 {
-            return Err(Error::Damaged);
+            return Err(Error::Source(file.name));
         }
         manifest.files.insert(file.name, digest(reader.hash));
     }
@@ -118,7 +159,59 @@ pub fn export(
     progress.poll()?;
     part.persist_noclobber(target)
         .map_err(|e| Error::Io(e.error))?;
+    crate::sync_folder(&parent)?;
     Ok(manifest.info)
+}
+
+fn preflight(dir: &Path, bytes: u64) -> Result<()> {
+    if fs2::available_space(dir)? < bytes {
+        return Err(Error::Space(dir.display().to_string()));
+    }
+    #[cfg(target_os = "linux")]
+    if bytes > u32::MAX as u64 && rustix::fs::statfs(dir).map_err(io::Error::from)?.f_type == 0x4d44
+    {
+        return Err(Error::FileSize(dir.display().to_string()));
+    }
+    Ok(())
+}
+
+// A tar header commits us to its byte count. Finish reading ordinary agent files first so a
+// disappearing, shrinking or unreadable file cannot leave a half-entry in the tar.
+fn stable_agent_file(
+    root: &cap_std::fs::Dir,
+    file: &catalog::File,
+    temp: &Path,
+    progress: &Progress<'_>,
+) -> Result<Box<dyn Read>> {
+    let input = root.open(&file.path)?.into_std();
+    let before = input.metadata()?;
+    if !before.is_file() || before.len() != file.bytes {
+        return Err(Error::Damaged);
+    }
+    let mut reader = (&input).take(file.bytes);
+    let output: Box<dyn Read> = if file.bytes <= CHUNK as u64 {
+        let mut buf = vec![0; file.bytes as usize];
+        reader.read_exact(&mut buf)?;
+        Box::new(io::Cursor::new(buf))
+    } else {
+        let mut tmp = tempfile::tempfile_in(temp)?;
+        let mut buf = vec![0; CHUNK];
+        while reader.limit() > 0 {
+            progress.poll()?;
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                return Err(Error::Damaged);
+            }
+            tmp.write_all(&buf[..n])?;
+        }
+        tmp.rewind()?;
+        Box::new(tmp)
+    };
+    let after = input.metadata()?;
+    if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(Error::Damaged);
+    }
+    Ok(output)
 }
 
 fn header(size: u64) -> Header {
@@ -249,7 +342,10 @@ fn unpack(
         if h.cksum().ok() != Some(checksum) || h.link_name_bytes().is_some() {
             return Err(Error::Damaged);
         }
-        if !h.entry_type().is_gnu_longname() && !h.entry_type().is_file() {
+        if !h.entry_type().is_gnu_longname()
+            && !h.entry_type().is_file()
+            && !h.entry_type().is_dir()
+        {
             return Err(Error::Unsafe);
         }
         let size = h.size().map_err(|_| Error::Damaged)?;
@@ -266,14 +362,15 @@ fn unpack(
             padding(&mut input, size)?;
             continue;
         }
-        if !h.entry_type().is_file() {
+        let directory = h.entry_type().is_dir();
+        if !h.entry_type().is_file() && !(directory && size == 0) {
             return Err(Error::Unsafe);
         }
         let name = match long_name.take() {
             Some(name) => name,
             None => String::from_utf8(h.path_bytes().into_owned()).map_err(|_| Error::Unsafe)?,
         };
-        if name == MANIFEST {
+        if name == MANIFEST && !directory {
             if size > MANIFEST_LIMIT {
                 return Err(Error::Limit);
             }
@@ -289,11 +386,17 @@ fn unpack(
             return verify(&data, files, bytes);
         }
         name_bytes += name.len();
-        if files.len() >= MAX_FILES || size > MAX_BYTES - bytes || name_bytes > 24 << 20 {
+        if seen.len() >= MAX_FILES || size > MAX_BYTES - bytes || name_bytes > 128 << 20 {
             return Err(Error::Limit);
         }
-        if !catalog::allowed(&name) || !seen.insert(name.to_lowercase()) {
+        if !catalog::allowed(&name, directory) || !seen.insert(name.to_lowercase()) {
             return Err(Error::Unsafe);
+        }
+        if directory {
+            if let Some(root) = staging {
+                fs::create_dir_all(root.join(name))?;
+            }
+            continue;
         }
         if name == "connector.key" && size > 128 {
             return Err(Error::Limit);
@@ -326,9 +429,6 @@ fn unpack(
             left -= chunk.len() as u64;
             bytes += chunk.len() as u64;
             progress.send(phase, bytes, total)?;
-        }
-        if let Some(file) = output {
-            file.sync_all()?;
         }
         padding(&mut input, size)?;
         files.insert(name, digest(hash));
@@ -366,10 +466,12 @@ fn verify(data: &[u8], files: BTreeMap<String, String>, bytes: u64) -> Result<Re
         || info.bytes != bytes
         || !files.contains_key("instance.sqlite")
         || manifest.files != files
-        || info
-            .uncommitted
-            .iter()
-            .any(|p| !p.patch.starts_with("patches/") || !files.contains_key(&p.patch))
+        || info.uncommitted.iter().any(|p| {
+            [p.patch.as_ref(), p.bundle.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|path| !path.starts_with("patches/") || !files.contains_key(path))
+        })
     {
         return Err(Error::Damaged);
     }

@@ -7,7 +7,7 @@ seo:
 
 Running two coding agents in the same working directory breaks quickly: untracked files collide, half-finished edits bleed across branches, and your own editor state gets overwritten mid-task.
 
-zerohead solves this with first-class per-task **[Git worktrees](/docs/using-zerohead/worktrees)** and optional **Docker** or **SSH** project sandboxes, built directly into the task lifecycle in both the web app and terminal UI (`zerohead tui`).
+zerohead solves this with first-class per-task **[Git worktrees](/docs/using-zerohead/worktrees)** and optional **Docker** or **SSH** project sandboxes, built directly into the task lifecycle in the app.
 
 ## One branch and worktree per task
 
@@ -23,7 +23,7 @@ When an agent starts work on a Worktree-mode task:
 
 Every task with a worktree displays a **Worktree** bar showing its branch name, commits ahead/behind the base branch, and uncommitted file count:
 
-- **Unified diff viewer:** Expand **Changes** and inspect file-by-file unified diffs in the web app (without freezing the browser on large lockfiles), or press `d` in the terminal UI.
+- **Unified diff viewer:** Expand **Changes** and inspect file-by-file unified diffs in the app. Large lockfiles do not slow it down.
 - **Clean merges:** Choose **Squash & merge** (default, prefilled with `Task #<n>: <title>`), **Merge commit**, or **Fast-forward only**. zerohead verifies that both the worktree and your main checkout are clean before merging, and aborts cleanly with the conflicting file list if a conflict occurs.
 - **Open PR:** Push the task branch to `origin` and open a pull request when the GitHub CLI is installed and signed in, or get a direct compare link for your Git host.
 - **Open in your editor:** Copy the branch name or local worktree path in one click if you want to inspect or finish a change locally.

@@ -18,9 +18,11 @@ fun recoveryCode(random: ByteArray): String {
 
 /**
  * The key a typed code makes (PROTOCOL.md §17.4), or null when it is no recovery code at all. The
- * key is made each time, and only its public half is in the list.
+ * key is made each time, and only its public half is in the list. The device that began the list
+ * ([TrustList.firstDevice]) is mixed in: the service can read that half and put it into a list of
+ * its own, and this code does not fit such a list.
  */
-suspend fun recoveryKey(typed: String, accountId: String): SigningKey? {
+suspend fun recoveryKey(typed: String, accountId: String, firstDevice: Hex): SigningKey? {
     val code = typed.uppercaseAscii().filterNot { it.isWhitespace() || it == '-' || it in '\u2010'..'\u2015' || it == '\u2212' }.map {
         when (it) {
             'O' -> '0'
@@ -29,10 +31,11 @@ suspend fun recoveryKey(typed: String, accountId: String): SigningKey? {
         }
     }
     if (code.size != LENGTH || code.any { it !in LETTERS }) return null
+    val list = concat(accountId.encodeToByteArray(), byteArrayOf(0), firstDevice.fromHex().also { require(it.size == 32) })
     val seed = Crypto.hmacSha256(SALT, code.joinToString("").encodeToByteArray())
     // The first try is a valid key in all but one of four billion cases.
     for (attempt in 0..255) {
-        val secret = Crypto.hmacSha256(seed, concat(accountId.encodeToByteArray(), byteArrayOf(0, attempt.toByte(), 1)))
+        val secret = Crypto.hmacSha256(seed, concat(list, byteArrayOf(attempt.toByte(), 1)))
         if (P256.isPrivateKey(secret)) return Crypto.signingKey(secret).also { secret.fill(0) }
     }
     return null

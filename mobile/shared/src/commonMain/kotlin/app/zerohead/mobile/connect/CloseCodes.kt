@@ -1,5 +1,7 @@
 package app.zerohead.mobile.connect
 
+import kotlinx.serialization.json.JsonObject
+
 /** Why a channel ended, or why it could not be opened (PROTOCOL.md §6.6 and §9.6). */
 class ChannelClosed(val code: Int, val reason: String = "") : Exception("channel closed: $code $reason") {
     companion object {
@@ -21,5 +23,5 @@ class ChannelClosed(val code: Int, val reason: String = "") : Exception("channel
     }
 }
 
-/** A request the Connect service refused. [code] is its own error code. */
-class ServiceError(val status: Int, val code: String, message: String) : Exception(message)
+/** A request the Connect service refused. [code] is its own error code, and [details] what it says beside it. */
+class ServiceError(val status: Int, val code: String, message: String, val details: JsonObject? = null) : Exception(message)

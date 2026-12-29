@@ -153,10 +153,6 @@ private fun readLocal(url: NSURL, limit: Int): PhoneFile {
     return PhoneFile(url.lastPathComponent ?: "Attachment", "", data.toBytes())
 }
 
-private fun NSData.toBytes(): ByteArray = ByteArray(length.toInt()).also { out ->
-    if (out.isNotEmpty()) out.usePinned { memcpy(it.addressOf(0), bytes, length) }
-}
-
 @Composable
 internal actual fun rememberPhoneMicrophone(): PhoneMicrophone? = remember {
     object : PhoneMicrophone {

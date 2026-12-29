@@ -1,10 +1,10 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import matter from 'gray-matter'
 import { parse } from 'yaml'
 import { buildConfig, siteRoot } from '../build-config.ts'
 import { compileMarkdown } from './markdown.ts'
-import { groupSchema, homeSchema, installSchema, markdownSchema, sourceSchema, switchesSchema, validate } from './schema.ts'
+import { connectSchema, groupSchema, homeSchema, installSchema, markdownSchema, sourceSchema, switchesSchema, validate } from './schema.ts'
 
 export const installPath = '/docs/get-started/install'
 const variants = [
@@ -31,12 +31,14 @@ function parseYaml(raw: string, file: string): unknown {
 }
 
 // The parts of a page that depend on a switch stand between `::if-desktop` or `::unless-desktop`
-// (content/installer.yml), or `::if-analytics` or `::unless-analytics` (GA_MEASUREMENT_ID), and
-// `::end-if`, each on a line of its own. The other part never reaches the build.
-export function selectParts(raw: string, file: string, on: { desktop: boolean; analytics: boolean }) {
+// (content/installer.yml), `::if-google` or `::unless-google` (content/connect.yml), or
+// `::if-analytics` or `::unless-analytics` (GA_MEASUREMENT_ID), and `::end-if`, each on a line of
+// its own. The other part never reaches the build.
+export interface Parts { desktop: boolean; google: boolean; analytics: boolean }
+export function selectParts(raw: string, file: string, on: Parts) {
   let open: { line: number; keep: boolean } | undefined
   const lines = raw.replace(/\r\n?/g, '\n').split('\n').filter((line, index) => {
-    const marker = /^::(?:(if|unless)-(desktop|analytics)|end-if)$/.exec(line)
+    const marker = /^::(?:(if|unless)-(desktop|google|analytics)|end-if)$/.exec(line)
     if (!marker) return open?.keep ?? true
     const [text, when, name] = marker
     if (!when !== Boolean(open)) throw new Error(`${file}:${index + 1}: Unexpected ${text}`)
@@ -45,6 +47,12 @@ export function selectParts(raw: string, file: string, on: { desktop: boolean; a
   })
   if (open) throw new Error(`${file}:${open.line}: Missing ::end-if`)
   return lines.join('\n')
+}
+
+// A picture of the app is written into its page before it is taken. Its line stays out of the build
+// until the file is in public/pictures.
+export function dropMissingPictures(raw: string, has = (path: string) => existsSync(join(siteRoot, 'public', path))) {
+  return raw.replace(/^!\[[^\]]*\]\((\/pictures\/[a-z0-9-]+\.png)\)\n\n?/gm, (line, path) => has(path) ? line : '')
 }
 
 export function expandClone(repo: string, template?: string) {
@@ -103,9 +111,11 @@ export function loadManifest(contentDir = process.env.ZEROHEAD_CONTENT_DIR ?? jo
   const sourceFile = `source/${config.repoUrl ? 'public' : 'private'}.yml`
   const source = validate(sourceSchema, yaml(sourceFile), sourceFile)
   const clone = expandClone(config.repoUrl, source.clone)
+  const { google } = validate(connectSchema, yaml('connect.yml'), 'connect.yml')
+  const on = { desktop: installer.desktop, google, analytics: Boolean(config.analyticsId) }
   const pages = new Map<string, Page>()
   const add = (file: string) => {
-    const page = readMarkdown(selectParts(read(file), file, { desktop: installer.desktop, analytics: Boolean(config.analyticsId) }), file, clone)
+    const page = readMarkdown(dropMissingPictures(selectParts(read(file), file, on)), file, clone)
     registerPage(pages, page)
     return page
   }

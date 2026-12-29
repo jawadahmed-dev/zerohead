@@ -11,7 +11,7 @@ The desktop app reaches the zerohead on the same computer without the internet, 
 | `iosApp/` | The Xcode project: one Swift file, the icon, the settings |
 | `desktopApp/` | The desktop app for Windows, macOS and Linux: `main`, its window, the tray, one app at a time, the installers. What it draws is in `shared/` |
 
-Inside `shared/src/commonMain`: `crypto/` and `connect/` (the encrypted channel and the service), `rpc/` (requests, events, reconnecting), and what the screens stand on. **Read [`FOUNDATION.md`](FOUNDATION.md) before you change or add a screen.** `androidMain` and `iosMain` hold only what each phone does in its own way: key and secret storage, settings, the bars.
+Inside `shared/src/commonMain`: `crypto/` and `connect/` (the encrypted channel and the service), `trust/` and `account/` (the list of devices and who may join it), `rpc/` (requests, events, reconnecting), and what the screens stand on. **Read [`FOUNDATION.md`](FOUNDATION.md) before you change or add a screen.** `androidMain` and `iosMain` hold only what each phone does in its own way: key and secret storage, settings, the bars.
 
 ## Try it on Android
 
@@ -19,7 +19,7 @@ You need Java 17 or newer and the Android SDK (Android Studio brings both). The 
 
 1. On the phone, turn on **Developer options → USB debugging**, and connect it.
 2. Run `./gradlew :androidApp:installDebug` here. Or open this folder in Android Studio and press Run.
-3. On your computer, open zerohead, then **Settings → Devices & remote → Pair a device**, and type the code into the app.
+3. In the app, make an account or sign in. The first device begins the account's list of devices, and each other one is approved on it. For a computer whose zerohead is from before accounts were needed, choose **I have one**, then **I have a pairing code from an older zerohead**.
 
 It needs Android 12 or newer, and zerohead 0.32 or newer on the computer. The debug app is called "zerohead debug" and can stand beside the released one.
 
@@ -29,7 +29,7 @@ You need a Mac with Xcode 16.2 or newer and Java 17 or newer.
 
 1. Write `DEVELOPMENT_TEAM = <your team ID>` into `iosApp/Configuration/Local.xcconfig`. Git ignores that file. The simulator does not need it.
 2. Open `iosApp/iosApp.xcodeproj`, pick your iPhone and press Run. The first build takes several minutes.
-3. Pair it as above.
+3. Sign in as above.
 
 It needs iOS 17 or newer.
 

@@ -15,6 +15,10 @@ expect fun rememberStill(): Boolean
 @Composable
 expect fun SystemBars(topDark: Boolean, bottomDark: Boolean, page: Color)
 
+/** While this is on the screen, no screenshot, recording or list of open apps shows it. A desktop has no such thing. */
+@Composable
+expect fun KeepScreenPrivate()
+
 /** A dialog that covers the whole screen, also under the phone's bars, and draws all of itself. */
 expect fun overTheApp(): DialogProperties
 

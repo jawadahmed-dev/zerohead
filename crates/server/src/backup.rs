@@ -93,6 +93,8 @@ struct Options {
     path: PathBuf,
     #[serde(default)]
     stop_runs: bool,
+    #[serde(default)]
+    replace: bool,
 }
 
 fn options(mut raw: Value) -> Outcome<(Options, SecretString)> {
@@ -115,6 +117,9 @@ fn failure(error: Error) -> Failure {
 pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outcome<Value> {
     let jobs = &state.backup;
     match method {
+        "backup.suggest_password" => rpc::result(zerohead_core::SuggestedPassword {
+            password: backup::suggest_password().map_err(failure)?,
+        }),
         "backup.status" => rpc::result(jobs.status()),
         "backup.cancel" => {
             jobs.cancel.store(true, Ordering::Release);
@@ -124,7 +129,10 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
         "restore.start_here" => {
             let _guard = jobs.begin()?;
             let RestoreHereParams { confirmed } = rpc::params(raw)?;
-            rpc::result(backup::start_here(&state.store, confirmed).map_err(failure)?)
+            let checklist = backup::start_here(&state.store, confirmed).map_err(failure)?;
+            state.engine.look_again();
+            let _ = state.install_events.send(InstallEvent::AccountChanged {});
+            rpc::result(checklist)
         }
         "backup.plan" | "restore.check" => {
             let guard = jobs.begin()?;
@@ -140,7 +148,7 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
                     report: &|status| jobs.update(&state, status),
                 };
                 let result = if let Some((options, password)) = check {
-                    backup::check(&options.path, &password, &progress)
+                    backup::preview(&state.store, &options.path, &password, &progress)
                         .map_err(failure)
                         .and_then(rpc::result)
                 } else {
@@ -164,6 +172,9 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
             if restoring && !state.store.list_companies()?.is_empty() {
                 return Err(failure(Error::Companies));
             }
+            if !restoring && state.store.list_companies()?.is_empty() {
+                return Err(failure(Error::Empty));
+            }
             let update = state.updates.reserve_copy()?;
             let hold = (!restoring)
                 .then(|| ExportHold::take(state.store.clone()))
@@ -184,15 +195,26 @@ pub(crate) async fn dispatch(state: &AppState, method: &str, raw: Value) -> Outc
                 let result = run(&state, options, password, hold).await;
                 let jobs = &state.backup;
                 match result {
-                    Ok(()) if restoring => {
+                    Ok(_) if restoring => {
                         jobs.phase(&state,Phase::RestartNeeded,"Restart zerohead to finish restoring your data. Your agents will be on hold.");
                         let updates = state.updates.clone();
                         let _ =
                             tokio::task::spawn_blocking(move || updates.restart_after_restore())
                                 .await;
                     }
-                    Ok(()) => {
-                        jobs.phase(&state, Phase::Done, "Your file is saved and checked.");
+                    Ok(report) => {
+                        jobs.update(
+                            &state,
+                            BackupStatus {
+                                phase: Phase::Done,
+                                message: format!(
+                                    "Saved and checked {} companies.",
+                                    report.companies.len()
+                                ),
+                                report: Some(Box::new(report)),
+                                ..Default::default()
+                            },
+                        );
                     }
                     Err(Error::Cancelled) => {
                         jobs.phase(&state, Phase::Cancelled, "Cancelled.");
@@ -213,7 +235,7 @@ async fn run(
     options: Options,
     password: SecretString,
     hold: Option<ExportHold>,
-) -> backup::Result<()> {
+) -> backup::Result<zerohead_core::RestoreCheck> {
     let gate = state.engine.hold_for_update().await;
     let jobs = &state.backup;
     if hold.is_some() && options.stop_runs {
@@ -235,10 +257,15 @@ async fn run(
             report: &|status| jobs.update(&state, status),
         };
         match hold {
-            Some(hold) => backup::export(&hold, &options.path, &password, &progress)?,
-            None => backup::prepare(&state.store, &options.path, &password, &progress)?,
-        };
-        Ok(())
+            Some(hold) => backup::export(&hold, &options.path, &password, &progress),
+            None => backup::prepare_replacing(
+                &state.store,
+                &options.path,
+                &password,
+                &progress,
+                options.replace,
+            ),
+        }
     })
     .await
     .map_err(|_| Error::Damaged)?

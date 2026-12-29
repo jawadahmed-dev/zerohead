@@ -6,11 +6,10 @@ The work of [`61-three-apps-and-sign-in.md`](61-three-apps-and-sign-in.md), spli
 
 - **Nothing is released until everything is built** (the owner, 2026-12-29). All of it goes to the branch `feature/three-apps`, never to `main`, because a merge to `main` deploys Connect and the website. No version is changed.
 - Stay inside the files of your package. When you need something of another one, use the contract, and say in your report what is missing.
-- Write the whole package first, then compile, then fix. Every heavy build goes through one lock, because the machine has 17 GB: `flock /tmp/opencode/build.lock <command>`. Run only the tests that belong to the change, once, and again only what failed.
-- The shared Cargo folder can call a check fresh that did not see your newest code, because all checkouts write to it. Inside the same lock and before cargo: `find crates -name '*.rs' -exec touch {} +`.
-- Compile only for this computer. No emulator, no real agent, no call to Connect, Google or Resend, and never the owner's own service, port 4747 or `~/.local/share/zerohead`.
+- Write the whole package first, then compile, then fix. **What GitHub can build or test is not built on the owner's computer** (the owner, 2026-12-29), a compile alone included: push your own branch and start `gh workflow run branch-tests.yml --ref feature/three-apps -f ref=<your branch> …` (AGENTS.md, "Branch tests"). `~/.cache/zerohead-three-apps/build.sh` takes only what GitHub cannot do, with `ZEROHEAD_LOCAL="<why>"`. Run only the tests that belong to the change, once, and again only what failed.
+- No emulator, no real agent, no call to Connect, Google or Resend, and never the owner's own service, port 4747 or `~/.local/share/zerohead`.
 - New screens and features go to `mobile/shared`. `web/` and `desktop/` get nothing new.
-- Commit on your branch in signed commits with plain messages. Do not push, open a pull request or edit `AGENTS.md`: put the lines it needs in your report.
+- Commit on your branch in signed commits with plain messages. Push only your own branch, which is public: no secret and no personal data. Do not open a pull request or edit `AGENTS.md`: put the lines it needs in your report.
 
 ## 2. The app and the zerohead beside it
 
@@ -47,6 +46,23 @@ The same token works together with `remote_id` in `auth.login`. A file left by a
 
 **A list for an old link.** A server that is linked the way it was before has `state: "none"` with the `service`, `account_id` and `computer_id` of the link. Once it has a list, `connect.account` and `connect.pair_start` are conflicts, because only a trusted device lets another one in.
 
+**Where the app is.** At each start the app writes `<data dir>/app.json` for this user alone, and only where it set up the service itself:
+
+```json
+{ "version": 1, "kind": "mac_app", "path": "/Applications/zerohead.app" }
+```
+
+`kind` is `mac_app`, `deb`, `rpm` or `appimage`. `path` is the bundle, the AppImage or the installed program. Windows has an uninstaller and writes nothing. The server looks at it every minute, only when `service install --from-app` made the service. A Mac's bookmark, which follows an app that was moved, is made and kept by the server, so the app only ever writes the path. An export leaves the file out, because it is about this computer.
+
+**Removing zerohead.** The app asks its questions, saves the file when the person wants that (`backup.*`), signs the `remove` entry for this computer when it can, and then runs the copy it carries:
+
+| Command | Does |
+|---|---|
+| `service uninstall --from-app --json` | As today: the service, the installed program and what updates left. Answers `{ ok, home }`, the data that stays |
+| `service uninstall --from-app --delete-data --json` | The same, and then the data. Deletes only what `crates/backup`'s catalog knows in a folder that is a zerohead data folder, and never follows a link out of it. Answers `{ ok, home, left }`, where `left` names what it did not know and left. Never the default anywhere |
+
+`zerohead --remove` (the app's own argument) opens that screen. The Windows uninstaller starts it, unless it is silent: then nothing is asked and the data stays.
+
 ## 3. Packages
 
 | | What | Owns | Needs |
@@ -60,8 +76,12 @@ The same token works together with `remote_id` in `auth.login`. A file left by a
 | **P7** Approval key on a desktop | Windows Hello, Touch ID, approval password: a signing key that needs the person for every use | `crates/presence` (new), new files in `mobile/shared/src/jvmMain/…/presence/` | §17 |
 | **P8** Commands | D4, D5: the owner's commands, and `zerohead bridge` | `crates/cli/src/owner/` (new) | `crates/client` |
 | **P9** ACP | I1, I2: one adapter for every tool that speaks the Agent Client Protocol (the plan, §16) | `crates/runner/src/acp*` (new), `harness*`, `crates/fake-agent`, one new `AdapterKind` with its company migration, Agent tools in `mobile/shared` | P2 and P5 merged: they change the same core types and migrations |
+| **P10** The service without its app | D3, the server's part: notices that the app is gone, holds, waits, removes itself. `--delete-data` | `crates/runner/src/platform/`, `crates/cli/src/app.rs`, new `crates/server/src/app_gone.rs` | §2 |
+| **P11** Data in the app | D2, D3, the app's part: Save everything, set up from a file with its checklist, Start my agents here, Remove zerohead, `app.json` | new `mobile/shared/…/screens/data/`, new files in `mobile/shared/src/jvmMain/…/removal/` | §2, P4, P5 |
+| **P12** Installers and updates | C13: `.exe`, `.dmg`, `.deb`, `.rpm`, AppImage, the updater for the app, taking over from the Tauri app, the workflows | `mobile/desktopApp/build.gradle.kts` and its `bundle/`, `crates/update`, `scripts/`, `.github/workflows/{desktop-build,release}.yml` | P4, P7 |
+| **P13** Website, docs, privacy | E1: every page that says or implies that no account is needed, the new app, the new commands | `site/`, `README.md`, `PRODUCT.md` | The plan, §13 |
 
-After these: the rest of the desktop screens (C), commands that read and act (D4, D5), removing itself and the installers (C13, D3), the website and docs (E1), and the removal (F). F waits on its own branch until the owner has used the new app.
+After these: the end-to-end run for accounts (`connect/scripts/`), and the removal (F). F waits on its own branch until the owner has used the new app.
 
 ## 4. The security review of 2026-12-29
 
@@ -84,7 +104,7 @@ By an AI model, not by a person who works in this field. It read §17, §18 (`35
 
 A second model compared the three verifiers byte for byte and found that they agree, and that `P256.kt` is right for every key it can see. It named the forged number as well. From it come the check of `account_id` and `service` by N, explicit bounds for signatures and offers, and bounds where Kotlin writes an entry. It also noted that the waiting times and notices of **Start again** depend on an honest Connect. That is so, and it is why computers never take a new list by themselves.
 
-**The code of Connect** was reviewed after that, and its fixes once more. No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
+**The code of Connect** was reviewed after that, and its fixes again after each round until nothing was left that should stop a release (`8f106f9e`; `connect/README.md` has the table of every way that makes a session or writes a password, and a new way goes in there with a test). No way was found to get a forged entry stored or to mix up two accounts. Decided because of it, all in §15 to §18:
 
 - One account cannot hold up another one's waiting restart or deletion.
 - A new password ends every sign-in, request, reserved computer, waiting restart and waiting deletion of the account. Its code belongs to the request that asked for it, so nobody else can use it up.
@@ -94,4 +114,14 @@ A second model compared the three verifiers byte for byte and found that they ag
 - Every computer in the list counts, plus every app without one. A list has at most 1,000 entries.
 - A plain `401` never makes a device, a computer or a command forget its keys.
 
-Not reviewed yet: the computer's side (being done), key storage on each system, and the verifiers on a real iPhone and Android phone.
+**After that** (2026-12-29, also by AI models): the account on the computer, export and restore, the approval key, and sign-in and approvals in the apps. Their findings are fixed or being fixed, and each part is read once more by a fresh reviewer after its fixes. What they changed in the rules:
+
+| Finding | Answer |
+|---|---|
+| Connect knows the public recovery key and could begin a list of its own with it, which the person's code would fit | The key is made from the code and the list's first device (`PROTOCOL.md` §17.4) |
+| Connect alone said whether an account has a list, and without one an app opened a computer with nothing compared | An app goes the old way only back to a computer it knew before there were lists. Everybody else is sent to their computer first |
+| A plain `401` or another list could delete the keys of a trusted device | Nothing is deleted before the device is in again, a removal verifies, or the person signs out |
+| A thief could date a new list back | Connect refuses a `start` that is more than 7 days old or a day ahead (§18.4) |
+| A new app in place of an old one also signed the old one's other computers out | They stay, and the page names them |
+
+Not reviewed or tried yet: anything on a real iPhone, Android phone, Mac or Windows PC, and all of it by a person who works in this field.

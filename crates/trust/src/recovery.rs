@@ -50,16 +50,21 @@ fn normal(typed: &str) -> Option<Zeroizing<String>> {
 pub struct RecoveryKey(SigningKey);
 
 impl RecoveryKey {
-    /// None when it is no recovery code at all. The account is mixed in, so the same code would
-    /// make another key for another account.
-    pub fn from_code(typed: &str, account_id: &str) -> Option<Self> {
+    /// None when it is no recovery code at all. The account and the device that began the list are
+    /// mixed in ([`TrustList::first_device`](crate::TrustList::first_device)). The public half is
+    /// for everyone to read, and whoever copies it into a list of their own has a list that this
+    /// code does not fit.
+    pub fn from_code(typed: &str, account_id: &str, first_device: &KeyId) -> Option<Self> {
         let code = normal(typed)?;
         let kdf = Hkdf::<Sha256>::new(Some(SALT), code.as_bytes());
         // The first try is a valid key in all but one of four billion cases.
         (0u8..=255).find_map(|attempt| {
             let mut secret = Zeroizing::new([0u8; 32]);
-            kdf.expand_multi_info(&[account_id.as_bytes(), &[0, attempt]], &mut *secret)
-                .ok()?;
+            kdf.expand_multi_info(
+                &[account_id.as_bytes(), &[0], first_device, &[attempt]],
+                &mut *secret,
+            )
+            .ok()?;
             SigningKey::from_slice(&*secret).ok().map(Self)
         })
     }
