@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **On your phone, the Team tab shows your teams.** Each team has its name over its people, and **Rearrange** is there too. The tab follows your own order now, after the lead and the ones you pinned.
+
+### Fixed
+
+- One-line previews of what an agent said no longer show Markdown marks such as `**`, on Today and in the lists.
+- **Every week** in Tasks fits narrower windows and a wide sidebar. Its button no longer lies on the choices beside it.
+
 ## [0.41.0] - 2026-12-29
 
 ### Added

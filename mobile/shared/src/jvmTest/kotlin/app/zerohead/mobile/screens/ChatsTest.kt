@@ -36,6 +36,82 @@ class ChatsTest {
         see("Supplier prices")
     }
 
+    /** Five people: Lea leads, Kit is pinned, and two teams, one inside the other. */
+    private val teams = answers + mapOf(
+        "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":86"),
+        "agents.arrange" to """{"agent_ids":[]}""",
+        "teams.list" to """{"teams":[{"id":"g1","name":"Design","created_at":1},{"id":"g2","name":"Letterpress and paper","parent_team_id":"g1","created_at":2}]}""",
+        "agents.list" to """{"agents":[${agentJson("a0", "Lea", "Runs the workshop")},${agentJson("a1", "Ada", "Writes", ""","team_id":"g1"""")},
+            ${agentJson("a2", "Bo", "Buys", ""","team_id":"g2"""")},${agentJson("a3", "Kit", "Tests", ""","team_id":"g1"""")},${agentJson("a4", "Mo", "Draws", ""","team_id":"g1"""")}]}""",
+        "bot_chats.list" to """{"ready":true,"bots":[
+            {"agent_id":"a4","name":"Mo","state":"idle","look":{"shape":"puff","color":"mint"},"preview":{"kind":"reply","text":"The poster is ready."},"last_at":$NOW,"unread":0,"threads":[]},
+            {"agent_id":"a3","name":"Kit","state":"idle","pinned":true,"look":{"shape":"puff","color":"honey"},"unread":0,"threads":[]},
+            {"agent_id":"a2","name":"Bo","state":"needs","look":{"shape":"cat","color":"violet"},"unread":0,"threads":[]},
+            {"agent_id":"a1","name":"Ada","state":"working","task_id":"ch1","look":{"shape":"bear","color":"tangerine"},"doing":{"is":"run","run_id":"r1","step":"searching"},"last_at":${NOW - 1},"unread":2,
+             "threads":[{"task_id":"ch2","title":"Supplier prices","state":"done","unread":0,"last_at":$NOW}]},
+            {"agent_id":"a0","name":"Lea","state":"idle","lead":true,"look":{"shape":"cat","color":"honey"},"unread":0,"threads":[]}]}""",
+    )
+
+    private fun TestPhone.inOrder(vararg names: String) = waitFor(names.joinToString(" over ")) { names.map(::top).let { it == it.sorted() } }
+
+    @Test
+    fun theTeamsHaveNames() = everyLook("chats-teams", teams) {
+        press("Team, 1 with something new")
+        see("Design › Letterpress and paper")
+        // The lead and the pinned one first, then the owner's order in each team, whoever spoke last.
+        inOrder("Lea", "Kit", "Design", "Ada", "Supplier prices", "Mo", "Design › Letterpress and paper", "Bo")
+    }
+
+    @Test
+    fun theTeamsInPhotocopy() {
+        for (look in TestLook.entries) for (arranging in listOf(false, true)) openApp(teams, look, chosen = mapOf("zerohead.design" to "photocopy")) {
+            press("Team, 1 with something new")
+            see("Design › Letterpress and paper")
+            if (arranging) press("Rearrange")
+            picture("chats-teams${if (arranging) "-rearrange" else ""}-photocopy-${look.file}")
+        }
+    }
+
+    @Test
+    fun rearrangingShowsEverybodyInPlace() = everyLook("chats-teams-rearrange", teams) {
+        press("Team, 1 with something new")
+        press("Rearrange")
+        see("The lead and those you pinned always come first here.")
+        inOrder("Lea", "Design", "Ada", "Kit", "Mo", "Design › Letterpress and paper", "Bo")
+        gone("Supplier prices")
+    }
+
+    @Test
+    fun theOwnersOrderIsSentFromTheTeamTab() = openApp(teams) {
+        press("Team, 1 with something new")
+        press("Rearrange")
+        // Only inside its own team, and a row opens nothing.
+        for (still in listOf("Move Lea up", "Move Lea down", "Move Ada up", "Move Mo down", "Move Bo up", "Move Bo down")) assertFalse(enabled(still), still)
+        assertFalse(presses("Mo"))
+        press("Move Mo up")
+        assertEquals("""["a0","a1","a4","a3","a2"]""", sent("agents.arrange").getValue("agent_ids").toString())
+        press("Done")
+        see("Supplier prices")
+        assertTrue(presses("Mo"))
+        assertTrue(computer.params("bot_chats.open").isEmpty())
+    }
+
+    @Test
+    fun aComputerWithoutAnOrderHasNoRearrange() {
+        openApp(teams + ("connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":85"))) {
+            press("Team, 1 with something new")
+            see("Design › Letterpress and paper")
+            assertFalse(has("Rearrange"))
+            // Who spoke last comes first in each team then.
+            inOrder("Lea", "Kit", "Design", "Mo", "Ada")
+        }
+        openApp(teams + ("agents.list" to """{"agents":[${agentJson("a1", "Ada", "Writes")}]}""")) {
+            press("Team, 1 with something new")
+            see("Ada")
+            assertFalse(has("Rearrange"))
+        }
+    }
+
     @Test
     fun theConversation() = everyLook("chat", running) {
         press("Team, 1 with something new")

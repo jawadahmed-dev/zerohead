@@ -164,10 +164,16 @@ class TestPhone(val ui: DesktopComposeUiTest, val computer: TableComputer, priva
 
     fun main(does: () -> Unit) = ui.runOnUiThread(does)
 
-    /** How many things have exactly this name, and where the first one starts, in dp. */
+    /** How many things have exactly this name, and where the first one starts from the left, in dp. */
     fun count(name: String): Int = all(named(name)).fetchSemanticsNodes().size
 
     fun left(name: String): Float = all(named(name)).onFirst().fetchSemanticsNode().positionInRoot.x / density
+
+    /** Where the first thing with exactly this name starts from the top, in dp. */
+    fun top(name: String): Float = all(named(name)).onFirst().fetchSemanticsNode().positionInRoot.y / density
+
+    /** Whether there is something to press with this name, a line of a list too. */
+    fun presses(name: String): Boolean = all(named(name) and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().isNotEmpty()
 
     fun type(field: String, text: String) {
         val node = all(hasContentDescription(field) and SemanticsMatcher.keyIsDefined(SemanticsActions.SetText)).onFirst()
