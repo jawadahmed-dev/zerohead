@@ -582,8 +582,8 @@ mod tests {
         let left = delete(&place.data()).unwrap();
         let invoice = format!("{COMPANY}/invoice.pdf");
         let expected = [
-            invoice.as_str(),
             "companies/0197F0C2-1111-7abc-8def-001122334455x",
+            invoice.as_str(),
             "companies/plans.txt",
             "notes.txt",
             "photos",
