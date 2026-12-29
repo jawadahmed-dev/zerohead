@@ -42,6 +42,9 @@ enum class Confirmation(val words: String) {
     WINDOWS_HELLO("Windows Hello"),
     TOUCH_ID("Touch ID"),
 
+    /** A Mac without Touch ID. */
+    MAC_PASSWORD("your Mac's password"),
+
     /** A password that is only for this and only on this computer, asked with [ApprovalPassword]. */
     PASSWORD("your approval password"),
 }

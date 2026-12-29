@@ -5,6 +5,7 @@ import app.zerohead.mobile.connect.AccountService
 import app.zerohead.mobile.connect.AccountSession
 import app.zerohead.mobile.connect.ConnectComputer
 import app.zerohead.mobile.connect.ConnectDevice
+import app.zerohead.mobile.connect.ListHead
 import app.zerohead.mobile.connect.ServiceDevice
 import app.zerohead.mobile.connect.ServiceError
 import app.zerohead.mobile.connect.SignIn
@@ -124,6 +125,9 @@ class Member internal constructor(
     internal val credential: String get() = state.value.saved.credential
     private val self: Hex get() = state.value.saved.keyId
 
+    /** The list as the service showed it last. Null when that was not of this account. */
+    private var seen: ListHead? = null
+
     /** Called after this device took something out of the list, so that every computer hears of it at once. */
     internal var onRemoval: () -> Unit = {}
 
@@ -137,6 +141,22 @@ class Member internal constructor(
         read()
         // Something signed here is still on its way: the same bytes again.
         if (state.value.saved.sent != null && state.value.standing == Standing.IN) send()
+    }
+
+    /**
+     * Before this device approves or signs anything, the service has to show the very list that this device
+     * verified itself: the same one, with the same newest entry. A list that has this device in it is no
+     * proof, because the service knows its public keys and can make one (PROTOCOL.md §17.3).
+     */
+    internal suspend fun confirmSame() = lock.withLock { compareWithOwn() }
+
+    private suspend fun compareWithOwn() {
+        read()
+        val now = state.value
+        if (now.standing == Standing.SIGNED_OUT || now.standing == Standing.REMOVED) throw AccountProblem("This device was signed out of your account.")
+        if (now.standing != Standing.IN || seen?.id != now.list.id || seen?.head != now.list.head) {
+            throw AccountProblem("zerohead Connect shows another list of devices than this device knows, so nothing was approved or changed. Someone may be interfering. Try again later, and approve nothing until you know why.")
+        }
     }
 
     /** The list, and what the service knows beside it. */
@@ -270,6 +290,7 @@ class Member internal constructor(
             read()
             send()
         }
+        compareWithOwn()
         var tries = 0
         while (true) {
             val before = state.value.list
@@ -326,6 +347,7 @@ class Member internal constructor(
     private fun nameOf(id: String): String = state.value.list.run { device(id)?.record?.name ?: host(id)?.record?.name }?.let(::shown) ?: "a device"
 
     private suspend fun read() {
+        seen = null
         try {
             var page = service.list(credential, state.value.list.size - 1)
             var whole = false
@@ -334,6 +356,7 @@ class Member internal constructor(
                 if (page.accountId != held.saved.accountId) return
                 _state.update { it.copy(restart = page.restart, deletion = page.deletion) }
                 val head = page.list ?: return
+                seen = head
                 if (head.id != held.list.id) return _state.update { it.copy(standing = Standing.NEW_LIST) }
                 val had = held.list.size
                 val refused = follow(page.entries)

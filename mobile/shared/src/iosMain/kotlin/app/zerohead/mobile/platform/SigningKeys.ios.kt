@@ -6,6 +6,8 @@ import app.zerohead.mobile.crypto.SigningKey
 import app.zerohead.mobile.crypto.rawSignature
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr

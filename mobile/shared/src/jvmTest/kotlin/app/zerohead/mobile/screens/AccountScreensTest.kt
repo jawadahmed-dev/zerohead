@@ -72,7 +72,7 @@ class AccountScreensTest {
 
     /** The whole app with [account]. */
     private fun shows(name: String, width: Int, account: Account, platform: MemoryPlatform, scale: Float, test: TestPhone.() -> Unit) =
-        onPhone(if (width == 1000) TestLook.LIGHT else TestLook.DARK, width, 900, scale, if (width == 1000) 1f else 2f, content = { ZeroheadApp(platform, account) {} }) {
+        onPhone(if (width == 1000) TestLook.LIGHT else TestLook.DARK, width, 900, scale, if (width == 1000) 1f else 2f, content = { ZeroheadApp(platform, account, Dispatchers.Unconfined) }) {
             test()
             picture("$name-$width-x$scale")
         }

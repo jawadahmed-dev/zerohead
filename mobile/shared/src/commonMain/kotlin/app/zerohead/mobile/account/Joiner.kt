@@ -74,14 +74,15 @@ internal class Joined(val list: TrustList, val entries: List<String>, val accoun
  * made once, from that answer. Whatever the service says later has to be the same, or it is over.
  *
  * [token] is the session of somebody who signed in, or the credential of an app that is in the list and
- * adds its computer. [device] is this device, and [isNew] whether it is let in with this.
+ * adds its computer. [device] is this device.
  */
 class Joiner internal constructor(
     private val platform: Platform,
     private val service: AccountService,
     private val token: String,
     private val device: DeviceRecord,
-    private val isNew: Boolean,
+    /** What this device has verified itself, when it is in the list already. Null for one that is let in. */
+    private val own: TrustList?,
     /** Offers the zerohead on this computer too. One that is in the list already is always offered. */
     private val withComputer: Boolean,
     private val pace: Duration,
@@ -92,6 +93,7 @@ class Joiner internal constructor(
     /** What was promised, and nobody has answered yet. */
     private class Promise(val ticket: String, val offer: ByteArray, val random: ByteArray, val expiresAt: Long, val credential: String?, val computer: SavedAttach?, val accountId: String)
 
+    private val isNew = own == null
     private val turn = Mutex()
     private var promise: Promise? = null
 
@@ -101,8 +103,12 @@ class Joiner internal constructor(
     private val _state = MutableStateFlow(if (saved == null) JoinState() else JoinState(JoinStep.MATCHED, approver = shown(saved.answer.name), since = saved.answer.since, number = saved.number, expiresAt = saved.expiresAt))
     val state: StateFlow<JoinState> = _state.asStateFlow()
 
-    /** The person pressed **They match**, so these keys may be in the list from now on. */
-    internal val wasMatched: Boolean get() = matched
+    /**
+     * Somebody answered, so these keys were shown or may have been. Whatever came of it, they are never
+     * offered again: the service could have put them into a list without the number (PROTOCOL.md §17.5).
+     */
+    internal var spent = saved != null
+        private set
 
     /** Goes on until it is done or over. Cancelled and called again it goes on where it was. */
     suspend fun run() {
@@ -175,8 +181,12 @@ class Joiner internal constructor(
         }
     }
 
+    /** The list from the service. One that this device has a copy of has to go on from that copy. */
+    private suspend fun read(token: String): SoundList =
+        soundList(service, token).also { if (own != null && (it.list.id != own.id || !it.list.knows(own.head))) untrue() }
+
     private suspend fun ask(): String {
-        val sound = soundList(service, token)
+        val sound = read(token)
         val me = service.me(token)
         val id = keyId(device.signKey.fromHex())
         var computer: SavedAttach? = null
@@ -243,11 +253,12 @@ class Joiner internal constructor(
      * device shows what it promised.
      */
     private suspend fun compare(view: ApprovalView): SavedJoin {
+        spent = true
         val mine = checkNotNull(promise)
         // Nothing was shown yet, so nobody can be further than that.
         if (view.state != "opened") untrue()
         val random = view.random?.bytesOrNull()?.takeIf { it.size == 32 } ?: untrue()
-        val sound = soundList(service, token)
+        val sound = read(token)
         val listId = view.listId
         val head = view.head
         val approver = view.approver?.let(sound.list::device)?.takeIf { it.mayApprove }
@@ -261,7 +272,7 @@ class Joiner internal constructor(
         view.random?.bytesOrNull()?.toHex() == first.random && view.listId == first.listId && view.head == first.head && view.approver == first.approver
 
     private suspend fun finish(join: SavedJoin) {
-        val sound = soundList(service, join.credential ?: token)
+        val sound = read(join.credential ?: token)
         val list = sound.list
         val offer = Offer.parse(join.offer.fromBase64Url())
         val device = checkNotNull(offer.device)

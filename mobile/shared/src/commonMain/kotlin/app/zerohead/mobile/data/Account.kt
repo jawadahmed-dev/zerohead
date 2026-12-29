@@ -354,8 +354,9 @@ class Account(
             return null
         }
         val record = checkNotNull(member.state.value.self).record
-        return Joiner(platform, connect, member.credential, record, isNew = false, withComputer = true, pace, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
+        return Joiner(platform, connect, member.credential, record, own = member.state.value.list, withComputer = true, pace, platform.saved<SavedJoin>(JOINING_COMPUTER), { platform.save(JOINING_COMPUTER, it) }) { joined ->
             member.take(joined.entries)
+            check(member.state.value.list.knows(joined.list.head))
             joined.computer?.let { member.attachLater(it) }
             platform.save<SavedJoin>(JOINING_COMPUTER, null)
             attachBeside(member)

@@ -130,7 +130,7 @@ class Approver internal constructor(private val member: Member, private val pace
         if (request.step != RequestStep.ASKED) return
         // Said once for a request. The same again when nobody knows whether it arrived.
         val mine = said?.takeIf { it.id == request.id } ?: run {
-            member.sync()
+            member.confirmSame()
             val view = service.approval(member.credential)?.takeIf { it.id == request.id && it.state == "waiting" } ?: throw AccountProblem(GONE)
             val list = member.state.value.list
             Said(view.id, view.commitment ?: throw AccountProblem(BROKEN), freshRandom(), list.id, list.head, self).also {

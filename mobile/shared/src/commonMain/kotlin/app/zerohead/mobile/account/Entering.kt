@@ -196,24 +196,30 @@ class Entering internal constructor(
     private suspend fun approve(join: SavedJoin?) {
         // One that was pressed already has its keys, and another number is never made for it.
         val device = if (join != null) checkNotNull(Offer.parse(join.offer.fromBase64Url()).device) else (keys("Let this ${platform.noun} into your account") ?: return).record
-        val joiner = Joiner(platform, service, session.token, device, isNew = true, withComputer, pace, join, { hold(saved.copy(join = it)) }) { joined ->
+        val joiner = Joiner(platform, service, session.token, device, own = null, withComputer, pace, join, { hold(saved.copy(join = it)) }) { joined ->
             enter(joined.list, joined.entries, joined.accountId, joined.keyId, checkNotNull(joined.credential), null, attach = joined.computer)
         }
         _step.value = EnterStep.Approve(joiner)
     }
 
-    /** Asks once more. Keys that may be in the list already are not offered again. */
+    /** Asks once more, from the beginning. Keys that were shown to anybody are not offered again. */
     suspend fun askAgain() {
-        if ((_step.value as? EnterStep.Approve)?.joiner?.wasMatched == true) fresh = null
+        if ((_step.value as? EnterStep.Approve)?.joiner?.spent == true) fresh = null
         hold(saved.copy(join = null))
         begin()
     }
 
     // With the recovery code
 
+    /** When the list that [checkCode] read began. */
+    var listSince: Long? = null
+        private set
+
     /** The list of the account, when [typed] is its code. It is shown before anything is decided. */
     suspend fun checkCode(typed: String): TrustList {
-        val list = soundList(service, session.token).list
+        val sound = soundList(service, session.token)
+        val list = sound.list
+        listSince = sound.since()
         val key = recoveryKey(typed, list.accountId) ?: throw AccountProblem("A recovery code has 30 letters and digits. Check what you typed.")
         if (key.publicKey.toHex() != list.recoveryKey) throw AccountProblem("That is not the recovery code of this account, or a newer one was made since.")
         return list

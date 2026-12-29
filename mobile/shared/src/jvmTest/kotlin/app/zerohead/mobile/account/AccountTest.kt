@@ -23,6 +23,8 @@ import app.zerohead.mobile.rpc.Problem
 import app.zerohead.mobile.screens.ANSWERS
 import app.zerohead.mobile.trust.Body
 import app.zerohead.mobile.trust.HostRecord
+import app.zerohead.mobile.trust.Offer
+import app.zerohead.mobile.trust.TrustList
 import app.zerohead.mobile.trust.keyId
 import app.zerohead.mobile.trust.sign
 import app.zerohead.mobile.trust.toHex
@@ -429,6 +431,96 @@ class AccountTest {
         }
     }
 
+    /** What Connect does after a no: it puts the keys it was shown into the list, so that the next try finds them there. */
+    @Test
+    fun afterANoTheKeysAreNeverUsedAgain() = world {
+        val (platform, phone) = first()
+        val (theirs, laptop, joiner) = ask(phone, "Laptop")
+        val shown = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).device)
+        joiner.theyDiffer()
+        phone.request(RequestStep.OVER)
+        phone.approver!!.close()
+        val entry = checkNotNull(service.list).next(phone.member!!.state.value.saved.keyId, 1, Body.Device(shown, true)).sign(platform.signingKeys.loadOrCreate("test"))
+        service.force(entry, shown.name)
+        phone.member!!.sync()
+
+        // At once, and after the app was closed: another key, and another number to compare.
+        laptop.entering().askAgain()
+        val next = laptop.joiner()
+        next.until(JoinStep.WAITING)
+        assertNull(laptop.member)
+        watching.forEach { it.cancelAndJoin() }
+        val again = account(theirs).also { it.start() }
+        val last = again.joiner()
+        last.until(JoinStep.WAITING)
+        assertNull(again.member)
+        phone.look(phone.member!!)
+        phone.openRequest()
+        last.until(JoinStep.COMPARE)
+        val offered = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).device)
+        assertNotEquals(shown.signKey, offered.signKey)
+        assertNotEquals(shown.agreeKey, offered.agreeKey)
+        assertNull(again.member)
+    }
+
+    /** A list that somebody else began, with the public keys of [victim] in it as a trusted device. */
+    private suspend fun World.falseList(victim: Account): Pair<TrustList, List<String>> {
+        val thief = World(scope).also { it.first("Pixel 9") }
+        val signer = thief.platforms.getValue("Pixel 9").signingKeys.loadOrCreate("test")
+        val began = checkNotNull(thief.service.list)
+        val entry = began.next(began.devices.single().id, 1, Body.Device(checkNotNull(victim.member!!.state.value.self).record, true)).sign(signer)
+        return began.add(entry) to thief.service.entries + entry.toBase64Url()
+    }
+
+    private fun shows(list: Pair<TrustList, List<String>>): (String, JsonObject) -> JsonObject = { path, answer ->
+        if (path == "GET /v1/trust") answer.with("list", of("id" to list.first.id, "head" to list.first.head, "count" to list.first.size)).with("entries", list.second) else answer
+    }
+
+    @Test
+    fun nothingIsApprovedOrSignedForAnotherList() = world {
+        val (platform, phone) = first()
+        approve(phone, "Tablet", "android")
+        val held = phone.member!!.state.value.list
+        val old = Pair(TrustList.verify(service.entries.take(1).map { it.fromBase64Url() }), emptyList<String>())
+        // Another list with this phone in it, and an older state of its own.
+        for (list in listOf(falseList(phone), old)) {
+            val (_, laptop) = device("Laptop", "windows")
+            laptop.signIn(EMAIL, PASSWORD)
+            laptop.joiner().until(JoinStep.WAITING)
+            phone.look(phone.member!!)
+            val asked = platform.signingKeys.asked.size
+            val opened = service.asked.count { it.endsWith("/open") }
+            service.lie = shows(list)
+            assertTrue("another list" in assertFailsWith<AccountProblem> { phone.openRequest() }.message.orEmpty())
+            assertFailsWith<AccountProblem> { phone.member!!.newRecoveryCode() }
+            assertFailsWith<AccountProblem> { phone.member!!.remove(setOf(held.devices.last().id)) }
+            assertEquals(opened, service.asked.count { it.endsWith("/open") })
+            assertEquals(asked, platform.signingKeys.asked.size)
+            assertEquals(held, phone.member!!.state.value.list)
+            service.lie = null
+            phone.member!!.sync()
+            laptop.stopEntering()
+        }
+    }
+
+    @Test
+    fun aListThatOnlyHasThisDeviceInItIsNotEnoughToAddItsComputer() = world {
+        val (_, phone) = first()
+        val pc = Beside("server-b", "Laptop", service)
+        val (_, laptop, joiner) = ask(phone, "Laptop", "windows", pc)
+        joiner.theyMatch()
+        phone.approver!!.theyMatch(Decision())
+        eventually("the laptop to be in") { laptop.member != null }
+        val requests = service.asked.count { it == "POST /v1/approvals" }
+        service.lie = shows(falseList(laptop))
+        val adding = assertNotNull(laptop.addThisComputer())
+        adding.run()
+        assertEquals(JoinStep.OVER, adding.state.value.step)
+        assertTrue(adding.state.value.alarm)
+        assertEquals(requests, service.asked.count { it == "POST /v1/approvals" })
+        assertNull(pc.attached)
+    }
+
     @Test
     fun theOneThatLetItInHasToBeTheOneOfTheNumber() = world {
         val (_, phone) = first()
@@ -436,7 +528,7 @@ class AccountTest {
         val (_, laptop, joiner) = ask(phone, "Laptop")
         // The service gives the promise to another trusted device, which signs without any number.
         joiner.theyMatch()
-        val offer = checkNotNull(app.zerohead.mobile.trust.Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).device)
+        val offer = checkNotNull(Offer.parse(checkNotNull(service.approval?.offer).fromBase64Url()).device)
         val signer = checkNotNull(tablet.member).state.value.saved.keyId
         val keys = platforms.getValue("Tablet").signingKeys.loadOrCreate("test")
         val entry = checkNotNull(service.list).next(signer, 1, Body.Device(offer, false)).sign(keys)
