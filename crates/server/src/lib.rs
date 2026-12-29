@@ -242,6 +242,9 @@ impl PairingFailures {
 
 /// A running server.
 pub struct Server {
+    // The engine's bridge starter keeps only a weak reference. A cycle through AppState
+    // would keep SQLite files open after shutdown, preventing a Windows restore.
+    bridge_state: Arc<std::sync::OnceLock<AppState>>,
     server_lock: Arc<std::fs::File>,
     address: SocketAddr,
     state: AppState,
@@ -446,15 +449,15 @@ impl Server {
             Arc::new(std::sync::OnceLock::new());
         let mcp_bridges: Arc<tokio::sync::Mutex<HashMap<IpAddr, mcp_bridge::McpBridge>>> =
             Arc::new(tokio::sync::Mutex::new(HashMap::new()));
-        let bridge_state = app_state_slot.clone();
+        let bridge_state = Arc::downgrade(&app_state_slot);
         let bridge_map = mcp_bridges.clone();
         let mcp_bridge_starter: zerohead_engine::McpBridgeStarter = Arc::new(move |mode| {
             let bridge_state = bridge_state.clone();
             let bridge_map = bridge_map.clone();
             Box::pin(async move {
                 let state = bridge_state
-                    .get()
-                    .cloned()
+                    .upgrade()
+                    .and_then(|slot| slot.get().cloned())
                     .ok_or_else(|| "server state not initialized yet".to_owned())?;
                 let (bind_ip, host_override): (IpAddr, Option<&str>) = match mode {
                     zerohead_core::SandboxMode::Docker => {
@@ -661,6 +664,7 @@ impl Server {
             )
             .map_err(StoreError::Io)?;
         let listener = listener.take().expect("socket moves only on success");
+        let _ = app_state_slot.set(state.clone());
         state.engine.start();
         let upload_store = state.store.clone();
         match tokio::task::spawn_blocking(move || {
@@ -703,7 +707,6 @@ impl Server {
                 }
             })
         };
-        let _ = app_state_slot.set(state.clone());
         let updating = tokio::spawn(update::supervise(updates, on_trial));
         tokio::spawn(telemetry::send_daily(state.clone()));
         let sweeping = tokio::spawn(sweep_archive(state.engine.clone(), state.shutdown.clone()));
@@ -730,6 +733,7 @@ impl Server {
             tracing::warn!(%error, "could not remove the previous data after restore");
         }
         Ok(Self {
+            bridge_state: app_state_slot,
             server_lock,
             address,
             state,
@@ -944,6 +948,8 @@ impl Server {
             .standalone_chat
             .shutdown(Duration::from_secs(10))
             .await;
+        drop(self.bridge_state);
+        drop(self.state);
         // Given back here and not only by closing the file: a program that is just starting has a
         // copy of it for a moment, and the next server would be refused.
         if let Err(error) = self.server_lock.unlock() {
