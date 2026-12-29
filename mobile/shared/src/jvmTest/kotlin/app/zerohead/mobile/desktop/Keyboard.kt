@@ -287,7 +287,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
             // Something was folded out.
             else for (more in now.last().used().filter(::inside).map(::name)) if (met.add(more)) {
                 todo.addFirst(more to 0)
-                known.behind.getOrPut("$where $more") { name }
+                val _ = known.behind.getOrPut("$where $more") { name }
             }
         }
     }
