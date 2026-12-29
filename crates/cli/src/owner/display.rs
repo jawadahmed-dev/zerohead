@@ -17,6 +17,12 @@ pub(crate) fn safe(text: &str) -> String {
     out
 }
 
+/// The same for text that has several lines.
+pub(crate) fn safe_lines(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(safe).collect();
+    lines.join("\n")
+}
+
 pub(super) fn words(text: &str) {
     for line in text.split('\n') {
         println!("  {}", safe(line));
@@ -24,7 +30,7 @@ pub(super) fn words(text: &str) {
 }
 
 /// serde_json already escapes C0, but leaves DEL, C1 and direction overrides literal.
-pub(super) fn json_line(value: Value) {
+pub(crate) fn json_line(value: Value) {
     let mut out = String::new();
     let mut last = None;
     for c in value.to_string().chars() {

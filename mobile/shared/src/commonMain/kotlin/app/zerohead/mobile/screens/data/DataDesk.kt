@@ -34,7 +34,8 @@ import kotlin.time.TimeSource
 /** What goes on with somebody's data, for the whole window. It stays when a dialog or a screen is closed. */
 @Stable
 internal class DataDesk(val computer: ThisComputer) {
-    private val places = mutableMapOf<String, PlaceData>()
+    private val places = androidx.compose.runtime.mutableStateMapOf<String, PlaceData>()
+    val busy: Boolean get() = removal != null || places.values.any { it.saving?.going == true || it.settingUp?.going == true }
 
     fun of(place: String): PlaceData = places.getOrPut(place) { PlaceData() }
 

@@ -3201,6 +3201,7 @@ async fn relay_caps_concurrent_opens_and_device_id_length() {
     for payload in [
         vec![b'd'; MAX_DEVICE_ID_BYTES + 1],
         b" laptop".to_vec(),
+        b"--help".to_vec(),
         b"\x1b[3A".to_vec(),
         "gerät".as_bytes().to_vec(),
     ] {

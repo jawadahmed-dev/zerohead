@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::Sender;
-use tokio::task::JoinSet;
+use tokio::sync::oneshot;
+use tokio::task::{AbortHandle, Id, JoinError, JoinSet};
 use tokio::time::Instant;
 use zerohead_core::{AcpTool, EffortLevel, ModelOption, ToolAbilities};
 
-use super::ask::{self, DeskAnswer, OwnerDesk};
+use super::ask::{self, DeskAnswer, OwnerDesk, ToolAsk};
 use super::stream::Stream;
 use super::tools::{Tool, tool};
 use super::wire::{Fault, Incoming, Link, NOT_SIGNED_IN};
@@ -28,6 +29,9 @@ const OPEN: Duration = Duration::from_secs(120);
 const SET: Duration = Duration::from_secs(30);
 /// Text waits this long for more of it.
 const PAUSE: Duration = Duration::from_millis(250);
+/// How many questions of one tool wait at once, and how often one may change while it waits.
+const QUESTIONS: usize = 20;
+const CHANGES: u8 = 3;
 
 /// Why the work with a tool ended early.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +60,8 @@ pub(super) enum Answers {
     /// with yes, for that one time.
     Yes,
     Ask(std::sync::Arc<dyn OwnerDesk>),
+    /// Nobody gave it anything to do, as in a check or a sign-in, so the answer is no.
+    No,
 }
 
 /// What a tool offers in its session: models, levels and modes, in either of the two forms the
@@ -135,6 +141,20 @@ impl Offers {
         })
     }
 
+    /// The tool said which mode it is in now.
+    fn is_in_mode(&mut self, mode: &str) {
+        for option in &mut self.options {
+            if option["category"] == "mode"
+                || (option["category"].is_null() && option["id"] == "mode")
+            {
+                option["currentValue"] = json!(mode);
+            }
+        }
+        if self.modes.is_object() {
+            self.modes["currentModeId"] = json!(mode);
+        }
+    }
+
     fn mode(&self) -> Option<Choice> {
         self.option("mode").or_else(|| {
             Self::older(
@@ -200,10 +220,18 @@ fn named(value: &Value) -> Option<(String, String, Option<String>)> {
 }
 
 /// A question the owner is asked now.
-struct Asked {
+struct Open {
+    task: Id,
+    stop: AbortHandle,
+    /// Ends when nobody waits for the answer any more.
+    gone: oneshot::Receiver<()>,
+    /// The request of the tool, which gets one answer.
     id: Value,
+    call: Option<String>,
     options: Value,
-    answer: DeskAnswer,
+    /// Exactly what he reads.
+    ask: ToolAsk,
+    changed: u8,
 }
 
 pub(super) struct Session {
@@ -216,9 +244,12 @@ pub(super) struct Session {
     folder: String,
     pub stream: Stream,
     answers: Answers,
-    asked: JoinSet<Asked>,
-    /// The questions that wait for an answer, so that a stop can answer them.
-    open: Vec<Value>,
+    asked: JoinSet<DeskAnswer>,
+    open: Vec<Open>,
+    /// The agent asks first, so the tool has to stay in a mode in which it does.
+    must_ask: bool,
+    /// An answer that came in while something else was looked at.
+    early: Option<(u64, Result<Value, Fault>)>,
     session: Option<String>,
     pub abilities: ToolAbilities,
     capabilities: Value,
@@ -246,12 +277,14 @@ impl Session {
             known: tool(kind),
             link,
             events,
-            secrets,
             folder: folder.to_string_lossy().into_owned(),
-            stream: Stream::new(kind.label()),
+            stream: Stream::new(kind.label(), secrets.clone()),
+            secrets,
             answers,
             asked: JoinSet::new(),
             open: Vec::new(),
+            must_ask: false,
+            early: None,
             session: None,
             abilities: ToolAbilities::default(),
             capabilities: Value::Null,
@@ -290,6 +323,11 @@ impl Session {
         let deadline = limit.map(|limit| Instant::now() + limit);
         let mut flush_at: Option<Instant> = None;
         loop {
+            if self.early.as_ref().is_some_and(|(of, _)| *of == id)
+                && let Some((_, result)) = self.early.take()
+            {
+                return Ok(result);
+            }
             if !self.stream.has_piece() {
                 flush_at = None;
             } else if flush_at.is_none() {
@@ -301,10 +339,8 @@ impl Session {
                     Some(Incoming::Answer { id: of, result }) if of == id => return Ok(result),
                     Some(message) => self.hear(message).await?,
                 },
-                Some(done) = self.asked.join_next(), if !self.asked.is_empty() => {
-                    if let Ok(done) = done {
-                        self.answered(done).await?;
-                    }
+                Some(done) = self.asked.join_next_with_id(), if !self.asked.is_empty() => {
+                    self.answered(done).await?;
                 }
                 () = tokio::time::sleep_until(flush_at.unwrap_or_else(Instant::now)), if flush_at.is_some() => {
                     let events = self.stream.pause();
@@ -327,12 +363,7 @@ impl Session {
                 let ours = self.session.is_none()
                     || params["sessionId"].as_str() == self.session.as_deref();
                 if ours {
-                    let update = &params["update"];
-                    if update["sessionUpdate"] == "config_option_update" {
-                        self.offers.take(update);
-                    }
-                    let events = self.stream.update(update);
-                    self.tell(events).await;
+                    self.update(&params["update"]).await?;
                 }
             }
             Incoming::Request { id, method, params } => {
@@ -345,87 +376,242 @@ impl Session {
             Incoming::TooLong => {
                 return Err(plain("It sent something that is too long to read"));
             }
-            Incoming::Note { .. } | Incoming::Answer { .. } => {}
+            Incoming::Answer { id, result } => self.early = Some((id, result)),
+            Incoming::Note { .. } => {}
+        }
+        if self.link.is_full() {
+            return Err(plain(
+                "It asked for more and more and read no answer, so it was stopped",
+            ));
+        }
+        if self.stream.is_too_much() {
+            return Err(plain(
+                "It began more and more and ended nothing, so it was stopped",
+            ));
         }
         Ok(())
+    }
+
+    async fn update(&mut self, update: &Value) -> Result<(), Trouble> {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        match kind {
+            "config_option_update" => self.offers.take(update),
+            "current_mode_update" => {
+                if let Some(mode) = update["currentModeId"].as_str() {
+                    self.offers.is_in_mode(mode);
+                }
+            }
+            _ => {}
+        }
+        self.still_asks()?;
+        let events = self.stream.update(update);
+        self.tell(events).await;
+        let of = update["toolCallId"].as_str().filter(|of| {
+            matches!(kind, "tool_call" | "tool_call_update")
+                && self
+                    .open
+                    .iter()
+                    .any(|open| open.call.as_deref() == Some(of))
+        });
+        let Some(of) = of else { return Ok(()) };
+        match update["status"].as_str() {
+            Some("completed") => Err(plain(
+                "It did something before you answered. Look at what it did before you start it \
+                 again",
+            )),
+            // It is over, so there is nothing left to allow.
+            Some("failed" | "cancelled") => {
+                for open in self.about(of) {
+                    open.stop.abort();
+                    self.reply(&open.id, None);
+                }
+                Ok(())
+            }
+            _ => {
+                self.ask_again(of).await;
+                Ok(())
+            }
+        }
+    }
+
+    /// The questions about this call. They are not open any more.
+    fn about(&mut self, call: &str) -> Vec<Open> {
+        self.open
+            .extract_if(.., |open| open.call.as_deref() == Some(call))
+            .collect()
+    }
+
+    /// The tool said something new about what it wants to do. A question that reads in another way
+    /// now is taken back and asked anew: an answer is only for what the owner has read.
+    async fn ask_again(&mut self, of: &str) {
+        for open in self.about(of) {
+            let now = match self.stream.call(of) {
+                Some(call) => self.words(call, &open.options),
+                None => Err("It did not say what it wants to do.".to_owned()),
+            };
+            if now.as_ref() == Ok(&open.ask) {
+                self.open.push(open);
+                continue;
+            }
+            open.stop.abort();
+            // Gone for the owner before the next one is there.
+            let _ = open.gone.await;
+            let asked = match now {
+                Ok(_) if open.changed >= CHANGES => {
+                    Err("It keeps changing what it wants to do.".to_owned())
+                }
+                Ok(ask) => self.ask_owner(
+                    open.id.clone(),
+                    open.call,
+                    open.options.clone(),
+                    ask,
+                    open.changed + 1,
+                ),
+                Err(why) => Err(why),
+            };
+            if let Err(why) = asked {
+                self.say_no(&open.id, &open.options, &why).await;
+            }
+        }
+    }
+
+    fn words(&self, call: &super::stream::Call, options: &Value) -> Result<ToolAsk, String> {
+        let (_, yes) = ask::yes(options)?;
+        ask::ask_about(call, &self.folder, &yes, &self.secrets)
     }
 
     async fn question(&mut self, id: Value, params: &Value) {
-        let options = params["options"].clone();
-        let mut call = self.stream.call(&params["toolCall"]);
-        // The action starts with its question, so it is in the log before the answer.
-        let mut seen = params["toolCall"].clone();
-        seen["sessionUpdate"] = json!("tool_call_update");
-        let events = self.stream.update(&seen);
-        self.tell(events).await;
+        let (told, options) = (&params["toolCall"], params["options"].clone());
         if self.stopping {
-            self.reply(&id, None);
-            return;
+            return self.reply(&id, None);
         }
-        if let Some((server, _)) = &call.server
-            && server == super::stream::SERVER
-            && !call.is_ours()
-        {
-            call.server = None;
+        if matches!(self.answers, Answers::No) {
+            return self.reply(&id, ask::no(&options));
         }
-        let desk = match &self.answers {
-            Answers::Yes => return self.decide(&id, &options, DeskAnswer::Yes).await,
-            // zerohead's own tools have their own rules at `/mcp`.
-            Answers::Ask(_) if call.is_ours() => {
-                return self.decide(&id, &options, DeskAnswer::Yes).await;
-            }
-            Answers::Ask(desk) => desk.clone(),
-        };
-        if ask::option(&options, "allow_once").is_none() {
-            let why = "It offers no answer for this one time.".to_owned();
-            return self.decide(&id, &options, DeskAnswer::CannotAsk(why)).await;
+        if !told.is_object() {
+            let why = "It did not say what it wants to do.";
+            return self.say_no(&id, &options, why).await;
         }
-        match ask::ask_about(&call, &self.folder, &self.secrets) {
-            Err(why) => self.decide(&id, &options, DeskAnswer::CannotAsk(why)).await,
-            Ok(about) => {
-                self.open.push(id.clone());
-                self.asked.spawn(async move {
-                    let answer = desk.ask(about).await;
-                    Asked {
-                        id,
-                        options,
-                        answer,
-                    }
-                });
-            }
+        let about = self.stream.question(told);
+        self.tell(about.events).await;
+        let of = told["toolCallId"].as_str().map(str::to_owned);
+        // It may have said something new about what an earlier question is about.
+        if let Some(of) = &of {
+            self.ask_again(of).await;
+        }
+        // zerohead's own tools have their own rules at `/mcp`.
+        if matches!(self.answers, Answers::Yes) || about.ours {
+            return match ask::yes(&options) {
+                Ok((yes, _)) => self.reply(&id, Some(yes)),
+                Err(why) => self.say_no(&id, &options, &why).await,
+            };
+        }
+        let asked = self
+            .words(&about.call, &options)
+            .and_then(|ask| self.ask_owner(id.clone(), of, options.clone(), ask, 0));
+        if let Err(why) = asked {
+            self.say_no(&id, &options, &why).await;
         }
     }
 
-    async fn answered(&mut self, asked: Asked) -> Result<(), Trouble> {
-        if asked.answer == DeskAnswer::Later {
-            return Err(Trouble::Waits);
+    fn ask_owner(
+        &mut self,
+        id: Value,
+        call: Option<String>,
+        options: Value,
+        ask: ToolAsk,
+        changed: u8,
+    ) -> Result<(), String> {
+        let Answers::Ask(desk) = &self.answers else {
+            return Err("There is no way to ask you here.".to_owned());
+        };
+        if self.open.len() >= QUESTIONS {
+            return Err("Too many of its questions wait already.".to_owned());
         }
-        self.open.retain(|id| *id != asked.id);
-        self.decide(&asked.id, &asked.options, asked.answer).await;
+        let (desk, about) = (desk.clone(), ask.clone());
+        let (here, gone) = oneshot::channel::<()>();
+        let stop = self.asked.spawn(async move {
+            // Dropped after everything the question holds.
+            let _here = here;
+            desk.ask(about).await
+        });
+        self.open.push(Open {
+            task: stop.id(),
+            stop,
+            gone,
+            id,
+            call,
+            options,
+            ask,
+            changed,
+        });
         Ok(())
     }
 
-    async fn decide(&mut self, id: &Value, options: &Value, answer: DeskAnswer) {
-        let wanted = match &answer {
-            DeskAnswer::Yes => "allow_once",
-            _ => "reject_once",
+    async fn answered(&mut self, done: Result<(Id, DeskAnswer), JoinError>) -> Result<(), Trouble> {
+        let (task, answer) = match done {
+            Ok(done) => done,
+            Err(error) if error.is_cancelled() => return Ok(()),
+            Err(error) => {
+                let why = "zerohead could not ask you.".to_owned();
+                (error.id(), DeskAnswer::CannotAsk(why))
+            }
         };
-        if let DeskAnswer::CannotAsk(why) = &answer {
-            self.tell(vec![RunEvent::Stderr {
-                line: format!("zerohead said no for you. {why}"),
-            }])
-            .await;
+        if answer == DeskAnswer::Yes {
+            // What it said meanwhile comes first. It may want to do something else by now.
+            while self.early.is_none()
+                && let Ok(message) = self.link.incoming.try_recv()
+            {
+                self.hear(message).await?;
+            }
         }
-        // Without the right answer to pick, the question is taken back. That is a no.
-        self.reply(id, ask::option(options, wanted));
+        let Some(at) = self.open.iter().position(|open| open.task == task) else {
+            return Ok(());
+        };
+        if answer == DeskAnswer::Later {
+            return Err(Trouble::Waits);
+        }
+        let open = self.open.remove(at);
+        match answer {
+            DeskAnswer::Yes => {
+                let yes = ask::yes(&open.options).ok().map(|(yes, _)| yes);
+                self.reply(&open.id, yes);
+            }
+            DeskAnswer::CannotAsk(why) => self.say_no(&open.id, &open.options, &why).await,
+            _ => self.reply(&open.id, ask::no(&open.options)),
+        }
+        Ok(())
+    }
+
+    /// A no nobody gave but zerohead, so the run says why.
+    async fn say_no(&self, id: &Value, options: &Value, why: &str) {
+        let line = format!("zerohead said no for you. {why}");
+        self.tell(vec![RunEvent::Stderr { line }]).await;
+        self.reply(id, ask::no(options));
     }
 
     fn reply(&self, id: &Value, option: Option<String>) {
         let outcome = match option {
             Some(option) => json!({"outcome": "selected", "optionId": option}),
+            // Without the right answer to pick, the question is taken back. That is a no.
             None => json!({"outcome": "cancelled"}),
         };
         self.link.answer(id, json!({"outcome": outcome}));
+    }
+
+    /// An agent that asks first goes on only in a mode in which its tool asks.
+    fn still_asks(&self) -> Result<(), Trouble> {
+        if !self.must_ask {
+            return Ok(());
+        }
+        let now = self.offers.mode().and_then(|choice| choice.now);
+        if now.is_some_and(|now| self.known.ask_modes.contains(&now.as_str())) {
+            return Ok(());
+        }
+        Err(plain(
+            "It left the setting in which it asks you first, so it was stopped. Look at what it \
+             did before you start it again",
+        ))
     }
 
     fn fault(&self, fault: &Fault) -> Trouble {
@@ -581,7 +767,7 @@ impl Session {
                     Err(_) => self.session = None,
                 }
                 // Nothing the failed one said counts.
-                self.stream = Stream::new(self.stream.label());
+                self.stream = self.stream.again();
             }
         }
         match self.call("session/new", params, Some(OPEN)).await? {
@@ -609,9 +795,6 @@ impl Session {
         key: &str,
         value: &str,
     ) -> Result<(), Trouble> {
-        if choice.now.as_deref() == Some(value) {
-            return Ok(());
-        }
         let mut params = Map::new();
         params.insert("sessionId".into(), json!(self.session));
         let method = match &choice.option {
@@ -645,8 +828,10 @@ impl Session {
             let choice = self.offers.model();
             match choice {
                 Some(choice) if choice.values.iter().any(|(id, _, _)| id == model) => {
-                    self.set(choice, "session/set_model", "modelId", model)
-                        .await?;
+                    if choice.now.as_deref() != Some(model) {
+                        self.set(choice, "session/set_model", "modelId", model)
+                            .await?;
+                    }
                 }
                 _ => {
                     return Err(plain(format!(
@@ -665,7 +850,10 @@ impl Session {
                 Some((choice, value))
             });
             match level {
-                Some((choice, value)) => self.set(choice, "", "", &value).await?,
+                Some((choice, value)) if choice.now.as_deref() != Some(&value) => {
+                    self.set(choice, "", "", &value).await?;
+                }
+                Some(_) => {}
                 None => {
                     return Err(plain(format!(
                         "It does not offer the thinking level \"{}\" for this model. Choose another \
@@ -678,8 +866,10 @@ impl Session {
         Ok(())
     }
 
-    /// Puts the tool into the mode in which it asks. One whose docs name such a mode and that does
-    /// not offer it now is not started: it might ask nothing.
+    /// Puts the tool into the mode in which it asks. The last thing before the prompt: another model
+    /// can bring another mode with it. It is set also when the tool says that it is there already,
+    /// and what the tool says afterwards counts. One whose docs name such a mode and that does not
+    /// offer it now is not started: it might ask nothing.
     pub async fn ask_first(&mut self) -> Result<(), Trouble> {
         if self.known.ask_modes.is_empty() {
             return Ok(());
@@ -692,13 +882,27 @@ impl Session {
                 .find(|mode| choice.values.iter().any(|(id, _, _)| id == *mode))?;
             Some((choice, *mode))
         });
-        match found {
-            Some((choice, mode)) => self.set(choice, "session/set_mode", "modeId", mode).await,
-            None => Err(plain(
+        let Some((choice, mode)) = found else {
+            return Err(plain(
                 "It has no setting any more that makes it ask you first, so it was not started. \
                  Let it work without asking, or choose another tool for this agent",
-            )),
+            ));
+        };
+        // Forgotten first, so that only what it says from here on counts.
+        let says_nothing = choice.option.is_none();
+        self.offers.is_in_mode("");
+        self.set(choice, "session/set_mode", "modeId", mode).await?;
+        let now = self.offers.mode().and_then(|choice| choice.now);
+        // The older form answers with nothing but that it was done.
+        if says_nothing && now.is_none_or(|now| now.is_empty()) {
+            self.offers.is_in_mode(mode);
         }
+        self.must_ask = true;
+        self.still_asks().map_err(|_| {
+            plain(
+                "It did not go into the setting in which it asks you first, so it was not started",
+            )
+        })
     }
 
     /// Sends the prompt and stays until the tool is done with it.
@@ -711,12 +915,18 @@ impl Session {
         let id = self.link.request("session/prompt", params);
         self.prompt = Some(id);
         let answer = self.answer_to(id, None).await;
-        let events = self.stream.pause();
+        let events = self.stream.rest();
         self.tell(events).await;
         match answer? {
             Ok(answer) => {
                 self.prompt = None;
                 self.stream.take_tokens(&answer["usage"]);
+                if !self.open.is_empty() {
+                    return Err(plain(
+                        "It ended without waiting for your answer. Look at what it did before \
+                         you start it again",
+                    ));
+                }
                 Ok(Ended {
                     reason: answer["stopReason"].as_str().unwrap_or_default().to_owned(),
                 })
@@ -738,19 +948,23 @@ impl Session {
             self.link
                 .notify("session/cancel", json!({"sessionId": session}));
         }
-        for id in std::mem::take(&mut self.open) {
-            self.reply(&id, None);
+        for open in std::mem::take(&mut self.open) {
+            self.reply(&open.id, None);
         }
+        self.must_ask = false;
         if let Some(prompt) = self.prompt.take() {
             let _ = tokio::time::timeout(grace, self.answer_to(prompt, None)).await;
         }
-        let events = self.stream.pause();
+        let events = self.stream.rest();
         self.tell(events).await;
     }
 
     /// Closes the tool's input, which ends most of them, and hears what they still say until they
     /// have closed their output.
     pub async fn leave(&mut self, grace: Duration) {
+        // It said that it is done, so there is nothing left to ask about.
+        self.stopping = true;
+        self.must_ask = false;
         self.link.close();
         let last = async {
             while let Some(message) = self.link.incoming.recv().await {
@@ -760,7 +974,7 @@ impl Session {
             }
         };
         let _ = tokio::time::timeout(grace, last).await;
-        let events = self.stream.pause();
+        let events = self.stream.rest();
         self.tell(events).await;
     }
 }

@@ -228,6 +228,7 @@ internal fun TrackerPolicyEditor(
     notice?.let { Note(it) }
     if (canEdit) Actions {
         Button(if (work.busy) "Saving…" else "Save settings", enabled = editing, onClick = save)
+        app.zerohead.mobile.desktop.HoldRestart { dirty }
         if (dirty) PlainButton("Discard changes", enabled = editing) {
             draft = initial
             credential.edit { replace(0, length, "") }

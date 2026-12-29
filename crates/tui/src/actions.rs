@@ -479,10 +479,17 @@ pub(crate) fn is_thread_words(external: &zerohead_core::ExternalAction) -> bool 
     external.connector_id.as_str() == "__thread__"
 }
 
+/// Something the agent's own tool asks about before it does it. It goes to no app.
+pub(crate) fn is_tool_question(external: Option<&zerohead_core::ExternalAction>) -> bool {
+    external.is_some_and(|external| external.connector_id.as_str() == "__tool__")
+}
+
 /// What an approved outside call does, in the app's words.
 pub(crate) fn external_line(external: &zerohead_core::ExternalAction) -> String {
     let (tool, to) = (&external.tool, &external.connector_name);
-    if !is_thread_words(external) {
+    if is_tool_question(Some(external)) {
+        format!("{to} asks before it does this.")
+    } else if !is_thread_words(external) {
         format!("Calls {tool} on {to}.")
     } else if tool == "report_up" {
         format!("Sends a report from a thread to {to}.")
@@ -874,6 +881,15 @@ impl ApproveDialog {
         } else {
             ", and is shown your reason"
         };
+        if is_tool_question(saved.external.as_ref()) {
+            return match (self.decision, saved.status) {
+                (ApprovalDecision::Approved, ApprovalStatus::Approved) => {
+                    format!("Approved, for this one time. {} goes on.", self.agent_name)
+                }
+                (ApprovalDecision::Approved, _) => "Not allowed. Nothing was done.".into(),
+                _ => format!("Rejected. {} goes on without it.", self.agent_name),
+            };
+        }
         let again = format!("{} will run again once{suffix}.", self.agent_name);
         if let (Some(hire), ApprovalDecision::Approved) = (&saved.hire, self.decision) {
             return if saved.status == ApprovalStatus::Approved {

@@ -172,6 +172,7 @@ private fun VoiceForm(here: Here, status: Live<JsonObject>, current: JsonObject)
             }
         }
     }
+    app.zerohead.mobile.desktop.HoldRestart { dirty || installing }
     if (dirty) Note("Save changes before testing.")
     notice?.let { Note(it) }
     Trouble(work.error)

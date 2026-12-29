@@ -193,6 +193,20 @@ pub fn is_hidden_char(last: Option<char>, c: char) -> bool {
             && last.is_none_or(joins))
 }
 
+/// The text with every such character written out, so that the owner sees that it is there.
+pub fn show_hidden_chars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = None;
+    for c in text.chars() {
+        if is_hidden_char(last.replace(c), c) {
+            out.push_str(&format!("⟨U+{:04X}⟩", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The first such character of a text.
 pub fn first_hidden_char(text: &str) -> Option<char> {
     let mut last = None;
