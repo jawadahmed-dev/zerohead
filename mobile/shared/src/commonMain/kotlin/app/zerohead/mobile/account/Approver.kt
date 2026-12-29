@@ -303,7 +303,7 @@ class Approver internal constructor(
             joins = before?.name?.takeIf { joins }?.let(::shown),
             moves = before?.name?.takeIf { !joins }?.let(::shown),
             instead = instead?.record?.name?.let(::shown),
-            stay = if (instead == null) emptyList() else list.hosts.filter { it.record.app == instead.id && it.record.computerId != host?.computerId }.map { shown(it.record.name) },
+            stay = if (instead == null) emptyList() else list.hosts.filter { it.record.app == instead.id && it.record.computerId != host.computerId }.map { shown(it.record.name) },
             // Whether it is one more, by the rule of §18.4. How many there are is only the service's to say.
             oneMore = counted(devicesAfter, appsAfter) > counted(devices, apps),
             number = approvalNumber(checkNotNull(shown.bytes.bytesOrNull()), checkNotNull(shown.random.bytesOrNull()), ApprovalAnswer(mine.random.toHex(), mine.listId, mine.head, mine.approver)),

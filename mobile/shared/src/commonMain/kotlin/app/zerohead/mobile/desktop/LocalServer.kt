@@ -124,7 +124,8 @@ internal class LocalServer(val place: Place) : ServerBeside {
     )
 
     override suspend fun withdraw(service: String) {
-        val _ = take(change("account.withdraw_offer") { put("service", service) })
+        // It answers with nothing, and not with how the account is.
+        val _ = change("account.withdraw_offer") { put("service", service) }
     }
 
     override suspend fun linkCredential(service: String): String? {
