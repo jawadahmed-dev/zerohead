@@ -625,6 +625,13 @@ class JourneysEndToEndTest {
             // zerohead starts itself again in between.
             shows("Your companies are here. Your agents wait for you.", 3.minutes)
             picture("journey-checklist")
+            // What the list asks for. Without it the agents have nothing to work with.
+            soon("Claude Code")
+            soon("Connect Claude Code")
+            comes("Claude Code to be connected") { presses("Disconnect Claude Code") }
+            soon("Back")
+            shows("Your companies are here. Your agents wait for you.")
+            comes("the list to know of it") { has("Connected") }
             val waits = meanwhile("both to be asked") {
                 assertEquals(listOf("restored"), laptop.server.holds())
                 assertEquals(emptyList(), office.server.holds())
@@ -635,6 +642,8 @@ class JourneysEndToEndTest {
             meanwhile("the office to be off") { ask("stop", "server" to office.name) }
             soon("Start my agents here…")
             shows("Is zerohead still running on Office PC?")
+            // It was set up empty before, and has its place in the account.
+            shows("The zerohead that was here before the file leaves your account, where it is called Laptop.")
             soon("It is off there. Start here")
             confirms(at)
             shows("Your agents work here.")
@@ -720,6 +729,20 @@ class JourneysEndToEndTest {
             opensAda()
             shows(HELLO)
             writes(at, "Did you miss me?")
+        }
+
+        // Removed with a command, which tells neither the app nor the account.
+        does {
+            val done = ask("zerohead", "server" to pc.name, "program" to pc.packed.resolve("zerohead").toString(), "args" to listOf("service", "uninstall", "--from-app", "--json"))
+            assertEquals(0, done.number("code")?.toInt(), done.text("out"))
+        }
+        opens(pc) { at ->
+            shows("Set up zerohead on this computer")
+            assertFalse(has("Start zerohead") || has("Use Office PC"))
+            picture("journey-set-up-again")
+            soon("Set up zerohead here")
+            opensAda()
+            shows(HELLO)
 
             asksToRemove()
             press("Also delete my companies from this computer")
