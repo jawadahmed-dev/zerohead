@@ -22,11 +22,17 @@ if len(methods) < 60 or "auth.login" not in methods:
 
 old = ("web/", "desktop/", "crates/tui/")
 clients = ("mobile/", "crates/client/", "crates/cli/", "connect/", "scripts/", "site/")
+retained = {"standalone_chat." + m for m in ("list", "get", "attachments", "ui_blocks", "delete")}
+retained.update("push." + m for m in ("subscribe", "unsubscribe", "set_live", "test"))
+candidates = {"assistants." + m for m in ("create_thread", "list_threads", "send_message", "update_thread", "promote_to_task")}
+candidates.update("standalone_chat." + m for m in ("create", "send", "cancel", "update", "resolve_ui_block"))
+candidates.update("remotes." + m for m in ("add_by_code", "list", "remove", "rename"))
+candidates.update(("connect.account", "connect.pair_start", "connect.pair_cancel", "push.public_key"))
 uses = defaultdict(set)
 for line in git("grep", "-I", "-oE", r"[a-z_]+(\.[a-z_]+)+", ref, "--", "mobile", "crates", "connect", "web", "desktop",
                 "scripts", "site", ":!*.md", ":!*.lock", ":!*.svg", ":!*.yaml").splitlines():
     _, path, name = line.split(":", 2)
-    if name not in methods:
+    if path == "scripts/removal-callers.py" or (name not in methods and name not in candidates):
         continue
     if path.startswith(old):
         if ".test." not in path and "/e2e/" not in path and "/test/" not in path and "/tests/" not in path:
@@ -43,3 +49,8 @@ for method in sorted(methods):
         p.startswith(clients) and "test" not in p.lower() for p in paths
     ):
         print(method, *paths, sep="\n  ")
+
+missing = retained - methods
+stale = {name: sorted(uses[name]) for name in candidates - methods if uses[name]}
+if missing or stale:
+    sys.exit(f"Missing retained methods: {sorted(missing)}; references to removed methods: {stale}")
