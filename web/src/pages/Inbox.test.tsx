@@ -33,6 +33,7 @@ const ROUTINE: Routine = {
   paused: false,
   notify: "each_time",
   next_due_at: Date.now() + 3_600_000,
+  steps: [],
   created_at: 1,
   updated_at: 1,
 };

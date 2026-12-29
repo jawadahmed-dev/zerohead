@@ -8,6 +8,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::ids::{AgentId, CompanyId, ConnectorId, TaskId, TriggerEventId, TriggerId};
+use crate::steps::{NextStep, Occasion};
 
 /// Most tasks one trigger may ever create in a day, whatever the owner sets (`plan/11` §6).
 pub const TRIGGER_MAX_PER_DAY: u32 = 60;
@@ -93,6 +94,13 @@ pub struct Trigger {
     pub open_task_id: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_event_at: Option<i64>,
+    /// What follows a task it makes, one after the other (API level 89). Kept, and not used,
+    /// while it only records.
+    #[serde(default)]
+    pub steps: Vec<NextStep>,
+    /// Its last occasion, when that one had steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_occasion: Option<Occasion>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -218,6 +226,9 @@ pub struct TriggersCreateParams {
     pub per_day: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<TriggerResume>,
+    /// What follows a task it makes, one after the other (API level 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -253,6 +264,9 @@ pub struct TriggersUpdateParams {
     /// The owner lets a held trigger create tasks again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release: Option<bool>,
+    /// All of them, in order: an empty list takes them away (API level 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

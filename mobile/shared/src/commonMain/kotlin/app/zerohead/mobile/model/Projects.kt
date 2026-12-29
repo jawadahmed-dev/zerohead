@@ -54,6 +54,9 @@ data class Routine(
     @SerialName("last_outcome") val lastOutcome: String? = null,
     /** The task it made that is still open. */
     @SerialName("open_task_id") val openTaskId: String? = null,
+    /** What follows its task, from level 89. */
+    val steps: List<NextStep> = emptyList(),
+    @SerialName("last_occasion") val lastOccasion: Occasion? = null,
 )
 
 @Serializable

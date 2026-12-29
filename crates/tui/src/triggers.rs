@@ -9,7 +9,7 @@ use zerohead_core::triggers::{
     TriggerOutcome, TriggerResume, TriggerRule, TriggerType, TriggersCreateParams,
     TriggersUpdateParams,
 };
-use zerohead_core::{Agent, CompanyId, ConnectorId, TaskId, TriggerId};
+use zerohead_core::{Agent, AgentId, CompanyId, ConnectorId, OccasionState, TaskId, TriggerId};
 
 use crate::keys::{WritesOnPress, cycle, edit_line, enter_next, held_confirm};
 
@@ -95,6 +95,35 @@ pub fn describe_hold(trigger: &Trigger) -> Option<String> {
         (TriggerResume::Auto, TriggerCap::Hour) => "creates tasks again within the hour",
     };
     Some(format!("R{}. It records events and {ends}.", &limit[1..]))
+}
+
+/// What follows its task, as sentences, and how far the last one came. They are set in the web app.
+pub fn describe_steps(trigger: &Trigger, name: impl Fn(&AgentId) -> String) -> Vec<String> {
+    if trigger.rule != TriggerRule::CreateTask {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = trigger
+        .steps
+        .iter()
+        .map(|step| {
+            let what: Vec<&str> = step.instructions.split_whitespace().collect();
+            format!("Then {}: {}", name(&step.agent_id), what.join(" "))
+        })
+        .collect();
+    if let Some(last) = &trigger.last_occasion {
+        let (at, total) = (last.position + 1, last.steps.len());
+        lines.push(match last.state {
+            OccasionState::Done => format!("Last time: all {total} steps are done."),
+            OccasionState::Open => format!("Last time: at step {at} of {total}."),
+            OccasionState::Stopped => {
+                let why = last.why.as_deref().unwrap_or_default();
+                format!("Last time: stopped at step {at} of {total}. {why}")
+                    .trim_end()
+                    .to_owned()
+            }
+        });
+    }
+    lines
 }
 
 /// Home's line: "Gmail: new email reached its limit of 30 tasks today".
@@ -662,6 +691,7 @@ impl TriggerForm {
                     per_hour: caps.map(|c| c.0),
                     per_day: caps.map(|c| c.1),
                     resume: creates.then(|| self.resume()),
+                    steps: None,
                 }))
             }
             Purpose::Change { trigger } => {
@@ -686,6 +716,7 @@ impl TriggerForm {
                     per_day: None,
                     resume: None,
                     release: None,
+                    steps: None,
                 };
                 if creates {
                     if agent.is_some() && agent != trigger.agent_id {
@@ -763,6 +794,8 @@ pub(crate) mod sample {
             tasks_today: 30,
             open_task_id: None,
             last_event_at: None,
+            steps: Vec::new(),
+            last_occasion: None,
             created_at: 1,
             updated_at: 1,
         }
@@ -791,6 +824,33 @@ mod tests {
             detail: detail.map(str::to_owned),
             payload: json!({}),
         }
+    }
+
+    #[test]
+    fn steps_are_sentences_and_the_last_time_is_told() {
+        let mut trigger = sample::trigger("t1", "c1");
+        let name = |id: &AgentId| id.as_str().to_owned();
+        assert!(describe_steps(&trigger, name).is_empty());
+        trigger.steps = vec![zerohead_core::NextStep {
+            agent_id: AgentId::from("Bo"),
+            instructions: "Check\nit.".into(),
+        }];
+        assert_eq!(describe_steps(&trigger, name), ["Then Bo: Check it."]);
+        trigger.last_occasion = serde_json::from_value(json!({
+            "id": "o1", "title": "x", "state": "stopped", "position": 0, "why": "It was paused.",
+            "steps": [
+                {"agent_id": "Ada", "instructions": "", "state": "done"},
+                {"agent_id": "Bo", "instructions": "Check it.", "state": "waiting"},
+            ],
+            "can_go_on": true, "needs_agent": false, "started_at": 1, "updated_at": 1,
+        }))
+        .unwrap();
+        assert_eq!(
+            describe_steps(&trigger, name)[1],
+            "Last time: stopped at step 1 of 2. It was paused."
+        );
+        trigger.rule = TriggerRule::Record;
+        assert!(describe_steps(&trigger, name).is_empty());
     }
 
     #[test]

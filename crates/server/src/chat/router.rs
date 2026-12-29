@@ -111,6 +111,7 @@ fn kind_label(kind: InboxItemKind) -> &'static str {
         InboxItemKind::Review => "Review",
         InboxItemKind::RoutineResult => "Routine",
         InboxItemKind::RoutinePaused => "Routine paused",
+        InboxItemKind::StepsStopped => "Steps stopped",
         InboxItemKind::FailedRun => "Failed run",
         InboxItemKind::ExpiredAccount => "Expired account",
         InboxItemKind::InReview => "In review",
@@ -161,6 +162,7 @@ pub(crate) fn should_mirror_inbox_item(
         | InboxItemKind::TeamTask
         | InboxItemKind::Review
         | InboxItemKind::RoutinePaused
+        | InboxItemKind::StepsStopped
         | InboxItemKind::FailedRun
         | InboxItemKind::ExpiredAccount
         | InboxItemKind::SkillProposal
@@ -367,6 +369,7 @@ pub(crate) fn format_inbox_outbound(
         InboxItemKind::Review
         | InboxItemKind::RoutineResult
         | InboxItemKind::RoutinePaused
+        | InboxItemKind::StepsStopped
         | InboxItemKind::FailedRun
         | InboxItemKind::ExpiredAccount
         | InboxItemKind::InReview
@@ -2790,6 +2793,7 @@ mod tests {
             InboxItemKind::FailedRun,
             InboxItemKind::RoutineResult,
             InboxItemKind::RoutinePaused,
+            InboxItemKind::StepsStopped,
             InboxItemKind::ExpiredAccount,
             InboxItemKind::SkillProposal,
             InboxItemKind::SpendAnomaly,
@@ -3148,6 +3152,7 @@ mod tests {
             connector_id: None,
             proposal_id: None,
             bot_file_path: Some("soul.md".into()),
+            occasion_id: None,
             read_at: None,
             done_at: None,
             created_at: 10,

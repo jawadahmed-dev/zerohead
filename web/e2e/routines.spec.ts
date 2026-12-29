@@ -173,3 +173,65 @@ for (const vp of VIEWPORTS) {
     }
   });
 }
+
+// Steps that follow each other (`plan/59`): set up in sentences, then run for real by the fake
+// agent, one task after the other, with the line on the routine's page and on a step's task.
+for (const vp of VIEWPORTS) {
+  test(`steps follow each other at ${vp.name}`, async ({ browser }) => {
+    ensureScreenshotDirs();
+    let server: RunningServer | null = null;
+    const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, timezoneId: ZONE });
+    const page = await context.newPage();
+    const watch = watchPage(page);
+    const main = page.getByRole("main");
+    try {
+      server = await startZeroheadServer();
+      watch.setAllowedHost(new URL(server.baseUrl).host);
+      await page.goto(`${server.baseUrl}/pair#code=${server.pairingCode}`);
+      await onlyCompany(page);
+      await page.getByLabel("Company name").fill("Acme");
+      await page.getByRole("button", { name: "Create company" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "All quiet." })).toBeVisible();
+      for (const name of ["Ada", "Bo", "Cy"]) await createAgent(page, { name, title: "Writer", command: FAKE_AGENT_BIN });
+      await page.reload();
+
+      await openSection(page, vp.isPhone, "Routines");
+      await main.getByRole("button", { name: "New routine" }).click();
+      const sheet = page.getByRole("dialog", { name: "New routine" });
+      await sheet.getByLabel("Title", { exact: true }).fill("Evening post");
+      await sheet.getByLabel("What to do").fill("Write a short post about today.");
+      await sheet.getByRole("button", { name: "Add a step" }).click();
+      await sheet.getByLabel("Who does step 2").selectOption({ label: "Bo" });
+      await sheet.getByLabel("What step 2 should do").fill("Check the text for mistakes and correct it.");
+      await sheet.getByRole("button", { name: "Add a step" }).click();
+      await sheet.getByLabel("Who does step 3").selectOption({ label: "Cy" });
+      await sheet.getByLabel("What step 3 should do").fill("Publish it.");
+      await shoot(page, vp, "steps-new");
+      await sheet.getByRole("button", { name: "Create" }).click();
+      await expect(main.getByRole("heading", { level: 1, name: "Evening post" })).toBeVisible();
+      await expect(main.getByTestId("routine-steps")).toContainText("Then Cy: Publish it.");
+
+      await main.getByRole("button", { name: "Run now" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Make the task" }).click();
+      const line = main.getByTestId("occasion");
+      await expect(line).toContainText("All 3 steps are done.", { timeout: 60_000 });
+      await expect(main.getByRole("list", { name: "Tasks it made" }).getByRole("listitem")).toHaveCount(3);
+      await shoot(page, vp, "steps-routine");
+
+      await main.getByRole("button", { name: /^What follows/ }).click();
+      await shoot(page, vp, "steps-edit");
+      await main.getByRole("button", { name: "Cancel" }).click();
+
+      await line.getByRole("link", { name: /2\. Bo/ }).click();
+      await expect(main.getByTestId("occasion").locator('[aria-current="step"]')).toContainText("Bo");
+      await shoot(page, vp, "steps-task");
+      watch.assertClean();
+    } finally {
+      await context.close();
+      if (server) {
+        await server.stop();
+        server.cleanup();
+      }
+    }
+  });
+}

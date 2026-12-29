@@ -30,7 +30,7 @@ use crate::state::{AppState, ago_words, clock_time};
 use crate::theme::Palette;
 use crate::triggers::{
     FieldValue, Focus, INTRO_END, INTRO_START, TriggerForm, describe_hold, describe_outcome,
-    describe_rule, describe_today,
+    describe_rule, describe_steps, describe_today,
 };
 
 fn page_view(app: &AppState) -> crate::composio_app::PageView<'_> {
@@ -562,6 +562,12 @@ fn trigger_lines(
                     fit(&format!("    {}", parts.join(" · ")), width),
                     palette,
                 ));
+                for words in describe_steps(trigger, |id| agent_name(agents, id)) {
+                    lines.push(muted_line(
+                        fit(&format!("    {}", clean(&words)), width),
+                        palette,
+                    ));
+                }
                 if let Some(hold) = describe_hold(trigger) {
                     for row in wrap_plain(&hold, width.saturating_sub(4)) {
                         lines.push(Line::from(Span::styled(

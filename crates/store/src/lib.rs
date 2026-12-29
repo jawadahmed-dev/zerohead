@@ -40,10 +40,10 @@ pub use company::{
     TALK_LIMIT_MS, WaitingInput,
 };
 pub use company::{
-    AgentNoticeParams, ApprovalRequest, Archived, BudgetPosition, CompanyDb, CompanyLibraryRow,
-    ComposioConnectorPatch, ConnectorPatch, Decided, Deleted, EntityCostTotals, ExternalRequest,
-    HireDecision, MAX_FEEDBACK_NOTE_CHARS, MAX_OPEN_SKILL_PROPOSALS_PER_AGENT, NewAgent,
-    NewCompanyAttachment, NewComposioConnector, NewConnector, NewConnectorCall, NewCost,
+    AgentNoticeParams, ApprovalRequest, Archived, BudgetPosition, ChangedOccasion, CompanyDb,
+    CompanyLibraryRow, ComposioConnectorPatch, ConnectorPatch, Decided, Deleted, EntityCostTotals,
+    ExternalRequest, HireDecision, MAX_FEEDBACK_NOTE_CHARS, MAX_OPEN_SKILL_PROPOSALS_PER_AGENT,
+    NewAgent, NewCompanyAttachment, NewComposioConnector, NewConnector, NewConnectorCall, NewCost,
     NewEstimate, NewRoutine, NewRunFeedback, NewSkillSource, NewTask, OwnerFlagOutcome,
     OwnerUpload, RecordedProcess, RecordedRuntime, ReportReplyPropagation, ReportUpOutcome,
     RoutineFire, RoutineFired, RoutinePatch, RunAttachmentUsage, RunFilter, RunFinish,

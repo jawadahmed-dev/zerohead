@@ -54,6 +54,10 @@ impl Engine {
         new: NewTrigger,
     ) -> Result<Trigger> {
         let db = self.inner.store.company(company_id)?;
+        let new = NewTrigger {
+            steps: crate::routines::check_steps(new.steps)?,
+            ..new
+        };
         check_settings(new.rule, new.agent_id.is_some(), new.per_hour, new.per_day)?;
         if let Some(template) = &new.template {
             check_template(template)?;
@@ -104,6 +108,10 @@ impl Engine {
     ) -> Result<Trigger> {
         self.check_trigger_patch(company_id, id, &patch, now)?;
         let db = self.inner.store.company(company_id)?;
+        let patch = TriggerPatch {
+            steps: patch.steps.map(crate::routines::check_steps).transpose()?,
+            ..patch
+        };
         let trigger = db.update_trigger_by(actor, id, patch, now)?;
         self.publish(
             company_id,
@@ -111,6 +119,7 @@ impl Engine {
                 trigger: Box::new(trigger.clone()),
             },
         );
+        self.announce_steps(company_id);
         Ok(trigger)
     }
 
@@ -142,6 +151,13 @@ impl Engine {
         if let Some(Some(agent_id)) = &patch.agent_id {
             db.get_working_agent(agent_id)?;
         }
+        if let Some(steps) = &patch.steps {
+            let first = match &patch.agent_id {
+                Some(agent) => agent.as_ref(),
+                None => before.agent_id.as_ref(),
+            };
+            db.check_steps(first, steps)?;
+        }
         Ok(())
     }
 
@@ -163,6 +179,7 @@ impl Engine {
                 trigger_id: id.clone(),
             },
         );
+        self.announce_steps(company_id);
         Ok(())
     }
 

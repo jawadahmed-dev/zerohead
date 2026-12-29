@@ -850,3 +850,10 @@ export const AGENT_ORDER_API_LEVEL = 86;
 export function hasAgentOrder(server: ServerInfo | null): boolean {
   return (server?.apiLevel ?? 0) >= AGENT_ORDER_API_LEVEL;
 }
+
+/** Steps that follow each other: `steps` on routines and triggers, `steps.of_task`, `steps.go_on`. */
+export const STEPS_API_LEVEL = 89;
+
+export function hasSteps(server: ServerInfo | null): boolean {
+  return (server?.apiLevel ?? 0) >= STEPS_API_LEVEL;
+}

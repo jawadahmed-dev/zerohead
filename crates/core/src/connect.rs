@@ -213,7 +213,10 @@ use crate::ids::{AttachmentId, DeviceId, RemoteId, StandaloneChatId, StandaloneC
 /// `continue_after_time_limit` in the install-wide settings, `continues` of a run, Inbox items of
 /// kind `time_limit` and `runs.continue`.
 /// 88: document attachments on tasks and in chats and the Library.
-pub const API_LEVEL: u32 = 88;
+/// 89: steps that follow each other (`steps` and `last_occasion` of a routine and a trigger,
+/// `steps.of_task`, `steps.go_on`, and the `steps_stopped` Inbox kind; `plan/59`).
+pub const API_LEVEL: u32 = 89;
+pub const STEPS_API_LEVEL: u32 = 89;
 pub const DOCUMENT_ATTACHMENTS_API_LEVEL: u32 = 88;
 pub const TIME_LIMIT_API_LEVEL: u32 = 87;
 pub const AGENT_ORDER_API_LEVEL: u32 = 86;

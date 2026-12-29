@@ -19,6 +19,7 @@ import {
   useRunAgentNow,
   useRunLogs,
   useRuns,
+  useStepsOfTask,
   useTask,
   useTaskAttachments,
   useTaskComments,
@@ -37,6 +38,7 @@ import { ApproveSheet } from "../components/ApproveSheet";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { ContinueWork, useTimeLimitItem } from "../components/ContinueWork";
 import { SafeMarkdown } from "../components/memory/SafeMarkdown";
+import { OccasionSteps } from "../components/routines/OccasionSteps";
 import { MediaUploads, useMediaUploads } from "../components/attachments/MediaUploads";
 import { AttachmentGallery } from "../components/attachments/AttachmentGallery";
 import { UiBlockStream } from "../components/ui-blocks";
@@ -177,6 +179,7 @@ export function TaskDetailPage() {
     taskQuery.data?.kind === "work" && taskId
       ? (trackerLinksQuery.data?.[taskId] ?? [])
       : [];
+  const occasion = useStepsOfTask(activeCompanyId, taskQuery.data?.kind === "personal" ? null : (taskId ?? null)).data;
   // Opening a task is opening its runs and its Inbox items.
   useMarkFailedRunsSeen(activeCompanyId, runsQuery.data);
   useMarkInboxReadForTarget(activeCompanyId, taskId ? { task_id: taskId } : {});
@@ -855,6 +858,9 @@ export function TaskDetailPage() {
                   </Link>
                 ) : null}
               </p>
+            ) : null}
+            {occasion && activeCompanyId ? (
+              <OccasionSteps companyId={activeCompanyId} occasion={occasion} nameOf={nameOf} here={task.id} />
             ) : null}
             {personal && (
               <DelegateTodo key={task.id} agents={agents} teams={taskTeams} onPatch={patch} pending={updateTask.isPending} />

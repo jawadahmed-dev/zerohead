@@ -32,6 +32,9 @@ class Levels(val level: Int) {
     /** Work that reaches its time limit goes on by itself once. */
     val hasTimeLimit: Boolean get() = level >= TIME_LIMIT_API_LEVEL
 
+    /** Steps that follow each other, on routines and triggers. */
+    val hasSteps: Boolean get() = level >= STEPS_API_LEVEL
+
     companion object {
         const val BOT_CHARACTER_API_LEVEL = 79
         const val REMOTE_SETTINGS_API_LEVEL = 80
@@ -40,6 +43,7 @@ class Levels(val level: Int) {
         const val AGENT_ORDER_API_LEVEL = 86
         const val TIME_LIMIT_API_LEVEL = 87
         const val DOCUMENT_ATTACHMENTS_API_LEVEL = 88
+        const val STEPS_API_LEVEL = 89
     }
 }
 

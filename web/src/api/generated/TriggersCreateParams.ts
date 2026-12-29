@@ -2,7 +2,12 @@
 import type { AgentId } from "./AgentId";
 import type { CompanyId } from "./CompanyId";
 import type { ConnectorId } from "./ConnectorId";
+import type { NextStep } from "./NextStep";
 import type { TriggerResume } from "./TriggerResume";
 import type { TriggerRule } from "./TriggerRule";
 
-export type TriggersCreateParams = { company_id: CompanyId, connector_id: ConnectorId, slug: string, config: Record<string, unknown>, rule: TriggerRule, agent_id?: AgentId, template?: string, per_hour?: number, per_day?: number, resume?: TriggerResume, };
+export type TriggersCreateParams = { company_id: CompanyId, connector_id: ConnectorId, slug: string, config: Record<string, unknown>, rule: TriggerRule, agent_id?: AgentId, template?: string, per_hour?: number, per_day?: number, resume?: TriggerResume, 
+/**
+ * What follows a task it makes, one after the other (API level 89).
+ */
+steps?: Array<NextStep>, };

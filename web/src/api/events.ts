@@ -192,6 +192,8 @@ export const queryKeys = {
   /** Every trigger of a company (API level 12); each list is filtered in the app. */
   triggers: (companyId: CompanyId) => ["triggers", companyId] as const,
   routines: (companyId: CompanyId) => ["routines", companyId] as const,
+  stepsAll: (companyId: CompanyId) => ["steps", companyId] as const,
+  stepsOfTask: (companyId: CompanyId, taskId: string) => ["steps", companyId, taskId] as const,
   teams: (companyId: CompanyId) => ["teams", companyId] as const,
   inbox: (companyId: CompanyId) => ["inbox", companyId] as const,
   triggerEventsAll: (companyId: CompanyId) => ["trigger-events", companyId] as const,
@@ -590,6 +592,7 @@ export function applyEventToQueryCache(
         void queryClient.invalidateQueries({ queryKey: queryKeys.approvalAll(companyId) });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.tasksAll(companyId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.stepsAll(companyId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.assistantThreadsAll(companyId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.activityAll(companyId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(companyId) });
@@ -910,6 +913,7 @@ export function applyEventToQueryCache(
       queryClient.setQueryData<Trigger[]>(queryKeys.triggers(companyId), (prev) =>
         upsertIfLoaded(prev, trigger),
       );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.stepsAll(companyId) });
       return;
     }
 
@@ -926,6 +930,7 @@ export function applyEventToQueryCache(
       queryClient.setQueryData<Routine[]>(queryKeys.routines(companyId), (prev) =>
         upsertIfLoaded(prev, routine),
       );
+      void queryClient.invalidateQueries({ queryKey: queryKeys.stepsAll(companyId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.activityAll(companyId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(companyId) });
       return;

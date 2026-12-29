@@ -5,6 +5,7 @@ import type { ConnectorId } from "./ConnectorId";
 import type { InboxItemId } from "./InboxItemId";
 import type { InboxItemKind } from "./InboxItemKind";
 import type { InboxItemSource } from "./InboxItemSource";
+import type { OccasionId } from "./OccasionId";
 import type { RootId } from "./RootId";
 import type { RoutineId } from "./RoutineId";
 import type { RunId } from "./RunId";
@@ -23,6 +24,10 @@ proposal_id?: string,
  * File path (`soul.md` or `memory.md`) for `kind = "bot_file"` (`plan/51` §6).
  */
 bot_file_path?: string, 
+/**
+ * The occasion that stopped, for `kind = "steps_stopped"` (`steps.go_on`).
+ */
+occasion_id?: OccasionId, 
 /**
  * When the owner opened the item (or its task/run).
  */

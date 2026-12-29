@@ -6,12 +6,13 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use zerohead_core::{
-    Actor, AgentId, ConnectorId, Task, TaskComment, TaskId, TaskKind, TaskPriority, TaskStatus,
-    Trigger, TriggerCap, TriggerEvent, TriggerEventId, TriggerHold, TriggerId, TriggerOutcome,
-    TriggerResume, TriggerRule, enum_str,
+    Actor, AgentId, ConnectorId, NextStep, Task, TaskComment, TaskId, TaskKind, TaskPriority,
+    TaskStatus, Trigger, TriggerCap, TriggerEvent, TriggerEventId, TriggerHold, TriggerId,
+    TriggerOutcome, TriggerResume, TriggerRule, enum_str,
 };
 
 use super::CompanyDb;
+use super::steps::{self, Cause, Source};
 use super::tasks::{get_task, insert_activity, insert_task_bundle};
 use crate::db::{get_enum, get_id, get_json, get_opt_id};
 use crate::{Result, StoreError};
@@ -38,6 +39,8 @@ pub struct NewTrigger {
     pub per_hour: u32,
     pub per_day: u32,
     pub resume: TriggerResume,
+    /// What follows a task it makes (`plan/59`).
+    pub steps: Vec<NextStep>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -49,6 +52,7 @@ pub struct TriggerPatch {
     pub per_hour: Option<u32>,
     pub per_day: Option<u32>,
     pub resume: Option<TriggerResume>,
+    pub steps: Option<Vec<NextStep>>,
     /// The owner lets a held trigger create tasks again; tasks made before now stop counting.
     pub release: bool,
 }
@@ -115,11 +119,13 @@ impl CompanyDb {
         now: i64,
     ) -> Result<Trigger> {
         check_caps(new.per_hour, new.per_day)?;
+        steps::check(tx, new.agent_id.as_ref(), &new.steps)?;
         let id = TriggerId::new();
         tx.execute(
             "INSERT INTO triggers (id, connector_id, slug, name, composio_trigger_id, config, rule,
-                 agent_id, template, per_hour, per_day, resume, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                 agent_id, template, per_hour, per_day, resume, created_at, updated_at,
+                 steps)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?14)",
             params![
                 id.as_str(),
                 new.connector_id.as_str(),
@@ -134,6 +140,7 @@ impl CompanyDb {
                 new.per_day,
                 enum_str(&new.resume),
                 now,
+                steps::to_column(&new.steps)?,
             ],
         )?;
         insert_activity(
@@ -205,10 +212,15 @@ impl CompanyDb {
                 || patch.per_hour.is_some()
                 || patch.per_day.is_some()
                 || patch.resume.is_some()
+                || patch.steps.is_some()
             {
                 return Err(super::automation::needs_owner());
             }
-            super::automation::check_trigger(&tx, caller, &view(&tx, id, now)?)?;
+            let trigger = view(&tx, id, now)?;
+            super::automation::check_trigger(&tx, caller, &trigger)?;
+            if patch.paused == Some(false) {
+                super::automation::check_steps_reach(&tx, caller, &trigger.steps)?;
+            }
             if patch.paused == Some(false)
                 && !super::automation::authorized(&tx, id.as_str(), true)?
             {
@@ -231,11 +243,42 @@ impl CompanyDb {
         let per_hour = patch.per_hour.unwrap_or(row.per_hour);
         let per_day = patch.per_day.unwrap_or(row.per_day);
         check_caps(per_hour, per_day)?;
-        let agent_id = patch.agent_id.unwrap_or(row.agent_id);
-        let template = patch.template.unwrap_or(row.template);
+        let agent_id = patch.agent_id.unwrap_or_else(|| row.agent_id.clone());
+        let template = patch.template.unwrap_or_else(|| row.template.clone());
+        let next_steps = patch.steps.unwrap_or_else(|| row.steps.clone());
         let rule = patch.rule.unwrap_or(row.rule);
         let resume = patch.resume.unwrap_or(row.resume);
         let paused = patch.paused.unwrap_or(row.paused);
+        if rule == TriggerRule::CreateTask
+            && (agent_id != row.agent_id
+                || next_steps != row.steps
+                || rule != row.rule
+                || (row.paused && !paused))
+        {
+            steps::check(tx, agent_id.as_ref(), &next_steps)?;
+        } else if next_steps != row.steps {
+            // Only kept, for when it makes tasks again.
+            steps::check(tx, None, &next_steps)?;
+        }
+        // What has not started of the last occasion does not start any more. How it goes on after
+        // a limit is not part of the work.
+        let cause = if paused && !row.paused {
+            Some(Cause::Paused)
+        } else if rule != row.rule
+            || agent_id != row.agent_id
+            || template != row.template
+            || next_steps != row.steps
+            || per_hour != row.per_hour
+            || per_day != row.per_day
+        {
+            Some(Cause::Changed)
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            let source = Source::Trigger(id.clone());
+            steps::stop_source(tx, &source, cause, None, actor != &Actor::User, now)?;
+        }
         let (held_cap, held_at, released_at) = if patch.release {
             (None, None, Some(now))
         } else if rule == TriggerRule::Record {
@@ -247,7 +290,8 @@ impl CompanyDb {
         tx.execute(
             "UPDATE triggers SET rule = ?2, agent_id = ?3, template = ?4, per_hour = ?5,
                  per_day = ?6, resume = ?7, paused = ?8, held_cap = ?9, held_at = ?10,
-                 released_at = ?11, updated_at = ?12
+                 released_at = ?11, updated_at = ?12,
+                 steps = ?13
              WHERE id = ?1",
             params![
                 id.as_str(),
@@ -262,6 +306,7 @@ impl CompanyDb {
                 held_at,
                 released_at,
                 now,
+                steps::to_column(&next_steps)?,
             ],
         )?;
         super::automation::set_authorized(
@@ -297,8 +342,18 @@ impl CompanyDb {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Actor::Agent(caller) = actor {
-            super::automation::check_trigger(&tx, caller, &view(&tx, id, now)?)?;
+            let trigger = view(&tx, id, now)?;
+            super::automation::check_trigger(&tx, caller, &trigger)?;
+            super::automation::check_steps_reach(&tx, caller, &trigger.steps)?;
         }
+        steps::stop_source(
+            &tx,
+            &Source::Trigger(id.clone()),
+            Cause::Gone,
+            None,
+            false,
+            now,
+        )?;
         let removed = tx.execute("DELETE FROM triggers WHERE id = ?1", [id.as_str()])?;
         if removed == 0 {
             return Err(StoreError::NotFound(format!("trigger {id}")));
@@ -495,6 +550,7 @@ impl CompanyDb {
                 (TriggerOutcome::HeldByCap, None, Some(words))
             }
             Decision::Create(agent_id) => {
+                let first_agent = agent_id.clone();
                 let id = insert_task_bundle(
                     &tx,
                     &super::NewTask {
@@ -525,7 +581,16 @@ impl CompanyDb {
                      WHERE id = ?1",
                     params![trigger_id.as_str(), id.as_str()],
                 )?;
-                task = Some(Box::new(get_task(&tx, &id)?));
+                let made = get_task(&tx, &id)?;
+                steps::begin(
+                    &tx,
+                    &Source::Trigger(trigger_id.clone()),
+                    (&first_agent, ""),
+                    &row.steps,
+                    &made,
+                    now,
+                )?;
+                task = Some(Box::new(made));
                 (TriggerOutcome::CreatedTask, Some(id), None)
             }
         };
@@ -651,7 +716,10 @@ fn decide(tx: &Transaction<'_>, row: &StoredRow, own_action: bool, now: i64) -> 
         return Ok(Decision::OwnAction);
     }
     // One open task per trigger: later events are notes on it, which wake nobody.
-    if let Some(open) = open_task(tx, row)? {
+    let source = Source::Trigger(row.id.clone());
+    if let Some(open) = open_task(tx, row)?
+        && !steps::is_later_step(tx, &open)?
+    {
         let notes: u32 = tx.query_row(
             "SELECT COUNT(*) FROM trigger_events WHERE task_id = ?1 AND outcome = 'added_to_task'",
             [open.as_str()],
@@ -662,6 +730,13 @@ fn decide(tx: &Transaction<'_>, row: &StoredRow, own_action: bool, now: i64) -> 
         } else {
             Decision::Note(open)
         });
+    }
+    // The later steps are about the event that began them, and another agent does them. A new event
+    // is not theirs, so it is listed and starts nothing.
+    if let Some(words) = steps::still_going(tx, &source)? {
+        return Ok(Decision::NotHandled(format!(
+            "Skipped: {words} This event is only listed."
+        )));
     }
     let Some(agent_id) = &row.agent_id else {
         return Ok(Decision::NotHandled(
@@ -850,6 +925,7 @@ struct StoredRow {
     held_at: Option<i64>,
     released_at: Option<i64>,
     open_task_id: Option<TaskId>,
+    steps: Vec<NextStep>,
 }
 
 fn stored(conn: &Connection, id: &TriggerId) -> Result<StoredRow> {
@@ -871,6 +947,7 @@ fn stored(conn: &Connection, id: &TriggerId) -> Result<StoredRow> {
                 held_at: row.get("held_at")?,
                 released_at: row.get("released_at")?,
                 open_task_id: get_opt_id(row, "open_task_id")?,
+                steps: steps::from_column(row)?,
             })
         },
     )
@@ -902,6 +979,7 @@ pub(super) fn view(conn: &Connection, id: &TriggerId, now: i64) -> Result<Trigge
         _ => None,
     };
     let open_task_id = open_task(conn, &row)?;
+    let last_occasion = steps::last_of(conn, &Source::Trigger(id.clone()))?;
     conn.query_row(
         "SELECT t.*, c.composio_toolkit AS toolkit FROM triggers t
          JOIN connectors c ON c.id = t.connector_id WHERE t.id = ?1",
@@ -925,6 +1003,8 @@ pub(super) fn view(conn: &Connection, id: &TriggerId, now: i64) -> Result<Trigge
                 tasks_today: whole_day,
                 open_task_id: open_task_id.clone(),
                 last_event_at: r.get("last_event_at")?,
+                steps: row.steps.clone(),
+                last_occasion: last_occasion.clone(),
                 created_at: r.get("created_at")?,
                 updated_at: r.get("updated_at")?,
             })

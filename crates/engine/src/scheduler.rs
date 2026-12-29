@@ -361,6 +361,7 @@ impl Engine {
             };
             // Whatever room there is, so nothing that ended is forgotten.
             self.sweep_work(&company.id, &db, now);
+            self.sweep_steps(&company.id, &db, now);
             match db.bot_chats_on() {
                 // With no place left the pass still looks for a message of the owner, whichever
                 // company it is in.
@@ -2100,6 +2101,7 @@ impl Engine {
                 asked.filter(|item| item.run_id.as_ref() == Some(&run.id)),
             );
         }
+        self.announce_steps(company_id);
         // How a summary ended is kept with it, and the chat goes on without one.
         if requeued_for_fallback || run.purpose == Some(Purpose::Summary) {
             return Ok(());

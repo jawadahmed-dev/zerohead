@@ -11,9 +11,9 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use zerohead_core::{
-    Actor, AgentStatus, CompanyId, Event, ROUTINE_INSTRUCTIONS_CHARS, ROUTINE_TITLE_CHARS, Routine,
-    RoutineId, RoutineNotify, RoutineSchedule, RoutinesCreateParams, RoutinesUpdateParams, Task,
-    parse_clock,
+    Actor, AgentId, AgentStatus, CompanyId, Event, NextStep, Occasion, OccasionId,
+    ROUTINE_INSTRUCTIONS_CHARS, ROUTINE_TITLE_CHARS, Routine, RoutineId, RoutineNotify,
+    RoutineSchedule, RoutinesCreateParams, RoutinesUpdateParams, Task, parse_clock,
 };
 use zerohead_store::{CompanyDb, NewRoutine, RoutineFire, RoutineFired, RoutinePatch, StoreError};
 
@@ -155,6 +155,20 @@ pub(crate) fn check_instructions(text: &str) -> Result<()> {
     Ok(())
 }
 
+/// The words of the steps that follow, trimmed, or why they cannot be saved. Who may do them is
+/// checked where they are written (`plan/59`).
+pub(crate) fn check_steps(steps: Vec<NextStep>) -> Result<Vec<NextStep>> {
+    let steps: Vec<NextStep> = steps
+        .into_iter()
+        .map(|step| NextStep {
+            instructions: step.instructions.trim().to_owned(),
+            ..step
+        })
+        .collect();
+    zerohead_core::check_steps_text(&steps).map_err(EngineError::Invalid)?;
+    Ok(steps)
+}
+
 fn minute_of(now: i64) -> i64 {
     now - now.rem_euclid(MINUTE_MS)
 }
@@ -185,6 +199,7 @@ impl Engine {
                 time_zone: p.time_zone,
                 paused: p.paused.unwrap_or(false),
                 notify: p.notify.unwrap_or(RoutineNotify::EachTime),
+                steps: check_steps(p.steps.unwrap_or_default())?,
                 anchor_at: minute_of(now),
             },
             now,
@@ -238,6 +253,7 @@ impl Engine {
             time_zone: p.time_zone,
             paused: None,
             notify: p.notify,
+            steps: p.steps.map(check_steps).transpose()?,
         };
         let routine = db.update_routine_by(
             actor,
@@ -334,6 +350,7 @@ impl Engine {
                 routine_id: id.clone(),
             },
         );
+        self.announce_steps(company_id);
         Ok(())
     }
 
@@ -611,6 +628,66 @@ impl Engine {
                 routine: Box::new(routine.clone()),
             },
         );
+        // Pausing or changing it can have stopped steps that had not started.
+        self.announce_steps(company_id);
+    }
+
+    /// Tells the apps what became of steps: the task of one that started, and one that stopped.
+    /// They start and stop inside other changes, such as a task that is closed (`plan/59`).
+    pub(crate) fn announce_steps(&self, company_id: &CompanyId) {
+        let changed = self
+            .inner
+            .store
+            .company(company_id)
+            .and_then(|db| db.take_changed_occasions(zerohead_core::now_ms()));
+        let changed = match changed {
+            Ok(changed) => changed,
+            Err(error) => {
+                tracing::warn!(company = %company_id, %error, "could not announce steps");
+                return;
+            }
+        };
+        for one in changed {
+            if let Some(task) = one.task {
+                self.publish(company_id, Event::TaskCreated { task });
+            }
+            if let Some(routine) = one.routine {
+                let routine = Box::new(routine);
+                self.publish(company_id, Event::RoutineUpdated { routine });
+            }
+            if let Some(trigger) = one.trigger {
+                let trigger = Box::new(trigger);
+                self.publish(company_id, Event::TriggerUpdated { trigger });
+            }
+            if let Some(item) = one.item {
+                let item = Box::new(item);
+                self.publish(company_id, Event::InboxUpdated { item });
+            }
+        }
+    }
+
+    /// Looks after steps whose turn came without anybody noticing. Starts nothing by itself but
+    /// the next step's task, once.
+    pub(crate) fn sweep_steps(&self, company_id: &CompanyId, db: &CompanyDb, now: i64) {
+        if let Err(error) = db.sweep_steps(now) {
+            tracing::error!(company = %company_id, %error, "could not start the next step");
+        }
+        self.announce_steps(company_id);
+    }
+
+    /// The owner lets steps that stopped go on, `instead` with another agent for the next one.
+    pub fn go_on_with_steps(
+        &self,
+        company_id: &CompanyId,
+        id: &OccasionId,
+        instead: Option<&AgentId>,
+    ) -> Result<(Occasion, Option<Task>)> {
+        // As Run now does: an update cannot start its hold between this and the wake-up.
+        let _not_held = self.run_gate()?;
+        let db = self.inner.store.company(company_id)?;
+        let done = db.go_on_with_steps(id, instead)?;
+        self.announce_steps(company_id);
+        Ok(done)
     }
 
     /// `routine.updated` for each routine archiving or deleting an agent paused.

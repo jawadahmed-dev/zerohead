@@ -1137,6 +1137,187 @@ textarea.line-long {
   }
 }
 
+/* ---------- Steps that follow each other (plan/59) ---------- */
+.steps-edit {
+  display: grid;
+  gap: 10px;
+}
+.steps-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps-item {
+  display: grid;
+  gap: 6px;
+}
+.steps-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.steps-who > .line-select {
+  flex: 1 1 140px;
+  max-width: 260px;
+}
+/* In a dialog a choice stands at the end of its line. Here it is a word of the sentence. */
+.steps-who > .tk-pick {
+  order: 0;
+}
+.steps-acts {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.steps-acts button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--rounded-control);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.steps-acts button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.steps-acts button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.steps-acts svg,
+.steps-add svg {
+  width: 16px;
+  height: 16px;
+}
+.steps-add {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.steps-add:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.steps-add:disabled {
+  color: var(--text-muted);
+  cursor: default;
+}
+.steps-acts button:focus-visible,
+.steps-add:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.steps-full {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.steps-shown {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.steps-shown > span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+/* One occasion: its steps in a line that wraps, never wider than the page. */
+.occasion {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.occasion-title {
+  margin: 16px 0 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.occasion-title + .occasion {
+  margin-top: 4px;
+}
+.occasion-say {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.occasion-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.occasion-line li {
+  min-width: 0;
+  max-width: 100%;
+}
+.occasion-line a,
+.occasion-here {
+  display: grid;
+  align-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rounded-control);
+  color: inherit;
+  text-decoration: none;
+}
+.occasion-line a:hover {
+  background: var(--hover);
+}
+.occasion-line a:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.occasion-line li[aria-current="step"] .occasion-here {
+  border-color: var(--text);
+}
+.occasion-who {
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.occasion-state {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.occasion-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 639px) {
+  .steps-acts button {
+    width: 44px;
+    height: 44px;
+  }
+  .steps-add {
+    min-height: 44px;
+  }
+}
+
 /* Model picker: searchable popover for large catalogs, older-models toggle, and catalog caption (`plan/30`). */
 .model-combo {
   position: relative;

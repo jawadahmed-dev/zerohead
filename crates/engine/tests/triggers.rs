@@ -150,6 +150,7 @@ impl Rig {
             per_hour: 6,
             per_day: 30,
             resume: TriggerResume::Owner,
+            steps: Vec::new(),
         };
         change(&mut new);
         self.engine.create_trigger(&self.company.id, new).unwrap()
@@ -487,6 +488,7 @@ async fn caps_are_never_past_sixty_a_day() {
         per_hour: 6,
         per_day: 61,
         resume: TriggerResume::Owner,
+        steps: Vec::new(),
     };
     assert!(
         rig.engine
@@ -865,6 +867,62 @@ async fn a_task_from_a_trigger_is_done_after_its_run_and_the_next_event_makes_a_
 }
 
 #[tokio::test]
+async fn steps_follow_a_triggers_task_and_an_event_meanwhile_is_only_listed() {
+    let rig = rig();
+    let step = |what: &str| zerohead_core::NextStep {
+        agent_id: rig.agent.id.clone(),
+        instructions: what.into(),
+    };
+    let trigger = rig.trigger(|new| {
+        new.per_hour = 1;
+        new.steps = vec![step("Write an answer."), step("Check the answer.")];
+    });
+    let now = zerohead_core::now_ms();
+    assert_eq!(
+        rig.event("w0", mail(0), now - MINUTE),
+        Some(TriggerOutcome::CreatedTask)
+    );
+    rig.run_once().await;
+    assert_eq!((rig.tasks().len(), rig.runs(), rig.pending()), (2, 1, 1));
+
+    // The second step is open. The event is kept, makes nothing and is not put into that task.
+    assert_eq!(
+        rig.event("w1", mail(1), now),
+        Some(TriggerOutcome::NotHandled)
+    );
+    assert_eq!((rig.tasks().len(), rig.runs(), rig.pending()), (2, 1, 1));
+    let listed = rig.db.list_trigger_events(Some(&trigger.id), 1).unwrap();
+    let why = listed[0].detail.as_deref().unwrap_or_default();
+    assert!(why.contains("step 2 of 3"), "{why}");
+    let open = rig
+        .tasks()
+        .into_iter()
+        .find(|task| !task.status.is_closed())
+        .unwrap();
+    assert!(rig.db.list_comments(&open.id).unwrap().is_empty());
+    let shown = rig.db.get_trigger(&trigger.id, now).unwrap();
+    assert_eq!(shown.open_task_id, Some(open.id));
+    assert_eq!(shown.tasks_today, 1, "steps are part of one task");
+
+    rig.run_once().await;
+    rig.run_once().await;
+    rig.run_once().await;
+    assert_eq!((rig.tasks().len(), rig.runs(), rig.pending()), (3, 3, 0));
+    let last = rig
+        .db
+        .get_trigger(&trigger.id, now)
+        .unwrap()
+        .last_occasion
+        .unwrap();
+    assert_eq!(last.state, zerohead_core::OccasionState::Done);
+    assert!(
+        rig.tasks()
+            .iter()
+            .all(|task| task.status == TaskStatus::Done)
+    );
+}
+
+#[tokio::test]
 async fn trigger_mutations_record_actor_and_scoped_event_queries_filter_strictly() {
     let rig = rig();
     let actor = zerohead_core::Actor::Agent(rig.agent.id.clone());
@@ -887,6 +945,7 @@ async fn trigger_mutations_record_actor_and_scoped_event_queries_filter_strictly
                 per_hour: 6,
                 per_day: 30,
                 resume: TriggerResume::Owner,
+                steps: Vec::new(),
             },
         )
         .unwrap();

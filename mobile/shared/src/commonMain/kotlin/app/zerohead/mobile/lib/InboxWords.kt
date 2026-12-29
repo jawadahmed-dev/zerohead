@@ -54,7 +54,7 @@ fun waitWords(why: String, bot: String): String = when (why) {
 fun inboxNote(item: InboxItem, agent: String?, now: Long): String = listOfNotNull(inboxKind(item.kind), agent, relativeTime(item.updatedAt ?: item.createdAt, now)).joinToString(" · ")
 
 val inboxKinds = listOf("question", "action_needed", "decision", "review", "note", "approval", "team_task",
-    "in_review", "failed_run", "routine_result", "routine_paused", "expired_account", "skill_proposal", "spend_anomaly", "run_limit", "bot_file", "time_limit")
+    "in_review", "failed_run", "routine_result", "routine_paused", "steps_stopped", "expired_account", "skill_proposal", "spend_anomaly", "run_limit", "bot_file", "time_limit")
 
 private val inboxId = Regex("\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b", RegexOption.IGNORE_CASE)
 private val idWithLabel = Regex("""\s*\((?:agent|task|run|company|team|routine|connector)?\s*(?:id[:=]?\s*)?[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\)""", RegexOption.IGNORE_CASE)

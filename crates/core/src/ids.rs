@@ -65,6 +65,7 @@ id!(
     TriggerId,
     TriggerEventId,
     RoutineId,
+    OccasionId,
     TeamId,
     InboxItemId,
     SkillSourceId,

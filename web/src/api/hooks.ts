@@ -51,6 +51,7 @@ import {
   hasSlashCommands,
   hasSlashDispatch,
   hasStandaloneChat,
+  hasSteps,
   hasTaskCosts,
   hasTeams,
   hasTeamTasks,
@@ -114,6 +115,9 @@ import type {
   TriggersCreateParams,
   TriggersDeleteParams,
   TriggersUpdateParams,
+  Occasion,
+  StepsGoOnParams,
+  StepsGoOnResult,
   OpenRouterModelsResult,
   AdapterCooldown,
   ChatBridgeStatus,
@@ -2735,6 +2739,39 @@ export function useDeleteRoutine() {
       queryClient.setQueryData<Routine[]>(queryKeys.routines(params.company_id), (prev) =>
         prev?.filter((r) => r.id !== params.routine_id),
       );
+    },
+  });
+}
+
+// Steps that follow each other (`plan/59`)
+
+/** The occasion a task is a step of, or null. Heard again with every change of a task. */
+export function useStepsOfTask(companyId: CompanyId | null, taskId: TaskId | null) {
+  const { client, connection } = useApi();
+  const connected = useIsConnected();
+  return useQuery<Occasion | null>({
+    queryKey: queryKeys.stepsOfTask(companyId ?? "none", taskId ?? "none"),
+    queryFn: async () =>
+      (await client.rpc("steps.of_task", { company_id: companyId!, task_id: taskId! })).occasion ?? null,
+    enabled: connected && hasSteps(connection.server) && Boolean(companyId) && Boolean(taskId),
+  });
+}
+
+/** Go on where a stopped occasion stopped. The computer sends the change as an event as well. */
+export function useGoOnWithSteps() {
+  const { client } = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<StepsGoOnResult, unknown, StepsGoOnParams>({
+    mutationFn: async (params) => await client.rpc("steps.go_on", params),
+    onSettled: (_res, _err, params) => {
+      for (const key of [
+        queryKeys.stepsAll(params.company_id),
+        queryKeys.routines(params.company_id),
+        queryKeys.triggers(params.company_id),
+        queryKeys.inbox(params.company_id),
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: key });
+      }
     },
   });
 }

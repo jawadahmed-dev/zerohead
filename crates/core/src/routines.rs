@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::ids::{AgentId, CompanyId, RoutineId, TaskId};
+use crate::steps::{NextStep, Occasion};
 
 /// Most tasks one routine makes in 24 hours, whatever its schedule.
 pub const ROUTINE_MAX_PER_DAY: u32 = 24;
@@ -131,6 +132,12 @@ pub struct Routine {
     /// The task it made that is still open; while there is one it makes no other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_task_id: Option<TaskId>,
+    /// What follows its task, one after the other (API level 89).
+    #[serde(default)]
+    pub steps: Vec<NextStep>,
+    /// Its last occasion, when that one had steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_occasion: Option<Occasion>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -166,6 +173,9 @@ pub struct RoutinesCreateParams {
     /// Notification mode (`plan/29` §5). Default: `each_time`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<RoutineNotify>,
+    /// What follows its task, one after the other (API level 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<NextStep>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -185,6 +195,9 @@ pub struct RoutinesUpdateParams {
     pub time_zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify: Option<RoutineNotify>,
+    /// All of them, in order: an empty list takes them away (API level 89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<NextStep>>,
 }
 
 /// `routines.pause`, `resume`, `delete` and `run_now`.

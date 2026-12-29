@@ -736,6 +736,7 @@ fn update_params(view: &ConnView<'_>, trigger: &Trigger) -> TriggersUpdateParams
         per_day: None,
         resume: None,
         release: None,
+        steps: None,
     }
 }
 

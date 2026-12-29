@@ -31,7 +31,6 @@ Ideas seen in the same place. Each needs its own plan, and anything that starts 
 | Idea | What it would be here | Today |
 |---|---|---|
 | Group chat | One chat with several teammates | Bots ask each other, but there is no shared chat. Needs limits on who answers, so it cannot loop |
-| Steps that follow each other | "When an order comes in, Bo checks it, then Ada answers", set up in sentences | Routines and app triggers start one task each |
 | Documents in the Library | PDF, spreadsheets and text files | Approved and built 2026-12-29, [plan 58](58-documents-in-the-library.md). XLSX opens in another app. |
 | Folders in the Library | Sort files by subject | Memory has folders, media has none |
 | Customers | A list of people and companies the team keeps up to date | `people/` pages in memory |
@@ -45,7 +44,9 @@ Ideas seen in the same place. Each needs its own plan, and anything that starts 
 | More people | Invite a colleague, with rights | One owner |
 | Learn from the owner's browsing | A teammate sees how the owner uses a site in its browser | The owner can take over the browser, nothing is learned from it |
 
-Suggested order after documents: steps that follow each other, then group chat. Group chat is the most visible and needs the most care with spending.
+Steps that follow each other were approved and built on 2026-12-29 (`plan/59`).
+
+Suggested next: group chat. It is the most visible and needs the most care with spending.
 
 ## 4. Left to do, and decided while building
 

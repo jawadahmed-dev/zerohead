@@ -527,6 +527,7 @@ async fn telegram_pairing_stranger_drop_mirror_buttons_delete_guard_reply_and_ra
                 schedule: zerohead_core::RoutineSchedule::Daily { at: "09:00".into() },
                 time_zone: "UTC".into(),
                 notify: None,
+                steps: None,
                 paused: None,
             }),
         )

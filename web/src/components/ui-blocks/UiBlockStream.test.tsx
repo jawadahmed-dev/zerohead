@@ -77,6 +77,7 @@ const ROUTINE: Routine = {
   time_zone: "UTC",
   paused: false,
   notify: "only_when_needed",
+  steps: [],
   created_at: NOW - 500_000,
   updated_at: NOW - 500_000,
 };

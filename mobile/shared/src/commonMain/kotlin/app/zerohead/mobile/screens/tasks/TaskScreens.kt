@@ -85,6 +85,7 @@ import app.zerohead.mobile.shared.AddFilesButton
 import app.zerohead.mobile.shared.AttachMedia
 import app.zerohead.mobile.shared.DictateButton
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.OccasionSteps
 import app.zerohead.mobile.shared.PickedFiles
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shared.rememberFiles
@@ -105,6 +106,9 @@ fun TaskScreen(here: Here, id: String) {
     }
     val links = rememberLive(here.computer, here.key("tracker-links/$id"), { it.name.startsWith("tracker.") }, ask = task.value?.kind == "work") {
         api.tasks.trackerLinks(listOf(id))
+    }
+    val occasion = rememberLive(here.computer, here.key("steps/$id"), TaskChanges::steps, ask = here.levels.hasSteps && task.value?.kind in setOf("work", "routine_run")) {
+        api.tasks.steps(id)
     }
     val costs = rememberLive(here.computer, here.key("costs/by-task"), { it.name == "run.finished" }, ask = task.value?.kind == "work") {
         api.tasks.costs()
@@ -253,6 +257,7 @@ fun TaskScreen(here: Here, id: String) {
                 }
                 Trouble(changing.error)
             }
+            occasion.value?.occasion?.let { steps -> item("steps") { OccasionSteps(here, steps, id) { occasion.refresh() } } }
             if (current.kind != "personal") item("browser") { BrowserNow(here, who) }
             if (rounds.isNotEmpty()) item {
                 Fold("History · ${rounds.size} ${if (rounds.size == 1) "round" else "rounds"}", past, { past = it }, Modifier.padding(top = 14.dp)) {
