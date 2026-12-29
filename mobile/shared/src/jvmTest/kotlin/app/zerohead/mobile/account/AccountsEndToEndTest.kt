@@ -21,7 +21,6 @@ import app.zerohead.mobile.trust.keyId
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -1515,9 +1514,8 @@ class AccountsEndToEndTest {
         assertEquals(3, installations())
         assertEquals(listOf("restored"), new.holds())
         assertEquals(emptyList(), here.runsOf(waits))
-        // Which programs are on a computer is not in the file, so the checklist has them.
-        assertEquals("""["claude_code"]""", new.read("restore.checklist")["ai_tools"].toString())
-        new.connectTool()
+        // The new computer keeps the tool that is connected there, so nobody has to connect one.
+        assertEquals("[]", new.read("restore.checklist")["ai_tools"].toString())
         new.change("restore.start_here", "confirmed" to true)
         works(here, waits)
 
@@ -1697,7 +1695,6 @@ class AccountsEndToEndTest {
     }
 
     /** Nobody would think of them when the computer signs in again, so signing out ends their place for good. */
-    @Ignore("until feature/p2-fixes is in: before it they stay in and are not shown")
     @Test
     fun step15bTheOldWayEndsWithSigningOut() = world("15b. A phone from before is out after the computer signed out, without a no") {
         val pc = linkedBefore("Studio Mac")

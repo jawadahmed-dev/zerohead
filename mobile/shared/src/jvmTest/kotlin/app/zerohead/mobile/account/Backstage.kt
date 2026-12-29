@@ -114,11 +114,6 @@ internal class LiveServer(
     /** Why its agents are on hold. */
     suspend fun holds(): List<String> = read("agents.hold_status").all("holds").map { checkNotNull(it.text("reason")) }
 
-    /** The agent tool of this computer, which every test's agents run on. */
-    suspend fun connectTool() {
-        change("harness.connect", "harness" to "claude_code", "path" to agent)
-    }
-
     // The computer itself
 
     suspend fun start() {
