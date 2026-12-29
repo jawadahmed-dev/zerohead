@@ -8,7 +8,8 @@ use zerohead_backup::{ExportHold, Progress};
 use zerohead_store::Store;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let temp = tempfile::tempdir()?;
+    // Use the checkout's data volume: /tmp can be a small in-memory filesystem.
+    let temp = tempfile::tempdir_in(std::env::current_dir()?)?;
     let store = Arc::new(Store::open(temp.path().join("source"))?);
     let company = store.create_company("Sample")?;
     let agent = store

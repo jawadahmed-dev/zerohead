@@ -342,7 +342,7 @@ pub(crate) fn migrate(root: &Path, info: &RestoreCheck, progress: &Progress<'_>)
         list.linked_skills
             .extend(strings(&db, "SELECT path FROM skill_sources")?);
         list.waiting_tasks += db.query_row(
-            "SELECT count(DISTINCT task_id) FROM wakeups WHERE task_id IS NOT NULL",
+            "SELECT count(DISTINCT task_id) FROM wakeups WHERE status='pending' AND task_id IS NOT NULL",
             [],
             |r| r.get::<_, u32>(0),
         )?;

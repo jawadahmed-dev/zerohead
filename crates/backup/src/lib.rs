@@ -159,7 +159,9 @@ pub fn suggest_password() -> Result<String> {
         .map_err(|_| Error::Io(std::io::Error::other("randomness unavailable")))?;
     let alphabet = b"abcdefghijkmnpqrstuvwxyz23456789";
     Ok(bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|group| {
             group
                 .iter()
