@@ -14,7 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -75,10 +76,14 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
     private var held by mutableStateOf(Offset.Zero)
     private var mouse by mutableStateOf(Offset.Zero)
 
-    /** Where the rows and the names of the teams stand in the window. */
-    private val rows = mutableStateMapOf<String, Rect>()
-    private val names = mutableStateMapOf<String, Rect>()
-    var list by mutableStateOf(Rect.Zero)
+    /** The rows, the names of the teams and the list. Each is asked where it is now: a list that changes moves them without a word. */
+    private val rows = mutableMapOf<String, LayoutCoordinates>()
+    private val names = mutableMapOf<String, LayoutCoordinates>()
+    var place: LayoutCoordinates? = null
+    private val list get() = place.bounds()
+    private var scrolled by mutableIntStateOf(0)
+
+    private fun LayoutCoordinates?.bounds(): Rect = this?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
 
     var asking by mutableStateOf<Asking?>(null)
     var said by mutableStateOf("")
@@ -87,12 +92,13 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
     class Asking(val agent: Agent, val team: Team?, val order: List<String>)
 
     private val landing: Landing? by derivedStateOf {
+        scrolled
         val agent = moving?.takeIf { mouse in list } ?: return@derivedStateOf null
         for (part in sections) {
             val name = part.team?.let { names[it.id] }
-            if (name != null && mouse in name) return@derivedStateOf Landing(null, true, part.team).takeIf { canJoin(agent, part.team, teams) }
+            if (name != null && mouse in name.bounds()) return@derivedStateOf Landing(null, true, part.team).takeIf { canJoin(agent, part.team, teams) }
             for (other in part.agents) {
-                val place = rows[other.id]?.takeIf { mouse in it } ?: continue
+                val place = rows[other.id].bounds().takeIf { mouse in it } ?: continue
                 val near = part.agents.any { it.id == agent.id } || canJoin(agent, part.team, teams)
                 return@derivedStateOf if (other.id == agent.id || !near) null else Landing(other, mouse.y > place.center.y, part.team)
             }
@@ -101,11 +107,11 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
     }
 
     fun take(at: Offset) {
-        val place = list.topLeft + at
-        val (id, row) = rows.entries.firstOrNull { place in it.value } ?: return
+        val from = list.topLeft + at
+        val (id, row) = rows.entries.firstOrNull { from in it.value.bounds() } ?: return
         if (work.busy) return
-        held = place - row.topLeft
-        mouse = place
+        held = from - row.bounds().topLeft
+        mouse = from
         moving = here.all.agentList.firstOrNull { it.id == id }
     }
 
@@ -156,7 +162,7 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
         DisposableEffect(agent.id) { onDispose { rows -= agent.id } }
         val ink = Zh.colors.text
         val to = landing?.takeIf { it.beside?.id == agent.id }
-        return Modifier.onGloballyPositioned { rows[agent.id] = it.boundsInRoot() }.alpha(if (moving?.id == agent.id) 0.35f else 1f)
+        return Modifier.onGloballyPositioned { rows[agent.id] = it }.alpha(if (moving?.id == agent.id) 0.35f else 1f)
             .onPreviewKeyEvent {
                 when {
                     keys == null -> false
@@ -176,7 +182,7 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
     fun name(team: Team): Modifier {
         DisposableEffect(team.id) { onDispose { names -= team.id } }
         val on = landing?.let { it.beside == null && it.team?.id == team.id } == true
-        return Modifier.fillMaxWidth().onGloballyPositioned { names[team.id] = it.boundsInRoot() }.background(if (on) Zh.colors.current else Color.Transparent)
+        return Modifier.fillMaxWidth().onGloballyPositioned { names[team.id] = it }.background(if (on) Zh.colors.current else Color.Transparent)
     }
 
     /** The row in the owner's hand, over the list. */
@@ -203,7 +209,10 @@ internal class TeamDrag(private val here: Here, private val work: Work) {
                 }
             }
         }
-        if (way != 0) LaunchedEffect(way) { while (true) withFrameNanos {}.also { state.scrollBy(way * 6f) } }
+        if (way != 0) LaunchedEffect(way) { while (true) withFrameNanos {}.also {
+            state.scrollBy(way * 6f)
+            scrolled++
+        } }
     }
 
     @Composable
@@ -231,7 +240,7 @@ internal fun rememberTeamDrag(here: Here, sections: List<TeamSection>, work: Wor
 internal fun Modifier.takesTeammates(drag: TeamDrag?): Modifier {
     val now by rememberUpdatedState(drag)
     if (drag == null) return this
-    return onGloballyPositioned { now?.list = it.boundsInRoot() }.pointerInput(drag) {
+    return onGloballyPositioned { now?.place = it }.pointerInput(drag) {
         detectDragGestures({ drag.take(it) }, { drag.drop() }, { drag.letGo() }) { change, by ->
             if (drag.moving != null) change.consume()
             drag.move(by)

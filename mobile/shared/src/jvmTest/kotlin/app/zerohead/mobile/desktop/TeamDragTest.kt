@@ -87,6 +87,8 @@ class TeamDragTest {
         val row = ui.onAllNodes(hasContentDescription("Mo,", substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.RequestFocus)).onFirst().fetchSemanticsNode()
         main { assertTrue(row.config[SemanticsActions.RequestFocus].action!!()) }
         ui.waitForIdle()
+        computer.answers["agents.list"] = """{"agents":[${agentJson("a0", "Lea", "Runs the workshop")},${agentJson("a3", "Kit", "Tests")},
+            ${agentJson("a4", "Mo", "Draws", ""","team_id":"g1"""")},${agentJson("a1", "Ada", "Writes", ""","team_id":"g1"""")}]}"""
         key(at, Key.DirectionUp, alt = true)
         assertEquals("""["a0","a3","a4","a1"]""", sent("agents.arrange").getValue("agent_ids").toString())
         see("Mo is now 1 of 2.")
