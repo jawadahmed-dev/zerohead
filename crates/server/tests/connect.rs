@@ -1584,7 +1584,6 @@ async fn a_relay_session_may_have_four_connection_tests_running_and_is_served_me
         home: dir.path().join("data"),
         bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(dir.path().join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: zerohead_engine::EngineConfig {
             tick: Duration::from_millis(20),

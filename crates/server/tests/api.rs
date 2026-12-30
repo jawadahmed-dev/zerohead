@@ -69,11 +69,36 @@ async fn health_answers_and_unknown_api_routes_do_not() {
     let (status, _) = get(&server.url("/mcp")).await;
     assert_eq!(status, 405, "the tool endpoint only takes POST");
 
-    // Without a built web app, only app routes get the placeholder.
-    for path in ["/", "/pair", "/some/app/route"] {
+    for path in [
+        "/",
+        "/index.html",
+        "/pair",
+        "/tasks/123",
+        "/memory/page/notes/a.md",
+    ] {
         let (status, body) = get(&server.url(path)).await;
         assert_eq!(status, 200, "{path}");
-        assert!(body.contains("zerohead is running"), "{path}: {body}");
+        assert!(
+            body.contains("zerohead has a new app")
+                && body.contains("https://zerohead.app/docs/get-started/install"),
+            "{body}"
+        );
+    }
+    for path in [
+        "/api",
+        "/api/",
+        "/api/missing",
+        "/assets",
+        "/assets/old",
+        "/assets/old.js",
+        "/old.css",
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/api/attachments/chat/c/a",
+    ] {
+        let (status, body) = get(&server.url(path)).await;
+        assert_eq!(status, 404, "{path}");
+        assert!(!body.contains("<html"));
     }
     server.stop().await;
 }
@@ -267,93 +292,6 @@ async fn an_old_browser_and_a_proxy_login_cannot_write_here() {
     assert!(server.server.store().list_companies().unwrap().is_empty());
     server.stop().await;
 }
-
-#[tokio::test]
-async fn a_built_web_app_is_served_with_its_own_routes() {
-    let web = tempfile::tempdir().unwrap();
-    std::fs::write(web.path().join("index.html"), "<h1>the app</h1>").unwrap();
-    std::fs::create_dir(web.path().join("assets")).unwrap();
-    std::fs::write(
-        web.path().join("assets").join("app.js"),
-        "console.log('app')",
-    )
-    .unwrap();
-    let web_dir = web.path().to_owned();
-    let server = TestServer::start_with(move |config| config.web_dir = Some(web_dir)).await;
-
-    assert_eq!(
-        get(&server.url("/")).await,
-        (200, "<h1>the app</h1>".to_owned())
-    );
-    assert_eq!(
-        get(&server.url("/assets/app.js")).await,
-        (200, "console.log('app')".to_owned())
-    );
-    let (status, body) = get(&server.url("/pair")).await;
-    assert_eq!(
-        (status, body.as_str()),
-        (200, "<h1>the app</h1>"),
-        "app routes get index.html"
-    );
-    assert_eq!(
-        get(&server.url("/api/health")).await.0,
-        200,
-        "the API still answers"
-    );
-    server.stop().await;
-}
-
-/// With the `embedded-web` feature (CI builds it with ZEROHEAD_EMBED_WEB_DIR set to
-/// tests/web-fixture), the app inside the program answers through the router.
-#[cfg(feature = "embedded-web")]
-#[tokio::test]
-async fn embedded_web_app_is_served_through_the_router() {
-    let server = TestServer::start_with(|config| config.web_dir = None).await;
-    let (status, index) = get(&server.url("/")).await;
-    assert_eq!(status, 200);
-    assert!(
-        !index.contains("zerohead is running"),
-        "not the placeholder: {index}"
-    );
-    assert_eq!(
-        get(&server.url("/pair")).await,
-        (200, index.clone()),
-        "app routes get index.html"
-    );
-    let asset = index
-        .split('"')
-        .find(|part| part.starts_with("/assets/") && part.ends_with(".js"))
-        .expect("index.html names a script under /assets/");
-    let (status, body) = get(&server.url(asset)).await;
-    assert_eq!(status, 200, "{asset}");
-    assert_ne!(body, index, "{asset} is the file, not index.html");
-    assert_eq!(
-        get(&server.url("/api/health")).await.0,
-        200,
-        "the API still answers"
-    );
-    server.stop().await;
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn static_files_cannot_escape_the_web_root_through_symlinks() {
-    use std::os::unix::fs::symlink;
-
-    let dir = tempfile::tempdir().unwrap();
-    let web = dir.path().join("web");
-    std::fs::create_dir(&web).unwrap();
-    std::fs::write(web.join("index.html"), "app").unwrap();
-    let outside = dir.path().join("secret.txt");
-    std::fs::write(&outside, "secret").unwrap();
-    symlink(&outside, web.join("leak")).unwrap();
-    let server = TestServer::start_with(|config| config.web_dir = Some(web)).await;
-    let (status, body) = get(&server.url("/leak")).await;
-    assert_eq!(status, 404, "outside file is never served: {body}");
-    server.stop().await;
-}
-
-// Pairing
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

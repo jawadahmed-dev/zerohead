@@ -77,10 +77,6 @@ use zerohead_core::RpcError;
 use zerohead_engine::{Engine, EngineConfig, EngineError};
 use zerohead_store::{Store, StoreError};
 
-/// Whether this program carries the built web app inside it (the `embedded-web` feature, which
-/// only release builds turn on).
-pub const EMBEDDED_WEB_APP: bool = cfg!(feature = "embedded-web");
-
 #[derive(Clone)]
 pub struct Config {
     /// The data directory.
@@ -88,10 +84,6 @@ pub struct Config {
     pub bind: IpAddr,
     /// 0 picks a free port.
     pub port: u16,
-    /// A folder that holds the built web app. `None` serves the app built into the program (the
-    /// `embedded-web` feature, [`EMBEDDED_WEB_APP`]). A placeholder page is served when the folder
-    /// has no `index.html`, or for `None` when no app is built in.
-    pub web_dir: Option<PathBuf>,
     /// Additional host names accepted by the HTTP and WebSocket endpoints.
     pub allowed_hosts: Vec<String>,
     /// Scheduler settings. `mcp_url` is filled in by the server.
@@ -187,8 +179,6 @@ pub(crate) struct AppState {
     pub telemetry: Arc<telemetry::Telemetry>,
     /// Install-wide settings (`max_runs`, `runs_per_hour`, `run_minutes`) and live `instance.settings_changed` broadcasts.
     pub instance_settings: Arc<instance_settings::InstanceSettingsRuntime>,
-    /// Ephemeral HMAC key for local `/api/attachments/*` session cookies (`plan/44`).
-    pub media_cookie_key: [u8; 32],
     /// In-progress owner photo and video uploads.
     pub uploads: Arc<attachments::AttachmentUploadManager>,
     /// Shared install-level voice transcription runtime (`voice.changed`).
@@ -606,7 +596,6 @@ impl Server {
             updates: updates.clone(),
             telemetry: Arc::new(telemetry::Telemetry::new(config.telemetry)),
             instance_settings,
-            media_cookie_key: attachments::new_media_cookie_key(),
             uploads: Arc::new(attachments::AttachmentUploadManager::new()),
             voice: Arc::new(voice::VoiceRuntime::new()),
             captures: Arc::new(capture::CaptureUploadManager::new()),
@@ -694,7 +683,7 @@ impl Server {
         } else {
             state.engine.start();
         }
-        let app = router(state.clone(), config.web_dir.as_deref());
+        let app = router(state.clone());
         let stop = state.shutdown.clone();
         let serving_lock = server_lock.clone();
         let serving = tokio::spawn(async move {
@@ -1082,7 +1071,7 @@ fn local_address(address: SocketAddr) -> SocketAddr {
     SocketAddr::new(ip, address.port())
 }
 
-fn router(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
+fn router(state: AppState) -> Router {
     let api = Router::new()
         .route(
             "/api/webhooks/trackers/{webhook_token}",
@@ -1092,24 +1081,18 @@ fn router(state: AppState, web_dir: Option<&std::path::Path>) -> Router {
         .route(
             zerohead_connectors::LOOPBACK_RETURN_PATH,
             get(app_sign_in::return_route),
-        )
-        .route("/api/attachments/session", post(attachments::post_session))
-        .route(
-            "/api/attachments/company/{company_id}/{attachment_id}",
-            get(attachments::get_company_attachment),
-        )
-        .route(
-            "/api/attachments/chat/{chat_id}/{attachment_id}",
-            get(attachments::get_chat_attachment),
         );
     #[cfg(feature = "test-composio")]
     let api = api.route("/api/test/composio_hook", post(triggers::test_hook_route));
     let api = api
+        .route("/api", any(http::not_found))
+        .route("/api/", any(http::not_found))
         .route("/api/{*rest}", any(http::not_found))
         .route("/ws", get(ws::upgrade))
         .route("/mcp", post(mcp::handle))
         .with_state(state.clone());
-    http::with_web_app(api, web_dir).layer(middleware::from_fn_with_state(state, check_host_origin))
+    api.fallback(http::download)
+        .layer(middleware::from_fn_with_state(state, check_host_origin))
 }
 
 async fn check_host_origin(

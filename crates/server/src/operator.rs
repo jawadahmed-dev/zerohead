@@ -383,7 +383,6 @@ mod tests {
             home: home.into(),
             bind: std::net::Ipv4Addr::LOCALHOST.into(),
             port: 0,
-            web_dir: None,
             allowed_hosts: vec![],
             engine: Default::default(),
             max_runs_override: None,

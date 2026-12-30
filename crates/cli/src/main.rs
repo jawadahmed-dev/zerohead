@@ -100,9 +100,8 @@ enum Command {
         /// Overrides the saved setting in `instance.sqlite` for this process.
         #[arg(long, env = "ZEROHEAD_RUN_TIMEOUT_S")]
         run_timeout_s: Option<u64>,
-        /// A folder holding the built web app. Without it: the app inside the program in a
-        /// release build, `web/dist` otherwise. A placeholder page is served when there is none.
-        #[arg(long, env = "ZEROHEAD_WEB_DIR")]
+        // Kept for installed units. No files are served from this path.
+        #[arg(long, env = "ZEROHEAD_WEB_DIR", hide = true)]
         web_dir: Option<PathBuf>,
         /// Additional Host and Origin names accepted by the server, comma-separated.
         #[arg(long, env = "ZEROHEAD_ALLOWED_HOSTS", value_delimiter = ',')]
@@ -502,7 +501,7 @@ fn run() -> Result<()> {
             max_runs,
             runs_per_hour,
             run_timeout_s,
-            web_dir,
+            web_dir: _,
             allowed_hosts,
             no_pairing_code: _,
             connect_url,
@@ -532,9 +531,6 @@ fn run() -> Result<()> {
                 home,
                 bind: cli.bind,
                 port: cli.port,
-                web_dir: web_dir.or_else(|| {
-                    (!zerohead_server::EMBEDDED_WEB_APP).then(|| PathBuf::from("web/dist"))
-                }),
                 allowed_hosts,
                 engine: EngineConfig {
                     tick: Duration::from_millis(tick_ms.max(1)),

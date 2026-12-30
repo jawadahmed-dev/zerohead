@@ -1067,7 +1067,6 @@ mod tests {
             home: fixture.home.path().to_owned(),
             bind: std::net::Ipv4Addr::LOCALHOST.into(),
             port: 0,
-            web_dir: Some(fixture.home.path().join("no-web-app")),
             allowed_hosts: Vec::new(),
             engine: Default::default(),
             connect_url: None,

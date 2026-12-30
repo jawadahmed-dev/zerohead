@@ -2644,7 +2644,6 @@ mod tests {
             home: dir.to_path_buf(),
             bind: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 0,
-            web_dir: None,
             allowed_hosts: Vec::new(),
             engine: zerohead_engine::EngineConfig::default(),
             max_runs_override: None,

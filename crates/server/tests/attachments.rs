@@ -87,7 +87,7 @@ impl AgentAdapter for McpAttachAdapter {
 }
 
 #[tokio::test]
-async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
+async fn mcp_attach_media_and_chunked_rpc() {
     let media_dir = tempfile::tempdir().unwrap();
     let png_path = media_dir.path().join("chart.png");
     let mp4_path = media_dir.path().join("demo.mp4");
@@ -296,199 +296,43 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
     }
     assert_eq!(assembled, png_bytes);
 
-    // Verify HTTP session cookie, Range 206, 416, security headers, and revoked device rejection.
-    let base_url = format!("http://{}", server.server.address());
-    let cid = company_id.clone();
-    let vid_id_c = vid_id.clone();
-    let link_id_c = link_id.clone();
-    let token_c = token.clone();
-    let mp4_bytes_c = mp4_bytes.clone();
-
-    let cookie = tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-
-        // Missing cookie -> 401
-        let unauth = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .call()
-            .unwrap();
-        assert_eq!(unauth.status().as_u16(), 401);
-
-        // Mint cookie via POST /api/attachments/session
-        let sess = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .send_empty()
-            .unwrap();
-        assert_eq!(sess.status().as_u16(), 204);
-        let set_cookie = sess
-            .headers()
-            .get("set-cookie")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        assert!(set_cookie.contains("zh_media="));
-        assert!(set_cookie.contains("HttpOnly"));
-        assert!(set_cookie.contains("SameSite=Strict"));
-        assert_eq!(
-            sess.headers()
-                .get("cache-control")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "no-store"
-        );
-        let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
-        let doc = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{doc_id}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(
-            doc.headers()["content-disposition"],
-            "attachment; filename=\"Notes.md\""
-        );
-        assert_eq!(doc.headers()["x-content-type-options"], "nosniff");
-        assert!(
-            doc.headers()["content-security-policy"]
-                .to_str()
-                .unwrap()
-                .contains("sandbox")
-        );
-
-        // HTTPS via X-Forwarded-Proto adds Secure attribute
-        let sess_https = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .header("X-Forwarded-Proto", "https")
-            .send_empty()
-            .unwrap();
-        assert_eq!(sess_https.status().as_u16(), 204);
-        assert!(
-            sess_https
-                .headers()
-                .get("set-cookie")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .contains("; Secure")
-        );
-
-        // Full GET -> 200 + strict security headers
-        let mut full = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(full.status().as_u16(), 200);
-        assert_eq!(
-            full.headers()
-                .get("content-type")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "video/mp4"
-        );
-        assert_eq!(
-            full.headers()
-                .get("x-content-type-options")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "nosniff"
-        );
-        assert_eq!(
-            full.headers()
-                .get("content-security-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "default-src 'none'; sandbox"
-        );
-        assert_eq!(
-            full.headers()
-                .get("cross-origin-resource-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "same-origin"
-        );
-        let body = full.body_mut().read_to_vec().unwrap();
-        assert_eq!(body, mp4_bytes_c);
-
-        // Range request -> 206 Partial Content
-        let mut partial = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .header("Range", "bytes=0-31")
-            .call()
-            .unwrap();
-        assert_eq!(partial.status().as_u16(), 206);
-        assert_eq!(
-            partial
-                .headers()
-                .get("content-range")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            format!("bytes 0-31/{}", mp4_bytes_c.len())
-        );
-        let partial_body = partial.body_mut().read_to_vec().unwrap();
-        assert_eq!(partial_body, &mp4_bytes_c[0..32]);
-
-        // Out-of-bounds range -> 416 with nosniff + CORP headers
-        let oob = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{vid_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .header("Range", "bytes=999999-")
-            .call()
-            .unwrap();
-        assert_eq!(oob.status().as_u16(), 416);
-        assert_eq!(
-            oob.headers()
-                .get("x-content-type-options")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "nosniff"
-        );
-        assert_eq!(
-            oob.headers()
-                .get("cross-origin-resource-policy")
-                .unwrap()
-                .to_str()
-                .unwrap(),
-            "same-origin"
-        );
-
-        // Link attachment -> 404
-        let link_resp = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{cid}/{link_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(link_resp.status().as_u16(), 404);
-
-        cookie_pair
-    })
-    .await
-    .unwrap();
+    let read = |id: &str| json!({"company_id":company_id,"attachment_id":id});
+    let video = client.ok("attachments.read", read(&vid_id)).await;
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(video["data_base64"].as_str().unwrap())
+            .unwrap(),
+        mp4_bytes
+    );
+    assert_eq!(
+        client.ok("attachments.read", read(&doc_id)).await["mime_type"],
+        "text/markdown"
+    );
+    assert!(
+        client
+            .call("attachments.read", read(&link_id))
+            .await
+            .is_err()
+    );
+    let mut beyond = read(&vid_id);
+    beyond["offset"] = json!(mp4_bytes.len() + 1);
+    assert_eq!(client.fails("attachments.read", beyond).await, "invalid");
+    assert_eq!(
+        common::post(
+            &server.url("/api/attachments/session"),
+            Some(&token),
+            json!({})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        common::get(&server.url(&format!("/api/attachments/company/{company_id}/{vid_id}")))
+            .await
+            .0,
+        404
+    );
 
     // Delete an attachment via RPC and verify it is removed from DB and disk.
     let del = client
@@ -499,7 +343,7 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
         .await;
     assert_eq!(del["deleted"], true);
 
-    // Revoke device and verify the previously minted cookie is immediately rejected with 401.
+    // Revocation closes the attachment reader too.
     let other_token = server.pair("Phone").await;
     let mut other = server.connect().await;
     other.ok("auth.login", json!({"token": other_token})).await;
@@ -507,26 +351,15 @@ async fn mcp_attach_media_http_range_cookie_auth_and_chunked_rpc() {
         .ok("devices.revoke", json!({"device_id": device_id}))
         .await;
 
-    let base_url2 = format!("http://{}", server.server.address());
-    let cid2 = company_id.clone();
-    let vid_id2 = vid_id.clone();
-    tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let revoked = agent
-            .get(&format!(
-                "{base_url2}/api/attachments/company/{cid2}/{vid_id2}"
-            ))
-            .header("Cookie", &cookie)
-            .call()
-            .unwrap();
-        assert_eq!(revoked.status().as_u16(), 401);
-    })
-    .await
-    .unwrap();
-
+    let mut fresh = server.connect().await;
+    assert_eq!(
+        fresh.fails("auth.login", json!({"token":token})).await,
+        "unauthenticated"
+    );
+    assert_eq!(
+        fresh.fails("attachments.read", read(&vid_id)).await,
+        "unauthenticated"
+    );
     server.stop().await;
 }
 
@@ -778,43 +611,6 @@ async fn empty_project_path_does_not_bypass_data_dir_isolation_caps_and_idor() {
         )
         .await;
     assert_eq!(del_other["deleted"], false);
-
-    // HTTP cross-company IDOR check returns 404.
-    let base_url = format!("http://{}", server.server.address());
-    let comp_b_c = comp_b_id.clone();
-    let att_id_c = att_id.clone();
-    let token_c = token.clone();
-    tokio::task::spawn_blocking(move || {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let sess = agent
-            .post(&format!("{base_url}/api/attachments/session"))
-            .header("Authorization", &format!("Bearer {token_c}"))
-            .send_empty()
-            .unwrap();
-        let cookie_pair = sess
-            .headers()
-            .get("set-cookie")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(';')
-            .next()
-            .unwrap()
-            .to_owned();
-        let resp = agent
-            .get(&format!(
-                "{base_url}/api/attachments/company/{comp_b_c}/{att_id_c}"
-            ))
-            .header("Cookie", &cookie_pair)
-            .call()
-            .unwrap();
-        assert_eq!(resp.status().as_u16(), 404);
-    })
-    .await
-    .unwrap();
 
     server.stop().await;
 }

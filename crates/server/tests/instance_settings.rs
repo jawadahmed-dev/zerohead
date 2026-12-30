@@ -24,7 +24,6 @@ fn config_for(home: &Path, override_value: Option<MaxRunsOverride>) -> Config {
         home: home.to_path_buf(),
         bind: IpAddr::V4(Ipv4Addr::LOCALHOST),
         port: 0,
-        web_dir: Some(home.join("no-web-app")),
         allowed_hosts: Vec::new(),
         engine: EngineConfig {
             tick: Duration::from_millis(20),

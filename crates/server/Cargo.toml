@@ -10,9 +10,6 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Puts the built web app (web/dist, or ZEROHEAD_EMBED_WEB_DIR) inside the program. Only release
-# builds turn it on (scripts/release-linux.sh); tests and `cargo run` serve a folder.
-embedded-web = []
 # Test-only override for the Composio base URL (E2E browser tests). Never enabled in releases.
 test-composio = ["zerohead-connectors/test-support"]
 # Only for tests: `Server::point_openrouter_at` sends OpenRouter key checks to a stand-in on
@@ -50,8 +47,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs"] }
-tokio-util = { workspace = true, features = ["io"] }
-tower-http.workspace = true
+tokio-util.workspace = true
 tracing.workspace = true
 ct-codecs = "1"
 etcetera.workspace = true
@@ -80,8 +76,6 @@ tracing-subscriber.workspace = true
 zerohead-fake-agent.workspace = true
 zerohead-runner = { workspace = true, features = ["test-guard"] }
 async-trait.workspace = true
-http-body.workspace = true
-http-body-util.workspace = true
 tempfile.workspace = true
 rusqlite.workspace = true
 tokio-tungstenite.workspace = true

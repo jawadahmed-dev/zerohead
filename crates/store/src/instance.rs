@@ -9,7 +9,9 @@ use zerohead_core::{Company, CompanyId, Device, DeviceId, now_ms};
 
 use crate::company::CompanyDb;
 use crate::db::{self, get_id};
-use crate::{Result, StoreError, secret};
+#[cfg(any(test, feature = "test-support"))]
+use crate::secret;
+use crate::{Result, StoreError};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/instance/0001_init.sql"),
@@ -339,6 +341,7 @@ impl Store {
 
     /// Adds a device and returns it with its token. The token is not stored and cannot be read
     /// back.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn add_device(&self, name: &str) -> Result<(Device, String)> {
         let token = secret::new_token();
         let device = Device {
@@ -362,6 +365,7 @@ impl Store {
     }
 
     /// The device holding this token, marking it as seen now.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn device_for_token(&self, token: &str) -> Result<Option<Device>> {
         let token_hash = secret::hash_token(token);
         let conn = self.conn();

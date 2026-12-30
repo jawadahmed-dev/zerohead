@@ -114,8 +114,6 @@ const EXPECTED_CHANGES: &[(&str, &[&str])] = &[
         "wakeups '019c0000-0000-7000-8000-00000000400",
         &["status", "updated_at"],
     ),
-    // This test signs in as the laptop.
-    ("devices ", &["last_seen_at", "updated_at"]),
     // A usage window that ended long ago.
     (
         "usage_limit_state 'codex'",

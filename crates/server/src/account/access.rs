@@ -21,7 +21,7 @@ pub(crate) struct AccessToken {
     /// As the file has it.
     url: OnceLock<String>,
     #[cfg(feature = "test-devices")]
-    fixtures: std::sync::Mutex<std::collections::HashSet<zerohead_core::DeviceId>>,
+    fixtures: std::sync::Mutex<std::collections::HashSet<[u8; 32]>>,
 }
 
 impl AccessToken {
@@ -57,8 +57,11 @@ impl AccessToken {
 
     #[cfg(feature = "test-devices")]
     pub(crate) fn fixture(&self, store: &Store, name: &str) -> zerohead_store::Result<String> {
-        let (device, token) = store.add_device(name)?;
-        self.fixtures.lock().unwrap().insert(device.id);
+        let (_, token) = store.add_device(name)?;
+        self.fixtures
+            .lock()
+            .unwrap()
+            .insert(Sha256::digest(&token).into());
         Ok(token)
     }
 
@@ -72,8 +75,12 @@ impl AccessToken {
             return Ok(Some((store.local_access_device()?, true)));
         }
         #[cfg(feature = "test-devices")]
-        if let Some(device) = store.device_for_token(token)?
-            && self.fixtures.lock().unwrap().contains(&device.id)
+        if self
+            .fixtures
+            .lock()
+            .unwrap()
+            .contains(&<[u8; 32]>::from(Sha256::digest(token)))
+            && let Some(device) = store.device_for_token(token)?
         {
             return Ok(Some((device, false)));
         }
