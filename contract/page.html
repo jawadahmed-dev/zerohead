@@ -84,6 +84,19 @@ function draw(source) {
     el.setAttribute(name, value);
   }
   let left = 12000, initial = true;
+  // Charge the current tree, so a clock replacing its contents can go on indefinitely.
+  const charged = new WeakSet();
+  function append(into, el) {
+    charged.add(el);
+    into.append(el);
+  }
+  function forgetChildren(el) {
+    const walker = document.createTreeWalker(el);
+    for (let child = walker.nextNode(); child; child = walker.nextNode()) {
+      if (charged.has(child)) left++;
+      if (child.id && ids.get(child.id) === child) ids.delete(child.id);
+    }
+  }
   let worker;
   function register(el) {
     if (!el.id || ids.size >= 512) return;
@@ -95,8 +108,12 @@ function draw(source) {
     });
   }
   function copy(node, into, depth) {
-    if (--left < 0 || depth > 80) return;
-    if (node.nodeType === 3) { into.append(node.data); return; }
+    if (left < 0) return;
+    if (depth > 80) { problem('Use fewer than 80 nested elements'); return; }
+    if (node.nodeType === 3) {
+      if (--left >= 0) append(into, document.createTextNode(node.data));
+      return;
+    }
     if (node.nodeType !== 1) return;
     const tag = node.localName;
     if (tag === 'script') {
@@ -105,9 +122,10 @@ function draw(source) {
       return;
     }
     if (tag === 'style') {
+      if (--left < 0) return;
       const sheet = document.createElement('style');
       sheet.textContent = css(node.textContent);
-      into.append(sheet);
+      append(into, sheet);
       return;
     }
     let el;
@@ -118,6 +136,7 @@ function draw(source) {
     } else if (html.has(tag)) el = document.createElement(tag);
     else if (svg.has(tag)) el = document.createElementNS('http://www.w3.org/2000/svg', tag);
     else { problem('Omitted ' + tag); return; }
+    if (--left < 0) return;
     if (tag === 'input') {
       el.type = ['number','range','checkbox','radio','button'].includes(node.type) ? node.type : 'text';
       el.autocomplete = 'off';
@@ -127,7 +146,7 @@ function draw(source) {
       else if (attr.name.startsWith('on')) problem('Use addEventListener in an inline script');
     }
     register(el);
-    into.append(el);
+    append(into, el);
     for (const child of node.childNodes) copy(child, el, depth+1);
   }
   for (const node of template.content.childNodes) copy(node, document.body, 0);
@@ -187,8 +206,9 @@ function draw(source) {
         },
         get innerText() { return text; }, set innerText(v) { this.textContent=v; },
         get innerHTML() { return markup; }, set innerHTML(v) {
-          forget(); markup=String(v); change('innerHTML',markup);
+          markup=String(v);
           if (markup.length > 65536) throw Error('Use less than 64 KiB per update');
+          forget(); change('innerHTML',markup);
           // Index literal IDs immediately so the following line can bind a handler. Only
           // the inert parser and copy() in the frame decide which nodes actually exist.
           for (const tag of markup.matchAll(/<[a-z][^<>]*>/gi)) {
@@ -298,7 +318,7 @@ function draw(source) {
     remaining -= data.value.length + (data.name?.length || 0);
     if (remaining < 0) { stop('Too much output'); return; }
     if (data.key === 'textContent' || data.key === 'innerHTML') {
-      for (const child of el.querySelectorAll('[id]')) ids.delete(child.id);
+      forgetChildren(el);
       if (data.key === 'textContent') el.textContent = data.value;
       else {
         template.innerHTML = data.value;

@@ -91,13 +91,10 @@ async fn tabs_built_by_a_worker_respond_to_a_real_press() {
             "{:?}",
             p.errors
         );
-        for (i, line) in STANDARD.encode(&p.png).as_bytes().chunks(6000).enumerate() {
-            println!(
-                "TABS-{}-{}-{i}:{}",
-                p.size.width,
-                if p.size.dark { "dark" } else { "light" },
-                std::str::from_utf8(line).unwrap()
-            );
+        if let Some(dir) = std::env::var_os("ZEROHEAD_SCREENSHOTS") {
+            let theme = if p.size.dark { "dark" } else { "light" };
+            let name = format!("tabs-{}-{theme}.png", p.size.width);
+            std::fs::write(std::path::Path::new(&dir).join(name), &p.png).unwrap();
         }
     }
 }

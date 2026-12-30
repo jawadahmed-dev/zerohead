@@ -319,7 +319,16 @@ async fn check_linux_sandbox(cdp: &CdpClient) -> Result<()> {
     cdp.send_to_session(session, "Page.enable", json!({}))
         .await?;
     navigate(cdp, session, "chrome://sandbox/").await?;
-    let assessment = cdp.send_to_session(session,"Runtime.evaluate",json!({"expression":"document.body.innerText.includes('You are adequately sandboxed')", "returnByValue":true})).await?;
+    let assessment = cdp
+        .send_to_session(
+            session,
+            "Runtime.evaluate",
+            json!({
+                "expression":"document.body.innerText.includes('You are adequately sandboxed')",
+                "returnByValue":true
+            }),
+        )
+        .await?;
     if assessment["result"]["value"] != true {
         return Err(BrowserError::PageSandbox);
     }

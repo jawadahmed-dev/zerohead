@@ -25,7 +25,13 @@ async fn offline_diagram_and_hostile_pages() {
         <link rel=preconnect href="{url}"><style>@font-face{{font-family:outside;src:url({url}/font)}}body{{font-family:outside;background:url({url}/bg)}}</style>
         <img src="{url}/pixel"><iframe src="file:///etc/passwd"></iframe>
         <form action="{url}/sent"><button>Submit</button></form>
-        <div style="height:999999px">Hello</div><script>
+        <div style="height:999999px">Hello</div><div id="changes"></div><script>
+        const changes = document.getElementById('changes');
+        changes.innerHTML = '<img id="picture" src="{url}/late"><a href="{url}/link">Open</a><iframe src="{url}/frame"></iframe>';
+        changes.style.backgroundImage = 'url({url}/background)';
+        document.getElementById('picture').setAttribute('src','{url}/attr');
+        postMessage({{id:'changes',key:'attribute',name:'onclick',value:'window.open("{url}/event")'}});
+        postMessage({{link:'{url}/link'}});
         for(const fn of [()=>fetch('{url}/fetch'),()=>fetch('file:///etc/passwd'),()=>fetch('{url}/api/health'),
          ()=>open('{url}/window'),()=>location.assign('{url}/nav'),()=>navigator.serviceWorker.register('{url}/worker'),
          ()=>document.forms[0].submit(),()=>new WebSocket('ws://{}/socket')]){{try{{fn()}}catch{{}}}}
