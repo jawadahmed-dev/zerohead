@@ -5,6 +5,10 @@ import app.zerohead.mobile.desktop.DeskSystem
 import app.zerohead.mobile.desktop.DesktopProduct
 import app.zerohead.mobile.desktop.Os
 import app.zerohead.mobile.desktop.ownAppImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import java.awt.AlphaComposite
 import java.awt.CheckboxMenuItem
 import java.awt.Color
@@ -21,6 +25,7 @@ import java.awt.image.BaseMultiResolutionImage
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlin.concurrent.thread
@@ -30,6 +35,19 @@ import kotlin.concurrent.thread
  * Linux desktops) closing the window ends the app, because nobody could find it again.
  */
 internal class SystemDesk(private val openWindow: () -> Unit, private val quit: () -> Unit, platform: app.zerohead.mobile.desktop.DesktopPlatform) : DeskSystem {
+    override val timeZones = flow {
+        while (true) {
+            // The JVM caches both the first zone and the name it found it by. Ask the OS again.
+            val name = runCatching {
+                System.clearProperty("user.timezone")
+                TimeZone.setDefault(null)
+                TimeZone.getDefault().toZoneId().id
+            }.getOrNull()
+            if (name != null) emit(name)
+            delay(60_000)
+        }
+    }.flowOn(Dispatchers.IO)
+
     private val updates = AppUpdates(platform, quit)
     override fun cancelAppUpdate() = updates.cancel()
     override val followsUpdates get() = DesktopProduct.shipping

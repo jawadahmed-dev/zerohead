@@ -4,9 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import app.zerohead.mobile.data.Computer
+import app.zerohead.mobile.data.Levels
 import app.zerohead.mobile.data.NOTICES_API_LEVEL
 import app.zerohead.mobile.data.WireJson
 import app.zerohead.mobile.data.install
+import app.zerohead.mobile.data.settings
 import app.zerohead.mobile.lib.safePath
 import app.zerohead.mobile.platform.Pressed
 import app.zerohead.mobile.rpc.ConnectionState
@@ -14,7 +16,10 @@ import app.zerohead.mobile.rpc.RpcClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -34,6 +39,9 @@ import kotlin.time.Duration.Companion.seconds
  */
 @Stable
 interface DeskSystem {
+    /** The desktop's own clock, also when zerohead runs in Linux on Windows. */
+    val timeZones: Flow<String> get() = emptyFlow()
+
     /**
      * A local service connected. True asks its own updater to catch up once. The app itself never gets newer
      * than the [oldest] of those it is used with, which is called [oldestName].
@@ -149,6 +157,22 @@ internal fun ListenToNotices(place: Place, desk: Desk, others: () -> List<Place>
         desk.system.open()
     }
     coroutineScope {
+        // One local connection stays open even in the tray. A reconnect gets the current name again.
+        if (place.here) launch {
+            rpc.state.collectLatest { state ->
+                if (state !is ConnectionState.Connected || !Levels(state.server.apiLevel).hasTimeZone) return@collectLatest
+                val settings = Computer(rpc).settings
+                desk.system.timeZones.distinctUntilChanged().collect { name ->
+                    try {
+                        settings.desktopTimeZone(name)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // Keep the last known zone until the next change or connection.
+                    }
+                }
+            }
+        }
         launch {
             rpc.events.collect { event ->
                 if (event.name != "notice.posted") return@collect
