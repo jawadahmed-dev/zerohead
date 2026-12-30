@@ -30,6 +30,9 @@ private val SYSTEMS_OWN = listOf("Attach files", "Add files", "Save a copy", "At
 
 private val NUMBER = Regex("\\d+")
 
+/** There only while a conversation is scrolled back, which the walk does to look at it. */
+private val ONLY_READING_BACK = setOf("Back to latest", "New messages")
+
 /** Only a way out of a dialog, which Esc tries for each of them. */
 private val WAYS_OUT = setOf("Cancel", "Close", "Go back", "Not now", "Done", "Back")
 
@@ -173,7 +176,7 @@ internal class Keyboard(private val phone: TestPhone, private val desk: Desk, pr
         val there = layers().last().all().map { it.id }.toSet()
         for (node in used) if (node.id in there && node.id !in seen && name(node) !in names && !(name(node) == "Close" && names.any { it in WAYS_OUT })) wrong += "$where: Tab never reaches “${name(node)}”"
         val plain = names.map { it.replace(NUMBER, "") }.toSet()
-        for (name in all) if (name.isNotEmpty() && name.replace(NUMBER, "") !in plain && used.none { name(it) == name }) wrong += "$where: Tab never reaches “$name”, further down"
+        for (name in all) if (name.isNotEmpty() && name !in ONLY_READING_BACK && name.replace(NUMBER, "") !in plain && used.none { name(it) == name }) wrong += "$where: Tab never reaches “$name”, further down"
         return all + seen.filterKeys { it in mineSeen }.values - "a link"
     }
 
