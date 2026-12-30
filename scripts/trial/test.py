@@ -99,6 +99,22 @@ with tempfile.TemporaryDirectory() as folder:
             assert db.execute('SELECT state,service FROM account').fetchall() == [('attached', env['ZEROHEAD_CONNECT_URL'])]
         return json.loads((trial / 'data/access.json').read_text())['server_id']
 
+    def check_browser():
+        # WSL discovery can find a Windows browser even when Linux lacks one.
+        # Stand in for both programs; only the trial's own setting may change.
+        windows = home / 'windows.exe'
+        chromium = home / '.cache/ms-playwright/chromium-1010/chrome-linux64/chrome'
+        chromium.parent.mkdir(parents=True)
+        for path in (windows, chromium):
+            path.write_text('#!/bin/sh\nprintenv HOME >/dev/null && printf "Chromium 120.0\\n"\n')
+            path.chmod(0o700)
+        pid = json.loads((trial / 'team.pid').read_text())[1]
+        command = ['node', '--import', 'tsx', 'scripts/trial.ts', 'browser', (trial / 'port').read_text(), str(pid)]
+        subprocess.run(command + [windows], cwd=trial / 'connect', env=env, check=True)
+        assert str(chromium) in kit('status')
+        subprocess.run(command + [chromium], cwd=trial / 'connect', env=env, check=True)
+        assert 'A browser is ready' in kit('status')
+
     def join():
         # Hand the very same app folder to the desktop screens with test input.
         pid = int((trial / 'choices/zerohead-trial/window.pid').read_text())
@@ -122,6 +138,7 @@ with tempfile.TemporaryDirectory() as folder:
         team = dict(item.split('=', 1) for item in Path(f'/proc/{pid}/environ').read_bytes().decode().split('\0') if item)
         assert team['HOME'] == str(trial / 'user')
         assert f'{home}/tools' in team['PATH'].split(':') and '/mnt/c/windows-tools' not in team['PATH'].split(':')
+        check_browser()
         kit('start', fails=True)
         join()
         first = saved()
