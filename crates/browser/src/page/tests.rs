@@ -3,6 +3,7 @@ use super::*;
 // A test-only observer in the browser. The shipped viewer exposes no DOM bridge.
 tokio::task_local! { static TABS: (); }
 tokio::task_local! { static DIAGRAM: (); }
+tokio::task_local! { static TAPPED: (); }
 tokio::task_local! { static SHIPPING: std::cell::RefCell<Vec<serde_json::Value>>; }
 tokio::task_local! { static QUESTION: (bool, std::cell::RefCell<Vec<serde_json::Value>>); }
 
@@ -137,7 +138,11 @@ async fn diagram_styles_keep_only_local_references() {
 
 pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {
     if QUESTION.try_with(|_| ()).is_ok() {
-        let seen = question(cdp, session).await?;
+        let seen = if TAPPED.try_with(|_| ()).is_ok() {
+            tapped(cdp, session).await?
+        } else {
+            question(cdp, session).await?
+        };
         QUESTION.with(|(_, all)| all.borrow_mut().push(seen));
         return Ok(());
     }
@@ -334,6 +339,7 @@ const ASKED: &str = r#"new Promise(done => {
     done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top)),
       host:box.querySelector('strong').textContent, scroll:box.querySelector('[dir]').scrollTop,
       disabled:box.querySelectorAll('button')[1].disabled,
+      hidden:box.querySelector('strong').scrollHeight-box.querySelector('strong').clientHeight,
       box:[Math.round(at.top),Math.round(at.bottom)], address:Math.round(address.height), high:innerHeight});
   };
   look();
@@ -434,4 +440,89 @@ async fn review2_a_long_address_is_shown_from_its_beginning() {
             "pixels of the address above the box: {one}"
         );
     }
+}
+
+// PAGE3-3: the host has a line of its own, which scrolls when it is long. It starts at its
+// beginning, but whose address it is stands at its end, and a phone shows no scroll bar.
+#[tokio::test]
+async fn review3_the_end_of_a_long_host_is_on_the_screen() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    // As long as a name on the internet can be: 253 letters, and at most 63 in one part.
+    let part = "a".repeat(55);
+    let host = format!("www.zerohead.app.{part}.{part}.{part}.{part}.example.org");
+    assert!(host.len() <= 253, "{}", host.len());
+    let seen = asked_about(&format!("https://{host}/"), false).await;
+    assert!(!seen.is_empty());
+    for one in seen {
+        assert!(one["late"].is_null(), "no question: {one}");
+        assert_eq!(one["host"], json!(host));
+        assert_eq!(one["hidden"], 0, "pixels of the host below its box: {one}");
+    }
+}
+
+/// On a phone: presses the link once, and then goes on tapping where the second button stands.
+async fn tapped(cdp: &CdpClient, session: &str) -> Result<serde_json::Value> {
+    let evaluate = async |expression: &str| -> Result<serde_json::Value> {
+        let params = json!({"expression":expression,"awaitPromise":true,"returnByValue":true});
+        let read = cdp
+            .send_to_session(session, "Runtime.evaluate", params)
+            .await?;
+        Ok(read["result"]["value"].clone())
+    };
+    let tap = async |x: &serde_json::Value, y: &serde_json::Value| -> Result<()> {
+        for (kind, points) in [
+            ("touchStart", json!([{"x":x,"y":y}])),
+            ("touchEnd", json!([])),
+        ] {
+            let params = json!({"type":kind,"touchPoints":points});
+            cdp.send_to_session(session, "Input.dispatchTouchEvent", params)
+                .await?;
+        }
+        Ok(())
+    };
+    let phone = json!({"width":360,"height":640,"deviceScaleFactor":1,"mobile":true});
+    cdp.send_to_session(session, "Emulation.setDeviceMetricsOverride", phone)
+        .await?;
+    let touch = json!({"enabled":true,"maxTouchPoints":1});
+    cdp.send_to_session(session, "Emulation.setTouchEmulationEnabled", touch)
+        .await?;
+    tap(&json!(10), &json!(10)).await?;
+    let asked = evaluate(ASKED).await?;
+    let mut taps = 0;
+    let mut went = evaluate("window.asked = performance.now(), window.went ?? null").await?;
+    // At most two seconds of taps, one in about eight frames.
+    while went.is_null() && evaluate("performance.now() - asked < 2000").await? == json!(true) {
+        tap(&asked["x"], &asked["y"]).await?;
+        taps += 1;
+        for _ in 0..4 {
+            evaluate(DRAWN).await?;
+        }
+        went = evaluate("window.went ?? null").await?;
+    }
+    let after = evaluate("Math.round(performance.now() - asked)").await?;
+    evaluate("document.querySelector('dialog').close()").await?;
+    Ok(json!({"asked":asked,"taps":taps,"after":after,"went":went}))
+}
+
+// PAGE3-1: the button is ready 700 ms after the question was drawn, also while somebody is still
+// tapping there. A page that asks for quick taps ("tap as fast as you can") gets its address opened.
+#[tokio::test]
+async fn review3_quick_taps_that_go_on_open_no_address() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let seen = TAPPED
+        .scope((), asked_about("https://example.org/", false))
+        .await;
+    assert!(!seen.is_empty());
+    for one in &seen {
+        assert!(one["asked"]["late"].is_null(), "no question: {one}");
+        assert!(one["taps"].as_u64().unwrap() > 3, "{one}");
+    }
+    assert!(
+        seen.iter().all(|one| one["went"].is_null()),
+        "opened while the taps went on: {seen:#?}"
+    );
 }

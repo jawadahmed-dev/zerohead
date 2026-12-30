@@ -274,4 +274,20 @@ mod tests {
         assert!(!work.profile.exists());
         assert!(!other.profile.exists());
     }
+
+    // PAGE3-6: after a crash and a restart of the computer the temporary folder is empty. The
+    // record in the data folder is then of no use, and every later start keeps it and reads it.
+    #[test]
+    fn review3_a_record_whose_folder_is_gone_goes_too() {
+        let home = tempfile::tempdir().unwrap();
+        let work = Workspace::new(Some(home.path())).unwrap();
+        work.track(std::process::id()).unwrap();
+        let marker = work.marker.clone().unwrap();
+        fs::remove_dir_all(&work.profile).unwrap();
+        // As if the process had ended: nothing runs its destructor.
+        std::mem::forget(work);
+        recover(home.path());
+        recover(home.path());
+        assert!(!marker.exists(), "{}", marker.display());
+    }
 }

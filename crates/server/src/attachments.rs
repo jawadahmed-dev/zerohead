@@ -2598,6 +2598,63 @@ mod tests {
         }
     }
 
+    fn company<'a>(data: &'a Path, run: &'a Path) -> PathPolicy<'a> {
+        PathPolicy::Company {
+            data_dir: data,
+            run_cwd: Some(run),
+            allowed_in_data_dir: vec![],
+        }
+    }
+
+    // PAGE3-B1: Windows and macOS find `Chart.png` under the name `chart.png` too. The check of the
+    // opened file compares the letters of two names, so such a file is refused as "changed".
+    #[test]
+    fn review3_a_file_named_in_other_letters_is_still_the_same_file() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("Chart.png"), "data").unwrap();
+        if !run.path().join("chart.png").exists() {
+            return; // Linux: another name is another file.
+        }
+        let checked = resolve_and_check_path("chart.png", &company(data.path(), run.path()));
+        let opened = open_checked(&checked.unwrap());
+        assert!(opened.is_ok(), "{:?}", opened.err());
+    }
+
+    // PAGE3-2: the words of the path are checked, and not where a link in the run folder leads. The
+    // share here is this computer's own (`\\127.0.0.1\C$`), and the file in it is the test's.
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_link_to_a_network_folder_is_not_followed() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("a.png"), "data").unwrap();
+        let other = zerohead_runner::platform::canonicalize(other.path()).unwrap();
+        let (drive, rest) = other.to_str().unwrap().split_once(":\\").unwrap();
+        let share = format!(r"\\127.0.0.1\{drive}$\{rest}");
+        std::os::windows::fs::symlink_dir(&share, run.path().join("shared")).unwrap();
+        let found = resolve_and_check_path(r"shared\a.png", &company(data.path(), run.path()));
+        println!("{share}: {found:?}");
+        assert!(found.is_err(), "looked up on another computer: {found:?}");
+    }
+
+    // PAGE3-B2: the project of an agent can itself be in a network folder (a company's file server,
+    // or `\\wsl.localhost`). Its own files could be attached before, and now none can.
+    #[cfg(windows)]
+    #[test]
+    fn review3_a_project_in_a_network_folder_can_still_show_its_files() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("a.png"), "data").unwrap();
+        let real = zerohead_runner::platform::canonicalize(run.path()).unwrap();
+        let (drive, rest) = real.to_str().unwrap().split_once(":\\").unwrap();
+        let share = PathBuf::from(format!(r"\\127.0.0.1\{drive}$\{rest}"));
+        assert!(share.join("a.png").exists(), "this system has no share");
+        let found = resolve_and_check_path("a.png", &company(data.path(), &share));
+        assert!(found.is_ok(), "{found:?}");
+    }
+
     #[test]
     fn audio_signatures_are_bounded_and_reject_spoofs() {
         let audio = AttachmentKind::Audio;
