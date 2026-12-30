@@ -1121,6 +1121,29 @@ fn a_task_is_made_only_in_an_open_chat_of_its_agent() {
 }
 
 #[test]
+fn a_deleted_thread_or_a_stop_takes_the_waiting_reply_with_it() {
+    for delete in [false, true] {
+        let w = world();
+        let thread = w.thread_of(&w.ada);
+        let (task, _) = w.make(&thread, "Cake", "one").unwrap();
+        let run = start(&w.db, &task.id);
+        w.db.go_on_in_chat(&run, "Order the cake").unwrap();
+        w.end(&run, DONE, "Estimate");
+        assert_eq!(w.db.pending_wakeups().unwrap().len(), 1);
+        if delete {
+            w.db.archive_thread(&thread).unwrap();
+            w.db.delete_thread(&thread).unwrap();
+        } else {
+            w.db.chat_tx(|tx, now| bot_chats::stop_in(tx, &thread, false, now))
+                .unwrap();
+        }
+        w.sweep();
+        assert!(w.db.pending_wakeups().unwrap().is_empty());
+        assert!(w.entries(&w.ada).is_empty());
+    }
+}
+
+#[test]
 fn a_thread_that_is_gone_takes_its_results_with_it() {
     let w = world();
     let thread = w.thread_of(&w.ada);

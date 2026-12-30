@@ -62,9 +62,6 @@ CREATE TABLE task_ends (
     ended_at     INTEGER NOT NULL,
     -- Frozen when the reply is queued: NULL for no reply, empty for a failure without a wish.
     go_on_why    TEXT,
-    try_note     TEXT,
-    try_model    TEXT,
-    try_effort   TEXT,
     PRIMARY KEY (task_id, agent_id, turn),
     FOREIGN KEY (task_id, agent_id) REFERENCES task_cards (task_id, agent_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
@@ -87,6 +84,15 @@ CREATE TABLE part_failures (
 ) WITHOUT ROWID;
 CREATE INDEX part_failures_waiting ON part_failures(parent_id) WHERE state='waiting';
 CREATE INDEX part_failures_sent ON part_failures(delivery);
+CREATE INDEX part_failures_task ON part_failures(task_id);
+
+-- One try of this failed run, also for a part inside a thread that has no card of its own.
+CREATE TABLE task_tries (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    model TEXT,
+    effort TEXT
+) WITHOUT ROWID;
 CREATE INDEX task_ends_routine ON task_ends (chat_id, routine_id, seq)
     WHERE routine_id IS NOT NULL AND seq IS NOT NULL;
 

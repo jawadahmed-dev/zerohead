@@ -61,8 +61,8 @@ pub(in crate::company) fn give_back(tx: &Transaction<'_>, run: &Run, now: i64) -
             "SELECT p.id FROM tasks t JOIN tasks p ON p.id=t.parent_task_id
          JOIN agents a ON a.id=p.assignee_agent_id
          WHERE t.id=?1 AND t.assignee_agent_id=?2 AND t.created_by='agent:'||a.id AND a.id!=?2
-           AND a.archived_at IS NULL AND a.deleted_at IS NULL AND t.origin_chat_id IS NULL
-           AND p.origin_chat_id IS NULL AND p.kind IN ('work','routine_run')
+           AND a.archived_at IS NULL AND a.deleted_at IS NULL
+           AND t.origin_chat_id IS p.origin_chat_id AND p.kind IN ('work','routine_run')
            AND t.status NOT IN ('done','cancelled','in_review','blocked')
            AND p.status NOT IN ('done','cancelled','blocked')
            AND NOT EXISTS(SELECT 1 FROM handoffs h WHERE h.task_id IN (p.id,t.id))",
@@ -125,7 +125,10 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
         SELECT 1 FROM tasks t JOIN tasks p ON p.id=t.parent_task_id JOIN runs r ON r.id=f.run_id
         WHERE t.id=f.task_id AND p.id=f.parent_id AND p.status NOT IN ('done','cancelled')
           AND t.status NOT IN ('done','cancelled') AND t.created_by='agent:'||p.assignee_agent_id
-          AND t.assignee_agent_id=r.agent_id AND t.origin_chat_id IS NULL AND p.origin_chat_id IS NULL
+          AND t.assignee_agent_id=r.agent_id AND t.origin_chat_id IS p.origin_chat_id
+          AND (r.origin_chat_id IS NULL OR EXISTS (SELECT 1 FROM bot_chats b WHERE b.task_id=r.origin_chat_id
+              AND b.epoch=r.origin_chat_epoch AND b.generation=r.origin_chat_generation
+              AND b.archived_at IS NULL AND b.deleted_at IS NULL))
           AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=t.id AND id>r.id))",[])?;
     let mut ready=tx.prepare_cached(
         "SELECT DISTINCT f.parent_id FROM part_failures f WHERE f.state='waiting'
@@ -146,6 +149,10 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
             continue;
         }
         let chat = home(tx, &above, &agent, now)?;
+        let owner_chat = match top_of(tx, &parent)? {
+            Some((_, top, bot)) => home(tx, &top, &bot, now)?.task_id,
+            None => chat.task_id.clone(),
+        };
         let mut query=tx.prepare_cached("SELECT task_id,run_id FROM part_failures WHERE parent_id=? AND state='waiting' ORDER BY run_id")?;
         let parts = query
             .query_map([parent.as_str()], |row| {
@@ -158,11 +165,11 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
         let mut delivery = None;
         let mut needs_owner = false;
         for (task, run) in &parts {
-            if failure::three(tx, task, &chat.task_id)? {
+            if failure::three(tx, task, &owner_chat)? {
                 needs_owner = true;
                 break;
             }
-            let root = roots::chat_part(tx, run, &agent, &chat.task_id, now)?;
+            let root = roots::chat_part(tx, run, &agent, &owner_chat, now)?;
             let left: i64 = tx.query_row(
                 "SELECT iif(held,0,allowed-used) FROM roots WHERE id=?",
                 [&root],
@@ -187,7 +194,7 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
             if let Some((_, run)) = parts.last() {
                 tx.execute(
                     "UPDATE task_ends SET read_at=NULL, counts_in=?2 WHERE run_id=?1",
-                    [run.as_str(), chat.task_id.as_str()],
+                    [run.as_str(), owner_chat.as_str()],
                 )?;
             }
             ask(tx, &parent, now)?;
@@ -209,7 +216,23 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
 
 impl CompanyDb {
     pub fn part_with_agent(&self, run: &RunId) -> Result<bool> {
-        held(&self.conn(), run)
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT 1 FROM part_failures WHERE run_id=?1 UNION ALL
+             SELECT 1 FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
+             WHERE rc.run_id=?1 AND c.source_kind='failed_parts'",
+            )?
+            .exists([run.as_str()])?)
+    }
+
+    pub fn asks_about_parts(&self, task: &TaskId) -> Result<bool> {
+        Ok(self
+            .conn()
+            .prepare_cached(
+                "SELECT 1 FROM inbox_items WHERE cause_key='failed_parts:'||?1 AND done_at IS NULL",
+            )?
+            .exists([task.as_str()])?)
     }
 
     /// Only failures this run actually took and that still belong to this parent. A low-trust
@@ -222,8 +245,9 @@ impl CompanyDb {
              JOIN part_failures f ON f.delivery=c.source_id JOIN tasks t ON t.id=f.task_id
              JOIN runs r ON r.id=rc.run_id AND r.task_id=f.parent_id
              JOIN runs bad ON bad.id=f.run_id JOIN agents a ON a.id=bad.agent_id
-             WHERE rc.run_id=? AND t.parent_task_id=r.task_id AND t.origin_chat_id IS NULL
-               AND bad.origin_chat_id IS NULL AND t.assignee_agent_id=bad.agent_id
+             WHERE rc.run_id=? AND t.parent_task_id=r.task_id AND t.origin_chat_id IS r.origin_chat_id
+               AND bad.origin_chat_id IS r.origin_chat_id AND bad.origin_chat_generation IS r.origin_chat_generation
+               AND t.assignee_agent_id=bad.agent_id
                AND t.status NOT IN ('done','cancelled') ORDER BY t.number LIMIT 40")?;
         let parts = stmt.query_map([run.as_str()], |r| {
             Ok((get_id(r, "id")?, r.get(1)?, get_opt_id(r, "failed")?))

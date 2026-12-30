@@ -82,45 +82,65 @@ impl CompanyDb {
             let missing = || StoreError::Conflict(
                 "Only an open task of yours or an agent below you that failed and is at rest can be tried again.".into(),
             );
-            let (caller, source): (AgentId,Option<TaskId>)=tx.query_row(
+            let (caller, source): (AgentId, Option<TaskId>) = tx.query_row(
                 "SELECT agent_id,task_id FROM runs WHERE id=?1 AND status IN ('queued','running')
                  AND purpose IN ('work','chat') AND final_answer=0 AND answer_only=0 AND root_id IS NOT NULL
                  AND (SELECT bot_chats_on FROM company_settings WHERE id=1)=1",
-                [run.as_str()],|r|Ok((get_id(r,"agent_id")?,get_opt_id(r,"task_id")?))).optional()?.ok_or_else(missing)?;
-            let id=&task.id;
-            let reach=teams::reach(tx,&caller)?;
-            if tasks::get_task(tx,id)?!=*task || task.assignee_agent_id.as_ref()!=Some(&agent.id)
-                || teams::read_agent(tx,&agent.id)?!=*agent || task.status.is_closed()
-                || (caller!=agent.id && (!reach.has_agent(&agent.id) || reach.caller.trust==AgentTrust::Low))
-                || !tasks::conversations::hidden_tasks_in(tx,run,std::slice::from_ref(id))?.is_empty()
-                || !guard::same_request(tx,run,id)? {return Err(missing());}
-            let facts=facts(tx,id)?;
-            if facts.going || facts.waits || facts.asks || facts.held_up || !facts.told || facts.status==TaskStatus::Blocked {return Err(missing());}
-            let mut chat=home(tx,&facts,&agent.id,now)?;
-            if let Some(parent)=&task.parent_task_id && task.created_by.agent_id().is_some() {
-                let p=tasks::get_task(tx,parent)?;
-                if source.as_ref()!=Some(parent) || p.assignee_agent_id.as_ref()!=Some(&caller) || p.status.is_closed() {return Err(missing());}
-                chat=home(tx,&super::facts(tx,parent)?,&caller,now)?;
+                [run.as_str()], |r| Ok((get_id(r,"agent_id")?, get_opt_id(r,"task_id")?)),
+            ).optional()?.ok_or_else(missing)?;
+            let id = &task.id;
+            let reach = teams::reach(tx, &caller)?;
+            if tasks::get_task(tx, id)? != *task || task.assignee_agent_id.as_ref() != Some(&agent.id)
+                || teams::read_agent(tx, &agent.id)? != *agent || task.status.is_closed()
+                || (caller != agent.id && (!reach.has_agent(&agent.id) || reach.caller.trust == AgentTrust::Low))
+                || !tasks::conversations::hidden_tasks_in(tx, run, std::slice::from_ref(id))?.is_empty()
+                || !guard::same_request(tx, run, id)? {
+                return Err(missing());
             }
-            let last: RunId=tx.query_row(
-                "SELECT q.run_id FROM task_cards k JOIN task_ends q USING(task_id,agent_id,turn)
-                 JOIN runs s ON s.id=?3 LEFT JOIN bot_chats c ON c.task_id=s.origin_chat_id
-                 WHERE k.task_id=?1 AND k.agent_id=?2 AND k.state='over' AND q.ended='failed'
-                   AND q.try_note IS NULL AND q.run_id=(SELECT max(id) FROM runs WHERE task_id=?1)
+            let current = facts(tx, id)?;
+            if current.going || current.waits || current.asks || current.held_up || current.status == TaskStatus::Blocked {
+                return Err(missing());
+            }
+            let part = task.parent_task_id.as_ref().filter(|_| task.created_by.agent_id().is_some());
+            let chat = if let Some(parent) = part {
+                let above = facts(tx, parent)?;
+                if source.as_ref() != Some(parent) || above.agent.as_ref() != Some(&caller)
+                    || above.status.is_closed() || task.created_by.agent_id() != Some(&caller) {
+                    return Err(missing());
+                }
+                match top_of(tx, parent)? {
+                    Some((_, top, bot)) => home(tx, &top, &bot, now)?,
+                    None => home(tx, &above, &caller, now)?,
+                }
+            } else {
+                if !current.told { return Err(missing()); }
+                home(tx, &current, &agent.id, now)?
+            };
+            let last: RunId = tx.query_row(
+                "SELECT r.id FROM runs r JOIN runs s ON s.id=?3 LEFT JOIN bot_chats c ON c.task_id=s.origin_chat_id
+                 WHERE r.id=(SELECT max(id) FROM runs WHERE task_id=?1) AND r.agent_id=?2
+                   AND NOT EXISTS (SELECT 1 FROM task_tries WHERE run_id=r.id)
+                   AND (EXISTS (SELECT 1 FROM task_cards k JOIN task_ends q USING(task_id,agent_id,turn)
+                       WHERE q.run_id=r.id AND k.state='over' AND q.ended='failed')
+                     OR EXISTS (SELECT 1 FROM part_failures WHERE run_id=r.id AND parent_id=s.task_id AND state IN ('sent','owner')))
                    AND (s.origin_chat_id IS NULL OR (s.origin_chat_generation=c.generation
-                       AND (c.is_main OR c.task_id=?4)))",
-                params![id.as_str(),agent.id.as_str(),run.as_str(),chat.task_id.as_str()],|r|get_id(r,"run_id"))
-                .optional()?.ok_or_else(missing)?;
-            if !failed(tx,&last,&chat)? || chat.archived_at.is_some() || chat.deleted_at.is_some() {return Err(missing());}
-            if three(tx,id,&chat.task_id)? {
-                return Err(StoreError::Conflict("This task failed three times. Tell the owner what you need to go on.".into()));
+                        AND (c.is_main OR c.task_id=?4)))",
+                params![id.as_str(), agent.id.as_str(), run.as_str(), chat.task_id.as_str()], |r| get_id(r,"id"),
+            ).optional()?.ok_or_else(missing)?;
+            if !failed(tx, &last, &chat)? || chat.archived_at.is_some() || chat.deleted_at.is_some() {
+                return Err(missing());
             }
-            asks::check_given(tx,run,&caller,&agent.id)?;
-            asks::check_program(tx,run,&agent.id,Some(id))?;
+            if three(tx, id, &chat.task_id)? {
+                return Err(StoreError::Conflict(
+                    "This task failed three times. Tell the owner what you need to go on.".into(),
+                ));
+            }
+            asks::check_given(tx, run, &caller, &agent.id)?;
+            asks::check_program(tx, run, &agent.id, Some(id))?;
             if !roots::can_go_on(tx, Start::Run(run))? {
                 return Err(StoreError::Conflict("No more tries are left. Tell the owner what you need.".into()));
             }
-            tx.execute("UPDATE task_ends SET try_note=?2,try_model=?3,try_effort=?4 WHERE run_id=?1",
+            tx.execute("INSERT INTO task_tries(run_id,note,model,effort) VALUES(?1,?2,?3,?4)",
                        params![last.as_str(),note,model,effort])?;
             tasks::insert_wakeup(tx,&agent.id,Some(id),WakeReason::Comment,now,
                 Input::new(Start::Run(run),"task_try_again",last.as_str()))?;
@@ -132,15 +152,15 @@ impl CompanyDb {
 
     pub fn try_note(&self, run: &RunId) -> Result<Option<String>> {
         Ok(self.conn().query_row(
-            "SELECT q.try_note FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
-             JOIN task_ends q ON q.run_id=c.source_id WHERE rc.run_id=?1 AND c.source_kind='task_try_again'",
+            "SELECT q.note FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
+             JOIN task_tries q ON q.run_id=c.source_id WHERE rc.run_id=?1 AND c.source_kind='task_try_again'",
             [run.as_str()],|r| r.get(0)).optional()?)
     }
 
     pub fn try_choices(&self, wake: &WakeupId, task: &mut Task) -> Result<()> {
         let choices: Option<(Option<String>,Option<String>)>=self.conn().query_row(
-            "SELECT q.try_model,q.try_effort FROM wakeups w JOIN wake_causes c ON c.id=w.cause_id
-             JOIN task_ends q ON q.run_id=c.source_id AND q.agent_id=w.agent_id AND q.task_id=w.task_id
+            "SELECT q.model,q.effort FROM wakeups w JOIN wake_causes c ON c.id=w.cause_id
+             JOIN task_tries q ON q.run_id=c.source_id JOIN runs r ON r.id=q.run_id AND r.agent_id=w.agent_id AND r.task_id=w.task_id
              WHERE w.id=?1 AND c.source_kind='task_try_again'",[wake.as_str()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         if let Some((model, effort)) = choices {
             if model.is_some() {

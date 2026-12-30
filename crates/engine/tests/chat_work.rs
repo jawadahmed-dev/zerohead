@@ -869,6 +869,61 @@ async fn only_the_failure_of_a_run_gets_a_reply_without_a_wish() {
 }
 
 #[tokio::test]
+async fn trying_different_failed_tasks_stops_at_twelve_even_when_each_can_still_retry() {
+    let f = fixture();
+    // The owner's chat is busy as the first six failures come in. The first reply takes all
+    // six results. It tries two tasks while still talking, then one per reply.
+    f.say(&f.main, "Check the estimates");
+    f.tick().await;
+    let talking = f.run_of(&f.main);
+    let mut tasks = Vec::new();
+    for n in 0..6 {
+        let task = f.give(&format!("Estimate {n}"));
+        f.run(&task.id, RunOutcome::Failed, "").await;
+        tasks.push(task.id);
+    }
+    f.end(&talking, RunOutcome::Succeeded, "Ready").await;
+    let before = f.runs().len();
+    let mut replies = 0;
+    for count in [2, 1, 1, 1, 1, 0] {
+        f.tick().await;
+        let reply = f.run_of(&f.main);
+        let cause = f.db.run_cause(&reply.id).unwrap();
+        assert_eq!(cause.final_answer, count == 0);
+        if replies == 0 {
+            assert_eq!(f.db.chat_for_run(&reply.id).unwrap().results.len(), 6);
+        }
+        replies += 1;
+        for _ in 0..count {
+            let id = tasks.pop().unwrap();
+            let task = f.db.get_task(&id).unwrap();
+            f.engine
+                .try_failed_task(
+                    &f.context(&reply),
+                    &task,
+                    "Read the saved estimate",
+                    None,
+                    None,
+                )
+                .unwrap();
+            f.run(&id, RunOutcome::Failed, "").await;
+        }
+        f.end(&reply, RunOutcome::Succeeded, "Checked").await;
+    }
+    f.until_quiet(|_, _| panic!("the start was used up")).await;
+    assert_eq!(f.runs().len() - before, 12);
+    assert_eq!(
+        f.db.list_inbox_items(false, now_ms())
+            .unwrap()
+            .items
+            .iter()
+            .filter(|i| i.kind == zerohead_core::InboxItemKind::RunLimit)
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_failed_task_can_be_tried_twice_and_a_failed_reply_starts_nothing() {
     let f = fixture();
     let task = f.give("Prices");

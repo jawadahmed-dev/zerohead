@@ -1380,6 +1380,17 @@ fn action_needed_of(
         if !seen_tasks.insert(task_id.clone()) {
             continue;
         }
+        if db.asks_about_parts(task_id).unwrap_or(false) {
+            out.push(Alert {
+                id: format!("failed_parts:{}:{}", item.id, item.updated_at),
+                notice: Notice {
+                    title: "Action needed".into(),
+                    body: "A part of your task failed and needs your help.".into(),
+                    navigate: task_link(db, task_id),
+                },
+            });
+            continue;
+        }
         let Some(task) = system_blocked_task_eligible(
             db,
             tasks,

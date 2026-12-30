@@ -277,6 +277,48 @@ async fn a_task_from_a_chat_is_handed_on_and_its_result_comes_back_once() {
 }
 
 #[tokio::test]
+async fn the_result_is_the_only_alert_even_when_the_reply_fails() {
+    async fn alert(client: &mut Client) -> Value {
+        loop {
+            let frame = client.event_named("notice.posted").await;
+            if frame["data"]["kind"] == "alert" {
+                return frame["data"].clone();
+            }
+        }
+    }
+    let mut w = World::new().await;
+    let mut app = w.server.client().await;
+    app.ok("notices.listen", json!({})).await;
+    let ada = w.agent("Ada", None).await;
+    let chat = w.chat(&ada).await;
+    for n in 1..=2 {
+        let task = w
+            .ok(
+                "tasks.create",
+                json!({"title":"Mail","assignee_agent_id":ada}),
+            )
+            .await;
+        let work = w.run(task["task"]["id"].as_str().unwrap()).await;
+        w.tool(&work, "go_on_in_chat", json!({"why":"Compare the prices"}))
+            .await;
+        work.answer("Estimate");
+        let notice = alert(&mut app).await;
+        assert_eq!(notice["title"], "Task answered");
+        let reply = w.run(&chat).await;
+        if n == 1 {
+            reply.end.send(None).unwrap();
+            w.until(&chat, "failed reply", |entries| {
+                entries.iter().any(|e| e["kind"] == "failure")
+            })
+            .await;
+        } else {
+            reply.answer("Compared");
+        }
+    }
+    w.server.stop().await;
+}
+
+#[tokio::test]
 async fn the_agent_tries_a_failed_task_again_from_its_chat() {
     let mut w = World::new().await;
     let ada = w.agent("Ada", None).await;
@@ -483,6 +525,55 @@ async fn a_chat_is_not_a_parent_but_a_task_in_a_thread_is() {
         assert!(!json!(w.entries(main).await).to_string().contains("Private"));
     }
     assert_eq!(w.runs().await - before, 5);
+    w.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_failed_part_of_a_thread_is_tried_in_that_thread() {
+    let mut w = World::new().await;
+    let ada = w.agent("Ada", None).await;
+    let milo = w.agent("Milo", Some(&ada)).await;
+    let main = w.chat(&ada).await;
+    let other = w.chat(&milo).await;
+    let made = w
+        .ok(
+            "bot_chats.create_thread",
+            json!({"agent_id":ada,"key":"thread","from":{"at":"nothing"}}),
+        )
+        .await;
+    let thread = made["chat"]["task_id"].as_str().unwrap();
+    let made = w
+        .ok(
+            "tasks.create",
+            json!({"title":"Surprise","assignee_agent_id":ada,"chat_task_id":thread,"key":"one"}),
+        )
+        .await;
+    let task = made["task"]["id"].as_str().unwrap();
+    let run = w.run(task).await;
+    let part = w.hand(&run, "Surprise gift", &milo).await;
+    run.answer("Handed on");
+    w.run(&part).await.end.send(None).unwrap();
+    let manager = w.run(task).await;
+    assert!(
+        manager.prompt.contains("## Parts that failed") && manager.prompt.contains("> it broke"),
+        "{}",
+        manager.prompt
+    );
+    w.tool(
+        &manager,
+        "task_try_again",
+        json!({"task_id":part,"note":"Compare the prices"}),
+    )
+    .await;
+    manager.answer("Trying");
+    let retry = w.run(&part).await;
+    assert!(retry.prompt.contains("> Compare the prices"));
+    retry.answer("Found it");
+    w.run(task).await.answer("Ready");
+    w.until(thread, "one result", |entries| results(entries).len() == 1)
+        .await;
+    assert!(w.entries(&main).await.is_empty() && w.entries(&other).await.is_empty());
+    assert_eq!(w.runs().await, 5);
     w.server.stop().await;
 }
 
