@@ -43,9 +43,7 @@ use zerohead_core::{
 use zerohead_engine::EngineConfig;
 use zerohead_memory::{Author, MemoryRepo};
 use zerohead_runner::{AgentAdapter, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{
-    Config, PushMessage, PushTransport, RunsPerHourOverride, Server, harness::HarnessOptions,
-};
+use zerohead_server::{Config, RunsPerHourOverride, Server, harness::HarnessOptions};
 use zerohead_store::{BotEntryKind, BotEntryRef, ChatCursor, RunFilter, Store, TaskFilter};
 
 use crate::common::{Client, post};
@@ -180,15 +178,6 @@ impl BaselineHome {
 
     pub fn instance_db_path(&self) -> PathBuf {
         self.home.join("instance.sqlite")
-    }
-}
-
-/// Push sender that fails if a test ever tries to reach a push service.
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("upgrade tests must not contact push services".into())
     }
 }
 
@@ -447,7 +436,7 @@ fn write_file(path: &Path, bytes: &[u8]) {
 /// - `PanicAdapter` (so any accidental run launch panics and increments `starts`)
 /// - `runs_per_hour_override = Flag(0)` and a 1-hour tick (holding the scheduler, matching
 ///   `instance_settings` tests, so pending wakeups stay pending across opens)
-/// - `NoPush` and isolated harness search path (never touches real tools or services).
+/// - Isolated harness search path (never touches real tools or services).
 pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUsize>) {
     let mut config = Config {
         home: home.home.clone(),
@@ -462,7 +451,6 @@ pub async fn start_baseline_server(home: &BaselineHome) -> (Server, Arc<AtomicUs
         max_runs_override: None,
         runs_per_hour_override: Some(RunsPerHourOverride::Flag(0)),
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         harness: HarnessOptions {

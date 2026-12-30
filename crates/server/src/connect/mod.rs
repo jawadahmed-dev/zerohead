@@ -1090,24 +1090,20 @@ fn is_connect_device(state: &AppState, device: &DeviceId) -> Outcome<bool> {
         .any(|entry| entry.id == *device && entry.connect_device_id.is_some()))
 }
 
-/// The check of `push.subscribe` for a Connect device, `None` for a paired one. The computer
-/// never contacts a Connect device's endpoint (the service delivers to the endpoint the device
-/// registered there, and checks it against its allowlist), so only the keys it encrypts with
-/// must be sound.
+/// Only Connect devices receive push. The endpoint identifies the subscription; it is never contacted.
 pub(crate) fn check_push_subscription(
     state: &AppState,
     device: &DeviceId,
     subscription: &PushSubscription,
-) -> Option<Outcome<()>> {
-    match is_connect_device(state, device) {
-        Ok(false) => None,
-        Err(error) => Some(Err(error)),
-        Ok(true) => Some(push_keys(subscription).map(drop).map_err(|message| {
-            Failure(RpcError::invalid(format!(
-                "not a valid push subscription: {message}"
-            )))
-        })),
+) -> Outcome<()> {
+    if !is_connect_device(state, device)? {
+        return Err(RpcError::invalid("Set up notifications in the phone app.").into());
     }
+    push_keys(subscription).map(drop).map_err(|message| {
+        Failure(RpcError::invalid(format!(
+            "not a valid push subscription: {message}"
+        )))
+    })
 }
 
 fn push_keys(subscription: &PushSubscription) -> Result<PushKeys, String> {

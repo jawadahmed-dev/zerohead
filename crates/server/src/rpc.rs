@@ -263,7 +263,6 @@ pub(crate) fn dispatch(
         "connectors.revoke" => call(raw, |p| crate::connectors::revoke(state, p)),
         "connectors.grants" => call(raw, |p| crate::connectors::grants(state, p)),
         "connectors.calls" => call(raw, |p| crate::connectors::calls(state, p)),
-        "push.public_key" => call(raw, |_: Empty| crate::push::public_key(state)),
         "push.subscribe" => call(raw, |p| crate::push::subscribe(state, device, p)),
         "push.unsubscribe" => call(raw, |p| crate::push::unsubscribe(state, device, p)),
         "push.test" => call(raw, |_: Empty| crate::push::test(state, device)),
@@ -2651,7 +2650,6 @@ mod tests {
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: None,
             connect_url: None,
             harness: crate::harness::HarnessOptions {
                 home: Some(dir.join("home")),

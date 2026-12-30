@@ -243,7 +243,6 @@ pub const METHODS: [&str; 318] = [
     "app_sign_in.start",
     "app_sign_in.get",
     "app_sign_in.cancel",
-    "push.public_key",
     "push.subscribe",
     "push.unsubscribe",
     "push.test",
@@ -1905,8 +1904,6 @@ pub struct Methods {
     pub app_sign_in_get: MethodDef<crate::AppSignInParams, crate::AppSignInResult>,
     #[ts(rename = "app_sign_in.cancel")]
     pub app_sign_in_cancel: MethodDef<crate::AppSignInParams, crate::AppSignInResult>,
-    #[ts(rename = "push.public_key")]
-    pub push_public_key: MethodDef<Empty, PushPublicKeyResult>,
     #[ts(rename = "push.subscribe")]
     pub push_subscribe: MethodDef<PushSubscribeParams, PushLiveResult>,
     #[ts(rename = "push.unsubscribe")]

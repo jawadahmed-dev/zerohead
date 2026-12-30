@@ -641,7 +641,6 @@ async fn every_method_in_the_design_is_implemented() {
                 | "companies.list"
                 | "usage.windows"
                 | "connectors.presets"
-                | "push.public_key"
                 | "push.unsubscribe"
                 | "connect.status"
                 | "connect.pair_cancel"

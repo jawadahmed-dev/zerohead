@@ -20,7 +20,6 @@ use zerohead_link::{
     register_computer, start_device_login,
 };
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{PushMessage, PushTransport};
 
 const LAST: u8 = 0x00;
 const MORE: u8 = 0x01;
@@ -827,37 +826,28 @@ async fn the_service_unlinking_the_computer_stops_the_link_for_good() {
     server.stop().await;
 }
 
-#[derive(Default)]
-struct Recorder(Mutex<Vec<PushMessage>>);
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.0.lock().unwrap().push(message.clone());
-        Ok(201)
-    }
-}
-
 #[tokio::test]
 async fn a_connect_device_gets_its_notifications_through_the_service_encrypted() {
-    let direct = Arc::new(Recorder::default());
-    let transport = direct.clone();
-    let (service, server, _client) =
-        linked_server_with(move |config| config.push = Some(transport)).await;
+    let (service, server, mut client) = linked_server().await;
+    let store = server.server.store();
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     let phone = service.add_device("phone");
     let mut remote = open_remote(&service, &phone).await;
 
-    // Any P-256 public key will do as the browser's subscription key.
+    // The phone supplies its encryption keys.
     let p256dh = zerohead_link::testing::TestDevice::new().public_key();
     let b64 = |bytes: &[u8]| {
         use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
         Base64UrlSafeNoPadding::encode_to_string(bytes).unwrap()
     };
     let subscription = json!({"subscription": {
-        // A public https address, which the direct sender would accept: a send there would be
-        // caught (the sender is a fake; nothing is contacted).
         "endpoint": "https://push.example.test/push/phone",
         "keys": {"p256dh": b64(&p256dh), "auth": b64(&[3u8; 16])},
     }});
+    assert_eq!(
+        client.fails("push.subscribe", subscription.clone()).await,
+        "invalid"
+    );
     remote.ok("push.subscribe", subscription).await;
     let bad = remote
         .call(
@@ -882,10 +872,7 @@ async fn a_connect_device_gets_its_notifications_through_the_service_encrypted()
         !String::from_utf8_lossy(ciphertext).contains("Push is working"),
         "the service sees only ciphertext"
     );
-    assert!(
-        direct.0.lock().unwrap().is_empty(),
-        "nothing went to a push service directly"
-    );
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     server.stop().await;
 }
 
@@ -1161,14 +1148,16 @@ async fn a_cli_refusal_or_unlinking_closes_the_session_at_once_once_the_server_s
 
 #[tokio::test]
 async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_be_read() {
-    let direct = Arc::new(Recorder::default());
-    let transport = direct.clone();
-    let server = TestServer::start_with(move |config| config.push = Some(transport)).await;
+    let (service, server, _client) = linked_server().await;
     let store = server.server.store();
     let company = store.create_company("Acme").unwrap();
+    let phone = service.add_device("phone");
+    let _remote = open_remote(&service, &phone).await;
     let device = store
-        .connect_session_opened("phone-1", "the-old-computer")
+        .list_devices()
         .unwrap()
+        .into_iter()
+        .find(|d| d.connect_device_id.as_deref() == Some(phone.id.as_str()))
         .unwrap();
     let keys = zerohead_link::testing::TestDevice::new().public_key();
     let b64 = |bytes: &[u8]| {
@@ -1179,8 +1168,6 @@ async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_b
         .upsert_push_subscription(
             &device.id,
             &zerohead_core::PushSubscription {
-                // A public https address the direct sender would take, so a fallback to it
-                // shows (the sender is a fake; nothing is contacted).
                 endpoint: "https://push.example.test/push/phone".into(),
                 keys: zerohead_core::PushSubscriptionKeys {
                     p256dh: b64(&keys),
@@ -1206,10 +1193,8 @@ async fn a_connect_device_notification_is_not_sent_when_the_device_list_cannot_b
         },
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(
-        direct.0.lock().unwrap().is_empty(),
-        "a Connect device's subscription went to the direct sender"
-    );
+    assert!(service.pushes().is_empty());
+    assert!(store.get_setting("vapid_private_b64").unwrap().is_none());
     database
         .execute_batch("ALTER TABLE devices_gone RENAME TO devices;")
         .unwrap();
@@ -1608,7 +1593,6 @@ async fn a_relay_session_may_have_four_connection_tests_running_and_is_served_me
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(Recorder::default())),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

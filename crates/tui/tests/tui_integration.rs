@@ -2,7 +2,6 @@
 //! using `zerohead-fake-agent`, never touching the real data folder or port 4747.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -18,20 +17,12 @@ use zerohead_core::rpc::{
 };
 use zerohead_core::{AdapterKind, AgentTrust, TaskKind, TaskPriority};
 use zerohead_engine::EngineConfig;
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, Server};
 use zerohead_tui::actions::{ApproveFocus, BudgetFocus, ConfirmFocus, Dialog, TaskCreateFocus};
 use zerohead_tui::client::{RpcClient, ServerMessage, TuiCalls};
 use zerohead_tui::state::{
     ActionPostEffect, ActionResult, AgentsState, AppState, ConnectionStatus, KeyAction, StoppedBy,
 };
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 async fn start_test_server() -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
@@ -48,7 +39,6 @@ async fn start_test_server() -> (tempfile::TempDir, Server) {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

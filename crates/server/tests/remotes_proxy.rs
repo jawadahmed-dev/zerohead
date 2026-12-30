@@ -5,12 +5,9 @@ mod common;
 #[path = "../../connectors/tests/openrouter_standin/mod.rs"]
 mod openrouter_standin;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{IncomingFrame, PATIENCE, TestServer, fake_agent};
-use ct_codecs::{Base64UrlSafeNoPadding, Encoder};
 use openrouter_standin::OpenRouterStandin;
 use serde_json::{Value, json};
 use zerohead_core::ErrorCode;
@@ -20,21 +17,11 @@ use zerohead_link::{
     generate_computer_keys, poll_device_login, register_computer, start_device_login,
 };
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{PushMessage, PushTransport};
 
 const ON_THE_COMPUTER: &str = "Do this on the computer itself.";
 const MANAGE_HERE: &str = "Manage remembered computers on the computer itself.";
 const NO_PUSH: &str =
     "Notifications for a remote computer are not supported through a local proxy.";
-
-struct CountingPush(AtomicUsize);
-
-impl PushTransport for CountingPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(201)
-    }
-}
 
 struct Pair {
     service: FakeService,
@@ -42,7 +29,6 @@ struct Pair {
     home_client: common::Client,
     work: TestServer,
     work_client: common::Client,
-    pushes: Arc<CountingPush>,
 }
 
 async fn link_named(service: &FakeService, name: &str) -> StoredLink {
@@ -129,8 +115,6 @@ async fn pair(home_last: bool) -> Pair {
         (first, second)
     };
     let origin = service.url.as_str().trim_end_matches('/').to_owned();
-    let pushes = Arc::new(CountingPush(AtomicUsize::new(0)));
-    let recorded = pushes.clone();
     let home = TestServer::start_unconnected_with({
         let origin = origin.clone();
         move |config| {
@@ -142,7 +126,6 @@ async fn pair(home_last: bool) -> Pair {
     let work = TestServer::start_unconnected_with(move |config| {
         connect_link::save(&config.home, &work_link).unwrap();
         config.connect_url = Some(origin);
-        config.push = Some(recorded);
     })
     .await;
     home.connect_harnesses().await;
@@ -156,7 +139,6 @@ async fn pair(home_last: bool) -> Pair {
         home_client,
         work,
         work_client,
-        pushes,
     }
 }
 
@@ -237,34 +219,6 @@ fn response_ids(frames: &[Value]) -> Vec<String> {
                 .map(str::to_owned)
         })
         .collect()
-}
-
-/// Builds a fresh valid Web Push subscription at runtime (no fixed keys in source).
-fn test_push_subscription() -> Value {
-    use p256::elliptic_curve::sec1::ToSec1Point;
-    let secret = loop {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).unwrap();
-        if let Ok(key) = p256::SecretKey::from_slice(&bytes) {
-            break key;
-        }
-    };
-    let mut auth = [0u8; 16];
-    getrandom::fill(&mut auth).unwrap();
-    let p256dh = Base64UrlSafeNoPadding::encode_to_string(
-        secret.public_key().to_sec1_point(false).as_bytes(),
-    )
-    .unwrap();
-    let auth = Base64UrlSafeNoPadding::encode_to_string(auth).unwrap();
-    json!({
-        "subscription": {
-            "endpoint": "https://push.example.test/sub/work-separation",
-            "keys": {
-                "p256dh": p256dh,
-                "auth": auth,
-            }
-        }
-    })
 }
 
 async fn until_live_channels(
@@ -376,22 +330,6 @@ async fn fill_stalled_proxy(
 async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer() {
     let mut pair = pair(false).await;
     let remote_id = remember(&mut pair).await;
-
-    // Register a real push subscription on Work and prove its push pipeline is live before
-    // running push-worthy events (a failed run and an approval request) on Home through the proxy.
-    pair.work_client
-        .ok("push.subscribe", test_push_subscription())
-        .await;
-    pair.work_client.ok("push.test", json!({})).await;
-    let push_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while pair.pushes.0.load(Ordering::SeqCst) < 1 {
-        assert!(
-            tokio::time::Instant::now() < push_deadline,
-            "Work's own push.test never reached CountingPush"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let pushes_before = pair.pushes.0.load(Ordering::SeqCst);
 
     let (mut proxy, login) = login_remote(&pair.work, &remote_id).await;
     assert_eq!(login["device"]["name"], "Laptop");
@@ -534,8 +472,6 @@ async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer()
         }
     }
     assert!(saw_approval, "Home emitted approval.requested");
-    // Give Work's async push listener a moment in case anything leaked into Work's engine.
-    tokio::time::sleep(Duration::from_millis(150)).await;
 
     assert_eq!(
         pair.work.server.store().list_companies().unwrap().len(),
@@ -546,11 +482,6 @@ async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer()
     assert!(
         !companies.exists() || std::fs::read_dir(&companies).unwrap().next().is_none(),
         "this computer wrote a company database"
-    );
-    assert_eq!(
-        pair.pushes.0.load(Ordering::SeqCst),
-        pushes_before,
-        "a remote failure or approval triggered a local push on Work"
     );
     let work_usage = pair.work_client.ok("usage.windows", json!({})).await;
     assert_eq!(
@@ -604,7 +535,6 @@ async fn a_task_on_the_other_computer_streams_here_and_stays_off_this_computer()
             ErrorCode::Conflict,
             MANAGE_HERE,
         ),
-        ("push.public_key", json!({}), ErrorCode::Conflict, NO_PUSH),
         ("push.subscribe", json!({}), ErrorCode::Conflict, NO_PUSH),
         ("push.unsubscribe", json!({}), ErrorCode::Conflict, NO_PUSH),
         ("push.test", json!({}), ErrorCode::Conflict, NO_PUSH),

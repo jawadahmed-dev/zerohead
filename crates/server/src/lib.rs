@@ -52,7 +52,6 @@ pub use instance_settings::{
     CONTINUE_AFTER_TIME_LIMIT_SETTING, MAX_RUNS_SETTING, MaxRunsOverride, RUN_MINUTES_SETTING,
     RUNS_PER_HOUR_SETTING, RunTimeoutOverride, RunsPerHourOverride, StartupOverride,
 };
-pub use push::{PushMessage, PushTransport};
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -109,9 +108,6 @@ pub struct Config {
     /// Explicit `--run-timeout-s` / `ZEROHEAD_RUN_TIMEOUT_S` override from the CLI, in seconds. Wins
     /// over any saved `run_minutes` setting for this process.
     pub run_timeout_override: Option<RunTimeoutOverride>,
-    /// Where push messages go. `None` uses the built-in HTTPS sender, which runs only when a
-    /// subscription exists.
-    pub push: Option<Arc<dyn PushTransport>>,
     /// The Connect service the app offers to link this computer to when the owner pairs a device
     /// from the app (`ZEROHEAD_CONNECT_URL`). `None`: [`DEFAULT_CONNECT_URL`].
     pub connect_url: Option<String>,
@@ -161,7 +157,6 @@ pub(crate) struct AppState {
     pub unauthenticated_sockets: Arc<AtomicUsize>,
     pub tracker_deliveries: Arc<Mutex<Vec<std::time::Instant>>>,
     pub pairing_failures: Arc<Mutex<PairingFailures>>,
-    pub push: Arc<dyn PushTransport>,
     /// Outside servers (connectors) and the key that seals their credentials.
     pub connectors: Arc<connectors::ConnectorRuntime>,
     /// Sign-ins to an app on their way, and the locks that keep them signed in (`plan/52`).
@@ -591,10 +586,6 @@ impl Server {
         // A server that just updated starts no run until the update says it is done. Decided
         // before the scheduler starts, so not even the first pass can claim a wakeup.
         let on_trial = updates.on_start()?;
-        let push = config
-            .push
-            .clone()
-            .unwrap_or_else(|| Arc::new(push::UreqPush) as Arc<dyn PushTransport>);
 
         let openrouter =
             Arc::new(openrouter::OpenRouterRuntime::new().map_err(ServerError::Connectors)?);
@@ -618,7 +609,6 @@ impl Server {
             engine,
             revoked: broadcast::channel(16).0,
             shutdown,
-            push,
             connectors,
             app_sign_ins: Arc::new(app_sign_in::AppSignIns::new()),
             composio,

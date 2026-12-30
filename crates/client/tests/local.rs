@@ -2,20 +2,11 @@
 //! real data folder or port 4747.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use zerohead_client::{ClientError, RpcClient, auth};
 use zerohead_engine::EngineConfig;
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 async fn start_test_server() -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
@@ -32,7 +23,6 @@ async fn start_test_server() -> (tempfile::TempDir, Server) {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

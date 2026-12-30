@@ -4,7 +4,6 @@ mod common;
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{HoldingAdapter, TestServer, next_run, post};
@@ -15,18 +14,10 @@ use zerohead_core::{
 };
 use zerohead_engine::EngineConfig;
 use zerohead_server::{
-    Config, MAX_RUNS_SETTING, MaxRunsOverride, PushMessage, PushTransport, RUNS_PER_HOUR_SETTING,
-    RunTimeoutOverride, RunsPerHourOverride, Server,
+    Config, MAX_RUNS_SETTING, MaxRunsOverride, RUNS_PER_HOUR_SETTING, RunTimeoutOverride,
+    RunsPerHourOverride, Server,
 };
 use zerohead_store::Store;
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 fn config_for(home: &Path, override_value: Option<MaxRunsOverride>) -> Config {
     Config {
@@ -42,7 +33,6 @@ fn config_for(home: &Path, override_value: Option<MaxRunsOverride>) -> Config {
         max_runs_override: override_value,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         harness: zerohead_server::harness::HarnessOptions {

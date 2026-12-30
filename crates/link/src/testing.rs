@@ -191,6 +191,7 @@ impl TestChannel {
 pub struct RecordedPush {
     pub device_id: String,
     pub ciphertext: Vec<u8>,
+    pub ttl: u64,
 }
 
 /// One device registered to the stand-in's account.
@@ -367,6 +368,8 @@ struct Inner {
     generation: AtomicU32,
     next_conn: AtomicU32,
     pushes: Mutex<Vec<RecordedPush>>,
+    push_failure: Mutex<Option<u16>>,
+    pause_push: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     /// Sign-ins to an app that wait for the browser: the hash of the state, and whose it is.
     app_sign_ins: Mutex<HashMap<String, String>>,
     /// When each message from the computer's relay socket arrived, to check its rate.
@@ -455,7 +458,9 @@ impl FakeService {
             generation: AtomicU32::new(0),
             next_conn: AtomicU32::new(1),
             app_sign_ins: Mutex::new(HashMap::new()),
-            pushes: Mutex::new(Vec::new()),
+            pushes: Mutex::default(),
+            push_failure: Mutex::default(),
+            pause_push: Mutex::default(),
             computer_frames: Mutex::new(Vec::new()),
             device_frames: Mutex::new(Vec::new()),
             close_positions: Mutex::new(HashMap::new()),
@@ -695,6 +700,15 @@ impl FakeService {
             .is_some_and(|c| c.socket.is_some())
     }
 
+    pub fn fail_push(&self, status: u16) {
+        *self.inner.push_failure.lock().unwrap() = Some(status);
+    }
+    pub fn pause_push(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (seen, entered) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        *self.inner.pause_push.lock().unwrap() = Some((seen, wait));
+        (entered, release)
+    }
     pub fn pushes(&self) -> Vec<RecordedPush> {
         self.inner.pushes.lock().unwrap().clone()
     }
@@ -1445,7 +1459,23 @@ async fn push_send(
     inner.pushes.lock().unwrap().push(RecordedPush {
         device_id,
         ciphertext,
+        ttl: body["ttl"].as_u64().unwrap_or_default(),
     });
+    let pause = inner.pause_push.lock().unwrap().take();
+    if let Some((seen, wait)) = pause {
+        let _ = seen.send(());
+        let _ = wait.await;
+    }
+    if let Some(status) = *inner.push_failure.lock().unwrap() {
+        return error(
+            StatusCode::from_u16(status).unwrap(),
+            if status == 502 {
+                "push_delivery_failed"
+            } else {
+                "push_subscription_gone"
+            },
+        );
+    }
     Json(json!({"delivered": true, "status": 201})).into_response()
 }
 

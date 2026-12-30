@@ -341,18 +341,10 @@ mod tests {
 
     use zerohead_core::rpc::{CompaniesListResult, Empty};
     use zerohead_engine::EngineConfig;
-    use zerohead_server::{Config, PushMessage, PushTransport, Server};
+    use zerohead_server::{Config, Server};
 
     use super::*;
     use crate::computers::{open_computer, state_for};
-
-    struct NoPush;
-
-    impl PushTransport for NoPush {
-        fn send(&self, _: &PushMessage) -> Result<u16, String> {
-            Err("tests do not contact push services".into())
-        }
-    }
 
     /// A real server in a temporary home on a free port, and a session showing it.
     async fn session() -> (tempfile::TempDir, Server, Session, AppState) {
@@ -370,7 +362,6 @@ mod tests {
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: Some(Arc::new(NoPush)),
             connect_url: None,
             update: Default::default(),
             telemetry: Default::default(),

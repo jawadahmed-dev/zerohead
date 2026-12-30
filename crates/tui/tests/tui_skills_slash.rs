@@ -2,7 +2,6 @@
 //! against a real local `zerohead_server::Server` over WebSocket.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use zerohead_core::harness::EffortLevel;
@@ -14,7 +13,7 @@ use zerohead_core::{
     StandaloneChatSendParams,
 };
 use zerohead_engine::EngineConfig;
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, Server};
 use zerohead_tui::client::{RpcClient, TuiCalls};
 use zerohead_tui::skills::{
     PERSONAL_SKILLS_API_LEVEL, SkillEditor, SkillsCall, SkillsResult, SkillsState, StorageTarget,
@@ -24,14 +23,6 @@ use zerohead_tui::slash::{
     CatalogKey, SLASH_DISPATCH_API_LEVEL, SlashCall, SlashResult, SlashTarget,
     execute as execute_slash,
 };
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 async fn start_test_server() -> (tempfile::TempDir, Server) {
     let dir = tempfile::tempdir().unwrap();
@@ -48,7 +39,6 @@ async fn start_test_server() -> (tempfile::TempDir, Server) {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

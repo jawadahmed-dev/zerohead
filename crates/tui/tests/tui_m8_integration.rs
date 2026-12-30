@@ -6,7 +6,6 @@
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -25,7 +24,7 @@ use zerohead_link::{
     register_computer, start_device_login,
 };
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, Server};
 use zerohead_tui::browse::Call;
 use zerohead_tui::client::{RpcClient, TuiCalls};
 use zerohead_tui::computers::{OpenError, Opened, open_computer, state_for};
@@ -34,14 +33,6 @@ use zerohead_tui::settings::{ComputersCall, ON_THE_COMPUTER, SettingsCall};
 use zerohead_tui::state::{ActionPostEffect, ActionResult, AppState, KeyAction, Screen};
 use zerohead_tui::theme::ColorMode;
 use zerohead_tui::updates::UpdateCall;
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 struct Node {
     server: Server,
@@ -96,7 +87,6 @@ async fn start_node(connect: Option<(&str, StoredLink)>) -> Node {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url,
         update: Default::default(),
         telemetry: Default::default(),

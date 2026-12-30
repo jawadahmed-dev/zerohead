@@ -572,7 +572,6 @@ fn run() -> Result<()> {
                 max_runs_override,
                 runs_per_hour_override,
                 run_timeout_override,
-                push: None,
                 connect_url,
                 update: update::server_options(cfg!(feature = "updater"), service),
                 harness: Default::default(),

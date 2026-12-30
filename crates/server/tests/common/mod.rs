@@ -22,18 +22,8 @@ use zerohead_core::{
 };
 use zerohead_engine::EngineConfig;
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
+use zerohead_server::{Config, Server};
 use zerohead_store::{CompanyDb, RunFinish};
-
-/// The push sender every test server starts with, so no test can reach a real push service.
-/// A test that looks at pushes puts its own recorder in `Config::push`.
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
 
 /// No test should ever wait longer than this for anything.
 pub const PATIENCE: Duration = Duration::from_secs(30);
@@ -92,7 +82,6 @@ impl TestServer {
             max_runs_override: None,
             runs_per_hour_override: None,
             run_timeout_override: None,
-            push: Some(Arc::new(NoPush)),
             connect_url: None,
             update: Default::default(),
             harness: zerohead_server::harness::HarnessOptions {

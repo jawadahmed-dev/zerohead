@@ -1,4 +1,4 @@
-//! Costs, budgets, usage windows, approvals, and web push over the client protocol.
+//! Costs, budgets, usage windows, approvals, and phone push over the client protocol.
 
 mod common;
 
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use zerohead_core::{AdapterKind, RunEvent, RunOutcome, now_ms};
 use zerohead_runner::{AgentAdapter, CancelHandle, RunHandle, RunSpec, RunnerError};
-use zerohead_server::{Config, PushMessage, PushTransport};
+use zerohead_server::Config;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -25,31 +25,6 @@ enum Script {
 struct Scripts {
     queue: Mutex<VecDeque<Script>>,
     specs: mpsc::UnboundedSender<RunSpec>,
-}
-
-struct Recorder {
-    sent: Mutex<Vec<PushMessage>>,
-    result: Mutex<Result<u16, String>>,
-}
-
-impl Recorder {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            sent: Mutex::default(),
-            result: Mutex::new(Ok(201)),
-        })
-    }
-
-    fn sent(&self) -> Vec<PushMessage> {
-        self.sent.lock().unwrap().clone()
-    }
-}
-
-impl PushTransport for Recorder {
-    fn send(&self, message: &PushMessage) -> Result<u16, String> {
-        self.sent.lock().unwrap().push(message.clone());
-        self.result.lock().unwrap().clone()
-    }
 }
 
 #[async_trait]
@@ -123,7 +98,7 @@ struct Rig {
     client: Client,
     scripts: Arc<Scripts>,
     specs: mpsc::UnboundedReceiver<RunSpec>,
-    recorder: Arc<Recorder>,
+    recorder: common::relay::Relayed,
     company_id: String,
 }
 
@@ -133,18 +108,16 @@ async fn rig() -> Rig {
         queue: Mutex::default(),
         specs: specs_tx,
     });
-    let recorder = Recorder::new();
     let scripts_for_server = scripts.clone();
-    let push = recorder.clone();
     let server = TestServer::start_with(move |config: &mut Config| {
         config.engine.max_runs = 4;
         config.engine.runs_per_hour = 100;
-        config.push = Some(push);
         config.engine.adapters =
             Arc::new(move |_| Ok(scripts_for_server.clone() as Arc<dyn AgentAdapter>));
     })
     .await;
     let mut client = server.client().await;
+    let recorder = common::relay::Relayed::open(&server).await;
     let company_id = client.ok("companies.create", json!({"name": "Acme"})).await["company"]["id"]
         .as_str()
         .unwrap()
@@ -218,17 +191,12 @@ async fn wait_for(what: &str, mut check: impl AsyncFnMut() -> bool) {
 async fn the_owner_api_reports_costs_budgets_and_usage() {
     let mut rig = rig().await;
     let (secret, p256dh, auth) = push_keys();
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth),
         )
         .await;
-    let public_key = rig.client.ok("push.public_key", json!({})).await["public_key"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(b64_decode(&public_key).len(), 65);
 
     rig.enqueue(Script::Play(success(vec![RunEvent::Usage {
         input_tokens: 11,
@@ -383,7 +351,7 @@ async fn the_owner_api_reports_costs_budgets_and_usage() {
     })
     .await;
 
-    rig.client.ok("push.test", json!({})).await;
+    rig.recorder.ok("push.test", json!({})).await;
     let test_push = wait_push(&rig.recorder, &secret, b"0123456789abcdef", "Test").await;
     assert_eq!(test_push["notification"]["navigate"], "/");
     rig.server.stop().await;
@@ -578,25 +546,24 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
     let mut rig = rig().await;
     let (secret, p256dh, auth_key) = push_keys();
     let auth = b"0123456789abcdef";
-    assert_eq!(rig.client.fails("push.test", json!({})).await, "invalid");
+    assert_eq!(rig.recorder.fails("push.test", json!({})).await, "invalid");
     assert_eq!(
         rig.client
             .fails(
                 "push.subscribe",
-                subscription("http://push.example.com/sub/1", &p256dh, &auth_key)
+                subscription("https://push.example.com/sub/1", &p256dh, &auth_key)
             )
             .await,
         "invalid"
     );
     for endpoint in [
-        "HTTP://push.example.com/sub/1",
         "ftp://push.example.com/sub/1",
         "javascript:alert(1)",
         "https://",
         "",
     ] {
         assert_eq!(
-            rig.client
+            rig.recorder
                 .fails("push.subscribe", subscription(endpoint, &p256dh, &auth_key))
                 .await,
             "invalid",
@@ -605,7 +572,7 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
     }
     for keys in [("not a key", auth_key.as_str()), (p256dh.as_str(), "")] {
         assert_eq!(
-            rig.client
+            rig.recorder
                 .fails(
                     "push.subscribe",
                     subscription("https://push.example.com/sub/1", keys.0, keys.1)
@@ -624,40 +591,28 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
             .is_empty(),
         "refused subscriptions are not stored"
     );
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
         )
         .await;
-    rig.client.ok("push.test", json!({})).await;
+    rig.recorder.ok("push.test", json!({})).await;
     let test_push = wait_push(&rig.recorder, &secret, auth, "Test").await;
     assert_eq!(test_push["web_push"], 8030);
     assert_eq!(test_push["notification"]["body"], "Push is working.");
     assert_eq!(test_push["notification"]["navigate"], "/");
-    let message = rig.recorder.sent().into_iter().next().unwrap();
+    let message = rig.recorder.service.pushes().into_iter().next().unwrap();
     assert_eq!(message.ttl, 86_400);
-    assert!(
-        message
-            .headers
-            .iter()
-            .any(|(name, value)| name == "TTL" && value == "86400")
-    );
-    assert!(
-        message
-            .headers
-            .iter()
-            .any(|(name, value)| name == "Content-Encoding" && value == "aes128gcm")
-    );
 
-    rig.client
+    rig.recorder
         .ok(
             "push.unsubscribe",
             json!({"endpoint": "https://push.example.com/sub/1"}),
         )
         .await;
-    assert_eq!(rig.client.fails("push.test", json!({})).await, "invalid");
-    rig.client
+    assert_eq!(rig.recorder.fails("push.test", json!({})).await, "invalid");
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
@@ -805,10 +760,10 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
         .store()
         .upsert_usage_window(AdapterKind::ClaudeCode, "seven_day", 10.0, None, now_ms())
         .unwrap();
-    let before_clear = rig.recorder.sent().len();
+    let before_clear = rig.recorder.service.pushes().len();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
-        rig.recorder.sent().len(),
+        rig.recorder.service.pushes().len(),
         before_clear,
         "clearing a usage limit does not push"
     );
@@ -842,7 +797,7 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
         approval["notification"]["navigate"],
         format!("/approvals/{approval_id}")
     );
-    let before_decide = rig.recorder.sent().len();
+    let before_decide = rig.recorder.service.pushes().len();
     rig.client
         .ok(
             "approvals.decide",
@@ -856,7 +811,7 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
         .await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
-        rig.recorder.sent().len(),
+        rig.recorder.service.pushes().len(),
         before_decide,
         "deciding does not push"
     );
@@ -875,15 +830,15 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
             "one message for {title}"
         );
     }
-    let total = rig.recorder.sent().len();
+    let total = rig.recorder.service.pushes().len();
     assert_eq!(
         count_title(&rig.recorder, &secret, auth, "Test") + 5,
         total,
         "nothing else was sent"
     );
 
-    *rig.recorder.result.lock().unwrap() = Ok(410);
-    rig.client.ok("push.test", json!({})).await;
+    rig.recorder.service.fail_push(410);
+    rig.recorder.ok("push.test", json!({})).await;
     wait_for("410 deletes the subscription", async || {
         rig.server
             .server
@@ -893,16 +848,16 @@ async fn push_follows_each_trigger_and_drops_a_gone_subscription() {
             .is_empty()
     })
     .await;
-    assert_eq!(rig.client.fails("push.test", json!({})).await, "invalid");
+    assert_eq!(rig.recorder.fails("push.test", json!({})).await, "invalid");
 
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
         )
         .await;
-    *rig.recorder.result.lock().unwrap() = Err("push service down".into());
-    rig.client.ok("push.test", json!({})).await;
+    rig.recorder.service.fail_push(502);
+    rig.recorder.ok("push.test", json!({})).await;
     assert_eq!(
         rig.server
             .server
@@ -943,18 +898,28 @@ fn push_keys() -> (p256::SecretKey, String, String) {
     (secret, p256dh, auth)
 }
 
-fn messages(recorder: &Recorder, secret: &p256::SecretKey, auth: &[u8]) -> Vec<Value> {
+fn messages(
+    recorder: &common::relay::Relayed,
+    secret: &p256::SecretKey,
+    auth: &[u8],
+) -> Vec<Value> {
     recorder
-        .sent()
+        .service
+        .pushes()
         .iter()
         .map(|message| {
-            let plain = decrypt(&message.body, secret, auth);
+            let plain = decrypt(&message.ciphertext, secret, auth);
             serde_json::from_slice(&plain).unwrap()
         })
         .collect()
 }
 
-fn count_title(recorder: &Recorder, secret: &p256::SecretKey, auth: &[u8], title: &str) -> usize {
+fn count_title(
+    recorder: &common::relay::Relayed,
+    secret: &p256::SecretKey,
+    auth: &[u8],
+    title: &str,
+) -> usize {
     messages(recorder, secret, auth)
         .iter()
         .filter(|message| message["notification"]["title"] == title)
@@ -962,7 +927,7 @@ fn count_title(recorder: &Recorder, secret: &p256::SecretKey, auth: &[u8], title
 }
 
 async fn wait_push(
-    recorder: &Recorder,
+    recorder: &common::relay::Relayed,
     secret: &p256::SecretKey,
     auth: &[u8],
     title: &str,
@@ -1030,14 +995,11 @@ fn b64_decode(text: &str) -> Vec<u8> {
 async fn subscriptions_belong_to_a_device_and_a_404_drops_one() {
     let mut rig = rig().await;
     let (_, p256dh, auth_key) = push_keys();
-    let mut phone = rig.server.connect().await;
-    let token = rig.server.pair("Phone").await;
-    phone.ok("auth.login", json!({"token": token})).await;
-    let mut laptop = rig.server.connect().await;
-    let laptop_token = rig.server.pair("Laptop").await;
-    laptop
-        .ok("auth.login", json!({"token": laptop_token}))
-        .await;
+    let service = &rig.recorder.service;
+    let ph = service.add_device("Phone");
+    let lap = service.add_device("Laptop");
+    let mut phone = common::relay::Remote::new(service.connect(&ph));
+    let mut laptop = common::relay::Remote::new(service.connect(&lap));
     laptop
         .ok(
             "push.subscribe",
@@ -1056,14 +1018,15 @@ async fn subscriptions_belong_to_a_device_and_a_404_drops_one() {
     // A test push reaches only the device that asked.
     phone.ok("push.test", json!({})).await;
     wait_for("the phone is pushed", async || {
-        !rig.recorder.sent().is_empty()
+        !rig.recorder.service.pushes().is_empty()
     })
     .await;
     assert!(
         rig.recorder
-            .sent()
+            .service
+            .pushes()
             .iter()
-            .all(|message| message.endpoint == "https://push.example.com/phone")
+            .all(|message| message.device_id == ph.id)
     );
 
     // Unsubscribing without an endpoint drops this device's subscriptions only.
@@ -1073,28 +1036,27 @@ async fn subscriptions_belong_to_a_device_and_a_404_drops_one() {
     assert_eq!(left[0].endpoint, "https://push.example.com/laptop");
 
     // Revoking a device removes its subscriptions.
-    let devices = laptop.ok("devices.list", json!({})).await;
-    let laptop_id = devices["devices"]
-        .as_array()
+    let laptop_id = store
+        .list_devices()
         .unwrap()
-        .iter()
-        .find(|device| device["name"] == "Laptop")
-        .map(|device| device["id"].clone())
-        .expect("the laptop is listed");
+        .into_iter()
+        .find(|d| d.connect_device_id.as_deref() == Some(lap.id.as_str()))
+        .unwrap()
+        .id;
     rig.client
         .ok("devices.revoke", json!({"device_id": laptop_id}))
         .await;
     assert!(store.list_push_subscriptions().unwrap().is_empty());
 
     // A push service that reports a subscription gone with 404 also drops it.
-    *rig.recorder.result.lock().unwrap() = Ok(404);
-    rig.client
+    rig.recorder.service.fail_push(404);
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/admin", &p256dh, &auth_key),
         )
         .await;
-    rig.client.ok("push.test", json!({})).await;
+    rig.recorder.ok("push.test", json!({})).await;
     wait_for("404 deletes the subscription", async || {
         store.list_push_subscriptions().unwrap().is_empty()
     })
@@ -1281,103 +1243,11 @@ async fn deciding_wakes_the_agent_once_and_the_decision_reaches_its_prompt() {
     rig.server.stop().await;
 }
 
-// ---- Fix round 1 ----
-
-/// Verifies an ES256 JWT and returns its claims.
-fn verify_vapid(authorization: &str, public_key: &[u8]) -> Value {
-    use p256::ecdsa::signature::Verifier;
-    use p256::ecdsa::{Signature, VerifyingKey};
-    let rest = authorization
-        .strip_prefix("vapid ")
-        .unwrap_or_else(|| panic!("not a vapid header: {authorization}"));
-    let mut token = None;
-    let mut key = None;
-    for part in rest.split(',') {
-        let part = part.trim();
-        if let Some(value) = part.strip_prefix("t=") {
-            token = Some(value);
-        }
-        if let Some(value) = part.strip_prefix("k=") {
-            key = Some(value);
-        }
-    }
-    let token = token.expect("the header carries a token");
-    assert_eq!(
-        b64_decode(key.expect("the header carries a key")),
-        public_key,
-        "k is the server's public key"
-    );
-    let parts: Vec<&str> = token.split('.').collect();
-    assert_eq!(parts.len(), 3, "{token}");
-    let header: Value = serde_json::from_slice(&b64_decode(parts[0])).unwrap();
-    assert_eq!(header["alg"], "ES256");
-    let claims: Value = serde_json::from_slice(&b64_decode(parts[1])).unwrap();
-    let signature = Signature::from_slice(&b64_decode(parts[2])).unwrap();
-    let verifying = VerifyingKey::from_sec1_bytes(public_key).unwrap();
-    verifying
-        .verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &signature)
-        .expect("the signature verifies against the server's public key");
-    claims
-}
-
-#[tokio::test]
-async fn a_push_carries_a_vapid_signature_that_verifies_against_the_servers_key() {
-    let mut rig = rig().await;
-    let (_, p256dh, auth_key) = push_keys();
-    rig.client
-        .ok(
-            "push.subscribe",
-            subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
-        )
-        .await;
-    rig.client.ok("push.test", json!({})).await;
-    wait_for("the test push", async || !rig.recorder.sent().is_empty()).await;
-    let public_key = b64_decode(
-        rig.client.ok("push.public_key", json!({})).await["public_key"]
-            .as_str()
-            .unwrap(),
-    );
-    let message = rig.recorder.sent().remove(0);
-    let (_, authorization) = message
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .expect("an Authorization header");
-    let claims = verify_vapid(authorization, &public_key);
-    assert_eq!(claims["aud"], "https://push.example.com");
-    assert!(claims["exp"].as_i64().unwrap() > now_ms() / 1000);
-    assert!(claims["sub"].as_str().unwrap().starts_with("mailto:"));
-    rig.server.stop().await;
-}
-
-/// A transport that takes its time, so a reply that waits for it shows.
-struct Slow {
-    started: Mutex<u32>,
-    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
-}
-
-impl PushTransport for Slow {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        *self.started.lock().unwrap() += 1;
-        let release = self.release.lock().unwrap().take().expect("one send");
-        release
-            .recv_timeout(Duration::from_secs(5))
-            .expect("push.test did not release the waiting send");
-        Ok(201)
-    }
-}
-
 #[tokio::test]
 async fn push_test_answers_once_the_send_is_queued() {
-    let (release, wait) = std::sync::mpsc::sync_channel(0);
-    let slow = Arc::new(Slow {
-        started: Mutex::new(0),
-        release: Mutex::new(Some(wait)),
-    });
-    let transport = slow.clone();
-    let server =
-        TestServer::start_with(move |config: &mut Config| config.push = Some(transport)).await;
-    let mut client = server.client().await;
+    let server = TestServer::start().await;
+    let mut client = common::relay::Relayed::open(&server).await;
+    let (started, release) = client.service.pause_push();
     let (_, p256dh, auth_key) = push_keys();
     client
         .ok(
@@ -1392,7 +1262,10 @@ async fn push_test_answers_once_the_send_is_queued() {
         "the reply waited for the push service: {:?}",
         asked.elapsed()
     );
-    wait_for("the send", async || *slow.started.lock().unwrap() == 1).await;
+    tokio::time::timeout(PATIENCE, started)
+        .await
+        .unwrap()
+        .unwrap();
     release.send(()).expect("the send stopped waiting too soon");
     server.stop().await;
 }
@@ -1401,13 +1274,13 @@ async fn push_test_answers_once_the_send_is_queued() {
 async fn a_failing_push_service_does_not_fail_an_approval_request() {
     let mut rig = rig().await;
     let (secret, p256dh, auth_key) = push_keys();
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
         )
         .await;
-    *rig.recorder.result.lock().unwrap() = Err("push service down".into());
+    rig.recorder.service.fail_push(502);
     rig.enqueue(Script::Hold);
     let ada = rig.agent("Ada").await;
     rig.client
@@ -1428,7 +1301,7 @@ async fn a_failing_push_service_does_not_fail_an_approval_request() {
         .expect("the request succeeds although the push cannot be delivered");
     assert!(reply.contains("Approval ID:"), "{reply}");
     wait_for("the push was tried", async || {
-        !rig.recorder.sent().is_empty()
+        !rig.recorder.service.pushes().is_empty()
     })
     .await;
     let pending = rig
@@ -1522,7 +1395,7 @@ async fn a_spend_fault_is_reported_pushed_once_and_acknowledged_by_the_owner() {
     let mut rig = rig().await;
     let (secret, p256dh, auth_key) = push_keys();
     let auth = b"0123456789abcdef";
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/1", &p256dh, &auth_key),
@@ -1893,7 +1766,7 @@ async fn lowering_a_budget_below_spend_sends_incident_event_and_push_at_once() {
     let mut rig = rig().await;
     let (secret, p256dh, auth_key) = push_keys();
     let auth = b"0123456789abcdef";
-    rig.client
+    rig.recorder
         .ok(
             "push.subscribe",
             subscription("https://push.example.com/sub/lower", &p256dh, &auth_key),

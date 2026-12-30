@@ -7,7 +7,6 @@ mod common;
 mod standin;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Client, HoldingAdapter, PATIENCE, TestServer, fake_agent, next_run, post};
@@ -17,15 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use zerohead_connectors::Limits;
 use zerohead_engine::EngineConfig;
 use zerohead_runner::RunSpec;
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 const SECRET: &str = "tok_Zq81Vw7LmNx40Pk2";
 const OTHER_SECRET: &str = "tok_Hd55Gs9TrYb73Jc6";
@@ -50,7 +41,6 @@ fn config_with(dir: &tempfile::TempDir, run_timeout: Duration) -> Config {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

@@ -8,7 +8,6 @@ mod common;
 mod composio_standin;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Client, HoldingAdapter, PATIENCE, next_run};
@@ -24,15 +23,7 @@ use zerohead_link::{
 };
 use zerohead_runner::RunSpec;
 use zerohead_server::connect_link::{self, StoredLink};
-use zerohead_server::{Config, PushMessage, PushTransport, Server};
-
-struct NoPush;
-
-impl PushTransport for NoPush {
-    fn send(&self, _: &PushMessage) -> Result<u16, String> {
-        Err("tests do not contact push services".into())
-    }
-}
+use zerohead_server::{Config, Server};
 
 fn made_up_key() -> String {
     ["made", "up", "composio", "trigger", "key", "777"].join("-")
@@ -74,7 +65,6 @@ fn config(home: &std::path::Path) -> Config {
         max_runs_override: None,
         runs_per_hour_override: None,
         run_timeout_override: None,
-        push: Some(Arc::new(NoPush)),
         connect_url: None,
         update: Default::default(),
         telemetry: Default::default(),

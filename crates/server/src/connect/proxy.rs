@@ -476,9 +476,8 @@ fn blocked(method: &str) -> Option<(ErrorCode, &'static str)> {
             ErrorCode::Conflict,
             "Manage remembered computers on the computer itself.",
         )),
-        "push.public_key" | "push.subscribe" | "push.unsubscribe" | "push.test"
-        | "push.set_live" | "notices.listen" | "notices.status" | "notices.update"
-        | "notices.test" => Some((
+        "push.subscribe" | "push.unsubscribe" | "push.test" | "push.set_live"
+        | "notices.listen" | "notices.status" | "notices.update" | "notices.test" => Some((
             ErrorCode::Conflict,
             "Notifications for a remote computer are not supported through a local proxy.",
         )),
@@ -693,7 +692,7 @@ mod tests {
         let login = blocked_answer(r#"{"id":"9","method":"auth.login","params":{}}"#).unwrap();
         assert!(login.contains("already logged in"));
         assert!(login.contains(r#""id":"9""#));
-        let push = blocked_answer(r#"{"id":"2","method":"push.public_key","params":{}}"#).unwrap();
+        let push = blocked_answer(r#"{"id":"2","method":"push.test","params":{}}"#).unwrap();
         assert!(push.contains("not supported through a local proxy"));
         assert!(blocked_answer(r#"{"id":"3","method":"companies.list","params":{}}"#).is_none());
         assert!(blocked_answer("not json").is_none());
