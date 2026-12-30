@@ -7,9 +7,9 @@ Written on 2026-12-30. **Nothing here is approved by being written down: the own
 | | Who | Done |
 |---|---|---|
 | The owner tries the new app on Windows with a copy of his company | Owner | 2026-12-30: "looks good". One company with 23 agents and 635 tasks came over from 0.41.0, on hold, with no run. Windows Hello protects the key |
-| He sees one agent work in it | Owner | |
-| Start time and memory on a real Mac, Touch ID, the unsigned app after a download | Somebody with a Mac | GitHub's Mac: 5.4 s until Today (the old app 6.5 s), the first start 14.5 s. The limit is 3 s |
-| The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Somebody with an Android phone | |
+| He sees one agent work in it | Owner | Skipped by him on 2026-12-30 |
+| Start time and memory on a real Mac, Touch ID, the unsigned app after a download | Owner, on his Mac, which has the older app. With "zerohead trial" from `feature/trial-devices` beside it | GitHub's Mac: 5.4 s until Today (the old app 6.5 s), the first start 14.5 s. The limit is 3 s |
+| The phone app on a real Android phone: sign in, approve a device, open a page of an agent once | Owner, on his phone, which has today's app. With "zerohead trial" beside it | |
 | The rules for the list of devices read by somebody who knows encryption (`PROTOCOL.md` §17, §18) | If possible | |
 | Google sign-in | Owner, can come later | Off until its two settings are there (`connect/README.md`), then `google: true` in `site/content/connect.yml` |
 
