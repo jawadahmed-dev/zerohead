@@ -13,7 +13,6 @@ name: Release Android
 on:
   push:
     branches: [main]
-    paths: ["mobile/gradle.properties", ".github/workflows/release-android.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -21,99 +20,111 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  build:
-    name: Build
+  plan:
+    name: Check Android version and stage
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.stage.outputs.android }}
+      run: ${{ steps.stage.outputs.run }}
+      files: ${{ steps.stage.outputs.files }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
+        with: &scripts
           persist-credentials: false
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - id: version
-        run: sed -n 's/^zerohead.version=/version=/p' mobile/gradle.properties >> "$GITHUB_OUTPUT"
-
-      # Without it the app would have no notifications, so nothing is published then.
-      - name: The Firebase project of the notifications
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/actions/
+            /Cargo.toml
+            /mobile/gradle.properties
+      - id: paths
+        if: github.event_name == 'push'
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          test -n "$GOOGLE_SERVICES_JSON"
-          printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/androidApp/google-services.json
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 scripts/release_deploy.py android
+      - id: stage
+        if: github.event_name == 'workflow_dispatch' || steps.paths.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_stage.py select
 
-      - name: Build
-        working-directory: mobile
-        run: ./gradlew :androidApp:assembleRelease
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: android-unsigned
-          path: mobile/androidApp/build/outputs/apk/release/androidApp-release-unsigned.apk
-          if-no-files-found: error
-          retention-days: 7
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.version != '' && !needs.plan.outputs.run
+    uses: ./.github/workflows/android-build.yml
+    secrets:
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
 
   sign:
     name: Sign
-    needs: build
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run || needs.build.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.plan.outputs.version }}
       # The certificate of the app's key. Another one would lock everybody out of updates.
       CERTIFICATE: ff23e3620e58de3dda9811e919bd30b11c9bc8d530ccb85ef5fe2efdba17a48c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+        with: *scripts
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: ./.github/actions/release-input
         with:
           name: android-unsigned
+          run: ${{ needs.plan.outputs.run }}
+          files: ${{ needs.plan.outputs.files }}
+          path: unsigned
 
       - name: Sign
         env:
           ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: scripts/release-android.sh androidApp-release-unsigned.apk dist
+        run: scripts/release-android.sh unsigned/androidApp-release-unsigned.apk dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-release
+          overwrite: true
+          compression-level: 0
           path: dist
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Upload
-    needs: [build, sign]
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
+        with: *scripts
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: android-release
           path: dist
 
+      - name: Wait for this commit's live checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: timeout 600 python3 scripts/release_deploy.py wait || { echo '::error::Deployment gate failed or timed out. Android was not published.'; exit 1; }
+
       - name: Upload
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/release-upload.sh dist "$VERSION" android

@@ -83,7 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: The release plan
-        run: scripts/test-release-plan.sh
+        run: scripts/test-release-plan.sh && python3 scripts/test-release-stage.py
 
       - name: The release upload rules
         run: scripts/test-release-upload.sh

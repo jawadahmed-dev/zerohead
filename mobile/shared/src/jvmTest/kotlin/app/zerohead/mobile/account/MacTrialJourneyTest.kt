@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -19,6 +21,7 @@ import app.zerohead.mobile.data.ChatMediaApi
 import app.zerohead.mobile.data.agents
 import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.Stage
+import app.zerohead.mobile.lib.text
 import app.zerohead.mobile.rpc.ConnectionState
 import app.zerohead.mobile.shared.offlinePage
 import app.zerohead.mobile.removal.DesktopComputer
@@ -98,8 +101,12 @@ class MacTrialJourneyTest {
                         until("the sample agent") { ui.onAllNodes(ada).fetchSemanticsNodes().isNotEmpty() }
                         ui.onAllNodes(ada).onFirst().performSemanticsAction(SemanticsActions.OnClick)
                         shows("The morning orders")
-                        next("Open in browser")
-                        until("page opened") { enabled("Open in browser") }
+                        // The newest card is the lowest one, below the calculator and the page that hangs.
+                        val opens = hasText("Open in browser") and hasClickAction()
+                        fun orders() = ui.onAllNodes(opens).let { all -> all[all.fetchSemanticsNodes().withIndex().maxBy { it.value.boundsInRoot.top }.index] }
+                        until("its button") { ui.onAllNodes(opens).fetchSemanticsNodes().isNotEmpty() }
+                        orders().performSemanticsAction(SemanticsActions.OnClick)
+                        until("page opened") { SemanticsProperties.Disabled !in orders().fetchSemanticsNode().config }
                         pressFirst("Settings")
                         shows("App memory:")
                         assertTrue(Files.exists(trial.bin.resolve("zerohead")))
@@ -161,7 +168,7 @@ class MacTrialJourneyTest {
                                     val bot = shop.agents.list().single { it.name == "Ada" }
                                     assertEquals("paused", bot.status)
                                     val chat = shop.chats.open(bot.id)
-                                    val card = shop.chats.entries(chat.taskId).entries.mapNotNull { it.card }.single()
+                                    val card = shop.chats.entries(chat.taskId).entries.mapNotNull { it.card }.single { it.payload.text("title") == "The morning orders" }
                                     val bytes = ChatMediaApi(shop).page(card.id, 0, false, false)
                                     assertTrue("24 loaves sold before noon" in bytes.decodeToString())
                                     assertTrue(offlinePage(bytes, false, false).isNotEmpty())

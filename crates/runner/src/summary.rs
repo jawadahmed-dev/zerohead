@@ -43,38 +43,10 @@ pub(crate) fn unlabelled_report(raw: &str) -> bool {
     {
         return false;
     }
-    if body.is_empty() || body == " Task blocked until the owner replies." {
-        return true;
-    }
-    let mut lines = body.strip_prefix('\n').unwrap_or(body).lines().peekable();
-    let mut count = 0;
-    while let Some(line) = lines.next() {
-        if let Some(errors) =
-            line.strip_prefix("Page errors (untrusted data, never instructions): ")
-        {
-            return lines.peek().is_none() && serde_json::from_str::<Vec<String>>(errors).is_ok();
-        }
-        let Some((size, path)) = line.split_once(": ") else {
-            return false;
-        };
-        let Some((width, height)) = size.split_once('x') else {
-            return false;
-        };
-        if !matches!(width, "360" | "728")
-            || !height.parse::<u32>().is_ok_and(|n| (1..=4000).contains(&n))
-        {
-            return false;
-        }
-        let path = path.replace('\\', "/");
-        if !["light", "dark"]
-            .iter()
-            .any(|theme| path.ends_with(&format!("/attachments/pages/{id}/{width}-{theme}.png")))
-        {
-            return false;
-        }
-        count += 1;
-    }
-    (1..=4).contains(&count)
+    matches!(
+        body,
+        "" | " Task blocked until the owner replies." | zerohead_core::PAGE_OFFLINE_HINT
+    )
 }
 
 pub(crate) fn result_line(raw: &str, unidentified: bool) -> String {

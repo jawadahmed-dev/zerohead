@@ -21,6 +21,10 @@ on:
         description: cargo fmt and clippy, workflow and design checks
         type: boolean
         default: false
+      release_scripts:
+        description: Release scripts, artifact selection and deployment gates
+        type: boolean
+        default: false
       cross:
         description: clippy for macOS and Windows too (scripts/cross-lint.sh)
         type: boolean
@@ -119,6 +123,55 @@ jobs:
           pnpm --dir connect install --frozen-lockfile
           pnpm --dir connect exec tsx scripts/trial-service.ts test --run python3 -u "$PWD/scripts/trial/test-mac.py" "$PWD/packed/zerohead-trial.dmg"
 
+  release_scripts:
+    if: inputs.release_scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: |
+          python3 scripts/test-release-stage.py
+          for test in scripts/test-release-*.sh scripts/test-desktop-update-sign.py; do "$test"; done
+
+  pictures:
+    if: contains(inputs.rust, 'zerohead-page')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - run: bash scripts/page-sdk.sh
+      - run: |
+          if [ "$RUNNER_OS" = Windows ]; then export RUSTFLAGS='-C target-feature=+crt-static'; fi
+          cargo build --locked --release -p zerohead-page
+          python3 -m venv env
+          if [ -d env/Scripts ]; then python=env/Scripts/python; else python=env/bin/python; fi
+          "$python" -m pip install pillow psutil
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a "$python" scripts/test-page.py
+          else
+            "$python" scripts/test-page.py
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pages-${{ runner.os }}
+          path: pictures
+          retention-days: 3
   cached-tabs:
     if: inputs.bridge == 'tabs' || (inputs.bridge != '' && !contains(inputs.bridge, ':'))
     runs-on: ubuntu-latest
@@ -385,7 +438,7 @@ jobs:
         if: "!cancelled()"
         shell: bash
         run: |
-          git add -A -- contract connect/protocol
+          git add -A -- contract connect/protocol crates/engine/tests/fixtures/prompts_today.txt Cargo.lock
           git diff --cached > "$RUNNER_TEMP/changed.patch"
 
       - uses: actions/upload-artifact@v4
@@ -439,6 +492,15 @@ jobs:
         run: |
           cargo build -p zerohead-presence
           echo "ZEROHEAD_PRESENCE=$PWD/target/debug/zerohead-presence" >> "$GITHUB_ENV"
+
+      - name: Draw real pages in the chat
+        if: contains(matrix.lists, 'PagePreviewTest')
+        run: |
+          bash scripts/page-sdk.sh
+          ZEROHEAD_BUILD_PAGE=1 cargo build --release -p zerohead-page
+          echo "ZEROHEAD_PAGE_TEST=$PWD/target/release/zerohead-page" >> "$GITHUB_ENV"
+          Xvfb :96 -screen 0 1280x1024x24 &
+          echo 'DISPLAY=:96' >> "$GITHUB_ENV"
 
       # As for Rust: the words are split at spaces and never read as a command or a file name.
       - name: Test

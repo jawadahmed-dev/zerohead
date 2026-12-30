@@ -2,10 +2,10 @@
 set -euo pipefail
 test "$GITHUB_ACTIONS" = true
 test "$(uname -m)" = arm64
-cargo build --release --locked -p zerohead -p zerohead-presence -p zerohead-update --bins
+ZEROHEAD_BUILD_PAGE=1 cargo build --release --locked -p zerohead -p zerohead-presence -p zerohead-page -p zerohead-update --bins
 helpers=mobile/desktopApp/helpers/common
 mkdir -p "$helpers"
-cp target/release/{zerohead,zerohead-presence,zerohead-app-update} "$helpers/"
+cp target/release/{zerohead,zerohead-presence,zerohead-page,zerohead-app-update} "$helpers/"
 python3 scripts/trial/sample.py "$helpers/zerohead" "$helpers/sample.zip"
 (cd mobile && ./gradlew --console=plain "-PdesktopTestConnect=$ORIGIN" :desktopApp:createDistributable :shared:jvmTestClasses)
 app='mobile/desktopApp/build/compose/binaries/main/app/zerohead trial.app'

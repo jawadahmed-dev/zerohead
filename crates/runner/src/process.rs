@@ -440,7 +440,7 @@ pub(crate) fn redact_event(event: &mut RunEvent, secrets: &[String]) {
             *summary = redact_stored(summary, secrets);
         }
         RunEvent::ToolResult { name, summary, .. } => {
-            // Only the caller gets to see the local preview paths and page diagnostics.
+            // Keep the card report out of the run log.
             if crate::summary::presents_card(name) {
                 summary.clear();
             }

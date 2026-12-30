@@ -118,6 +118,7 @@ jobs:
       - name: Build the server for a dry run
         if: inputs.part == ''
         run: scripts/release-"${SYSTEM%%-*}".sh server
+      - run: bash scripts/page-sdk.sh
       - name: Build the desktop app and its helpers
         run: bash scripts/desktop-common.sh "$SYSTEM" server dist
       - name: Install, draw a window, update, roll back and remove
@@ -132,7 +133,9 @@ jobs:
           name: desktop-${{ matrix.system }}
           path: dist
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 21
+          compression-level: 0
+          overwrite: true
 
   # Both apps on one clean machine, by the pictures on its screen (scripts/desktop-start.py).
   start:
@@ -172,13 +175,14 @@ jobs:
       - if: runner.os == 'Windows'
         shell: powershell
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: bash scripts/page-sdk.sh
       - name: Build the server, the helpers and the app
         if: ${{ !inputs.trial }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then ext=.exe; else ext=''; fi
-          cargo build --locked --release -p zerohead -p zerohead-presence -p zerohead-update --bins
+          cargo build --locked --release -p zerohead -p zerohead-presence -p zerohead-page -p zerohead-update --bins
           mkdir -p mobile/desktopApp/helpers/common
-          for name in zerohead zerohead-presence zerohead-app-update; do cp "target/release/$name$ext" mobile/desktopApp/helpers/common/; done
+          for name in zerohead zerohead-presence zerohead-page zerohead-app-update; do cp "target/release/$name$ext" mobile/desktopApp/helpers/common/; done
           cd mobile
           ./gradlew --console=plain -PdesktopMeasurement=true "-PdesktopTestConnect=https://127.0.0.1:$ZEROHEAD_MEASURE_PORT" :desktopApp:createDistributable :shared:jvmTestClasses
           chmod 755 desktopApp/build/compose/binaries/main/app/*/lib/app/resources/zerohead* desktopApp/build/compose/binaries/main/app/*/Contents/app/resources/zerohead* 2>/dev/null || true
@@ -199,6 +203,9 @@ jobs:
           fi
           cargo build --locked --release --target "$target" -p zerohead -p zerohead-presence -p zerohead-update --bins
           for name in zerohead zerohead-presence zerohead-app-update; do cp "target/$target/release/$name$ext" mobile/desktopApp/helpers/common/; done
+          # The Linux trial server uses musl. Its desktop web view needs the host ABI.
+          cargo build --locked --release -p zerohead-page
+          cp "target/release/zerohead-page$ext" mobile/desktopApp/helpers/common/
           if [ "$RUNNER_OS" = Linux ]; then
             cp "target/$target/release/zerohead" trial/zerohead
             if readelf -d trial/zerohead | grep -q NEEDED; then exit 1; fi

@@ -15,29 +15,7 @@ mkdir -p "$bucket" "$tmp/bin"
 # The stand-in: `aws s3api head-object … --key K` and `aws s3 … cp SRC DST`, where an
 # s3://zerohead-downloads/ path is a file under $BUCKET_DIR. AWS_FAIL makes head-object answer
 # with an error that is not "not found".
-cat >"$tmp/bin/aws" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-local_path() { case "$1" in s3://zerohead-downloads/*) echo "$BUCKET_DIR/${1#s3://zerohead-downloads/}" ;; *) echo "$1" ;; esac; }
-if [ "$1" = s3api ]; then
-  key=""
-  while [ $# -gt 0 ]; do [ "$1" = --key ] && key="$2"; shift; done
-  if [ -n "${AWS_FAIL:-}" ]; then echo "An error occurred (503) when calling the HeadObject operation: Slow Down" >&2; exit 254; fi
-  [ -f "$BUCKET_DIR/$key" ] && exit 0
-  echo "An error occurred (404) when calling the HeadObject operation: Not Found" >&2
-  exit 254
-fi
-[ "$1" = s3 ] || { echo "unexpected: $*" >&2; exit 2; }
-shift
-[ "$1" = --endpoint-url ] && shift 2
-[ "$1" = cp ] || { echo "unexpected: $*" >&2; exit 2; }
-src="$(local_path "$2")"; dst="$3"
-if [ "$dst" = - ]; then cat "$src"; exit 0; fi
-dst="$(local_path "$dst")"
-mkdir -p "$(dirname "$dst")"
-echo "$dst" >>"$BUCKET_DIR/../writes"
-cp "$src" "$dst"
-EOF
+cp "$(dirname "$upload")/stand-in-bucket.sh" "$tmp/bin/aws"
 chmod +x "$tmp/bin/aws"
 
 all=(linux-x86_64 macos-aarch64 windows-x86_64)
@@ -280,6 +258,10 @@ check "the same desktop update needs no more writes" [ "$rc" = 0 -a "$(wrote)" =
 echo '{}' >"$bucket/latest/desktop-linux-x86_64.json"
 run "$app" 0.1.10 desktop-linux-x86_64
 check "a rerun with broken updater metadata cannot unblock the server" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+echo '{"zerohead":"0.1.12"}' >"$bucket/latest/desktop-linux-x86_64.json"
+run "$app" 0.1.10 desktop-linux-x86_64
+check "an interrupted newer update never moves the JSON back" [ "$rc" = 1 -a "$(wrote)" = 0 ]
+rm "$bucket/latest/desktop-linux-x86_64.json"
 
 app="$(linux_app 0.1.11 first)"
 echo -n first-signature >"$app/releases/0.1.11/zerohead-desktop-0.1.11-linux-x86_64.AppImage.sig"

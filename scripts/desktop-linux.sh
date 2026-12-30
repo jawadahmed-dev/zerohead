@@ -15,6 +15,7 @@ Version: $version
 Architecture: amd64
 Maintainer: zerohead <support@zerohead.app>
 Depends: git, libasound2, libx11-6, libxext6, libxi6, libxrender1, libxtst6, libxrandr2, libgl1, libfontconfig1
+Recommends: libwebkit2gtk-4.1-0
 Description: Your team of AI agents
 EOF
 dpkg-deb --root-owner-group -Zxz --build "$root" "$release/$prefix.deb"

@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # Refuse to run a package pointing anywhere but the local stand-in.
         with zipfile.ZipFile(next(resources.parent.glob('desktopApp*.jar'))) as jar:
             assert jar.read('test-connect') == b'http://127.0.0.1:47936'
-        for name in ('zerohead', 'zerohead-app-update', 'zerohead-presence'):
+        for name in ('zerohead', 'zerohead-app-update', 'zerohead-page', 'zerohead-presence'):
             run('codesign', '--verify', '--strict', resources / name)
         status = run(resources / 'zerohead-presence', input='{"id":1,"command":"status"}\n', capture_output=True, text=True)
         print('Approval methods:', json.loads(status.stdout)['ways'])
@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # helper still creates, protects and uses the real approval-password key.
         helpers = work / 'helpers'
         helpers.mkdir()
-        for name in ('zerohead', 'sample.zip'):
+        for name in ('zerohead', 'zerohead-page', 'sample.zip'):
             (helpers / name).symlink_to(resources / name)
         fixture = helpers / 'zerohead-presence'
         fixture.write_text('''#!/usr/bin/env python3

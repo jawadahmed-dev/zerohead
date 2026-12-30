@@ -9,7 +9,7 @@ for kind in deb rpm; do
     sudo rpm --nodeps -i "$prefix.rpm"
   fi
   window /usr/bin/zerohead-desktop
-  for helper in zerohead zerohead-presence zerohead-app-update; do test -x "/opt/zerohead/lib/app/resources/$helper"; done
+  for helper in zerohead zerohead-presence zerohead-page zerohead-app-update; do test -x "/opt/zerohead/lib/app/resources/$helper"; done
   if [ "$kind" = deb ]; then sudo dpkg -r zerohead; else sudo rpm --nodeps -e zerohead; fi
   test ! -e /opt/zerohead
   check_data

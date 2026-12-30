@@ -549,8 +549,7 @@ mod tests {
     fn review3_an_unlabelled_card_report_must_match_the_call_id_when_present() {
         let mut parser = Parser::default();
         let id = zerohead_core::UiBlockId::new();
-        let report =
-            format!("Presented card {id}.\n360x42: /folder/attachments/pages/{id}/360-light.png");
+        let report = format!("Presented card {id}.{}", zerohead_core::PAGE_OFFLINE_HINT);
         for (key, name) in [
             ("ours", "mcp__zerohead__present_ui"),
             ("other", "mcp__acme__present_ui"),

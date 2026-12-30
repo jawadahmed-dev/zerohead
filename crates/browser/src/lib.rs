@@ -16,7 +16,6 @@ pub mod cdp;
 pub mod diagnostics;
 pub mod discovery;
 pub mod input;
-pub mod page;
 pub mod runtime;
 pub mod security;
 
@@ -84,15 +83,6 @@ pub enum BrowserError {
 
     #[error("concurrent browser page limit reached ({limit})")]
     PageLimitReached { limit: u32 },
-
-    #[error("the page renderer exceeded its memory limit")]
-    PageMemoryLimit,
-
-    #[error("the page renderer requires Chromium's sandbox")]
-    PageSandbox,
-
-    #[error("Chromium did not open the private page profile")]
-    PageProfile,
 
     #[error("tab `{tab_id}` not found")]
     TabNotFound { tab_id: String },

@@ -3,7 +3,6 @@ import type { Chart } from "./Chart";
 import type { ChecklistItem } from "./ChecklistItem";
 import type { DecisionField } from "./DecisionField";
 import type { EntityRef } from "./EntityRef";
-import type { PagePicture } from "./PagePicture";
 import type { ProposedAction } from "./ProposedAction";
 
-export type UiBlockPayload = { "kind": "page", title: string, about: string, pictures: Array<PagePicture>, } | { "kind": "decision_card", title: string, summary: string | null, fields: Array<DecisionField>, submit_label: string | null, } | { "kind": "action_proposal", title: string, rationale: string | null, operations: Array<ProposedAction>, impact_notes: Array<string>, } | { "kind": "entity_snapshot", title: string | null, refs: Array<EntityRef>, } | { "kind": "metric_table", title: string, columns: Array<string>, rows: Array<Array<string>>, footnote: string | null, } | { "kind": "chart" } & Chart | { "kind": "checklist_card", title: string, items: Array<ChecklistItem>, interactive: boolean, };
+export type UiBlockPayload = { "kind": "page", title: string, about: string, } | { "kind": "decision_card", title: string, summary: string | null, fields: Array<DecisionField>, submit_label: string | null, } | { "kind": "action_proposal", title: string, rationale: string | null, operations: Array<ProposedAction>, impact_notes: Array<string>, } | { "kind": "entity_snapshot", title: string | null, refs: Array<EntityRef>, } | { "kind": "metric_table", title: string, columns: Array<string>, rows: Array<Array<string>>, footnote: string | null, } | { "kind": "chart" } & Chart | { "kind": "checklist_card", title: string, items: Array<ChecklistItem>, interactive: boolean, };

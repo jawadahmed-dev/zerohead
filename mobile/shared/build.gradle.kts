@@ -21,7 +21,7 @@ val dataNames = tasks.register("generateDataNames") {
     }
 }
 
-// Ship exactly the offline viewer used to take pictures on the computer. Nothing from a
+// Ship the same offline viewer as the desktop helper. Nothing from a
 // connected computer supplies the viewer, the policy, or the app's colours.
 val pageViewer = tasks.register("generatePageViewer") {
     val viewer = rootDir.parentFile.resolve("contract/page.html")
