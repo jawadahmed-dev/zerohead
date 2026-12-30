@@ -946,6 +946,7 @@ fn foot_lines(
                         | BotEntryKind::Notice
                         | BotEntryKind::Note
                         | BotEntryKind::TakenBack
+                        | BotEntryKind::Folded
                 )
         })
         .count();
@@ -1503,7 +1504,7 @@ fn entry_lines(
     };
     let mut lines = Vec::new();
     match entry.kind {
-        BotEntryKind::TakenBack => return Vec::new(),
+        BotEntryKind::TakenBack | BotEntryKind::Folded => return Vec::new(),
         BotEntryKind::Owner => {
             lines.push(who("You", &at, entry.starred, palette));
             if let Some(quote) = &entry.reply_to {

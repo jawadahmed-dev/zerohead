@@ -41,6 +41,9 @@ pub use chat::{
     generate_callback_token, generate_chat_pair_code,
 };
 pub use company::{
+    AboutTask, GivenResult, MadeIn, Parts, RESULT_CHARS, RESULTS_GIVEN, TaskCardView,
+};
+pub use company::{
     Admission, Admitted, BudgetRoom, LaneBlock, MAX_THREADS_AT_ONCE, OwnerLimit, RunLane,
     TALK_LIMIT_MS, WaitingInput,
 };

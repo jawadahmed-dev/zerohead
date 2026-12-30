@@ -19,17 +19,17 @@ use zerohead_core::{
     BotChatsSettingsParams, BotChatsStarParams, BotChatsStarResult, BotChatsStartFreshParams,
     BotChatsStartFreshResult, BotChatsStopResult, BotChatsTakeBackParams, BotChatsTakeBackResult,
     BotChatsWorkParams, BotConversation, BotDoing, BotEntriesPage, BotEntry, BotFacts, BotResult,
-    BotRow, BotSearchHit, BotSourceChat, BotStart, BotState, BotThread, BotWait, BotWork,
-    CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES, CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId,
-    ContextSource, DeviceId, Event, InboxItem, MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface,
-    SummaryKind, TaskComment, TaskId, TaskStatus, ThreadFacts, ThreadFrom, ThreadState,
-    ThreadsReturn, now_ms,
+    BotRow, BotSearchHit, BotSourceChat, BotStart, BotState, BotTaskCard, BotTaskPart,
+    BotTaskRoutine, BotThread, BotWait, BotWork, CHAT_ANSWER_BYTES, CHAT_PAGE_ENTRIES,
+    CHAT_PAGE_MAX_ENTRIES, ChatClosed, CompanyId, ContextSource, DeviceId, Event, InboxItem,
+    MAX_VOICE_WORDS, RpcError, RunStatus, SlashSurface, SummaryKind, TaskComment, TaskEnd, TaskId,
+    TaskStatus, ThreadFacts, ThreadFrom, ThreadState, ThreadsReturn, now_ms,
 };
 use zerohead_engine::agent_config::mask_approval;
 use zerohead_store::{
     AskView, BotChatHit, BotPatch, BotView, ChatCursor, ChatSearch, ChatSend, ChatView, CompanyDb,
-    EntryView, NewThread, SentToChat, StoredAttachment, ThreadStart, TitleSource, WorkEnd,
-    WorkView,
+    EntryView, NewThread, SentToChat, StoredAttachment, TaskCardView, ThreadStart, TitleSource,
+    WorkEnd, WorkView,
 };
 
 use crate::AppState;
@@ -159,6 +159,78 @@ fn work_row(
         failed,
         cost_e7,
         unpriced,
+    }
+}
+
+/// What the runs of the parts do, which only the engine knows.
+fn with_steps(state: &AppState, mut parts: Vec<BotTaskPart>) -> Vec<BotTaskPart> {
+    for part in &mut parts {
+        part.step = part
+            .run_id
+            .as_ref()
+            .and_then(|run| state.engine.step_of_run(run));
+        if let Some(ask) = &mut part.ask {
+            clip(&mut ask.body, ASK_CHARS);
+        }
+        part.parts = with_steps(state, std::mem::take(&mut part.parts));
+    }
+    parts
+}
+
+/// The card of a task, or its result, with what only the engine knows.
+fn task_card(
+    state: &AppState,
+    db: &CompanyDb,
+    company: &CompanyId,
+    card: TaskCardView,
+) -> BotTaskCard {
+    let place = (card.waits && card.running.is_none()).then_some(&card.task.id);
+    let wait = wait_of(state, company, place);
+    let now = match card.ended {
+        _ if card.given_away && card.ended.is_none() => ThreadState::Done,
+        _ if !card.asks.is_empty() => ThreadState::Needs,
+        None if card.running.is_none() && card.parts.need > 0 => ThreadState::Needs,
+        Some(TaskEnd::Done) => ThreadState::Done,
+        Some(TaskEnd::Review) => ThreadState::Needs,
+        Some(TaskEnd::Failed) => ThreadState::Failed,
+        Some(TaskEnd::Stopped) => ThreadState::Stopped,
+        None if card.waits || card.running.is_some() => ThreadState::of(ThreadFacts {
+            asks: false,
+            running: card.running.is_some(),
+            waits: card.waits,
+            wait: wait.as_ref(),
+            last: None,
+            written: true,
+        }),
+        None => ThreadState::Waiting,
+    };
+    BotTaskCard {
+        state: now,
+        ended: card.ended,
+        newest: card.newest,
+        step: card
+            .running
+            .as_ref()
+            .and_then(|run| state.engine.step_of_run(run)),
+        run_id: card.running,
+        wait,
+        waits_for_others: card.held_up,
+        asks: asks_of(card.asks),
+        failed: card.failed.and_then(|run| db.chat_run_view(&run).ok()),
+        given_away: card.given_away,
+        given_to: card.given_to,
+        from_agent_id: card.from,
+        part_of: card.part_of,
+        parts_count: card.parts.count,
+        parts_done: card.parts.done,
+        parts_need: card.parts.need,
+        parts: with_steps(state, card.parts.lines),
+        routine: card.routine.map(|(id, title)| BotTaskRoutine { id, title }),
+        earlier: card.earlier,
+        earlier_count: card.earlier_count,
+        earlier_from: card.earlier_from,
+        cost_e7: card.cost_e7,
+        unpriced: card.unpriced,
     }
 }
 
@@ -482,6 +554,9 @@ fn entry(
             AskView { ask: *ask, waits },
         ))
     });
+    entry.task_card = view
+        .task_card
+        .map(|card| Box::new(task_card(state, db, company, card)));
     entry.approval = entry
         .approval
         .map(|approval| Box::new(mask_approval(*approval)));
@@ -923,6 +998,20 @@ pub(crate) fn read(state: &AppState, p: BotChatsReadParams) -> Outcome<BotChatsR
             .engine
             .announce_chat(&p.company_id, &db.bot_chat(&p.task_id)?);
     }
+    // How a task ended is read with it, in the Inbox and on the task too.
+    let (items, runs) = db.read_task_results(&p.task_id, last_read_seq, now_ms())?;
+    for item in items {
+        let item = Box::new(item);
+        state
+            .engine
+            .publish(&p.company_id, Event::InboxUpdated { item });
+    }
+    for run in runs {
+        state
+            .engine
+            .publish(&p.company_id, Event::RunUpdated { run });
+    }
+    state.engine.announce_changed_chats(&p.company_id, &db);
     Ok(BotChatsReadResult {
         last_read_seq,
         unread: db.chat_view(&p.task_id)?.unread,

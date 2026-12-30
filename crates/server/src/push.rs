@@ -172,11 +172,16 @@ fn notice_for(state: &AppState, company: &CompanyId, event: &Event) -> Option<No
         // Its work goes on, or the owner is asked whether it should (`live.rs`).
         Event::RunFinished { run } if !told_as_failed(state, company, run) => None,
         Event::RunFinished { run } => {
-            let (title, navigate) = match run.status {
-                RunStatus::Failed => ("Run failed", format!("/runs/{}", run.id)),
-                RunStatus::TimedOut => ("Ran out of time", format!("/runs/{}", run.id)),
+            let title = match run.status {
+                RunStatus::Failed => "Run failed",
+                RunStatus::TimedOut => "Ran out of time",
                 _ => return None,
             };
+            let card = run.task_id.as_ref().and_then(|task| {
+                let db = state.store.company(company).ok()?;
+                crate::live::card_link(&db, task)
+            });
+            let navigate = card.unwrap_or_else(|| format!("/runs/{}", run.id));
             let held = state
                 .run_failures
                 .lock()

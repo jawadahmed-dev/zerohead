@@ -61,7 +61,9 @@ mod runs;
 mod sign_ins;
 mod skills;
 mod steps;
+mod task_entries;
 pub use steps::ChangedOccasion;
+pub use task_entries::{AboutTask, GivenResult, Parts, RESULT_CHARS, RESULTS_GIVEN, TaskCardView};
 mod tasks;
 mod teams;
 mod tool_questions;
@@ -105,7 +107,7 @@ pub use sign_ins::{NewSignIn, StoredSignIn};
 pub use skills::{
     MAX_FEEDBACK_NOTE_CHARS, MAX_OPEN_SKILL_PROPOSALS_PER_AGENT, NewRunFeedback, NewSkillSource,
 };
-pub use tasks::{NewTask, TaskFilter, TaskPatch, TaskUpdateOutcome};
+pub use tasks::{MadeIn, NewTask, TaskFilter, TaskPatch, TaskUpdateOutcome};
 pub use teams::TeamsChanged;
 pub use triggers::{
     IncomingTriggerEvent, NewTrigger, TRIGGER_EVENTS_KEPT_MS, TRIGGER_NOTES_PER_TASK, TriggerPatch,
@@ -174,6 +176,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/company/0058_document_attachments.sql"),
     include_str!("../../migrations/company/0059_steps.sql"),
     include_str!("../../migrations/company/0060_tool_questions.sql"),
+    include_str!("../../migrations/company/0061_task_entries.sql"),
 ];
 
 pub struct CompanyDb {

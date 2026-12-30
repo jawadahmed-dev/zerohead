@@ -508,6 +508,7 @@ impl CompanyDb {
                 }
             }
         };
+        super::task_entries::look(&tx, fire.now)?;
         tx.commit()?;
         Ok(fired)
     }
@@ -558,6 +559,7 @@ impl CompanyDb {
                 };
                 let task = create_task(&tx, &row, fire, actor, start)?;
                 let routine = view(&tx, id)?;
+                super::task_entries::look(&tx, fire.now)?;
                 tx.commit()?;
                 Ok((routine, task))
             }
@@ -607,6 +609,7 @@ impl CompanyDb {
             json!({"why": why, "withdrawn_task_id": task_id}),
             now,
         )?;
+        super::task_entries::look(&tx, now)?;
         tx.commit()?;
         Ok(task)
     }

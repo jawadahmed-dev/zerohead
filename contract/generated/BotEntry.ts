@@ -11,6 +11,7 @@ import type { BotRun } from "./BotRun";
 import type { BotSourceChat } from "./BotSourceChat";
 import type { BotSummary } from "./BotSummary";
 import type { BotTask } from "./BotTask";
+import type { BotTaskCard } from "./BotTaskCard";
 import type { BotWork } from "./BotWork";
 import type { CommentId } from "./CommentId";
 import type { SlashInvocation } from "./SlashInvocation";
@@ -55,6 +56,10 @@ work?: Array<BotWork>,
  * what came back from it (API level 78).
  */
 handoff?: BotAsk, 
+/**
+ * A task somebody gave the bot (API level 90).
+ */
+task_card?: BotTaskCard, 
 /**
  * A final answer that came over without a press (API level 75).
  */
