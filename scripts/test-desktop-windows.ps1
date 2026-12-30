@@ -24,7 +24,10 @@ function State {
     }) -join "`n"
 }
 function Window {
+    # With this Java does not start when the archive of classes does not fit the files that were installed.
+    $env:JAVA_TOOL_OPTIONS = '-Xshare:on'
     Run-App "$app\zerohead-desktop.exe" '--check'
+    $env:JAVA_TOOL_OPTIONS = $null
     if ((Get-Content -Raw "$env:ZEROHEAD_APP_HOME\ready") -ne $index.version) { throw 'Wrong app' }
     Remove-Item "$env:ZEROHEAD_APP_HOME\ready"
     if ((State) -cne $before) { throw 'Changed the data' }

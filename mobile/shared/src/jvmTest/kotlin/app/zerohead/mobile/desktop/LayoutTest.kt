@@ -2,6 +2,11 @@
 
 package app.zerohead.mobile.desktop
 
+import app.zerohead.mobile.MemoryPlatform
+import kotlin.test.assertNull
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onRoot
@@ -163,6 +168,34 @@ class LayoutTest {
         }
     }
 
-    private fun TestPhone.labels(): List<String> = ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
-        .fetchSemanticsNodes().flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { emptyList() } }
+    @Test
+    fun theOnlyOneOpensBeforeLinuxHasAnswered() = runBlocking {
+        val here = Place("this", "This computer") { error("not opened") }
+        val slow = object : Finder {
+            override fun remembered(id: String) = null
+            override suspend fun look(found: (List<Place>) -> Unit) {
+                found(listOf(here))
+                awaitCancellation()
+            }
+        }
+        val settings = MemoryPlatform().settings
+        suspend fun started() = DesktopState(slow, settings).also { assertNull(withTimeoutOrNull(50) { it.look() }) }
+        val first = started()
+        assertNull(first.now(first.local), "there may be another one, which the owner has to choose from")
+        first.opened(here)
+        val second = started()
+        assertEquals(here, second.now(second.local))
+        // It is not a choice: when it is gone, it is not held on to.
+        assertNull(second.chosenId)
+        val ubuntu = Place("wsl/Ubuntu", "Ubuntu") { error("not opened") }
+        assertEquals(here, second.now(listOf(ubuntu, here)), "one that is found later stands in the switcher")
+        assertNull(second.now(listOf(ubuntu)))
+        second.forget(here)
+        assertNull(second.now(listOf(ubuntu, here)), "a removed one is not remembered")
+        val third = started()
+        assertNull(third.now(third.local))
+    }
 }
+
+internal fun TestPhone.labels(): List<String> = ui.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnClick))
+    .fetchSemanticsNodes().flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { emptyList() } }

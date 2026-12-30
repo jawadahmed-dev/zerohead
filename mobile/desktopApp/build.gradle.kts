@@ -33,13 +33,22 @@ val scheme = if (production) "zerohead" else "zerohead-trial"
 
 if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "failed", "skipped") } }
 
-tasks.processResources { from(icons.file("icon.png")) }
+// Only for a package that is tried or measured against a Connect on this computer (DesktopPlatform.kt).
+val testConnect = providers.gradleProperty("desktopTestConnect").orNull
+
+tasks.processResources {
+    from(icons.file("icon.png"))
+    if (testConnect != null) from(resources.text.fromString(testConnect)) { rename { "test-connect" } }
+}
 
 compose.desktop.application {
     mainClass = "app.zerohead.desktop.MainKt"
     if (production) jvmArgs("-Dzerohead.shipping=true")
     // It is open all day beside other things, so it gives memory back instead of keeping it.
     jvmArgs("-Xmx1g", "-XX:+UseSerialGC", "-XX:MinHeapFreeRatio=15", "-XX:MaxHeapFreeRatio=30", "-Dzerohead.version=${zerohead.get()}")
+    // The classes of a start, read and checked while it was packed (scripts/desktop-archive.sh). Without the
+    // file, or with one that does not fit this Java and these jars exactly, it only starts slower.
+    jvmArgs("-XX:SharedArchiveFile=\$APPDIR/start.jsa")
 
     nativeDistributions {
         // Its own name while it stands beside the app of desktop/ (DesktopProduct in shared/).

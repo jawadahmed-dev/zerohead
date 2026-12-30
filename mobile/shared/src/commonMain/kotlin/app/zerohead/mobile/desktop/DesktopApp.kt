@@ -63,6 +63,12 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     private var chosen by mutableStateOf(settings.get(CHOSEN))
     internal val chosenId: String? get() = chosen
 
+    /**
+     * The one on this computer that was open last without a choice, because it was the only one. It opens at
+     * once: whether Linux on Windows has another one is only known later, and then that one is in the switcher.
+     */
+    private var alone by mutableStateOf(settings.get(ALONE))
+
     /** What was found on this computer. The one of last time is taken to be there until the search is over. */
     var local by mutableStateOf(listOfNotNull(chosen?.let(finder::remembered)))
         private set
@@ -122,6 +128,7 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     /** Nothing is at [place] any more. It is not waited for, and one can be set up again. */
     internal fun forget(place: Place) {
         if (chosen == place.id) chosen = null
+        if (alone == place.id) alone = null
         forget(settings, place.id)
         local = local.filter { it.id != place.id }
         turn++
@@ -133,15 +140,22 @@ class DesktopState(private val finder: Finder, private val settings: SettingsSto
     }
 
     /** The one to show of [all], or null while the owner has to say or there is none. Without a word it is the only one on this computer. */
-    internal fun now(all: List<Place>): Place? = all.firstOrNull { it.id == chosen } ?: (local.singleOrNull() ?: all.singleOrNull()).takeIf { !looking }
+    internal fun now(all: List<Place>): Place? = all.firstOrNull { it.id == chosen } ?: all.firstOrNull { it.here && it.id == alone } ?: (local.singleOrNull() ?: all.singleOrNull()).takeIf { !looking }
+
+    internal fun opened(place: Place) {
+        if (chosen != null || !place.here || alone == place.id) return
+        alone = place.id
+        settings.set(ALONE, place.id)
+    }
 
     internal companion object {
         private const val CHOSEN = "zerohead.computer"
+        private const val ALONE = "zerohead.only_computer"
         private const val ELSEWHERE = "zerohead.agents_elsewhere"
 
         /** The zerohead at the place [id] was removed. The app no longer waits for it, and offers to set one up. */
         fun forget(settings: SettingsStore, id: String) {
-            if (settings.get(CHOSEN) == id) settings.set(CHOSEN, null)
+            for (name in listOf(CHOSEN, ALONE)) if (settings.get(name) == id) settings.set(name, null)
         }
     }
 }
@@ -196,6 +210,7 @@ private fun Opened(platform: Platform, appearance: Appearance, state: DesktopSta
     val now = state.now(all)
     val kept = rememberSaveableStateHolder()
     if (now == null) return Nowhere(all, state)
+    LaunchedEffect(now) { state.opened(now) }
     // Another computer is another one of these. Its company, what is open and what is half written
     // are kept until it is opened again, and nothing of one is ever seen in another.
     key(now.id) {
