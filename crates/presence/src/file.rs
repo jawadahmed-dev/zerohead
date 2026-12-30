@@ -289,11 +289,11 @@ pub(crate) fn write(path: &Path, file: &KeyFile) -> Result<(), Failure> {
         let _ = fs::remove_file(&new);
         Failure::Failed(Detail::File)
     })?;
+    // So that a power cut does not take the new name away. The file is in place already, and not every
+    // disk can do this, so it is no failure: that would leave a key behind that nobody hears of.
     #[cfg(unix)]
     if let Some(folder) = path.parent() {
-        fs::File::open(folder)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| Failure::Failed(Detail::File))?;
+        let _ = fs::File::open(folder).and_then(|dir| dir.sync_all());
     }
     Ok(())
 }
