@@ -21,6 +21,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,16 +44,36 @@ internal fun writePrivate(file: Path, text: String) {
 /** What a test gives in place of the system's own dialog. */
 internal var keepTextForTest: KeepText? = null
 
-/** Goes on when the page is closed. */
-private val clearing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+/** Copies a code for [time], also when the page is closed. */
+internal class Copying(private val scope: CoroutineScope, private val time: Duration, private val clipboard: () -> Clipboard) {
+    private var last: Copied? = null
+    private var timer: Job? = null
 
-@Volatile private var copied: Copied? = null
+    @Synchronized
+    fun copy(text: String) {
+        // The time counts from the newest press, also for the same text.
+        timer?.cancel()
+        try {
+            val one = Copied(clipboard(), text)
+            one.put()
+            last = one
+        } finally {
+            last?.let { timer = scope.launch { it.clearAfter(time) } }
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        timer?.cancel()
+        val _ = last?.clear()
+        last = null
+    }
+}
+
+private val copying = Copying(CoroutineScope(SupervisorJob() + Dispatchers.IO), COPIED_FOR) { Toolkit.getDefaultToolkit().systemClipboard }
 
 /** Takes a code that was copied off the clipboard, if it is still there. For when the app is quit before it goes by itself. */
-fun clearCopied() {
-    copied?.clear()
-    copied = null
-}
+fun clearCopied() = copying.clear()
 
 /** Something secret on [clipboard]. */
 internal class Copied(private val clipboard: Clipboard, private val text: String) {
@@ -99,12 +120,7 @@ internal class SecretText(private val text: String) : Transferable {
 
 @Composable
 actual fun rememberKeepText(): KeepText = keepTextForTest ?: KeepText(
-    copy = { text ->
-        val one = Copied(Toolkit.getDefaultToolkit().systemClipboard, text)
-        one.put()
-        copied = one
-        clearing.launch { one.clearAfter(COPIED_FOR) }
-    },
+    copy = { text -> copying.copy(text) },
     copyIsKept = Os.now != Os.WINDOWS,
     save = { name, text ->
         withContext(Dispatchers.IO) {
