@@ -53,9 +53,9 @@ def inputs_of(sha):
     return root
 
 
-def versions():
+def versions(read=lambda path: Path(path).read_text()):
     def field(path, pattern):
-        matches = re.findall(pattern, Path(path).read_text(), re.M)
+        matches = re.findall(pattern, read(path), re.M)
         require(len(matches) == 1, f'expected one version or build in {path}')
         return matches[0]
     semver = r'([0-9]+\.[0-9]+\.[0-9]+)'
