@@ -12,6 +12,8 @@ $marker = [Guid]::NewGuid().ToString('N')
 $root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$marker"
 $parameters = @($marker, (Resolve-Path 'packed/windows.zip').Path, '/trial/zerohead', '/trial/data', 'Trial-Ubuntu')
 try {
+    # A moved archive with a bad timestamp silently falls back to the slow path by default.
+    $env:JAVA_TOOL_OPTIONS = '-Xshare:on'
     & "$PSScriptRoot/windows.ps1" start @parameters
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'No trial window' }
     if (!(Test-Path "$root/choices/zerohead-trial/window.pid")) { throw 'Wrong folder' }
@@ -20,6 +22,11 @@ try {
     }
     if (!(Test-Path "$root/zerohead trial/app/start.jsa")) { throw 'Missing startup archive' }
     'The packed window opened in its own folder with all three helpers.'
+    & "$PSScriptRoot/windows.ps1" stop @parameters
+    if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'stopped') { throw 'Still open' }
+    & "$PSScriptRoot/windows.ps1" start @parameters
+    if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'Could not open a second time' }
+    'The same app opened a second time with the startup archive required.'
 } finally {
     & "$PSScriptRoot/windows.ps1" stop @parameters
     & "$PSScriptRoot/windows.ps1" remove @parameters
