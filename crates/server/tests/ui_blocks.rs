@@ -1089,3 +1089,24 @@ async fn review2_a_page_that_was_cut_off_is_gone_after_the_next_start() {
     assert!(!cut.exists(), "the words of a page without a card stayed");
     server.stop().await;
 }
+
+// PAGE2-10: Windows reads `/\` and `\/` at the beginning of a path as it reads `\\`: as another
+// computer's folder. Looking for it signs in there with this person's name and password hash.
+#[cfg(windows)]
+#[tokio::test]
+async fn review2_a_network_path_is_refused_before_anything_looks_for_it() {
+    let (server, _client, _, _, _, token) = setup(false).await;
+    for path in [
+        r"\\127.0.0.1\sample\a.html",
+        r"//127.0.0.1/sample/a.html",
+        r"/\127.0.0.1\sample\a.html",
+        r"\/127.0.0.1/sample/a.html",
+    ] {
+        let page = json!({"kind":"page","title":"A","about":"B","path":path});
+        let refused = emit(&server, &token, page, false).await.unwrap_err();
+        assert!(
+            refused.contains("local file in the run folder"),
+            "{path}: {refused}"
+        );
+    }
+}

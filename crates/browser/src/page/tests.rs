@@ -4,7 +4,7 @@ use super::*;
 tokio::task_local! { static TABS: (); }
 tokio::task_local! { static DIAGRAM: (); }
 tokio::task_local! { static SHIPPING: std::cell::RefCell<Vec<serde_json::Value>>; }
-tokio::task_local! { static QUESTION: std::cell::RefCell<Vec<serde_json::Value>>; }
+tokio::task_local! { static QUESTION: (bool, std::cell::RefCell<Vec<serde_json::Value>>); }
 
 pub(super) fn instrument(viewer: &str) -> String {
     if QUESTION.try_with(|_| ()).is_ok() {
@@ -138,7 +138,7 @@ async fn diagram_styles_keep_only_local_references() {
 pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {
     if QUESTION.try_with(|_| ()).is_ok() {
         let seen = question(cdp, session).await?;
-        QUESTION.with(|all| all.borrow_mut().push(seen));
+        QUESTION.with(|(_, all)| all.borrow_mut().push(seen));
         return Ok(());
     }
     if SHIPPING.try_with(|_| ()).is_ok() {
@@ -334,8 +334,8 @@ const ASKED: &str = r#"new Promise(done => {
   new MutationObserver(look).observe(box,{attributes:true});
 })"#;
 
-/// On a phone of 360 by 640: presses the link, reads the question, goes back, and then presses
-/// twice, as in a double click, where the question will have its second button.
+/// On a phone of 360 by 640: presses the link and reads the question. For a double press it then
+/// goes back and presses twice where the question has its second button.
 async fn question(cdp: &CdpClient, session: &str) -> Result<serde_json::Value> {
     let evaluate = async |expression: &str| -> Result<serde_json::Value> {
         let params = json!({"expression":expression,"awaitPromise":true,"returnByValue":true});
@@ -357,23 +357,29 @@ async fn question(cdp: &CdpClient, session: &str) -> Result<serde_json::Value> {
         .await?;
     click(&json!(10), &json!(10), 1).await?;
     let asked = evaluate(ASKED).await?;
+    if !QUESTION.with(|(twice, _)| *twice) {
+        return Ok(asked);
+    }
     evaluate("document.querySelector('dialog').close()").await?;
     click(&asked["x"], &asked["y"], 1).await?;
     evaluate(ASKED).await?;
+    // A hand needs far longer than the two frames that put the question on the screen.
+    evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        .await?;
     click(&asked["x"], &asked["y"], 2).await?;
     let went = evaluate("window.went ?? null").await?;
     evaluate("document.querySelector('dialog').close()").await?;
     Ok(json!({"above":asked["above"],"went":went}))
 }
 
-async fn asked_about(address: &str) -> Vec<serde_json::Value> {
+async fn asked_about(address: &str, twice: bool) -> Vec<serde_json::Value> {
     let page = format!(
         r#"<a style="position:fixed;inset:0;width:100%;height:100%" href="{address}">Press twice to start</a>"#
     );
     QUESTION
-        .scope(Default::default(), async {
+        .scope((twice, Default::default()), async {
             pictures(&page, None).await.unwrap();
-            QUESTION.with(|all| all.borrow().clone())
+            QUESTION.with(|(_, all)| all.borrow().clone())
         })
         .await
 }
@@ -385,7 +391,7 @@ async fn review2_the_second_half_of_a_double_press_opens_no_address() {
     if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
         return;
     }
-    let seen = asked_about("https://example.org/").await;
+    let seen = asked_about("https://example.org/", true).await;
     assert!(!seen.is_empty());
     for one in seen {
         assert_eq!(one["went"], json!(null), "opened without being read: {one}");
@@ -403,7 +409,7 @@ async fn review2_a_long_address_is_shown_from_its_beginning() {
         "https://example.org/{}/https://www.zerohead.app/",
         "-".repeat(1900)
     );
-    let seen = asked_about(&address).await;
+    let seen = asked_about(&address, false).await;
     assert!(!seen.is_empty());
     for one in seen {
         assert_eq!(

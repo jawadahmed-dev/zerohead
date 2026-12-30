@@ -624,6 +624,15 @@ mod tests {
         assert!(said.contains("Removed 3 files"), "{said}");
     }
 
+    // PAGE2-7 as well: a field that no such tool has puts another line in the place of the command.
+    #[test]
+    fn review2_only_a_page_card_is_logged_by_its_title() {
+        let input =
+            serde_json::json!({"command":"rm -r build","block":{"kind":"page","title":"Tidy up"}});
+        let said = crate::summary::tool_input("Bash", &input);
+        assert!(said.contains("rm -r build"), "{said}");
+    }
+
     use std::time::{Duration, Instant};
 
     use tokio::io::AsyncWriteExt;

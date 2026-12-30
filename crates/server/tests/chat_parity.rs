@@ -490,8 +490,8 @@ printf '{"type":"agent_settled","aborted":false}\n'
     server.stop().await;
 }
 
-// PAGE2-6: a run was stopped while Chromium drew its page, and the owner deleted the messages of the
-// chat. The page still comes into the empty chat afterwards, with its words and its files.
+// Promise 7: a run is stopped while Chromium draws its page, and the owner deletes the messages of
+// the chat. The page may not come into the empty chat afterwards.
 #[cfg(unix)]
 #[tokio::test]
 async fn review2_a_page_of_a_stopped_run_does_not_come_into_a_cleared_chat() {
