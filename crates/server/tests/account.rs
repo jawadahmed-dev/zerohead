@@ -1036,14 +1036,22 @@ async fn a_computer_can_come_back_to_an_account_that_still_knows_it() {
 
     let ours = a.service.trust_list();
     let offer = a.client.ok("account.host_offer", anew).await;
-    let host = record(&offer, "back");
-    let epoch = ours.next_epoch(&host.server_id).unwrap();
-    a.service
-        .sign(&a.phone, Body::Host(HostRecord { epoch, ..host }));
+    let host = record(&offer, "");
+    let cfg = ConnectConfig::new(a.service.url.clone()).unwrap();
+    let (name, key, server_id) = (&host.name, &host.host_key, &host.server_id);
+    let place = account::reserve_computer(&cfg, SESSION, name, key, server_id)
+        .await
+        .unwrap();
+    let host = HostRecord {
+        computer_id: place.computer_id.clone(),
+        epoch: ours.next_epoch(server_id).unwrap(),
+        ..host.clone()
+    };
+    a.service.sign(&a.phone, Body::Host(host));
     let user = a.service.user_id();
     let trusts = json!({ "account_id": user, "list_id": hex(&ours.id()) });
     a.client.ok("account.trust_new_list", trusts).await;
-    let back = attach_params(&a.service, "back", "zhc_back");
+    let back = attach_params(&a.service, &place.computer_id, &place.credential);
     let now = a.client.call("account.attach", back).await;
     let now = now.expect("the person said yes, and it never comes back");
     assert_eq!(now["account_id"], user);
