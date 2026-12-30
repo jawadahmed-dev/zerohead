@@ -3,8 +3,28 @@ use super::*;
 // A test-only observer in the browser. The shipped viewer exposes no DOM bridge.
 tokio::task_local! { static TABS: (); }
 tokio::task_local! { static DIAGRAM: (); }
+tokio::task_local! { static SHIPPING: std::cell::RefCell<Vec<serde_json::Value>>; }
 
 pub(super) fn instrument(viewer: &str) -> String {
+    if SHIPPING.try_with(|_| ()).is_ok() {
+        let outer = r#"
+          window.quote = new Promise(resolve => addEventListener('message', e => {
+            if (e.data?.quote) resolve(e.data.quote);
+          }));
+        "#;
+        let inner = r#"
+          const field = id => document.getElementById(id);
+          new MutationObserver(() => {
+            if (field('total')?.textContent) parent.postMessage({quote:[
+              field('regular').checked, field('rush').checked, field('total').textContent
+            ]}, '*');
+          }).observe(document, {childList:true, subtree:true});
+        "#;
+        return viewer.replace(
+            "function draw(source) {",
+            &format!("{outer}\nfunction draw(source) {{\n{inner}"),
+        );
+    }
     if DIAGRAM.try_with(|_| ()).is_ok() {
         let probe = r##"
         const checks = [];
@@ -111,6 +131,25 @@ async fn diagram_styles_keep_only_local_references() {
 }
 
 pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Value) -> Result<()> {
+    if SHIPPING.try_with(|_| ()).is_ok() {
+        for kind in ["mousePressed", "mouseReleased"] {
+            cdp.send_to_session(
+                session,
+                "Input.dispatchMouseEvent",
+                json!({"type":kind,"button":"left","clickCount":1,"x":16,"y":16}),
+            )
+            .await?;
+        }
+        let quote = cdp
+            .send_to_session(
+                session,
+                "Runtime.evaluate",
+                json!({"expression":"window.quote","awaitPromise":true,"returnByValue":true}),
+            )
+            .await?;
+        SHIPPING.with(|values| values.borrow_mut().push(quote["result"]["value"].clone()));
+        return Ok(());
+    }
     if TABS.try_with(|_| ()).is_err() {
         return Ok(());
     }
@@ -147,6 +186,56 @@ pub(super) async fn press(cdp: &CdpClient, session: &str, value: &serde_json::Va
         ])
     );
     Ok(())
+}
+
+// F1: an ordinary choice of delivery speed should change the price, not select both speeds.
+#[tokio::test]
+async fn review_page_radio_group_and_price_follow_the_same_press() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let page = r#"<style>input{margin:0;width:32px;height:32px;vertical-align:top}</style>
+      <label><input type="radio" name="delivery" id="rush">Rush</label>
+      <label><input type="radio" name="delivery" id="regular" checked>Regular</label>
+      <output id="total"></output><script>
+        const el = id => document.getElementById(id);
+        el('rush').onchange = () => {
+          el('total').textContent = el('regular').checked ? '5' : '15';
+        };
+      </script>"#;
+    SHIPPING
+        .scope(Default::default(), async {
+            let shots = pictures(page, None).await.unwrap();
+            assert_eq!(shots.len(), 4);
+            for shot in shots {
+                assert!(shot.errors.is_empty(), "{:?}", shot.errors);
+            }
+            SHIPPING.with(|values| {
+                assert_eq!(*values.borrow(), vec![json!([false, true, "15"]); 4]);
+            });
+        })
+        .await;
+}
+
+// F2: when options are rebuilt the selected price is immediately used to calculate the total.
+#[tokio::test]
+async fn review_page_price_uses_the_selected_option_after_rebuilding_the_menu() {
+    if !cfg!(target_os = "linux") || std::env::var_os("GITHUB_ACTIONS").is_none() {
+        return;
+    }
+    let page = r#"<select id="price"><option value="5">Regular</option></select>
+      <output id="total"></output><script>
+        const price = document.getElementById('price');
+        price.innerHTML = '<option value="15" selected>Rush</option>';
+        const total = Number(price.value) * 2;
+        document.getElementById('total').textContent = total;
+        if (total !== 30) console.error('Two rush orders should cost 30, got ' + total);
+      </script>"#;
+    let shots = pictures(page, None).await.unwrap();
+    assert_eq!(shots.len(), 4);
+    for shot in shots {
+        assert!(shot.errors.is_empty(), "{:?}", shot.errors);
+    }
 }
 
 #[tokio::test]
