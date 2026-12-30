@@ -321,18 +321,28 @@ fn only_a_local_sandboxed_browser() {
     assert!(sandbox_switches(&json!({})).is_err());
 }
 
-/// Where the question about an address stands, once it is open.
+/// Where the question about an address stands, once it is open and drawn with its own letters.
 const ASKED: &str = r#"new Promise(done => {
   const box = document.querySelector('dialog');
-  const look = () => {
+  setTimeout(() => done({late:'no question'}), 3000);
+  const look = async () => {
     if (!box.open) return;
+    await document.fonts.ready;
+    await new Promise(drawn => requestAnimationFrame(() => requestAnimationFrame(drawn)));
     const at = box.getBoundingClientRect(), address = box.querySelector('[dir]').getBoundingClientRect();
     const open = box.querySelectorAll('button')[1].getBoundingClientRect();
-    done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top))});
+    done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top)),
+      box:[Math.round(at.top),Math.round(at.bottom)], address:Math.round(address.height), high:innerHeight});
   };
   look();
   new MutationObserver(look).observe(box,{attributes:true});
 })"#;
+
+/// Two frames, or the end of a second. A hand needs far longer between two presses.
+const DRAWN: &str = r#"new Promise(done => {
+  setTimeout(done, 1000);
+  requestAnimationFrame(() => requestAnimationFrame(done));
+}).then(() => null)"#;
 
 /// On a phone of 360 by 640: presses the link and reads the question. For a double press it then
 /// goes back and presses twice where the question has its second button.
@@ -361,15 +371,14 @@ async fn question(cdp: &CdpClient, session: &str) -> Result<serde_json::Value> {
         return Ok(asked);
     }
     evaluate("document.querySelector('dialog').close()").await?;
+    evaluate(DRAWN).await?;
     click(&asked["x"], &asked["y"], 1).await?;
-    evaluate(ASKED).await?;
-    // A hand needs far longer than the two frames that put the question on the screen.
-    evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-        .await?;
+    let again = evaluate(ASKED).await?;
     click(&asked["x"], &asked["y"], 2).await?;
+    evaluate(DRAWN).await?;
     let went = evaluate("window.went ?? null").await?;
     evaluate("document.querySelector('dialog').close()").await?;
-    Ok(json!({"above":asked["above"],"went":went}))
+    Ok(json!({"asked":asked,"again":again,"went":went}))
 }
 
 async fn asked_about(address: &str, twice: bool) -> Vec<serde_json::Value> {
@@ -394,6 +403,7 @@ async fn review2_the_second_half_of_a_double_press_opens_no_address() {
     let seen = asked_about("https://example.org/", true).await;
     assert!(!seen.is_empty());
     for one in seen {
+        assert!(one["again"]["late"].is_null(), "no question: {one}");
         assert_eq!(one["went"], json!(null), "opened without being read: {one}");
     }
 }
@@ -412,6 +422,7 @@ async fn review2_a_long_address_is_shown_from_its_beginning() {
     let seen = asked_about(&address, false).await;
     assert!(!seen.is_empty());
     for one in seen {
+        assert!(one["late"].is_null(), "no question: {one}");
         assert_eq!(
             one["above"], 0,
             "pixels of the address above the box: {one}"

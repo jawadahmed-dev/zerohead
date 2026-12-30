@@ -30,6 +30,16 @@ fn is_dropped_in_the_middle() {
     });
 }
 
+/// Not a test of its own, as the ones above.
+#[test]
+#[ignore = "started by a test below"]
+fn draws_an_ordinary_page() {
+    let shots = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(zerohead_browser::page::pictures("<p>Sample</p>", None));
+    assert_eq!(shots.unwrap().len(), 8);
+}
+
 /// Not a test of its own, as the ones above. Ten lines that unfold to a billion shapes.
 #[test]
 #[ignore = "started by a test below"]
@@ -48,28 +58,36 @@ fn unfolds_without_end() {
     assert!(started.elapsed() < Duration::from_secs(32));
 }
 
-// Promise 6: neither a stopped run nor a page that eats the memory leaves a folder or a browser.
+// PAGE2-11: Chromium is always killed, never closed, so it does not remove the folder that it made
+// for itself beside its profile. One stays in the temporary folder for every page that was drawn.
 #[test]
-fn review2_nothing_stays_after_a_stopped_or_a_heavy_page() {
+fn review2_nothing_stays_after_a_page() {
     if std::env::var_os("GITHUB_ACTIONS").is_none() {
         return;
     }
-    for program in ["is_dropped_in_the_middle", "unfolds_without_end"] {
+    let mut wrong = Vec::new();
+    for program in [
+        "draws_an_ordinary_page",
+        "is_dropped_in_the_middle",
+        "unfolds_without_end",
+    ] {
         let folder = tempfile::tempdir().unwrap();
         let ended = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", program, "--ignored", "--nocapture"])
             .env("TMPDIR", folder.path())
             .status()
             .unwrap();
-        assert!(ended.success(), "{program}");
-        let left: Vec<_> = std::fs::read_dir(folder.path())
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name())
-            .collect();
-        assert!(left.is_empty(), "{program} left {left:?}");
-        assert_eq!(browser(folder.path()), None, "{program}");
+        if !ended.success() {
+            wrong.push(format!("{program} failed"));
+        }
+        for entry in std::fs::read_dir(folder.path()).unwrap().flatten() {
+            wrong.push(format!("{program} left {:?}", entry.file_name()));
+        }
+        if let Some(pid) = browser(folder.path()) {
+            wrong.push(format!("{program} left the browser {pid}"));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 // PAGE2-9: the script of a page can start more workers of its own. The frame ends only the one that
