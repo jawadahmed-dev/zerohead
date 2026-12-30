@@ -15,6 +15,12 @@ colors:
   ashfall-dark-water: "#8fb3b0"
   ashfall-dark-light: "#ff8a55"
   ashfall-dark-done: "#a3b86c"
+  ashfall-dark-chart-1: "#83c9ff"
+  ashfall-dark-chart-2: "#f3c36b"
+  ashfall-dark-chart-3: "#ce90ce"
+  ashfall-dark-chart-4: "#67b5a8"
+  ashfall-dark-chart-5: "#ed927c"
+  ashfall-dark-chart-6: "#eee5d6"
   ashfall-dark-action: "#ebe6df"
   ashfall-dark-action-text: "#151413"
   ashfall-dark-action-hover: "#fffaf2"
@@ -37,6 +43,12 @@ colors:
   ashfall-light-water: "#3a6b67"
   ashfall-light-light: "#9c3508"
   ashfall-light-done: "#435810"
+  ashfall-light-chart-1: "#174875"
+  ashfall-light-chart-2: "#865600"
+  ashfall-light-chart-3: "#792659"
+  ashfall-light-chart-4: "#006560"
+  ashfall-light-chart-5: "#9d402b"
+  ashfall-light-chart-6: "#282421"
   ashfall-light-action: "#211d1a"
   ashfall-light-action-text: "#fdfbf8"
   ashfall-light-action-hover: "#3d3630"
@@ -58,6 +70,12 @@ colors:
   photocopy-dark-water: "#f2efe6"
   photocopy-dark-light: "#ff7e74"
   photocopy-dark-done: "#f2efe6"
+  photocopy-dark-chart-1: "#f2efe6"
+  photocopy-dark-chart-2: "#80add6"
+  photocopy-dark-chart-3: "#e6b56b"
+  photocopy-dark-chart-4: "#bc92c4"
+  photocopy-dark-chart-5: "#99d2c9"
+  photocopy-dark-chart-6: "#ababab"
   photocopy-dark-action: "#f2efe6"
   photocopy-dark-action-text: "#0d0d0d"
   photocopy-dark-action-hover: "#ffffff"
@@ -80,6 +98,12 @@ colors:
   photocopy-light-water: "#0d0d0d"
   photocopy-light-light: "#a1120a"
   photocopy-light-done: "#0d0d0d"
+  photocopy-light-chart-1: "#0d0d0d"
+  photocopy-light-chart-2: "#265989"
+  photocopy-light-chart-3: "#845309"
+  photocopy-light-chart-4: "#672e77"
+  photocopy-light-chart-5: "#005753"
+  photocopy-light-chart-6: "#646464"
   photocopy-light-action: "#0d0d0d"
   photocopy-light-action-text: "#f4f2ec"
   photocopy-light-action-hover: "#33312d"
@@ -202,6 +226,7 @@ When a choice changes, a circle of squares expands from the button across the vi
 - **The sun** (`needs-disc`, and the disc in the landscape) is the app's one signal: something needs the owner. It is never decoration, and a number or words always stand with it.
 - **Light** is the text colour for the same work that needs the owner, such as a pending approval, a hold or an unseen failure. State the need in words too.
 - **Water** marks running work through dots and the running line. Use a text token for its label.
+- **Charts** alone use `chart-1` through `chart-6` for data, at least 3 to 1 against the surface. Pair each ink with a different mark and a name. Use text colours for the numbers.
 - **Done** is a finished thread in Chats: its line, its dot and its word. It is green in Ashfall, and nothing else is. In Photocopy it is the text colour, as water is.
 - **The ground** (`scene-ground`) is dark in light and dark, with `ground-text` and `ground-muted` on it. Names never lie on the hills, where their contrast is too low. The website uses the ground under its first screen and for its footer.
 - **On the website** the same rule holds: the sun is up in a landscape only while one of the sample team waits for an answer.

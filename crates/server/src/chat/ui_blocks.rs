@@ -120,7 +120,10 @@ pub(crate) fn format_run_informational_blocks(
             && exclude_block_id.is_none_or(|ex| b.id != *ex)
             && matches!(
                 b.kind,
-                UiBlockKind::EntitySnapshot | UiBlockKind::MetricTable | UiBlockKind::ChecklistCard
+                UiBlockKind::EntitySnapshot
+                    | UiBlockKind::MetricTable
+                    | UiBlockKind::Chart
+                    | UiBlockKind::ChecklistCard
             )
     }) {
         if parts.len() >= MAX_ATTACHED_INFO_BLOCKS {
@@ -611,6 +614,24 @@ pub(crate) fn format_ui_block_plain(
             if !titles_only {
                 for entity in refs {
                     out.push_str(&format!("\n• {}", describe_entity_ref(db, entity)));
+                }
+            }
+            out
+        }
+        UiBlockPayload::Chart(c) => {
+            let mut out = clip(&c.title, 120);
+            if !titles_only {
+                for i in 0..c.labels.len().min(12) {
+                    out.push_str(&format!("\n• {}", c.row(i)));
+                }
+                if c.labels.len() > 12 {
+                    out.push_str(&format!(
+                        "\n(and {} more rows in zerohead)",
+                        c.labels.len() - 12
+                    ));
+                }
+                if let Some(note) = &c.footnote {
+                    out.push_str(&format!("\n\n{}", clip(note, 160)));
                 }
             }
             out

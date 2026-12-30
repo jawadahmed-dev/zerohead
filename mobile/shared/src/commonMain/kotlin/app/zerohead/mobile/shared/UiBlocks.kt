@@ -59,6 +59,7 @@ fun UiBlocks(here: Here, blocks: List<UiBlock>, old: Boolean = false) {
                             "action_proposal" -> ProposalBlock(here, block)
                             "entity_snapshot" -> SnapshotBlock(here, block.payload)
                             "metric_table" -> MetricBlock(block.payload)
+                            "chart" -> Chart(block.payload)
                             "checklist_card" -> ChecklistBlock(here, block)
                             else -> Note(UPDATE_TO_ANSWER)
                         }

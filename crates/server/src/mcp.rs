@@ -769,10 +769,10 @@ const TOOLS: [Tool; 50] = [
     },
     Tool {
         name: "present_ui",
-        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text only. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation.",
+        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text only. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation. Use chart for a trend or comparison: give title, shape, labels, series and unit. For example: {\"kind\":\"chart\",\"title\":\"Weekly orders\",\"shape\":\"bar\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Orders\",\"values\":[3,5]}],\"unit\":\"number\"}.",
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
-                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card"]},
+                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","chart","checklist_card"]},
                 "title":{"type":"string","maxLength":140},
                 "summary":{"type":"string","maxLength":600},
                 "fields":{"type":"array","maxItems":6,"items":{"type":"object"},
@@ -784,6 +784,12 @@ const TOOLS: [Tool; 50] = [
                 "refs":{"type":"array","maxItems":8,"items":{"type":"object"},
                     "description":"Use {kind,id} for a task, agent, team, routine, connector or budget."},
                 "columns":{"type":"array","maxItems":5,"items":{"type":"string"}},
+                "shape":{"type":"string","enum":["line","area","bar","stacked_bar","ring"],"description":"A ring has one series, up to 8 labels and no negative values."},
+                "labels":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"string","maxLength":80}},
+                "series":{"type":"array","minItems":1,"maxItems":6,"description":"One value per label; null for a gap. Keep the card within 32 KiB.","items":{"type":"object","required":["name","values"],"properties":{"name":{"type":"string","maxLength":80},"values":{"type":"array","maxItems":200,"items":{"type":["number","null"]}}}}},
+                "unit":{"type":"string","enum":["number","money","percent"],"description":"12 means 12%. Money is in whole currency units, e.g. 1.25 for $1.25."},
+                "currency":{"type":"string","pattern":"^[A-Z]{3}$","description":"Required only for money, e.g. USD."},
+                "x_axis":{"type":"string","maxLength":80},"y_axis":{"type":"string","maxLength":80},
                 "rows":{"type":"array","maxItems":20,"items":{"type":"array","items":{"type":"string"}}},
                 "footnote":{"type":"string","maxLength":600},
                 "items":{"type":"array","maxItems":12,"items":{"type":"object"},"description":"Use {label,checked,note?}."},
