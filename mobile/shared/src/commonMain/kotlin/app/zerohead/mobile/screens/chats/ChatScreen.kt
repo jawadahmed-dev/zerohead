@@ -194,6 +194,9 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
 
     val drawn = remember(entries) { drawnEntries(entries) }
     val cards = rememberTaskCards(here, entries)
+    val taskResults = remember(chat, entries, cards != null) {
+        if (chat == null || cards == null) null else TaskResults(chat, entries) { jump = it }
+    }
     val arriving = rememberArriving(list, task, whole = jump != null)
     // The first ones stand at the bottom already. A short chat stands at the top, and comes as one.
     val filling = drawn.size > 12 && !arriving.has(drawn.size + 1)
@@ -398,7 +401,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         // The sidebar is the way to the others, so Esc does not leave a main chat. It drops a quote.
         Back(quote != null || chat?.isMain == true) { quote = null }
     }
-    ChatFrame(here, desk, chat?.agentId, name) { sides ->
+    ChatFrame(here, desk, chat?.agentId, name, taskResults) { sides ->
     Column(Modifier.fillMaxSize().statusBarsPadding().dropFiles(writable && !sending.busy, { over = it }, files::select)) {
         if (!reading || desk != null) Column {
             Row(Modifier.fillMaxWidth().background(Zh.colors.page).padding(start = if (desk != null && chat?.isMain != false) 20.dp else 6.dp, end = 6.dp, top = 7.dp, bottom = 7.dp), Arrangement.spacedBy(if (desk != null) 10.dp else 4.dp), Alignment.CenterVertically) {
@@ -478,7 +481,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
                 }
                 chat?.let {
                     if (desk?.fits == true) IconButton(Lucide.PanelRight, if (desk.panel) "Close $name’s panel" else "Open $name’s panel", key = Shortcut.PANEL, onClick = desk::turnPanel)
-                    else IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name)) }
+                    else IconButton(Lucide.PanelRight, "Open $name’s panel") { here.go(BotPanelRoute(it.agentId, name, task)) }
                 }
             }
             Hairline()
@@ -644,7 +647,7 @@ fun ChatScreen(here: Here, task: String, bot: String, at: Long? = null, autofocu
         refresh()
         latest()
     }
-    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, refresh = { refresh() },
+    ChatDialogs(here, chat, name, row, dialog, close, archivedWork, actionSeq, taskResults, refresh = { refresh() },
         afterClear = {
             cleared = chat.generation
             kept = emptyList()

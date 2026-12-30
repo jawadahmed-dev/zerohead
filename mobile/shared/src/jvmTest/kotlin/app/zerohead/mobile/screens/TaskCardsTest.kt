@@ -42,7 +42,14 @@ class TaskCardsTest {
     private val withAgent = entry(""""state":"waiting","waits_for_others":true,"parts_count":1,"parts":[{"task":$child,"agent_id":"a2","state":"failed","ended":"failed"}]""")
     private val routine = entry(""""state":"done","ended":"done","routine":{"id":"rt","title":"Morning prices"},"earlier_count":3,"earlier_from":1,"earlier":[${listOf("review", "failed", "done").mapIndexed { i, end -> """{"task":$done,"ended":"$end","at":${NOW - (i + 1) * 86400000L}}""" }.joinToString(",")}]""",
         4, done, ""","text":"No change since yesterday."""")
-    private val request = entry(""""state":"needs","asks":[{"id":"i1","kind":"approval","title":"Send the order","approval_id":"p1","created_at":$NOW}]""")
+    private val approval = """{"id":"i1","kind":"approval","title":"Send the order","agent_id":"a1","task_id":"t2","approval_id":"p1","created_at":$NOW}"""
+    private val request = entry(""""state":"needs","asks":[$approval]""")
+    private val approvalSource = QUIET + mapOf(
+        "inbox.list" to """{"items":[$approval],"needs_count":1,"unread_count":1}""",
+        "approvals.list" to """{"approvals":[{"id":"p1","task_id":"t2","kind":"external_action","title":"Send the order to the supplier",
+            "details":"","agent_id":"a1","status":"pending","created_at":$NOW,
+            "external":{"connector_id":"k1","connector_name":"Gmail","tool":"send_email","arguments_summary":"Send the order"}}]}""",
+    )
     private val given = entry(""""state":"done","given_away":true,"given_to":"a2"""")
     private val received = entry(""""state":"working","run_id":"r5","step":"writing","from_agent_id":"a3","part_of":${taskJson("t20", 20, "Launch page", "in_progress", "a3")}""")
     private val block = """{"id":"b1","company_id":"c1","task_id":"t2","run_id":"r9","kind":"checklist_card","status":"active","payload":{"title":"Packing list","items":[{"label":"Count the boxes","checked":false}]}}"""
@@ -67,6 +74,22 @@ class TaskCardsTest {
     }
 
     private val needs = "inbox.list" to ANSWERS.getValue("inbox.list").replace("\"t2\"", "\"other\"")
+
+    @Test
+    fun resultsIncludeTheTaskAndGoToItsAnswer() {
+        val many = finished + (3..24).joinToString(",", prefix = ",") { """{"seq":$it,"kind":"reply","at":$NOW,"text":"Message $it"}""" }
+        openDesk(answers(many, FINISHED) + needs + ("bot_chats.results" to
+            """{"items":[{"kind":"star","title":"An older message","task_id":"ch1","seq":1,"at":${NOW - 60000}}]}""")) {
+            openAda()
+            see("Message 24")
+            see("An older message")
+            assertTrue(top("Compare the prices") < top("An older message"))
+            press("Compare the prices")
+            see("The result of Compare the prices")
+            see("Packing list")
+            assertTrue(computer.params("tasks.get").isEmpty())
+        }
+    }
 
     @Test
     fun aTaskGivenAwayLeadsToItsNewAgent() = openApp(answers(given) + ("bot_chats.entries task_id=ch3" to
@@ -330,7 +353,7 @@ class TaskCardsTest {
     @Test
     fun cardsInBothLooks() {
         val scenes = mapOf("parts" to answers(running, PARTS), "result" to answers(finished, FINISHED), "routine" to answers(routine), "failed" to answers(failed),
-            "part-failed" to answers(withAgent), "approval" to answers(request), "given" to answers("$given,${received.replace("\"seq\":1", "\"seq\":2")}"))
+            "part-failed" to answers(withAgent), "approval" to answers(request, approvalSource), "given" to answers("$given,${received.replace("\"seq\":1", "\"seq\":2")}"))
         for (look in TestLook.entries) for (design in listOf("ashfall", "photocopy")) {
             val chosen = mapOf("zerohead.design" to design)
             fun TestPhone.cards(width: String) {
@@ -341,13 +364,16 @@ class TaskCardsTest {
                     computer.event("inbox.updated")
                     computer.event("bot_chat.changed", """{"task_id":"ch1"}""")
                     when (name) {
-                        "parts" -> see("May I spend")
-                        "result" -> { see("Packing list"); see("Finished "); gone("Waiting on you") }
+                        "parts" -> { see("May I spend"); see("Waiting on you"); assertFalse(has("Waiting on you · Searching")) }
+                        "result" -> { see("Packing list"); see("Finished "); gone("Waiting on you"); assertFalse(has("No results yet")) }
                         "routine" -> { see("3 earlier"); press("3 earlier") }
                         "failed" -> see("printer is offline")
                         "part-failed" -> see("Waiting for the parts")
-                        "approval" -> see("Please send 30 housings")
-                        "given" -> see("From Kit, for Launch page")
+                        "approval" -> {
+                            see("Please send 30 housings")
+                            if (width == "window") waitFor("the same need in the panel and card") { count("Waiting on you") >= 2 }
+                        }
+                        "given" -> { see("From Kit, for Launch page"); see("Writing") }
                     }
                     val file = "task-card-$name-$width-$design-${look.file}"
                     picture(file)

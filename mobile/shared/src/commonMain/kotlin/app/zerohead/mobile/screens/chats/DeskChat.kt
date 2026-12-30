@@ -162,11 +162,11 @@ internal fun TalkFrame(desk: DeskChat?, open: Boolean, panel: @Composable () -> 
 
 /** A chat with the bot's panel, or with work one bot asked another for. */
 @Composable
-internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, chat: @Composable (sides: Dp) -> Unit) =
+internal fun ChatFrame(here: Here, desk: DeskChat?, agent: String?, name: String, results: TaskResults?, chat: @Composable (sides: Dp) -> Unit) =
     TalkFrame(desk, agent != null && (desk?.panel == true || desk?.work != null), {
         val work = desk?.work
         if (work != null) AskedPane(here, work) { desk.work = null }
-        else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() })
+        else if (agent != null) BotPanel(here, agent, name, { desk?.turnPanel() }, results)
     }, chat)
 
 /** Finds words in this chat (`Ctrl+F`): the newest first, and Enter goes on to the one before it. */

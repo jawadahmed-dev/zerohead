@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +25,7 @@ import app.zerohead.mobile.data.chats
 import app.zerohead.mobile.data.rememberUiBlocks
 import app.zerohead.mobile.data.tasks
 import app.zerohead.mobile.icons.Lucide
+import app.zerohead.mobile.icons.Icon
 import app.zerohead.mobile.lib.Ring
 import app.zerohead.mobile.lib.STEP_WORDS
 import app.zerohead.mobile.lib.TaskState
@@ -47,6 +49,7 @@ import app.zerohead.mobile.model.needsYou
 import app.zerohead.mobile.parts.Actions
 import app.zerohead.mobile.parts.CardShape
 import app.zerohead.mobile.parts.Chevron
+import app.zerohead.mobile.parts.Finger
 import app.zerohead.mobile.parts.MarkdownText
 import app.zerohead.mobile.parts.Note
 import app.zerohead.mobile.parts.OutlineButton
@@ -134,7 +137,7 @@ internal fun ChatTask(
         if (card.partsCount > 0) {
             var show by rememberSaveable(entry.seq) { mutableStateOf(!result || card.ended == null) }
             val label = "${card.partsDone} of ${card.partsCount} done" + if (card.partsNeed > 0) " · ${card.partsNeed} need${if (card.partsNeed == 1) "s" else ""} you" else ""
-            PlainButton(label, icon = if (show) Lucide.ChevronDown else Lucide.ChevronRight) { show = !show }
+            CardFold(label, show) { show = !show }
             if (show) TaskParts(here, cards, card.parts, card.partsCount)
             // A question stays within reach even when its part is folded.
             for (part in parts) if (part.ask != null) key(part.ask.id) {
@@ -145,7 +148,7 @@ internal fun ChatTask(
         }
         if (card.earlierCount > 0) Earlier(here, card)
         if (tried && failed) Note("Asked $name to try again.")
-        Actions {
+        Actions(Modifier.padding(top = 5.dp)) {
             OutlineButton("Open", onClick = open)
             if (writable && result && card.ended != null) {
                 if (!failed && (entry.generation == null || entry.generation == chat.generation)) PlainButton("Reply", onClick = reply)
@@ -179,7 +182,18 @@ internal fun ChatTask(
 
 @Composable
 private fun LiveState(state: TaskState, step: String?) {
-    StateWords(state.tone, listOfNotNull(state.text, STEP_WORDS[step]).joinToString(" · "))
+    StateWords(state.tone, listOfNotNull(state.text, STEP_WORDS[step].takeIf { state.tone == Tone.ALIVE }).joinToString(" · "))
+}
+
+private val Hanging = Modifier.offset(x = (-9).dp)
+
+@Composable
+private fun CardFold(words: String, open: Boolean, modifier: Modifier = Modifier, toggle: () -> Unit) = Row(
+    Hanging.press(onClick = toggle).then(modifier).heightIn(min = Finger).padding(horizontal = 9.dp, vertical = 6.dp),
+    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+) {
+    Text(words, Modifier.weight(1f, fill = false), Zh.type.button, Zh.colors.textSecondary)
+    Icon(if (open) Lucide.ChevronDown else Lucide.ChevronRight, size = 16.dp, color = Zh.colors.textSecondary)
 }
 
 private fun List<BotTaskPart>.flat(): List<BotTaskPart> = flatMap { listOf(it) + it.parts.flat() }
@@ -202,8 +216,7 @@ private fun TaskParts(here: Here, cards: TaskCards, parts: List<BotTaskPart>, co
             }
             if (part.partsCount > 0) {
                 var open by rememberSaveable(part.task.id) { mutableStateOf(false) }
-                PlainButton("${part.partsDone} of ${part.partsCount} done", Modifier.semantics { contentDescription = "Parts of ${part.task.title}" },
-                    icon = if (open) Lucide.ChevronDown else Lucide.ChevronRight) { open = !open }
+                CardFold("${part.partsDone} of ${part.partsCount} done", open, Modifier.semantics { contentDescription = "Parts of ${part.task.title}" }) { open = !open }
                 if (open) TaskParts(here, cards, part.parts, part.partsCount, depth + 1)
             }
         }
@@ -235,9 +248,9 @@ private fun Answer(here: Here, cards: TaskCards, chat: BotConversation, entry: B
         card.failed != null -> Note("The task failed: ${failureWords(card.failed)}", color = Zh.colors.textSecondary)
         words.isNotBlank() || entry.more -> {
             MarkdownText(whole ?: if (start.length < words.trimEnd().length || entry.more) start.trimEnd('.', '…') + "…" else words)
-            if (whole == null && (words.length > 360 || entry.more)) PlainButton("Show all", enabled = !work.busy) {
+            if (whole == null && (words.length > 360 || entry.more)) PlainButton("Show all", Hanging, enabled = !work.busy) {
                 work.run { whole = if (entry.more) here.api.chats.entryText(chat.taskId, entry.seq) else words }
-            } else if (whole != null) PlainButton("Show less") { whole = null }
+            } else if (whole != null) PlainButton("Show less", Hanging) { whole = null }
             Trouble(work.error)
         }
         card.ended == "failed" -> Note("It failed, and there is no result.")
@@ -257,7 +270,7 @@ private fun Answer(here: Here, cards: TaskCards, chat: BotConversation, entry: B
 @Composable
 private fun Earlier(here: Here, card: BotTaskCard) {
     var show by rememberSaveable { mutableStateOf(false) }
-    PlainButton("${card.earlierCount} earlier", icon = if (show) Lucide.ChevronDown else Lucide.ChevronRight) { show = !show }
+    CardFold("${card.earlierCount} earlier", show) { show = !show }
     if (show) {
         for (one in card.earlier) TextLink("${chatDay(one.at, here.all.now)} · ${clockTime(one.at, one.at)} · ${endWords(one.ended)}") {
             here.go(TaskRoute(one.task.id))

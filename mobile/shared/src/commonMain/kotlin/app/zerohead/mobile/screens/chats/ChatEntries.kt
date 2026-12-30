@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ import app.zerohead.mobile.screens.settings.AgentToolsRoute
 import app.zerohead.mobile.screens.tasks.RunRoute
 import app.zerohead.mobile.screens.tasks.TaskRoute
 import app.zerohead.mobile.shared.Gallery
+import app.zerohead.mobile.shared.LocalInTaskCard
 import app.zerohead.mobile.shared.UiBlocks
 import app.zerohead.mobile.shell.Here
 import app.zerohead.mobile.theme.Zh
@@ -125,7 +127,9 @@ internal fun ChatEntry(
     onBring: () -> Unit, onTakeBack: () -> Unit, onTask: () -> Unit, bringWork: (String, Long?, String?) -> Unit,
 ) = Near {
     if (cards != null && entry.task != null && entry.taskCard != null && (entry.kind == "work" || entry.kind == "result")) {
-        ChatTask(here, cards, chat, entry, entry.task, entry.taskCard, writable, refresh, onReply)
+        CompositionLocalProvider(LocalInTaskCard provides true) {
+            ChatTask(here, cards, chat, entry, entry.task, entry.taskCard, writable, refresh, onReply)
+        }
         return@Near
     }
     val api = here.api.chats

@@ -73,7 +73,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 @Composable
-internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it stands beside the chat. */ close: (() -> Unit)? = null) {
+internal fun BotPanel(here: Here, agent: String, name: String, close: (() -> Unit)? = null, taskResults: TaskResults? = null) {
     val api = here.api.chats
     val bots = rememberLive(here.computer, here.key("bot/$agent"), BotChatChanges::list) { api.list(agent) }
     val summary = here.all.bots.value?.bots?.firstOrNull { it.agentId == agent }
@@ -159,9 +159,10 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
             }
             item { Label("Results") }
             live(results, "Loading results…") { page ->
-                if (page.items.isEmpty()) item { Note("No results yet.") }
-                items(page.items.take(5)) { result -> ChatResult(here, result, name) }
-                if (page.next != null || page.items.size > 5) item { PlainButton("Show more results") { open = "results" } }
+                val rows = taskResults?.with(page.items) ?: page.items
+                if (rows.isEmpty()) item { Note("No results yet.") }
+                items(rows.take(5)) { result -> ChatResult(here, result, name, jump = taskResults?.jump) }
+                if (page.next != null || rows.size > 5) item { PlainButton("Show more results") { open = "results" } }
             }
             if (done.isNotEmpty()) item {
                 Fold("Finished work · ${done.size}", finished) { finished = !finished }
@@ -243,7 +244,7 @@ internal fun BotPanel(here: Here, agent: String, name: String, /** Set where it 
     }
     val shut = { open = "" }
     when (open) {
-        "results" -> ResultsSheet(here, agent, name, shut)
+        "results" -> ResultsSheet(here, agent, name, shut, taskResults)
         "archived" -> ArchivedThreadsSheet(here, agent, name, shut)
         "character" -> if (bot != null) CharacterSheet(here, bot, shut, { refresh() })
         "rate" -> if (bot != null) EditChatWord("Your messages to $name", "Answered in one hour", bot.ownerPerHour.toString(), shut) { text ->
