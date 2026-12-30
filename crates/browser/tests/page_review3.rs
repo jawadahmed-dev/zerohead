@@ -85,10 +85,20 @@ fn program(name: &str, home: &Path, temp: &Path) -> Child {
         .unwrap()
 }
 
+fn exists(pid: u32) -> bool {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut system = sysinfo::System::new().unwrap();
+    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+    system.process(pid).is_some()
+}
+
 fn left(home: &Path, temp: &Path) -> Vec<String> {
     let mut names: Vec<_> = markers(home)
         .iter()
-        .map(|path| format!("record {}", path.display()))
+        .map(|path| {
+            let words = std::fs::read_to_string(path.join("renderer.json"));
+            format!("record {}: {words:?}", path.display())
+        })
         .collect();
     for entry in std::fs::read_dir(temp).unwrap().flatten() {
         names.push(format!("folder {}", entry.path().display()));
@@ -98,6 +108,9 @@ fn left(home: &Path, temp: &Path) -> Vec<String> {
             .flatten()
         {
             names.push(format!("  {}", inner.file_name().display()));
+            if inner.file_name() == "renderer.json" {
+                names.push(format!("  = {:?}", std::fs::read_to_string(inner.path())));
+            }
         }
     }
     names
@@ -144,8 +157,15 @@ fn review3_the_next_start_removes_what_a_cut_drawing_left() {
             server.kill().unwrap();
         }
         server.wait().unwrap();
-        // Two starts: the first may find files that are still open.
-        for _ in 0..2 {
+        // The first start may find a process that is still ending. The second comes when it is gone.
+        for again in [false, true] {
+            if let Some(pid) = pid.filter(|_| again) {
+                let started = Instant::now();
+                while exists(pid) && started.elapsed() < Duration::from_secs(20) {
+                    std::thread::yield_now();
+                }
+                println!("{name}: {pid} was gone after {:?}", started.elapsed());
+            }
             assert!(
                 program("recovers", home.path(), &temp)
                     .wait()
@@ -213,5 +233,6 @@ async fn review3_a_page_does_not_work_on_several_processors_at_once() {
     for shot in zerohead_browser::page::pictures(page, None).await.unwrap() {
         said.push(shot.errors.join(", "));
     }
+    println!("{said:#?}");
     assert!(!said.iter().any(|one| one.contains("at once")), "{said:#?}");
 }

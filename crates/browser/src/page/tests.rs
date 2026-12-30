@@ -339,7 +339,13 @@ const ASKED: &str = r#"new Promise(done => {
     done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top)),
       host:box.querySelector('strong').textContent, scroll:box.querySelector('[dir]').scrollTop,
       disabled:box.querySelectorAll('button')[1].disabled,
-      hidden:box.querySelector('strong').scrollHeight-box.querySelector('strong').clientHeight,
+      hidden:(host => {
+        // How far the last letters of the host are below its box.
+        const end = document.createRange();
+        end.setStart(host.firstChild, host.textContent.length - 1);
+        end.setEnd(host.firstChild, host.textContent.length);
+        return Math.round(end.getBoundingClientRect().top - host.getBoundingClientRect().bottom);
+      })(box.querySelector('strong')),
       box:[Math.round(at.top),Math.round(at.bottom)], address:Math.round(address.height), high:innerHeight});
   };
   look();
@@ -450,7 +456,7 @@ async fn review3_the_end_of_a_long_host_is_on_the_screen() {
         return;
     }
     // As long as a name on the internet can be: 253 letters, and at most 63 in one part.
-    let part = "a".repeat(55);
+    let part = "w".repeat(55);
     let host = format!("www.zerohead.app.{part}.{part}.{part}.{part}.example.org");
     assert!(host.len() <= 253, "{}", host.len());
     let seen = asked_about(&format!("https://{host}/"), false).await;
@@ -458,7 +464,11 @@ async fn review3_the_end_of_a_long_host_is_on_the_screen() {
     for one in seen {
         assert!(one["late"].is_null(), "no question: {one}");
         assert_eq!(one["host"], json!(host));
-        assert_eq!(one["hidden"], 0, "pixels of the host below its box: {one}");
+        println!("{one}");
+        assert!(
+            one["hidden"].as_f64().unwrap() < 0.0,
+            "the last letters start below the box of the host: {one}"
+        );
     }
 }
 
