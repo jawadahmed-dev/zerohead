@@ -48,18 +48,24 @@ async function stop () {
 async function cached () {
   const context = await browser.newContext()
   const page = await context.newPage()
+  const session = await context.newCDPSession(page)
+  session.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+    for (const worker of versions) console.log(worker.versionId, worker.status, worker.runningStatus, worker.controlledClients?.length)
+  })
+  session.on('ServiceWorker.workerErrorReported', ({ errorMessage }) => console.log(errorMessage))
+  await session.send('ServiceWorker.enable')
   await page.goto(origin)
   await page.waitForFunction(async () => Boolean((await navigator.serviceWorker.getRegistration())?.active))
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => localStorage.setItem('draft-test', 'keep')))
-  // Confirm the worker really serves this navigation. Keep the browser online:
-  // changing its network state also affects Chromium's background update checks.
-  const cached = await page.reload()
+  // A genuine second visit, with no extra reload or simulated offline mode.
+  const cached = await page.goto(`${origin}/tasks`)
   assert(cached.ok() && cached.fromServiceWorker())
   assert(await page.evaluate(async () => Boolean(await caches.match('/index.html', { ignoreSearch: true }))))
   await page.waitForFunction(async () => {
     const r = await navigator.serviceWorker.getRegistration()
     return navigator.serviceWorker.controller && r?.active && !r.waiting && !r.installing
   })
+  await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update() })
   return page
 }
 
