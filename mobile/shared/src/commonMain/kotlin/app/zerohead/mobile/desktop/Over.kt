@@ -14,8 +14,6 @@ import app.zerohead.mobile.screens.search.OperatorRoute
 import app.zerohead.mobile.screens.search.OperatorScreen
 import app.zerohead.mobile.screens.search.SearchRoute
 import app.zerohead.mobile.screens.search.SearchScreen
-import app.zerohead.mobile.screens.tasks.NewTaskRoute
-import app.zerohead.mobile.screens.tasks.NewTaskScreen
 import app.zerohead.mobile.screens.team.NewAgentRoute
 import app.zerohead.mobile.screens.team.NewAgentScreen
 import app.zerohead.mobile.shell.Here
@@ -28,7 +26,7 @@ import app.zerohead.mobile.shell.Here
 class Over internal constructor() {
     internal var route by mutableStateOf<Any?>(null)
 
-    internal fun takes(route: Any): Boolean = route is SearchRoute || route is CaptureRoute || route is OperatorRoute || route is NewTaskRoute || route is NewAgentRoute || route is SaveRoute
+    internal fun takes(route: Any): Boolean = route is SearchRoute || route is CaptureRoute || route is OperatorRoute || route is NewAgentRoute || route is SaveRoute
 }
 
 /** [inside] goes back by closing the dialog. */
@@ -38,7 +36,6 @@ internal fun OverScreen(route: Any, inside: Here) = key(route) {
         is SearchRoute -> SearchScreen(inside)
         is CaptureRoute -> CaptureScreen(inside)
         is OperatorRoute -> OperatorScreen(inside, route.text, route.submit)
-        is NewTaskRoute -> NewTaskScreen(inside, route.title, route.assignee, route.parent, route.project)
         is NewAgentRoute -> NewAgentScreen(inside)
         is SaveRoute -> SaveScreen(inside)
     }

@@ -92,9 +92,9 @@ class BrowserScreenTest {
     }
 
     @Test
-    fun aTaskSaysThatItsBrowserWaits() = everyLook("browser-task", answers("requested")) {
+    fun aTaskSaysThatItsBrowserWaits() = everyLook("browser-task", answers("requested") + ("tasks.get" to """{"task":${taskJson("t1", 1, "Order the parts", "blocked", "a2")}}""")) {
         press("Tasks")
-        press("Compare the prices of three suppliers")
+        press("Order the parts")
         see("Takeover requested")
         see("Look first")
     }
