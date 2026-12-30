@@ -769,10 +769,13 @@ const TOOLS: [Tool; 50] = [
     },
     Tool {
         name: "present_ui",
-        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text only. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation.",
+        description: "Present a structured card on this task or assistant turn. At most four per run. Use plain text except in page.html. Only a task decision_card can wait_for_owner. Action proposals require owner confirmation. For a diagram, mockup or calculator use page with title, about (one line describing it), and either html or path. Use self-contained HTML up to 512 KiB, responsive at 360 and 728px; no external resources, forms, files or storage. Use --foreground, --background, --muted, --border, --accent, --radius, --font-sans, --font-mono. Check the returned picture before describing the result.",
         properties: r#"{
             "block":{"type":"object","required":["kind"],"properties":{
-                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card"]},
+                "kind":{"type":"string","enum":["decision_card","action_proposal","entity_snapshot","metric_table","checklist_card","page"]},
+                "html":{"type":"string","maxLength":524288},
+                "path":{"type":"string","description":"HTML file in this run's folder"},
+                "about":{"type":"string","maxLength":600},
                 "title":{"type":"string","maxLength":140},
                 "summary":{"type":"string","maxLength":600},
                 "fields":{"type":"array","maxItems":6,"items":{"type":"object"},
@@ -1249,7 +1252,7 @@ fn call_tool(state: &AppState, context: &RunContext, name: &str, arguments: Valu
         "delete_agent" => parse(arguments).and_then(|args| caller.delete_agent(args)),
         "flag_for_owner" => parse(arguments).and_then(|args| caller.flag_for_owner(args)),
         "report_up" => parse(arguments).and_then(|args| caller.report_up(args)),
-        "present_ui" => parse(arguments).and_then(|args| caller.present_ui(args)),
+        "present_ui" => caller.present_ui(arguments),
         "attach_media" => parse(arguments).and_then(|args| caller.attach_media(args)),
         "routine_list" => parse(arguments).and_then(|args| caller.routine_list(args)),
         "routine_create" => parse(arguments).and_then(|args| caller.routine_create(args)),
@@ -1924,11 +1927,21 @@ impl Caller<'_> {
         Actor::Agent(self.context.agent_id.clone())
     }
 
-    fn present_ui(&self, args: crate::ui_blocks::Present) -> ToolOutcome {
+    fn present_ui(&self, arguments: Value) -> ToolOutcome {
         let task_id = self
             .default_task()?
             .ok_or("present_ui needs a task or assistant turn")?;
         let task = self.task_in_scope(&task_id)?;
+        if arguments["block"]["kind"] == "page" {
+            return crate::ui_blocks::page::present(
+                self.state,
+                self.db,
+                self.context,
+                &task,
+                arguments,
+            );
+        }
+        let args: crate::ui_blocks::Present = parse(arguments)?;
         for named in args.block_tasks() {
             match self.db.get_task(&named) {
                 Ok(named) => self.check_sight(&named)?,
@@ -1938,8 +1951,15 @@ impl Caller<'_> {
             }
         }
         let waiting = args.wait_for_owner;
-        let id = crate::ui_blocks::present(self.state, self.db, self.context, &task, args)
-            .map_err(|e| e.0.message)?;
+        let id = crate::ui_blocks::present(
+            self.state,
+            self.db,
+            self.context,
+            &task,
+            args,
+            zerohead_core::UiBlockId::new(),
+        )
+        .map_err(|e| e.0.message)?;
         Ok(if waiting {
             format!("Presented card {id}. Task blocked until the owner replies.")
         } else {

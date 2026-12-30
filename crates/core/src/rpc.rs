@@ -2333,6 +2333,8 @@ pub struct Methods {
     pub lenses_evaluate: MethodDef<LensParams, Vec<UiBlockPayload>>,
     #[ts(rename = "ui_blocks.list")]
     pub ui_blocks_list: MethodDef<UiBlocksListParams, Vec<UiBlockRecord>>,
+    #[ts(rename = "ui_blocks.read_page")]
+    pub ui_blocks_read_page: MethodDef<UiBlocksReadPageParams, AttachmentsReadResult>,
     #[ts(rename = "ui_blocks.resolve")]
     pub ui_blocks_resolve: MethodDef<UiBlocksResolveParams, UiBlocksResolveResult>,
     #[ts(rename = "ui_blocks.toggle_check")]

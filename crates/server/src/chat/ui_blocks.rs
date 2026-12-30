@@ -120,7 +120,10 @@ pub(crate) fn format_run_informational_blocks(
             && exclude_block_id.is_none_or(|ex| b.id != *ex)
             && matches!(
                 b.kind,
-                UiBlockKind::EntitySnapshot | UiBlockKind::MetricTable | UiBlockKind::ChecklistCard
+                UiBlockKind::EntitySnapshot
+                    | UiBlockKind::MetricTable
+                    | UiBlockKind::ChecklistCard
+                    | UiBlockKind::Page
             )
     }) {
         if parts.len() >= MAX_ATTACHED_INFO_BLOCKS {
@@ -614,6 +617,13 @@ pub(crate) fn format_ui_block_plain(
                 }
             }
             out
+        }
+        UiBlockPayload::Page { title, about, .. } => {
+            if titles_only {
+                clip(title, 120)
+            } else {
+                format!("{}\n{}", clip(title, 120), clip(about, 600))
+            }
         }
         UiBlockPayload::MetricTable {
             title,

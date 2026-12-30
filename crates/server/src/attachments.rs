@@ -698,7 +698,10 @@ pub fn ingest_media_bytes(
     })
 }
 
-fn resolve_and_check_path(raw_path: &str, policy: &PathPolicy<'_>) -> Result<PathBuf, String> {
+pub(crate) fn resolve_and_check_path(
+    raw_path: &str,
+    policy: &PathPolicy<'_>,
+) -> Result<PathBuf, String> {
     let input = Path::new(raw_path);
     match policy {
         PathPolicy::Confined { root_dir } => {
@@ -801,7 +804,7 @@ fn sensitive_denied_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn open_regular_nofollow(path: &Path) -> Result<File, String> {
+pub(crate) fn open_regular_nofollow(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]
@@ -832,7 +835,7 @@ fn open_regular_nofollow(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn create_private_file(path: &Path) -> Result<File, String> {
+pub(crate) fn create_private_file(path: &Path) -> Result<File, String> {
     let mut opts = OpenOptions::new();
     opts.read(true).write(true).create_new(true);
     #[cfg(unix)]
@@ -1960,40 +1963,49 @@ pub(crate) async fn rpc_read(
         };
         let path = stored_path(&dir, stored.attachment.kind, &file_name)
             .ok_or_else(|| RpcError::not_found("attachment file missing"))?;
-        let mut file = open_regular_nofollow(&path)
-            .map_err(|_| Failure::from(RpcError::not_found("attachment file not found on disk")))?;
-        let total_bytes = file
-            .metadata()
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?
-            .len();
-        if offset > total_bytes {
-            return Err(Failure::from(RpcError::invalid(
-                "offset exceeds attachment size",
-            )));
-        }
-        file.seek(SeekFrom::Start(offset))
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        let to_read = (total_bytes - offset).min(limit as u64) as usize;
-        let mut buf = vec![0u8; to_read];
-        if to_read > 0 {
-            file.read_exact(&mut buf)
-                .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        }
-        let bytes_read = buf.len() as u64;
-        let done = offset + bytes_read >= total_bytes;
-        let data_base64 = Base64::encode_to_string(&buf)
-            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
-        Ok(AttachmentsReadResult {
-            data_base64,
-            mime_type,
-            offset,
-            bytes_read,
-            total_bytes,
-            done,
-        })
+        read_chunk(&path, mime_type, offset, limit)
     })
     .await?;
     Ok(serde_json::to_value(result).unwrap())
+}
+
+pub(crate) fn read_chunk(
+    path: &Path,
+    mime_type: String,
+    offset: u64,
+    limit: usize,
+) -> Outcome<AttachmentsReadResult> {
+    let mut file = open_regular_nofollow(path)
+        .map_err(|_| Failure::from(RpcError::not_found("attachment file not found on disk")))?;
+    let total_bytes = file
+        .metadata()
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?
+        .len();
+    if offset > total_bytes {
+        return Err(Failure::from(RpcError::invalid(
+            "offset exceeds attachment size",
+        )));
+    }
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    let to_read = (total_bytes - offset).min(limit as u64) as usize;
+    let mut buf = vec![0u8; to_read];
+    if to_read > 0 {
+        file.read_exact(&mut buf)
+            .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    }
+    let bytes_read = buf.len() as u64;
+    let done = offset + bytes_read >= total_bytes;
+    let data_base64 = Base64::encode_to_string(&buf)
+        .map_err(|e| Failure::from(RpcError::internal(e.to_string())))?;
+    Ok(AttachmentsReadResult {
+        data_base64,
+        mime_type,
+        offset,
+        bytes_read,
+        total_bytes,
+        done,
+    })
 }
 
 pub(crate) async fn rpc_delete(

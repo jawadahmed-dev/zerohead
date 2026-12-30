@@ -79,6 +79,13 @@ export function UiBlockStream({
             );
           case "metric_table":
             return <MetricTableCard key={block.id} block={block} payload={payload} />;
+          case "page":
+            return (
+              <section className="ui-block" key={block.id}>
+                <strong>{payload.title}</strong>
+                <p>{payload.about}</p>
+              </section>
+            );
           case "checklist_card":
             return (
               <ChecklistCard

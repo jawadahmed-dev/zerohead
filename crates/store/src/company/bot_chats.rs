@@ -2329,6 +2329,7 @@ impl CompanyDb {
             }
             tx.execute("DELETE FROM task_comments WHERE task_id = ?1", [id])?;
             super::chat_parity::forget_words(tx, thread, "Deleted thread")?;
+            tx.execute("INSERT OR IGNORE INTO chat_file_removals SELECT 'page',id FROM ui_blocks WHERE kind='page' AND coalesce(assistant_thread_id,task_id)=?1", [id])?;
             tx.execute(
                 "DELETE FROM ui_blocks WHERE coalesce(assistant_thread_id, task_id) = ?1",
                 [id],

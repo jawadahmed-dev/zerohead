@@ -213,6 +213,10 @@ pub(crate) fn validate(payload: &mut UiBlockPayload) -> Outcome<()> {
             optional(title, 140, false)?;
             bounded(refs.len(), 8)?;
         }
+        UiBlockPayload::Page { title, about, .. } => {
+            required(title, 140)?;
+            required(about, 600)?;
+        }
         UiBlockPayload::MetricTable {
             title,
             columns,
