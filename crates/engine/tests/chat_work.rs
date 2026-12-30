@@ -984,8 +984,7 @@ async fn trying_different_failed_tasks_stops_at_twelve_even_when_each_can_still_
     }
     f.end(&talking, RunOutcome::Succeeded, "Ready").await;
     let before = f.runs().len();
-    let mut replies = 0;
-    for count in [2, 1, 1, 1, 1, 0] {
+    for (replies, count) in [2, 1, 1, 1, 1, 0].into_iter().enumerate() {
         f.tick().await;
         let reply = f.run_of(&f.main);
         let cause = f.db.run_cause(&reply.id).unwrap();
@@ -993,7 +992,6 @@ async fn trying_different_failed_tasks_stops_at_twelve_even_when_each_can_still_
         if replies == 0 {
             assert_eq!(f.db.chat_for_run(&reply.id).unwrap().results.len(), 6);
         }
-        replies += 1;
         for _ in 0..count {
             let id = tasks.pop().unwrap();
             let task = f.db.get_task(&id).unwrap();

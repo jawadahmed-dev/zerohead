@@ -80,9 +80,10 @@ CREATE TABLE part_failures (
     parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     low_trust INTEGER NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('waiting','sent','owner','closed')),
-    delivery TEXT
+    delivery TEXT,
+    asked_on TEXT
 ) WITHOUT ROWID;
-CREATE INDEX part_failures_waiting ON part_failures(parent_id) WHERE state='waiting';
+CREATE INDEX part_failures_open ON part_failures(state,parent_id) WHERE state!='closed';
 CREATE INDEX part_failures_sent ON part_failures(delivery);
 CREATE INDEX part_failures_task ON part_failures(task_id);
 

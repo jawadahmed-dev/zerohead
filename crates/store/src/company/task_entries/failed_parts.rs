@@ -16,9 +16,19 @@ fn ask(tx: &Transaction<'_>, parent: &TaskId, now: i64) -> Result<()> {
             (parent.clone(), facts, agent)
         }
     };
-    if facts.status.is_closed() || facts.asks {
+    if facts.status.is_closed() || facts.asks || facts.left_open {
         return Ok(());
     }
+    let chat = home(tx, &facts, &agent, now)?;
+    tx.execute("UPDATE part_failures SET asked_on=?2 WHERE parent_id=?1 AND state='owner' AND asked_on IS NULL",
+        [parent.as_str(),task.as_str()])?;
+    // One unread result for the question, even when several parts failed together.
+    tx.execute(
+        "UPDATE task_ends SET read_at=NULL, counts_in=?2 WHERE run_id=(
+        SELECT max(run_id) FROM part_failures WHERE asked_on=?1 AND state='owner')",
+        [task.as_str(), chat.task_id.as_str()],
+    )?;
+    changed(tx, &chat.task_id)?;
     inbox::upsert_system_item(
         tx,
         inbox::SystemInboxDraft {
@@ -47,13 +57,15 @@ pub(in crate::company) fn give_back(tx: &Transaction<'_>, run: &Run, now: i64) -
     if run.purpose != Some(zerohead_core::Purpose::Work) || !run_lanes::chats_on(tx)? {
         return Ok(false);
     }
-    let answered=tx.execute(
-        "UPDATE part_failures SET state='owner' WHERE state='sent' AND parent_id=?1 AND delivery IN (
-             SELECT c.source_id FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
-             WHERE rc.run_id=?2 AND c.source_kind='failed_parts')",
-        [id.as_str(),run.id.as_str()])?;
-    if answered > 0 {
-        ask(tx, id, now)?;
+    if tx
+        .prepare_cached(
+            "SELECT 1 FROM run_causes rc JOIN wake_causes c ON c.id=rc.cause_id
+        WHERE rc.run_id=?1 AND c.source_kind='failed_parts'",
+        )?
+        .exists([run.id.as_str()])?
+    {
+        // Before the manager's own card settles: its failure must not cause a second reply.
+        reconcile(tx, now)?;
         return Ok(true);
     }
     let parent: Option<TaskId> = tx
@@ -100,7 +112,7 @@ pub(in crate::company) fn give_back(tx: &Transaction<'_>, run: &Run, now: i64) -
 
 pub(super) fn waiting(conn: &Connection) -> Result<bool> {
     Ok(conn
-        .prepare_cached("SELECT 1 FROM part_failures WHERE state='waiting' LIMIT 1")?
+        .prepare_cached("SELECT 1 FROM part_failures WHERE state!='closed' LIMIT 1")?
         .exists([])?)
 }
 
@@ -119,17 +131,103 @@ fn held(conn: &Connection, run: &RunId) -> Result<bool> {
         .exists([run.as_str()])?)
 }
 
+/// Retire a receipt only if somebody dealt with it. A manager's successful run is not by
+/// itself a resolution. This runs on the same write as its end and also on a sweep.
+fn reconcile(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    let mut open = tx.prepare_cached(
+        "SELECT f.run_id, f.parent_id, f.asked_on, f.state,
+             t.created_by IS 'agent:'||p.assignee_agent_id AS same_manager,
+             t.status IN ('done','cancelled') OR p.status IN ('done','cancelled')
+               OR t.parent_task_id IS NOT p.id OR t.assignee_agent_id IS NOT r.agent_id
+               OR t.origin_chat_id IS NOT p.origin_chat_id OR coalesce(r.origin_chat_epoch,1)=0
+               OR (r.origin_chat_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM bot_chats b
+                    WHERE b.task_id=r.origin_chat_id AND b.epoch=r.origin_chat_epoch
+                      AND b.generation=r.origin_chat_generation AND b.archived_at IS NULL AND b.deleted_at IS NULL))
+               OR EXISTS (SELECT 1 FROM runs WHERE task_id=t.id AND id>r.id)
+               OR EXISTS (SELECT 1 FROM wakeups WHERE task_id=t.id AND status='pending')
+               OR EXISTS (SELECT 1 FROM approvals WHERE task_id=t.id AND status='pending')
+               OR EXISTS (SELECT 1 FROM inbox_items WHERE task_id=t.id AND done_at IS NULL
+                   AND kind IN ('question','action_needed','decision','time_limit','run_limit')) AS handled,
+             (SELECT m.status FROM wake_causes c JOIN run_causes rc ON rc.cause_id=c.id
+                 JOIN runs m ON m.id=rc.run_id WHERE c.source_kind='failed_parts'
+                   AND c.source_id=f.delivery ORDER BY m.id DESC LIMIT 1) AS outcome
+         FROM part_failures f JOIN tasks t ON t.id=f.task_id JOIN tasks p ON p.id=f.parent_id
+         JOIN runs r ON r.id=f.run_id WHERE f.state!='closed' ORDER BY f.run_id")?;
+    let rows = open
+        .query_map([], |r| {
+            Ok((
+                get_id::<RunId>(r, "run_id")?,
+                get_id::<TaskId>(r, "parent_id")?,
+                get_opt_id::<TaskId>(r, "asked_on")?,
+                r.get::<_, String>(3)?,
+                r.get::<_, bool>(4)?,
+                r.get::<_, bool>(5)?,
+                r.get::<_, Option<String>>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut questions = HashSet::new();
+    let mut check = HashSet::new();
+    for (run, parent, asked, state, same, handled, outcome) in rows {
+        let above = facts(tx, &parent)?;
+        let next = if handled || (state == "sent" && outcome.as_deref() == Some("cancelled")) {
+            "closed"
+        } else if state == "owner" {
+            continue;
+        } else if !same || bot_of(tx, &above)?.is_none() {
+            // Losing the manager must not lose the part. Restore the ordinary failure once.
+            let bad = crate::company::runs::get_run(tx, &run)?;
+            inbox::tell_failed_run(tx, &bad, now)?;
+            let counts = match &bad.task_id {
+                Some(task) => counts_in(tx, task, now)?,
+                None => None,
+            };
+            tx.execute(
+                "UPDATE task_ends SET read_at=NULL,counts_in=?2 WHERE run_id=?1",
+                params![run.as_str(), counts.as_ref().map(TaskId::as_str)],
+            )?;
+            "closed"
+        } else if state == "sent"
+            && matches!(
+                outcome.as_deref(),
+                Some("succeeded" | "failed" | "timed_out")
+            )
+            && !above.waits
+            && !above.going
+        {
+            questions.insert(parent);
+            "owner"
+        } else {
+            continue;
+        };
+        tx.execute(
+            "UPDATE part_failures SET state=?2 WHERE run_id=?1",
+            [run.as_str(), next],
+        )?;
+        if let Some(task) = asked {
+            tx.execute(
+                "UPDATE task_ends SET read_at=coalesce(read_at,?2) WHERE run_id=?1",
+                params![run.as_str(), now],
+            )?;
+            check.insert(task);
+        }
+    }
+    for task in check {
+        if !tx
+            .prepare_cached("SELECT 1 FROM part_failures WHERE asked_on=?1 AND state='owner'")?
+            .exists([task.as_str()])?
+        {
+            inbox::close_by_cause(tx, &format!("failed_parts:{task}"), now)?;
+        }
+    }
+    for parent in questions {
+        ask(tx, &parent, now)?;
+    }
+    Ok(())
+}
+
 pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
-    // Ignore superseded work, including a part the owner already restarted or took back.
-    tx.execute("UPDATE part_failures AS f SET state='closed' WHERE state='waiting' AND NOT EXISTS (
-        SELECT 1 FROM tasks t JOIN tasks p ON p.id=t.parent_task_id JOIN runs r ON r.id=f.run_id
-        WHERE t.id=f.task_id AND p.id=f.parent_id AND p.status NOT IN ('done','cancelled')
-          AND t.status NOT IN ('done','cancelled') AND t.created_by='agent:'||p.assignee_agent_id
-          AND t.assignee_agent_id=r.agent_id AND t.origin_chat_id IS p.origin_chat_id
-          AND (r.origin_chat_id IS NULL OR EXISTS (SELECT 1 FROM bot_chats b WHERE b.task_id=r.origin_chat_id
-              AND b.epoch=r.origin_chat_epoch AND b.generation=r.origin_chat_generation
-              AND b.archived_at IS NULL AND b.deleted_at IS NULL))
-          AND NOT EXISTS(SELECT 1 FROM runs WHERE task_id=t.id AND id>r.id))",[])?;
+    reconcile(tx, now)?;
     let mut ready=tx.prepare_cached(
         "SELECT DISTINCT f.parent_id FROM part_failures f WHERE f.state='waiting'
          AND NOT EXISTS (WITH RECURSIVE family(id) AS (SELECT f.parent_id UNION
@@ -191,12 +289,6 @@ pub(super) fn send(tx: &Transaction<'_>, now: i64) -> Result<()> {
                 "UPDATE part_failures SET state='owner' WHERE parent_id=? AND state='waiting'",
                 [parent.as_str()],
             )?;
-            if let Some((_, run)) = parts.last() {
-                tx.execute(
-                    "UPDATE task_ends SET read_at=NULL, counts_in=?2 WHERE run_id=?1",
-                    [run.as_str(), owner_chat.as_str()],
-                )?;
-            }
             ask(tx, &parent, now)?;
         } else if let Some((_, root, run)) = delivery {
             tx.execute("UPDATE part_failures SET state='sent',delivery=?2 WHERE parent_id=?1 AND state='waiting'",[parent.as_str(),run.as_str()])?;

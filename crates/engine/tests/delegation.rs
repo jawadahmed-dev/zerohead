@@ -574,11 +574,12 @@ async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
         let last = w.runs().pop().unwrap();
         assert_eq!(w.name(&last), "Ada");
         assert_eq!(w.db.failed_parts_of(&last.id).unwrap().len(), 1);
+        assert_eq!(w.asking(), ["Ada"]);
         if w.cards() {
             assert_eq!(w.results(&w.ada), 0);
-            assert_eq!(w.unread(), [0, 0, 0, 0]);
+            assert_eq!(w.unread(), [1, 0, 0, 0]);
             let card = w.card(&w.ada);
-            assert_eq!((card.parts.done, card.parts.need), (1, 0));
+            assert_eq!((card.parts.done, card.parts.need), (1, 1));
             assert_eq!(card.parts.lines[0].state, ThreadState::Failed);
             let place = w.db.place_of_task(&w.part("Text").id).unwrap().unwrap();
             assert_eq!(
@@ -587,6 +588,7 @@ async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
             );
         }
         w.write(&w.part("Text"), "Try again.");
+        assert!(w.asking().is_empty());
         w.until_quiet(World::play).await;
         if w.cards() {
             assert_eq!((w.results(&w.ada), w.results(&w.milo)), (1, 2));
@@ -599,6 +601,40 @@ async fn a_failed_part_goes_back_once_when_all_the_others_have_ended() {
         runs[6..],
         ["Milo: Text, succeeded", "Ada: Launch, succeeded"]
     );
+}
+
+#[tokio::test]
+async fn a_failed_part_still_reaches_the_owner_when_the_whole_changes_hands() {
+    for archive in [false, true] {
+        let w = World::new(Way::InChat);
+        let whole = w.give("Launch");
+        let ada = w.tick().await.remove(0);
+        let text = w.hand(&ada, "Text", &w.milo);
+        w.hand(&ada, "Pictures", &w.nia);
+        w.end(&ada, RunOutcome::Succeeded).await;
+        let mut parts = w.tick().await;
+        let milo = parts.remove(parts.iter().position(|r| r.agent_id == w.milo.id).unwrap());
+        w.end(&milo, RunOutcome::Failed).await;
+        assert!(
+            w.db.list_inbox_items(false, now_ms())
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        if archive {
+            w.engine.archive_agent(&w.company.id, &w.ada.id).unwrap();
+        } else {
+            w.hand_over(&whole, &w.tom);
+        }
+        w.end(&parts[0], RunOutcome::Succeeded).await;
+        w.until_quiet(|_, _| RunOutcome::Succeeded).await;
+        w.db.sweep_task_entries(now_ms()).unwrap();
+        let items = w.db.list_inbox_items(false, now_ms()).unwrap().items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].task_id.as_ref(), Some(&text.id));
+        assert_eq!(items[0].run_id.as_ref(), Some(&milo.id));
+        assert_eq!(w.runs().len(), if archive { 3 } else { 4 });
+    }
 }
 
 #[tokio::test]
