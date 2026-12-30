@@ -1515,14 +1515,17 @@ async fn work_prompts_are_the_same_with_chats_on() {
         f.db.request_owner_run(&ada.id, None).unwrap();
         f.tick().await;
         let run = f.runs().pop().unwrap();
-        // Acting on its own is new with chats, and it is all that is. It stands at the end.
+        // With chats on, the delegation rule is in the task tools and initiative at the end.
         let without = |prompt: String| {
             let at = prompt.find("\n## Taking the initiative\n");
             assert_eq!(at.is_some(), on, "{prompt}");
             prompt[..at.unwrap_or(prompt.len())].to_owned()
         };
         let next = without(f.given(&run.id).prompt);
-        let mut both = format!("{}\n{next}", without(work));
+        let parts = " Work you give another agent or team is part of this task unless you name another parent \
+                     or pass parent_task_id: null for separate work; finish any part you give yourself in this run.";
+        assert_eq!(work.contains(parts), on);
+        let mut both = format!("{}\n{next}", without(work).replace(parts, ""));
         for id in ids {
             both = both.replace(&id, "<id>");
         }
