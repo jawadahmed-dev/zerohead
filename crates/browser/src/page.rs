@@ -240,9 +240,16 @@ async fn launch(home: Option<&std::path::Path>, binary: &str, html: &str) -> Res
                 break format!("ws://127.0.0.1:{url}");
             }
         };
-        if !work.matches(&url) {
-            return Err(BrowserError::PageProfile);
-        }
+        // Chrome announces the endpoint on stderr before flushing DevToolsActivePort.
+        // Require both to agree before connecting, even on a policy-managed computer.
+        timeout(Duration::from_secs(2), async {
+            let mut check = tokio::time::interval(Duration::from_millis(25));
+            while !work.matches(&url) {
+                check.tick().await;
+            }
+        })
+        .await
+        .map_err(|_| BrowserError::PageProfile)?;
         // Keep the pipe flowing without collecting diagnostics from an untrusted page.
         let drain = async { while let Ok(Some(_)) = lines.next_line().await {} };
         let cdp = connection.insert(CdpClient::connect(&url).await?);

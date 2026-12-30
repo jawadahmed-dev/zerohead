@@ -32,8 +32,16 @@ pub(super) fn read(row: &Row<'_>) -> rusqlite::Result<UiBlockRecord> {
 }
 
 impl CompanyDb {
+    pub fn page_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let conn = self.conn();
+        let mut rows = conn.prepare("SELECT id FROM ui_blocks WHERE kind='page'")?;
+        Ok(rows
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn check_page_turn(&self, run: &RunId) -> Result<()> {
-        check_page(&self.conn(), run)
+        check_insert(&self.conn(), run, true)
     }
 
     pub fn insert_ui_block(
@@ -44,18 +52,7 @@ impl CompanyDb {
     ) -> Result<Option<OwnerFlagOutcome>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::bot_chats::refuse_ended(&tx, &b.run_id)?;
-        if b.kind == UiBlockKind::Page {
-            check_page(&tx, &b.run_id)?;
-        }
-        let count: i64 = tx.query_row(
-            "SELECT count(*) FROM ui_blocks WHERE run_id=?",
-            [b.run_id.as_str()],
-            |r| r.get(0),
-        )?;
-        if count >= MAX_UI_BLOCKS as i64 {
-            return Err(StoreError::Invalid("At most four cards per run.".into()));
-        }
+        check_insert(&tx, &b.run_id, b.kind == UiBlockKind::Page)?;
         let flag = if wait {
             let UiBlockPayload::DecisionCard { title, summary, .. } = &b.payload else {
                 return Err(StoreError::Invalid("Expected a decision card.".into()));
@@ -196,10 +193,12 @@ impl CompanyDb {
     }
 }
 
-fn check_page(conn: &Connection, run: &RunId) -> Result<()> {
+fn check_insert(conn: &Connection, run: &RunId, page: bool) -> Result<()> {
     super::bot_chats::refuse_ended(conn, run)?;
-    let live:bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND status IN ('queued','running') AND chat_cleared=0)",[run.as_str()],|row|row.get(0))?;
-    if !live {
+    if page && !conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=? AND status IN ('queued','running') AND chat_cleared=0)",
+        [run.as_str()], |row|row.get::<_,bool>(0),
+    )? {
         return Err(StoreError::Conflict("This run has ended.".into()));
     }
     let count: i64 = conn.query_row(

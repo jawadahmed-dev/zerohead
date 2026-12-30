@@ -117,6 +117,33 @@ pub(crate) fn remove(dir: &Path, name: &str) -> bool {
         .is_none_or(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// Only at startup while server.lock is held and no run can be writing a page.
+pub(crate) fn sweep(
+    store: &zerohead_store::Store,
+    company: &CompanyId,
+) -> zerohead_store::Result<()> {
+    let dir = store.company_attachments_dir(company);
+    let pages = dir.join("pages");
+    attachments::check_directories(&pages, 4)?;
+    if !pages.try_exists()? {
+        return Ok(());
+    }
+    let keep = store.company(company)?.page_ids()?;
+    for entry in std::fs::read_dir(pages)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !keep.contains(&name) && !remove(&dir, &name) {
+            tracing::warn!(company = %company, "could not remove an unfinished page");
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn read(state: &AppState, p: UiBlocksReadPageParams) -> Outcome<AttachmentsReadResult> {
     let missing = || RpcError::not_found("Page not found.");
     let (b, _) = state.store.company(&p.company_id)?.ui_block(&p.block_id)?;

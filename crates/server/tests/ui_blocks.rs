@@ -175,7 +175,11 @@ async fn page_source_is_read_apart_and_can_never_answer() {
     assert_eq!(response["total_bytes"], text.len());
     assert_eq!(response["mime_type"], "application/octet-stream");
     if cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some() {
-        assert_eq!(card["payload"]["pictures"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            card["payload"]["pictures"].as_array().unwrap().len(),
+            8,
+            "{report}"
+        );
         assert_eq!(report.matches(".png").count(), 4);
         assert!(!report.contains("photocopy-"));
         assert_eq!(report.matches("one report").count(), 1);
