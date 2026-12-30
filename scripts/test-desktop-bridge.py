@@ -79,6 +79,9 @@ def build(work):
     private, public, _, _ = runpy.run_path('scripts/test-desktop-update-sign.py')['make_key'](work, '')
     run(sys.executable, 'scripts/desktop-update-sign.py', DIST, SYSTEM,
         env=dict(os.environ, TAURI_SIGNING_PRIVATE_KEY=private, ZEROHEAD_DESKTOP_UPDATE_KEY=public))
+    instrument(OLD / 'src/window.rs', '        bring(&window);\n    }\n    close_setup(app);', r'''
+        let dir = std::path::PathBuf::from(std::env::var_os("BRIDGE_CASE").unwrap());
+        std::fs::write(dir.join("visible"), "").unwrap();''')
     instrument(OLD / 'src/app.rs', 'updates::follow(app, &status);', r'''
         let dir = std::path::PathBuf::from(std::env::var_os("BRIDGE_CASE").unwrap());
         std::fs::write(dir.join(status["running"].as_str().unwrap()), status["mode"].as_str().unwrap()).unwrap();''')
@@ -203,6 +206,26 @@ def stop(program):
     program.wait(timeout=30)
 
 
+def one_app(server):
+    # The Windows jpackage launcher waits for a child of the same name. Only the
+    # child loads the JVM. Linux may change its process name to a thread name.
+    live = []
+    for p in psutil.process_iter(['exe', 'status']):
+        path = Path(p.info['exe'] or '')
+        if p.pid == server.pid or p.info['status'] == psutil.STATUS_ZOMBIE:
+            continue
+        if path.name.lower() in ('zerohead' + EXE, 'zerohead-desktop' + EXE):
+            live.append(p)
+    if WIN:
+        apps = [p for p in live if any(Path(m.path).name.lower() == 'jvm.dll' for m in p.memory_maps())]
+        parents = {p.ppid() for p in apps}
+        live = [p for p in live if p.pid not in parents]
+        if len(apps) != 1:
+            return None
+    assert server.poll() is None
+    return live[0] if len(live) == 1 else None
+
+
 def scenario(root, old, debug, case, mode, own):
     print('==', case, mode)
     work = root / case
@@ -265,15 +288,18 @@ def scenario(root, old, debug, case, mode, own):
                 assert feed.looked.wait(30), 'old updater never checked'
             if case not in ('closed', 'off'):
                 wait('window paired', lambda: setting('device.json', 'delivered'))
+                wait('first window shown', (work / 'visible').exists)
             if case.startswith('restart'):
                 press('quit')
                 app.wait(timeout=30)
+                (work / 'visible').unlink()
             assert not feed.taken.is_set()
             stop(server)
             feed.offer.set()
             server = serve(new, NEXT)
             if case.startswith('restart'):
                 app = start()
+                wait('reopened window shown', (work / 'visible').exists)
             observed(NEXT)
             if case == 'restart-off':
                 assert not feed.looked.is_set()
@@ -290,12 +316,9 @@ def scenario(root, old, debug, case, mode, own):
             wait('Kotlin app started', (prefs / 'zerohead-desktop/open.lock').exists, 120)
             for name in ['Northgate', 'Southgate']:
                 run(new, *common, 'agents', '--company', name, env=env)
-            processes = [p for p in psutil.process_iter(['name', 'exe']) if p.info['name'] in ('zerohead', 'zerohead-desktop', 'zerohead.exe', 'zerohead-desktop.exe') and p.status() != psutil.STATUS_ZOMBIE]
-            assert server.poll() is None and server.pid in [p.pid for p in processes]
-            others = [p for p in processes if p.pid != server.pid]
-            assert len(others) == 1, [(p.pid, p.info['exe']) for p in processes]
-            others[0].terminate()
-            others[0].wait(timeout=30)
+            current = wait('one app beside the server', lambda: one_app(server))
+            current.terminate()
+            current.wait(timeout=30)
             print('PASS', case, 'one app, one server, both companies')
         finally:
             feed.shutdown()
