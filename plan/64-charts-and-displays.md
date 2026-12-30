@@ -26,6 +26,8 @@ A page is written by an agent, which may have read something bad on the way. So:
 
 A chart or a page starts no run. At most 4 cards in one run, as today. They are kept, exported and deleted with their company.
 
+On a desktop the app serves its last 12 openings from memory on loopback. The random address is private to whoever knows it, not to an operating system account: another user of the same computer who can read the browser's command line may see it and open that page while it is still held.
+
 ## 4. Order
 
 1. `chart` in `crates/core`, the tool with its words, the apps, tokens, docs. 2. `page`: storing, the picture, the card. 3. **Open** on phones and in the window. 4. A security review by somebody else. The old web app, the terminal and other chat apps show a chart as its table or as text and a page as its title.

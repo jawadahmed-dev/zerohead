@@ -332,6 +332,8 @@ const ASKED: &str = r#"new Promise(done => {
     const at = box.getBoundingClientRect(), address = box.querySelector('[dir]').getBoundingClientRect();
     const open = box.querySelectorAll('button')[1].getBoundingClientRect();
     done({x:open.x+open.width/2, y:open.y+open.height/2, above:Math.max(0,Math.round(at.top-address.top)),
+      host:box.querySelector('strong').textContent, scroll:box.querySelector('[dir]').scrollTop,
+      disabled:box.querySelectorAll('button')[1].disabled,
       box:[Math.round(at.top),Math.round(at.bottom)], address:Math.round(address.height), high:innerHeight});
   };
   look();
@@ -404,6 +406,7 @@ async fn review2_the_second_half_of_a_double_press_opens_no_address() {
     assert!(!seen.is_empty());
     for one in seen {
         assert!(one["again"]["late"].is_null(), "no question: {one}");
+        assert_eq!(one["again"]["disabled"], true);
         assert_eq!(one["went"], json!(null), "opened without being read: {one}");
     }
 }
@@ -423,6 +426,9 @@ async fn review2_a_long_address_is_shown_from_its_beginning() {
     assert!(!seen.is_empty());
     for one in seen {
         assert!(one["late"].is_null(), "no question: {one}");
+        assert_eq!(one["host"], "example.org");
+        assert_eq!(one["scroll"], 0);
+        assert!(one["box"][1].as_f64().unwrap() <= 640.0);
         assert_eq!(
             one["above"], 0,
             "pixels of the address above the box: {one}"

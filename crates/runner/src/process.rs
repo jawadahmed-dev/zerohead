@@ -627,6 +627,23 @@ mod tests {
         super::redact_event(&mut event, &[]);
         let said = serde_json::to_string(&event).unwrap();
         assert!(said.contains("Removed 3 files"), "{said}");
+        for (name, text, hidden) in [
+            ("", "Presented card 1. 360x90: /private/preview.png", true),
+            ("", "Tool output: Presented card 1.", false),
+            ("Bash", "Presented card 1.", false),
+            ("other_present_ui", "Presented card 1.", false),
+        ] {
+            let mut event = zerohead_core::RunEvent::ToolResult {
+                name: name.into(),
+                ok: true,
+                summary: text.into(),
+            };
+            super::redact_event(&mut event, &[]);
+            let zerohead_core::RunEvent::ToolResult { summary, .. } = event else {
+                unreachable!()
+            };
+            assert_eq!(summary.is_empty(), hidden, "{name}: {text}");
+        }
     }
 
     // PAGE2-7 as well: a field that no such tool has puts another line in the place of the command.

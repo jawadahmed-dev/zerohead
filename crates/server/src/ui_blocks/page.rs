@@ -9,6 +9,12 @@ use std::path::{Path, PathBuf};
 // queued fifth card sees the previous four before it can launch another Chromium.
 static ADMISSIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+fn admit(queue: &tokio::sync::Semaphore) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+    queue
+        .try_acquire()
+        .map_err(|_| "Three pages are already waiting. Try again later.".into())
+}
+
 fn source(
     state: &AppState,
     ctx: &RunContext,
@@ -208,9 +214,7 @@ pub(crate) fn present(
     }
     validation::validate(&mut args.block).map_err(|e| e.0.message)?;
     db.check_page_turn(&ctx.run_id).map_err(|e| e.to_string())?;
-    let _admission = ADMISSIONS
-        .try_acquire()
-        .map_err(|_| "Three pages are already waiting. Try again later.")?;
+    let _admission = admit(&ADMISSIONS)?;
     let text = source(state, ctx, task, html, path)?;
     let turn = tokio::runtime::Handle::current().block_on(zerohead_browser::page::turn());
     db.check_page_turn(&ctx.run_id).map_err(|e| e.to_string())?;
@@ -272,4 +276,23 @@ pub(crate) fn present(
         remove(&dir, id.as_str());
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review2_three_waiting_pages_refuse_the_next_until_one_leaves() {
+        let drawing = admit(&ADMISSIONS).unwrap();
+        let waiting = [
+            admit(&ADMISSIONS).unwrap(),
+            admit(&ADMISSIONS).unwrap(),
+            admit(&ADMISSIONS).unwrap(),
+        ];
+        assert!(admit(&ADMISSIONS).unwrap_err().contains("Three pages"));
+        drop(drawing);
+        assert!(admit(&ADMISSIONS).is_ok());
+        drop(waiting);
+    }
 }
