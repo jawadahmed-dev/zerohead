@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -131,7 +132,13 @@ fun SettingsScreen(here: Here, first: String, card: String? = null) {
     var rail by remember { mutableStateOf(desk) }
     val cards = when (section) {
         SettingsSection.GENERAL -> buildList {
-            add(SettingsItem("appearance") { AppearanceCard(here.phone.appearance) })
+            add(SettingsItem("appearance") {
+                here.phone.platform.trialNumbers?.let { numbers ->
+                    val line by produceState("Measuring app memory…", numbers) { value = numbers.line() }
+                    Note(line)
+                }
+                AppearanceCard(here.phone.appearance)
+            })
             if (here.levels.hasTimeZone) add(SettingsItem("time-zone") { SettingLines { TimeZoneCard(here) } })
             if (oldChats.value == true) add(SettingsItem("old-chats") { OldChatsLink(here) })
             add(SettingsItem("concurrency", setOf("runs-per-hour", "time-limit", "continue-by-itself")) {

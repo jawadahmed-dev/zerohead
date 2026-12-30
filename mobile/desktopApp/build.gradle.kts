@@ -26,7 +26,8 @@ val zerohead = providers.fileContents(rootProject.layout.projectDirectory.file("
     .map { checkNotNull(Regex("""(?m)^version = "(\d+\.\d+\.\d+)"""").find(it)) { "no version in Cargo.toml" }.groupValues[1] }
 
 val icons = rootProject.layout.projectDirectory.dir("../desktop/icons")
-val production = providers.gradleProperty("desktopShipping").orNull == "true"
+val measuring = providers.gradleProperty("desktopMeasurement").orNull == "true"
+val production = providers.gradleProperty("desktopShipping").orNull == "true" || measuring
 val windowsHost = System.getProperty("os.name").startsWith("Windows")
 val identity = if (production) "app.zerohead.desktop" else "app.zerohead.trial"
 val scheme = if (production) "zerohead" else "zerohead-trial"
@@ -35,6 +36,7 @@ if (System.getenv("CI") != null) tasks.test { testLogging { events("passed", "fa
 
 // Only for a package that is tried or measured against a Connect on this computer (DesktopPlatform.kt).
 val testConnect = providers.gradleProperty("desktopTestConnect").orNull
+if (measuring) require(testConnect?.startsWith("https://127.0.0.1:") == true)
 
 tasks.processResources {
     from(icons.file("icon.png"))

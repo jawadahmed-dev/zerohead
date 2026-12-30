@@ -5,8 +5,9 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+val trialOrigin = providers.gradleProperty("zerohead.connectUrl").orNull
 // Names the Firebase project, and is not in this public repository (README.md, "Notifications").
-if (file("google-services.json").exists()) apply(plugin = libs.plugins.google.services.get().pluginId)
+if (trialOrigin == null && file("google-services.json").exists()) apply(plugin = libs.plugins.google.services.get().pluginId)
 else logger.warn("androidApp/google-services.json is missing, so this app has no notifications.")
 
 android {
@@ -21,8 +22,7 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = providers.gradleProperty("zerohead.build").get().toInt()
         versionName = providers.gradleProperty("zerohead.version").get()
-        // Another service only for a local check: -Pzerohead.connectUrl=http://10.0.2.2:8787
-        val service = providers.gradleProperty("zerohead.connectUrl").getOrElse("https://connect.zerohead.app")
+        val service = "https://connect.zerohead.app"
         buildConfigField("String", "CONNECT_URL", "\"$service\"")
         // Whose link leads back from signing in with Google.
         manifestPlaceholders["connectHost"] = URI(service).host
@@ -44,12 +44,27 @@ android {
     }
 
     buildTypes {
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            if (trialOrigin != null) {
+                buildConfigField("String", "CONNECT_URL", "\"$trialOrigin\"")
+                manifestPlaceholders["connectHost"] = URI(trialOrigin).host
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("upload")
+        }
+        if (trialOrigin != null) create("trial") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".trial"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "CONNECT_URL", "\"$trialOrigin\"")
+            manifestPlaceholders["connectHost"] = URI(trialOrigin).host
+            manifestPlaceholders["localTrial"] = trialOrigin.startsWith("http://127.0.0.1:")
         }
     }
 

@@ -52,6 +52,9 @@ class AndroidPlatform(
     override val browser = AndroidBrowserSignIn(context.applicationContext)
     override val secrets: SecretStore = AndroidSecrets(context.applicationContext)
     override val settings: SettingsStore = AndroidSettings(context.applicationContext)
+    override val trialNumbers = if (context.packageName == "app.zerohead.mobile.trial") TrialNumbers(
+        settings, { android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() },
+    ) { withContext(Dispatchers.IO) { "${android.os.Debug.getPss() / 1024} MiB (PSS)" } } else null
 
     /** The app's screen is in front. Its activity calls this and [paused]. */
     fun resumed(activity: Activity) {

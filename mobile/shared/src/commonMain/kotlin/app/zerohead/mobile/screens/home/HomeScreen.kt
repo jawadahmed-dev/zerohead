@@ -20,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +106,9 @@ fun HomeScreen(here: Here) {
     val all = here.all
     val now = all.now
     val result = all.result
+    here.phone.platform.trialNumbers?.let { numbers ->
+        if (result != null && !all.failed) LaunchedEffect(numbers) { withFrameNanos { numbers.ready() } }
+    }
     val updates = rememberLive(here.computer, "updates", InstallChanges::updates) { here.computer.install.updates() }
     val views = rememberLive(here.computer, here.key("views"), { false }) { here.api.views.list() }
     var showAll by rememberSaveable { mutableStateOf(false) }

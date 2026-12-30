@@ -10,6 +10,8 @@ import io.ktor.client.HttpClientConfig
  * `ZeroheadApp`; the tests have one that keeps everything in memory.
  */
 interface Platform {
+    val trialNumbers: TrialNumbers? get() = null
+
     /** The Connect service. `https`, except for a debug build pointed at a local one. */
     val serviceUrl: String
 
