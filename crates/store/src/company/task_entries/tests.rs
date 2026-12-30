@@ -388,7 +388,7 @@ fn three_answers_while_talking_cost_each_start_one_shared_reply() {
     );
 }
 
-// Without a wish nothing here starts a run, whatever happens to a task.
+// An unlaunched checkout has no started_at: no run actually failed and no reply is due.
 
 #[test]
 fn work_that_begins_and_ends_costs_what_it_did_before() {

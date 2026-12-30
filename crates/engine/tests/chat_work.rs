@@ -774,9 +774,95 @@ async fn a_task_reply_waits_for_the_hour_and_a_pause_and_survives_a_restart_once
 
 #[tokio::test]
 async fn work_started_by_the_reply_shares_its_twelve_runs() {
+    for source in ["owner_task", "routine", "trigger"] {
+        jobs_from(source).await;
+    }
+}
+
+async fn jobs_from(source: &str) {
+    use zerohead_core::{
+        ComposioAccountStatus, ConnectorId, RoutineSchedule, RoutinesCreateParams, TriggerResume,
+        TriggerRule,
+    };
+    use zerohead_store::{NewComposioConnector, NewTrigger};
     let f = fixture();
     f.always();
-    let task = f.give("Prices");
+    let now = now_ms();
+    let task = match source {
+        "routine" => {
+            let routine = f
+                .engine
+                .create_routine(
+                    RoutinesCreateParams {
+                        company_id: f.company.id.clone(),
+                        title: "Prices".into(),
+                        instructions: "Check prices".into(),
+                        agent_id: f.ada.id.clone(),
+                        schedule: RoutineSchedule::Daily { at: "09:00".into() },
+                        time_zone: "UTC".into(),
+                        paused: Some(true),
+                        notify: Some(zerohead_core::RoutineNotify::EachTime),
+                        steps: None,
+                    },
+                    now,
+                )
+                .unwrap();
+            f.engine
+                .run_routine_now(&f.company.id, &routine.id, now)
+                .unwrap()
+                .1
+        }
+        "trigger" => {
+            let connector =
+                f.db.create_composio_connector(NewComposioConnector {
+                    id: ConnectorId::new(),
+                    slug: "gmail".into(),
+                    name: "Gmail".into(),
+                    toolkit: "gmail".into(),
+                    version: "20261201_00".into(),
+                    account_id: Some("ca_1".into()),
+                    account_status: ComposioAccountStatus::Active,
+                    auth_config_id: Some("ac_1".into()),
+                    user_id: None,
+                    imported: false,
+                    approval: Default::default(),
+                })
+                .unwrap();
+            f.db.create_trigger(
+                NewTrigger {
+                    connector_id: connector.id,
+                    slug: "GMAIL_NEW_GMAIL_MESSAGE".into(),
+                    name: "New email".into(),
+                    composio_trigger_id: "ti_1".into(),
+                    config: json!({}),
+                    rule: TriggerRule::CreateTask,
+                    agent_id: Some(f.ada.id.clone()),
+                    template: Some("Prices".into()),
+                    per_hour: 6,
+                    per_day: 30,
+                    resume: TriggerResume::Owner,
+                    steps: Vec::new(),
+                },
+                now,
+            )
+            .unwrap();
+            let delivery = zerohead_engine::TriggerDelivery {
+                webhook_id: "mail".into(),
+                event_type: "composio.trigger.message".into(),
+                received_at: now,
+                composio_trigger_id: Some("ti_1".into()),
+                payload: json!({}),
+                data: json!({}),
+            };
+            let event = f
+                .engine
+                .handle_trigger_event(&f.company.id, &delivery, now)
+                .unwrap()
+                .unwrap();
+            f.db.get_task(&event.task_id.unwrap()).unwrap()
+        }
+        _ => f.give("Prices"),
+    };
     f.tick().await;
     let run = f.run_of(&task.id);
     f.db.go_on_in_chat(&run.id, "Compare prices").unwrap();
@@ -805,6 +891,7 @@ async fn work_started_by_the_reply_shares_its_twelve_runs() {
     let cause = f.db.run_cause(&runs[0].id).unwrap();
     assert!(cause.final_answer);
     let root = f.db.run_root(&cause.root_id).unwrap();
+    assert_eq!(root.kind, source);
     assert!(root.held && root.used == 12);
     assert_eq!(
         f.db.list_inbox_items(false, now_ms())

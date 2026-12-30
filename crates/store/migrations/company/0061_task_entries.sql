@@ -1,7 +1,7 @@
 -- Every task of a bot in its main chat (plan 63 §3): one card for the task, and one result for each
 -- time it ends. `task_entries.rs` is the only writer besides the triggers below.
 --
--- Only an explicit go_on_in_chat on this turn can ask for a reply when the result is written.
+-- Only a failed turn or an explicit go_on_in_chat asks for a reply when the result is written.
 
 -- One row for each task made from now on. A task from before has none, so it never gets a card.
 -- `due`: something about it changed and nobody has looked yet. Whatever changes a task looks in its
