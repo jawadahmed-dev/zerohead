@@ -265,7 +265,10 @@ def smooth_once(app, screen, name, flags):
 
 def smooth(app, screen, result, times=3):
     """The middle one of [times] for each way to start it."""
-    ways = {"as it is": "", "quick compiler": "-XX:TieredStopAtLevel=1"}
+    quick = "-XX:TieredStopAtLevel=1"
+    g1 = "-XX:-UseSerialGC -XX:+UseG1GC -XX:MaxGCPauseMillis=12"
+    log = lambda name: f" -Xlog:gc:file={(OUT / f'gc-{name}.log').as_posix()}"
+    ways = {"as it is": log("serial"), "quick": quick + log("quick"), "G1": g1 + log("g1"), "quick, G1": f"{quick} {g1}" + log("quick-g1"), "quick, small young": f"{quick} -Xmn24m" + log("quick-young")}
     lines = ["| | " + " | ".join(f"{way}: longest | over 16 ms | over 50 ms" for way in ways) + " |", "|---" * (3 * len(ways) + 1) + "|"]
     got = {way: [smooth_once(app, screen, f"{way}-{at}", flags) for at in range(times)] for way, flags in ways.items()}
     for mark in got["as it is"][0]:
@@ -284,14 +287,25 @@ def smooth(app, screen, result, times=3):
 def resting(app, seconds=20):
     """How many processors it keeps busy while nobody does anything."""
     def used():
+        """What each of them has used. One that comes or ends meanwhile counts from or up to there."""
         if not MAC:
-            return sum(sum(p.cpu_times()[:2]) for p in app.processes())
+            found = {}
+            for p in app.processes():
+                try:
+                    found[p.pid] = sum(p.cpu_times()[:2])
+                except psutil.Error:
+                    pass
+            return found
         # The web views of a Mac belong to the system, which only `ps` may ask.
-        said = subprocess.run(["ps", "-o", "time=", "-p", ",".join(str(p.pid) for p in app.processes())], capture_output=True, text=True).stdout
-        return sum(sum(float(part) * 60 ** at for at, part in enumerate(reversed(line.strip().split(":")))) for line in said.splitlines() if line.strip())
-    before = used()
-    time.sleep(seconds)
-    return round((used() - before) / seconds, 2)
+        said = subprocess.run(["ps", "-o", "pid=,time=", "-p", ",".join(str(p.pid) for p in app.processes())], capture_output=True, text=True).stdout
+        return {int(pid): sum(float(part) * 60 ** at for at, part in enumerate(reversed(spent.split(":")))) for pid, spent in map(str.split, said.splitlines())}
+    total, last = 0.0, used()
+    for _ in range(seconds):
+        time.sleep(1)
+        now = used()
+        total += sum(spent - last.get(pid, 0) for pid, spent in now.items())
+        last = now
+    return round(total / seconds, 2)
 
 
 def threads(app, seconds=10):
