@@ -42,17 +42,58 @@ def database(src, dest, scratch):
                 raise ValueError('Could not check a database.')
 
 
-def files(src, dest):
-    if src.is_symlink() or (src.exists() and not (src.is_file() or src.is_dir())):
-        raise RuntimeError('A link or a special file is in the copy. Use a fresh trial instead.')
-    if src.is_dir():
-        dest.mkdir()
-        for item in src.iterdir():
-            files(item, dest / item.name)
-    elif src.is_file():
-        with os.fdopen(os.open(src, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as old, dest.open('xb') as new:
-            shutil.copyfileobj(old, new)
-        dest.chmod(src.stat().st_mode & 0o700)
+def generated(parent, folder, name):
+    # crates/backup/src/catalog.rs::generated_folder. Never follow a marker link.
+    def regular(at, leaf):
+        try:
+            return stat.S_ISREG(os.stat(leaf, dir_fd=at, follow_symlinks=False).st_mode)
+        except FileNotFoundError:
+            return False
+
+    if name == 'node_modules':
+        return regular(parent, 'package.json') or regular(folder, '.package-lock.json')
+    if name == 'target':
+        return regular(parent, 'Cargo.toml') or regular(folder, 'CACHEDIR.TAG')
+    return name == '.venv' and regular(folder, 'pyvenv.cfg')
+
+
+def files(parent, dest, parts, skipped):
+    # Keep an open directory at each level: a change in a busy workspace cannot
+    # turn a directory we already checked into a link to another project.
+    name = parts[-1]
+    work = len(parts) >= 3 and parts[0] == 'agents' and parts[2] not in ('memory', 'memory-pending')
+    moving = work or parts[0] in ('runs', 'attachments')
+    try:
+        info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        directory = stat.S_ISDIR(info.st_mode)
+        if not directory and not stat.S_ISREG(info.st_mode):
+            if work:
+                skipped['links' if stat.S_ISLNK(info.st_mode) else 'special'] += 1
+                return
+            raise RuntimeError('A link or a special file is in the copy. Use a fresh trial instead.')
+        flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_DIRECTORY if directory else os.O_NONBLOCK)
+        fd = os.open(name, flags, dir_fd=parent)
+    except FileNotFoundError:
+        if moving:
+            skipped['gone'] += 1
+            return
+        raise
+    try:
+        if not os.path.samestat(info, os.fstat(fd)):
+            raise RuntimeError('A file was replaced during the copy. Try again when your team is quiet.')
+        if directory:
+            if work and '.git' not in parts and generated(parent, fd, name):
+                skipped['generated'] += 1
+                return
+            dest.mkdir()
+            for leaf in os.listdir(fd):
+                files(fd, dest / leaf, (*parts, leaf), skipped)
+        else:
+            with os.fdopen(fd, 'rb', closefd=False) as old, dest.open('xb') as new:
+                shutil.copyfileobj(old, new)
+            dest.chmod(info.st_mode & 0o700)
+    finally:
+        os.close(fd)
 
 
 def snapshot(source, target, scratch, inventory):
@@ -75,13 +116,20 @@ def snapshot(source, target, scratch, inventory):
         (target / folder).mkdir()
         database(source / folder / 'company.sqlite', target / folder / 'company.sqlite', scratch)
         folders.append(('company', folder))
-    for line in inventory.read_text().splitlines():
-        level, kind, action, *names = line.split()
-        if action == 'save' and kind != 'database':
-            for scope, folder in folders:
-                if scope == level:
+    skipped = dict(links=0, special=0, generated=0, gone=0)
+    for level, folder in folders:
+        parent = os.open(source / folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            present = set(os.listdir(parent))
+            for line in inventory.read_text().splitlines():
+                scope, kind, action, *names = line.split()
+                if scope == level and action == 'save' and kind != 'database':
                     for name in names:
-                        files(source / folder / name, target / folder / name)
+                        if name in present:
+                            files(parent, target / folder / name, (name,), skipped)
+        finally:
+            os.close(parent)
+    print('Left out: {links} links, {special} special files, {generated} generated folders and {gone} files that disappeared.'.format(**skipped))
     return ids
 
 

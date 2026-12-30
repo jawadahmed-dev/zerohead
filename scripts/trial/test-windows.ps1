@@ -12,11 +12,16 @@ $marker = [Guid]::NewGuid().ToString('N')
 $root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$($marker.Substring(0,8))"
 $parameters = @($marker, (Resolve-Path 'packed/windows.zip').Path, '/trial/zerohead', '/trial/data', 'Trial-Ubuntu')
 try {
+    # As if the unpacker had been interrupted just after it wrote the launcher.
+    $null = [IO.Directory]::CreateDirectory("$root/unpacking/zerohead trial")
+    [IO.File]::WriteAllText("$root/owner", $marker)
+    [IO.File]::WriteAllText("$root/unpacking/zerohead trial/zerohead trial.exe", 'cut')
     # A moved archive with a bad timestamp silently falls back to the slow path by default.
-    $env:JAVA_TOOL_OPTIONS = '-Xshare:on -Xlog:cds=info,class+path=info:file=trial-shared.log'
+    $env:JAVA_TOOL_OPTIONS = '-Xshare:on'
     & "$PSScriptRoot/windows.ps1" start @parameters
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'No trial window' }
     if (!(Test-Path "$root/choices/zerohead-trial/window.pid")) { throw 'Wrong folder' }
+    if (Test-Path "$root/unpacking") { throw 'Unfinished extraction left behind' }
     foreach ($name in 'zerohead', 'zerohead-presence', 'zerohead-app-update') {
         if (!(Test-Path "$root/zerohead trial/app/resources/$name.exe")) { throw "Missing $name" }
     }
@@ -27,13 +32,10 @@ try {
     & "$PSScriptRoot/windows.ps1" start @parameters
     if ((& "$PSScriptRoot/windows.ps1" status @parameters) -ne 'running') { throw 'Could not open a second time' }
     'The same app opened a second time with the startup archive required.'
-} catch {
-    Write-Host $_.Exception.Message $_.ScriptStackTrace
-    if (Test-Path "$root/trial-shared.log") { Get-Content "$root/trial-shared.log" -Tail 25 | Where-Object { $_.Length -lt 512 } }
-    throw
 } finally {
     & "$PSScriptRoot/windows.ps1" stop @parameters
-    & "$PSScriptRoot/windows.ps1" remove @parameters
+    $answer = & "$PSScriptRoot/windows.ps1" remove @parameters
+    if ($answer -contains 'could-not-forget') { throw 'The approval helper failed.' }
 }
 if (Test-Path $root) { throw 'Trial left behind' }
 if (((Registry) -join "`n") -cne $before) { throw 'Login, link or uninstall entries changed' }

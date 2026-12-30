@@ -87,10 +87,13 @@ def windows(action):
     def native(path):
         return run(['wslpath', '-w', path])
     port = [(ROOT / 'port').read_text()] if action == 'start' else []
-    return run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+    result = run(['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
                 native(REPO / 'scripts/trial/windows.ps1'), action, marker, native(ROOT / WINDOWS),
-                str(PROGRAM), str(DATA), DISTRO, *port], timeout=135,
+                str(PROGRAM), str(DATA), DISTRO, *port], timeout=600 if action == 'start' else 135,
                failure=f'Windows could not {action if action != "status" else "find"} the trial. Check mirrored networking and access to this Linux folder.')
+    if action == 'remove' and 'could-not-forget' in result:
+        print('Windows could not confirm that it forgot the trial approval key.')
+    return result
 
 
 def artifacts(folder):
@@ -294,7 +297,10 @@ def start(args):
     service_files()
     user = ROOT / 'user'
     user.mkdir(exist_ok=True)
-    env = dict(HOME=str(user), PATH='/usr/bin:/bin', LANG='C.UTF-8', ZEROHEAD_CONNECT_URL=ORIGIN,
+    # Only Linux tools, signed in separately. Keep the trial's own installers local too.
+    paths = [p for p in os.get_exec_path() if os.path.isabs(p) and not Path(p).resolve().is_relative_to('/mnt')]
+    env = dict(HOME=str(user), PATH=os.pathsep.join(paths), LANG='C.UTF-8', ZEROHEAD_CONNECT_URL=ORIGIN,
+               npm_config_prefix=str(user / '.local'), DISABLE_AUTOUPDATER='1', OPENCODE_DISABLE_AUTOUPDATE='1',
                ZEROHEAD_TELEMETRY='0', ZEROHEAD_SERVICE_NAME='zerohead-trial-' + marker)
     require(run([PROGRAM, '--version'], env=env).startswith('zerohead '), 'Get the Linux program again.')
     if args.copy:
@@ -328,7 +334,7 @@ def start(args):
     launch('team', [PROGRAM, '--home', DATA, '--port', port, 'serve'], ROOT, env,
            lambda _: (DATA / 'access.json').exists() and get(f'http://127.0.0.1:{port}/api/health'))
     browser(offer=True)
-    print('Opening zerohead trial…')
+    print('Opening zerohead trial. The first time can take a few minutes…')
     if LINUX_TEST:
         window = ROOT / 'choices/zerohead-trial/window.pid'
         window.unlink(missing_ok=True)

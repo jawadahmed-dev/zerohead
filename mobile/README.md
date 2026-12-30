@@ -61,6 +61,10 @@ appear in Ubuntu and on the page it gives you. No email goes out. Follow the ste
 device, save your trial recovery code and add this computer. If asked about Chromium, choose yes to
 use it for pictures of pages.
 
+To see an agent work, open **Settings → Agent tools**, choose a tool you have in Linux and sign in
+again for the trial. Runs use your subscription. Try a new bot in a fresh trial if your usual agents
+are still working. The copy skips generated folders and links in the agents’ working folders.
+
 - `scripts/trial.sh status` shows what is running and where to see your code.
 - `scripts/trial.sh stop` closes the trial. `scripts/trial.sh start` opens it again with the same data.
 - `scripts/trial.sh remove` asks before deleting the trial, including its account and both trial folders.

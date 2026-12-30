@@ -9,6 +9,9 @@ import socket
 import sqlite3
 import subprocess
 import tempfile
+from unittest.mock import patch
+
+from copy_data import files
 
 
 assert os.environ.get('GITHUB_ACTIONS') == 'true'
@@ -46,6 +49,35 @@ with tempfile.TemporaryDirectory() as folder:
         db.execute("""INSERT INTO tracker_integrations(id,kind,name,auth_kind,sealed_credentials,workspace_id,workspace_name,webhook_token,created_at,updated_at)
                       VALUES ('i','linear','App','none','v1.test','w','Office','local',1,1)""")
         tasks = db.execute('SELECT count(*) FROM tasks').fetchone()[0]
+        agent = db.execute('SELECT id FROM agents LIMIT 1').fetchone()[0]
+    workspace = company / 'agents' / agent / 'work'
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / 'package.json').write_text('{}')
+    (workspace / 'node_modules').mkdir()
+    (workspace / 'node_modules/link').symlink_to(real)
+    (workspace / 'shortcut').symlink_to(real)
+    os.mkfifo(workspace / 'pipe')
+    (workspace / 'keep').write_text('kept')
+
+    # Make a listed file disappear precisely at open, without a race or a delay.
+    def vanished(parts, optional):
+        source = home / 'moving'
+        source.write_text('changed')
+        counts = {'gone': 0}
+        fd = os.open(home, os.O_DIRECTORY)
+        try:
+            with patch('copy_data.os.open', side_effect=FileNotFoundError()):
+                files(fd, home / 'never', (*parts, 'moving'), counts)
+            assert optional and counts['gone'] == 1
+        except FileNotFoundError:
+            assert not optional
+        finally:
+            os.close(fd)
+
+    for parts in [('agents', agent, 'work'), ('runs',), ('attachments',)]:
+        vanished(parts, True)
+    for parts in [('agents', agent, 'memory'), ('memory',), ('skills',)]:
+        vanished(parts, False)
 
     def fingerprint():
         return {p.relative_to(real): hashlib.sha256(p.read_bytes()).digest() for p in real.rglob('*') if p.is_file()}
@@ -106,8 +138,12 @@ with tempfile.TemporaryDirectory() as folder:
         kit('remove', answer='yes\n')
         assert not trial.exists()
         print('Fresh trial, sign-up, restart, removal and the everyday checksums passed.')
-        kit('start', '--copy', '--from', packed)
+        copied_counts = kit('start', '--copy', '--from', packed)
+        assert '1 links, 1 special files, 1 generated folders' in copied_counts
         data = trial / 'data'
+        copied_workspace = data / workspace.relative_to(real)
+        assert (copied_workspace / 'keep').read_text() == 'kept'
+        assert not any(os.path.lexists(copied_workspace / name) for name in ('shortcut', 'node_modules', 'pipe'))
         assert not (data / 'connect-link.json').exists()
         assert (data / '.restore-hold').is_file()
         with sqlite3.connect(data / 'instance.sqlite') as db:

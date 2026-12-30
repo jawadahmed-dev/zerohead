@@ -11,13 +11,19 @@ $root = Join-Path $env:LOCALAPPDATA "zerohead-trial-$($Marker.Substring(0,8))"
 $owner = Join-Path $root 'owner'
 $receipt = Join-Path $root 'process'
 $app = Join-Path $root 'zerohead trial'
+$unpacking = Join-Path $root 'unpacking'
 $exe = Join-Path $app 'zerohead trial.exe'
 $window = Join-Path $root 'choices\zerohead-trial\window.pid'
 
 function Check-Folder($Path) {
     $item = Get-Item -Force -LiteralPath $Path
-    if ($item.Exists -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'The trial folder contains a link.'
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The trial folder contains a link.' }
+}
+function Check-Tree($Path) {
+    Check-Folder $Path
+    foreach ($entry in Get-ChildItem -LiteralPath $Path -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The trial folder contains a link.' }
+        if ($entry.PSIsContainer) { Check-Tree $entry.FullName }
     }
 }
 if (!(Test-Path -LiteralPath $root)) {
@@ -27,7 +33,9 @@ if (!(Test-Path -LiteralPath $root)) {
 }
 Check-Folder $root
 if ([IO.File]::ReadAllText($owner) -cne $Marker) { throw 'Wrong folder.' }
-foreach ($child in Get-ChildItem -LiteralPath $root -Force) { Check-Folder $child.FullName }
+foreach ($child in Get-ChildItem -LiteralPath $root -Force) {
+    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The trial folder contains a link.' }
+}
 
 function Running {
     if (Test-Path -LiteralPath $receipt) {
@@ -54,6 +62,44 @@ function Place-Archive {
     } finally { $env:JAVA_TOOL_OPTIONS = $options }
 }
 
+function Unpack {
+    if (Test-Path -LiteralPath $unpacking) {
+        Check-Tree $unpacking
+        Remove-Item -LiteralPath $unpacking -Recurse -Force
+    }
+    if (Test-Path -LiteralPath $app) { return }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $unpacking)
+    Check-Tree $unpacking
+    $image = Join-Path $unpacking 'zerohead trial'
+    foreach ($file in 'zerohead trial.exe','app/start.jsa','start.lst','app/resources/zerohead.exe',
+                      'app/resources/zerohead-presence.exe','app/resources/zerohead-app-update.exe') {
+        if (![IO.File]::Exists((Join-Path $image $file))) { throw 'Incomplete trial download.' }
+    }
+    [IO.Directory]::Move($image, $app)
+    [IO.Directory]::Delete($unpacking)
+}
+
+# The two possible keys of this trial only. Send the helper a UTF-8 line even in Windows PowerShell.
+function Forget-Key($File) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = Join-Path $app 'app\resources\zerohead-presence.exe'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $line = @{ id=1; command='forget'; file=$File } | ConvertTo-Json -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes("$line`n")
+        $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(20000)) { $process.Kill(); throw 'No answer.' }
+        $reply = $process.StandardOutput.ReadToEnd() | ConvertFrom-Json
+        if ($process.ExitCode -ne 0 -or $reply.outcome -ne 'ok') { throw 'Could not forget.' }
+    } finally { $process.Dispose() }
+}
+
 $running = Running
 if ($Action -eq 'status') {
     if ($running) { 'running' } else { 'stopped' }
@@ -73,10 +119,7 @@ if ($Action -eq 'start') {
         $access = & wsl.exe -d $Distribution -e $Program --home $Data access --json | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $access.url -ne "http://127.0.0.1:$Port") { throw 'Cannot reach the trial in Linux.' }
     }
-    if (!(Test-Path -LiteralPath $exe)) {
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($Archive, $root)
-    }
+    Unpack
     $env:ZEROHEAD_TRIAL_PROGRAM = $Program
     $env:ZEROHEAD_TRIAL_DISTRO = $Distribution
     $env:ZEROHEAD_HOME = $Data
@@ -109,7 +152,12 @@ if ($Action -eq 'start') {
     if (!$running.WaitForExit(15000)) { throw 'The trial is still open.' }
 }
 if ($Action -eq 'remove') {
-    foreach ($child in Get-ChildItem -LiteralPath $root -Force -Recurse) { Check-Folder $child.FullName }
+    Check-Tree $root
+    if (Test-Path -LiteralPath (Split-Path $window)) {
+        foreach ($name in 'approval-key.json','approval-key-2.json') {
+            try { Forget-Key (Join-Path (Split-Path $window) $name) } catch { 'could-not-forget' }
+        }
+    }
     # Keep the ownership file until the end, so an interrupted removal can be retried.
     foreach ($child in Get-ChildItem -LiteralPath $root -Force) {
         if ($child.FullName -ne $owner) { Remove-Item -LiteralPath $child.FullName -Recurse -Force }
