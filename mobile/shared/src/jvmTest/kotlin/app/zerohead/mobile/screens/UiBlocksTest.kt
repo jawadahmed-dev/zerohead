@@ -8,6 +8,27 @@ import kotlin.test.assertTrue
 import kotlin.io.encoding.Base64
 
 class UiBlocksTest {
+    // F3: a missing preview should fall back to the description and Open, just like no preview.
+    @Test
+    fun aMissingPreviewDoesNotLeaveScreensOfEmptySpaceBeforeOpen() {
+        val page = """{"id":"timeline","company_id":"c1","task_id":"t2","run_id":"r1","kind":"page","status":"active","payload":{"kind":"page","title":"Schedule","about":"Three delivery dates","pictures":[{"width":360,"height":2400,"dark":true}]}}"""
+        val answers = ANSWERS + mapOf(
+            "ui_blocks.list" to "[$page]",
+            "tasks.comments" to """{"comments":[]}""",
+            "connect.status" to ANSWERS.getValue("connect.status").replace("\"api_level\":80", "\"api_level\":90"),
+            "ui_blocks.read_page width=360" to "!Picture unavailable.",
+        )
+        openApp(answers, height = 1200) {
+            press("Tasks")
+            press("Compare the prices of three suppliers")
+            see("Three delivery dates")
+            assertEquals("360", sent("ui_blocks.read_page").word("width"))
+            waitFor("Open within one screen of the description after the picture failed") {
+                presses("Open") && top("Open") - top("Three delivery dates") < 1200f
+            }
+        }
+    }
+
     @Test
     fun pagePreviewMatchesTheScreenAndOnlyOpenReadsTheDocument() {
         fun chunk(mime: String, bytes: ByteArray) = """{"mime_type":"$mime","offset":0,"total_bytes":${bytes.size},"bytes_read":${bytes.size},"done":true,"data_base64":"${Base64.encode(bytes)}"}"""
