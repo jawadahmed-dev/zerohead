@@ -98,7 +98,7 @@ internal sealed interface SetUpStep {
 }
 
 /** One choice on this desktop. Only an approved sign-in can leave Locked. */
-private enum class Access { First, Local, Out, Locked, Member }
+private enum class DesktopAccess { First, Local, Out, Locked, Member }
 
 /** The desktop's local setup and optional account. It outlives the window. */
 @Stable
@@ -115,13 +115,13 @@ class SignedIn(
     private val platform = WithServer(base)
     private var device by mutableStateOf<Owner?>(null)
     private val account: Account? get() = device?.account
-    override val owner get() = device?.takeUnless { access == Access.Local && account?.member == null }
-    private var access by mutableStateOf(Access.entries.find { it.name == base.settings.get(ACCESS) } ?: Access.First)
+    override val owner get() = device?.takeUnless { access == DesktopAccess.Local && account?.member == null }
+    private var access by mutableStateOf(DesktopAccess.entries.find { it.name == base.settings.get(ACCESS) } ?: DesktopAccess.First)
     private var form by mutableStateOf(false)
     private var joining by mutableStateOf<String?>(null)
     private var generation by mutableStateOf(0)
 
-    private fun rememberAccess(next: Access) {
+    private fun rememberAccess(next: DesktopAccess) {
         platform.settings.set(ACCESS, next.name)
         access = next
         form = false
@@ -219,7 +219,7 @@ class SignedIn(
             scope = here
             val account = make(platform, here)
             account.signedOut = { removed ->
-                rememberAccess(if (removed) Access.Locked else Access.Out)
+                rememberAccess(if (removed) DesktopAccess.Locked else DesktopAccess.Out)
                 generation++
                 joining = null
                 putOff(null)
@@ -229,7 +229,7 @@ class SignedIn(
                 val local = servers.value?.account?.value
                 joining = local?.takeIf { first && it.unclaimed }?.serverId
                 platform.settings.set(UNLOCKED, local?.removal)
-                rememberAccess(Access.Member)
+                rememberAccess(DesktopAccess.Member)
                 putOff(null)
             }
             device = Owner(account, platform)
@@ -259,7 +259,7 @@ class SignedIn(
             if (member == null) hosts = emptyList() else member.state.collect { hosts = it.list.hosts }
         }
         if (member == null) return
-        LaunchedEffect(member) { rememberAccess(Access.Member) }
+        LaunchedEffect(member) { if (account.member === member) rememberAccess(DesktopAccess.Member) }
         LaunchedEffect(member) { desk.wordsBelongTo(member.state.value.saved.accountId) }
         LaunchedEffect(member) { account.watch(member) }
         LaunchedEffect(member, said) { member.runsOn(said?.takeIf { it.isIn(member.state.value.saved.accountId, member.state.value.list.id) }?.computerId) }
@@ -506,18 +506,18 @@ class SignedIn(
     @Composable
     private fun Local(account: Account, here: Place?, server: LocalServer?, status: ServerAccount?, app: @Composable () -> Unit) {
         val removed = status?.removal != null && status.removal != platform.settings.get(UNLOCKED)
-        val locked = removed || access == Access.Locked || access == Access.Member
+        val locked = removed || access == DesktopAccess.Locked || access == DesktopAccess.Member
         val waiting = here != null && status == null && server?.old?.collectAsState()?.value != true
         val busy = step
         if (busy != null) return SettingUpScreen(this, busy)
-        if (access != Access.Local || form || locked) {
+        if (access != DesktopAccess.Local || form || locked) {
             var resume by remember(server) { mutableStateOf<String?>(null) }
             fun skip() {
                 if (locked) return
-                rememberAccess(Access.Local)
+                rememberAccess(DesktopAccess.Local)
                 if (state.elsewhere) state.lookAgain()
             }
-            val returning = access != Access.First || removed || status?.state == "closed"
+            val returning = access == DesktopAccess.Out || locked || status?.state == "closed"
             WelcomeScreen(account, platform, returning, if (locked || waiting || state.looking) null else ({
                 if (status?.agentsHeld == true && server != null) go {
                     val holds = Computer(server.rpc).yourData.holds()
