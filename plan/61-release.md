@@ -64,6 +64,8 @@ gh run view "$rehearsal" --web  # job times and 7/7 in the summary
 
 The rehearsal uses read-only GitHub access, disposable keys, a directory per upload and simulated deployment times. Allow for two successive real uploads (desktop then server). If the branch changes, check again: only `site/content/**`, `plan/**` and `CHANGELOG.md` may differ. Notes always come from the merge. Any other change, including a workflow change, needs another stage. Automatic lookup considers the last 100 manual Release builds; the status command without an ID must find the intended stage too. A failed lookup on main logs the reason and starts normal builds, which take longer than five minutes.
 
+**The release itself, in the night of 2026-12-30.** Stage `52803162473`, 7/7. Rehearsal `52820223931` finished its last upload at +123s, so **about 2m45s** with real uploads. The pull request is #357. Run `scripts/release-status.sh` from `feature/three-apps`: Cloudflare turns away the one on the release branch (fixed after the stage, and a change of `scripts/` there would need a new one).
+
 **Timing on the workflow branch, before the version changes.** Stage `52790134217` took 22m30s. Rehearsal `52794249214` finished the last local upload job at +134s (the pointer at +132s), down from +178s in `52788952728`. The first Linux installer download after the gate took 29s. Downloads now overlap the deploys. Connect and site stood in at +100s and +98s, from `52464736217` and `52465762426`. Adding the longest real desktop and server upload steps in `52465544654` (24s and 15s) gives **about 2m53s** to the last upload job. Allow for larger installers, runner queues, live checks, approvals and network delays. Use the new stage and rehearsal on the versioned branch for the decision.
 
 ### Only after the owner says go
@@ -76,6 +78,7 @@ git merge-base --is-ancestor origin/main "$head" || exit 1
 test "$(git rev-parse "origin/$branch")" = "$head" || exit 1
 gh pr checks "$pr" || exit 1
 scripts/release-status.sh "$branch" || exit 1
+gh pr ready "$pr" || exit 1  # it is a draft until go, so nobody merges it by accident
 gh pr merge "$pr" --merge --match-head-commit "$head" || exit 1
 sha=$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)
 gh run list --branch main --commit "$sha" --json databaseId,workflowName,status,conclusion,url

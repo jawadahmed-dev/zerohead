@@ -15,8 +15,9 @@ from release_stage import ERRORS, SYSTEMS, api, require, select, versions
 def public(item):
     host = 'https://zerohead.app/'
     url = {'Connect': 'https://connect.zerohead.app/health', 'Website': host}.get(item, host + 'download/latest/' + item)
+    # Cloudflare turns the name away that Python sends by itself (error 1010).
     try:
-        request = Request(url + '?check=' + str(time.time_ns()), headers={'x-zerohead-check': '1'})
+        request = Request(url + '?check=' + str(time.time_ns()), headers={'x-zerohead-check': '1', 'User-Agent': 'zerohead-release'})
         with urlopen(request, timeout=10) as response:
             if item == 'Website':
                 return 'build ' + response.headers['X-Zerohead-Build']
