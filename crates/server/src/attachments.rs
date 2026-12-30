@@ -2639,6 +2639,30 @@ mod tests {
         assert!(found.is_err(), "looked up on another computer: {found:?}");
     }
 
+    // Other ways to write another computer's folder, or a folder of another drive. All refused.
+    #[cfg(windows)]
+    #[test]
+    fn review3_no_other_spelling_leads_to_a_network_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        std::fs::write(run.path().join("a.png"), "data").unwrap();
+        let real = zerohead_runner::platform::canonicalize(run.path()).unwrap();
+        let (drive, rest) = real.to_str().unwrap().split_once(":\\").unwrap();
+        for path in [
+            format!(r"\??\UNC\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!(r"\Device\Mup\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!(r"/??/UNC/127.0.0.1/{drive}$/{rest}/a.png"),
+            format!(r".\\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!("file://127.0.0.1/{drive}$/{rest}/a.png"),
+            format!(r"\\127.0.0.1\{drive}$\{rest}\a.png"),
+            format!("{drive}:a.png"),
+        ] {
+            let found = resolve_and_check_path(&path, &company(data.path(), run.path()));
+            println!("{path}: {found:?}");
+            assert!(found.is_err(), "{path}: {found:?}");
+        }
+    }
+
     // PAGE3-B2: the project of an agent can itself be in a network folder (a company's file server,
     // or `\\wsl.localhost`). Its own files could be attached before, and now none can.
     #[cfg(windows)]
