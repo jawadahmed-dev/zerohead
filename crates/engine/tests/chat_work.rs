@@ -800,17 +800,30 @@ async fn jobs_from(source: &str) {
                         agent_id: f.ada.id.clone(),
                         schedule: RoutineSchedule::Daily { at: "09:00".into() },
                         time_zone: "UTC".into(),
-                        paused: Some(true),
+                        paused: Some(false),
                         notify: Some(zerohead_core::RoutineNotify::EachTime),
                         steps: None,
                     },
                     now,
                 )
                 .unwrap();
-            f.engine
-                .run_routine_now(&f.company.id, &routine.id, now)
-                .unwrap()
-                .1
+            // Use its scheduled time: Run now is an owner instruction, not a routine start.
+            let at = routine.next_due_at.unwrap();
+            let fire = zerohead_store::RoutineFire {
+                due_at: Some(at),
+                next_due_at: Some(at + 24 * HOUR),
+                slot_at: at,
+                agent_id: routine.agent_id,
+                routine_title: routine.title,
+                time_zone: routine.time_zone,
+                block: None,
+                title: "Prices".into(),
+                now: at,
+            };
+            match f.db.fire_routine(&routine.id, &fire).unwrap() {
+                zerohead_store::RoutineFired::Created { task, .. } => *task,
+                other => panic!("no task: {other:?}"),
+            }
         }
         "trigger" => {
             let connector =
