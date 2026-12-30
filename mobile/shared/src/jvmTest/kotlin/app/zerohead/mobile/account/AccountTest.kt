@@ -243,7 +243,8 @@ class AccountTest {
         assertFalse(laptop.member!!.state.value.mayApprove)
         assertNull(laptop.newCode)
         assertNull(platform.secrets.get(ENTERING))
-        assertTrue(service.sessions.isEmpty())
+        // The last thing it does, after it is in.
+        eventually("the session to be over") { service.sessions.isEmpty() }
         // It has no right, so it signs nobody in and takes nobody out.
         assertEquals("This device cannot change that. Do it on a device that can approve others.", runCatching { laptop.member!!.remove(setOf(list.devices.first().id)) }.exceptionOrNull()?.accountTrouble())
 
@@ -1707,7 +1708,7 @@ class AccountTest {
         assertNull(platform.secrets.get(Account.SIGN_IN))
         assertNull(platform.secrets.get("pin:computer-9"))
         assertTrue(service.devices.none { it.before })
-        assertFalse(session in service.sessions)
+        eventually("the session to be over") { session !in service.sessions }
     }
 
     /** It has nothing but its session, and the service ends that when another device is removed (PROTOCOL.md §18.1). */
@@ -1758,7 +1759,7 @@ class AccountTest {
         assertNull(platform.secrets.get(Account.SIGN_IN))
         assertNull(platform.secrets.get("pin:computer-9"))
         assertTrue(service.devices.none { it.before })
-        assertEquals(emptySet(), service.sessions.toSet())
+        eventually("every session to be over") { service.sessions.isEmpty() }
     }
 
     /** Its session can end without a list too, and then the way back is to sign in. */
