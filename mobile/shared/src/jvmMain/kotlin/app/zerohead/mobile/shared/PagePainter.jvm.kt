@@ -31,7 +31,7 @@ internal class DesktopPainter(private val command: List<String>) : PagePainter {
                     thread(isDaemon = true, name = "Stop page") {
                         if (!process.waitFor(350, TimeUnit.MILLISECONDS)) process.destroyForcibly()
                     }
-                    thread(isDaemon = true, name = "Close page") { runCatching { process.outputStream.close() } }
+                    thread(isDaemon = true, name = "Close page") { val _ = runCatching { process.outputStream.close() } }
                 }
                 val header = "${size.width} ${size.pixels} ${size.text} ${if (size.dark) 1 else 0} ${if (size.printed) 1 else 0} ${source.size}\n"
                 process.outputStream.write(header.encodeToByteArray())

@@ -79,7 +79,7 @@ function Unpack {
     Check-Tree $unpacking
     $image = Join-Path $unpacking 'zerohead trial'
     foreach ($file in 'zerohead trial.exe','app/start.jsa','start.lst','app/resources/zerohead.exe',
-                      'app/resources/zerohead-presence.exe','app/resources/zerohead-app-update.exe') {
+                      'app/resources/zerohead-presence.exe','app/resources/zerohead-page.exe','app/resources/zerohead-app-update.exe') {
         if (![IO.File]::Exists((Join-Path $image $file))) { throw 'Incomplete trial download.' }
     }
     [IO.Directory]::Move($image, $app)

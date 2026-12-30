@@ -26,11 +26,11 @@ case "$system" in
   *) exit 2 ;;
 esac
 target=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
-cargo build --locked --release --target "$target" -p zerohead-presence -p zerohead-update --bins
+ZEROHEAD_BUILD_PAGE=1 cargo build --locked --release --target "$target" -p zerohead-presence -p zerohead-page -p zerohead-update --bins
 helpers=mobile/desktopApp/helpers/common
 mkdir -p "$helpers"
 cp "$stage/zerohead-$version-$system/zerohead$ext" "$helpers/"
-for name in zerohead-presence zerohead-app-update; do
+for name in zerohead-presence zerohead-page zerohead-app-update; do
   cp "target/$target/release/$name$ext" "$helpers/"
   if [ -n "$ext" ]; then scripts/check-windows-imports.sh "$helpers/$name$ext"; fi
 done

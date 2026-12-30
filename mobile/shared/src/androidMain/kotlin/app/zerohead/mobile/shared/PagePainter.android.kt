@@ -44,7 +44,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 @Composable
-internal actual fun pagePainter(): PagePainter {
+internal actual fun pagePainter(): PagePainter? {
     val context = LocalContext.current.applicationContext
     return remember(context) { PagePainter { source, size -> context.capture(source, size) } }
 }
@@ -91,7 +91,7 @@ private suspend fun Context.capture(source: ByteArray, size: PageSize): ByteArra
             if (!bound) answer.resume(null)
         }
     } finally {
-        runCatching { Os.shutdown(client.fileDescriptor, OsConstants.SHUT_RDWR) }
+        val _ = runCatching { Os.shutdown(client.fileDescriptor, OsConstants.SHUT_RDWR) }
         client.close()
         server.close()
         if (bound) unbindService(connection)
@@ -119,7 +119,7 @@ class PageService : Service() {
                 val bytes = ByteArray(count).also { input.readFully(it) }
                 val html = offlinePage(bytes, size.dark, size.printed, width = size.width, text = size.text)
                 Handler(mainLooper).post {
-                    runCatching { paint(pipe, suffix, html, size) }.onFailure { end() }
+                    val _ = runCatching { paint(pipe, suffix, html, size) }.onFailure { end() }
                 }
                 input.read()
             } finally { end() }

@@ -83,6 +83,8 @@ The desktop app shows the same screens. A new one needs nothing for it, and thes
 
 ## Conversations
 
+`PagePreview.kt` draws one visible page at a time. `PageConversation` keeps failed attempts and heights while a chat is open. Only the source comes from `ui_blocks.read_page`. Use `contract/page.html` for both the picture and **Open**. The desktop helper takes the width, density in pixels, text size, look and page bytes on stdin. Keep the pipe open until the picture arrives. Closing it cancels the work.
+
 A chat and a task (`screens/tasks/TaskTalk.kt`) are drawn from the same parts, in `screens/chats/Talk.kt`: `TalkFrame` with the panel, `TalkList` with its scroll rules, the lines for a day and for new things, `WorkingLine` and `TalkBox`. Change them there and never copy one. What a task's conversation is made of, and why nobody starts on it, is in `lib/TaskTalk.kt`, without a screen.
 
 An agent's task is started only by `CreateTaskSheet` in its chat: the plus, `/task`, Ctrl+N in a window, or `here.openLead(create = true)`. `WhereTasksStartTest` names the few other places that may make a task. Send it again only through its `TaskAttempt`, with the same key.

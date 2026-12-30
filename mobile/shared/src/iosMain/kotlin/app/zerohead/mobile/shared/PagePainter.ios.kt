@@ -25,7 +25,7 @@ import platform.darwin.NSObject
 import kotlin.coroutines.resume
 
 @Composable
-internal actual fun pagePainter(): PagePainter = PhonePainter
+internal actual fun pagePainter(): PagePainter? = PhonePainter
 
 private const val RULES = """[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
     {"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},
@@ -39,7 +39,8 @@ private object PhonePainter : PagePainter {
         return try {
             suspendCancellableCoroutine { answer ->
                 guard.done = { if (answer.isActive) answer.resume(it) }
-                WKContentRuleListStore.defaultStore().compileContentRuleListForIdentifier("offline", RULES) { rules, _ ->
+                val store = WKContentRuleListStore.defaultStore() ?: return@suspendCancellableCoroutine answer.resume(null)
+                store.compileContentRuleListForIdentifier("offline", RULES) { rules, _ ->
                     if (!answer.isActive) return@compileContentRuleListForIdentifier
                     if (rules == null) { answer.resume(null); return@compileContentRuleListForIdentifier }
                     val config = WKWebViewConfiguration().apply {
