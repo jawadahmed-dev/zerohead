@@ -203,6 +203,23 @@ class AccountScreensTest {
         assertEquals(1, service.list?.devices?.size)
     }
 
+    /**
+     * A virus scanner can take a desktop's program for the approval key away. Who is asked about a new device then
+     * still sees who it is and can refuse it.
+     */
+    @Test
+    fun aRequestIsShownWhenNothingSaysHowTheKeyAsks() = world { width, scale ->
+        val platform = device("Office PC", "windows")
+        val pc = first(account(platform))
+        platform.signingKeys.person.cannotSay = SigningRefused.failed("A part of zerohead that asks whether it is you is missing.")
+        shows("account-approve-no-key-program", width, pc, platform, scale) {
+            val _ = asks(pc, "Laptop")
+            press("Look at it")
+            see("New sign-in: Laptop, Windows")
+            see("This was not me")
+        }
+    }
+
     /** A phone from before the list, whose session ended with a removal. Nothing is wrong with it. */
     @Test
     fun anOlderSignInThatEndedIsNoAlarm() = world { width, scale ->
