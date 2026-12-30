@@ -21,6 +21,9 @@ internal interface WaitingFiles {
     suspend fun get(file: WaitingFile): PhoneFile?
 
     suspend fun drop(file: WaitingFile)
+
+    /** All of them, for a sign-out. */
+    suspend fun clear()
 }
 
 /** As long as the app runs. */
@@ -32,6 +35,7 @@ internal class InMemory : WaitingFiles {
     override suspend fun drop(file: WaitingFile) {
         files -= file.id
     }
+    override suspend fun clear() = files.clear()
 }
 
 /** What was written and not sent, by the chat or task it is in: words, a quote and files. It is still there after a restart. */
@@ -42,6 +46,11 @@ internal class Drafts(private val settings: SettingsStore) {
     fun get(key: String): String = settings.get(TEXT + key).orEmpty()
 
     fun set(key: String, text: String) = write(key) { settings.set(TEXT + key, text.takeIf { it.isNotBlank() }) }
+
+    /** A field of a form that has saved words. Empty when they were taken away, and null when nothing was changed. */
+    fun changed(key: String): String? = settings.get(TEXT + key)
+
+    fun setChanged(key: String, text: String?) = write(key) { settings.set(TEXT + key, text) }
 
     fun quote(key: String): Quoted? = read(QUOTE + key)
 

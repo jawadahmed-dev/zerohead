@@ -136,6 +136,11 @@ test('a range: 206 with Content-Range', async () => {
   res = await get(path, { headers: { range: 'bytes=-3' } })
   assert.equal(res.headers.get('content-range'), 'bytes 7-9/10')
   assert.equal(await res.text(), '789')
+  // The rest of a download that was cut off, as the desktop app's updater asks for it.
+  res = await get(path, { headers: { range: 'bytes=4-' } })
+  assert.equal(res.status, 206)
+  assert.equal(res.headers.get('content-range'), 'bytes 4-9/10')
+  assert.equal(await res.text(), '456789')
   // What the local R2 does with a range it cannot use: the whole file, so a plain 200.
   for (const range of ['bytes=50-', 'bytes=0-1,4-5', 'lines=1-2']) {
     res = await get(path, { headers: { range } })
@@ -298,7 +303,7 @@ test('desktop: the files as what they are', async () => {
 test('desktop: downloads are counted as platforms of their own', async () => {
   const db = makeFakeDb()
   const pending = []
-  const ask = (path, agent, from = 'cross-site') => worker.fetch(reqWithCf(path, { headers: { 'user-agent': agent, 'sec-fetch-mode': 'navigate', 'sec-fetch-site': from }, redirect: 'manual' }, { country: 'MY' }),
+  const ask = (path, agent, from = 'cross-site', more = {}) => worker.fetch(reqWithCf(path, { headers: { 'user-agent': agent, 'sec-fetch-mode': 'navigate', 'sec-fetch-site': from, ...more }, redirect: 'manual' }, { country: 'MY' }),
     { ...env, STATS_DB: db }, { waitUntil: p => pending.push(p) })
   const firefox = 'Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0'
   const release = '/download/releases/0.1.0/zerohead-desktop-0.1.0-'
@@ -311,6 +316,10 @@ test('desktop: downloads are counted as platforms of their own', async () => {
   await ask(release + 'linux-x86_64.rpm', firefox)
   await ask(release + 'windows-x86_64-setup.exe', firefox.replace('X11; Linux x86_64', 'Windows NT 10.0; Win64; x64'))
   await ask(release + 'linux-x86_64.AppImage', 'tauri-plugin-updater/2.9.0')
+  // The app's own updater, whose line was cut twice. That is one download.
+  await ask(release + 'linux-x86_64.AppImage', 'zerohead')
+  assert.equal((await ask(release + 'linux-x86_64.AppImage', 'zerohead', 'cross-site', { range: 'bytes=1-' })).status, 206)
+  assert.equal((await ask(release + 'linux-x86_64.AppImage', 'zerohead', 'cross-site', { range: 'bytes=2-' })).status, 206)
   await ask('/download/latest/desktop-windows-x86_64.json', 'tauri-plugin-updater/2.9.0')
   await ask(release + 'windows-x86_64-setup.exe.signed', firefox)
   await ask(release + 'windows-x86_64-setup.exe.sig', firefox)
@@ -319,7 +328,7 @@ test('desktop: downloads are counted as platforms of their own', async () => {
   assert.deepEqual([...db.rows.values()].map(({ kind, version, platform, count }) => [kind, version, platform, count]), [
     ['direct', '0.1.0', 'desktop-linux-x86_64-deb', 1], ['direct', '0.1.0', 'desktop-linux-x86_64-rpm', 1],
     ['direct', '0.1.0', 'desktop-windows-x86_64', 1],
-    ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 1], ['direct', '0.1.0', 'linux-x86_64', 1],
+    ['update', '0.1.0', 'desktop-linux-x86_64-appimage', 2], ['direct', '0.1.0', 'linux-x86_64', 1],
   ])
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.dmg'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })
   assert.deepEqual(parseArchiveKey('releases/0.1.0/zerohead-desktop-0.1.0-macos-aarch64.app.tar.gz'), { version: '0.1.0', platform: 'desktop-macos-aarch64' })

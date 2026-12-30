@@ -228,6 +228,9 @@ class OutboxTest {
             assertNull(runCatching { disk.get(file.copy(id = "../secret")) }.getOrNull())
             disk.drop(file)
             assertTrue(folder.resolve("in").toFile().list()!!.isEmpty())
+            disk.put(PhoneFile("plan.png", "image/png", byteArrayOf(1)))
+            disk.clear()
+            assertTrue(folder.resolve("in").toFile().list()!!.isEmpty())
             assertTrue(again.holds("c1/chat/ch1") && !again.holds("c1/chat/ch2"))
         } finally {
             folder.toFile().deleteRecursively()

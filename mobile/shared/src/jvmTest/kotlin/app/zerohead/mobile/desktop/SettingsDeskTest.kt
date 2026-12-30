@@ -47,7 +47,7 @@ class SettingsDeskTest {
                 override val followsUpdates = true
                 override val appUpdate = AppUpdate.Service("0.36.0")
                 var heard: Boolean? = null
-                override fun service(version: String, automatic: Boolean, oldest: String): Boolean {
+                override fun service(version: String, automatic: Boolean, oldest: String, oldestName: String): Boolean {
                     heard = automatic
                     return true // Even a mistaken request must not override the owner's choice.
                 }
@@ -152,6 +152,31 @@ class SettingsDeskTest {
                 assertEquals(1, downloads)
                 press("Not now")
                 assertTrue(later)
+            }
+        }
+    }
+
+    /** Nothing to download there: the app goes on by itself once the reason is gone. */
+    @Test
+    fun whatHoldsAnUpdateUpIsSaid() {
+        var later = 0
+        val put = { later++; Unit }
+        for ((update, words) in mapOf(
+            AppUpdate.ByHand("0.42.0", AppUpdate.Why.READ_ONLY, { error("nothing to download") }, put) to "Move it to a folder of your own and open it there.",
+            AppUpdate.NoRoom("0.42.0", put) to "Look whether the disk is full.",
+            AppUpdate.NotPlaced("0.42.0", put) to "could not be put in place when the app was closed",
+            AppUpdate.HeldBack("Ubuntu", "0.41.0", put) to "The app waits for Ubuntu, where zerohead is still 0.41.0.",
+        )) {
+            val before = later
+            val system = object : DeskSystem by DeskSystem.None {
+                override val appUpdate = update
+            }
+            openDesk(SETTINGS_DESK, system = system) {
+                see(words)
+                assertFalse(has("your account") || has("Download"))
+                check("the update line, $words")
+                press(if (update is AppUpdate.ByHand) "Not now" else "OK")
+                assertEquals(before + 1, later)
             }
         }
     }

@@ -818,6 +818,32 @@ class DataScreensTest {
         }
     }
 
+    /**
+     * The keys of `Answer` in `scripts/test-desktop-windows.ps1`, which cannot see the dialog. The focus is on "Keep it" when
+     * that was there first, and else on the checkbox. From both this ends on "Remove", with the checkbox as it was.
+     */
+    @Test
+    fun theKeysOfTheInstallersTestRemoveIt() {
+        val local = GivenComputer()
+        openDesk(DATA, local = local) { at ->
+            see("need you")
+            computer.stop()
+            main { at.desk.askToRemove {} }
+            waitFor("the button") { presses("Remove") && enabled("Remove") }
+            key(at, Key.Enter, control = true)
+            assertTrue(local.removed.isEmpty(), "Ctrl+Enter alone removes nothing")
+            key(at, Key.Tab, shift = true)
+            repeat(2) { key(at, Key.Enter) }
+            key(at, Key.Tab, shift = true)
+            key(at, Key.Enter)
+            see("zerohead is removed")
+            waitFor("the last button") { local.quits == 1 || presses("Finish") && enabled("Finish") }
+            if (local.quits == 0) key(at, Key.Enter, control = true)
+            assertEquals(1, local.quits)
+            assertEquals(listOf(false), local.removed)
+        }
+    }
+
     @Test
     fun aFileIsSavedBeforeItIsRemoved() = openDesk(DATA, local = GivenComputer()) {
         openRemove()
